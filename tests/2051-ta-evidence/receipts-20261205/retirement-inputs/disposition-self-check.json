@@ -1,0 +1,1481 @@
+{
+  "time": "2026-12-05T12:56:30.132820+00:00",
+  "exit": 0,
+  "historical_base": "e4049342d54c60f56f9c44967d9165d33e614bd6",
+  "historical_head": "9d540a98f68accc8fa97c669efb17d7922ab04df",
+  "worktree_head": "35e934e791295239c6095ad899e677d1ffe169f0",
+  "go_rows_exact": 102,
+  "deleted_path_rows_exact": 29,
+  "direct_test_file_rows": 16,
+  "production_contract_rows": 13,
+  "loss_go_rows": 1,
+  "loss_file_rows": 3,
+  "historical_snapshot_hashes_verified": 108,
+  "distinct_go_successors_in_cited_historical_files": 63,
+  "baseline_exact_changes": [
+    {
+      "agent": "judge",
+      "tool": "Skill",
+      "before": "allow",
+      "after": null
+    },
+    {
+      "agent": "plansupervisor",
+      "tool": "Skill",
+      "before": "allow",
+      "after": null
+    }
+  ],
+  "report_sha256": "ee05ccea9730f98e909b8c2bdea71facb6af235cad65ec476ee8bfad7ffa42f1",
+  "tracked_clean": true,
+  "product_tests_run_for_inventory": 0,
+  "commands": [
+    {
+      "command": [
+        "git",
+        "diff",
+        "--no-renames",
+        "--unified=0",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df",
+        "--",
+        "*_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "grep",
+        "-n",
+        "-E",
+        "^func Test[A-Za-z0-9_]+\\(",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df",
+        "--",
+        "*_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:contracts/components/schemas/GlobalToolPolicies.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:contracts/components/schemas/SkillTrustResponse.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:contracts/components/schemas/SkillTrustUpdateRequest.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:contracts/components/schemas/SkillTrustUpdateResponse.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/adr090_manifest_acceptance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/discovery_rule_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/loop_mcp_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/loop_policy_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/steer_permission_inheritance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/tool_offer_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/agent/tool_surface_budget_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/api/generated/contract_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/config/cli_token_migration_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/config/manifest_default_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/config/sandbox_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/inboundschemas/GlobalToolPolicies.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/inboundschemas/SkillTrustResponse.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/inboundschemas/SkillTrustUpdateRequest.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/inboundschemas/SkillTrustUpdateResponse.yaml"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/manifest_tier_d2_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/manifest_tier_partition_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/reauth_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_more_reload_race_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_performance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_skill_trust.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_skill_trust_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_tool_policies.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_tool_policies_activation_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/gateway/rest_tool_policies_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/security/approvalgrants_adr092_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/security/approvalgrants_network_hosts_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/sysagent/tools/agent_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/sysagent/tools/deps_unwired_mutate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/screens/SkillsScreen.copy-dialog.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/screens/SkillsScreen.missing-secret-1277.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/screens/SkillsScreen.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/settings/SecuritySection.policy-activation.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/settings/SkillTrustSection.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/settings/SkillTrustSection.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/skills/SkillCard.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/skills/SkillsScreen.delete.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/skills/SkillsScreenLastInvoked.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/components/skills/SkillsScreenToolsTab.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/lib/api.global-policy-recovery.test.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/lib/toolPolicyPresets.test.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:src/lib/toolPolicyPresets.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:tests/e2e/security-tools.spec.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/adr090_manifest_acceptance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/discovery_rule_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/loop_mcp_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/loop_policy_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/steer_permission_inheritance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_offer_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_surface_budget_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/api/generated/contract_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/config/cli_token_migration_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/config/sandbox_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/reauth_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_more_reload_race_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_performance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_tool_policies_activation_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr092_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_network_hosts_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/agent_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_unwired_mutate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/adr090_manifest_acceptance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/discovery_rule_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/loop_policy_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/steer_permission_inheritance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_offer_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_surface_budget_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/config/cli_token_migration_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/config/sandbox_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/reauth_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_more_reload_race_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_tool_policies_activation_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_performance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/fresh_install_starting_levels_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/unrecognised_permission_reads_deny_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/security_permissions_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_tools_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/default_tools_system_baseline_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_unwired_mutate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SaveQueue.states.test.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.skillRows.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.external.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.trust.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.lastUsed.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.search.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:src/components/skills/SkillsToolsPage.autosave.test.tsx"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:tests/default-tools/system-policy-baseline-c90310f1f.json"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:tests/e2e/skills-tools.spec.ts"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/adr090_manifest_acceptance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/discovery_rule_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/discovery_rule_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/loop_policy_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/steer_permission_inheritance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_offer_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/agent/tool_surface_budget_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/config/cli_token_migration_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/unrecognised_permission_reads_deny_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/unrecognised_permission_reads_deny_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/unrecognised_permission_reads_deny_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/approval_grant_survival_fix_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/fresh_install_starting_levels_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/fresh_install_starting_levels_red_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/reauth_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/reauth_gate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_more_reload_race_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_performance_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/gateway/rest_tool_policies_activation_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr057_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr092_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr092_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_adr092_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_network_hosts_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/security/approvalgrants_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_restore_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/sysagent/tools/deps_unwired_mutate_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:pkg/tools/manifest_test.go"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "e4049342d54c60f56f9c44967d9165d33e614bd6:tests/default-tools/system-policy-baseline-c90310f1f.json"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "show",
+        "9d540a98f68accc8fa97c669efb17d7922ab04df:tests/default-tools/system-policy-baseline-c90310f1f.json"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "status",
+        "--porcelain",
+        "--untracked-files=no"
+      ],
+      "exit": 0
+    },
+    {
+      "command": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0
+    }
+  ]
+}

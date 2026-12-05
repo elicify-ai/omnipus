@@ -1,0 +1,1056 @@
+{
+  "base": "e4049342d54c60f56f9c44967d9165d33e614bd6",
+  "head": "9d540a98f68accc8fa97c669efb17d7922ab04df",
+  "go_tests": [
+    {
+      "name": "TestADR090_Acceptance_UpfrontSetExposedInBothContexts",
+      "file": "pkg/agent/adr090_manifest_acceptance_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "The switch-dependent ToolSearch-free normal context is retired. Fresh-install and all-Full surfaces keep the roster and allowed-set checks, now including ToolSearch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/adr090_manifest_acceptance_test.go::TestADR090_Acceptance_UpfrontSetExposedOnBothSurfaces",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestGetDiscoveryRule_GatedOnManifestCompressed",
+      "file": "pkg/agent/discovery_rule_test.go",
+      "rule": "C-6; C-15",
+      "reason": "The compression switch is gone; the builder flag and its active/inactive guidance checks remain, without claiming compression-based wiring.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/discovery_rule_test.go::TestGetDiscoveryRule_GatedOnToolDiscoveryFlag",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestWithToolDiscovery_WiredFromManifestCompressed",
+      "file": "pkg/agent/discovery_rule_test.go",
+      "rule": "C-6; C-15",
+      "reason": "The compression switch is gone; the builder flag and its active/inactive guidance checks remain, without claiming compression-based wiring.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/discovery_rule_test.go::TestWithToolDiscovery_TogglesTheRuleAndNothingElse",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestServerIsDeferred",
+      "file": "pkg/agent/loop_mcp_test.go",
+      "rule": "C-6; FR-037; founder Q39 A in C-19",
+      "reason": "Deferred and its discovery/deferred boolean decision are removed. Stored levels alone advertise MCP tools; no conversion of old settings is retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestCheckGrantOrRequestApproval_UsesActingSessionKey",
+      "file": "pkg/agent/loop_policy_test.go",
+      "rule": "C-26::Key, Covers, InheritFrom",
+      "reason": "The session-key distinction is reversed: the acting agent owns an allowance in every chat. Another-agent negative control replaces the now-invalid root-session miss.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/loop_policy_test.go::TestCheckGrantOrRequestApproval_ReadsTheActingAgentsAllowance",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestSteerLauncher_PermissionInheritance_StandingGrantHonoured",
+      "file": "pkg/agent/steer_permission_inheritance_test.go",
+      "rule": "C-26::Covers; How a timed allowance reaches a helper run",
+      "reason": "A delegation to a different agent must NOT inherit. The positive self-helper path remains separately exercised through real Launch/Dispatch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/steer_permission_inheritance_test.go::TestSteerLauncher_PermissionInheritance_StandingGrantNotCopiedToAnotherAgent; TestSteerLauncher_PermissionInheritance_SelfDelegateSharesTheAgentAllowance",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestCompressedToolDefs_LegacyPath",
+      "file": "pkg/agent/tool_manifest_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "The removed uncompressed path becomes explicit all-Full stored levels; the allowed-name equality and empty listing are checked on that surface.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_manifest_test.go::TestToolDefs_EveryToolFull_SendsEveryAllowedToolAndListsNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestSearchToolsRegistered_CompressedMode",
+      "file": "pkg/agent/tool_manifest_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "Registration is checked for the fresh-install level surface rather than a retired compression boolean; core and native-worker census remains.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_manifest_test.go::TestSearchToolsRegistered_FreshInstallLevels",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestLoadToolRegistered_UncompressedBoot",
+      "file": "pkg/agent/tool_manifest_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "Uncompressed boot no longer exists; unconditional registration is checked at no stored levels, every static tool Full and every static tool Hidden.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_manifest_test.go::TestToolSearchRegistered_WhateverLevelsAreStored",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestLoadTool_LiveToggle_CompressedDefsWork",
+      "file": "pkg/agent/tool_manifest_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "The removed false-to-true switch is replaced by a live Full-to-Hidden level edit, followed by a real ToolSearch load.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_manifest_test.go::TestToolSearch_LoadsADemotedTool_AfterALiveLevelChange",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestLoadTool_UncompressedDefs_LoadToolNotSentToModel",
+      "file": "pkg/agent/tool_manifest_test.go",
+      "rule": "C-6; C-15; D7#6; S-44",
+      "reason": "The old assertion is intentionally reversed: ToolSearch is locked Full and offered even when every other tool is Full.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_manifest_test.go::TestToolSearch_OfferedWhenEveryToolIsFull_S44",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolNotOfferedMessage_PreviewVsSearchOnlyWording",
+      "file": "pkg/agent/tool_offer_gate_test.go",
+      "rule": "C-1; C-15; D2",
+      "reason": "The More tools versus hidden refusal distinction is kept, now driven by the very turn's stored levels and actual listing.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_offer_gate_test.go::TestToolNotOfferedMessage_ListedVsHiddenWording",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestSentToolSurface_UncompressedChargesEverything",
+      "file": "pkg/agent/tool_surface_budget_test.go",
+      "rule": "C-1; C-6; C-14",
+      "reason": "Full definitions are still charged in full; the fixture now sets all tools Full instead of the removed compression boolean.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/agent/tool_surface_budget_test.go::TestSentToolSurface_EveryToolFullChargesEverything",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateRequest_Populated",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateRequest_ZeroValue",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateRequest_Edge",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateRequest_Differentiation",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateResponse_Populated",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateResponse_ZeroValue",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateResponse_Edge",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustUpdateResponse_Differentiation",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_GlobalToolPolicies_RejectsExtraneousField",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestContract_SkillTrustResponse_RejectsExtraneousField",
+      "file": "pkg/api/generated/contract_test.go",
+      "rule": "C-3; C-22 row 6",
+      "reason": "The named legacy schema is explicitly deleted with its legacy endpoint. Its round-trip/enum/additional-property fixtures are retired with that schema, not copied to the new wire shape.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestMigrateCLITokenOnDisk_MissingFile_ReturnsError",
+      "file": "pkg/config/cli_token_migration_test.go",
+      "rule": "C-19::One writer rule; test's round-21 TEST-STALE disposition",
+      "reason": "The shared writer treats the missing document as empty; an operation adding no token does not write. The successor checks no file fabrication rather than requiring the old read error. The test header records the named reconciliation.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/config/cli_token_migration_test.go::TestMigrateCLITokenOnDisk_MissingFile_NeverFabricates",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestDefaultConfig_ManifestCompressedIsTrue",
+      "file": "pkg/config/manifest_default_test.go",
+      "rule": "C-6; C-22 rows 2\u20134; FR-039",
+      "reason": "The struct field, setting and contract switch are removed, so requiring its boolean default would reintroduce a retired feature.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestSkillTrustLevel_UnmarshalJSON_ValidValues",
+      "file": "pkg/config/sandbox_test.go",
+      "rule": "C-3::Unrecognised stored values read as Deny; FR-098; CA Q-A",
+      "reason": "Old words no longer round-trip as recognised trust and an unknown stored word must not fail the load: it reads as Deny with one Error and no rewrite. Write-time rejection remains a different rule.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/unrecognised_permission_reads_deny_red_test.go::TestUnknownStoredPermission_ReadsAsDeny",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected",
+      "file": "pkg/config/sandbox_test.go",
+      "rule": "C-3::Unrecognised stored values read as Deny; FR-098; CA Q-A",
+      "reason": "Old words no longer round-trip as recognised trust and an unknown stored word must not fail the load: it reads as Deny with one Error and no rewrite. Write-time rejection remains a different rule.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/unrecognised_permission_reads_deny_red_test.go::TestUnknownStoredPermission_ReadsAsDeny",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestSkillTrustLevel_UnmarshalJSON_UnknownRejected",
+      "file": "pkg/config/sandbox_test.go",
+      "rule": "C-3::Unrecognised stored values read as Deny; FR-098; CA Q-A",
+      "reason": "Old words no longer round-trip as recognised trust and an unknown stored word must not fail the load: it reads as Deny with one Error and no rewrite. Write-time rejection remains a different rule.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/unrecognised_permission_reads_deny_red_test.go::TestUnknownStoredPermission_ReadsAsDeny",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolApproval_AlwaysAllow_SurvivesChildTeardown_ScopedToChildAgent",
+      "file": "pkg/gateway/approval_grant_survival_fix_test.go",
+      "rule": "C-26::Key, Covers, ClearSession; HandleToolApprovals",
+      "reason": "allow_for replaces allow; one card-agent allowance survives teardown, spans that agent's later chats and never reaches the delegator.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AllowFor_SurvivesChildTeardown_ScopedToCardAgent",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolApproval_AlwaysAllow_RootSessionNoSpuriousParentWrite",
+      "file": "pkg/gateway/approval_grant_survival_fix_test.go",
+      "rule": "C-26::Key, Covers, ClearSession; HandleToolApprovals",
+      "reason": "The extra parent-session record is removed; root approval is checked for card-agent scope and isolation from other agents and tools.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AllowFor_RootSessionRecordsOnlyForCardAgent",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolApproval_AlwaysAllow_ParentUnresolved_GrantRecordedFalse",
+      "file": "pkg/gateway/approval_grant_survival_fix_test.go",
+      "rule": "C-26::Key, Covers, ClearSession; HandleToolApprovals",
+      "reason": "An unresolved parent no longer prevents a record, so grant_recorded becomes true. The honesty false case is separately kept as TestToolApproval_AllowFor_NotStored_ReportsGrantRecordedFalse.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AllowFor_ParentUnresolved_StillRecordsForCardAgent",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestManifestTierPartition_D2BrowserToolsAreTier3",
+      "file": "pkg/gateway/manifest_tier_d2_test.go",
+      "rule": "C-6; C-15; D7#3",
+      "reason": "Fixed browser tier membership is replaced by fresh-install Hidden for every static tool outside the Full/serve_web/ToolSearch exceptions; operator-set levels may differ.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/fresh_install_starting_levels_red_test.go::TestVisibilityStartingLevels_FreshInstall / D7#3 (slvRowHidden)",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestManifestTierPartition_CoversRegisteredBuiltinCatalog",
+      "file": "pkg/gateway/manifest_tier_partition_test.go",
+      "rule": "C-6; C-15; D7",
+      "reason": "The deleted fixed-list partition is not an immutable authority any more. Starting-level and registered-catalogue checks cover its surviving default-surface concern; no claim that the old partition remains editable-state truth.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/fresh_install_starting_levels_red_test.go::TestVisibilityStartingLevels_FreshInstall; /workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestManifestNamesResolveInCatalog",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolPoliciesPUT_NoReAuthToken_Succeeds",
+      "file": "pkg/gateway/reauth_gate_test.go",
+      "rule": "C-2; C-22 row 6; reauth_gate_test.go::FIX ROUND 4 Part B row 6 ruling",
+      "reason": "The old PUT is removed. Authenticated PATCH re-drives the no-step-up-token and legacy-token invariants; the source records team-lead option B for the spec's re-auth silence.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/reauth_gate_test.go::TestPermissionsPatch_NoReAuthToken_Succeeds",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolPoliciesPUT_WithReAuthToken_StillSucceeds",
+      "file": "pkg/gateway/reauth_gate_test.go",
+      "rule": "C-2; C-22 row 6; reauth_gate_test.go::FIX ROUND 4 Part B row 6 ruling",
+      "reason": "The old PUT is removed. Authenticated PATCH re-drives the no-step-up-token and legacy-token invariants; the source records team-lead option B for the spec's re-auth silence.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/reauth_gate_test.go::TestPermissionsPatch_WithReAuthToken_StillSucceeds",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestPutToolPolicies_ReloadCompletesBeforeResponse",
+      "file": "pkg/gateway/rest_more_reload_race_test.go",
+      "rule": "C-2::200 stored and applied; C-22 row 6",
+      "reason": "The global policy writer is PATCH now; a 200 still must await the real registry rebuild.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/rest_more_reload_race_test.go::TestPermissionsPatch_ReloadCompletesBeforeResponse",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestGetPerformance_ToolsOnDemand_AlwaysPresent",
+      "file": "pkg/gateway/rest_performance_test.go",
+      "rule": "C-22 rows 2\u20134; FR-039",
+      "reason": "tools_on_demand is explicitly removed from Performance request/response and changed-field enums. Old presence, toggle and partial-update-with-that-field assertions retire with it; a request naming it must be refused.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestPutPerformance_ToolsOnDemand_False_ThenGet",
+      "file": "pkg/gateway/rest_performance_test.go",
+      "rule": "C-22 rows 2\u20134; FR-039",
+      "reason": "tools_on_demand is explicitly removed from Performance request/response and changed-field enums. Old presence, toggle and partial-update-with-that-field assertions retire with it; a request naming it must be refused.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged",
+      "file": "pkg/gateway/rest_performance_test.go",
+      "rule": "C-22 rows 2\u20134; FR-039",
+      "reason": "tools_on_demand is explicitly removed from Performance request/response and changed-field enums. Old presence, toggle and partial-update-with-that-field assertions retire with it; a request naming it must be refused.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesToolsOnDemandUnchanged",
+      "file": "pkg/gateway/rest_performance_test.go",
+      "rule": "C-22 rows 2\u20134; C-19::Greenfield gates",
+      "reason": "Limits no longer reports/preserves a tools_on_demand value. The surviving partial-update invariant has a named successor; retired stored-key handling is separately governed by the current C-19 save-only rule, not stale conversion comments.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/rest_performance_test.go::TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestHandleSkillTrust_AllThreeValuesAccepted",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_UppercaseRejected",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_MixedCaseRejected",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_InvalidValueRejected",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_EmptyValueRejected",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_HotReload",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_MethodNotAllowed",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_EmitsAuditEntry",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_PersistsToDisk",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_AllowAllWarning",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleSkillTrust_GET_DefaultLevel",
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "rule": "C-3; C-22 row 6; FR-027",
+      "reason": "The legacy skill-trust handler, enum words and endpoint are explicitly deleted. Trust persistence, strict write values, audit and page warning are now C-2/C-3/FR-027\u2013032 concerns; the old method/response expectations are not retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestPutToolPoliciesSavedButNotActiveThenRetryRefreshesGuidance",
+      "file": "pkg/gateway/rest_tool_policies_activation_test.go",
+      "rule": "C-2::same-value retry, 503; C-16; C-22 row 6",
+      "reason": "The old whole-map PUT is replaced by one-key PATCH. The successor retains actual failed rebuild, stored Deny, unchanged old registry, successful retry and next-request guidance checks.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/gateway/rest_tool_policies_activation_test.go::TestPermissionsPatchSavedButNotActiveThenRetryRefreshesGuidance",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestHandleToolPolicies_GET_EmptyState",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_ReturnsPersistedValues",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_ReadBack",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_IncompleteCoverageRejected",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_InvalidPerToolPolicy",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_UnknownKeyRejected",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_SparseMapAccepted",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_PUT_BadJSON",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestHandleToolPolicies_MethodNotAllowed",
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "rule": "C-2; C-22 row 6",
+      "reason": "The legacy GET/PUT and GlobalToolPolicies shape are explicitly retired. Whole-map coverage/replacement requirements are not PATCH requirements: PATCH validates only named keys and returns the complete read model. New C-2 tests are separate, not a same-name rewrite.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestApprovalGrants_InheritFromTwoKeys",
+      "file": "pkg/security/approvalgrants_adr057_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Another agent no longer inherits; the delegator keeps its allowance, the delegate keeps only its own.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_DelegateToAnotherAgentInheritsNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrants_InheritFrom_SelfDelegationUnion",
+      "file": "pkg/security/approvalgrants_adr057_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "The same agent already holds its allowance in the second chat before any InheritFrom call; no copy-at-spawn precondition remains.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_SelfDelegationSharesAgentAllowance",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrants_InheritFrom_SourceMissIsNotSilent",
+      "file": "pkg/security/approvalgrants_adr057_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "The copy-source miss counter/log is retired with the removed copy operation; invalid keys never grant and existing allowances remain.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_InheritFrom_InvalidKeysAreInert",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrants_SingleKeyFormCannotSatisfyBDD88",
+      "file": "pkg/security/approvalgrants_adr057_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "The two-key-copy differentiator has no operation to guard; the one-id form still copies nothing and leaves the source intact.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_OneIdInheritFromCopiesNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrants_InheritFrom_ConcurrentSafe",
+      "file": "pkg/security/approvalgrants_adr057_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Concurrent access remains tested with agent-keyed scope; exact miss-count accounting belongs to the removed copy, not C-26.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_ConcurrentAgentKeyedSafe",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_InheritFrom_AllFourKindsInheritOnDelegation",
+      "file": "pkg/security/approvalgrants_adr092_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "All four allowance kinds must stay with the delegator, not be inherited by another agent.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_AllFourKinds_NotInheritedByDelegateAgent",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_InheritFrom_PathOnlySourceIsNotTreatedAsEmpty",
+      "file": "pkg/security/approvalgrants_adr092_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "A path-only copy short-circuit is retired with copying; every kind alone must resolve for the same agent in another chat.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_FourKinds_SharedBySameAgentAcrossSessions",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_ClearSession_ClearsAllFourKinds",
+      "file": "pkg/security/approvalgrants_adr092_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Chat close no longer ends any allowance kind; egress-token teardown is separately kept.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_ClearSession_KeepsAllFourKinds",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_RecordNetworkHosts_SessionScoped",
+      "file": "pkg/security/approvalgrants_network_hosts_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Addresses span every chat of one agent and never another agent; normalisation, union and defensive-copy checks remain.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_network_hosts_test.go::TestApprovalGrantStore_RecordNetworkHosts_AgentScoped",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_ScopedByAgentAndSession",
+      "file": "pkg/security/approvalgrants_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "The same agent in another chat is now covered; another agent is not.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_test.go::TestApprovalGrantStore_ScopedByAgentNotSession",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_Inherit",
+      "file": "pkg/security/approvalgrants_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Another agent must no longer gain the parent's grant.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_test.go::TestApprovalGrantStore_DelegateAgentInheritsNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_InheritPreservesChildOwnGrants",
+      "file": "pkg/security/approvalgrants_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "The delegate keeps its own allowance but gains none from the parent.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_test.go::TestApprovalGrantStore_DelegateKeepsOwnGrantsAndGainsNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_ClearSession",
+      "file": "pkg/security/approvalgrants_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Closing one chat does not end agent-owned allowances in any chat.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_test.go::TestApprovalGrantStore_ClearSession_KeepsTheAgentAllowances",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestApprovalGrantStore_InheritFromCopiesFingerprints",
+      "file": "pkg/security/approvalgrants_test.go",
+      "rule": "C-26::Key, Covers, End; ClearSession; InheritFrom",
+      "reason": "Another agent gets no copied fingerprint; bash exact arguments remain narrow for the same agent across chats.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/security/approvalgrants_test.go::TestApprovalGrantStore_InheritFromCopiesNothingToAnotherAgent; TestApprovalGrantStore_BashExactScopeIsAgentWideAndStillExact",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestWithConfig_MapFieldRollback",
+      "file": "pkg/sysagent/tools/agent_test.go",
+      "rule": "C-19::System-agent saves are named operations; Rejection and publication",
+      "reason": "Rollback of an edited live struct is removed. Refusal must publish no injected map key, and committed publication must not merge a removed map key back.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/sysagent/tools/deps_restore_test.go::TestWithConfigOperation_RefusedOperationPublishesNothing; TestWithConfigOperation_RemovedMapKeyDoesNotSurvivePublication",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestWithConfig_OmitemptyScalarRollback",
+      "file": "pkg/sysagent/tools/deps_restore_test.go",
+      "rule": "C-19::System-agent saves are named operations; Rejection and publication",
+      "reason": "The old restore-by-JSON path is removed; the omitempty-reset defect class is checked at publication. This is not a claim of identical failed-disk-write coverage.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/sysagent/tools/deps_restore_test.go::TestWithConfigOperation_ClearedOmitemptyScalarDoesNotSurvivePublication",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestWithConfig_SaveConfigLockedNil_RollsBackAfterFn",
+      "file": "pkg/sysagent/tools/deps_restore_test.go",
+      "rule": "C-19::System-agent saves are named operations; Rejection and publication",
+      "reason": "SaveConfigLocked is replaced by UpdateConfigLocked; unwired writer refuses without changing live/stored values or panicking.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/sysagent/tools/deps_restore_test.go::TestWithConfigOperation_UnwiredSaveRefusesAndChangesNothing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestWithConfig_RollbackPreservesNonSerializedRuntimeState",
+      "file": "pkg/sysagent/tools/deps_restore_test.go",
+      "rule": "C-19::Rejection and publication; no explicit retirement ruling found for SkippedAgentIDs",
+      "reason": "The roster/publication part has a successor, but its source explicitly removes the old SkippedAgentIDs assertion. No named spec/ruling approving loss of that safety property was found. LOSS is limited to that assertion, not a claim of a newly proven runtime defect.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/sysagent/tools/deps_restore_test.go::TestWithConfigOperation_PublicationKeepsRuntimeOnlyState (roster/channel-order only)",
+      "disposition": "PARTIAL LOSS"
+    },
+    {
+      "name": "TestWithConfig_UnwiredMutateConfigRefusesNotPanics",
+      "file": "pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "rule": "C-19::WithConfigOperation replaces WithConfig",
+      "reason": "The same unwired-mutator error/no-panic/no-callback invariant is exercised on the named-operation API.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/sysagent/tools/deps_unwired_mutate_test.go::TestWithConfigOperation_UnwiredMutateConfigRefusesNotPanics",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolManifestTier_FullSet",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "The fixed accessor is deleted; the surviving default Full classification is checked on a fresh ToolSurface.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_FreshInstall_FullSetExact",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolManifestTier_FullSetExact",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "The 36 names remain fresh-install defaults, not immutable edited levels. Catalogue-wide starting-level coverage also exists in TestVisibilityStartingLevels_FreshInstall.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_FreshInstall_FullSetExact",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestIsFullManifestTool",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-15::One visibility authority",
+      "reason": "The fixed-classifier wrapper is removed with the fixed lists. Fresh-install Full/Lazy/Infra classification has the named ToolSurface tests; no wrapper contract is retained.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestToolManifestTier_InfraSet",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "ToolSearch remains sole infra; old standalone discovery names remain non-infra, through ToolSurface.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_FreshInstall_InfraSet",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestToolManifestTier_LazySet",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "Specialist/administrative names start Hidden and are searchable, without an immutable lazy-list authority.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_FreshInstall_LazySet",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestFullManifestToolNames_Sorted",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-15::One visibility authority",
+      "reason": "The full-list accessor is deleted; its sorted-copy API has no caller contract left to test.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestFullManifestToolNames_IndependentCopy",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-15::One visibility authority",
+      "reason": "The full-list accessor is deleted; its independent returned-slice API has no caller contract left to test.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_Basic",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_Basic",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_ExcludesLoaded",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_ExcludesLoaded",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_EmptyWhenAllExcluded",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_EmptyWhenAllExcluded",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_EmptyInput",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_EmptyInput",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_GroupsByCategory",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_GroupsByCategory",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_SortedNamesWithinCategory",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_SortedNamesWithinCategory",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_TruncatesMultiLineDescription",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_TruncatesMultiLineDescription",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_TruncatesLongDescription",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_TruncatesLongDescription",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_TruncationDoesNotSplitMultiByteRune",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestVisibility_PreviewedDescriptionsFitWithoutTruncation",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "Description-author cap remains 140 characters for tools that start name_and_description; the scanner has a non-empty control.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestVisibility_StartingListedDescriptionsFitWithoutTruncation",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_Deterministic",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_Deterministic",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestBuildCompressedManifest_AllLoadedReturnsEmpty",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-15",
+      "reason": "Builder mechanics (the named case) survive on ToolSurface.BuildManifest with explicit stored levels, instead of the deleted fixed-list/global-preview switch.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestBuildManifest_AllLoadedReturnsEmpty",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestManifestTier_PromotedTools_C2",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "bash and task operations still start Full, ToolSearch remains infra, now asked of the level authority.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_PromotedTools_C2",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "name": "TestVisibility_TierArithmetic",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-15::One visibility authority",
+      "reason": "Cardinality/disjointness arithmetic on three deleted immutable list accessors is retired. D7's actual starting levels remain separately covered, not used as immutable levels after edits.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "name": "TestVisibility_PreviewedSetIsServeWebOnly",
+      "file": "pkg/tools/manifest_test.go",
+      "rule": "C-1; C-6; C-15; D7",
+      "reason": "Exactly serve_web starts listed; its line and non-definition outcome are checked on ToolSurface.",
+      "successor": "/workspace/scratch/2051-ta-next/pkg/tools/manifest_test.go::TestToolSurface_FreshInstall_ListedSetIsServeWebOnly",
+      "disposition": "RE-AIMED"
+    }
+  ],
+  "deleted_paths": [
+    {
+      "file": "contracts/components/schemas/GlobalToolPolicies.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "contracts/components/schemas/SkillTrustResponse.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "contracts/components/schemas/SkillTrustUpdateRequest.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "contracts/components/schemas/SkillTrustUpdateResponse.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/config/manifest_default_test.go",
+      "kind": "test",
+      "rule": "C-6; C-15; D7",
+      "reason": "Every removed declaration has its individual disposition in section 2.",
+      "successor": "TestDefaultConfig_ManifestCompressedIsTrue",
+      "disposition": "SEE NAME ROWS"
+    },
+    {
+      "file": "pkg/gateway/inboundschemas/GlobalToolPolicies.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/inboundschemas/SkillTrustResponse.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/inboundschemas/SkillTrustUpdateRequest.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/inboundschemas/SkillTrustUpdateResponse.yaml",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy endpoint schema, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/manifest_tier_d2_test.go",
+      "kind": "test",
+      "rule": "C-6; C-15; D7",
+      "reason": "Every removed declaration has its individual disposition in section 2.",
+      "successor": "TestManifestTierPartition_D2BrowserToolsAreTier3",
+      "disposition": "SEE NAME ROWS"
+    },
+    {
+      "file": "pkg/gateway/manifest_tier_partition_test.go",
+      "kind": "test",
+      "rule": "C-6; C-15; D7",
+      "reason": "Every removed declaration has its individual disposition in section 2.",
+      "successor": "TestManifestTierPartition_CoversRegisteredBuiltinCatalog",
+      "disposition": "SEE NAME ROWS"
+    },
+    {
+      "file": "pkg/gateway/rest_skill_trust.go",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy handler/component, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/rest_skill_trust_test.go",
+      "kind": "test",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Every removed declaration has its individual disposition in section 2.",
+      "successor": "TestHandleSkillTrust_AllThreeValuesAccepted; TestHandleSkillTrust_UppercaseRejected; TestHandleSkillTrust_MixedCaseRejected; TestHandleSkillTrust_InvalidValueRejected; TestHandleSkillTrust_EmptyValueRejected; TestHandleSkillTrust_HotReload; TestHandleSkillTrust_MethodNotAllowed; TestHandleSkillTrust_EmitsAuditEntry; TestHandleSkillTrust_PersistsToDisk; TestHandleSkillTrust_AllowAllWarning; TestHandleSkillTrust_GET_DefaultLevel",
+      "disposition": "SEE NAME ROWS"
+    },
+    {
+      "file": "pkg/gateway/rest_tool_policies.go",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy handler/component, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "pkg/gateway/rest_tool_policies_test.go",
+      "kind": "test",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Every removed declaration has its individual disposition in section 2.",
+      "successor": "TestHandleToolPolicies_GET_EmptyState; TestHandleToolPolicies_PUT_ReturnsPersistedValues; TestHandleToolPolicies_PUT_ReadBack; TestHandleToolPolicies_PUT_IncompleteCoverageRejected; TestHandleToolPolicies_PUT_InvalidPerToolPolicy; TestHandleToolPolicies_PUT_UnknownKeyRejected; TestHandleToolPolicies_PUT_SparseMapAccepted; TestHandleToolPolicies_PUT_BadJSON; TestHandleToolPolicies_MethodNotAllowed",
+      "disposition": "SEE NAME ROWS"
+    },
+    {
+      "file": "src/components/screens/SkillsScreen.copy-dialog.test.tsx",
+      "kind": "test",
+      "rule": "FR-065; S-58; FR-044; US-7 AS8; UI States::External tools Empty",
+      "reason": "Copy request/default/dialog and built-in non-removability move to row actions; the old Built-in \u00b7 read-only badge/old empty sentence belong to the replaced screen.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.skillRows.test.tsx::S-58 and the dialog starts at plan-copy; /workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.external.test.tsx::UI States (External tools, Empty)",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/screens/SkillsScreen.missing-secret-1277.test.tsx",
+      "kind": "test",
+      "rule": "FR-046; S-61; US-8 AS3; FR-065",
+      "reason": "Both exact failing-service reason and healthy-sibling no-phantom-error cases move to service groups.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.external.test.tsx::S-61 / #1277; #1277 control",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/screens/SkillsScreen.tsx",
+      "kind": "production/contract support",
+      "rule": "FR-065; Existing Codebase Context::SkillsScreen",
+      "reason": "Old screen rewritten/replaced by SkillsToolsPage; not a test file.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.tsx::SkillsToolsPage",
+      "disposition": "REPLACED"
+    },
+    {
+      "file": "src/components/settings/SecuritySection.policy-activation.test.tsx",
+      "kind": "test",
+      "rule": "C-2; C-16; C-22 row 6",
+      "reason": "Legacy global PUT consumer removed. Exact non-leaking recovery and queued correction move to actual new page/HTTP queue. The old generic-503-not-committed branch is superseded by C-2's single 503 stored meaning; dropped-response checks are D12#4/#9.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SaveQueue.states.test.ts::C-16 (legacy case 1); C-16 (legacy case 2); D12#4; D12#9",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/settings/SkillTrustSection.test.tsx",
+      "kind": "test",
+      "rule": "C-3; C-15; C-16; C-22 row 6; FR-027\u2013028",
+      "reason": "Old words/endpoint/component removed. Radio order, conditional Allow warning, autosave/no dialog, refusal and pending Saving state move to the new block/queue; trust is next-turn rather than restart-only.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.trust.test.tsx::S-26; S-32; T-Q3 B; S-07; /workspace/scratch/2051-ta-next/src/components/skills/SaveQueue.states.test.ts::FR-007 (legacy SkillTrustSection case)",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/settings/SkillTrustSection.tsx",
+      "kind": "production/contract support",
+      "rule": "C-3; C-22 row 6",
+      "reason": "Explicitly deleted legacy handler/component, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "src/components/skills/SkillCard.test.tsx",
+      "kind": "test",
+      "rule": "FR-001; FR-065; C-5; UI States; no explicit retirement ruling found for all metadata/status assertions",
+      "reason": "Heading/tabs, verified state, services and category layout have new tests. The old installed-row version/description/status assertions were not individually found in a successor or explicitly retired by a named ruling. Do not equate replacement of the screen with permission to lose every old property.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.search.test.tsx::S-45; /workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.skillRows.test.tsx::S-34; /workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.external.test.tsx::S-03 / S-45",
+      "disposition": "PARTIAL LOSS"
+    },
+    {
+      "file": "src/components/skills/SkillsScreen.delete.test.tsx",
+      "kind": "test",
+      "rule": "FR-065; US-7 AS8; contracts/openapi.yaml::deleteSkill",
+      "reason": "The real removal identifier remains the skill id, not display name, with the listed revision on the replacement page.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.skillRows.test.tsx::Remove sends the skill id and its revision, never the display name",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/skills/SkillsScreenLastInvoked.test.tsx",
+      "kind": "test",
+      "rule": "FR-065; ADR-072::D3.1",
+      "reason": "Old screen test replaced without dropping the ADR requirement: never-used and invoked rows remain distinguishable on the new page.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.lastUsed.test.tsx::SkillsToolsPage \u2014 last-invoked surfacing",
+      "disposition": "RE-AIMED"
+    },
+    {
+      "file": "src/components/skills/SkillsScreenToolsTab.test.tsx",
+      "kind": "test",
+      "rule": "FR-001; FR-065; US-1; S-58; no explicit retirement ruling found for listed ancillary assertions",
+      "reason": "Read-only overview/Manage permissions link are deliberately replaced by an editable global page; row non-removability and human-readable grouping have successors. LOSS: Changed locally presence/absence, author/version chip rules and the exact MCP/Tool Discovery category-label regression were not individually matched to a successor or a named retirement ruling.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SkillsToolsPage.skillRows.test.tsx::S-58; /workspace/scratch/2051-ta-next/tests/e2e/skills-tools.spec.ts::UXH-1 (partial: core/system labels only)",
+      "disposition": "PARTIAL LOSS"
+    },
+    {
+      "file": "src/lib/api.global-policy-recovery.test.ts",
+      "kind": "test",
+      "rule": "C-2; C-16; C-22 row 6",
+      "reason": "The deleted legacy updateGlobalToolPolicies request/translation is not a live API any more. New page uses per-key PATCH; exact safe page recovery is re-driven through real request(). Legacy error-wrapper metadata and unrelated-endpoint translation fixtures retire with that specific client, not claimed equivalent to the new queue.",
+      "successor": "/workspace/scratch/2051-ta-next/src/components/skills/SaveQueue.states.test.ts::C-16 (legacy case 1); instrument only: bootstrap validates",
+      "disposition": "RE-AIMED / LEGACY CLIENT RETIRED"
+    },
+    {
+      "file": "src/lib/toolPolicyPresets.test.ts",
+      "kind": "test",
+      "rule": "FR-022; T-Q6 A",
+      "reason": "The three presets and their module are explicitly removed; tests of their literal maps, application, orphan keys and defaults retire with them.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "src/lib/toolPolicyPresets.ts",
+      "kind": "production/contract support",
+      "rule": "FR-022; T-Q6 A; Existing Codebase Context::toolPolicyPresets",
+      "reason": "Presets module explicitly removed, not a test file.",
+      "successor": "retired by ruling",
+      "disposition": "RETIRED"
+    },
+    {
+      "file": "tests/e2e/security-tools.spec.ts",
+      "kind": "test",
+      "rule": "C-22 row 6; FR-065; /workspace/scratch/2051-ta-next/docs/internal/specs/uxh-spec1-showstoppers-and-registry.md::SC-101",
+      "reason": "The temporary-unavailable sentence ends at this landing, not the Protection notice itself: C-22 row 8 keeps the moved-controls notice. The notice has source successors at /workspace/scratch/2051-ta-next/src/components/screens/settingsMap.test.tsx::Q1 A resolved by the landing and /workspace/scratch/2051-ta-next/src/components/settings/SecuritySection.r8.test.tsx::V-2 (ST-24); they check the moved text/no temporary wording and the real hash-route link respectively. The deleted file at the requested BASE has an actual API >41 assertion, not the older grid checks that the UXH-1 comment describes. UXH-1 keeps whole-registry listing/dedup/labels, and TestHandleToolsRegistry_WithCombinedRegistry keeps mandatory names but only >36. LOSS: no matching authenticated-native >41 assertion or named retirement ruling found.",
+      "successor": "/workspace/scratch/2051-ta-next/tests/e2e/skills-tools.spec.ts::UXH-1; /workspace/scratch/2051-ta-next/pkg/gateway/rest_tools_test.go::TestHandleToolsRegistry_WithCombinedRegistry (partial; threshold >36)",
+      "disposition": "PARTIAL LOSS"
+    }
+  ]
+}

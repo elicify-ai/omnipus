@@ -1,0 +1,149 @@
+{
+  "time": "2026-12-05T11:35:25.889788+00:00",
+  "spec": "/workspace/scratch/2051-ta-next/docs/internal/specs/skills-tools-redesign-spec.md",
+  "spec_sha256": "58ea4e2577a2e05da1d9cbecad8bb77af50d4589bf6ba758fd8c28de7917538c",
+  "positive_controls": {
+    "FR-026": 2,
+    "C-21": 32,
+    "Skill": 592
+  },
+  "case_sensitive_counts": {
+    "Changed locally": 0,
+    "SkippedAgentIDs": 0,
+    "version chip/badge": 0,
+    "Tool Discovery exact capitals": 0,
+    "author": 21
+  },
+  "author_case_insensitive_contexts": [
+    {
+      "line": 90,
+      "text": "| Skill folder authority (`pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority`, `pkg/fspolicy/homeguard.go::skillPathDenied`, kernel grant via `turnSkillFolders`) filtered by the skill outcome (C-11) | **HIGH** \u2014 security focus area `pkg/fspolicy` | file tools, `bash` helper operands (`pkg/tools/shell_skill_operands.go::loadableSkillReadOrRun`) | every turn's skill-folder access |"
+    },
+    {
+      "line": 90,
+      "text": "| Skill folder authority (`pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority`, `pkg/fspolicy/homeguard.go::skillPathDenied`, kernel grant via `turnSkillFolders`) filtered by the skill outcome (C-11) | **HIGH** \u2014 security focus area `pkg/fspolicy` | file tools, `bash` helper operands (`pkg/tools/shell_skill_operands.go::loadableSkillReadOrRun`) | every turn's skill-folder access |"
+    },
+    {
+      "line": 90,
+      "text": "| Skill folder authority (`pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority`, `pkg/fspolicy/homeguard.go::skillPathDenied`, kernel grant via `turnSkillFolders`) filtered by the skill outcome (C-11) | **HIGH** \u2014 security focus area `pkg/fspolicy` | file tools, `bash` helper operands (`pkg/tools/shell_skill_operands.go::loadableSkillReadOrRun`) | every turn's skill-folder access |"
+    },
+    {
+      "line": 206,
+      "text": "| `AgentSkillEntry` | new | `contracts/components/schemas/AgentSkillEntry.yaml` | `key` (C-23: skill id or `project:<W>/<slug>`), `name` (slug), `display_name`, `granted` (bool; project skills: false, their authority is the mount), `project_workspace` (string or null), `configured_policy` (`ToolPolicy` or null = no override), `global_policy` (`ToolPolicy`), `effective_policy` (`ToolPolicy`, after trust floor and God Mode), `unverified` (bool) |"
+    },
+    {
+      "line": 260,
+      "text": "The per-skill decision is computed once per agent and turn by one function beside `pkg/tools/compositor.go::resolveEffectivePolicyWith` (C-0): **grant (or project authority) \u2192 global skill value \u00d7 agent override (strictest wins) \u2192 God Mode floor on the global side \u2192 trust floor for an unverified skill \u2192 consent state (C-12)**. Its outcome is one of `deny`, `ask_pending`, `allowed`. Every entry point below consumes that outcome; none computes its own."
+    },
+    {
+      "line": 269,
+      "text": "| E6 | File tools on a skill folder: `pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority` \u2192 `pkg/skills/observe.go::LoadableFolders` \u2192 `pkg/fspolicy/homeguard.go::skillPathDenied`; kernel grant via `turnSkillFolders`; **project-skill folders under mounts: C-25** | the files, including the instructions | installed shelf: a folder is in the loadable set only when the outcome is `allowed`; `deny` and `ask_pending` folders are left out, exactly as an ungranted skill's folder is today, in the app-level guard **and** in the kernel grant (both read `resolveTurnSkillAuthority`). Project shelf: the C-25 gate, because a mount grant would otherwise admit the folder whatever the loadable set says (round-2 fix, R2-CRIT-002) |"
+    },
+    {
+      "line": 269,
+      "text": "| E6 | File tools on a skill folder: `pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority` \u2192 `pkg/skills/observe.go::LoadableFolders` \u2192 `pkg/fspolicy/homeguard.go::skillPathDenied`; kernel grant via `turnSkillFolders`; **project-skill folders under mounts: C-25** | the files, including the instructions | installed shelf: a folder is in the loadable set only when the outcome is `allowed`; `deny` and `ask_pending` folders are left out, exactly as an ungranted skill's folder is today, in the app-level guard **and** in the kernel grant (both read `resolveTurnSkillAuthority`). Project shelf: the C-25 gate, because a mount grant would otherwise admit the folder whatever the loadable set says (round-2 fix, R2-CRIT-002) |"
+    },
+    {
+      "line": 269,
+      "text": "| E6 | File tools on a skill folder: `pkg/tools/skill_turn_authority.go::resolveTurnSkillAuthority` \u2192 `pkg/skills/observe.go::LoadableFolders` \u2192 `pkg/fspolicy/homeguard.go::skillPathDenied`; kernel grant via `turnSkillFolders`; **project-skill folders under mounts: C-25** | the files, including the instructions | installed shelf: a folder is in the loadable set only when the outcome is `allowed`; `deny` and `ask_pending` folders are left out, exactly as an ungranted skill's folder is today, in the app-level guard **and** in the kernel grant (both read `resolveTurnSkillAuthority`). Project shelf: the C-25 gate, because a mount grant would otherwise admit the folder whatever the loadable set says (round-2 fix, R2-CRIT-002) |"
+    },
+    {
+      "line": 274,
+      "text": "**Editor exception, kept separate.** Today `resolveTurnSkillAuthority` sets `readAll` when `edit_skill` is not denied, so an agent allowed to edit skills can read every skill folder for authoring. This stays. It is read-for-editing only: it never injects instructions, never counts as a load, never records consent, and never adds a folder to the E7 helper set. A Deny on a skill therefore does not stop an editor agent from *reading* its files; the skill's own Deny stops it being *used*. The page says so in the `edit_skill` row's help text: \"Agents allowed to edit skills can read every skill's files, including denied ones.\" Text already disclosed to a model earlier in a chat cannot be withdrawn; a later Deny applies from the next turn (C-15)."
+    },
+    {
+      "line": 274,
+      "text": "**Editor exception, kept separate.** Today `resolveTurnSkillAuthority` sets `readAll` when `edit_skill` is not denied, so an agent allowed to edit skills can read every skill folder for authoring. This stays. It is read-for-editing only: it never injects instructions, never counts as a load, never records consent, and never adds a folder to the E7 helper set. A Deny on a skill therefore does not stop an editor agent from *reading* its files; the skill's own Deny stops it being *used*. The page says so in the `edit_skill` row's help text: \"Agents allowed to edit skills can read every skill's files, including denied ones.\" Text already disclosed to a model earlier in a chat cannot be withdrawn; a later Deny applies from the next turn (C-15)."
+    },
+    {
+      "line": 362,
+      "text": "- **One visibility authority.** Manifest building (`pkg/agent/tool_manifest.go::buildCompressedToolDefs`, `::buildToolManifestNote`), search membership (`pkg/tools/registry.go::SnapshotSearchableTools`) and the skill menu read the stored levels through one function. The fixed lists in `pkg/tools/manifest.go` are deleted, not kept beside the levels. `SnapshotSearchableTools` includes every tool whose level is not `full` and that is not ToolSearch, so demoting an old Full built-in to Hidden makes it searchable."
+    },
+    {
+      "line": 391,
+      "text": "`ToolSearch` (`pkg/tools/tools_tool.go`) also searches the skills the calling agent may use (granted or project-authorized, outcome not `deny`, any level including Hidden), with the same keyword ranking. Each result line starts with its kind: `[tool]` or `[skill]`. A skill result gives its name and description and the sentence \"Load it with the Skill tool.\" It does not load the skill and does not change grants or permissions. ToolSearch output is tool text, not a wire schema, so no contract file changes; the tool's description changes to say it finds skills too. `Skill` search stays."
+    },
+    {
+      "line": 411,
+      "text": "- Project skills have no grant list; authority is the workspace mount, as today. Their starting permission is Ask, like every newly added skill (ST-Q3 B). Their starting level is Name and short description."
+    },
+    {
+      "line": 422,
+      "text": "| `config.json` | a process-wide mutex keyed by the cleaned absolute path (as `entity.Store.WithLock` does for records), then the generic sidecar `config.json.lock` (`fileutil.WithFlock(fileutil.SidecarLockPath(path), \u2026)`, the pattern of `pkg/task/store.go`, `pkg/plan/store.go`, `pkg/credentials/store.go`); both are taken **inside** `UpdateConfigFile`, so every caller is covered, including the reload loader (`pkg/gateway/gateway.go::newReloadConfigLoader`) and the self-heal callers (`pkg/agent/project_skill_keys.go::storeNewProjectSkillKeys`), which do not hold `restAPI.configMu` | `func config.UpdateConfigFile(path string, change func(m map[string]any) error, opts ...config.UpdateOption) (ConfigWrite, error)` (the one option today is `config.BeforeRename`, below; revision 9) with `type ConfigWrite struct { Bytes []byte; Committed bool }` (new): takes both locks, reads the current bytes inside them, runs `change` on that document, runs the self-heal (C-2), writes with `fileutil.WriteFileAtomic` only when the bytes differ. All writers go through it: `restAPI.writeConfigJSONLocked`; `pairing_config_write.go::orderedConfigJSONLocked` (its authoritative read, preparation and channel-order check move inside `change`; the channel commit still follows persistence, after the lock is released); the load and reload; `pkg/config/{cli_token_migration,legacy_agents_list,max_tool_iterations,searxng_cleanup,web_search_roles}.go`; `pkg/app/internal/clitoken/clitoken.go::upsertCLIToken`; `pkg/app/internal/onboard/onboard.go::mutateConfigFile`; `pkg/gateway/gateway_boot_roster.go::persistConfigMarkerList`. First creation uses `func config.CreateConfigFileIfAbsent(path string, data []byte) (created bool, err error)` under the same locks, which re-checks absence inside them (`pkg/datamodel/init.go::Init`). `pkg/config/mail_identity.go` and `pkg/onboarding/onboarding.go` write other files and are not `config.json` writers |"
+    },
+    {
+      "line": 442,
+      "text": "**Lock order (R2-01; revision 4: R3-03, R3-04).** `restAPI.configMu` (REST and the system agent's `LockConfigWrites`), then the agent-loop lock (`AgentLoop.mu`), then the `config.json` lock. The `config.json` lock is a leaf: while it is held, nothing takes `configMu`, the agent-loop lock, an entity lock or the `config.json` lock again, and a `change` callback never loads, reloads or saves the config and never calls an agent-loop accessor. A load or reload takes only the `config.json` lock; the gateway's refresh after a REST write runs after `UpdateConfigFile` returned, so it never re-enters it. **The pairing writer is split** (`pkg/gateway/pairing_config_write.go`): the part of `prepareConfigJSONLocked` that reads the agent loop (`a.agentLoop.GetConfig()` for `CopyChannelOrderFrom`) runs first, under `configMu` and before the `config.json` lock, and hands a copied channel order to the `change` callback; only the authoritative disk read, the channel-order check against that disk document and the change run inside `UpdateConfigFile`; the channel commit follows persistence, after the lock is released. The heal's side effects outside `config.json` \u2014 growing `system/known-builtin-skills.json` and removing gone project keys from agent records \u2014 are idempotent and run outside the `config.json` lock after `UpdateConfigFile` returned **without an error**, whether it committed or found nothing to change (so a stop between the `config.json` replace and either effect is finished at the next reconcile, which finds `config.json` already right); they never run after a failed `config.json` write, and neither is described as rolled back. **Each effect is fresh when it runs (revision 6, W4-02); nothing computed before is replayed.** Agent-record cleanup goes record by record through `agentstore.Store.UpdateRaw`: inside that record's own lock it reads the record as stored and the project skills of the record's workspaces through the checked path (`workspaceProjectKeys`, complete), and removes only the project keys that are **still** gone at that moment; with an incomplete list it removes nothing; a key whose skill came back, or an override another writer stored meanwhile, stays. The known-builtins record `system/known-builtin-skills.json` grows only by a locked read and union: under its own path-keyed mutex and sidecar `known-builtin-skills.json.lock` (the same pattern as `config.json`), it re-reads the stored set, writes the union of that set and the built-ins **installed in this run and healed by it** (`installedBuiltins` as `pkg/skillperm/selfheal.go::SelfHeal` computes it today \u2014 never every built-in this process ships, so a shipped built-in whose folder is installed later still counts as new and gets the new-release Allow of C-2, revision 7, R5-02), and writes nothing when that adds nothing; it never writes a set smaller than or older than the stored one. Both locks are leaves, never held together with the `config.json` lock or with each other. One lock may be taken inside the `config.json` lock: the credential store's (`pkg/credentials/store.go`, its mutex and sidecar flock), and only by a `BeforeRename` step (W5-01 below); it is a leaf and never takes the `config.json` lock."
+    },
+    {
+      "line": 581,
+      "text": "| Which folders | For the acting agent and turn: the skill folders of every mount the turn can reach \u2014 the agent's workspace mounts, the turn's work dir when it is a mount root or inside one, and nested mounts (each mount's own `.omnipus/skills` and `.claude/skills`; an outer mount's skill folders stay gated when an inner mount is reached). Computed once per turn by `resolveTurnSkillAuthority`, beside the installed folders, from the outcome (C-11) of key `project:<W>/<slug>` |"
+    },
+    {
+      "line": 1060,
+      "text": "- security-lead reviews before GREEN: the C-11 entry-point inventory, the skill-folder authority change and the project-skill path gate with its kernel rendering and degradation (`pkg/fspolicy`, `pkg/sandbox`, C-25), the one writer rule and the `config.json.lock` sidecar (C-19, review NM-01), the reading of an unrecognised stored trust or permission value as Deny (C-3, CA Q-A), the approval action contract (C-24), the timed allowances that replace Always Allow on every card (C-26, the six review points listed there), the C-12 consent rules, the trust floor and its enforcement at every install and load path (supply chain), the skill policy resolution beside `pkg/tools/compositor.go`, the audit entries (`pkg/audit`), and the `set_config` refusal rows."
+    },
+    {
+      "line": 2008,
+      "text": "### Feature: Round-1 additions (saving, authority, consent, parity)"
+    },
+    {
+      "line": 2683,
+      "text": "| 33 | TestSkillAuthority_FoldersFollowOutcome | Integration Go | S-85, S-86, S-87 | E6/E7 app-level and kernel grant lists |"
+    },
+    {
+      "line": 2731,
+      "text": "**Execution checklist.** Targeted Go tests with `heavy --local` only when needed; `npm run typecheck` (never bare `tsc`); the design-system gate and the full suites run in CI at the cut, which is the authority."
+    },
+    {
+      "line": 3030,
+      "text": "| 8 | ungranted skill folder read by a file tool | refused | refused | Regression: skill authority |"
+    },
+    {
+      "line": 3182,
+      "text": "- **FR-070**: A level change MUST apply from the next turn without evicting loaded definitions; a permission Deny MUST remove the item from the next turn; manifest, search membership and skill menu MUST read one visibility authority, and the skill menu MUST rebuild when an outcome or level changes (C-15)."
+    },
+    {
+      "line": 3335,
+      "text": "| FR-066 | US-2 | S-85, S-86, S-87 | TestSkillAuthority_FoldersFollowOutcome | DOC-010 |"
+    },
+    {
+      "line": 3498,
+      "text": "- Answered by the Chief Architect's check of 549327a69 (`omnipus-coordination/decisions/2026-11-30-ca-1963-spec-amendment-check.md`, 2026-11-30): (1) the audit's old value `unrecognised` and \"never equal\" on `PATCH`: yes (C-2); (2) a stored `Skill` value other than `allow` reads as Deny under FR-098 (C-3 table, Dataset D3 row 19, reset section); (3) the empty-value split: confirmed, reason in C-3; (4) a failed heal write: the heal result is kept in memory with one Error line (C-2, C-19); (5) BE-21-1: a round-21 rider (Riders). Test 72 row (s) needs a rejection that is not Q-UPG1 (an operation's own check); the test author's Q-REWORK-C is assumed A. The spec is frozen for build (header)."
+    },
+    {
+      "line": 3516,
+      "text": "| MAJ-005 Live level changes undefined | One visibility authority; levels apply from next turn without evicting loaded definitions; Deny removes; skill menu rebuilds on change; demoted built-ins searchable | C-15, FR-070, S-91, S-92, D11, ST-12 |"
+    },
+    {
+      "line": 3519,
+      "text": "| MAJ-008 Parity misses create, updates, authoring | Per-path parity table; `create_agent` `skill_policy_changes`; update preservation; category set once for written and copied skills; write-skill sets category; new parity tests | C-10 (pointer), C-21, FR-056, FR-057, FR-077, S-97, S-98, S-103, S-104, ST-15 |"
+    },
+    {
+      "line": 3561,
+      "text": "| 2026-11-25 | Spec gaps (a), (b), (c) found by the test author settled: (a) `PermissionSettings.upgrade_unfinished` with fixed reason codes, from new ledger fields `failures` and `skipped`; a skipped agent is listed only while its record file exists; (b) the Omnipus tools tab's impossible \"levels fail\" partial state replaced by \"tools load, permissions fail\"; (c) `Skill.full_tokens` and `Agent.full_skills_tokens` computed by the server with the turn's estimator and Full-skill selection, warning against `context_window_effective`. New S-130 to S-132, Dataset D18, tests 65 to 67, US-5 AS12, US-10 AS5; FR-079 and FR-084 reworded; traceability updated. Contract files are named here and changed by backend-lead. Sections: C-2, C-14, C-19, API and Data, US-5, US-10, UI Screens and States, BDD Scenarios, TDD plan, Dataset D18, FR-079, FR-084, Traceability Matrix | team-lead ruling, 2026-11-25, on the architect's `/workspace/logs/skills-tools-1519f/arch/spec-gaps-1.md` (options A2, B2, C3) |"
+    },
+    {
+      "line": 3563,
+      "text": "| 2026-11-28 | On-demand review of 106f63ef9 (BLOCK; NM-01 to NM-06) and the test author's seven items, founder rule unchanged: one writer rule for `config.json` (`config.UpdateConfigFile` under `restAPI.configMu` and the generic sidecar `config.json.lock`) and agent records (`agentstore.Store.UpdateRaw` on the entity lock), every read inside the lock (NM-01); no old `Skill` value removed while the skill inventory is incomplete, the kept value applies to every skill without its own value, Error names the cause (NM-02); per-agent `Skill: allow` accepted and not stored, `Skill` optional in complete maps, `ask`/`deny` refused, old package values translated (NM-03); every reader uses the converted view, including `GET/PATCH /security/permissions` (NM-04); the two no-entry audit cases named in C-3, S-33 and DOC-004, disposition pending (NM-05); D13 split into stored/effective/diagnostic/repair columns with rows 14\u201318, SC-010 comparison classes, S-133 setup order (NM-06); Jim and Ray defined, \"cannot be written\", seam `fileutil.SetWriteFaultForTest`, Go signatures of the entries, `auditOldTrustConversion`, C-3 trust-unavailable row, C-8 server refusal. Sections: C-2, C-3, C-8, C-19, C-21, Edge Cases, Security, Prohibitions, S-16, S-33, S-110, S-133, ST-27, tests 49, 69\u201373, Positive controls, Dataset D13, FR-084, SC-008, SC-010, DOC-004, Traceability, Notes for team-lead. IDs kept; tests 72 and 73 new | Team B Skills & Tools architect; ruling `/workspace/logs/skills-tools-1519f/arch/ruling-upgrade-no-marker.md` (revised) |"
+    }
+  ],
+  "scope": "current #2051 spec only; neither historical-spec absence nor product PASS",
+  "product_test_processes": 0,
+  "exit": 0,
+  "standalone_author_case_insensitive": [
+    {
+      "line": 3498,
+      "text": "- Answered by the Chief Architect's check of 549327a69 (`omnipus-coordination/decisions/2026-11-30-ca-1963-spec-amendment-check.md`, 2026-11-30): (1) the audit's old value `unrecognised` and \"never equal\" on `PATCH`: yes (C-2); (2) a stored `Skill` value other than `allow` reads as Deny under FR-098 (C-3 table, Dataset D3 row 19, reset section); (3) the empty-value split: confirmed, reason in C-3; (4) a failed heal write: the heal result is kept in memory with one Error line (C-2, C-19); (5) BE-21-1: a round-21 rider (Riders). Test 72 row (s) needs a rejection that is not Q-UPG1 (an operation's own check); the test author's Q-REWORK-C is assumed A. The spec is frozen for build (header)."
+    },
+    {
+      "line": 3561,
+      "text": "| 2026-11-25 | Spec gaps (a), (b), (c) found by the test author settled: (a) `PermissionSettings.upgrade_unfinished` with fixed reason codes, from new ledger fields `failures` and `skipped`; a skipped agent is listed only while its record file exists; (b) the Omnipus tools tab's impossible \"levels fail\" partial state replaced by \"tools load, permissions fail\"; (c) `Skill.full_tokens` and `Agent.full_skills_tokens` computed by the server with the turn's estimator and Full-skill selection, warning against `context_window_effective`. New S-130 to S-132, Dataset D18, tests 65 to 67, US-5 AS12, US-10 AS5; FR-079 and FR-084 reworded; traceability updated. Contract files are named here and changed by backend-lead. Sections: C-2, C-14, C-19, API and Data, US-5, US-10, UI Screens and States, BDD Scenarios, TDD plan, Dataset D18, FR-079, FR-084, Traceability Matrix | team-lead ruling, 2026-11-25, on the architect's `/workspace/logs/skills-tools-1519f/arch/spec-gaps-1.md` (options A2, B2, C3) |"
+    },
+    {
+      "line": 3563,
+      "text": "| 2026-11-28 | On-demand review of 106f63ef9 (BLOCK; NM-01 to NM-06) and the test author's seven items, founder rule unchanged: one writer rule for `config.json` (`config.UpdateConfigFile` under `restAPI.configMu` and the generic sidecar `config.json.lock`) and agent records (`agentstore.Store.UpdateRaw` on the entity lock), every read inside the lock (NM-01); no old `Skill` value removed while the skill inventory is incomplete, the kept value applies to every skill without its own value, Error names the cause (NM-02); per-agent `Skill: allow` accepted and not stored, `Skill` optional in complete maps, `ask`/`deny` refused, old package values translated (NM-03); every reader uses the converted view, including `GET/PATCH /security/permissions` (NM-04); the two no-entry audit cases named in C-3, S-33 and DOC-004, disposition pending (NM-05); D13 split into stored/effective/diagnostic/repair columns with rows 14\u201318, SC-010 comparison classes, S-133 setup order (NM-06); Jim and Ray defined, \"cannot be written\", seam `fileutil.SetWriteFaultForTest`, Go signatures of the entries, `auditOldTrustConversion`, C-3 trust-unavailable row, C-8 server refusal. Sections: C-2, C-3, C-8, C-19, C-21, Edge Cases, Security, Prohibitions, S-16, S-33, S-110, S-133, ST-27, tests 49, 69\u201373, Positive controls, Dataset D13, FR-084, SC-008, SC-010, DOC-004, Traceability, Notes for team-lead. IDs kept; tests 72 and 73 new | Team B Skills & Tools architect; ruling `/workspace/logs/skills-tools-1519f/arch/ruling-upgrade-no-marker.md` (revised) |"
+    }
+  ],
+  "clarification": "The substring author also matches authority/authoring; only standalone author was examined for an installed-row author rule."
+}

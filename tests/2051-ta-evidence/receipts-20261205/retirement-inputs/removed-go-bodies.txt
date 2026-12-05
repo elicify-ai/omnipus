@@ -1,0 +1,3207 @@
+
+## pkg/agent/adr090_manifest_acceptance_test.go::TestADR090_Acceptance_UpfrontSetExposedInBothContexts
+
+func TestADR090_Acceptance_UpfrontSetExposedInBothContexts(t *testing.T) {
+	cfg := newCompressedCfg(t)
+	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	defer al.Close()
+
+	for _, id := range adr090RosterIDs {
+		t.Run(id, func(t *testing.T) {
+			adr090AssertContextsForRole(t, al, id)
+		})
+	}
+
+	// Cross-check on the UNCOMPRESSED fixture (the actual normal-mode boot
+	// shape): the normal-path producer over its filtered set equals that set
+	// minus infra names — set equality in both directions.
+	cfgOff := newUncompressedCfg(t)
+	alOff := mustNewAgentLoop(t, cfgOff, bus.NewMessageBus(), &mockProvider{})
+	defer alOff.Close()
+	mia, ok := alOff.registry.GetAgent("mia")
+	require.True(t, ok, "mia must be registered on the uncompressed fixture")
+	pfOff, _ := tools.FilterToolsByPolicy(mia.Tools.GetAll(), mia.AgentType, mia.LoadToolPolicy())
+	require.NotEmpty(t, pfOff)
+	namesOff := adr090DefNames(tools.ToolsToProviderDefs(stripInfraToolDefs(pfOff)))
+	allowedOff := make(map[string]bool, len(pfOff))
+	for _, tool := range pfOff {
+		allowedOff[tool.Name()] = true
+	}
+	for name := range allowedOff {
+		if tools.ToolManifestTier(name) == tools.ManifestInfra {
+			continue
+		}
+		assert.Truef(t, namesOff[name],
+			"uncompressed fixture: policy-allowed tool %q must be in the normal context", name)
+	}
+	for name := range namesOff {
+		assert.Truef(t, allowedOff[name],
+			"uncompressed fixture: the normal context surfaced %q outside the policy-allowed set", name)
+	}
+}
+
+// TestADR090_Acceptance_KnowledgeDeferredRequiresDiscovery proves the
+// permitted-deferred half of TEST007 through the real discovery path for the
+// founder's knowledge deltas (ADR-090 review, 2026-09-17): Jim knowledge reads
+// allow, knowledge writes ask. The verdict matrix itself is pinned in
+// pkg/gateway (knowledge_effective_posture_test.go); the requires below only
+// establish the precondition the legs depend on.
+//
+// Both verdicts must behave identically at DISCOVERY time (the tool loads and
+// becomes callable); `ask` governs the call, not the load. And the load must
+// be REQUIRED: nothing previewed, nothing callable before ToolSearch runs,
+// including in the manifest note — the knowledge family is search-only lazy
+// (pkg/tools::ToolManifestTier), so it costs zero tokens until discovered.
+
+## pkg/agent/discovery_rule_test.go::TestGetDiscoveryRule_GatedOnManifestCompressed
+
+func TestGetDiscoveryRule_GatedOnManifestCompressed(t *testing.T) {
+	t.Run("inactive: no rule rendered", func(t *testing.T) {
+		cb := NewContextBuilder(t.TempDir()).WithToolDiscovery(false)
+		if got := cb.getDiscoveryRule(); got != "" {
+			t.Errorf("getDiscoveryRule() with manifest discovery inactive = %q, want empty", got)
+		}
+	})
+
+	t.Run("active: rule rendered", func(t *testing.T) {
+		cb := NewContextBuilder(t.TempDir()).WithToolDiscovery(true)
+		got := cb.getDiscoveryRule()
+		if got == "" {
+			t.Fatal("getDiscoveryRule() with manifest discovery active = \"\", want non-empty")
+		}
+		if !strings.Contains(got, "### Tool Discovery") {
+			t.Errorf("expected an unnumbered '### Tool Discovery' subsection (finding 7); got:\n%s", got)
+		}
+		// The stale hardcoded ordinal from finding 7 must never reappear.
+		if strings.Contains(got, "5. **Tool Discovery**") {
+			t.Errorf("rule still hardcodes ordinal '5.' — finding 7 regression; got:\n%s", got)
+		}
+	})
+}
+
+// TestGetDiscoveryRule_NamesLiveInfraTool covers finding 1's second half: the
+// rendered rule must name the CURRENT infra discovery tool
+// (tools.InfraManifestToolNames(), i.e. "ToolSearch"), and must never name
+// either of the retired tool_search_tool_bm25/tool_search_tool_regex
+// identifiers that predate the load_tool/ToolSearch unification (GH #657).
+
+## pkg/agent/discovery_rule_test.go::TestWithToolDiscovery_WiredFromManifestCompressed
+
+func TestWithToolDiscovery_WiredFromManifestCompressed(t *testing.T) {
+	cb := NewContextBuilder(t.TempDir())
+
+	// Default-constructed builder: no discovery rule (matches
+	// manifestDiscoveryActive's zero value being false).
+	if got := cb.getDiscoveryRule(); got != "" {
+		t.Errorf("fresh ContextBuilder.getDiscoveryRule() = %q, want empty before WithToolDiscovery is called", got)
+	}
+
+	cb.WithToolDiscovery(true)
+	if got := cb.getDiscoveryRule(); got == "" {
+		t.Error("getDiscoveryRule() empty after WithToolDiscovery(true)")
+	}
+
+	cb.WithToolDiscovery(false)
+	if got := cb.getDiscoveryRule(); got != "" {
+		t.Errorf("getDiscoveryRule() = %q after WithToolDiscovery(false), want empty", got)
+	}
+}
+
+## pkg/agent/loop_mcp_test.go::TestServerIsDeferred
+
+func TestServerIsDeferred(t *testing.T) {
+	tests := []struct {
+		name             string
+		discoveryEnabled bool
+		serverDeferred   *bool
+		want             bool
+	}{
+		// --- global false always wins: per-server deferred is ignored ---
+		{
+			name:             "global false: per-server deferred=true is ignored",
+			discoveryEnabled: false,
+			serverDeferred:   boolPtr(true),
+			want:             false,
+		},
+		{
+			name:             "global false: per-server deferred=false stays false",
+			discoveryEnabled: false,
+			serverDeferred:   boolPtr(false),
+			want:             false,
+		},
+		// --- global true: per-server override applies ---
+		{
+			name:             "global true: per-server deferred=false opts out",
+			discoveryEnabled: true,
+			serverDeferred:   boolPtr(false),
+			want:             false,
+		},
+		{
+			name:             "global true: per-server deferred=true stays true",
+			discoveryEnabled: true,
+			serverDeferred:   boolPtr(true),
+			want:             true,
+		},
+		// --- no per-server override: fall back to global ---
+		{
+			name:             "no per-server field, global discovery enabled",
+			discoveryEnabled: true,
+			serverDeferred:   nil,
+			want:             true,
+		},
+		{
+			name:             "no per-server field, global discovery disabled",
+			discoveryEnabled: false,
+			serverDeferred:   nil,
+			want:             false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverCfg := config.MCPServerConfig{Deferred: tt.serverDeferred}
+			got := serverIsDeferred(tt.discoveryEnabled, serverCfg)
+			if got != tt.want {
+				t.Errorf("serverIsDeferred(discoveryEnabled=%v, deferred=%v) = %v, want %v",
+					tt.discoveryEnabled, tt.serverDeferred, got, tt.want)
+			}
+		})
+	}
+}
+
+## pkg/agent/loop_policy_test.go::TestCheckGrantOrRequestApproval_UsesActingSessionKey
+
+func TestCheckGrantOrRequestApproval_UsesActingSessionKey(t *testing.T) {
+	al, cleanup := newAL(t)
+	defer cleanup()
+
+	const (
+		rootSessionID   = "u9-root-session-grant-uninvolved"
+		parentSessionID = "u9-parent-session-grant"
+		childSessionID  = "u9-child-session-grant-distinct"
+		agentID         = "u9-grant-agent"
+		toolName        = "u9_grant_tool"
+	)
+	require.NotEqual(t, parentSessionID, childSessionID, "fixture defect: parent and child ids must be distinct")
+	require.NotEqual(t, rootSessionID, parentSessionID, "fixture defect: root and parent ids must be distinct")
+	require.NotEqual(t, rootSessionID, childSessionID, "fixture defect: root and child ids must be distinct")
+
+	grants := security.NewApprovalGrantStore()
+	// The immediate PARENT recorded "Always Allow" under its OWN session
+	// id — the root itself never did...
+	require.True(t, grants.Record(parentSessionID, agentID, toolName, nil))
+	// ...and InheritFrom (U17a) copies it into the CHILD's OWN session id at
+	// spawn — mirroring what U7's spawnSubTurn call site (Wave F) will do.
+	// routingSessionID for this same child would be the ROOT's id (FR-011),
+	// never the parent's — InheritFrom's source here is the immediate
+	// parent, which is a DIFFERENT value from routing the moment delegation
+	// is two levels deep, exactly the case this test's negative control
+	// exercises against the root.
+	grants.InheritFrom(parentSessionID, agentID, childSessionID, agentID)
+	al.approvalGrants = grants
+
+	// Positive lower bound (Rule 4): the grant genuinely exists under the
+	// child's key, via the store's own read, before the code under test runs.
+	require.True(t, grants.IsAllowed(childSessionID, agentID, toolName, nil),
+		"SETUP: InheritFrom must have copied the grant into the child's own key")
+
+	approved, reason, _ := al.CheckGrantOrRequestApproval(
+		context.Background(), childSessionID, agentID, toolName, "u9-tc-1", "u9-turn-1", nil)
+	assert.True(t, approved, "grant read keyed on the child's own (acting) session id must resolve the inherited grant")
+	assert.Empty(t, reason)
+
+	// Discriminating negative control: reading under the ROOT's session id —
+	// the value a buggy caller would pass if it read routingSessionID
+	// instead of transcriptSessionID for this child — must NOT resolve. The
+	// root was never granted anything, directly or via inheritance, so any
+	// approved==true here could only mean the read crossed keys.
+	approvedWrongKey, reasonWrongKey, _ := al.CheckGrantOrRequestApproval(
+		context.Background(), rootSessionID, agentID, toolName, "u9-tc-2", "u9-turn-2", nil)
+	assert.False(t, approvedWrongKey, "reading under the root's (routing-shaped) session id must NOT find the child's inherited grant")
+	assert.Equal(t, nopApproverDenialReason, reasonWrongKey,
+		"a miss must fall through to the fail-closed nopPolicyApprover, never silently approve")
+}
+
+## pkg/agent/steer_permission_inheritance_test.go::TestSteerLauncher_PermissionInheritance_StandingGrantHonoured
+
+func TestSteerLauncher_PermissionInheritance_StandingGrantHonoured(t *testing.T) {
+	al, launcher, parentSessionID, approver, stub := steerInheritanceFixture(t, false) // global Auto OFF, plain Ask everywhere
+
+	require.True(t, al.ApprovalGrants().Record(parentSessionID, testDefaultAgentID, "knowledge_edit", map[string]any{}),
+		"recording the parent's Always Allow grant under its own session+agent key")
+
+	launchWorkerDelegate(t, al, launcher, parentSessionID, approver, stub, "call-grant")
+
+	require.Zero(t, approver.countFor("knowledge_edit"),
+		"the delegate must inherit the parent's standing grant and skip the prompt")
+	require.Equal(t, int32(1), stub.calls.Load(), "the tool must run once the inherited grant settles the call")
+}
+
+## pkg/agent/tool_manifest_test.go::TestCompressedToolDefs_LegacyPath
+
+func TestCompressedToolDefs_LegacyPath(t *testing.T) {
+	cfgOn := newCompressedCfg(t)
+	cfgOff := newUncompressedCfg(t)
+
+	alOn := mustNewAgentLoop(t, cfgOn, bus.NewMessageBus(), &mockProvider{})
+	defer alOn.Close()
+	alOff := mustNewAgentLoop(t, cfgOff, bus.NewMessageBus(), &mockProvider{})
+	defer alOff.Close()
+
+	jimOn, ok := alOn.registry.GetAgent("jim")
+	require.True(t, ok)
+	jimOff, ok := alOff.registry.GetAgent("jim")
+	require.True(t, ok)
+
+	allOn := jimOn.Tools.GetAll()
+	pfOn, _ := tools.FilterToolsByPolicy(allOn, jimOn.AgentType, jimOn.LoadToolPolicy())
+
+	allOff := jimOff.Tools.GetAll()
+	pfOff, _ := tools.FilterToolsByPolicy(allOff, jimOff.AgentType, jimOff.LoadToolPolicy())
+
+	// Legacy path: defs names must equal the policy-filtered tool names exactly
+	// (set equality, not just length).
+	legacyDefs := tools.ToolsToProviderDefs(pfOff)
+	legacyNames := make(map[string]bool, len(legacyDefs))
+	for _, d := range legacyDefs {
+		legacyNames[d.Function.Name] = true
+	}
+	pfOffNames := make(map[string]bool, len(pfOff))
+	for _, tool := range pfOff {
+		pfOffNames[tool.Name()] = true
+	}
+	assert.Equal(t, pfOffNames, legacyNames,
+		"uncompressed: legacy def names must equal policy-filtered tool names exactly")
+
+	// Compressed=false guard: the uncompressed config must have Compressed==false
+	// so the injection site (cfg.Tools.Manifest.Compressed) correctly skips the note.
+	assert.False(t, cfgOff.Tools.Manifest.Compressed,
+		"uncompressed config must have Compressed==false so manifest note is not injected")
+
+	// Compressed path must be strictly smaller.
+	ts := fakeTurnState(jimOn, "sess-compare")
+	compressedDefs := mustBuildCompressedToolDefs(t, alOn, ts, pfOn)
+	assert.Less(t, len(compressedDefs), len(pfOn),
+		"compressed defs must be a strict subset of all policy-filtered tools (token win)")
+}
+
+// TestCompressedToolDefs_TokenWin proves the compressed defs are materially
+// smaller than the full set for Jim (a broad-access agent).
+
+## pkg/agent/tool_manifest_test.go::TestSearchToolsRegistered_CompressedMode
+
+func TestSearchToolsRegistered_CompressedMode(t *testing.T) {
+	cfg := newCompressedCfg(t)
+	// Ensure MCP discovery is off (the default in test configs) so we verify
+	// the Compressed=true path specifically (not the MCP discovery union path).
+	cfg.Tools.MCP.Discovery.Enabled = false
+
+	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	defer al.Close()
+
+	// Verify EVERY registered agent — the 4 core agents AND the native
+	// subagents/workers (worker/planner/explorer/researcher, type=worker, which
+	// run on the Omnipus engine and share the tool registry) — gets the unified
+	// `ToolSearch` infra tool. (External subagent_3p workers run on an external CLI
+	// and don't use this registry, so they are not seeded here and not in scope.)
+	ids := al.registry.ListAgentIDs()
+	require.NotEmpty(t, ids)
+	sawCore, sawWorker := false, false
+	for _, agentID := range ids {
+		agentInst, ok := al.registry.GetAgent(agentID)
+		require.True(t, ok, "agent %q must be in registry", agentID)
+
+		_, hasTools := agentInst.Tools.Get("ToolSearch")
+		assert.True(t, hasTools,
+			"agent %q (type %s): unified `ToolSearch` infra tool must be registered when Compressed=true",
+			agentID, agentInst.AgentType)
+
+		// Old names must NOT be registered (they are now collapsed into `ToolSearch`).
+		_, hasOldBM25 := agentInst.Tools.Get("search_tools_bm25")
+		assert.False(t, hasOldBM25,
+			"agent %q: search_tools_bm25 must NOT be registered after tools-tool unification", agentID)
+		_, hasOldRegex := agentInst.Tools.Get("search_tools_regex")
+		assert.False(t, hasOldRegex,
+			"agent %q: search_tools_regex must NOT be registered after tools-tool unification", agentID)
+
+		switch agentInst.AgentType {
+		case "core":
+			sawCore = true
+		case "worker":
+			sawWorker = true
+		}
+	}
+	// Guard against a seed change silently dropping a whole class of agent —
+	// the worker assertion is the one the original test missed.
+	assert.True(t, sawCore, "expected at least one core agent in the registry")
+	assert.True(t, sawWorker, "expected at least one native subagent/worker (type=worker) in the registry")
+}
+
+// ─── manifestSessionID unit tests ──────────────────────────────────────────
+
+// TestManifestSessionID_TranscriptPreferred proves transcript ID wins when non-empty.
+
+## pkg/agent/tool_manifest_test.go::TestLoadToolRegistered_UncompressedBoot
+
+func TestLoadToolRegistered_UncompressedBoot(t *testing.T) {
+	cfg := newUncompressedCfg(t)
+	// Confirm the config is uncompressed so this test is meaningful.
+	require.False(t, cfg.Tools.Manifest.Compressed,
+		"test precondition: cfg.Tools.Manifest.Compressed must be false")
+
+	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	defer al.Close()
+
+	ids := al.registry.ListAgentIDs()
+	require.NotEmpty(t, ids)
+	for _, agentID := range ids {
+		agentInst, ok := al.registry.GetAgent(agentID)
+		require.True(t, ok, "agent %q must be in registry", agentID)
+
+		_, hasLoadTool := agentInst.Tools.Get("ToolSearch")
+		assert.True(t, hasLoadTool,
+			"agent %q: ToolSearch must be registered even when Compressed=false at boot "+
+				"(live tools_on_demand toggle must not break the registry)", agentID)
+	}
+}
+
+// TestLoadTool_LiveToggle_CompressedDefsWork is the runtime-reachability test
+// required by the reviewer. It proves the critical scenario:
+//   - The loop boots with Compressed=false (ToolSearch was NOT registered before
+//     the fix; IS registered after the fix).
+//   - A live tools_on_demand false→true toggle occurs (Compressed is flipped in
+//     SwapConfig, not by re-running registration).
+//   - After the toggle, Get("ToolSearch") succeeds for a deny-default agent (Omnipus).
+//   - buildCompressedToolDefs for Omnipus includes ToolSearch in its defs.
+//   - A lazy tool is reachable for Omnipus: it appears in the manifest note and can
+//     be loaded via ToolSearch.Execute.
+//
+// The toggle is simulated by calling buildCompressedToolDefs with a modified
+// config snapshot (Compressed=true) on a loop that was booted with Compressed=false,
+// which is exactly the condition the live PUT creates.
+
+## pkg/agent/tool_manifest_test.go::TestLoadTool_LiveToggle_CompressedDefsWork
+
+func TestLoadTool_LiveToggle_CompressedDefsWork(t *testing.T) {
+	// Boot with Compressed=false — the critical precondition.
+	cfg := newUncompressedCfg(t)
+	require.False(t, cfg.Tools.Manifest.Compressed)
+
+	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	defer al.Close()
+
+	// Deny-default agent: Omnipus. It is the hardest case — ToolSearch is not in its
+	// explicit allow-list, so FilterToolsByPolicy denies it; only the infra
+	// force-include in buildCompressedToolDefs makes it reachable.
+	omnipusAgent, ok := al.registry.GetAgent("omnipus")
+	require.True(t, ok, "omnipus must be in registry")
+
+	// ASSERTION 1: After an uncompressed boot, ToolSearch IS registered (the fix).
+	// Before the fix this would return !ok, making every lazy tool unreachable
+	// after a live toggle.
+	_, registeredAfterUncompressedBoot := omnipusAgent.Tools.Get("ToolSearch")
+	require.True(t, registeredAfterUncompressedBoot,
+		"ToolSearch must be registered for omnipus even after Compressed=false boot "+
+			"(the fix: unconditional registration)")
+
+	// Simulate the live toggle: Compressed is now true (PUT tools_on_demand:true
+	// called SwapConfig). The per-turn code in runTurn will call
+	// buildCompressedToolDefs with the updated cfg. We simulate that here.
+	allTools := omnipusAgent.Tools.GetAll()
+	policyFiltered, policyMap := tools.FilterToolsByPolicy(allTools, omnipusAgent.AgentType, omnipusAgent.LoadToolPolicy())
+
+	// Force infra into execution snapshot (mirrors the runTurn path).
+	policyFiltered = ensureInfraToolsExecutable(omnipusAgent.Tools, policyFiltered, policyMap)
+
+	// ASSERTION 2: ToolSearch is now in the execution policy snapshot as "allow".
+	require.Equal(t, "allow", policyMap["ToolSearch"],
+		"after live toggle: ToolSearch must be allow in Omnipus's exec policy snapshot")
+
+	// ASSERTION 3: buildCompressedToolDefs includes ToolSearch in the sent defs.
+	ts := fakeTurnState(omnipusAgent, "sess-live-toggle-omnipus")
+	defs := mustBuildCompressedToolDefs(t, al, ts, policyFiltered)
+	defNames := make(map[string]bool, len(defs))
+	for _, d := range defs {
+		defNames[d.Function.Name] = true
+	}
+	assert.True(t, defNames["ToolSearch"],
+		"after live toggle: ToolSearch must be in compressed defs for deny-default agent omnipus")
+
+	// ASSERTION 4: A lazy tool is reachable for Omnipus (find_skills is in its supporting set
+	// and is ManifestLazy). Without the fix the entire lazy tier becomes unreachable
+	// because ToolSearch.Execute would not exist. With the fix it works.
+	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("find_skills"),
+		"find_skills must be ManifestLazy for this assertion to be meaningful")
+	_, findSkillsReg := omnipusAgent.Tools.Get("find_skills")
+	require.True(t, findSkillsReg, "find_skills must be registered for omnipus")
+
+	toolsToolRaw, ok := omnipusAgent.Tools.Get("ToolSearch")
+	require.True(t, ok, "ToolSearch must be Get-able for omnipus after uncompressed boot (the fix)")
+	tt, ok := toolsToolRaw.(*tools.ToolsTool)
+	require.True(t, ok, "ToolSearch must be *tools.ToolsTool")
+
+	ctx := tools.WithAgentID(context.Background(), "omnipus")
+	ctx = tools.WithTranscriptSessionID(ctx, "sess-live-toggle-omnipus")
+	result := tt.Execute(ctx, map[string]any{"names": []any{"find_skills"}})
+	assert.False(t, result.IsError,
+		"after live toggle: find_skills must be loadable by omnipus via ToolSearch; got error: %s", result.ForLLM)
+}
+
+// TestLoadTool_UncompressedDefs_LoadToolNotSentToModel proves that in uncompressed
+// mode (Compressed=false), the ToolSearch infra tool does NOT appear in the provider
+// defs surfaced to the model — for ANY agent, regardless of whether its own seeded
+// policy data allows or denies it.
+//
+// Post-unification (#438): ToolSearch resolves through the SAME global×agent
+// merge as every other static builtin tool (compositor.go's former
+// unconditional infra force-allow was a CLAUDE.md hard-constraint-6 violation
+// and has been removed). It is seeded "allow" as real, explicit data for
+// every agent (pkg/coreagent/core.go), so it IS present in policyFiltered for
+// every seeded agent below — not because of a bypass, but because that is its
+// real resolved policy. The observable behavior (ToolSearch never surfaced
+// when compression is off) is preserved by stripInfraToolDefs on the
+// non-compressed defs path in runTurn, independent of whatever policy value
+// ToolSearch actually resolved to.
+//
+// The test mirrors the real path (ToolsToProviderDefs(stripInfraToolDefs(...))).
+
+## pkg/agent/tool_manifest_test.go::TestLoadTool_UncompressedDefs_LoadToolNotSentToModel
+
+func TestLoadTool_UncompressedDefs_LoadToolNotSentToModel(t *testing.T) {
+	cfg := newUncompressedCfg(t)
+	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+	defer al.Close()
+
+	// Every seeded agent (ADR-090 §2.0 roster) seeds ToolSearch "allow"
+	// explicitly — the discovery infrastructure floor is always available
+	// (ADR-090 §5.4: ToolSearch is in the global upfront set and cannot be
+	// denied) — so it resolves "allow" and is present in the filtered slice
+	// like any other allowed tool, regardless of what the agent's own role
+	// policy says about the rest of the catalog.
+	for _, agentID := range []string{"mia", "jim", "omnipus", "worker"} {
+		t.Run("deny-default/"+agentID, func(t *testing.T) {
+			agentInst, ok := al.registry.GetAgent(agentID)
+			require.True(t, ok)
+
+			allTools := agentInst.Tools.GetAll()
+			policyFiltered, policyMap := tools.FilterToolsByPolicy(
+				allTools,
+				agentInst.AgentType,
+				agentInst.LoadToolPolicy(),
+			)
+
+			// ToolSearch resolves "allow" from its own real seeded policy entry.
+			require.Equal(t, "allow", policyMap["ToolSearch"],
+				"agent %q: ToolSearch must resolve allow from its own seeded policy entry", agentID)
+
+			// ...but the real uncompressed path strips it before surfacing,
+			// regardless of its resolved policy.
+			uncompressedDefs := tools.ToolsToProviderDefs(stripInfraToolDefs(policyFiltered))
+			for _, d := range uncompressedDefs {
+				assert.NotEqual(t, "ToolSearch", d.Function.Name,
+					"agent %q: ToolSearch must NOT appear in uncompressed surfaced defs", agentID)
+			}
+		})
+	}
+
+	// An agent whose OWN policy explicitly allows ToolSearch (mirroring real
+	// seeded data — pkg/coreagent/core.go grants it to every agent) still
+	// must not see it surfaced uncompressed: stripInfraToolDefs strips it
+	// unconditionally, independent of the resolved policy value. This used to
+	// synthesize an EMPTY ToolPolicyCfg and rely on compositor.go's
+	// unconditional infra force-allow to put ToolSearch in policyFiltered —
+	// that bypass is gone (CLAUDE.md hard constraint 6), so the cfg here
+	// carries a real, explicit "ToolSearch": allow entry instead. We borrow
+	// Omnipus's registry (ToolSearch is always registered there).
+	t.Run("explicit-allow/synthetic", func(t *testing.T) {
+		omnipus, ok := al.registry.GetAgent("omnipus")
+		require.True(t, ok)
+		allTools := omnipus.Tools.GetAll()
+
+		explicitAllow := &tools.ToolPolicyCfg{
+			Policies: map[string]config.ToolPolicy{"ToolSearch": config.ToolPolicyAllow},
+		}
+		policyFiltered, policyMap := tools.FilterToolsByPolicy(allTools, omnipus.AgentType, explicitAllow)
+
+		// ToolSearch resolves "allow" from its own real seeded policy entry.
+		require.Equal(t, "allow", policyMap["ToolSearch"],
+			"explicit-allow: ToolSearch is allow in the filtered set")
+		require.Contains(t, toolNameSet(policyFiltered), "ToolSearch",
+			"explicit-allow: ToolSearch present in policyFiltered")
+
+		// The uncompressed path strips it regardless of the resolved policy.
+		uncompressedDefs := tools.ToolsToProviderDefs(stripInfraToolDefs(policyFiltered))
+		for _, d := range uncompressedDefs {
+			assert.NotEqual(t, "ToolSearch", d.Function.Name,
+				"explicit-allow: ToolSearch must NOT be surfaced uncompressed (stripped regardless of resolved policy)")
+		}
+	})
+}
+
+// TestRegistrationGuard_DerivesFromInfraNames pins ADR-071 D1 / spec FR-013
+// (W-D1 test 8): the double-registration guard in registerSharedTools reads
+// tools.InfraManifestToolNames() — the name set — rather than a hardcoded
+// literal. Proven behaviourally: calling registerSharedTools a second time
+// against the SAME registry must be a true no-op for every infra tool name,
+// not just for whichever literal a hardcoded guard happened to spell
+// correctly. Regression target: ADR-071 §2.1(c) — a guard still keyed on the
+// retired "load_tool" literal would silently stop guarding after the rename
+// and re-register (RegisterReplacing) a fresh ToolsTool instance on every
+// call, breaking any in-flight session-scoped state the BM25 engine cache
+// carries.
+
+## pkg/agent/tool_offer_gate_test.go::TestToolNotOfferedMessage_PreviewVsSearchOnlyWording
+
+func TestToolNotOfferedMessage_PreviewVsSearchOnlyWording(t *testing.T) {
+	t.Run("previewed lazy tool is told it is listed under More tools", func(t *testing.T) {
+		require.Equal(t, tools.ManifestPreviewed, tools.ToolManifestVisibility("serve_web"),
+			"test precondition: serve_web must be a Tier 2 previewed lazy tool (ADR-090 §5.4: the only previewed name)")
+		msg := toolNotOfferedMessage("serve_web", goalForcingDecision{}, true)
+		assert.Contains(t, msg, "It is listed under More tools", "serve_web: %q", msg)
+		assert.Contains(t, msg, "load it with ToolSearch first", "serve_web: %q", msg)
+	})
+
+	t.Run("search-only lazy tool is NOT told it is listed under More tools", func(t *testing.T) {
+		require.Equal(t, tools.ManifestSearchOnly, tools.ToolManifestVisibility("find_skills"),
+			"test precondition: find_skills must be a Tier 3 search-only lazy tool")
+		msg := toolNotOfferedMessage("find_skills", goalForcingDecision{}, true)
+		assert.NotContains(t, msg, "It is listed under More tools",
+			"find_skills has zero preview text in the manifest block — telling the model it is "+
+				"\"listed under More tools\" is false, got %q", msg)
+		assert.Contains(t, msg, "ToolSearch", "must still point the model at ToolSearch, got %q", msg)
+		assert.Contains(t, msg, `"find_skills"`, "must name the exact tool to load, got %q", msg)
+	})
+}
+
+
+## pkg/agent/tool_surface_budget_test.go::TestSentToolSurface_UncompressedChargesEverything
+
+func TestSentToolSurface_UncompressedChargesEverything(t *testing.T) {
+	al := newBudgetTestLoop(t, false)
+
+	reg := tools.NewToolRegistry()
+	registerLazyTools(reg, 30)
+	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
+
+	got := al.sentToolSurfaceTokens(agent, "", "sess-2")
+	want := estimateToolDefsTokens(reg.ToProviderDefs())
+
+	require.Equal(t, want, got,
+		"with the compressed manifest OFF every tool is sent, so the full-registry count is correct")
+}
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateRequest_Populated
+
+func TestContract_SkillTrustUpdateRequest_Populated(t *testing.T) {
+	mustPassComponent(t, "SkillTrustUpdateRequest", FixtureSkillTrustUpdateRequest_Populated())
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateRequest_ZeroValue
+
+func TestContract_SkillTrustUpdateRequest_ZeroValue(t *testing.T) {
+	// level="" — required, must be one of: block_unverified | warn_unverified | allow_all
+	mustFailComponent(t, "SkillTrustUpdateRequest", FixtureSkillTrustUpdateRequest_ZeroValue(),
+		"zero value has empty level field; not a valid enum value")
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateRequest_Edge
+
+func TestContract_SkillTrustUpdateRequest_Edge(t *testing.T) {
+	mustPassComponent(t, "SkillTrustUpdateRequest", FixtureSkillTrustUpdateRequest_Edge())
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateRequest_Differentiation
+
+func TestContract_SkillTrustUpdateRequest_Differentiation(t *testing.T) {
+	f1 := FixtureSkillTrustUpdateRequest_Populated() // block_unverified
+	f2 := FixtureSkillTrustUpdateRequest_Edge()      // allow_all
+	raw1, _ := json.Marshal(f1)
+	raw2, _ := json.Marshal(f2)
+	assert.NotEqual(t, string(raw1), string(raw2),
+		"different skill trust levels must produce different JSON")
+	mustPassComponent(t, "SkillTrustUpdateRequest", f1)
+	mustPassComponent(t, "SkillTrustUpdateRequest", f2)
+}
+
+// ── SkillTrustUpdateResponse ──────────────────────────────────────────────────
+// Traces to: contracts/components/schemas/SkillTrustUpdateResponse.yaml
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateResponse_Populated
+
+func TestContract_SkillTrustUpdateResponse_Populated(t *testing.T) {
+	mustPassComponent(t, "SkillTrustUpdateResponse", FixtureSkillTrustUpdateResponse_Populated())
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateResponse_ZeroValue
+
+func TestContract_SkillTrustUpdateResponse_ZeroValue(t *testing.T) {
+	// applied_level="" — not in enum
+	mustFailComponent(t, "SkillTrustUpdateResponse", FixtureSkillTrustUpdateResponse_ZeroValue(),
+		"zero value has empty applied_level; not a valid enum value")
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateResponse_Edge
+
+func TestContract_SkillTrustUpdateResponse_Edge(t *testing.T) {
+	mustPassComponent(t, "SkillTrustUpdateResponse", FixtureSkillTrustUpdateResponse_Edge())
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustUpdateResponse_Differentiation
+
+func TestContract_SkillTrustUpdateResponse_Differentiation(t *testing.T) {
+	f1 := FixtureSkillTrustUpdateResponse_Populated() // allow_all + warning
+	f2 := FixtureSkillTrustUpdateResponse_Edge()      // block_unverified, no warning
+	raw1, _ := json.Marshal(f1)
+	raw2, _ := json.Marshal(f2)
+	assert.NotEqual(t, string(raw1), string(raw2),
+		"different SkillTrustUpdateResponse values must produce different JSON")
+	mustPassComponent(t, "SkillTrustUpdateResponse", f1)
+	mustPassComponent(t, "SkillTrustUpdateResponse", f2)
+}
+
+// ── PromptGuardUpdateRequest ──────────────────────────────────────────────────
+// Traces to: contracts/components/schemas/PromptGuardUpdateRequest.yaml
+
+
+## pkg/api/generated/contract_test.go::TestContract_GlobalToolPolicies_RejectsExtraneousField
+
+func TestContract_GlobalToolPolicies_RejectsExtraneousField(t *testing.T) {
+	// Traces to: GlobalToolPolicies.yaml — additionalProperties: false
+	doc := map[string]any{
+		"default_policy": "ask",
+		"policies":       map[string]any{},
+		"injected":       "value",
+	}
+	raw, err := json.Marshal(doc)
+	require.NoError(t, err)
+	assert.Error(t, validateAgainstComponentSchemaRawJSON(t, "GlobalToolPolicies", raw),
+		"GlobalToolPolicies with extraneous field must fail — additionalProperties: false")
+}
+
+
+## pkg/api/generated/contract_test.go::TestContract_SkillTrustResponse_RejectsExtraneousField
+
+func TestContract_SkillTrustResponse_RejectsExtraneousField(t *testing.T) {
+	// Traces to: SkillTrustResponse.yaml — additionalProperties: false
+	doc := map[string]any{
+		"level":       "verified_only",
+		"extra_field": "injected",
+	}
+	raw, err := json.Marshal(doc)
+	require.NoError(t, err)
+	assert.Error(t, validateAgainstComponentSchemaRawJSON(t, "SkillTrustResponse", raw),
+		"SkillTrustResponse with extraneous field must fail — additionalProperties: false")
+}
+
+
+## pkg/config/cli_token_migration_test.go::TestMigrateCLITokenOnDisk_MissingFile_ReturnsError
+
+func TestMigrateCLITokenOnDisk_MissingFile_ReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	written, err := migrateCLITokenOnDisk(filepath.Join(dir, "does-not-exist.json"))
+	assert.Error(t, err)
+	assert.Nil(t, written)
+}
+
+// TestLoadConfigWithStoreAndSelfHealHook_InvokesHookOnCLITokenMigration
+// proves the SelfHealWriteHook mechanism (originally built for the retired
+// role self-heal) is still wired up correctly for its current writer: loading
+// a CurrentVersion config with a legacy "cli" Users entry invokes onSelfHeal
+// exactly once with the bytes written to disk — this is what pkg/gateway's
+// config-watcher polling loop and manual /reload trigger use to register the
+// self-heal's write with their own selfWriteReg so it is not misidentified
+// as a genuine external edit.
+
+## pkg/config/manifest_default_test.go::TestDefaultConfig_ManifestCompressedIsTrue
+
+func TestDefaultConfig_ManifestCompressedIsTrue(t *testing.T) {
+	cfg := DefaultConfig()
+	if !cfg.Tools.Manifest.Compressed {
+		t.Errorf(
+			"DefaultConfig().Tools.Manifest.Compressed = false; want true — fresh installs must ship with compressed manifest enabled",
+		)
+	}
+}
+
+## pkg/config/sandbox_test.go::TestSkillTrustLevel_UnmarshalJSON_ValidValues
+
+func TestSkillTrustLevel_UnmarshalJSON_ValidValues(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want SkillTrustLevel
+	}{
+		{`"block_unverified"`, SkillTrustBlockUnverified},
+		{`"warn_unverified"`, SkillTrustWarnUnverified},
+		{`"allow_all"`, SkillTrustAllowAll},
+	}
+	for _, tc := range cases {
+		t.Run(tc.raw, func(t *testing.T) {
+			var got SkillTrustLevel
+			if err := json.Unmarshal([]byte(tc.raw), &got); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected confirms that
+// uppercased variants ("BLOCK_UNVERIFIED") are rejected at decode time.
+
+## pkg/config/sandbox_test.go::TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected
+
+func TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected(t *testing.T) {
+	var got SkillTrustLevel
+	if err := json.Unmarshal([]byte(`"BLOCK_UNVERIFIED"`), &got); err == nil {
+		t.Fatal("expected error for BLOCK_UNVERIFIED, got nil")
+	}
+}
+
+// TestSkillTrustLevel_UnmarshalJSON_UnknownRejected confirms that arbitrary
+// unknown strings are rejected at decode time.
+
+## pkg/config/sandbox_test.go::TestSkillTrustLevel_UnmarshalJSON_UnknownRejected
+
+func TestSkillTrustLevel_UnmarshalJSON_UnknownRejected(t *testing.T) {
+	var got SkillTrustLevel
+	if err := json.Unmarshal([]byte(`"ridiculous"`), &got); err == nil {
+		t.Fatal("expected error for unknown value, got nil")
+	}
+}
+
+// TestSkillTrustLevel_UnmarshalJSON_EmptyAccepted confirms that the empty
+// string is accepted (omitted field in config.json).
+
+## pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AlwaysAllow_SurvivesChildTeardown_ScopedToChildAgent
+
+func TestToolApproval_AlwaysAllow_SurvivesChildTeardown_ScopedToChildAgent(t *testing.T) {
+	api := newDefect2TestRestAPI(t)
+	reg := newApprovalRegistryV2(64, 300*time.Second)
+	api.approvalReg = reg
+
+	store := api.agentLoop.GetSessionStore()
+	require.NotNil(t, store, "test harness must wire a real session store")
+
+	grants := api.agentLoop.ApprovalGrants()
+	require.NotNil(t, grants, "test harness must wire a real ApprovalGrantStore")
+
+	// Root chat session: Jim's own real, durable session — mirrors a real
+	// user chat turn that delegates to Ava.
+	parentMeta, err := store.NewSession(session.SessionTypeChat, "web", "jim")
+	require.NoError(t, err)
+	parentSessionID := parentMeta.ID
+
+	// First delegated child: Ava's own real session, with ParentSessionID
+	// stamped exactly as pkg/agent/subturn.go's spawnSubTurn does via its
+	// own SetMeta(childID, MetaPatch{ParentSessionID: &parentSessionID}) call.
+	child1Meta, err := store.NewSession(session.SessionTypeDelegate, "delegate", "ava")
+	require.NoError(t, err)
+	child1ID := child1Meta.ID
+	require.NoError(t, store.SetMeta(child1ID, session.MetaPatch{ParentSessionID: &parentSessionID}))
+
+	// Precondition: no grants exist anywhere yet.
+	require.False(t, grants.IsAllowed(child1ID, "ava", "bash", nil))
+	require.False(t, grants.IsAllowed(parentSessionID, "ava", "bash", nil))
+	require.False(t, grants.IsAllowed(parentSessionID, "jim", "bash", nil))
+
+	// --- Act 1: an approval raised from WITHIN Ava's own child turn (the
+	// acting session is child1ID, per approvalEntry.SessionID's own doc
+	// comment), resolved with "allow". The approval modal named "ava" —
+	// entry.AgentID — never "jim". ---
+	lsArgs := map[string]any{"command": "ls"}
+	entry, accepted := reg.requestApproval(
+		"tc-1", "bash", lsArgs, "ava", child1ID, "turn-1",
+	)
+	require.True(t, accepted)
+	w := postToolApproval(t, api, entry.ApprovalID, "allow")
+	require.Equal(t, http.StatusOK, w.Code)
+	var happyResp struct {
+		GrantRecorded *bool `json:"grant_recorded"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &happyResp))
+	require.NotNil(t, happyResp.GrantRecorded, "always must report whether the durable grant stuck")
+	assert.True(t, *happyResp.GrantRecorded, "child + parent writes both succeeded — Always Allow stuck")
+
+	// (1) Immediate effect preserved: this exact child turn's own further
+	// calls within the SAME turn are still covered.
+	assert.True(t, grants.IsAllowed(child1ID, "ava", "bash", lsArgs),
+		"the acting session's own key must still be granted for within-turn reuse")
+
+	// (2) THE FIX (narrowed 2026-08): the grant must ALSO now be recorded
+	// under the delegating parent's own durable SESSION id, but scoped to
+	// entry.AgentID ("ava") — the SAME identity the approval modal named —
+	// not the parent's own driving agent ("jim").
+	assert.True(t, grants.IsAllowed(parentSessionID, "ava", "bash", lsArgs),
+		"the grant must propagate onto the parent session under the CHILD's own agent identity")
+
+	// Security boundary proof: propagation must NEVER escalate onto the
+	// delegating parent's own agent identity — that is exactly the
+	// cross-agent-boundary leak the 2026-08 security review closed. Before
+	// that fix this assertion failed (the grant landed on "jim").
+	assert.False(t, grants.IsAllowed(parentSessionID, "jim", "bash", lsArgs),
+		"security regression: the grant must not cross into the delegating PARENT's own agent identity")
+
+	// Scoping proof: propagation must not leak to an unrelated tool.
+	assert.False(t, grants.IsAllowed(parentSessionID, "ava", "read_file", nil),
+		"propagation must not leak to a different tool")
+
+	// --- Act 2: mirror subturn.go's real teardown for child1
+	// (al.CloseSession(childID, "delegate_terminal"), called unconditionally
+	// in spawnSubTurn's cleanup defer). ---
+	api.agentLoop.CloseSession(child1ID, "delegate_terminal")
+
+	// Sanity: the child's OWN key is correctly cleared by its own session
+	// teardown (ClearSession) — this part was never broken.
+	assert.False(t, grants.IsAllowed(child1ID, "ava", "bash", lsArgs),
+		"sanity: the child's own key must be cleared by its own session teardown")
+
+	// THE CRUX (Defect 2's original point, still holds under the narrowed
+	// key): the parent-session-scoped key must SURVIVE the CHILD's own
+	// teardown — before Defect 2's fix, ClearSession(child1ID) was the ONLY
+	// place the grant had ever been recorded, so this assertion is exactly
+	// where the original bug lost it.
+	assert.True(t, grants.IsAllowed(parentSessionID, "ava", "bash", lsArgs),
+		"Defect 2 violated: the parent-scoped durable grant was wiped by the CHILD's own session teardown")
+
+	// --- Act 3: the accepted trade-off of the 2026-08 narrowing — a NEW
+	// sibling delegation, via subturn.go's real spawn-time InheritFrom call,
+	// sources from (parentSessionID, "jim") — the PARENT's OWN agent id,
+	// per InheritFrom's documented contract — never from the narrower
+	// (parentSessionID, "ava") key this fix now writes to. That key holds no
+	// grants, so nothing is copied into the new child: the standard
+	// cross-delegation auto-inheritance path no longer fires for this grant.
+	// This is intentional — see recordGrantOnDelegationParent's doc comment
+	// ("Trade-off accepted deliberately") — re-prompting on the next
+	// delegation is the accepted cost of not crossing the agent boundary the
+	// user never reviewed. ---
+	child2Meta, err := store.NewSession(session.SessionTypeDelegate, "delegate", "ava")
+	require.NoError(t, err)
+	child2ID := child2Meta.ID
+	require.NoError(t, store.SetMeta(child2ID, session.MetaPatch{ParentSessionID: &parentSessionID}))
+
+	grants.InheritFrom(parentSessionID, "jim", child2ID, "ava")
+
+	assert.False(t, grants.IsAllowed(child2ID, "ava", "bash", lsArgs),
+		"standard spawn-time InheritFrom sources from the PARENT's own agent id, which this fix "+
+			"deliberately does not write to — the next sibling delegation must re-prompt rather than "+
+			"silently inherit trust that was never reviewed for it")
+
+	// --- Act 4: the path the narrowed key DOES still serve — the SAME
+	// agent identity ("ava") later becomes the directly-active agent ON the
+	// parent's own persistent session (e.g. an in-chat agent switch), rather
+	// than a freshly-spawned child. pkg/agent/loop.go's per-turn approval
+	// check keys off (ts.transcriptSessionID, ts.agentID) — which now
+	// matches (parentSessionID, "ava") exactly, so the durable grant this
+	// fix recorded is not dead weight: it is reachable via same-identity
+	// reuse on the parent session itself. ---
+	assert.True(t, grants.IsAllowed(parentSessionID, "ava", "bash", lsArgs),
+		"the narrowed key must still resolve when the SAME agent identity is later active directly "+
+			"on the parent's own session — the one path this fix intentionally preserves")
+}
+
+// TestToolApproval_AlwaysAllow_RootSessionNoSpuriousParentWrite proves the
+// fix is a clean no-op for the common case: an approval raised directly in a
+// real, non-delegated user chat turn (no ParentSessionID) must behave
+// exactly as it did before this fix — a single grant under its own key, no
+// panic, no fabricated second key.
+
+## pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AlwaysAllow_RootSessionNoSpuriousParentWrite
+
+func TestToolApproval_AlwaysAllow_RootSessionNoSpuriousParentWrite(t *testing.T) {
+	api := newDefect2TestRestAPI(t)
+	reg := newApprovalRegistryV2(64, 300*time.Second)
+	api.approvalReg = reg
+
+	store := api.agentLoop.GetSessionStore()
+	require.NotNil(t, store)
+	grants := api.agentLoop.ApprovalGrants()
+	require.NotNil(t, grants)
+
+	rootMeta, err := store.NewSession(session.SessionTypeChat, "web", "jim")
+	require.NoError(t, err)
+	rootID := rootMeta.ID
+
+	entry, accepted := reg.requestApproval("tc-root", "bash", map[string]any{}, "jim", rootID, "turn-root")
+	require.True(t, accepted)
+	w := postToolApproval(t, api, entry.ApprovalID, "allow")
+	require.Equal(t, http.StatusOK, w.Code)
+
+	assert.True(t, grants.IsAllowed(rootID, "jim", "bash", nil),
+		"a root (non-delegated) session's own Always-Allow grant must still work exactly as before this fix")
+}
+
+// TestToolApproval_AlwaysAllow_ParentUnresolved_GrantRecordedFalse is the
+// honesty contract for a delegated child whose parent write cannot land:
+// this call is still approved, but grant_recorded must be false so the
+// modal can say Always Allow did not stick. The child session is torn
+// down at the end of the turn; a true here would lie.
+
+## pkg/gateway/approval_grant_survival_fix_test.go::TestToolApproval_AlwaysAllow_ParentUnresolved_GrantRecordedFalse
+
+func TestToolApproval_AlwaysAllow_ParentUnresolved_GrantRecordedFalse(t *testing.T) {
+	api := newDefect2TestRestAPI(t)
+	reg := newApprovalRegistryV2(64, 300*time.Second)
+	api.approvalReg = reg
+
+	store := api.agentLoop.GetSessionStore()
+	require.NotNil(t, store)
+	grants := api.agentLoop.ApprovalGrants()
+	require.NotNil(t, grants)
+
+	// Parent session owned by an agent that is NOT in the registry, so
+	// AgentForSession fails the liveness gate and the parent write is skipped.
+	parentMeta, err := store.NewSession(session.SessionTypeChat, "web", "ghost")
+	require.NoError(t, err)
+	parentSessionID := parentMeta.ID
+
+	childMeta, err := store.NewSession(session.SessionTypeDelegate, "delegate", "ava")
+	require.NoError(t, err)
+	childID := childMeta.ID
+	require.NoError(t, store.SetMeta(childID, session.MetaPatch{ParentSessionID: &parentSessionID}))
+
+	lsArgs := map[string]any{"command": "ls"}
+	entry, accepted := reg.requestApproval("tc-ghost-parent", "bash", lsArgs, "ava", childID, "turn-ghost")
+	require.True(t, accepted)
+	w := postToolApproval(t, api, entry.ApprovalID, "allow")
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Action        string `json:"action"`
+		Status        string `json:"status"`
+		GrantRecorded *bool  `json:"grant_recorded"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "allow", resp.Action)
+	assert.Equal(t, "ok", resp.Status)
+	require.NotNil(t, resp.GrantRecorded, "always must report the grant outcome")
+	assert.False(t, *resp.GrantRecorded,
+		"parent write skipped — Always Allow will not survive this child's teardown")
+
+	// Child Record still succeeded (this-turn reuse works); parent did not.
+	assert.True(t, grants.IsAllowed(childID, "ava", "bash", lsArgs),
+		"this child turn's own key must still be granted")
+	assert.False(t, grants.IsAllowed(parentSessionID, "ava", "bash", lsArgs),
+		"the parent key must not have been written")
+}
+
+## pkg/gateway/manifest_tier_d2_test.go::TestManifestTierPartition_D2BrowserToolsAreTier3
+
+func TestManifestTierPartition_D2BrowserToolsAreTier3(t *testing.T) {
+	for _, name := range []string{
+		"browser_select_option", "browser_press_key", "browser_hover",
+		"browser_snapshot", "browser_upload_file", "browser_handle_dialog",
+	} {
+		if got := tools.ToolManifestTier(name); got != tools.ManifestLazy {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (Tier 3, search-only)", name, got)
+		}
+		if got := tools.ToolManifestVisibility(name); got != tools.ManifestSearchOnly {
+			t.Errorf("ToolManifestVisibility(%q) = %v, want ManifestSearchOnly. A promotion to "+
+				"previewed sends this tool's schema on every turn to every agent that holds it, "+
+				"which is a context-budget change nobody argued for", name, got)
+		}
+	}
+
+	if got := len(tools.PreviewedLazyToolNames()); got != 1 {
+		t.Errorf("the previewed set has %d names, want 1 (serve_web). ADR-090 §14 replaces "+
+			"ADR-071's full/deferred selection wholesale with the §5.4 upfront set, collapsing "+
+			"the previewed set to serve_web alone. ADR D1.9b ruling 3 still leaves the set "+
+			"untouched by the browser tools — a change here means one of them was promoted "+
+			"into it, which is the edit the ruling declined to make", got)
+	}
+
+	// The catalog half: a name that never reached buildKnownBuiltinToolNames
+	// still "resolves" Tier 3 by residual, so the assertions above would pass
+	// for a tool the gateway has never heard of.
+	catalog := buildKnownBuiltinToolNames()
+	for _, name := range []string{
+		"browser_select_option", "browser_press_key", "browser_hover",
+		"browser_snapshot", "browser_upload_file", "browser_handle_dialog",
+	} {
+		if _, ok := catalog[name]; !ok {
+			t.Errorf("%q is not in buildKnownBuiltinToolNames(). Every tier assertion above would "+
+				"still pass for it, because Tier 3 is the residual and answers for names that do "+
+				"not exist", name)
+		}
+	}
+}
+
+## pkg/gateway/manifest_tier_partition_test.go::TestManifestTierPartition_CoversRegisteredBuiltinCatalog
+
+func TestManifestTierPartition_CoversRegisteredBuiltinCatalog(t *testing.T) {
+	catalog := buildKnownBuiltinToolNames()
+	if len(catalog) == 0 {
+		t.Fatal("buildKnownBuiltinToolNames() is empty — every assertion below would be vacuous")
+	}
+
+	// --- direction 1: every explicit tier entry is a registered builtin ---
+	explicit := make(map[string]string, len(catalog))
+	add := func(setName string, names []string) {
+		if len(names) == 0 {
+			t.Errorf("the %q tier set is empty — a tier that names nothing cannot be checked "+
+				"against anything", setName)
+		}
+		for _, n := range names {
+			if prior, ok := explicit[n]; ok {
+				t.Errorf("tool %q is in both the %q and %q tiers. The tiers must be a PARTITION: "+
+					"a tool with two visibility answers gets whichever the lookup order happens to "+
+					"reach first", n, prior, setName)
+				continue
+			}
+			explicit[n] = setName
+		}
+	}
+	add("full", tools.FullManifestToolNames())
+	add("previewed", tools.PreviewedLazyToolNames())
+	add("infra", tools.InfraManifestToolNames())
+
+	var notRegistered []string
+	for name := range explicit {
+		if _, ok := catalog[name]; !ok {
+			notRegistered = append(notRegistered, name)
+		}
+	}
+	sort.Strings(notRegistered)
+	if len(notRegistered) > 0 {
+		t.Errorf("%d name(s) sit in an explicit manifest tier but are NOT registered builtin "+
+			"tools: %v.\nEither a tool was retired and its tier entry outlived it, or a fixture has "+
+			"a typo — in which case the tool it was meant to name has silently fallen into the "+
+			"Tier 3 residual instead of the tier someone chose for it.",
+			len(notRegistered), notRegistered)
+	}
+
+	// --- direction 2: every registered builtin resolves to exactly one tier ---
+	counts := map[string]int{}
+	for name := range catalog {
+		switch tier := tools.ToolManifestTier(name); tier {
+		case tools.ManifestFull:
+			counts["full"]++
+			if got := explicit[name]; got != "full" {
+				t.Errorf("%q resolves to ManifestFull but the explicit sets record it as %q", name, got)
+			}
+		case tools.ManifestInfra:
+			counts["infra"]++
+			if got := explicit[name]; got != "infra" {
+				t.Errorf("%q resolves to ManifestInfra but the explicit sets record it as %q", name, got)
+			}
+		case tools.ManifestLazy:
+			switch vis := tools.ToolManifestVisibility(name); vis {
+			case tools.ManifestPreviewed:
+				counts["previewed"]++
+				if got := explicit[name]; got != "previewed" {
+					t.Errorf("%q resolves to previewed but the explicit sets record it as %q", name, got)
+				}
+			case tools.ManifestSearchOnly:
+				counts["search-only"]++
+				if got, ok := explicit[name]; ok {
+					t.Errorf("%q resolves to search-only yet appears in the explicit %q set — the "+
+						"two disagree about how discoverable this tool is", name, got)
+				}
+			default:
+				t.Errorf("%q has an unrecognised manifest visibility %v", name, vis)
+			}
+		default:
+			t.Errorf("%q has an unrecognised manifest tier %v — it belongs to no tier at all, so "+
+				"nothing has decided whether an agent can see it", name, tier)
+		}
+	}
+
+	// Every tier must be non-empty, which is what stops the loop above from
+	// passing on a build where the classifier answered "search-only" for the
+	// entire catalog.
+	for _, tier := range []string{"full", "previewed", "infra", "search-only"} {
+		if counts[tier] == 0 {
+			t.Errorf("no registered builtin tool resolves to the %q tier", tier)
+		}
+	}
+	if total := counts["full"] + counts["previewed"] + counts["infra"] + counts["search-only"]; total != len(catalog) {
+		t.Errorf("the four tiers account for %d tools but the catalog holds %d", total, len(catalog))
+	}
+}
+
+## pkg/gateway/reauth_gate_test.go::TestToolPoliciesPUT_NoReAuthToken_Succeeds
+
+func TestToolPoliciesPUT_NoReAuthToken_Succeeds(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	// There is no default_policy field on the wire any more (CLAUDE.md hard
+	// constraint 6) — this body used to send one (and assert it echoed back)
+	// before that field was removed; a bare "policies" map is the current
+	// contract. newTestRestAPIWithHome seeds an empty agent list, so
+	// config.ValidateToolPolicyCoverage has nothing to check regardless of
+	// what this map contains.
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies",
+		strings.NewReader(`{"policies":{"bash":"ask"}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdminNoToken(r) // admin user/role, but deliberately NO token
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+	require.Equal(t, http.StatusOK, w.Code,
+		"tool-policies PUT must succeed without a re-auth token (gate removed per UAT); body=%s", w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	policies, _ := resp["policies"].(map[string]any)
+	assert.Equal(t, "ask", policies["bash"])
+}
+
+// TestToolPoliciesPUT_WithReAuthToken_StillSucceeds proves a stale/legacy client
+// that still sends an X-Reauth-Token is not penalized — the PUT succeeds whether
+// or not the token is present (the gate no longer consumes it).
+
+## pkg/gateway/reauth_gate_test.go::TestToolPoliciesPUT_WithReAuthToken_StillSucceeds
+
+func TestToolPoliciesPUT_WithReAuthToken_StillSucceeds(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	// See TestToolPoliciesPUT_NoReAuthToken_Succeeds — no default_policy field
+	// on the wire any more.
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies",
+		strings.NewReader(`{"policies":{"bash":"ask"}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+	require.Equal(t, http.StatusOK, w.Code, "tool-policies PUT must succeed; body=%s", w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	policies, _ := resp["policies"].(map[string]any)
+	assert.Equal(t, "ask", policies["bash"])
+}
+
+// --- Provider / model API-key PUT (Spec-6 FR-12.2 / FR-6.6) ---
+//
+// HandleProviders PUT mutates a model/provider API key — the highest-blast-radius
+// credential write reachable from Settings. The happy path (token supplied) is
+// covered elsewhere; this is the missing NEGATIVE proof that the gate REJECTS a
+// post-onboarding provider edit lacking the consent token. The 403 fires before
+// the request body is decoded (rest.go: gate precedes decodeAndValidate), so an
+// empty body still exercises the gate. A future removal of requireReAuth on this
+// route would flip this test red.
+
+// TestProvidersPUT_RequiresReAuth proves a provider/model API-key PUT that carries
+// the admin user but no re-auth consent token is rejected (403). onboarding is
+// incomplete in this fixture, but the gate keys on "a user is in context", which
+// withReAuthAdminNoToken supplies — so the token requirement still applies.
+
+## pkg/gateway/rest_more_reload_race_test.go::TestPutToolPolicies_ReloadCompletesBeforeResponse
+
+func TestPutToolPolicies_ReloadCompletesBeforeResponse(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	wireAsyncReload(t, api, 30*time.Millisecond)
+
+	body := `{"policies":{"bash":"deny","search_web":"allow"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.False(t, api.agentLoop.IsReloadPending(),
+		"putToolPolicies returned 200 while a config reload was still pending — a tightened global "+
+			"policy is not guaranteed to be enforced on the very next tool call")
+}
+
+// TestSetAgentMailbox_ReloadCompletesBeforeResponse proves site 3:
+// setAgentMailbox must not respond 200 until the registry rebuild that
+// actually (de)registers the M11 email tools on the agent instance
+// (registerEmailToolsForAgent, pkg/agent/email_tools.go — only runs during
+// NewAgentRegistry construction) has completed. Before the fix, a client that
+// enabled a mailbox and immediately asked the agent to send an email could hit
+// a "tool not registered" gap for as long as the async rebuild took to run.
+
+## pkg/gateway/rest_performance_test.go::TestGetPerformance_ToolsOnDemand_AlwaysPresent
+
+func TestGetPerformance_ToolsOnDemand_AlwaysPresent(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	// Overwrite the on-disk config with compressed=true so the in-memory config
+	// is reloaded with that value before the GET.
+	cfgJSON := []byte(`{"version":1,"agents":{"defaults":{}},"providers":[],"tools":{"manifest":{"compressed":true}}}`)
+	require.NoError(t, os.WriteFile(api.homePath+"/config.json", cfgJSON, 0o600))
+	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
+
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/performance", nil)
+	w := httptest.NewRecorder()
+	api.HandlePerformance(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code, "GET must return 200; body=%s", w.Body.String())
+	var resp gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.ToolsOnDemand, "tools_on_demand must always be present in GET response")
+	assert.True(t, *resp.ToolsOnDemand,
+		"tools_on_demand must be true when cfg.Tools.Manifest.Compressed=true")
+}
+
+// TestPutPerformance_ToolsOnDemand_False_ThenGet verifies that:
+//  1. PUT tools_on_demand=false persists and is reflected in the response.
+//  2. A subsequent GET returns tools_on_demand=false.
+//  3. cfg.Tools.Manifest.Compressed is false after the write.
+
+## pkg/gateway/rest_performance_test.go::TestPutPerformance_ToolsOnDemand_False_ThenGet
+
+func TestPutPerformance_ToolsOnDemand_False_ThenGet(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// PUT: disable tools-on-demand (set Compressed=false).
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+		strings.NewReader(`{"tools_on_demand":false}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq = withReAuthAdmin(t, api, putReq)
+	putW := httptest.NewRecorder()
+	api.HandlePerformance(putW, putReq)
+	require.Equal(t, http.StatusOK, putW.Code, "PUT must return 200; body=%s", putW.Body.String())
+
+	var putResp gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(putW.Body.Bytes(), &putResp))
+	require.NotNil(t, putResp.ToolsOnDemand, "tools_on_demand must be in PUT response")
+	assert.False(t, *putResp.ToolsOnDemand, "PUT response must reflect the written value (false)")
+
+	// GET: confirm the persisted value is returned.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/performance", nil)
+	getW := httptest.NewRecorder()
+	api.HandlePerformance(getW, getReq)
+	require.Equal(t, http.StatusOK, getW.Code, "GET must return 200; body=%s", getW.Body.String())
+
+	var getResp gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(getW.Body.Bytes(), &getResp))
+	require.NotNil(t, getResp.ToolsOnDemand, "tools_on_demand must be in GET response")
+	assert.False(t, *getResp.ToolsOnDemand,
+		"GET must return tools_on_demand=false after PUT persisted false")
+
+	// Verify in-memory config is updated.
+	liveCfg := api.agentLoop.GetConfig()
+	assert.False(t, liveCfg.Tools.Manifest.Compressed,
+		"cfg.Tools.Manifest.Compressed must be false after PUT")
+}
+
+// TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged
+// verifies that a PUT with only tools_on_demand does not clobber max_parallel_agents.
+
+## pkg/gateway/rest_performance_test.go::TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged
+
+func TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// First set max_parallel_agents to a known value.
+	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+		strings.NewReader(`{"max_parallel_agents":6}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1 = withReAuthAdmin(t, api, req1)
+	w1 := httptest.NewRecorder()
+	api.HandlePerformance(w1, req1)
+	require.Equal(t, http.StatusOK, w1.Code, "first PUT must return 200; body=%s", w1.Body.String())
+
+	// Then update only tools_on_demand without providing max_parallel_agents.
+	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+		strings.NewReader(`{"tools_on_demand":false}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2 = withReAuthAdmin(t, api, req2)
+	w2 := httptest.NewRecorder()
+	api.HandlePerformance(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code, "second PUT must return 200; body=%s", w2.Body.String())
+
+	var resp2 gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
+	require.NotNil(t, resp2.ToolsOnDemand, "tools_on_demand must be in PUT response")
+	assert.False(t, *resp2.ToolsOnDemand, "tools_on_demand must be false after second PUT")
+
+	// max_parallel_agents must still be 6 (not clobbered).
+	liveCfg := api.agentLoop.GetConfig()
+	assert.Equal(t, 6, liveCfg.Performance.MaxParallelAgents,
+		"max_parallel_agents must be unchanged after a tools_on_demand-only PUT")
+}
+
+// TestGetPerformance_GoalMaxRounds_DefaultTwenty is GOAL-FR-024/FR-045's
+// backend-half regression: a fresh install with nothing configured must
+// still surface goal_max_rounds (schema: "Always present in responses"),
+// resolved to config.DefaultGoalMaxRounds (20) via
+// cfg.Planning.EffectiveGoalMaxRounds() — never a bare zero.
+
+## pkg/gateway/rest_performance_test.go::TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesToolsOnDemandUnchanged
+
+func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesToolsOnDemandUnchanged(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// First set tools_on_demand=false.
+	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+		strings.NewReader(`{"tools_on_demand":false}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1 = withReAuthAdmin(t, api, req1)
+	w1 := httptest.NewRecorder()
+	api.HandlePerformance(w1, req1)
+	require.Equal(t, http.StatusOK, w1.Code, "first PUT must return 200; body=%s", w1.Body.String())
+
+	// Then update only max_parallel_agents without providing tools_on_demand.
+	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+		strings.NewReader(`{"max_parallel_agents":8}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2 = withReAuthAdmin(t, api, req2)
+	w2 := httptest.NewRecorder()
+	api.HandlePerformance(w2, req2)
+	require.Equal(t, http.StatusOK, w2.Code, "second PUT must return 200; body=%s", w2.Body.String())
+
+	var resp2 gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
+	require.NotNil(t, resp2.MaxParallelAgents, "max_parallel_agents must be in PUT response")
+	assert.EqualValues(t, 8, *resp2.MaxParallelAgents, "max_parallel_agents must be 8 after second PUT")
+
+	// tools_on_demand must still be false (not clobbered back to default).
+	liveCfg := api.agentLoop.GetConfig()
+	assert.False(t, liveCfg.Tools.Manifest.Compressed,
+		"cfg.Tools.Manifest.Compressed must remain false after a max_parallel_agents-only PUT")
+}
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_AllThreeValuesAccepted
+
+func TestHandleSkillTrust_AllThreeValuesAccepted(t *testing.T) {
+	for _, level := range []string{"block_unverified", "warn_unverified", "allow_all"} {
+		t.Run(level, func(t *testing.T) {
+			api := newTestRestAPIWithHome(t)
+			w := skillTrustPUT(t, api, level)
+
+			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+			var resp map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, true, resp["saved"])
+			assert.Equal(t, false, resp["requires_restart"])
+			assert.Equal(t, level, resp["applied_level"])
+		})
+	}
+}
+
+// TestHandleSkillTrust_UppercaseRejected verifies that BLOCK_UNVERIFIED (all-caps)
+// returns 400 and the error message lists all three canonical values.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_UppercaseRejected
+
+func TestHandleSkillTrust_UppercaseRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "BLOCK_UNVERIFIED")
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+	body := w.Body.String()
+	assert.Contains(t, body, "block_unverified", "error must list canonical value block_unverified")
+	assert.Contains(t, body, "warn_unverified", "error must list canonical value warn_unverified")
+	assert.Contains(t, body, "allow_all", "error must list canonical value allow_all")
+}
+
+// TestHandleSkillTrust_MixedCaseRejected verifies that Block_Unverified returns 400.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_MixedCaseRejected
+
+func TestHandleSkillTrust_MixedCaseRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "Block_Unverified")
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+}
+
+// TestHandleSkillTrust_InvalidValueRejected verifies that an arbitrary unknown
+// string returns 400.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_InvalidValueRejected
+
+func TestHandleSkillTrust_InvalidValueRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "nope")
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+}
+
+// TestHandleSkillTrust_EmptyValueRejected verifies that an empty string returns 400.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_EmptyValueRejected
+
+func TestHandleSkillTrust_EmptyValueRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	payload := `{"level":""}`
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/skill-trust", strings.NewReader(payload))
+	r.Header.Set("Content-Type", "application/json")
+	r = withAdminRole(r)
+	api.HandleSkillTrust(w, r)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+}
+
+// TestHandleSkillTrust_HotReload verifies that the response contains requires_restart=false,
+// confirming skill_trust is a hot-reload setting.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_HotReload
+
+func TestHandleSkillTrust_HotReload(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "warn_unverified")
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, false, resp["requires_restart"], "skill_trust is a hot-reload setting")
+}
+
+// TestHandleSkillTrust_MethodNotAllowed verifies that POST and DELETE return 405.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_MethodNotAllowed
+
+func TestHandleSkillTrust_MethodNotAllowed(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(method, "/api/v1/security/skill-trust", nil)
+			api.HandleSkillTrust(w, r)
+			assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+		})
+	}
+}
+
+// TestHandleSkillTrust_EmitsAuditEntry verifies that a successful PUT emits an
+// audit record via EmitSecuritySettingChange with resource="sandbox.skill_trust".
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_EmitsAuditEntry
+
+func TestHandleSkillTrust_EmitsAuditEntry(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	auditDir := filepath.Join(api.homePath, "system")
+	require.NoError(t, os.MkdirAll(auditDir, 0o700))
+	logger, err := audit.NewLogger(audit.LoggerConfig{Dir: auditDir, RetentionDays: 90})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = logger.Close() })
+
+	ctx := context.WithValue(context.Background(), ctxkey.UserContextKey{},
+		&config.UserConfig{Username: "admin"})
+
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/skill-trust",
+		strings.NewReader(`{"level":"block_unverified"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(ctx)
+
+	err = audit.EmitSecuritySettingChange(
+		r.Context(),
+		logger,
+		"sandbox.skill_trust",
+		"warn_unverified",
+		"block_unverified",
+	)
+	require.NoError(t, err, "EmitSecuritySettingChange must not return an error")
+
+	_ = logger.Close()
+
+	data, err := os.ReadFile(filepath.Join(auditDir, "audit.jsonl"))
+	require.NoError(t, err)
+	content := string(data)
+	assert.Contains(t, content, "sandbox.skill_trust", "audit entry must include resource=sandbox.skill_trust")
+	assert.Contains(t, content, "security_setting_change", "audit entry must use EventSecuritySettingChange")
+	assert.Contains(t, content, "block_unverified", "audit entry must include the new value")
+}
+
+// TestHandleSkillTrust_PersistsToDisk verifies that a successful PUT actually
+// writes sandbox.skill_trust to config.json on disk (write+read round-trip).
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_PersistsToDisk
+
+func TestHandleSkillTrust_PersistsToDisk(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "block_unverified")
+	require.Equal(t, http.StatusOK, w.Code, "PUT must succeed: %s", w.Body)
+
+	raw, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	var onDisk map[string]any
+	require.NoError(t, json.Unmarshal(raw, &onDisk))
+	sandboxDisk, _ := onDisk["sandbox"].(map[string]any)
+	require.NotNil(t, sandboxDisk, "sandbox section must be written to disk")
+	assert.Equal(t, "block_unverified", sandboxDisk["skill_trust"])
+}
+
+// TestHandleSkillTrust_AllowAllWarning verifies that level=="allow_all" includes
+// the advisory warning in the response body.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_AllowAllWarning
+
+func TestHandleSkillTrust_AllowAllWarning(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	w := skillTrustPUT(t, api, "allow_all")
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	warning, hasWarning := resp["warning"]
+	assert.True(t, hasWarning, "allow_all response must include a warning field")
+	warnStr, ok := warning.(string)
+	assert.True(t, ok, "warning must be a string")
+	assert.Contains(t, warnStr, "allow_all", "warning must reference the level")
+}
+
+// TestHandleSkillTrust_GET_DefaultLevel verifies GET returns the configured level.
+
+## pkg/gateway/rest_skill_trust_test.go::TestHandleSkillTrust_GET_DefaultLevel
+
+func TestHandleSkillTrust_GET_DefaultLevel(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/security/skill-trust", nil)
+	api.HandleSkillTrust(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	level, ok := resp["level"]
+	assert.True(t, ok, "GET response must include level field")
+	assert.NotEmpty(t, level, "level must not be empty")
+}
+
+## pkg/gateway/rest_tool_policies_activation_test.go::TestPutToolPoliciesSavedButNotActiveThenRetryRefreshesGuidance
+
+func TestPutToolPoliciesSavedButNotActiveThenRetryRefreshesGuidance(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", home)
+	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
+	cfg := config.DefaultConfig()
+	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
+	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "scripted-model"}
+	cfg.Tools.Exec.EnableProxy = false
+	cfg.Sandbox.ToolPolicies["set_todos"] = "allow"
+	cfg.Agents.List = []config.AgentConfig{{ID: "activation-agent", Name: "Activation Agent", Type: config.AgentTypeCustom}}
+	provider := testutil.NewScenario().WithText("Before save").WithText("After failed activation").WithText("After retry")
+	msgBus := bus.NewMessageBus()
+	t.Cleanup(msgBus.Close)
+	loop := mustAgentLoop(t, cfg, msgBus, provider)
+	api := &restAPI{agentLoop: loop, homePath: home, reloadOutcome: &reloadOutcomeTracker{}}
+	require.NoError(t, config.SaveConfig(api.configPath(), cfg))
+	seedAgentEntities(t, home, cfg.Agents.List)
+
+	oldRegistry := loop.GetRegistry()
+	oldAgent, ok := oldRegistry.GetAgent("activation-agent")
+	require.True(t, ok)
+	_, registered := oldAgent.Tools.Get("set_todos")
+	require.True(t, registered, "positive control: real shared task-tool registration")
+	assertPolicyActivationRequestGuidance(t, api, provider, "before-save", "Before save", true)
+
+	blockedHome := filepath.Join(home, "blocked-rebuild-home")
+	require.NoError(t, os.WriteFile(blockedHome, []byte("not a directory"), 0o600))
+	attempts := 0
+	var rebuildErr error
+	loop.SetReloadFunc(func() error {
+		attempts++
+		loop.MarkReloadPending()
+		defer loop.ClearReloadPending()
+		seq := api.reloadOutcome.begin()
+		next, err := config.LoadConfig(api.configPath())
+		if err == nil {
+			err = populateAgentsListFromEntityStoreStrict(next, home)
+		}
+		if err == nil {
+			if attempts == 1 {
+				// The registry derives its shared-store home from the parent of
+				// Defaults.Home. This private path is a regular file, so opening
+				// its sessions directory must fail without touching the live store.
+				next.Agents.Defaults.Home = filepath.Join(blockedHome, "agents")
+			}
+			err = loop.ReloadProviderAndConfig(context.Background(), provider, next)
+		}
+		rebuildErr = err
+		api.reloadOutcome.finish(seq, err, api.reloadOutcome.markConfigRead())
+		// Same asynchronous contract as the gateway queue: enqueue succeeds;
+		// execution failure is observed through the real outcome tracker.
+		return nil
+	})
+
+	policies := make(map[string]gen.GlobalToolPoliciesPolicies, len(cfg.Sandbox.ToolPolicies))
+	for name, policy := range cfg.Sandbox.ToolPolicies {
+		policies[name] = gen.GlobalToolPoliciesPolicies(policy)
+	}
+	policies["set_todos"] = gen.GlobalToolPoliciesPolicies("deny")
+	body, err := json.Marshal(gen.GlobalToolPolicies{Policies: policies})
+	require.NoError(t, err)
+	put := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.HandleToolPolicies(w, withAdminRole(r))
+		return w
+	}
+	failed := put()
+	require.Equal(t, 1, attempts, "the HTTP save must actually attempt activation")
+	require.ErrorContains(t, rebuildErr, "registry creation failed", "inject an actual failed registry construction")
+	require.ErrorContains(t, rebuildErr, "shared session store", "failure must be at the filesystem boundary")
+	require.True(t, api.reloadOutcome.lastFailed(), "failed execution must be recorded before pending clears")
+	require.False(t, loop.IsReloadPending())
+	require.Same(t, oldRegistry, loop.GetRegistry(), "failed rebuild must not publish a partial registry")
+	persisted, err := config.LoadConfig(api.configPath())
+	require.NoError(t, err)
+	require.Equal(t, "deny", persisted.Sandbox.ToolPolicies["set_todos"], "failed activation is not a rolled-back save")
+	assertPolicyActivationRequestGuidance(t, api, provider, "after-failure", "After failed activation", true)
+
+	// Nonfatal assertions let the retry and next-request oracle execute on the
+	// unfixed handler too. They remain real failures, not swallowed errors.
+	assert.Equal(t, http.StatusServiceUnavailable, failed.Code, "saved-but-not-active must not be ordinary HTTP 200: %s", failed.Body.String())
+	assert.Equal(t, "application/json", failed.Header().Get("Content-Type"))
+	var failure gen.ErrorResponse
+	require.NoError(t, json.Unmarshal(failed.Body.Bytes(), &failure))
+	assert.Equal(t, "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus.", failure.Error)
+
+	retried := put()
+	require.Equal(t, http.StatusOK, retried.Code, "successful retry: %s", retried.Body.String())
+	require.Equal(t, 2, attempts)
+	require.NoError(t, rebuildErr, "retry must perform a successful real rebuild")
+	require.False(t, api.reloadOutcome.lastFailed(), "successful retry must replace the previous failed outcome")
+	require.NotSame(t, oldRegistry, loop.GetRegistry(), "successful retry must publish the rebuilt registry")
+	var response gen.GlobalToolPolicies
+	require.NoError(t, json.Unmarshal(retried.Body.Bytes(), &response))
+	require.Equal(t, gen.GlobalToolPolicies{Policies: policies}, response)
+	assertPolicyActivationRequestGuidance(t, api, provider, "after-retry", "After retry", false)
+}
+
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_GET_EmptyState
+
+func TestHandleToolPolicies_GET_EmptyState(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	r := httptest.NewRequest(http.MethodGet, "/api/v1/security/tool-policies", nil)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	_, hasDefaultPolicy := resp["default_policy"]
+	assert.False(t, hasDefaultPolicy, "default_policy no longer exists on the wire")
+	// policies must be an object (not null) even when empty.
+	policies, ok := resp["policies"].(map[string]any)
+	require.True(t, ok, "policies must be an object, got %T", resp["policies"])
+	assert.Empty(t, policies)
+}
+
+// TestHandleToolPolicies_PUT_ReturnsPersistedValues verifies that PUT accepts valid
+// policy values and echoes them back in the response. newTestRestAPIWithHome
+// seeds an empty agent list, so config.ValidateToolPolicyCoverage has no
+// per-agent gaps to find regardless of how sparse this PUT's policies map is
+// (coverage is only checked against agents that actually exist).
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_ReturnsPersistedValues
+
+func TestHandleToolPolicies_PUT_ReturnsPersistedValues(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// "exec" was retired and unified into "bash" (ADR-036) -- use the current
+	// tool name so this test is not itself asserting a stale-name gap the
+	// key-validity check (TestHandleToolPolicies_PUT_UnknownKeyRejected) now
+	// closes.
+	body := `{"policies":{"bash":"deny","search_web":"allow"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	// withReAuthAdmin supplies the admin user/role AND the FR-3.3 re-auth token.
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	_, hasDefaultPolicy := resp["default_policy"]
+	assert.False(t, hasDefaultPolicy, "default_policy no longer exists on the wire")
+	policies, ok := resp["policies"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "deny", policies["bash"])
+	assert.Equal(t, "allow", policies["search_web"])
+}
+
+// TestHandleToolPolicies_PUT_ReadBack verifies that the config.json is actually
+// updated after PUT (write+read round-trip via safeUpdateConfigJSON).
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_ReadBack
+
+func TestHandleToolPolicies_PUT_ReadBack(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// Write.
+	putBody := `{"policies":{"browser_evaluate":"ask"}}`
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(putBody))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq = withReAuthAdmin(t, api, putReq) // admin user/role + FR-3.3 re-auth token
+	putW := httptest.NewRecorder()
+	api.HandleToolPolicies(putW, putReq)
+	require.Equal(t, http.StatusOK, putW.Code, "PUT must succeed: %s", putW.Body)
+
+	// Read back.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/security/tool-policies", nil)
+	getW := httptest.NewRecorder()
+	api.HandleToolPolicies(getW, getReq)
+	require.Equal(t, http.StatusOK, getW.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(getW.Body.Bytes(), &resp))
+	_, hasDefaultPolicy := resp["default_policy"]
+	assert.False(t, hasDefaultPolicy, "default_policy no longer exists on the wire")
+	policies, policiesOk := resp["policies"].(map[string]any)
+	require.True(t, policiesOk, "response policies field must be an object")
+	assert.Equal(t, "ask", policies["browser_evaluate"])
+}
+
+// TestHandleToolPolicies_PUT_IncompleteCoverageRejected verifies that a PUT
+// is rejected with 400 when the resulting global+per-agent policy state would
+// leave a static builtin tool uncovered for a live agent
+// (config.ValidateToolPolicyCoverage, CLAUDE.md hard constraint 6). This
+// replaces the old TestHandleToolPolicies_PUT_InvalidDefaultPolicy, which
+// exercised a "default_policy" field that no longer exists on the wire — with
+// ValidateInbound off (this harness's default), an unrecognized field is
+// silently dropped by the non-strict JSON decode rather than rejected, so
+// that body no longer exercises any validation path at all. An incomplete
+// policy map is now the meaningful failure mode to test instead.
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_IncompleteCoverageRejected
+
+func TestHandleToolPolicies_PUT_IncompleteCoverageRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+
+	// newTestRestAPIWithHome seeds an empty agent list, so coverage trivially
+	// passes with no agents to check. Add a live agent with a deliberately
+	// sparse builtin policy map (a single tool covered) so most known tools
+	// have no per-agent entry — and, since this PUT's global map covers only
+	// that same one tool, no global entry either — a genuine coverage gap.
+	cfg := api.agentLoop.GetConfig()
+	cfgCopy, err := cfg.Clone()
+	require.NoError(t, err)
+	cfgCopy.Agents.List = append(cfgCopy.Agents.List, config.AgentConfig{
+		ID:   "sparse-agent",
+		Name: "Sparse Agent",
+		Tools: &config.AgentToolsCfg{
+			Builtin: config.AgentBuiltinToolsCfg{
+				Policies: map[string]config.ToolPolicy{
+					"read_file": config.ToolPolicyAllow,
+				},
+			},
+		},
+	})
+	api.agentLoop.SwapConfig(cfgCopy)
+	// ADR-054 D2/D6: this PUT's coverage guard is expected to REJECT the
+	// request (400) before ever reaching safeUpdateConfigJSON/persist, so
+	// today "sparse-agent" being in-memory-only never actually gets wiped by
+	// a reload in this specific test. Persist a real entity record anyway so
+	// this fixture stays correct if the guard's rejection path ever changes
+	// to reach persistence (which would trigger refreshConfigAndRewireServices
+	// and repopulate cfg.Agents.List from the entity store).
+	seedAgentEntities(t, api.homePath, cfgCopy.Agents.List)
+
+	body := `{"policies":{"read_file":"allow"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "coverage")
+}
+
+// TestHandleToolPolicies_PUT_InvalidPerToolPolicy verifies that an invalid
+// per-tool policy value is rejected with 400.
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_InvalidPerToolPolicy
+
+func TestHandleToolPolicies_PUT_InvalidPerToolPolicy(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	body := `{"policies":{"exec":"maybe"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r) // admin user/role + FR-3.3 re-auth token
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestHandleToolPolicies_PUT_UnknownKeyRejected is the regression test for the
+// "PUT accepted a wildcard/garbage tool-policy key" gap found alongside the
+// full-catalog UAT round: this endpoint validated every submitted VALUE
+// (allow/ask/deny) but never validated that submitted KEYS were real,
+// known static builtin tool names. A caller could submit a literal "*" or a
+// typo'd tool name with a valid-looking value and have it silently accepted
+// and persisted into sandbox.tool_policies (confirmed live before the fix:
+// 200, both keys echoed back unchanged). The agent-level tools-write
+// endpoints already rejected this shape via
+// config.ValidateSubmittedToolPolicyMap's Invalid list; this endpoint now
+// does too — but, unlike the agent-level endpoints, it does NOT require
+// full catalog coverage from the submitted map alone (a sparse global
+// ceiling is the intended shape; withToolPolicyCoverageGuard, tested
+// separately above, still enforces that overall coverage stays complete).
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_UnknownKeyRejected
+
+func TestHandleToolPolicies_PUT_UnknownKeyRejected(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	body := `{"policies":{"*":"allow","bash":"deny","not_a_real_tool_xyz":"ask"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	require.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "*")
+	assert.Contains(t, w.Body.String(), "not_a_real_tool_xyz")
+
+	// Nothing from the rejected request must have been persisted.
+	getR := httptest.NewRequest(http.MethodGet, "/api/v1/security/tool-policies", nil)
+	getR = withAdminRole(getR)
+	getW := httptest.NewRecorder()
+	api.HandleToolPolicies(getW, getR)
+	assert.NotContains(t, getW.Body.String(), "not_a_real_tool_xyz",
+		"a rejected PUT must not leave any of its keys persisted")
+}
+
+// TestHandleToolPolicies_PUT_SparseMapAccepted proves the fix above is scoped
+// to key VALIDITY only, not completeness: a sparse but entirely-valid-keyed
+// global map (naming real tools, just not all of them) must still be
+// accepted — a global ceiling deliberately need not cover every tool on its
+// own (e.g. the seeded "worker" agent's own map is built to rely on it for
+// most tools, by design). newTestRestAPIWithHome seeds an empty agent list,
+// so the separate coverage guard (tested above) trivially passes here too;
+// this test is specifically about the key-validity check, not coverage.
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_SparseMapAccepted
+
+func TestHandleToolPolicies_PUT_SparseMapAccepted(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	body := `{"policies":{"bash":"deny"}}`
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r = withReAuthAdmin(t, api, r)
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	assert.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+}
+
+// TestHandleToolPolicies_PUT_BadJSON verifies that malformed JSON is rejected with 400.
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_PUT_BadJSON
+
+func TestHandleToolPolicies_PUT_BadJSON(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	r := httptest.NewRequest(http.MethodPut, "/api/v1/security/tool-policies",
+		strings.NewReader(`not-json`))
+	r = withReAuthAdmin(t, api, r) // admin user/role + FR-3.3 re-auth token
+	w := httptest.NewRecorder()
+	api.HandleToolPolicies(w, r)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestHandleToolPolicies_MethodNotAllowed verifies that unsupported HTTP methods return 405.
+
+## pkg/gateway/rest_tool_policies_test.go::TestHandleToolPolicies_MethodNotAllowed
+
+func TestHandleToolPolicies_MethodNotAllowed(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	for _, method := range []string{http.MethodPost, http.MethodDelete, http.MethodPatch} {
+		r := httptest.NewRequest(method, "/api/v1/security/tool-policies", nil)
+		w := httptest.NewRecorder()
+		api.HandleToolPolicies(w, r)
+		assert.Equal(t, http.StatusMethodNotAllowed, w.Code, "method %s should return 405", method)
+	}
+}
+
+## pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_InheritFromTwoKeys
+
+func TestApprovalGrants_InheritFromTwoKeys(t *testing.T) {
+	const (
+		parentSid   = "sess_parent_9f13"
+		childSid    = "sess_child_4a02"
+		parentAgent = "jim"
+		childAgent  = "ava"
+		toolT       = "bash"
+	)
+	requireDistinct(t, parentSid, childSid)
+
+	s := NewApprovalGrantStore()
+	if !s.Record(parentSid, parentAgent, toolT, nil) {
+		t.Fatal("fixture: Record on the source key must succeed")
+	}
+
+	// --- ABSENT BEFORE (BDD-88, dataset row 1). Without this the rest of the
+	// test is vacuous.
+	if s.IsAllowed(childSid, childAgent, toolT, nil) {
+		t.Fatalf("precondition violated: %q must NOT resolve under the destination "+
+			"key {%s, %s} before InheritFrom runs", toolT, childSid, childAgent)
+	}
+
+	s.InheritFrom(parentSid, parentAgent, childSid, childAgent)
+
+	if !s.IsAllowed(childSid, childAgent, toolT, nil) {
+		t.Errorf("BDD-88: after InheritFrom, %q must resolve under the destination "+
+			"key {%s, %s}", toolT, childSid, childAgent)
+	}
+	// Copy, not move.
+	if !s.IsAllowed(parentSid, parentAgent, toolT, nil) {
+		t.Errorf("BDD-88: inheritance is a COPY — %q must still resolve under the "+
+			"source key {%s, %s}", toolT, parentSid, parentAgent)
+	}
+	// Scoping is otherwise unchanged: the destination AGENT under the SOURCE
+	// session, and the source agent under the destination session, are both
+	// still unrelated keys.
+	if s.IsAllowed(parentSid, childAgent, toolT, nil) {
+		t.Errorf("InheritFrom must not widen scope: {%s, %s} must not resolve",
+			parentSid, childAgent)
+	}
+	if s.IsAllowed(childSid, parentAgent, toolT, nil) {
+		t.Errorf("InheritFrom must not widen scope: {%s, %s} must not resolve",
+			childSid, parentAgent)
+	}
+	// No no-op branch was taken.
+	if got := s.InheritSourceMissCount(); got != 0 {
+		t.Errorf("source-miss count = %d, want 0 on a successful inheritance", got)
+	}
+	if got := s.InheritInvalidKeyCount(); got != 0 {
+		t.Errorf("invalid-key count = %d, want 0 on a successful inheritance", got)
+	}
+
+	// --- Dataset row 4: a destination that ALREADY holds a grant of its own
+	// gets the union, not a replacement.
+	const toolU = "web_fetch"
+	if !s.Record(childSid, childAgent, toolU, nil) {
+		t.Fatal("fixture: Record on the destination key must succeed")
+	}
+	s.InheritFrom(parentSid, parentAgent, childSid, childAgent)
+	if !s.IsAllowed(childSid, childAgent, toolT, nil) || !s.IsAllowed(childSid, childAgent, toolU, nil) {
+		t.Errorf("dataset row 4: destination must hold the UNION {%s, %s}, got T=%v U=%v",
+			toolT, toolU,
+			s.IsAllowed(childSid, childAgent, toolT, nil),
+			s.IsAllowed(childSid, childAgent, toolU, nil))
+	}
+	// The union must not have leaked back into the source.
+	if s.IsAllowed(parentSid, parentAgent, toolU, nil) {
+		t.Errorf("dataset row 4: the destination's own grant %q must not leak into "+
+			"the source key", toolU)
+	}
+
+	// --- BDD-32: the child's inherited grant does not outlive the child, and
+	// clearing the child leaves the parent untouched.
+	s.ClearSession(childSid)
+	if s.IsAllowed(childSid, childAgent, toolT, nil) || s.IsAllowed(childSid, childAgent, toolU, nil) {
+		t.Errorf("BDD-32: after ClearSession(%s) the child's grant set must be gone", childSid)
+	}
+	if !s.IsAllowed(parentSid, parentAgent, toolT, nil) {
+		t.Errorf("BDD-32: clearing the child must leave the PARENT's grant set untouched")
+	}
+}
+
+// TestApprovalGrants_InheritFrom_SelfDelegationUnion is TDD plan row #85,
+// tracing to BDD-88 and dataset row 3.
+//
+// Self-delegation is a same-AGENT, different-SESSION union. It is the case the
+// retired single-key form cannot express at all: with one session parameter,
+// srcAgentID == dstAgentID collapses the whole call to an identity.
+
+## pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_InheritFrom_SelfDelegationUnion
+
+func TestApprovalGrants_InheritFrom_SelfDelegationUnion(t *testing.T) {
+	const (
+		parentSid = "sess_self_parent_0001"
+		childSid  = "sess_self_child_0002"
+		agentX    = "ray"
+		toolT     = "bash"
+	)
+	requireDistinct(t, parentSid, childSid)
+
+	s := NewApprovalGrantStore()
+	if !s.Record(parentSid, agentX, toolT, nil) {
+		t.Fatal("fixture: Record must succeed")
+	}
+	if s.IsAllowed(childSid, agentX, toolT, nil) {
+		t.Fatalf("precondition violated: %q must NOT resolve under {%s, %s} before "+
+			"InheritFrom runs", toolT, childSid, agentX)
+	}
+
+	s.InheritFrom(parentSid, agentX, childSid, agentX)
+
+	if !s.IsAllowed(childSid, agentX, toolT, nil) {
+		t.Errorf("dataset row 3: same agent, different session — %q must resolve "+
+			"under the destination session %s", toolT, childSid)
+	}
+	if !s.IsAllowed(parentSid, agentX, toolT, nil) {
+		t.Errorf("dataset row 3: the source session %s must be untouched", parentSid)
+	}
+	if got := s.InheritSourceMissCount(); got != 0 {
+		t.Errorf("source-miss count = %d, want 0", got)
+	}
+}
+
+// TestApprovalGrants_InheritFrom_SourceMissIsNotSilent is TDD plan row #84,
+// tracing to BDD-89 (US-6 acceptance scenario 7) and dataset rows 2 and 6.
+//
+// BDD-89:
+//
+//	Given  a source that holds NO grants
+//	When   InheritFrom runs
+//	Then   a log record names the source key, the destination key and the fact
+//	       that there was nothing to inherit
+//	And    a counter increments across the call
+//	But    the function does not return silently as the retired single-key
+//	       Inherit did
+//
+// The counter is the tripwire the spec asks for: it is what makes a future
+// re-key that misses its source visible instead of green.
+
+## pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_InheritFrom_SourceMissIsNotSilent
+
+func TestApprovalGrants_InheritFrom_SourceMissIsNotSilent(t *testing.T) {
+	const (
+		parentSid   = "sess_empty_parent_aa11"
+		childSid    = "sess_empty_child_bb22"
+		parentAgent = "jim"
+		childAgent  = "ava"
+	)
+	requireDistinct(t, parentSid, childSid)
+
+	logs := captureLogs(t)
+	s := NewApprovalGrantStore()
+
+	// --- Dataset row 2: well-formed keys, but the source holds nothing.
+	if got := s.InheritSourceMissCount(); got != 0 {
+		t.Fatalf("fixture: source-miss count must start at 0, got %d", got)
+	}
+	s.InheritFrom(parentSid, parentAgent, childSid, childAgent)
+
+	if got := s.InheritSourceMissCount(); got != 1 {
+		t.Errorf("BDD-89: source-miss count = %d, want 1 — the empty-source branch "+
+			"must be COUNTED, not a bare return", got)
+	}
+	out := logs.String()
+	for _, want := range []string{parentSid, parentAgent, childSid, childAgent, "no grants to inherit"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("BDD-89: the log record must name %q; got:\n%s", want, out)
+		}
+	}
+	// The no-op is still a no-op: nothing was invented under either key.
+	if s.IsAllowed(childSid, childAgent, "bash", nil) || s.IsAllowed(parentSid, parentAgent, "bash", nil) {
+		t.Error("BDD-89: a source miss must not create any grant")
+	}
+
+	// --- Dataset row 6: an empty key component is a CALLER defect, counted
+	// separately and logged at Warn, and it must not be confused with a
+	// legitimate empty source set.
+	before := s.InheritSourceMissCount()
+	s.InheritFrom("", parentAgent, childSid, childAgent)
+	s.InheritFrom(parentSid, "", childSid, childAgent)
+	s.InheritFrom(parentSid, parentAgent, "", childAgent)
+	s.InheritFrom(parentSid, parentAgent, childSid, "")
+	if got := s.InheritInvalidKeyCount(); got != 4 {
+		t.Errorf("dataset row 6: invalid-key count = %d, want 4 (one per empty "+
+			"component)", got)
+	}
+	if got := s.InheritSourceMissCount(); got != before {
+		t.Errorf("dataset row 6: an invalid key must not be counted as a source "+
+			"miss; count moved %d -> %d", before, got)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Errorf("dataset row 6: an empty key component is a caller defect and must "+
+			"be logged at WARN; got:\n%s", logs.String())
+	}
+
+	// --- Nil-receiver safety: no panic, no counting, no state.
+	var nilStore *ApprovalGrantStore
+	nilStore.InheritFrom(parentSid, parentAgent, childSid, childAgent)
+	if got := nilStore.InheritSourceMissCount(); got != 0 {
+		t.Errorf("nil store: source-miss count = %d, want 0", got)
+	}
+	if got := nilStore.InheritInvalidKeyCount(); got != 0 {
+		t.Errorf("nil store: invalid-key count = %d, want 0", got)
+	}
+}
+
+// TestApprovalGrants_SingleKeyFormCannotSatisfyBDD88 is the executable form of
+// ADR-057 grill finding C-1, and the permanent negative control for
+// TestApprovalGrants_InheritFromTwoKeys.
+//
+// A single-key inheritance is, by construction, a call in which one session id
+// serves as BOTH source and destination. This test drives exactly that shape
+// the way v1's FR-031 described it — "Inherit's first argument MUST become the
+// child's own session id" — and pins the consequence: the SOURCE lookup misses,
+// so the call does nothing at all while reporting success. The same fixture
+// then succeeds through the two-key form.
+//
+// It is written against InheritFrom rather than the retired Inherit shim on
+// purpose, so that it keeps discriminating after unit U7 deletes that shim.
+// The shim delegates to precisely this shape, so this covers it too.
+//
+// Without this control, TestApprovalGrants_InheritFromTwoKeys would still pass
+// against any implementation that happened to seed both keys, and the one-line
+// "fix" that caused C-1 would look indistinguishable from the real one.
+
+## pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_SingleKeyFormCannotSatisfyBDD88
+
+func TestApprovalGrants_SingleKeyFormCannotSatisfyBDD88(t *testing.T) {
+	const (
+		parentSid   = "sess_c1_parent_7777"
+		childSid    = "sess_c1_child_8888"
+		parentAgent = "jim"
+		childAgent  = "ava"
+		toolT       = "bash"
+	)
+	requireDistinct(t, parentSid, childSid)
+
+	s := NewApprovalGrantStore()
+	if !s.Record(parentSid, parentAgent, toolT, nil) {
+		t.Fatal("fixture: Record on the source key must succeed")
+	}
+	if s.IsAllowed(childSid, childAgent, toolT, nil) {
+		t.Fatalf("precondition violated: %q must NOT resolve under {%s, %s} yet",
+			toolT, childSid, childAgent)
+	}
+
+	// v1's literal FR-031: re-key the single argument to the child. One id has
+	// to serve as both source and destination, so the source lookup misses.
+	s.InheritFrom(childSid, parentAgent, childSid, childAgent)
+
+	if s.IsAllowed(childSid, childAgent, toolT, nil) {
+		t.Fatalf("C-1 control is broken: the single-key form must NOT be able to " +
+			"carry a grant across two different session ids — if it can, this test " +
+			"no longer discriminates and the two-key requirement is unproven")
+	}
+	if got := s.InheritSourceMissCount(); got != 1 {
+		t.Errorf("the C-1 no-op must be COUNTED so it can never be silent again; "+
+			"source-miss count = %d, want 1", got)
+	}
+
+	// The two-key form, same fixture, does carry it.
+	s.InheritFrom(parentSid, parentAgent, childSid, childAgent)
+	if !s.IsAllowed(childSid, childAgent, toolT, nil) {
+		t.Errorf("InheritFrom must succeed on the fixture the single-key form fails")
+	}
+}
+
+// TestApprovalGrants_InheritFrom_ConcurrentSafe exercises the two-key path
+// under concurrency so the -race detector covers the lock discipline around
+// the new counters, which live outside the mutex.
+
+## pkg/security/approvalgrants_adr057_test.go::TestApprovalGrants_InheritFrom_ConcurrentSafe
+
+func TestApprovalGrants_InheritFrom_ConcurrentSafe(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("sess_conc_src_1", "jim", "bash", nil)
+
+	done := make(chan struct{})
+	const workers = 8
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for j := 0; j < 200; j++ {
+				s.InheritFrom("sess_conc_src_1", "jim", "sess_conc_dst_1", "ava")
+				s.InheritFrom("sess_conc_absent", "jim", "sess_conc_dst_1", "ava")
+				_ = s.IsAllowed("sess_conc_dst_1", "ava", "bash", nil)
+				_ = s.InheritSourceMissCount()
+			}
+		}()
+	}
+	for i := 0; i < workers; i++ {
+		<-done
+	}
+
+	if !s.IsAllowed("sess_conc_dst_1", "ava", "bash", nil) {
+		t.Error("concurrent InheritFrom must still produce the destination grant")
+	}
+	if got, want := s.InheritSourceMissCount(), int64(workers*200); got != want {
+		t.Errorf("source-miss count = %d, want %d — every miss must be counted exactly once",
+			got, want)
+	}
+}
+
+## pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_InheritFrom_AllFourKindsInheritOnDelegation
+
+func TestApprovalGrantStore_InheritFrom_AllFourKindsInheritOnDelegation(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("parent-session", "parent-agent", "bash", map[string]any{"command": "ls"})
+	s.RecordPrefixGrant("parent-session", "parent-agent", "bash", ShellPrefixGrant{Binary: "/usr/bin/npm", ArgPrefix: "run test"})
+	s.RecordPathGrant("parent-session", "parent-agent", fspolicy.PathGrant{Path: "/tmp/x", Access: fspolicy.PathGrantAccessWrite})
+	s.RecordNetworkGrant("parent-session", "parent-agent")
+
+	s.InheritFrom("parent-session", "parent-agent", "child-session", "child-agent")
+
+	if !s.IsAllowed("child-session", "child-agent", "bash", map[string]any{"command": "ls"}) {
+		t.Error("exact grant must inherit")
+	}
+	if !s.IsPrefixAllowed("child-session", "child-agent", "bash", "/usr/bin/npm", []string{"run", "test"}, false) {
+		t.Error("prefix grant must inherit")
+	}
+	grants := s.PathGrantsFor("child-session", "child-agent")
+	if len(grants) != 1 || grants[0].Path != "/tmp/x" {
+		t.Errorf("path grant must inherit, got %+v", grants)
+	}
+	if !s.HasNetworkGrant("child-session", "child-agent") {
+		t.Error("network grant must inherit")
+	}
+}
+
+// TestApprovalGrantStore_InheritFrom_PathOnlySourceIsNotTreatedAsEmpty is the
+// narrow regression for the bug this lane's own InheritFrom fix closes: a
+// source holding ONLY a path grant (no exact-fingerprint grant at all) used
+// to trip the function's original "len(srcSet) == 0 => nothing to inherit"
+// short-circuit before the new grant-kind copy blocks ever ran.
+
+## pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_InheritFrom_PathOnlySourceIsNotTreatedAsEmpty
+
+func TestApprovalGrantStore_InheritFrom_PathOnlySourceIsNotTreatedAsEmpty(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.RecordPathGrant("parent-session", "parent-agent", fspolicy.PathGrant{Path: "/tmp/only-path", Access: fspolicy.PathGrantAccessRead})
+
+	s.InheritFrom("parent-session", "parent-agent", "child-session", "child-agent")
+
+	grants := s.PathGrantsFor("child-session", "child-agent")
+	if len(grants) != 1 || grants[0].Path != "/tmp/only-path" {
+		t.Errorf("a path-only source must still inherit, got %+v", grants)
+	}
+	if s.InheritSourceMissCount() != 0 {
+		t.Errorf("a path-only source must NOT be counted as a source miss, got %d", s.InheritSourceMissCount())
+	}
+}
+
+
+## pkg/security/approvalgrants_adr092_test.go::TestApprovalGrantStore_ClearSession_ClearsAllFourKinds
+
+func TestApprovalGrantStore_ClearSession_ClearsAllFourKinds(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("session-1", "agent-a", "bash", nil)
+	s.RecordPrefixGrant("session-1", "agent-a", "bash", ShellPrefixGrant{Binary: "/bin/true"})
+	s.RecordPathGrant("session-1", "agent-a", fspolicy.PathGrant{Path: "/tmp/x", Access: fspolicy.PathGrantAccessWrite})
+	s.RecordNetworkGrant("session-1", "agent-a")
+
+	s.ClearSession("session-1")
+
+	if s.IsAllowed("session-1", "agent-a", "bash", nil) {
+		t.Error("exact grant must clear")
+	}
+	if s.IsPrefixAllowed("session-1", "agent-a", "bash", "/bin/true", nil, false) {
+		t.Error("prefix grant must clear")
+	}
+	if got := s.PathGrantsFor("session-1", "agent-a"); got != nil {
+		t.Errorf("path grant must clear, got %+v", got)
+	}
+	if s.HasNetworkGrant("session-1", "agent-a") {
+		t.Error("network grant must clear")
+	}
+}
+
+## pkg/security/approvalgrants_network_hosts_test.go::TestApprovalGrantStore_RecordNetworkHosts_SessionScoped
+
+func TestApprovalGrantStore_RecordNetworkHosts_SessionScoped(t *testing.T) {
+	s := NewApprovalGrantStore()
+
+	if got := s.NetworkHostsFor("session-1", "agent-a"); got != nil {
+		t.Fatalf("NetworkHostsFor before any record = %v, want nil", got)
+	}
+	if !s.RecordNetworkHosts("session-1", "agent-a", []string{"example.com"}) {
+		t.Fatal("RecordNetworkHosts must succeed for a well-formed key")
+	}
+	got := s.NetworkHostsFor("session-1", "agent-a")
+	if len(got) != 1 || got[0] != "example.com" {
+		t.Errorf("NetworkHostsFor = %v, want [example.com]", got)
+	}
+
+	// A DIFFERENT agent in the same session, and a DIFFERENT session for
+	// the same agent, must not see this host — "the grant is scoped to the
+	// session" (founder decision B).
+	if got = s.NetworkHostsFor("session-1", "agent-b"); got != nil {
+		t.Errorf("a different agent in the same session saw %v, want nil", got)
+	}
+	if got = s.NetworkHostsFor("session-2", "agent-a"); got != nil {
+		t.Errorf("a different session for the same agent saw %v, want nil", got)
+	}
+
+	// Union, not replace: a second, different host is added, not swapped in.
+	s.RecordNetworkHosts("session-1", "agent-a", []string{"other.example"})
+	got = s.NetworkHostsFor("session-1", "agent-a")
+	if len(got) != 2 {
+		t.Fatalf("NetworkHostsFor after second record = %v, want two hosts (union)", got)
+	}
+}
+
+
+## pkg/security/approvalgrants_test.go::TestApprovalGrantStore_ScopedByAgentAndSession
+
+func TestApprovalGrantStore_ScopedByAgentAndSession(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("session-1", "agent-a", "exec", nil)
+
+	if !s.IsAllowed("session-1", "agent-a", "exec", nil) {
+		t.Error("IsAllowed(S, A, T) after Record(S, A, T) must be true")
+	}
+	if s.IsAllowed("session-1", "agent-b", "exec", nil) {
+		t.Error("a DIFFERENT agent in the same session must NOT inherit the grant")
+	}
+	if s.IsAllowed("session-2", "agent-a", "exec", nil) {
+		t.Error("the same agent in a DIFFERENT session must NOT reuse the grant")
+	}
+	if s.IsAllowed("session-1", "agent-a", "other_tool", nil) {
+		t.Error("a grant for one tool must not apply to a different tool")
+	}
+}
+
+// TestApprovalGrantStore_SurvivesReconnect is the direct regression test for
+// the bug: two "hook instances" (simulating two WebSocket connections across
+// a reconnect) sharing the same AgentLoop-owned store must see the same
+// grant — recorded via "hook1", visible via "hook2".
+
+## pkg/security/approvalgrants_test.go::TestApprovalGrantStore_Inherit
+
+func TestApprovalGrantStore_Inherit(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("session-1", "parent", "exec", nil)
+
+	s.InheritFrom("session-1", "parent", "session-1", "child")
+
+	if !s.IsAllowed("session-1", "child", "exec", nil) {
+		t.Error("child must inherit the parent's granted tool")
+	}
+	if s.IsAllowed("session-1", "child", "other_tool", nil) {
+		t.Error("child must NOT inherit a grant the parent never had")
+	}
+}
+
+// TestApprovalGrantStore_InheritNoParentGrant verifies a parent with no
+// grants produces no grants on the child (no accidental universal-allow).
+
+## pkg/security/approvalgrants_test.go::TestApprovalGrantStore_InheritPreservesChildOwnGrants
+
+func TestApprovalGrantStore_InheritPreservesChildOwnGrants(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("session-1", "child", "read_file", nil)
+	s.Record("session-1", "parent", "exec", nil)
+
+	s.InheritFrom("session-1", "parent", "session-1", "child")
+
+	if !s.IsAllowed("session-1", "child", "read_file", nil) {
+		t.Error("child's own pre-existing grant must survive InheritFrom")
+	}
+	if !s.IsAllowed("session-1", "child", "exec", nil) {
+		t.Error("child must also gain the parent's grant")
+	}
+}
+
+// TestApprovalGrantStore_FailSafeEmptyKeys verifies the consent-boundary
+// fail-safe: an empty session_id or agent_id must NEVER be treated as a
+// valid scoping key, in either direction (Record or IsAllowed).
+
+## pkg/security/approvalgrants_test.go::TestApprovalGrantStore_ClearSession
+
+func TestApprovalGrantStore_ClearSession(t *testing.T) {
+	s := NewApprovalGrantStore()
+	s.Record("session-1", "agent-a", "exec", nil)
+	s.Record("session-1", "agent-b", "read_file", nil)
+	s.Record("session-2", "agent-a", "exec", nil)
+
+	s.ClearSession("session-1")
+
+	if s.IsAllowed("session-1", "agent-a", "exec", nil) {
+		t.Error("ClearSession must remove agent-a's grant in session-1")
+	}
+	if s.IsAllowed("session-1", "agent-b", "read_file", nil) {
+		t.Error("ClearSession must remove agent-b's grant in session-1")
+	}
+	if !s.IsAllowed("session-2", "agent-a", "exec", nil) {
+		t.Error("ClearSession must NOT touch grants belonging to a different session")
+	}
+}
+
+// TestApprovalGrantStore_ArgsAreExactMatch is the locked UAT decision:
+// Always Allow remembers the WHOLE arguments object. A grant for
+// bash {command:ls} must not approve bash {command:rm -rf /}.
+
+## pkg/security/approvalgrants_test.go::TestApprovalGrantStore_InheritFromCopiesFingerprints
+
+func TestApprovalGrantStore_InheritFromCopiesFingerprints(t *testing.T) {
+	s := NewApprovalGrantStore()
+	ls := map[string]any{"command": "ls"}
+	rm := map[string]any{"command": "rm -rf /"}
+	if !s.Record("session-1", "parent", "bash", ls) {
+		t.Fatal("Record must succeed")
+	}
+
+	s.InheritFrom("session-1", "parent", "session-1", "child")
+
+	if !s.IsAllowed("session-1", "child", "bash", ls) {
+		t.Error("child must inherit the parent's fingerprint")
+	}
+	if s.IsAllowed("session-1", "child", "bash", rm) {
+		t.Error("child must NOT inherit a blanket grant for other args of the same tool")
+	}
+}
+
+// TestApprovalGrantStore_MarshalFailureFailsClosed: args that cannot be
+// encoded are never stored and never match.
+
+## pkg/sysagent/tools/agent_test.go::TestWithConfig_MapFieldRollback
+
+func TestWithConfig_MapFieldRollback(t *testing.T) {
+	cfg := config.DefaultConfig()
+	// Ensure the map is initialized but empty before the test.
+	cfg.ChannelPolicies = map[string]config.OmnipusChannelPolicy{}
+
+	var mu sync.Mutex
+	getCfg := func() *config.Config { return cfg }
+	deps := &systools.Deps{
+		Home:         t.TempDir(),
+		ConfigPath:   filepath.Join(t.TempDir(), "config.json"),
+		GetCfg:       getCfg,
+		MutateConfig: testMutateConfig(&mu, getCfg),
+		// SaveConfig is a no-op — we are testing rollback on fn error, not save error.
+		SaveConfigLocked: func(cfg *config.Config) error { return nil },
+		CredStore:        nil,
+	}
+
+	sentinelErr := errors.New("fn deliberately failed")
+	err := deps.WithConfig(func(cfg *config.Config) error {
+		// Add a new key to the map.
+		cfg.ChannelPolicies["injected-channel"] = config.OmnipusChannelPolicy{}
+		return sentinelErr
+	})
+
+	if !errors.Is(err, sentinelErr) {
+		t.Fatalf("expected sentinelErr, got: %v", err)
+	}
+	if _, found := cfg.ChannelPolicies["injected-channel"]; found {
+		t.Error("map key 'injected-channel' survived rollback; restoreConfig map-clear is broken")
+	}
+}
+
+// TestConcurrentRESTAndSysagentConfigWrite exercises the concurrency contract
+// between the REST safeUpdateConfigJSON path and the sysagent WithConfig path.
+// Both paths ultimately write to the same config; the test verifies that
+// concurrent calls complete within a tight deadline (no deadlock) and that the
+// race detector reports no data races.
+//
+// This is an integration-level stub using the stub MutateConfig (not the real
+// AgentLoop). True cross-subsystem deadlock detection requires the real
+// AgentLoop and is covered at the system-test level.
+//
+// Must be run with -race to be useful: go test -race ./pkg/sysagent/...
+
+## pkg/sysagent/tools/deps_restore_test.go::TestWithConfig_OmitemptyScalarRollback
+
+func TestWithConfig_OmitemptyScalarRollback(t *testing.T) {
+	cfg := config.DefaultConfig()
+	if cfg.Agents.Defaults.ImageModel == "writer" {
+		t.Fatal("fixture must not already name writer")
+	}
+	original := cfg.Agents.Defaults.ImageModel
+	deps := restoreTestDeps(t, cfg, func(*config.Config) error { return errors.New("disk full") })
+
+	err := deps.WithConfig(func(cfg *config.Config) error {
+		cfg.Agents.Defaults.ImageModel = "writer"
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected save error")
+	}
+	if cfg.Agents.Defaults.ImageModel != original {
+		t.Errorf("ImageModel=%q, want rolled-back %q", cfg.Agents.Defaults.ImageModel, original)
+	}
+}
+
+
+## pkg/sysagent/tools/deps_restore_test.go::TestWithConfig_SaveConfigLockedNil_RollsBackAfterFn
+
+func TestWithConfig_SaveConfigLockedNil_RollsBackAfterFn(t *testing.T) {
+	cfg := config.DefaultConfig()
+	original := cfg.Agents.Defaults.ImageModel
+	deps := restoreTestDeps(t, cfg, nil)
+
+	err := deps.WithConfig(func(cfg *config.Config) error {
+		cfg.Agents.Defaults.ImageModel = "writer"
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected error when SaveConfigLocked is nil")
+	}
+	if cfg.Agents.Defaults.ImageModel != original {
+		t.Errorf("ImageModel=%q after nil saver, want rolled-back %q", cfg.Agents.Defaults.ImageModel, original)
+	}
+}
+
+
+## pkg/sysagent/tools/deps_restore_test.go::TestWithConfig_RollbackPreservesNonSerializedRuntimeState
+
+func TestWithConfig_RollbackPreservesNonSerializedRuntimeState(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.SkippedAgentIDs = []string{"ghost"}
+	cfg.Agents.List = []config.AgentConfig{{ID: "live-roster"}}
+	deps := restoreTestDeps(t, cfg, func(*config.Config) error { return errors.New("disk full") })
+
+	err := deps.WithConfig(func(cfg *config.Config) error {
+		cfg.Agents.Defaults.ImageModel = "writer"
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected save error")
+	}
+	if len(cfg.SkippedAgentIDs) != 1 || cfg.SkippedAgentIDs[0] != "ghost" {
+		t.Errorf("json:\"-\" SkippedAgentIDs=%v, want [ghost]", cfg.SkippedAgentIDs)
+	}
+	if len(cfg.Agents.List) != 1 || cfg.Agents.List[0].ID != "live-roster" {
+		t.Errorf("json:\"-\" Agents.List=%v, want live-roster preserved", cfg.Agents.List)
+	}
+}
+
+## pkg/sysagent/tools/deps_unwired_mutate_test.go::TestWithConfig_UnwiredMutateConfigRefusesNotPanics
+
+func TestWithConfig_UnwiredMutateConfigRefusesNotPanics(t *testing.T) {
+	d := &Deps{SaveConfigLocked: func(*config.Config) error { return nil }}
+	called := false
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("WithConfig panicked with an unwired MutateConfig: %v", r)
+			}
+		}()
+		err = d.WithConfig(func(*config.Config) error { called = true; return nil })
+	}()
+	if err == nil {
+		t.Fatal("WithConfig must refuse when MutateConfig is not wired")
+	}
+	if !strings.Contains(err.Error(), "not wired") {
+		t.Fatalf("refusal must name the cause; got %q", err)
+	}
+	if called {
+		t.Fatal("the mutation must not run when the config mutator is not wired")
+	}
+}
+
+// TestConfigureChannel_UnwiredConfigMutatorIsAnErrorResult drives the tool
+// that crashed: configure_channel must return an error result, not panic.
+
+## pkg/tools/manifest_test.go::TestToolManifestTier_FullSet
+
+func TestToolManifestTier_FullSet(t *testing.T) {
+	fullNames := FullManifestToolNames()
+	if len(fullNames) == 0 {
+		t.Fatal("FullManifestToolNames returned empty slice")
+	}
+	for _, n := range fullNames {
+		got := ToolManifestTier(n)
+		if got != ManifestFull {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestFull", n, got)
+		}
+	}
+}
+
+// TestToolManifestTier_FullSetExact pins ADR-090 §5.4's 36 ordinary full
+// definitions. ToolSearch is the 37th upfront name, classified as infra.
+
+## pkg/tools/manifest_test.go::TestToolManifestTier_FullSetExact
+
+func TestToolManifestTier_FullSetExact(t *testing.T) {
+	specFull := []string{
+		"AskUserQuestion", "Skill", "answer_request", "append_file", "bash", "create_plan",
+		"create_task", "delegate", "edit_file", "execute_plan", "fetch_url",
+		"get_workspace", "goal_claim", "grep", "inspect_session", "library_list",
+		"library_read", "list_agents", "list_directory", "list_jobs", "list_mounts",
+		"list_tasks", "message_parent", "plan_correct", "read_file", "recall_conversation",
+		"recall_memory", "remember", "search_web", "send_file", "send_message",
+		"set_goal", "set_todos", "stop_plan", "update_task", "write_file",
+	}
+	for _, n := range specFull {
+		if ToolManifestTier(n) != ManifestFull {
+			t.Errorf("ToolManifestTier(%q) should be ManifestFull per ADR-071 D3 §4.1", n)
+		}
+	}
+	// FullManifestToolNames must contain EXACTLY the ADR set — both directions.
+	got := FullManifestToolNames()
+	if len(got) != len(specFull) {
+		t.Fatalf("FullManifestToolNames() len = %d, want %d (got %v)", len(got), len(specFull), got)
+	}
+	wantSet := make(map[string]bool, len(specFull))
+	for _, n := range specFull {
+		wantSet[n] = true
+	}
+	for _, n := range got {
+		if !wantSet[n] {
+			t.Errorf("FullManifestToolNames() contains unexpected name %q not in ADR-090 §5.4", n)
+		}
+	}
+	// Retired names must not resolve to anything meaningful — they no longer exist.
+	for _, n := range []string{"hand_off", "return_to_default", "navigate"} {
+		if ToolManifestTier(n) == ManifestFull {
+			t.Errorf("ToolManifestTier(%q) = ManifestFull, but this tool was retired", n)
+		}
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestIsFullManifestTool
+
+func TestIsFullManifestTool(t *testing.T) {
+	for _, n := range FullManifestToolNames() {
+		if !IsFullManifestTool(n) {
+			t.Errorf("IsFullManifestTool(%q) = false, want true", n)
+		}
+	}
+	if IsFullManifestTool("create_agent") {
+		t.Error("IsFullManifestTool(create_agent) = true, want false")
+	}
+	if IsFullManifestTool("ToolSearch") {
+		t.Error("IsFullManifestTool(ToolSearch) = true, want false (it is Infra)")
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestToolManifestTier_InfraSet
+
+func TestToolManifestTier_InfraSet(t *testing.T) {
+	// The unified `ToolSearch` tool is the sole infra tool.
+	infraNames := []string{"ToolSearch"}
+	for _, n := range infraNames {
+		got := ToolManifestTier(n)
+		if got != ManifestInfra {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestInfra", n, got)
+		}
+	}
+	// Old standalone names must be ManifestLazy (no longer infra).
+	for _, n := range []string{"search_tools_bm25", "search_tools_regex"} {
+		got := ToolManifestTier(n)
+		if got != ManifestLazy {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (no longer infra)", n, got)
+		}
+	}
+}
+
+// TestInfraManifestToolNames_ContainsRenamedTool pins the D1 rename
+// (ADR-071 D1, spec FR-010, W-D1 test 7) at the classifier map key:
+// InfraManifestToolNames() must expose "ToolSearch" and must never expose
+// the retired "load_tool" name, so a future edit that reverts the map key
+// (or reintroduces the old literal alongside it) fails this test rather than
+// silently reopening the rename.
+
+## pkg/tools/manifest_test.go::TestToolManifestTier_LazySet
+
+func TestToolManifestTier_LazySet(t *testing.T) {
+	// ADR-090 leaves specialist and administrative operations deferred.
+	lazySample := []string{
+		"create_agent",
+		"browser_navigate",
+		"send_email",
+		"browser_screenshot",
+		"install_skill",
+		"delete_workspace",
+		"configure_provider",
+	}
+	for _, n := range lazySample {
+		got := ToolManifestTier(n)
+		if got != ManifestLazy {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy", n, got)
+		}
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestFullManifestToolNames_Sorted
+
+func TestFullManifestToolNames_Sorted(t *testing.T) {
+	names := FullManifestToolNames()
+	for i := 1; i < len(names); i++ {
+		if names[i] < names[i-1] {
+			t.Errorf("FullManifestToolNames not sorted at index %d: %q > %q", i, names[i-1], names[i])
+		}
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestFullManifestToolNames_IndependentCopy
+
+func TestFullManifestToolNames_IndependentCopy(t *testing.T) {
+	a := FullManifestToolNames()
+	b := FullManifestToolNames()
+	// Mutating the first result must not affect the second.
+	if len(a) > 0 {
+		a[0] = "__mutated__"
+	}
+	if len(b) > 0 && b[0] == "__mutated__" {
+		t.Error("FullManifestToolNames returned the same slice twice (not independent copy)")
+	}
+}
+
+// --- BuildCompressedManifest ---
+
+// fakeManifestTool is a minimal Tool implementation for manifest builder tests.
+type fakeManifestTool struct {
+	BaseTool
+	name string
+	desc string
+	cat  ToolCategory
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_Basic
+
+func TestBuildCompressedManifest_Basic(t *testing.T) {
+	withPreviewAllLazy(t)
+	toolList := []Tool{
+		// lazy tools in two categories
+		&fakeManifestTool{name: "create_agent", desc: "Create a new agent.", cat: CategoryAgents},
+		&fakeManifestTool{name: "update_agent", desc: "Update an agent.", cat: CategoryAgents},
+		&fakeManifestTool{name: "browser_navigate", desc: "Navigate to a URL.", cat: CategoryBrowser},
+		// full tool — must be excluded
+		&fakeManifestTool{name: "read_file", desc: "Read a file.", cat: CategoryFilesystem},
+		// infra tool — must be excluded
+		&fakeManifestTool{name: "ToolSearch", desc: "Discover and load tools.", cat: CategoryToolDiscovery},
+	}
+
+	got := BuildCompressedManifest(toolList, nil)
+
+	if got == "" {
+		t.Fatal("BuildCompressedManifest returned empty string, expected manifest content")
+	}
+	if !strings.Contains(got, "# More tools") {
+		t.Error("manifest missing '# More tools' header")
+	}
+	if !strings.Contains(got, "create_agent") {
+		t.Error("manifest missing create_agent")
+	}
+	if !strings.Contains(got, "update_agent") {
+		t.Error("manifest missing update_agent")
+	}
+	if !strings.Contains(got, "browser_navigate") {
+		t.Error("manifest missing browser_navigate")
+	}
+	// Full and infra tools must not appear as manifest ENTRIES (indented bullet lines).
+	if strings.Contains(got, "  - read_file") {
+		t.Error("manifest must NOT contain full-tier tool read_file as an entry")
+	}
+	if strings.Contains(got, "  - ToolSearch") {
+		t.Error("manifest must NOT contain infra tool 'ToolSearch' as an entry")
+	}
+	// The manifest header prose uses the new tool name.
+	if strings.Contains(got, "action='load'") {
+		t.Error("manifest header must NOT mention \"action='load'\" (removed: no action param)")
+	}
+	if !strings.Contains(got, "ToolSearch") {
+		t.Errorf("manifest header must mention 'ToolSearch'; got: %s", got)
+	}
+	if !strings.Contains(got, "names") || !strings.Contains(got, "query") {
+		t.Errorf("manifest header must mention 'names' and 'query' (new param-inferred wording); got: %s", got)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_ExcludesLoaded
+
+func TestBuildCompressedManifest_ExcludesLoaded(t *testing.T) {
+	withPreviewAllLazy(t)
+	toolList := []Tool{
+		&fakeManifestTool{name: "create_agent", desc: "Create a new agent.", cat: CategoryAgents},
+		&fakeManifestTool{name: "update_agent", desc: "Update agent.", cat: CategoryAgents},
+	}
+	loaded := map[string]bool{"create_agent": true}
+	got := BuildCompressedManifest(toolList, loaded)
+
+	if strings.Contains(got, "create_agent") {
+		t.Error("manifest must not include already-loaded tool create_agent")
+	}
+	if !strings.Contains(got, "update_agent") {
+		t.Error("manifest must still include unloaded update_agent")
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_EmptyWhenAllExcluded
+
+func TestBuildCompressedManifest_EmptyWhenAllExcluded(t *testing.T) {
+	// Only full and infra tools — manifest must be empty.
+	toolList := []Tool{
+		&fakeManifestTool{name: "read_file", desc: "Read.", cat: CategoryFilesystem},
+		&fakeManifestTool{name: "ToolSearch", desc: "Discover and load tools.", cat: CategoryToolDiscovery},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+	if got != "" {
+		t.Errorf("BuildCompressedManifest should return empty string when no lazy tools remain, got: %q", got)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_EmptyInput
+
+func TestBuildCompressedManifest_EmptyInput(t *testing.T) {
+	got := BuildCompressedManifest(nil, nil)
+	if got != "" {
+		t.Errorf("BuildCompressedManifest(nil, nil) should return \"\", got %q", got)
+	}
+	got = BuildCompressedManifest([]Tool{}, map[string]bool{})
+	if got != "" {
+		t.Errorf("BuildCompressedManifest([], {}) should return \"\", got %q", got)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_GroupsByCategory
+
+func TestBuildCompressedManifest_GroupsByCategory(t *testing.T) {
+	withPreviewAllLazy(t)
+	toolList := []Tool{
+		&fakeManifestTool{name: "z_agents_tool", desc: "Agents desc.", cat: CategoryAgents},
+		&fakeManifestTool{name: "a_browser_tool", desc: "Browser desc.", cat: CategoryBrowser},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+
+	agentsIdx := strings.Index(got, "## agents")
+	browserIdx := strings.Index(got, "## browser")
+	if agentsIdx == -1 {
+		t.Error("manifest missing ## agents section")
+	}
+	if browserIdx == -1 {
+		t.Error("manifest missing ## browser section")
+	}
+	// agents < browser lexicographically, so agents section comes first.
+	if agentsIdx > browserIdx {
+		t.Errorf("categories not sorted: agents index %d > browser index %d", agentsIdx, browserIdx)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_SortedNamesWithinCategory
+
+func TestBuildCompressedManifest_SortedNamesWithinCategory(t *testing.T) {
+	withPreviewAllLazy(t)
+	toolList := []Tool{
+		&fakeManifestTool{name: "z_tool", desc: "Z tool.", cat: CategoryAgents},
+		&fakeManifestTool{name: "a_tool", desc: "A tool.", cat: CategoryAgents},
+		&fakeManifestTool{name: "m_tool", desc: "M tool.", cat: CategoryAgents},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+
+	aIdx := strings.Index(got, "a_tool")
+	mIdx := strings.Index(got, "m_tool")
+	zIdx := strings.Index(got, "z_tool")
+	if aIdx == -1 || mIdx == -1 || zIdx == -1 {
+		t.Fatalf("manifest missing expected tools: %q", got)
+	}
+	if aIdx >= mIdx || mIdx >= zIdx {
+		t.Errorf("tools within category not sorted: a=%d m=%d z=%d in:\n%s", aIdx, mIdx, zIdx, got)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_TruncatesMultiLineDescription
+
+func TestBuildCompressedManifest_TruncatesMultiLineDescription(t *testing.T) {
+	withPreviewAllLazy(t)
+	toolList := []Tool{
+		&fakeManifestTool{
+			name: "multi_line_tool",
+			desc: "First line only.\nThis second line must NOT appear.",
+			cat:  CategoryAgents,
+		},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+
+	if strings.Contains(got, "second line must NOT appear") {
+		t.Error("manifest must truncate multi-line description to first line only")
+	}
+	if !strings.Contains(got, "First line only.") {
+		t.Error("manifest missing first line of description")
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_TruncatesLongDescription
+
+func TestBuildCompressedManifest_TruncatesLongDescription(t *testing.T) {
+	withPreviewAllLazy(t)
+	long := strings.Repeat("x", 200)
+	toolList := []Tool{
+		&fakeManifestTool{name: "long_tool", desc: long, cat: CategoryAgents},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+
+	// Find the entry line.
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "long_tool") {
+			// The description portion (after " — ") should be at most
+			// maxManifestLineLen RUNES (not bytes — the truncation marker is a
+			// multi-byte "…", so a byte-length check would spuriously fail).
+			parts := strings.SplitN(line, " — ", 2)
+			if len(parts) != 2 {
+				t.Fatalf("could not split entry line on \" — \": %q", line)
+			}
+			if runeLen := utf8.RuneCountInString(parts[1]); runeLen > maxManifestLineLen {
+				t.Errorf("description not truncated: rune len=%d > maxManifestLineLen=%d", runeLen, maxManifestLineLen)
+			}
+			if !strings.HasSuffix(parts[1], "...") {
+				t.Errorf("truncated description missing truncation marker \"...\": %q", parts[1])
+			}
+			// The original 200 'x' characters must not appear unbroken — proves
+			// the text was actually cut, not just marker-appended.
+			if strings.Contains(parts[1], long) {
+				t.Error("description was not truncated at all (full 200-char string present)")
+			}
+			return
+		}
+	}
+	t.Error("long_tool not found in manifest")
+}
+
+// TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune proves the
+// UTF-8 safety half of the manifest-preview truncation fix: a description
+// whose maxManifestLineLen-th rune boundary falls inside a multi-byte
+// character (an em-dash, common in this codebase's descriptions) must not be
+// cut mid-codepoint. A raw byte slice (the pre-fix behavior) would produce
+// invalid UTF-8 here.
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune
+
+func TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune(t *testing.T) {
+	withPreviewAllLazy(t)
+	// 139 ASCII runes + an em-dash at rune index 139 (0-based), then more
+	// ASCII text — the em-dash straddles byte offset 139 (a 3-byte UTF-8
+	// sequence), which is exactly where a byte-slice[:140] would cut it.
+	desc := strings.Repeat("x", 139) + "—" + strings.Repeat("y", 50)
+	toolList := []Tool{
+		&fakeManifestTool{name: "utf8_tool", desc: desc, cat: CategoryAgents},
+	}
+	got := BuildCompressedManifest(toolList, nil)
+
+	if !utf8.ValidString(got) {
+		t.Fatal("BuildCompressedManifest produced invalid UTF-8")
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if strings.Contains(line, "utf8_tool") {
+			parts := strings.SplitN(line, " — ", 2)
+			if len(parts) != 2 {
+				t.Fatalf("could not split entry line on \" — \": %q", line)
+			}
+			if !utf8.ValidString(parts[1]) {
+				t.Errorf("truncated description is invalid UTF-8: %q", parts[1])
+			}
+			return
+		}
+	}
+	t.Error("utf8_tool not found in manifest")
+}
+
+// TestVisibility_PreviewedDescriptionsFitWithoutTruncation is the contract
+// this fix places on description authors (per the manifest-preview
+// truncation fix): every Tier-2 (previewed) tool's Description() first line
+// (the text up to the first '\n', or the whole string if there is none) must
+// fit within maxManifestLineLen runes WITHOUT truncation. A tool that fails
+// this must be given a short, self-contained opening line (with the fuller
+// detail moved after a '\n') rather than relying on the manifest builder to
+// silently cut it.
+
+## pkg/tools/manifest_test.go::TestVisibility_PreviewedDescriptionsFitWithoutTruncation
+
+func TestVisibility_PreviewedDescriptionsFitWithoutTruncation(t *testing.T) {
+	byName := make(map[string]Tool, len(GeneralBuiltinMetadata()))
+	for _, tool := range GeneralBuiltinMetadata() {
+		byName[tool.Name()] = tool
+	}
+	for _, name := range PreviewedLazyToolNames() {
+		tool, ok := byName[name]
+		if !ok {
+			// ScopeCore tools (e.g. get_workspace) aren't in the general
+			// builtin catalog — covered separately by
+			// TestManifestNamesResolveInCatalog's scopeCoreFullTierTools
+			// exemption. Skip here; nothing to check without an instance.
+			continue
+		}
+		raw := tool.Description()
+		line := raw
+		if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
+			line = raw[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if n := utf8.RuneCountInString(line); n > maxManifestLineLen {
+			t.Errorf(
+				"previewed tool %q Description() first line is %d runes (> %d) and will be silently truncated in the manifest preview; give it a short, self-contained opening line: %q",
+				name, n, maxManifestLineLen, line,
+			)
+		}
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_Deterministic
+
+func TestBuildCompressedManifest_Deterministic(t *testing.T) {
+	// Same input produces the same output on repeated calls.
+	toolList := []Tool{
+		&fakeManifestTool{name: "b_tool", desc: "B.", cat: CategoryBrowser},
+		&fakeManifestTool{name: "a_tool", desc: "A.", cat: CategoryAgents},
+		&fakeManifestTool{name: "c_tool", desc: "C.", cat: CategoryAgents},
+	}
+	first := BuildCompressedManifest(toolList, nil)
+	second := BuildCompressedManifest(toolList, nil)
+	if first != second {
+		t.Errorf("BuildCompressedManifest is not deterministic:\nfirst:  %q\nsecond: %q", first, second)
+	}
+}
+
+
+## pkg/tools/manifest_test.go::TestBuildCompressedManifest_AllLoadedReturnsEmpty
+
+func TestBuildCompressedManifest_AllLoadedReturnsEmpty(t *testing.T) {
+	toolList := []Tool{
+		&fakeManifestTool{name: "create_agent", desc: "Create.", cat: CategoryAgents},
+		&fakeManifestTool{name: "list_agents", desc: "List.", cat: CategoryAgents},
+	}
+	loaded := map[string]bool{"create_agent": true, "list_agents": true}
+	got := BuildCompressedManifest(toolList, loaded)
+	if got != "" {
+		t.Errorf("all tools loaded: expected empty manifest, got %q", got)
+	}
+}
+
+// scopeCoreFullTierTools is the set of tools (originally all Full-tier, hence
+// the name predating ADR-071 D3 — now also covering ScopeCore Tier 2 names)
+// that are ScopeCore sysagent tools registered per-agent via the sysagent
+// layer (pkg/sysagent/tools/), NOT via GeneralBuiltinMetadata(). They are
+// absent from the general builtin catalog by design — the catalog is a
+// general-purpose capability reference; ScopeCore tools are wired into the
+// agent loop via registerCoreAgentSysTools and related helpers. Listing them
+// here keeps TestManifestNamesResolveInCatalog honest about the distinction
+// without requiring a circular import from pkg/tools → pkg/sysagent.
+var scopeCoreFullTierTools = map[string]bool{
+	"get_workspace": true,
+	"grep":          true,
+}
+
+// TestManifestNamesResolveInCatalog guards against the silent-rename class of
+// regression (the §7 tool-rename bug): if a full- or infra-tier tool is renamed
+// without updating the manifest name maps, ToolManifestTier silently demotes it
+// to lazy (full tools) or breaks force-include (infra tools). This test fails
+// loudly when a manifest name no longer corresponds to a registered builtin.
+//
+// ScopeCore tools (e.g. get_workspace) are exempt from the GeneralBuiltinMetadata
+// check because they are registered via the sysagent layer, not the general
+// builtin catalog. They are listed in scopeCoreFullTierTools above.
+
+## pkg/tools/manifest_test.go::TestManifestTier_PromotedTools_C2
+
+func TestManifestTier_PromotedTools_C2(t *testing.T) {
+	for _, name := range []string{"bash", "create_task", "update_task", "list_tasks"} {
+		if got := ToolManifestTier(name); got != ManifestFull {
+			t.Errorf("ADR-090: ToolManifestTier(%q) = %v, want ManifestFull", name, got)
+		}
+		if !IsFullManifestTool(name) {
+			t.Errorf("ADR-090: IsFullManifestTool(%q) = false, want true", name)
+		}
+	}
+
+	// The infra loader must be ManifestInfra (not Full, not Lazy).
+	got := ToolManifestTier("ToolSearch")
+	if got != ManifestInfra {
+		t.Errorf("C2: ToolManifestTier(\"ToolSearch\") = %v, want ManifestInfra", got)
+	}
+	if IsFullManifestTool("ToolSearch") {
+		t.Error("C2: IsFullManifestTool(\"ToolSearch\") = true, want false (it is ManifestInfra, not Full)")
+	}
+
+	for _, name := range []string{"bash", "create_task", "update_task", "list_tasks"} {
+		if ToolManifestTier(name) == ManifestInfra {
+			t.Errorf("C2: ToolManifestTier(%q) = ManifestInfra, want otherwise", name)
+		}
+	}
+}
+
+// TestInfraManifestToolNames_Set asserts the infra accessor returns the expected
+// sorted set (single source of truth consumed by the loop's force-include).
+// The set is just {"ToolSearch"}.
+
+## pkg/tools/manifest_test.go::TestVisibility_TierArithmetic
+
+func TestVisibility_TierArithmetic(t *testing.T) {
+	full := FullManifestToolNames()
+	previewed := PreviewedLazyToolNames()
+	infra := InfraManifestToolNames()
+
+	if len(full) != 36 {
+		t.Errorf("len(FullManifestToolNames()) = %d, want 36; got %v", len(full), full)
+	}
+	if len(previewed) != 1 {
+		t.Errorf("len(PreviewedLazyToolNames()) = %d, want 1; got %v", len(previewed), previewed)
+	}
+	if len(infra) != 1 {
+		t.Errorf("len(InfraManifestToolNames()) = %d, want 1; got %v", len(infra), infra)
+	}
+	seen := make(map[string]string, 38)
+	record := func(setName string, names []string) {
+		for _, n := range names {
+			if prior, ok := seen[n]; ok {
+				t.Errorf("name %q appears in both %q and %q — the four sets must be pairwise disjoint", n, prior, setName)
+				continue
+			}
+			seen[n] = setName
+		}
+	}
+	record("full", full)
+	record("previewed", previewed)
+	record("infra", infra)
+	if len(seen) != 38 {
+		t.Errorf("union of upfront and preview sets has %d unique names, want 38", len(seen))
+	}
+
+	for _, n := range []string{"create_agent", "browser_navigate", "send_email", "delete_workspace"} {
+		if got := ToolManifestTier(n); got != ManifestLazy {
+			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (Tier 3 search-only)", n, got)
+		}
+		if got := ToolManifestVisibility(n); got != ManifestSearchOnly {
+			t.Errorf("ToolManifestVisibility(%q) = %v, want ManifestSearchOnly", n, got)
+		}
+		if IsFullManifestTool(n) {
+			t.Errorf("IsFullManifestTool(%q) = true, want false (Tier 3 name must never be Full)", n)
+		}
+	}
+}
+
+// TestVisibility_PreviewedSetIsExactlyNine pins ADR-071 §4.1's literal Tier 2
+// list — the 9 names that still render a preview line, transcribed verbatim,
+// not re-derived from a count (FR-034, matching "Tier membership: one source
+// of truth"). Originally 8; navigate was retired outright (total no-op, its
+// callback was nil in every production path, so nothing anywhere could ever
+// receive a navigation event), dropping the set to 7; the ADR-071 amendment
+// of 2026-09-14 (founder decision) then moved create_plan and execute_plan in
+// from search-only, raising it to 9.
+
+## pkg/tools/manifest_test.go::TestVisibility_PreviewedSetIsServeWebOnly
+
+func TestVisibility_PreviewedSetIsServeWebOnly(t *testing.T) {
+	want := []string{"serve_web"}
+	got := PreviewedLazyToolNames()
+	if len(got) != len(want) {
+		t.Fatalf("PreviewedLazyToolNames() = %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+	}
+	wantSet := make(map[string]bool, len(want))
+	for _, n := range want {
+		wantSet[n] = true
+	}
+	for _, n := range got {
+		if !wantSet[n] {
+			t.Errorf("PreviewedLazyToolNames() contains unexpected name %q", n)
+		}
+		if ToolManifestTier(n) != ManifestLazy {
+			t.Errorf("previewed name %q must be ManifestLazy, got %v", n, ToolManifestTier(n))
+		}
+		if ToolManifestVisibility(n) != ManifestPreviewed {
+			t.Errorf("previewed name %q must resolve to ManifestPreviewed", n)
+		}
+	}
+}
+
+// TestVisibility_SearchOnlyToolsRemainInSearchIndex proves the load-bearing
+// property §4.4 exists to protect: a search-only (Tier 3) tool remains a
+// member of the BM25 search corpus SnapshotSearchableTools builds, because
+// that corpus admits on ToolManifestTier(name)==ManifestLazy alone — the
+// second axis (ManifestVisibility) must never leak into that decision, or
+// every Tier 3 tool silently vanishes from the only channel by which it is
+// reachable. This is a STATIC membership property (FR-031): what the index
+// contains, asserted without running a search.

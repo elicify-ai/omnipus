@@ -1,0 +1,4 @@
+exit=0 go_rows=102 deleted_rows=29 test_files=16 support_files=13 partial_losses=4
+historical_snapshots=108 distinct_named_successors=63
+report_sha256=dcdd2e4d40d9f5174e2bfb2125a3445671afa1e49a6f34baf92b5910178e5f49
+tracked_clean=true product_tests_run=0

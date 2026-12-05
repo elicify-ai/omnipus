@@ -1,0 +1,556 @@
+{
+  "time": "2026-12-05T11:09:22.130421+00:00",
+  "approved_by": "design-agent-first-navigation relocation message after TYPECHECK_exit=0",
+  "method": "mv (no deletion)",
+  "typecheck_before_move_exit": 0,
+  "typecheck_before_move_counts_as_gate": false,
+  "moved_snapshots": 108,
+  "moves": [
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/contracts/components/schemas/GlobalToolPolicies.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/contracts/components/schemas/GlobalToolPolicies.yaml",
+      "sha256": "194e20a1d7dc64ccca31d5985e3cb5599ba7e65902629fc6825f9a44ca274e4f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/contracts/components/schemas/SkillTrustResponse.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/contracts/components/schemas/SkillTrustResponse.yaml",
+      "sha256": "d4a1fe597c16cc72ef2917f8c5eaf2dae3fd79afb77798848ad4eb0dccb354a8"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/contracts/components/schemas/SkillTrustUpdateRequest.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/contracts/components/schemas/SkillTrustUpdateRequest.yaml",
+      "sha256": "7e34f40adfdbaf2bce35471fedbff9d832beeeda3a8fbe62f75f5068bfc97548"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/contracts/components/schemas/SkillTrustUpdateResponse.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/contracts/components/schemas/SkillTrustUpdateResponse.yaml",
+      "sha256": "0ef98f2dc885ab6f2f1ebf4cd104a9233ca5cb9ee7015461baa1fae075f2f1cb"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/adr090_manifest_acceptance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/adr090_manifest_acceptance_test.go",
+      "sha256": "319d418f20f5a139e4daea661c78b96ff0d2b8b2b56164a1e194ea623d10a21e"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/discovery_rule_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/discovery_rule_test.go",
+      "sha256": "cab110f57606c2c9a62130b2a3f3f12f9b18a42724633fdf4b98b6fea47cfafb"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/loop_mcp_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/loop_mcp_test.go",
+      "sha256": "2ab696df5963ff8dcb5415c0306e9cfcf1c2485bd35db6282322f6d365543d00"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/loop_policy_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/loop_policy_test.go",
+      "sha256": "226fbd157a09c3c494db0143dd86439bae344b6cd741456adf6efcc116adbf80"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/steer_permission_inheritance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/steer_permission_inheritance_test.go",
+      "sha256": "68f2825a8a4c8d4c621e00ae62699e782c7646109b5cad9d92f2d2bb6640b144"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/tool_manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/tool_manifest_test.go",
+      "sha256": "ad7d8d920c7954e8f31e64fd2310e5d0d0320dc03b7a39acee5eba4aa76d27f5"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/tool_offer_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/tool_offer_gate_test.go",
+      "sha256": "476aee39126907b97395f60e22e8d209905dcddcd7f678cb03d6e2e8af154660"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/agent/tool_surface_budget_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/agent/tool_surface_budget_test.go",
+      "sha256": "b5bd044959c05d880bb5c64f6fcb2d31f088fc1c1f25c8fe76a269aa595ea88b"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/api/generated/contract_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/api/generated/contract_test.go",
+      "sha256": "e9f9a0120d4d9d90e85ffcb7fd38b854be0a4c972bc7f809f430c94970bd8d02"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/config/cli_token_migration_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/config/cli_token_migration_test.go",
+      "sha256": "0b04bf1514747b961e8c142a755b73f55ae4e649a373297fc3e7b3394eaf395e"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/config/manifest_default_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/config/manifest_default_test.go",
+      "sha256": "1708430db4b04c0218efe82ebac06021a4e019b8f95d9e294879ecc7359cdf11"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/config/sandbox_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/config/sandbox_test.go",
+      "sha256": "a9a37517bec2ba3e77b45db0d85e0199e7ed4e969479944c42cc0b5b4ff55a2e"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/approval_grant_survival_fix_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/approval_grant_survival_fix_test.go",
+      "sha256": "f0389bb2ec410b580a9a33f30b342468c2f7a6b36849adb054e25b5bd175a9df"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/inboundschemas/GlobalToolPolicies.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/inboundschemas/GlobalToolPolicies.yaml",
+      "sha256": "194e20a1d7dc64ccca31d5985e3cb5599ba7e65902629fc6825f9a44ca274e4f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/inboundschemas/SkillTrustResponse.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/inboundschemas/SkillTrustResponse.yaml",
+      "sha256": "d4a1fe597c16cc72ef2917f8c5eaf2dae3fd79afb77798848ad4eb0dccb354a8"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/inboundschemas/SkillTrustUpdateRequest.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/inboundschemas/SkillTrustUpdateRequest.yaml",
+      "sha256": "7e34f40adfdbaf2bce35471fedbff9d832beeeda3a8fbe62f75f5068bfc97548"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/inboundschemas/SkillTrustUpdateResponse.yaml",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/inboundschemas/SkillTrustUpdateResponse.yaml",
+      "sha256": "0ef98f2dc885ab6f2f1ebf4cd104a9233ca5cb9ee7015461baa1fae075f2f1cb"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/manifest_tier_d2_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/manifest_tier_d2_test.go",
+      "sha256": "17a61543f69ae1de7390feec21a3c153010b44549ae971375e70c9f0fbc78b25"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/manifest_tier_partition_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/manifest_tier_partition_test.go",
+      "sha256": "6e605cdde8ef64f18595ca0bf5e34e62d8c5ecba5c175fc70f3ef44bbffd2c90"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/reauth_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/reauth_gate_test.go",
+      "sha256": "6565114dcc1c59a57839970ae667ac117940d2830b3a3d05c9608f31a55fae55"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_more_reload_race_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_more_reload_race_test.go",
+      "sha256": "abd2ff38ed002dc658a13d2589537481ea4bd2221abf731b4aa7b2a1978dab13"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_performance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_performance_test.go",
+      "sha256": "0c7d525ae99576a11d5884e335a10b60c52d2c6dd2bd2d7cffcecd786d146fb0"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_skill_trust.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_skill_trust.go",
+      "sha256": "75a89e5072d1b1fccfb381e7a03e9abd7c2b2bde6ec4d02dda841384d17b9ed9"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_skill_trust_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_skill_trust_test.go",
+      "sha256": "e6471cd2651029e07f29e3c9d0300c5bc42126ec7e6f91bd618342d9ebf46ad4"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_tool_policies.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_tool_policies.go",
+      "sha256": "92edda08d3830b701ad09b0072321ab95e62513d38defba875153a98b0c20299"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_tool_policies_activation_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_tool_policies_activation_test.go",
+      "sha256": "72704e59a2959f88fb2cd2f57097793c8f53e085e8b182569101b36d18188136"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/gateway/rest_tool_policies_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/gateway/rest_tool_policies_test.go",
+      "sha256": "c882192084307c90572079ed2e9c276dc4a5378dd8428d6ba597f4d5129f1005"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/security/approvalgrants_adr057_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/security/approvalgrants_adr057_test.go",
+      "sha256": "dcf02b9b842330beebb85cd562e74a4745d58c532b3767f87f5fa5e8eae85a08"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/security/approvalgrants_adr092_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/security/approvalgrants_adr092_test.go",
+      "sha256": "8b24887520dfd546ffeffcd79c55560b4d305728a6709f7b7f00a1b233c713a3"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/security/approvalgrants_network_hosts_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/security/approvalgrants_network_hosts_test.go",
+      "sha256": "7ee8f5395fc2790efc1689bdd23250c8d4e3d7351b3da2c9bacfbf3250d54f98"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/security/approvalgrants_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/security/approvalgrants_test.go",
+      "sha256": "e9d79170d89699d290dd4cfc6dde480e176faac9e7003386bf79cf680821a51d"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/sysagent/tools/agent_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/sysagent/tools/agent_test.go",
+      "sha256": "cf2e6e372d917931e809ded7f0a86534c31fe25f49fae80acafb8532cd1217bf"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/sysagent/tools/deps_restore_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/sysagent/tools/deps_restore_test.go",
+      "sha256": "2adc31532871805d9dd3ee1a371da1fc5fdc17a5e2ebcbdd3a8e089d125982f7"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "sha256": "06191145f59c5d0edb1ec46301cd3b011b9ec2a9b5adaf631903c62c20b48aa3"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/pkg/tools/manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/pkg/tools/manifest_test.go",
+      "sha256": "8527ca170675cc5eb0600656556142023d2c9f5bf6365b3c6bd8c2cccdc8ab22"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/screens/SkillsScreen.copy-dialog.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/screens/SkillsScreen.copy-dialog.test.tsx",
+      "sha256": "f7d7a2b79a0f9459a6a7a393b2e769ff06a84b628d13575ebdaa701036c3483a"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/screens/SkillsScreen.missing-secret-1277.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/screens/SkillsScreen.missing-secret-1277.test.tsx",
+      "sha256": "339bba08b8ecf28def74276c8e61a3a9d4aade4135a4910ff3208bd740de5d73"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/screens/SkillsScreen.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/screens/SkillsScreen.tsx",
+      "sha256": "785eae5725945dd92ce312698b02324423a07451804a305af8ec91e252cfbc05"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/settings/SecuritySection.policy-activation.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/settings/SecuritySection.policy-activation.test.tsx",
+      "sha256": "f656e53f4506b7535de45bb062e8206fd96200eef18fee61b13560d6fe3cd265"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/settings/SkillTrustSection.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/settings/SkillTrustSection.test.tsx",
+      "sha256": "ab33b323592fb52f5786b7f6602e251f5b634001ac9631adecee468d1368ccaf"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/settings/SkillTrustSection.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/settings/SkillTrustSection.tsx",
+      "sha256": "8c27a84d1481b5f9db8eabd9ebf505a80547b55673f5b661f49ece05639768b4"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/skills/SkillCard.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/skills/SkillCard.test.tsx",
+      "sha256": "03673c9a2dd07acf195af184f43bdd07667f844cf633029747eb4315ffcaf29e"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/skills/SkillsScreen.delete.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/skills/SkillsScreen.delete.test.tsx",
+      "sha256": "8665c00b1fb1d48d5b65d5b1a156cf7bbeeeab959b520bed9f032d25607bc695"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/skills/SkillsScreenLastInvoked.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/skills/SkillsScreenLastInvoked.test.tsx",
+      "sha256": "1fc82aff06329a18d8481275379142d13a5c05b556fcf9e14eb3073c397a4051"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/components/skills/SkillsScreenToolsTab.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/components/skills/SkillsScreenToolsTab.test.tsx",
+      "sha256": "995b5661eea5ad8cccedb77b5c490d58742042d0bea27ceaa95513444fe3c587"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/lib/api.global-policy-recovery.test.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/lib/api.global-policy-recovery.test.ts",
+      "sha256": "2bece30af4a4e9554eb9fe5901d1e0be3b5567ba9b9c581e7b1a4c56ae44e959"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/lib/toolPolicyPresets.test.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/lib/toolPolicyPresets.test.ts",
+      "sha256": "b2609f63c2878c7830f5cc3a46abc6091f7af791434be6edb9e224599e5ffbf6"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/src/lib/toolPolicyPresets.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/src/lib/toolPolicyPresets.ts",
+      "sha256": "a1b1df1f25040a7bddc45530c4a1eebf203a1b6c83ad917d23ba9b52f9726c69"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/base/tests/e2e/security-tools.spec.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/base/tests/e2e/security-tools.spec.ts",
+      "sha256": "1912fa46b1fdf31d63c2bf7240eaa103141459a65abe3ab122535dc617c06764"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/adr090_manifest_acceptance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/adr090_manifest_acceptance_test.go",
+      "sha256": "9c29fbbc1c1876e85732c85ef1eda56f2b19c0c324c839283307c5041c4d1616"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/discovery_rule_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/discovery_rule_test.go",
+      "sha256": "320d2266b0ca22a17410d48ca7995d960269ab6f18a664f43b81dc825ec9683c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/loop_mcp_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/loop_mcp_test.go",
+      "sha256": "8e2a5329a042fc74f1868ba5c2655242e3994a584038b1f00e0b7d86cbadf5e5"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/loop_policy_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/loop_policy_test.go",
+      "sha256": "4e0b569adaba6e2a336436bf8e7ae6cbffe420cb4f9db056523a55e37760bbb3"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/steer_permission_inheritance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/steer_permission_inheritance_test.go",
+      "sha256": "18017c3a0a4500144e1788ac812c83e2b9b9bbbc14d7469053f0293e81bd0d21"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/tool_manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/tool_manifest_test.go",
+      "sha256": "4a917f5483f5d812155cd66222aaef201e98b1830f9db6d3b2c7b53ffe3d8ddd"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/tool_offer_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/tool_offer_gate_test.go",
+      "sha256": "2c8fd74bee87436a9d7107ed0e0d5def4a655906f13add42dfdb08fbe552fa7f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/agent/tool_surface_budget_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/agent/tool_surface_budget_test.go",
+      "sha256": "ee958b864f149f35157d3cceb86a35bdecd422b8d4fe365c19b73371d95d465b"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/api/generated/contract_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/api/generated/contract_test.go",
+      "sha256": "d04a2af27fb8840a5d740e02733121748bd6c977c3cfcb37e1bfd9ebeb01641b"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/config/cli_token_migration_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/config/cli_token_migration_test.go",
+      "sha256": "5280b4b3f92aceb14eacde686b4e95816ab00052c43b6ae0d6653be8371d3eac"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/config/sandbox_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/config/sandbox_test.go",
+      "sha256": "f868ba9e6d66241b400fa98a850a51f350e4f7eb0ee9973ce43a47d0c14022ec"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/gateway/approval_grant_survival_fix_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/gateway/approval_grant_survival_fix_test.go",
+      "sha256": "751ed1091a37797eed6daf1e6f2821fe9b7c78897e953f2f967c42642669faba"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/gateway/reauth_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/gateway/reauth_gate_test.go",
+      "sha256": "95ad11d04ad9f2d10fd4dc9e4d9d2d61e403e77508378239ac6ea781d6ba779c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/gateway/rest_more_reload_race_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/gateway/rest_more_reload_race_test.go",
+      "sha256": "3f65d9664b3583bbab40a711197e6e1eb7ed05eee0d6e60dbd37a5b8703fef8c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/gateway/rest_performance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/gateway/rest_performance_test.go",
+      "sha256": "8bcd8407865f4226f9cd87bcb923d02d281fd26697cfa5a601fa239faad11c1f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/gateway/rest_tool_policies_activation_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/gateway/rest_tool_policies_activation_test.go",
+      "sha256": "7d601ce5c6e60f91bf52d8cdf654a3bb64e6993162a9cbe31434aeab31df6186"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/security/approvalgrants_adr057_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/security/approvalgrants_adr057_test.go",
+      "sha256": "7524dc771e57b7fdcab57bbbb365ee08f030598c382ebbffb3d0e9fcb92f12c4"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/security/approvalgrants_adr092_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/security/approvalgrants_adr092_test.go",
+      "sha256": "95f8ea29779487d307bedba1a020f463a2286edb660605d20e6811810c3c862a"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/security/approvalgrants_network_hosts_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/security/approvalgrants_network_hosts_test.go",
+      "sha256": "71a6940261453de6ea409a3f950a83b276ebbc76111b7b8c0d733e750930776e"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/security/approvalgrants_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/security/approvalgrants_test.go",
+      "sha256": "f8f6dadbb482efb12fafafe25d9dd262da0ae1d11543eeb907fc64ab9efa353f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/sysagent/tools/agent_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/sysagent/tools/agent_test.go",
+      "sha256": "e9f435ede52dfc54cc2e23e5e2390689cabb6855aaaa72986df07bfdc3babf67"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/sysagent/tools/deps_restore_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/sysagent/tools/deps_restore_test.go",
+      "sha256": "a6cebf1894fb495fbc24e02d40f0d65eb4f7970d3c770c8197b0ece4066d9dfa"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "sha256": "265679ee27210a8a1d2ac86e2ee029ed8a93b301f1ebdf3cce90861b99792a23"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/snapshots/head/pkg/tools/manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/snapshots/head/pkg/tools/manifest_test.go",
+      "sha256": "91d22e4e7bee90ed33d2089312b036751210c3dfc8883b563bbaa2f0914008fe"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/adr090_manifest_acceptance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/adr090_manifest_acceptance_test.go",
+      "sha256": "9c29fbbc1c1876e85732c85ef1eda56f2b19c0c324c839283307c5041c4d1616"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/discovery_rule_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/discovery_rule_test.go",
+      "sha256": "320d2266b0ca22a17410d48ca7995d960269ab6f18a664f43b81dc825ec9683c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/loop_policy_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/loop_policy_test.go",
+      "sha256": "4e0b569adaba6e2a336436bf8e7ae6cbffe420cb4f9db056523a55e37760bbb3"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/steer_permission_inheritance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/steer_permission_inheritance_test.go",
+      "sha256": "18017c3a0a4500144e1788ac812c83e2b9b9bbbc14d7469053f0293e81bd0d21"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/tool_manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/tool_manifest_test.go",
+      "sha256": "4a917f5483f5d812155cd66222aaef201e98b1830f9db6d3b2c7b53ffe3d8ddd"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/tool_offer_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/tool_offer_gate_test.go",
+      "sha256": "2c8fd74bee87436a9d7107ed0e0d5def4a655906f13add42dfdb08fbe552fa7f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/agent/tool_surface_budget_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/agent/tool_surface_budget_test.go",
+      "sha256": "ee958b864f149f35157d3cceb86a35bdecd422b8d4fe365c19b73371d95d465b"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/tools/manifest_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/tools/manifest_test.go",
+      "sha256": "91d22e4e7bee90ed33d2089312b036751210c3dfc8883b563bbaa2f0914008fe"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/config/cli_token_migration_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/config/cli_token_migration_test.go",
+      "sha256": "5280b4b3f92aceb14eacde686b4e95816ab00052c43b6ae0d6653be8371d3eac"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/config/sandbox_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/config/sandbox_test.go",
+      "sha256": "f868ba9e6d66241b400fa98a850a51f350e4f7eb0ee9973ce43a47d0c14022ec"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/approval_grant_survival_fix_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/approval_grant_survival_fix_test.go",
+      "sha256": "751ed1091a37797eed6daf1e6f2821fe9b7c78897e953f2f967c42642669faba"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/reauth_gate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/reauth_gate_test.go",
+      "sha256": "95ad11d04ad9f2d10fd4dc9e4d9d2d61e403e77508378239ac6ea781d6ba779c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/rest_more_reload_race_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/rest_more_reload_race_test.go",
+      "sha256": "3f65d9664b3583bbab40a711197e6e1eb7ed05eee0d6e60dbd37a5b8703fef8c"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/rest_tool_policies_activation_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/rest_tool_policies_activation_test.go",
+      "sha256": "7d601ce5c6e60f91bf52d8cdf654a3bb64e6993162a9cbe31434aeab31df6186"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/rest_performance_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/rest_performance_test.go",
+      "sha256": "8bcd8407865f4226f9cd87bcb923d02d281fd26697cfa5a601fa239faad11c1f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/fresh_install_starting_levels_red_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/fresh_install_starting_levels_red_test.go",
+      "sha256": "f5ecd92433d638e19dcae3c8bf4453b9266527d240948e3568e9ef2d9bdb2083"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/unrecognised_permission_reads_deny_red_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/unrecognised_permission_reads_deny_red_test.go",
+      "sha256": "1a308e95408d227221da1393def5d03b2a6e1921e227a9139302b7d45bc6b8da"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/security_permissions_red_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/security_permissions_red_test.go",
+      "sha256": "7aa40c7a58b5dba9a15925d67553957fa77874e48102902bf98a6498286fb078"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/rest_tools_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/rest_tools_test.go",
+      "sha256": "cf435b21bcbcd27cf1911b080e4d575f01f1fdf1be2466b3bb5c817d49c99357"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/gateway/default_tools_system_baseline_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/gateway/default_tools_system_baseline_test.go",
+      "sha256": "79d5c1e0e1baacea1bf77d76b957c9f9916d091a06e46b572ee2cb94f2f320b1"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/sysagent/tools/deps_restore_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/sysagent/tools/deps_restore_test.go",
+      "sha256": "a6cebf1894fb495fbc24e02d40f0d65eb4f7970d3c770c8197b0ece4066d9dfa"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/pkg/sysagent/tools/deps_unwired_mutate_test.go",
+      "sha256": "265679ee27210a8a1d2ac86e2ee029ed8a93b301f1ebdf3cce90861b99792a23"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SaveQueue.states.test.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SaveQueue.states.test.ts",
+      "sha256": "bd2993d1b4d4f980ba4b3674e126efc90a898438d1a692ed60a5fa9d937a3d41"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.skillRows.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.skillRows.test.tsx",
+      "sha256": "b2bc6a8569a7e33ab5ccaacf1396e62ebe4164638d7fad25ecb2174553dfda6d"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.external.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.external.test.tsx",
+      "sha256": "942ab8cf0bccfbacd46ea6301c8df460e9a2804fcfde11cd78b92110af7b8f1f"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.trust.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.trust.test.tsx",
+      "sha256": "0edf5147c7131b7b364c53f849f089b764526013e02a38f0cfaf64b44a4be0a8"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.lastUsed.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.lastUsed.test.tsx",
+      "sha256": "ec232512b573415f7c9e2d6652178aed2ec07b696ab7e212c7b60f066d991cbe"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.search.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.search.test.tsx",
+      "sha256": "729c9072b6b131db4d35bb8c6da9e61483eaa587dc3f1b13f9face96d4a883a3"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/src/components/skills/SkillsToolsPage.autosave.test.tsx",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/src/components/skills/SkillsToolsPage.autosave.test.tsx",
+      "sha256": "ebad197ec32d9e44cead9cbbc4110f2ffbdc83d2b65015dc0dbb62698779a090"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/tests/default-tools/system-policy-baseline-c90310f1f.json",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/tests/default-tools/system-policy-baseline-c90310f1f.json",
+      "sha256": "9280bf38e7747f937949d85a6a68693f26768330f4943854dc85b5a2bcd3a82a"
+    },
+    {
+      "from": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/retirement-inputs/successors-at-head/tests/e2e/skills-tools.spec.ts",
+      "to": "/workspace/scratch/2051-ta-retirement-evidence-20261205/successors-at-head/tests/e2e/skills-tools.spec.ts",
+      "sha256": "2616a168be6c899795e7d8d79d8de7fc4bb4516f4ceffec17b7ecf9fe12aa580"
+    }
+  ],
+  "remaining_evidence_typescript_files": [
+    "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/s68-hit-investigation.spec.ts"
+  ],
+  "relocation_first_command_exit": 1,
+  "first_command_note": "Both mv operations and manifest updates succeeded; a final overbroad zero-TS-in-all-evidence assertion found the pre-existing s68-hit-investigation.spec.ts diagnostic. No rollback or deletion; this follow-up verifies the intended 108 snapshots only.",
+  "clean_typecheck": "pending new run"
+}
