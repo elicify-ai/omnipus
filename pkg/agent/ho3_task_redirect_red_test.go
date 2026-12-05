@@ -163,6 +163,10 @@ func ho3WireTaskRedirectDeps(t *testing.T, al *AgentLoop) {
 	lifecycle := session.NewLifecycleStore(t.TempDir())
 	al.SetSessionMessagingStores(session.NewMessageInboxStore(t.TempDir()), lifecycle)
 	al.taskExecutor.SetLifecycleStore(lifecycle)
+	// The lifecycle store activates the ordinary-execution admission gate,
+	// which refuses a dispatch without a minted boot epoch — the landed
+	// fixture mints the genuine one (its comment names exactly this error).
+	mintGenuineBootEpochForLoop(t, al)
 	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
 }
 
