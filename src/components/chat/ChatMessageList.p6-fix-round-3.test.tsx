@@ -12,6 +12,8 @@ import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { WsConnection, getDroppedFrameCount, resetDroppedFrameCount } from '@/lib/ws'
 import { getMessages, useChatStore } from '@/store/chat'
+import { emptySessionState } from '@/store/chat/session'
+import { appendSystemErrorNotice } from '@/store/chat/slices/error-notice-frames'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -230,5 +232,88 @@ describe('N4: one centred Error notice in the production chat list on every rout
     frame(refusal)
     await flushList()
     expectSameErrorNotice(TASK_SID, REFUSAL)
+  })
+})
+
+describe('CHECK r4: uncoded error identity and live-row reachability', () => {
+  it('F1 reachability characterization: a last uncoded error stays virtualized while its session streams', async () => {
+    activate(SID)
+    await loadRest(SID, [])
+    await mountList()
+    frame({
+      type: 'turn_started', session_id: SID,
+      active_turn: { turn_id: 'p6-r4-running-turn', agent_id: 'mia', started_at: AT },
+    })
+    expect(useChatStore.getState().isStreaming, 'instrument: a real announced turn is running before the notice').toBe(true)
+    receive(captured.short.raw)
+    await flushList()
+
+    // Reachability/characterization instruments, not a claim of exercising
+    // SystemMessage: the list requires BOTH session and final-row streaming.
+    // The actual N4 producer makes this last system error non-streaming.
+    expect(useChatStore.getState().isStreaming, 'F1: the session is still running, not accidentally idle').toBe(true)
+    expect(useChatStore.getState().sessionsById[SID].isStreaming).toBe(true)
+    expect(messages(SID)).toHaveLength(1)
+    expect(messages(SID).at(-1), 'F1: real final-row flags do not satisfy the live-row predicate').toMatchObject({
+      role: 'system', status: 'error', isStreaming: false, errorEntryId: ENTRY,
+    })
+    expect(screen.queryByTestId('streaming-message-anchor'), 'F1: no last-message ThreadPrimitive branch for this error').not.toBeInTheDocument()
+    expectSameErrorNotice(SID, TEXT)
+  })
+
+  it('F2: identical replay_error delivered twice keeps exactly one Error notice and its durable owner', async () => {
+    activate(SID)
+    await loadRest(SID, [])
+    await mountList()
+    receive(captured.short.raw)
+    await flushList()
+    expectSameErrorNotice(SID, TEXT)
+    const owner = messages(SID)[0]
+    expect(owner.errorEntryId, 'F2: source entry id is retained before a duplicate can arrive').toBe(ENTRY)
+    expect(owner.historyPosition, 'instrument: this is a live owner, not an already-bound history row').toBeUndefined()
+
+    receive(captured.short.raw) // Exact same bytes; no transport/reducer shortcut.
+    await flushList()
+    expectSameErrorNotice(SID, TEXT)
+    expect(messages(SID).map((message) => ({ id: message.id, entryId: message.errorEntryId })), 'F2: replay keeps the original owner, not a replacement or duplicate').toEqual([
+      { id: owner.id, entryId: ENTRY },
+    ])
+  })
+
+  it('F2: live hub error then REST for the same entry binds the one notice to historyPosition', async () => {
+    activate(SID)
+    await loadRest(SID, [])
+    await mountList()
+    receive(captured.short.raw)
+    await flushList()
+    expectSameErrorNotice(SID, TEXT)
+    const owner = messages(SID)[0]
+    expect(owner.errorEntryId, 'F2: live owner carries the persisted entry identity').toBe(ENTRY)
+    expect(owner.historyPosition, 'instrument: history has not bound the live notice yet').toBeUndefined()
+
+    const saved = entry(1, { id: ENTRY, type: 'system', role: 'system', status: 'error', content: TEXT, timestamp: AT })
+    await loadRest(SID, [saved])
+    await flushList()
+    expectSameErrorNotice(SID, TEXT)
+    expect(messages(SID).map((message) => ({ id: message.id, entryId: message.errorEntryId, position: message.historyPosition })), 'F2: same live owner acquires the exact persisted position without a second row').toEqual([
+      { id: owner.id, entryId: ENTRY, position: saved.history_position },
+    ])
+    expect(useChatStore.getState().sessionsById[SID].history.readerPositions, 'instrument: REST really committed the saved occurrence').toEqual([saved.history_position])
+    expect(screen.getByRole('region', { name: 'Conversation history' }).querySelector('[data-history-position]'), 'F2: the displayed notice is anchored to the saved occurrence').toHaveAttribute('data-history-position', saved.history_position)
+  })
+
+  it('F2 helper boundary: the appendSystemErrorNotice entry-id guard independently preserves one owner', () => {
+    // The wire reducer also checks entry ids before calling this helper.
+    // Exercise the helper's own advertised idempotence directly so that the
+    // outer guard cannot hide a broken inner guard from independent CHECK.
+    const empty = emptySessionState()
+    const once = { ...empty, ...appendSystemErrorNotice(empty, TEXT, ENTRY) }
+    const original = getMessages(once)
+    expect(original).toHaveLength(1)
+    expect(original[0]).toMatchObject({ role: 'system', status: 'error', content: TEXT, errorEntryId: ENTRY })
+
+    const twice = { ...once, ...appendSystemErrorNotice(once, TEXT, ENTRY) }
+    expect(getMessages(twice), 'F2: same entry id is a no-op even at the helper boundary').toEqual(original)
+    expect(getMessages(twice)).toHaveLength(1)
   })
 })
