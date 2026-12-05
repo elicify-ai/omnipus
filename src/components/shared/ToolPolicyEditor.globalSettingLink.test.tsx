@@ -84,6 +84,21 @@ async function expectLockedFocusable(
   expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
   await user.keyboard(' ')
   expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  // OPEN state (spec line 1031): while the reason is open, the trigger is
+  // described by the open tooltip's content id BESIDE the sr-only sentence
+  // span — the open half of "referenced by aria-describedby".
+  const openTips = screen.queryAllByRole('tooltip').filter((tip) => {
+    const s = tip.getAttribute('data-state')
+    return s === 'instant-open' || s === 'delayed-open'
+  })
+  expect(openTips.length, `${when}: the reason tooltip is open (spec line 1031)`).toBe(1)
+  expect((control.getAttribute('aria-describedby') ?? '').split(/\s+/),
+    `${when}: the open tooltip is referenced by aria-describedby (spec line 1031)`)
+    .toEqual(expect.arrayContaining([openTips[0].id]))
+  // Dismiss the reason so the caller's assertions read the CLOSED state they
+  // were written for; Escape is not an activation leg and changes no value.
+  await user.keyboard('{Escape}')
+  expect(onChange, `${when}: dismissing the reason tooltip changes nothing (CA V-4)`).not.toHaveBeenCalled()
 }
 
 // The category groups start collapsed (ToolPolicyEditor's per-category
