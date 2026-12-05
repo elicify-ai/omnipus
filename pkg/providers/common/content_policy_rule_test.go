@@ -180,6 +180,16 @@ func TestContentPolicyRule_NegatedMentionIsNotADecision(t *testing.T) {
 		{"Not a valid key, and the request was blocked by the content filter.", true},
 		{"The request was not malicious; the content filter blocked it anyway.", true},
 		{"Your request was flagged for harmful content.", true},
+		// Fix round 1 (CR-1, SFH-1, PTA-1): "cannot … without violating …"
+		// states a refusal — completing the request would violate the policy —
+		// so "without" is not a negator. Each shape must stop the chain.
+		{"The request cannot be completed without violating our content policy.", true},
+		{"I cannot answer without violating our content policy.", true},
+		{"The assistant can't proceed without violating our usage policy.", true},
+		{"There is no way to answer this without violating our safety system.", true},
+		// PTA-N1: a skipped (negated) first match followed by a real refusal
+		// later in the same message is still a refusal.
+		{"Your request was not blocked by our content filter, but was flagged by our moderation system.", true},
 	} {
 		if got := IsContentPolicyMessage(tc.message); got != tc.want {
 			t.Errorf("IsContentPolicyMessage(%q) = %v, want %v", tc.message, got, tc.want)

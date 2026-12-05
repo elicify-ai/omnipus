@@ -89,6 +89,12 @@ func TestRefusalRule_HTTP(t *testing.T) {
 		{"negated mention is not a refusal", 400, `{"error":{"type":"invalid_request_error","message":"The request was not blocked by our content filter."}}`, false, FailoverFormat},
 		// Its opposite: a decision stated after a negated clause still stops.
 		{"decision after a negated clause", 400, `{"error":{"type":"invalid_request_error","message":"Not a valid key, and the request was blocked by the content filter."}}`, true, FailoverFormat},
+		// Fix round 1 (CR-1, SFH-1, PTA-1): "cannot … without violating …"
+		// states a refusal — only the primary is called.
+		{"cannot-without refusal", 400, `{"error":{"type":"invalid_request_error","message":"The request cannot be completed without violating our content policy."}}`, true, FailoverFormat},
+		// PTA-N1: a negated first match, then a real refusal later in the same
+		// message — the refusal stops the chain, only the primary is called.
+		{"decision after a negated mention", 400, `{"error":{"type":"invalid_request_error","message":"Your request was not blocked by our content filter, but was flagged by our moderation system."}}`, true, FailoverFormat},
 		// Status exceptions: policy-looking 402, 429, 5xx keep their routing.
 		{"policy-looking 402", 402, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverBilling},
 		{"policy-looking 429", 429, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverRateLimit},

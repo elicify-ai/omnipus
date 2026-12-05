@@ -105,9 +105,14 @@ func IsContentPolicyCode(code string) bool {
 // never counts: "No response: blocked by …" and "Not a valid key, and the
 // request was blocked …" keep their meaning (review round 7 removed the
 // two-word negation window that hid them; this is the narrow form that does
-// not). Matched on lower-cased text ending at the decision's first word.
+// not). "without" is deliberately absent: "cannot be completed without
+// violating our content policy" states a refusal, so a "without" mention
+// keeps its refusal meaning (fix round 1, CR-1/SFH-1/PTA-1) — the accepted
+// trade-off is that a genuinely negated "without" mention ("processed
+// without violating our usage policies") also reads as a refusal. Matched on
+// lower-cased text ending at the decision's first word.
 var negatedDirectly = regexp.MustCompile(
-	`(?:\b(?:not|never|no|without|cannot)\b|[a-z]+n't)\s*(?:(?:been|being|be|is|was|were|are|am|has|have|had|to|in)\s+)*$`)
+	`(?:\b(?:not|never|no|cannot)\b|[a-z]+n't)\s*(?:(?:been|being|be|is|was|were|are|am|has|have|had|to|in)\s+)*$`)
 
 // IsContentPolicyMessage reports whether a provider's message (the message
 // text only, not a whole response body) states a content-policy refusal
