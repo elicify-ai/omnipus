@@ -6,6 +6,9 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -85,4 +88,48 @@ func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) [
 		}
 	}
 	return paths
+}
+
+// dropToolLoadingKeysFromVariantSections removes the same tool-loading keys
+// StripRetiredToolLoadingKeys removes, case-insensitively, from each
+// case-variant tools section the decode kept in cfg.UnknownFields ("Tools",
+// "TOOLS", ...), so the RUNNING config never carries them in any spelling.
+// The lower-case section needs no help: ToolsConfig has no field for the
+// keys, so the decode already drops them. A variant section left empty is
+// removed, as StripRetiredToolLoadingKeys does for the document. It changes
+// only the decoded config, never config.json: one start leaves the stored
+// keys in the file (Chief Architect ruling 2026-12-03, A; founder Q39 A,
+// Skills & Tools spec line 228), and the round trip of an old instance
+// (Chief Architect 2026-12-02 §1, kept at 21:15Z) holds for every spelling.
+// No load warning is written (spec line 206).
+func dropToolLoadingKeysFromVariantSections(cfg *Config) error {
+	for key, raw := range cfg.UnknownFields {
+		if !strings.EqualFold(key, "tools") {
+			continue
+		}
+		var section map[string]any
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&section); err != nil {
+			return fmt.Errorf("config: decode the %q section: %w", key, err)
+		}
+		if section == nil {
+			continue
+		}
+		var paths []string
+		paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)
+		if len(paths) == 0 {
+			continue
+		}
+		if len(section) == 0 {
+			delete(cfg.UnknownFields, key)
+			continue
+		}
+		out, err := json.Marshal(section)
+		if err != nil {
+			return fmt.Errorf("config: encode the %q section: %w", key, err)
+		}
+		cfg.UnknownFields[key] = out
+	}
+	return nil
 }
