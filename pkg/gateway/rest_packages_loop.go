@@ -81,7 +81,7 @@ func (a *restAPI) planKindsWith(ctx context.Context, actor, op, mode, stagingDir
 		plan.SetTarget(ref, id)
 	}
 	run := &omnpkg.RunContext{Op: op, Mode: mode, Targets: plan, UndoPolicy: omnpkg.UndoAutomatic}
-	host := &packageHost{a: a, actor: actor, run: run}
+	host := a.newPackageHost(actor, run)
 	k := &packageKinds{plan: plan, host: host}
 	if !hasKindElements(m) {
 		return k, nil

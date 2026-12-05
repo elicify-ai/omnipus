@@ -45,6 +45,13 @@ type packageHost struct {
 
 var _ omnpkg.Host = (*packageHost)(nil)
 
+// newPackageHost is the one way a request builds its Host over the running
+// gateway: actor is the audit actor ("" when none), run the facts of the
+// request (nil when the caller has none).
+func (a *restAPI) newPackageHost(actor string, run *omnpkg.RunContext) *packageHost {
+	return &packageHost{a: a, actor: actor, run: run}
+}
+
 // Home is the gateway's data directory ($OMNIPUS_HOME).
 func (h *packageHost) Home() string  { return h.a.homePath }
 func (h *packageHost) Actor() string { return h.actor }

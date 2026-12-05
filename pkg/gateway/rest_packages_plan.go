@@ -143,7 +143,7 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	}
 	sel := omnpkg.Selection{AgentIDs: req.AgentIds}
 	src := &packageExportSource{a: a}
-	plan, err := omnpkg.BuildExportPlan(&packageHost{a: a}, src, sel, packageNow())
+	plan, err := omnpkg.BuildExportPlan(a.newPackageHost("", nil), src, sel, packageNow())
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
@@ -171,7 +171,7 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 func (a *restAPI) packageReviewDigest(ctx context.Context, actor string, sel omnpkg.Selection, estimate int64) (string, error) {
 	dir := filepath.Join(omnpkg.ExportsDir(a.homePath), uuid.NewString())
 	defer removePackageExportRun(dir)
-	h := &packageHost{a: a, actor: actor, run: &omnpkg.RunContext{Op: omnpkg.RunOpReview}}
+	h := a.newPackageHost(actor, &omnpkg.RunContext{Op: omnpkg.RunOpReview})
 	return omnpkg.ReviewDigestOpts(ctx, h, packageReviewSource{s: &packageExportSource{a: a}}, sel, dir,
 		omnpkg.ReviewOptions{Ledger: a.packageLedger(), SizeEstimate: estimate})
 }
