@@ -520,8 +520,21 @@ installed gives no such message.
 While the document runtime is in use, its folder comes first on the command
 path of every agent's `bash` commands and `environment_setup` runs: `python3`
 and `python` mean its Python 3.12 with the five libraries above, not a Python
-installed on your computer. An agent that needs more Python packages makes its
-own virtual environment from it (`python3 -m venv <folder>`), installs into
-that environment, and runs that environment's Python by its full path, for
-example `<folder>/bin/python script.py`. Installing from PyPI needs the two
-package hosts on the proxy list, as described above.
+installed on your computer. Its folder is read-only to agents; never install
+into it. An agent that needs more Python packages runs one `environment_setup`
+run in workspace scope with this script:
+
+```sh
+python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"
+```
+
+The environment lives inside the run's own install folder
+(`$OMNIPUS_ENV_PREFIX`, the only place a setup run may write), and
+`--system-site-packages` keeps the five document libraries visible in it. The
+run prints that environment's interpreter; the agent then calls that printed
+path in full for the steps that need the new package. Installing from PyPI
+needs the two package hosts on the proxy list, as described above.
+
+If Omnipus reports the document runtime as disabled, an environment built from
+it is unusable too: do not run its interpreter by full path until the document
+runtime is in use again.
