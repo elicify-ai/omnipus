@@ -21,14 +21,24 @@
 //        ToolsAndPermissions.tsx:273 passes no debounceMs of its own).
 //        CORRECTED after re-check CHECK-REPORT-50d233908.md item 3: this
 //        click probe does NOT prove a wired, debounced save would be caught
-//        for a locked agent — the Skills badges are natively disabled, so
-//        React never calls their onClick and no click reaches onChange
-//        (re-check mutant a1, onChange guard removed only, SURVIVES). The
-//        read-only promise for locked agents is pinned by the
-//        disabled-attribute census below, which is what FR-026 / S-23 ask
-//        ("every badge ... disabled"). O1 stays OPEN: pinning the click
-//        guard would need a test whose badge path is aria-disabled (not
-//        natively disabled), which no locked-agent fixture here has.
+//        for a locked agent. What is shown: the badges these clicks reach
+//        are disabled (the census passes; it accepts native disabled or
+//        aria-disabled, so it alone does not say which); the component
+//        passes disabled={!toolsEditable || isExternal || !isDraftReady} to
+//        the Skills group (ToolsAndPermissions.tsx:596; the tools editor
+//        likewise :582); the house subagent_3p test records that a disabled
+//        native <button> does not dispatch its click handler
+//        (ToolsAndPermissions.test.tsx:628-666 — the click attempt is the
+//        second test, :646-666, with that note as its comment at :659); and
+//        re-check mutant a1 (onChange guard removed only) SURVIVED, so no
+//        click reached onChange. The read-only promise for locked agents is
+//        pinned by the disabled-attribute census below, which is what
+//        FR-026 / S-23 ask ("every badge ... disabled"). O1 stays OPEN:
+//        pinning the click guard needs a test driving an aria-disabled
+//        badge whose native disabled attribute is unset — the deep-research
+//        Allow badge of the editable-Main instrument test below is exactly
+//        that (asserted aria-disabled and not disabled there), so it is the
+//        natural home; no locked-agent fixture here offers that path.
 //   O2 — the external worker's notice assertion is pinned to the same
 //        rendered root as the Skills group and to its source-order position
 //        ahead of it (ToolsAndPermissions.tsx:510 renders the notice, :588
@@ -47,10 +57,12 @@
 // stricter global value floors the choice, FR-023) — and clicking it changes
 // nothing: no badge's active state moves, and the no-write assertion after
 // the debounce observes no save. For every badge this file clicks, the
-// badge is natively disabled, so React never calls onClick (re-check mutant
-// a1, CHECK-REPORT-50d233908.md item 3) — the read-only promise for locked
-// agents is pinned by the disabled-attribute census, not proven by the
-// click probe.
+// badge is disabled (the census passes; it accepts native disabled or
+// aria-disabled, so it alone does not say which), and re-check mutant a1
+// (onChange guard removed only) SURVIVED (CHECK-REPORT-50d233908.md item 3)
+// — no click reached onChange — so the read-only promise for locked agents
+// is pinned by the disabled-attribute census, not proven by the click
+// probe.
 //
 // Presence-only disclosure: the spec pins no exact notice text ("today's
 // read-only notice", S-23 line 1441; US-3 AS6 "as today"). The notice
@@ -314,23 +326,31 @@ function rowSkillName(row: HTMLElement): string {
 // nothing — no badge's active state (aria-pressed) moves — and the no-write
 // assertion observes no PUT and no PATCH after the autosave debounce.
 // Scope, corrected after CHECK-REPORT-50d233908.md item 3: every badge this
-// helper is called on is NATIVELY disabled (locked or external agents), so
-// React never calls its onClick and no click reaches onChange — re-check
-// mutant a1 (onChange guard removed only) SURVIVES this file. This probe
-// therefore does not prove a wired or debounced save would be caught; the
-// read-only promise for these agents is pinned by the disabled-attribute
-// census (FR-026 / S-23, "every badge ... disabled"). The probe is kept as
-// an observation: fireEvent drives the handler layer directly (jsdom
-// delivers clicks to disabled buttons, house pattern
-// ToolsAndPermissions.test.tsx:1047-1090) and would catch a regression that
-// both enables badges AND wires a write. The clicks run under fake timers
+// helper is called on is disabled (the census passes; it accepts native
+// disabled or aria-disabled, so it alone does not say which). The component
+// passes disabled={!toolsEditable || isExternal || !isDraftReady} to the
+// Skills group (ToolsAndPermissions.tsx:596; the tools editor likewise
+// :582), and the house subagent_3p test records that a disabled native
+// <button> does not dispatch its click handler
+// (ToolsAndPermissions.test.tsx:628-666 — the click attempt is the second
+// test, :646-666, with that note as its comment at :659) — consistent with
+// re-check mutant a1 (onChange guard removed only) SURVIVING this file: no
+// click reached onChange. This probe therefore does not prove a wired or
+// debounced save would be caught; the read-only promise for these agents is
+// pinned by the disabled-attribute census (FR-026 / S-23, "every badge ...
+// disabled"). The probe is kept as an observation: fireEvent drives the
+// handler layer directly (see the house subagent_3p pattern cited above)
+// and would catch a regression that both enables badges AND wires a write.
+// The clicks run under fake timers
 // and the no-write assertion fires only after advancing past the 500 ms
 // debounce window (src/hooks/useAutoSave.ts:192, default debounceMs = 500;
 // the Tools tab passes no debounceMs of its own —
 // ToolsAndPermissions.tsx:273). The tools PUT and the global-permissions
 // PATCH are the only write edges the tab has; both are observed. O1 stays
-// OPEN: pinning the click guard needs a test with an aria-disabled (not
-// natively disabled) badge path.
+// OPEN: pinning the click guard needs a test driving an aria-disabled badge
+// whose native disabled attribute is unset — the deep-research Allow badge
+// of the editable-Main instrument test below (asserted aria-disabled and
+// not disabled there) is the natural home.
 async function expectClicksChangeNothingPastSaveWindow(badges: HTMLButtonElement[]) {
   const before = badges.map((b) => b.getAttribute('aria-pressed'))
   vi.useFakeTimers()
@@ -339,9 +359,9 @@ async function expectClicksChangeNothingPastSaveWindow(badges: HTMLButtonElement
       fireEvent.click(badge)
     }
     // Past the debounce (500 ms, useAutoSave.ts:192) and past any immediate
-    // follow-up window; scope note above applies — for natively disabled
-    // badges this observes no save, it does not prove a wired save would be
-    // caught (re-check mutant a1).
+    // follow-up window; scope note above applies — for disabled badges this
+    // observes no save, it does not prove a wired save would be caught
+    // (re-check mutant a1 survived).
     await act(async () => { vi.advanceTimersByTime(500) })
     await act(async () => { vi.advanceTimersByTime(1000) })
     await act(async () => {})
