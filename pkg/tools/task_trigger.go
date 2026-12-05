@@ -39,10 +39,12 @@ const foreignTriggerRefusalText = "This task runs in another workspace: only its
 	"can set its trigger. Nothing was changed."
 
 // foreignScheduledCreateRefusalText is the §7.11 refusal for create_task with
-// a non-manual trigger for an assignee in another workspace.
-const foreignScheduledCreateRefusalText = "Tasks for agents in another workspace start only when their team " +
-	"picks them up there: create it without a trigger, or ask the assignee (or a person) to add the schedule " +
-	"after pickup. Nothing was created."
+// a non-manual trigger for a task in another workspace. It is a final refusal
+// (#2084 hands-on TL-02b): it names the reason in plain words (a schedule plus
+// another workspace) and who can schedule it, and offers the agent no
+// workaround to pursue (omnipus-voice rules 2, 7, 8).
+const foreignScheduledCreateRefusalText = "A task for another workspace can't have a schedule: only that " +
+	"workspace's team can schedule it, after they pick it up. Nothing was created."
 
 // triggerParameter is the shared `trigger` JSON-schema property of
 // create_task and update_task (REST's TaskTrigger shape).
