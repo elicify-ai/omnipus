@@ -108,6 +108,7 @@ export interface HistoryEntryOrigin {
   position: string;
   entry_id?: string;
   turn_id?: string;
+  timestamp?: string;
 }
 
 export interface SessionHistoryState {
@@ -722,6 +723,7 @@ export interface ReplayErrorFrame {
   kind: "rate_limit" | "error";
   message: string;
   agent_id?: string;
+  seq?: number;
   payload?: {
     llm_error: LLMErrorReplay;
   };

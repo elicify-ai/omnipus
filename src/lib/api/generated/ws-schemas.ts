@@ -22,6 +22,7 @@ export const HistoryEntryOrigin = z
     position: z.string().min(47).max(47).regex(/^hp1_[A-Za-z0-9_-]{43}$/),
     entry_id: z.string().min(1).optional(),
     turn_id: z.string().min(1).optional(),
+    timestamp: z.string().optional(),
   })
   .strict();
 
@@ -774,8 +775,9 @@ export const ReplayErrorFrame = z
     entry_id: z.string(),
     timestamp: z.string(),
     kind: z.enum(["rate_limit", "error"]),
-    message: z.string().min(1).max(4096),
+    message: z.string().min(1),
     agent_id: z.string().optional(),
+    seq: z.number().int().min(1).optional(),
     payload: z
     .object({
       llm_error: LLMErrorReplay,
