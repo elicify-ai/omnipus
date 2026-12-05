@@ -1220,7 +1220,7 @@ func (rp *restAPIUpdateAgentPersistAgent) updateToolsConfig(agentRec *config.Age
 		if rp.ru.req.ToolsCfg.Mcp != nil && rp.ru.req.ToolsCfg.Mcp.Servers != nil {
 			servers := make([]config.AgentMCPServerBinding, 0, len(*rp.ru.req.ToolsCfg.Mcp.Servers))
 			for _, s := range *rp.ru.req.ToolsCfg.Mcp.Servers {
-				binding := config.AgentMCPServerBinding{ID: s.Id}
+				binding := config.AgentMCPServerBinding{ID: s.Id, ToolsSpecified: s.Tools != nil}
 				if s.Tools != nil {
 					binding.Tools = *s.Tools
 				}
