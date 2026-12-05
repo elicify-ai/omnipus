@@ -59,7 +59,19 @@ func skillCheckOpen(e *approvalEntry, check string) bool {
 // version and Deny; both, one combined card. An install whose staged copy
 // needs trust: with the permission check, Approve Once and Deny (approving
 // also approves the staged version); alone, Approve this version and Deny.
+// Every skill card shows Cancel, so every one lists cancel last (C-24 and
+// the 2026-11-22 Q1 ruling: cancel is offered whenever the card shows
+// Cancel; it stores nothing).
 func skillCardOffers(e *approvalEntry) (actions, durations []string, ok bool) {
+	actions, durations, ok = skillCardAnswers(e)
+	if !ok {
+		return nil, nil, false
+	}
+	return append(actions, string(gen.ToolApprovalActionRequestActionCancel)), durations, true
+}
+
+// skillCardAnswers is a skill card's decision answers, without Cancel.
+func skillCardAnswers(e *approvalEntry) (actions, durations []string, ok bool) {
 	trust := skillCheckOpen(e, skillCheckTrust)
 	switch e.ToolName {
 	case "Skill":
