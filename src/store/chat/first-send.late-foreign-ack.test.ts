@@ -176,6 +176,12 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
       bound.every((item) => item.targetSessionId === B_SID),
       '#1836: B\'s own confirmation must bind its owned follow-ups to chat B',
     ).toBe(true)
+
+    // FR-016 / scenario 21: B's queued follow-up waits for B's turn to end.
+    act(() => {
+      useChatStore.getState().handleFrame({ type: 'done', session_id: B_SID })
+    })
+
     expect(
       sender.send.mock.calls.some((call) => (call[0] as { content?: string }).content === B_FOLLOWUP),
       '#1836: B\'s follow-ups must be delivered once B is confirmed, not stay queued forever',
