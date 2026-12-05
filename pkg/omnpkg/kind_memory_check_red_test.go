@@ -574,3 +574,103 @@ func TestB5MemoryCapture_SecondChangeRefusesExportAndNamesTheFile(t *testing.T) 
 		})
 	}
 }
+
+// Oracle: B5-04/M1 and DLJ-8/Caps. Size is literal input, not a production cap.
+func b5CheckSizedMemory(t *testing.T, rel string, size int) string {
+	t.Helper()
+	base := "Retrospective body.\n"
+	if strings.HasPrefix(rel, "memories/") {
+		base = b5CheckNote("n1")
+	}
+	require.GreaterOrEqual(t, size, len(base), "sized fixture must retain the complete valid body prefix")
+	padding := size - len(base)
+	line := "Padding body.\n"
+	return base + strings.Repeat(line, padding/len(line)) + strings.Repeat("x", padding%len(line))
+}
+
+// Row A oracle: B5-11; spec-large-files-jobs.md DLJ-8/Caps, memory 1 MiB.
+// Direct Check must enforce the cap even when no upload reader has run.
+func TestB5MemoryCheck_DirectPayloadEnforcesTheMemoryFileCap(t *testing.T) {
+	const capBytes = 1 << 20 // DLJ-8 Caps table: memory 1 MiB = 1048576 bytes.
+	for _, part := range []struct{ name, rel string }{
+		{"note", "memories/n1.md"},
+		{"retrospective", "retros/2024-02-29/s1_retro.md"},
+	} {
+		for _, size := range []int{capBytes, capBytes + 1} {
+			t.Run(fmt.Sprintf("%s/bytes_%d", part.name, size), func(t *testing.T) {
+				t.Log("Oracle:", b5CheckOracle, "B5-11; /workspace/logs/1094/spec-large-files-jobs.md DLJ-8/Caps; lead Row A")
+				f := b5CheckFixture("agent", map[string]string{part.rel: b5CheckSizedMemory(t, part.rel, size)})
+				require.Len(t, f.el.Files, 1, "one memory file must reach Check directly")
+				file := f.el.Files[0]
+				require.Len(t, f.p[file], size, "input payload must actually reach the specified byte boundary")
+				err := b5CheckKind(t).Check(f.el, f.m, f.p)
+				if size == capBytes {
+					require.NoError(t, err, "direct Check must accept a valid memory file at the inclusive 1 MiB cap")
+				} else {
+					b5CheckRefusal(t, err, "invalid_element", map[string]string{
+						"element_type": "agent_memory", "file": file,
+					})
+				}
+			})
+		}
+	}
+}
+
+// Row B oracle: DLJ-8/Caps, B5-11 and B5-25; B5-05 left-out row shape.
+// Listing-time and read-time oversize files must not discard a valid sibling.
+func TestB5MemoryCapture_OversizeFilesAreLeftOutAndSmallFilesTravel(t *testing.T) {
+	const capBytes = 1 << 20 // DLJ-8 Caps table: memory 1 MiB = 1048576 bytes.
+	for _, part := range []struct{ name, rel string }{
+		{"note", "memories/n1.md"},
+		{"retrospective", "retros/2024-02-29/s1_retro.md"},
+	} {
+		for _, tc := range []struct {
+			name        string
+			size        int
+			grow        bool
+			wantLeftOut bool
+		}{
+			{"at_cap", capBytes, false, false},
+			{"over_cap", capBytes + 1, false, true},
+			{"grows_after_listing", capBytes, true, true},
+		} {
+			t.Run(part.name+"/"+tc.name, func(t *testing.T) {
+				t.Log("Oracle:", b5CheckOracle, "B5-05/B5-11/B5-25; /workspace/logs/1094/spec-large-files-jobs.md DLJ-8/Caps; lead Row B")
+				h, owner, room := b5RowsHost(t, "agent", "w1")
+				const smallRel = "memories/kept.md"
+				small := b5CheckNote("kept")
+				large := b5CheckSizedMemory(t, part.rel, tc.size)
+				b5RowsPut(t, room, smallRel, small)
+				b5RowsPut(t, room, part.rel, large)
+				path := filepath.Join(room, filepath.FromSlash(part.rel))
+				before, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, int64(tc.size), before.Size(), "candidate must start at the specified listing size")
+				grew := false
+				if tc.grow {
+					t.Cleanup(omnpkg.SetBeforeLeafOpenForTest(func(rel string) {
+						if rel != part.rel || grew {
+							return
+						}
+						require.NoError(t, os.WriteFile(path, []byte(large+"x"), 0o600), "grow the real candidate once before open")
+						grew = true
+					}))
+				}
+				got := b5RowsCollect(t, h, owner)
+				if tc.grow {
+					require.True(t, grew, "growth case must reach the real listing/open seam")
+					after, statErr := os.Stat(path)
+					require.NoError(t, statErr)
+					require.Equal(t, int64(capBytes+1), after.Size(), "growth must actually cross the 1 MiB cap")
+				}
+				if tc.wantLeftOut {
+					b5RowsWantPayload(t, got, owner, []string{smallRel}, map[string]string{smallRel: small})
+					b5RowsWantLeftOut(t, got, owner, "too_large", []string{part.rel})
+				} else {
+					b5RowsWantPayload(t, got, owner, []string{smallRel, part.rel}, map[string]string{smallRel: small, part.rel: large})
+					assert.Empty(t, got.LeftOut, "a valid file exactly at the cap is not omitted")
+				}
+			})
+		}
+	}
+}
