@@ -141,17 +141,17 @@ func SentProperties(properties []string, sent func(property string) bool) []stri
 // criterionLeaves are the agent-authored leaves of one criteria or dod entry.
 var criterionLeaves = []string{
 	"behavior.max_count", "behavior.min_count", "behavior.scope", "behavior.tool",
-	"check.command", "check.expected_exit_code", "kind", "text",
+	"check.command", "check.expected_exit_code", "judgment", "kind", "text",
 }
 
 // criterionRecordLeaves are criterion record fields the REST body carries and
 // the tool does not take.
 var criterionRecordLeaves = []string{
-	"author.id", "author.kind", "clause_count", "id", "judgment", "provenance", "status",
+	"author.id", "author.kind", "clause_count", "id", "provenance", "status",
 }
 
 const criterionRecordReason = "criterion record metadata: the tool records the calling agent as author and " +
-	"leaves id, status, provenance, judgment and clause count to the store and the Judge"
+	"leaves id, status, provenance and clause count to the store and the Judge"
 
 // sharedTaskLeaves are the leaves both create surfaces and both update
 // surfaces name identically.

@@ -685,6 +685,23 @@ func (t *TaskCreateTool) SetGoalMaxRoundsFn(fn func() int) {
 	t.goalMaxRoundsFn = fn
 }
 
+// criterionJudgmentParam is the `judgment` property of a create_task and
+// update_task criteria/dod item: the enum of
+// contracts/components/schemas/AcceptanceCriterionInput.yaml (ADR-080
+// D-TYPES), optional, as parseCriteriaArgs reads it (#2084 P4).
+func criterionJudgmentParam() map[string]any {
+	return map[string]any{
+		"type": "string",
+		"enum": []string{
+			string(task.JudgmentBoolean), string(task.JudgmentQuantitative), string(task.JudgmentArtifact),
+		},
+		"description": "What shape of claim this item is. boolean: a yes/no fact. quantitative: a value " +
+			"against a threshold. artifact: a named produced, changed or sent thing whose existence is " +
+			"checkable. Optional: when omitted it is inferred from kind (check => boolean, behavior => " +
+			"quantitative, prose => boolean). A judgment that conflicts with kind check or behavior is refused.",
+	}
+}
+
 // parseCriteriaArgs converts the create_task tool's raw "criteria" argument
 // (a []any of map[string]any — the shape LLM tool-call arguments always
 // decode into) into []task.AcceptanceCriterion. Every criterion is
@@ -848,7 +865,9 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 				"type":        "string",
 				"description": "Due date/time in RFC 3339 format (optional)",
 			},
-			"trigger": triggerParameter("When the task runs (optional; omit or manual to run it now)."),
+			"trigger": triggerParameter("When the task runs (optional). Omit it, or send manual, for no schedule: " +
+				"the task runs only when someone starts it, and in your current workspace it begins in Next. " +
+				"A once or recurring schedule makes the task begin in Inbox and wait there for its first occurrence."),
 			"parent_task_id": map[string]any{
 				"type":        "string",
 				"description": "ID of the parent task (optional) — set when this is a subtask of another task",
@@ -903,6 +922,7 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -937,6 +957,7 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -1882,6 +1903,7 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -1926,6 +1948,7 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
