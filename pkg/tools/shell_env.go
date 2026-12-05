@@ -132,9 +132,15 @@ func (t *ExecTool) documentEnvTurn(baseDir string) documentEnvLayer {
 // the call gets a COPY of the layout with Packaged cleared (no packaged PATH
 // entry, no read+execute rule) and a visible refusal notice. The wired
 // identity on t is never changed: the next call checks again. A nil source,
-// or a turn policy that cannot be resolved, refuses (fail closed).
+// or a turn policy that cannot be resolved, refuses (fail closed). A runtime
+// already rejected at start carries its reason in the layout; the call gets
+// that reason as its notice (P8 §3.2), never the missing-component silence.
 func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer, grants []fspolicy.PathGrant) documentEnvLayer {
-	if !doc.ok || doc.layout.Packaged.IsZero() {
+	if !doc.ok {
+		return doc
+	}
+	if doc.layout.Packaged.IsZero() {
+		doc.notice = joinNotice(doc.notice, doc.layout.PackagedRefusal)
 		return doc
 	}
 	roots := packagedWriterSource(t.documentWriters)

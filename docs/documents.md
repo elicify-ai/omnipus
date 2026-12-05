@@ -496,7 +496,7 @@ and no LibreOffice. Omnipus ships all of this as one component, the
 | One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
 | `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
 | Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
-| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks you first. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default, also with Auto-approve on. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
 
 The document runtime is a separate download in each release,
 `documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
@@ -510,3 +510,18 @@ later).
 Agents can read and run the document runtime but never change it: Omnipus
 checks the folder's fingerprints before using it, and does not use it at all
 while any agent has write access to that folder.
+
+When Omnipus starts and finds the document runtime damaged, or in a folder an
+agent can write, it does not use it, and says why both in its log and in the
+result of every `bash` command and `environment_setup` run, for example
+"Document Python is damaged (…); disabled". A runtime that is simply not
+installed gives no such message.
+
+While the document runtime is in use, its folder comes first on the command
+path of every agent's `bash` commands and `environment_setup` runs: `python3`
+and `python` mean its Python 3.12 with the five libraries above, not a Python
+installed on your computer. An agent that needs more Python packages makes its
+own virtual environment from it (`python3 -m venv <folder>`), installs into
+that environment, and runs that environment's Python by its full path, for
+example `<folder>/bin/python script.py`. Installing from PyPI needs the two
+package hosts on the proxy list, as described above.

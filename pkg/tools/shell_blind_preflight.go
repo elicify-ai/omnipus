@@ -156,14 +156,24 @@ func blindAddressSentence(hosts []string) string {
 }
 
 // blindReachSentence states what the kernel lets an approved command reach:
-// the default connect ports to any address, plus the egress proxy's port. On
-// Linux without Landlock network rules (ABI below 4) port limits are not
-// enforced at all, and the sentence says so.
+// the default connect ports to any address, plus the egress proxy's port.
+// Each platform gets its true boundary (P8-GATE-SEC-03):
+//   - macOS: Seatbelt limits TCP and UDP destination ports alike;
+//   - Linux with Landlock network rules (ABI 4+): only TCP connect ports are
+//     limited (computeRights handles TCP rights only), UDP ports are not;
+//   - Linux below ABI 4: port limits are not enforced at all.
 func blindReachSentence() string {
-	sentence := "Approving lets this command reach any address on ports " + portList(sandbox.DefaultConnectPorts) +
+	const proxyList = "the proxy's address list still applies to traffic sent through it."
+	ports := portList(sandbox.DefaultConnectPorts)
+	if runtime.GOOS == "linux" && sandbox.ProbeLandlockABI() >= 4 {
+		return "Approving lets this command reach any address on TCP destination ports " + ports +
+			", plus Omnipus's local proxy port when one is running. The operating system limits TCP ports, " +
+			"not addresses; UDP ports are not confined. The " + proxyList
+	}
+	sentence := "Approving lets this command reach any address on ports " + ports +
 		", plus Omnipus's local proxy port when one is running. The operating system limits ports, not addresses; " +
-		"the proxy's address list still applies to traffic sent through it."
-	if runtime.GOOS == "linux" && sandbox.ProbeLandlockABI() < 4 {
+		proxyList
+	if runtime.GOOS == "linux" {
 		sentence += " Port limits are not enforced on this system, so approving allows any port."
 	}
 	return sentence

@@ -74,6 +74,13 @@ func (p PackagedRuntime) IsZero() bool { return p.Root == "" }
 type Layout struct {
 	Prefix, Bin, Lib, Manifest, Cache string
 	Packaged                          PackagedRuntime // zero = none
+	// PackagedRefusal is the person-readable reason an INSTALLED packaged
+	// runtime was rejected at start (damaged, unsafe, after-start,
+	// outside-own, or an agent can write it). Empty when Packaged is
+	// selected or no component is installed. The bash and setup tools repeat
+	// it in their results (P8 §3.2), so a rejected installation never looks
+	// like a missing one.
+	PackagedRefusal string
 }
 
 func ResolveLayout(dataRoot, revision, workerID string) (Layout, error) {

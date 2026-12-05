@@ -308,7 +308,7 @@ func (nai *newAgentInstance) registerTools() {
 		layout, layoutErr := documentruntime.ResolveLayout(config.OmnipusHomeDir(), documentruntime.ManifestRevision, "shared")
 		if layoutErr == nil {
 			// P8 §7.1 d: the verified packaged document Python, or zero.
-			layout.Packaged = selectPackagedDocumentRuntime(nai.cfg)
+			layout.Packaged, layout.PackagedRefusal = selectPackagedDocumentRuntime(nai.cfg)
 		}
 		if layoutErr != nil {
 			logger.ErrorCF("agent", "Failed to resolve document runtime", map[string]any{"error": layoutErr.Error()})

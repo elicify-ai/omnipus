@@ -66,8 +66,12 @@ type setupDocumentView struct {
 // writable roots). On any overlap the start runs without the packaged runtime
 // and says why; the wired identity is never changed.
 func (t *EnvironmentSetupTool) setupDocumentView(area EnvironmentSetupTarget) setupDocumentView {
-	if t.documentRuntime == nil || t.documentRuntime.Packaged.IsZero() {
+	if t.documentRuntime == nil {
 		return setupDocumentView{}
+	}
+	if t.documentRuntime.Packaged.IsZero() {
+		// Rejected at start (P8 §3.2): the reason, or nothing when missing.
+		return setupDocumentView{notice: t.documentRuntime.PackagedRefusal}
 	}
 	roots := packagedWriterSource(t.documentWriters)
 	roots = append(roots, component.WriteRoot{Path: area.Prefix(), Grant: "this installation's own folder " + area.Prefix()})
