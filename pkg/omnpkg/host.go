@@ -290,6 +290,20 @@ type WorkspaceAccess interface {
 	// one more pass after the gateway's services start and before the HTTP
 	// listener accepts requests.
 	DeleteWorkspace(ctx context.Context, id, expectedRevision string, manifest []string, guard *UndoGuard) (WorkspaceDeleteOutcome, error)
+	// WorkspaceFootprint returns the WHOLE footprint of workspace id, inside
+	// and outside its folder, as UndoParts ("store:key" to content hash; CA
+	// ruling 111): ws:record, ws:instructions, ws:graph, file:<path> per
+	// top-level entry of workspaces/<id>/ (hashed as a tree), task:<id>,
+	// binding:<channel key>, cron:<job id>, session:<id> per main session
+	// (transcript and uploads as one tree), mailbox:<key>, cred:<name> per
+	// manifest credential key (hash of the name and presence only, never the
+	// value; BASE-05), mailstate:<key>, browser:profile (tree), mount:<id>,
+	// delegation:<id>, media:<path> per top-level entry (tree). The part list
+	// is exactly the B6W-19 verification list. One function serves the decide
+	// pass (workspace Changed), the Baseline after AfterCommit (U2g, I40) and
+	// the E2 guard inside removeRecord. The boot Host (no running services)
+	// returns ErrNeedsRunningGateway.
+	WorkspaceFootprint(ctx context.Context, id string, manifest []string) (UndoParts, error)
 	// JoinWorkspaceTeam is one phase-40 join of the revision chain (base W9,
 	// B6 D6-11, RB-4): inside one LockID(workspaceID) hold it compares the
 	// workspace's live combined revision (workspace.CombinedRevision, as for
