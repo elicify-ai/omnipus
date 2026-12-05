@@ -8,12 +8,18 @@ import { act } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildXlsxBytes } from '@/components/library/preview/testdata/xlsxTestBytes'
+import { parseRenderRequest } from './protocol'
 
 const source = 'omnipus-office-render' // the documented host/recorder protocol
 
 function officeFixture(name: string): ArrayBuffer {
   const bytes = readFileSync(resolve(__dirname, '../../pkg/gateway/testdata/windowscheck', name))
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  // Model the transferred bytes in this host window's realm, not a Node
+  // Buffer's backing-store realm: parseRenderRequest validates ArrayBuffer.
+  const transferred = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(transferred).set(bytes)
+  expect(Array.from(new Uint8Array(transferred)), 'instrument: the host receives the exact original fixture bytes').toEqual(Array.from(bytes))
+  return transferred
 }
 
 async function excelFixture(volatile: boolean): Promise<ArrayBuffer> {
@@ -45,7 +51,7 @@ describe('Office cache contract — actual rendered message at the browser edge'
       document.body.appendChild(root)
       // A fixed clock prevents the small Excel fixture from acquiring an
       // unrelated budget stop. It does not choose the cache flag.
-      vi.spyOn(performance, 'now').mockReturnValue(0)
+      if (tc.format === 'xlsx') vi.spyOn(performance, 'now').mockReturnValue(0)
       const add = vi.spyOn(window, 'addEventListener')
       const post = vi.spyOn(window.parent, 'postMessage')
       try {
@@ -53,11 +59,14 @@ describe('Office cache contract — actual rendered message at the browser edge'
         expect(post.mock.calls, 'instrument: the real module evaluated and announced readiness').toEqual([
           [{ source, type: 'ready' }, '*'],
         ])
+        const request = { source, type: 'render', format: tc.format, bytes }
+        expect(parseRenderRequest(request), 'instrument: the host accepts these transferred fixture bytes').toEqual(request)
         await act(async () => {
           window.dispatchEvent(new MessageEvent('message', {
             source: window.parent,
-            data: { source, type: 'render', format: tc.format, bytes },
+            data: request,
           }))
+          expect(root.dataset.format, 'instrument: the real listener accepted the request').toBe(tc.format)
           // main starts the real format-specific imports in its listener.
           // Settle those imports before polling the exact outcome, rather
           // than racing module loading against the unchanged assertion timer.
