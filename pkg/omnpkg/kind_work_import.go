@@ -611,6 +611,11 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 			err = ferr
 		}
 		if err == nil {
+			// The typed result record, before the written checkpoint: a
+			// crash before it leaves no record and Result errors (CA ruling 121).
+			err = recordWorkResult(h, it, set)
+		}
+		if err == nil {
 			it.State = ItemStateWritten
 			if batch.total == 0 {
 				it.State = ItemStateUnchanged

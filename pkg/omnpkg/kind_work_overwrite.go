@@ -22,6 +22,11 @@ package omnpkg
 // whose saved copy names a file with no done entry may have been renamed
 // over without proof: it is kept as unverified_item, never restored from
 // the saved copy (CA ruling 107). Merge is unchanged and only adds.
+//
+// When Write finishes it records the target's title, the counts and the
+// listed overwrites in the item's own typed private file
+// (<receipts>.result), never in the done list; Result rebuilds the row from
+// that record alone and errors when it is missing (CA ruling 121 C).
 
 import (
 	"archive/tar"
@@ -528,62 +533,134 @@ func restoreOne(work *os.Root, identity string, s savedFile) error {
 
 // ---- result ----
 
-// workResult is the result row of a file item from its own write evidence
-// only (CA ruling 67): its journal fields and done entries, read-only. The
-// overwrite list holds the files it really wrote over.
-func workResult(h Host, it JournalItem, kindLabel, name, base string) (ItemRow, []Warning, error) {
-	entries, err := h.Run().Receipts(&it).Completed()
-	if err != nil && !errors.Is(err, ErrReceiptChunkDamaged) {
-		return ItemRow{}, nil, err
+// workResultSuffix names the item's typed result record in Run().Private.
+// The record is never a done entry: done entries are what Undo removes or
+// restores (D6-12), so a kept path, the title or a count there could make
+// Undo touch the person's file (CA ruling 121).
+const workResultSuffix = ".result"
+
+// workResultVersion is the version of workResultRecord.
+const workResultVersion = 1
+
+// workResultRecord is what a file item's Write did, recorded when it
+// finished, before the written checkpoint (CA ruling 121 C): the target's
+// title then, the counts and the listed overwrites. Result rebuilds the row
+// from it alone, never from live files or the live title.
+type workResultRecord struct {
+	Version int `json:"version"`
+	// TargetName is the target's title at write time (its ID when it had
+	// none); empty for an item that added a new workspace.
+	TargetName    string `json:"target_name,omitempty"`
+	FilesAdded    int    `json:"files_added"`
+	KeptYours     int    `json:"kept_yours"`
+	FilesReplaced int    `json:"files_replaced"`
+	// Overwrites is the disclosure of the files written over: relative to
+	// the item's folder, sorted, at most workOverwritesShown; FilesReplaced
+	// is the full count (CA rulings 66, 118).
+	Overwrites []string `json:"overwrites,omitempty"`
+}
+
+// recordWorkResult writes the item's result record from its done entries:
+// files added ("f"), files written over ("o"); every other planned file was
+// kept as the person's. A second Write of the same item replaces its own
+// earlier record.
+func recordWorkResult(h Host, it *JournalItem, set workSet) error {
+	entries, err := h.Run().Receipts(it).Completed()
+	if err != nil {
+		return fmt.Errorf("omnpkg: %s: result record: %w", it.Ref, err)
 	}
-	added := 0
+	rec := workResultRecord{Version: workResultVersion}
 	var over []string
 	for _, e := range entries {
 		tag, _, rel, ok := parseWorkEntry(e)
 		switch {
 		case !ok:
-			return ItemRow{}, nil, fmt.Errorf("omnpkg: %s: unreadable receipt entry", it.Ref)
+			return fmt.Errorf("omnpkg: %s: unreadable receipt entry", it.Ref)
 		case tag == workEntryFile:
-			added++
+			rec.FilesAdded++
 		case tag == workEntryOverwrite:
 			over = append(over, rel)
 		}
 	}
+	rec.FilesReplaced = len(over)
+	rec.KeptYours = max(len(set.files)-rec.FilesAdded-rec.FilesReplaced, 0)
+	var shown ItemRow
+	overwriteRows(&shown, set.base, over)
+	rec.Overwrites = shown.Overwrites
+	if it.Action != ItemActionAdd {
+		rec.TargetName = it.Target
+		if title, _, ok := workspace.LoadTitle(h.Home(), it.Target); ok && title != "" {
+			rec.TargetName = title
+		}
+	}
+	name := it.Receipts + workResultSuffix
+	if err := h.Run().Private.Remove(name); err != nil {
+		return fmt.Errorf("omnpkg: %s: result record: %w", it.Ref, err)
+	}
+	if err := writePrivateJSON(h.Run().Private, name, rec); err != nil {
+		return fmt.Errorf("omnpkg: %s: result record: %w", it.Ref, err)
+	}
+	return nil
+}
+
+// readWorkResult reads the item's result record. A missing or damaged
+// record is an error: the counts are never guessed (CA ruling 121).
+func readWorkResult(h Host, it JournalItem) (workResultRecord, error) {
+	var rec workResultRecord
+	if err := readPrivateJSON(h.Run().Private, it.Receipts+workResultSuffix, &rec); err != nil {
+		return workResultRecord{}, fmt.Errorf("omnpkg: %s: no result record of the write: %w", it.Ref, err)
+	}
+	damaged := rec.Version != workResultVersion ||
+		rec.FilesAdded < 0 || rec.KeptYours < 0 || rec.FilesReplaced < 0 ||
+		len(rec.Overwrites) > workOverwritesShown || len(rec.Overwrites) > rec.FilesReplaced ||
+		(it.Action != ItemActionAdd && rec.TargetName == "")
+	if damaged {
+		return workResultRecord{}, fmt.Errorf("omnpkg: %s: the result record of the write is damaged", it.Ref)
+	}
+	return rec, nil
+}
+
+// workResult is the result row of a file item from its result record only
+// (CA rulings 67 and 121): read-only, no live file and no live title.
+func workResult(h Host, it JournalItem, kindLabel, name string) (ItemRow, []Warning, error) {
+	rec, err := readWorkResult(h, it)
+	if err != nil {
+		return ItemRow{}, nil, err
+	}
 	row := ItemRow{
 		Ref: it.Ref, Kind: it.Kind, KindLabel: kindLabel, Name: name, FinalName: name,
 		Action: it.Action, Owner: it.Owner, WorkspaceID: it.Target,
-		Counts: map[string]int{"files_added": added},
+		Counts: map[string]int{"files_added": rec.FilesAdded},
 	}
 	if it.Action == ItemActionAdd {
 		row.NewID = it.Target
-	} else {
-		// target_name is required on a replace or merge row with one target
-		// (CheckRowTargetName): the workspace's title, its ID when unreadable.
-		row.TargetID, row.TargetName = it.Target, it.Target
-		if title, _, ok := workspace.LoadTitle(h.Home(), it.Target); ok && title != "" {
-			row.TargetName = title
+		row.Details = []string{strconv.Itoa(rec.FilesAdded) + " files added"}
+		return row, nil, nil
+	}
+	row.TargetID, row.TargetName = it.Target, rec.TargetName
+	row.Counts["kept_yours"] = rec.KeptYours
+	detail := strconv.Itoa(rec.FilesAdded) + " files added, "
+	if it.Action == ItemActionReplace {
+		row.Counts["files_replaced"] = rec.FilesReplaced
+		detail += strconv.Itoa(rec.FilesReplaced) + " replaced, "
+		if rec.FilesReplaced > 0 {
+			row.OverwriteCount = rec.FilesReplaced
+			row.Overwrites = append([]string(nil), rec.Overwrites...)
 		}
 	}
-	detail := strconv.Itoa(added) + " files added"
-	if it.Action == ItemActionReplace {
-		row.Counts["files_replaced"] = len(over)
-		detail += ", " + strconv.Itoa(len(over)) + " replaced"
-		overwriteRows(&row, base, over)
-	}
-	row.Details = []string{detail}
+	row.Details = []string{detail + strconv.Itoa(rec.KeptYours) + " kept yours"}
 	return row, nil, nil
 }
 
-// Result is the result row of a work files item (CA ruling 67).
+// Result is the result row of a work files item (CA rulings 67, 121).
 func (workFilesKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []Warning, error) {
-	return workResult(h, it, "work files", "Work files", "")
+	return workResult(h, it, "work files", "Work files")
 }
 
-// Result is the result row of a knowledge base item (CA ruling 67).
+// Result is the result row of a knowledge base item (CA rulings 67, 121).
 func (knowledgeKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []Warning, error) {
 	_, folder, _ := splitOwned(strings.TrimPrefix(it.Ref, ElementTypeKnowledge+":"))
-	_, base := kbNotesPrefix("", folder)
-	return workResult(h, it, "knowledge base", folder, base)
+	return workResult(h, it, "knowledge base", folder)
 }
 
 var _ ResultReporter = workFilesKind{}
