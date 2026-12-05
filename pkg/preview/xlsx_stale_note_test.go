@@ -16,17 +16,29 @@ import (
 // The end-to-end rows (both result paths through preview_document) are in
 // pkg/tools/preview_document_xlsx_stale_note_test.go.
 
-func staleNoteWorkbook(t *testing.T, sheets map[string]string) []byte {
+// staleNotePart is one zip entry; a slice keeps the entry order fixed, so a
+// "formula on a later sheet only" row always has that sheet written later
+// (a map's random order let a first-sheet-only scan pass some runs).
+type staleNotePart struct{ name, body string }
+
+func staleNoteWorkbook(t *testing.T, parts []staleNotePart) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for name, body := range sheets {
-		f, err := zw.Create(name)
+	for _, p := range parts {
+		f, err := zw.Create(p.name)
 		require.NoError(t, err)
-		_, err = f.Write([]byte(body))
+		_, err = f.Write([]byte(p.body))
 		require.NoError(t, err)
 	}
 	require.NoError(t, zw.Close())
+	// Instrument: the archive's entry order is exactly the given order.
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	require.NoError(t, err)
+	require.Len(t, zr.File, len(parts))
+	for i, p := range parts {
+		require.Equal(t, p.name, zr.File[i].Name, "zip entry %d keeps the given order", i)
+	}
 	return buf.Bytes()
 }
 
@@ -43,36 +55,36 @@ func TestAddXlsxStaleNote(t *testing.T) {
 		notes  []string
 		want   []string
 	}{
-		{"formula with stored result", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><f>1+1</f><v>2</v></c>` + staleNoteSheetTail,
+		{"formula with stored result", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><f>1+1</f><v>2</v></c>` + staleNoteSheetTail},
 		}), nil, []string{XlsxStaleNote}},
-		{"formula without stored result", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail,
+		{"formula without stored result", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail},
 		}), nil, []string{XlsxStaleNote}},
-		{"shared formula on a later sheet only", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": plain,
-			"xl/worksheets/sheet2.xml": staleNoteSheetHead + `<c r="B2"><f t="shared" si="0"/><v>4</v></c>` + staleNoteSheetTail,
+		{"shared formula on a later sheet only", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", plain},
+			{"xl/worksheets/sheet2.xml", staleNoteSheetHead + `<c r="B2"><f t="shared" si="0"/><v>4</v></c>` + staleNoteSheetTail},
 		}), nil, []string{XlsxStaleNote}},
-		{"renderer notes are kept, line appended", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><f>1+1</f><v>2</v></c>` + staleNoteSheetTail,
+		{"renderer notes are kept, line appended", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><f>1+1</f><v>2</v></c>` + staleNoteSheetTail},
 		}), []string{"sheet 1 (S): first 1 rows and 1 columns shown; read_file has all cells"},
 			[]string{"sheet 1 (S): first 1 rows and 1 columns shown; read_file has all cells", XlsxStaleNote}},
-		{"no formula", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": plain,
+		{"no formula", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", plain},
 		}), nil, nil},
-		{"f outside a worksheet part does not count", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": plain,
-			"xl/sharedStrings.xml":     `<sst><si><t>f</t></si><f/></sst>`,
+		{"f outside a worksheet part does not count", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", plain},
+			{"xl/sharedStrings.xml", `<sst><si><t>f</t></si><f/></sst>`},
 		}), nil, nil},
 		{"unreadable workbook still gets the line", ".xlsx", true, []byte("not a zip"), nil, []string{XlsxStaleNote}},
-		{"broken worksheet XML still gets the line", ".xlsx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><v>1</c>`,
+		{"broken worksheet XML still gets the line", ".xlsx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><v>1</c>`},
 		}), nil, []string{XlsxStaleNote}},
-		{"Word file never gets the line", ".docx", true, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail,
+		{"Word file never gets the line", ".docx", true, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail},
 		}), nil, nil},
-		{"non-Office result never gets the line", ".xlsx", false, staleNoteWorkbook(t, map[string]string{
-			"xl/worksheets/sheet1.xml": staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail,
+		{"non-Office result never gets the line", ".xlsx", false, staleNoteWorkbook(t, []staleNotePart{
+			{"xl/worksheets/sheet1.xml", staleNoteSheetHead + `<c r="A1"><f>1+1</f></c>` + staleNoteSheetTail},
 		}), nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,8 +101,8 @@ func TestXlsxHasFormula_BudgetExceededIsAnError(t *testing.T) {
 	// A worksheet larger than the scan budget with no formula before the
 	// limit is reported as an error, never as "no formula".
 	big := bytes.Repeat([]byte(`<c r="A1"><v>1</v></c>`), xlsxFormulaScanBudget/20+1)
-	data := staleNoteWorkbook(t, map[string]string{
-		"xl/worksheets/sheet1.xml": staleNoteSheetHead + string(big) + staleNoteSheetTail,
+	data := staleNoteWorkbook(t, []staleNotePart{
+		{"xl/worksheets/sheet1.xml", staleNoteSheetHead + string(big) + staleNoteSheetTail},
 	})
 	has, err := xlsxHasFormula(data)
 	require.ErrorIs(t, err, errXlsxFormulaScanBudget)
