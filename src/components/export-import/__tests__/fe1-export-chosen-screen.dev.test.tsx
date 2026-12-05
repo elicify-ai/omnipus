@@ -101,6 +101,7 @@ describe('empty state', () => {
 
 describe('Add to export dialog', () => {
   it('search and add one agent: it is chosen with what comes with it', async () => {
+    // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 278-282, 287 (CA ruling 83).
     renderScreen()
     fireEvent.click(await screen.findByRole('button', { name: 'Add to export' }))
     const dialog = await screen.findByRole('dialog')
@@ -112,12 +113,16 @@ describe('Add to export dialog', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     const list = chosenList()
     expect(within(list).getByText('Researcher')).toBeTruthy()
-    expect(within(list).getByText('Agent memory')).toBeTruthy()
+    // CA ruling 83 C-4, line 282: no memory row was supplied by this catalog; the page must not invent one.
+    expect(within(list).queryAllByText(/memory/i)).toEqual([])
     expect(within(list).getByText('summarise-pdf')).toBeTruthy()
     expect(within(list).getByText('github-tools')).toBeTruthy()
-    // Researcher, its memory, pdf, github = 4 items; 1 chosen and 3 that come with it.
-    expect(screen.getByText(EXPORT_CHOSEN_TEXT.countLine(1, 4))).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Export 4 items' })).toBeTruthy()
+    // CA ruling 83 C-1/C-2, lines 278-280: no file-total claim before PackageExportPlan.items answers.
+    expect(screen.queryByText(/^\d+ chosen, and \d+ that come with them: \d+ items go into the file\.$/)).toBeNull()
+    // CA ruling 83 C-3 addendum, line 287: only pdf and github are in this row's "Comes with it" list.
+    expect(within(list).getByText('2 come with it').textContent).toBe('2 come with it')
+    // CA ruling 83 C-1/C-2, lines 279-280: before the plan, the action is exactly "Export", with no file count.
+    expect((screen.getByRole('button', { name: 'Export' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('the Kind filter limits matches; chosen and comes-with rows are marked, not ticked', async () => {
@@ -149,41 +154,58 @@ describe('Remove, Left out, Add back and Undo', () => {
   const start: ExportSelection = { scope: 'pick', roots: ['agent:researcher'], exclude: [], owned: {} }
 
   it('removing a part lists it under Left out; Add back brings it back', async () => {
+    // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 278-280, 287 (CA ruling 83).
     renderScreen({ initialSelection: start })
     fireEvent.click(await screen.findByRole('button', { name: 'Remove github-tools of Researcher from export' }))
     expect(screen.getByText('Left out: github-tools of Researcher')).toBeTruthy()
     expect(screen.getByText(EXPORT_CHOSEN_TEXT.removed('github-tools of Researcher'))).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Export 3 items' })).toBeTruthy()
+    // CA ruling 83 C-1/C-2, lines 279-280: removing a part does not authorize a client-derived file count.
+    expect((screen.getByRole('button', { name: 'Export' }) as HTMLButtonElement).disabled).toBe(false)
+    // CA ruling 83 C-3 addendum, line 287: only pdf remains in the kept "Comes with it" list.
+    expect(within(chosenList()).getByText('1 comes with it').textContent).toBe('1 comes with it')
     fireEvent.click(screen.getByRole('button', { name: 'Add back github-tools of Researcher' }))
     expect(screen.queryByText(/Left out:/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Export 4 items' })).toBeTruthy()
+    // CA ruling 83 C-1/C-2, lines 279-280: adding a part back still leaves the action exactly "Export".
+    expect((screen.getByRole('button', { name: 'Export' }) as HTMLButtonElement).disabled).toBe(false)
+    // CA ruling 83 C-3 addendum, line 287: the restored catalog row must actually appear in the list again.
+    expect(within(chosenList()).getByText('github-tools').textContent).toBe('github-tools')
+    // CA ruling 83 C-3 addendum, line 287: the kept list now contains pdf and github, not a file-total estimate.
+    expect(within(chosenList()).getByText('2 come with it').textContent).toBe('2 come with it')
   })
 
   it('removing a chosen item can be undone', async () => {
+    // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 278-280, 287 (CA ruling 83).
     renderScreen({ initialSelection: start })
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Researcher from export' }))
     expect(screen.getByText(EXPORT_CHOSEN_TEXT.emptyTitle)).toBeTruthy()
     expect(screen.getByText('Removed Researcher from export.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(within(chosenList()).getByText('Researcher')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Export 4 items' })).toBeTruthy()
+    // CA ruling 83 C-1/C-2, lines 279-280: Undo restores an enabled "Export" action, not a catalog file count.
+    expect((screen.getByRole('button', { name: 'Export' }) as HTMLButtonElement).disabled).toBe(false)
+    // CA ruling 83 C-3 addendum, line 287: Undo must restore both rows of Researcher's own comes-with list.
+    expect(within(chosenList()).getByText('2 come with it').textContent).toBe('2 come with it')
   })
 
-  it('a workspace shows Shared memory and its agent one level deeper', async () => {
+  it('a workspace shows its agent one level deeper without inventing memory rows', async () => {
+    // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md line 282 (CA ruling 83 C-4).
     renderScreen({ initialSelection: { scope: 'pick', roots: ['workspace:research'], exclude: [], owned: {} } })
     const list = await screen.findByRole('list', { name: EXPORT_CHOSEN_TEXT.listLabel })
     expect(within(list).getByText('Planner')).toBeTruthy()
     expect(within(list).getByText('old-scraper')).toBeTruthy()
-    expect(within(list).getAllByText(/memory/).length).toBeGreaterThan(0)
+    // CA ruling 83 C-4, line 282: neither the workspace nor its agent has a memory row in this catalog.
+    expect(within(list).queryAllByText(/memory/i)).toEqual([])
   })
 })
 
 describe('Export sends the plan request', () => {
   it('posts the pick selection once and hands the plan up', async () => {
+    // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 278-280 (CA ruling 83 C-1/C-2).
     const sel: ExportSelection = { scope: 'pick', roots: ['agent:researcher'], exclude: [], owned: {} }
     const { onPlan } = renderScreen({ initialSelection: sel })
     fireEvent.click(await screen.findByRole('button', { name: 'Remove github-tools of Researcher from export' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Export 3 items' }))
+    // CA ruling 83 C-1/C-2, lines 279-280: request the plan with "Export"; no plan exists to supply a file count yet.
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitFor(() => expect(onPlan).toHaveBeenCalledTimes(1))
     expect(mockPlanCreate).toHaveBeenCalledTimes(1)
     const req = mockPlanCreate.mock.calls[0][0]
