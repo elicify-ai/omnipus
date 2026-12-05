@@ -228,6 +228,20 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export'): st
 }
 
 /**
+ * The text for an answer the server actually sent with an `error` body, by the
+ * client map (FR-029: a code in the UI text table gets its text, an unknown
+ * code gets the server's `error` text). Undefined when the answer carried no
+ * `error` text (network failure, abort, unreadable or empty body), so a
+ * screen never shows a guessed reason.
+ */
+export function packageServerErrorText(err: unknown, side: 'import' | 'export'): string | undefined {
+  if (!isApiError(err) || err.status === 0) return undefined
+  const serverText = errorBodyParts(err).error
+  if (!serverText) return undefined
+  return packageErrorMessage(err, side)
+}
+
+/**
  * The `details` of an undone apply (500 import_rolled_back), parsed with the
  * generated schema. Undefined when the body carries no details of that shape
  * (for example an answer without staging_id): the code alone still proves
