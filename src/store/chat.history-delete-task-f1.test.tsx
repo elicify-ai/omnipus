@@ -67,9 +67,12 @@ it('T2: live delete success survives an older approval-wait history page and sta
     type: 'tool_approval_required', session_id: SID, approval_id: APPROVAL,
     tool_call_id: CALL, tool_name: 'delete_task', args: { task_id: TASK },
     agent_id: 'mia', turn_id: TURN,
-    // Required wire field only: this test resolves approval explicitly and
+    // Required wire fields only: this test resolves approval explicitly and
     // never advances a clock or relies on an expiry deadline.
     expires_in_ms: 60_000,
+    // Required wire fields (C-24/C-26); the card reads them.
+    offered_actions: ['allow_once', 'deny', 'cancel'],
+    allow_durations: [],
   })
   expect(useToolApprovalStore.getState().queue.map(item => item.toolCallId), 'instrument: this exact delete is waiting for approval').toStrictEqual([CALL])
   expect(bucket().toolCalls[CALL].status, 'instrument: live delete is still running when the read starts').toBe('running')

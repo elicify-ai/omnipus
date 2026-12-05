@@ -353,6 +353,13 @@ const DENY_APPROVAL: ToolApprovalRequiredFrame = {
   session_id: SID,
   turn_id: TURN,
   expires_in_ms: 600000,
+  // offered_actions is REQUIRED on the wire (C-24/C-26; the generated
+  // ToolApprovalRequiredFrame type). The inline approval card
+  // (ChatScreen's ToolApprovalThreadTail, enabled at this head) reads it —
+  // a fixture without it crashes the card render. delete_task is an
+  // always-ask tool, so no time choice rides along.
+  offered_actions: ['allow_once', 'deny', 'cancel'],
+  allow_durations: [],
 }
 
 /** The user leaves the chat and comes back — "when you reopen the chat later" (L123). */
