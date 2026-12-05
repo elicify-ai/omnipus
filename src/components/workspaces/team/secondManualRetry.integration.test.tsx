@@ -110,6 +110,13 @@ async function serveHttp(input: RequestInfo | URL, init?: RequestInit): Promise<
   // an exact typed fixture. This is not a fallback for unspecified HTTP calls.
   if (method === 'GET' && path === '/api/v1/workspaces') return jsonResponse([INITIAL_WORKSPACE, OTHER_WORKSPACE])
   if (method === 'GET' && path === '/api/v1/state') return jsonResponse(SIGNED_IN)
+  // #1604 S1-R7-2 fixture: before the first router mount of this file,
+  // src/routes/-authenticatedBeforeLoad.ts dials GET /api/v1/auth/validate and
+  // throws IdentityCheckError with no answer, so this explicit fixture answers
+  // it on every mount — no test may depend on an earlier test having recorded
+  // the identity. 'second-retry-test' is the user this suite renders as (the
+  // docked shell's username prop); no oracle reads the value.
+  if (method === 'GET' && path === '/api/v1/auth/validate') return jsonResponse({ username: 'second-retry-test' })
   if (method === 'GET' && ['/api/v1/providers', '/api/v1/skills'].includes(path)) return jsonResponse([])
   if (method === 'GET' && path === '/api/v1/activity') return jsonResponse({ events: [] })
   if (method === 'GET' && path === '/api/v1/performance') return jsonResponse({ max_tool_iterations: 50 })
