@@ -18,13 +18,9 @@ import (
 // non-empty Files explanation so the front end keeps its banner. Whole-note
 // equality catches duplication that Contains cannot see.
 func TestP8BlindCardNoteHasOnlyNetworkSentences(t *testing.T) {
-	// Keep the existing truthful proxy-running qualifier and UTC date display;
-	// this regression changes note ownership, not those presentation choices.
-	const reach = "Approving lets this command reach any address on ports 53, 80 and 443, plus Omnipus's local proxy port when one is running. The operating system limits ports, not addresses; the proxy's address list still applies to traffic sent through it."
-	wantReach := reach
-	if runtime.GOOS == "linux" && sandbox.ProbeLandlockABI() < 4 {
-		wantReach += " Port limits are not enforced on this system, so approving allows any port."
-	}
+	// R7 changes Linux ABI 4+ disclosure only. Preserve the proxy-running
+	// qualifier, UTC date display, and all file-only note expectations.
+	wantReach := p8ExpectedBlindReachSentence(t)
 	for _, covered := range []bool{false, true} {
 		kind := "blind_preflight"
 		if covered {
@@ -69,4 +65,24 @@ func TestP8BlindCardNoteHasOnlyNetworkSentences(t *testing.T) {
 			tool.blindCardNote("agent-1", networkNeed{}, false),
 			"the accepted non-empty fallback must keep the file-only banner without duplicating its headline")
 	})
+}
+
+// P8 fix-round R7 / SEC-03: these literal expectations come from the approved
+// TCP-only/UDP-unconfined correction, not the production sentence. Select only
+// the actual native platform and ABI; no run establishes the other variants.
+func p8ExpectedBlindReachSentence(t *testing.T) string {
+	t.Helper()
+	const macOS = "Approving lets this command reach any address on ports 53, 80 and 443, plus Omnipus's local proxy port when one is running. The operating system limits ports, not addresses; the proxy's address list still applies to traffic sent through it."
+	const olderLinux = macOS + " Port limits are not enforced on this system, so approving allows any port."
+	const tcpOnlyLinux = "Approving lets this command reach any address on TCP destination ports 53, 80 and 443, plus Omnipus's local proxy port when one is running. The operating system limits TCP ports, not addresses; UDP ports are not confined. The proxy's address list still applies to traffic sent through it."
+
+	abi := sandbox.ProbeLandlockABI()
+	t.Logf("R7 reconciled note profile: GOOS=%s; probed Landlock ABI=%d", runtime.GOOS, abi)
+	if runtime.GOOS == "linux" {
+		if abi >= 4 {
+			return tcpOnlyLinux
+		}
+		return olderLinux
+	}
+	return macOS
 }

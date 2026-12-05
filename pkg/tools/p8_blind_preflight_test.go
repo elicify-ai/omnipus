@@ -80,7 +80,8 @@ func TestP8BlindPreflight(t *testing.T) {
 		require.True(t, ok)
 		require.Contains(t, note, "visible in the command")
 		require.Contains(t, note, "Variables, scripts or configuration can name others.")
-		require.Contains(t, note, "any address on ports 53, 80 and 443")
+		require.Equal(t, "Addresses visible in the command: example.com. Variables, scripts or configuration can name others. "+p8ExpectedBlindReachSentence(t), note,
+			"R7: visible addresses must be followed by the exact native port-boundary disclosure")
 		require.Contains(t, note, "local proxy port")
 	})
 	t.Run("T-BC-3_no_visible_address_still_discloses_ports", func(t *testing.T) {
@@ -92,7 +93,8 @@ func TestP8BlindPreflight(t *testing.T) {
 		note, ok := card["note"].(string)
 		require.True(t, ok)
 		require.Contains(t, note, "No address is visible in the command text.")
-		require.Contains(t, note, "any address on ports 53, 80 and 443")
+		require.Equal(t, "No address is visible in the command text. "+p8ExpectedBlindReachSentence(t), note,
+			"R7: a command with no visible address must still disclose the exact native port boundary")
 		require.Contains(t, note, "local proxy port")
 	})
 	t.Run("T-BC-4_once_runs_with_revoked_once_token_and_no_stored_authority", func(t *testing.T) {
