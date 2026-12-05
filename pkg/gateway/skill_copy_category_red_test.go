@@ -49,7 +49,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -113,8 +112,11 @@ func TestEditSkillCopy_CategoryIsStoredOutsideTheSkillFile(t *testing.T) {
 
 	copied, err := os.ReadFile(filepath.Join(api.homePath, "skills", "research-copy", "SKILL.md"))
 	require.NoError(t, err, "the copy exists")
-	assert.Equal(t, strings.Replace(original, "name: source", "name: research-copy", 1), string(copied),
-		"C-5/R32: the category is never written into the skill file; the copy differs from its source only by the name")
+	assert.Equal(t,
+		"---\nname: research-copy\ndescription: A valid copy source with a long enough description to pass.\n"+
+			"metadata:\n  display_name: research-copy\n---\n\n# Source\n\nBody of the source.\n",
+		string(copied),
+		"FR-064/V-7 A: the copy carries display_name = its own slug; C-5/R32: the category is never written into the skill file")
 
 	kept, err := os.ReadFile(filepath.Join(api.homePath, "skills", "source", "SKILL.md"))
 	require.NoError(t, err)
