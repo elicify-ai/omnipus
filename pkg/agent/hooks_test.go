@@ -290,6 +290,8 @@ func TestAgentLoop_Hooks_ToolInterceptorCanRewrite(t *testing.T) {
 	defer cleanup()
 
 	al.RegisterTool(&echoTextTool{})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "echo_text")
 	// No-default-policy model (CLAUDE.md hard constraint 6): echo_text needs an
 	// explicit agent-level grant, or it fails closed to "deny" before the
 	// in-process tool rewrite under test ever gets a chance to run.
@@ -328,6 +330,7 @@ func TestAgentLoop_Hooks_ToolApproverCanDeny(t *testing.T) {
 	defer cleanup()
 
 	al.RegisterTool(&echoTextTool{})
+	offerToolLevels(al.GetConfig(), "echo_text")
 	if err := al.MountHook(NamedHook("deny-approval", &denyApprovalHook{})); err != nil {
 		t.Fatalf("MountHook failed: %v", err)
 	}

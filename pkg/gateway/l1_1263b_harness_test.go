@@ -144,6 +144,11 @@ func newL11263Harness(t *testing.T, auto bool, policy config.ToolPolicy, scripts
 	} {
 		cfg.Sandbox.ToolPolicies[name] = value
 	}
+	// Skills & Tools C-6, D7 row 9: run_task and delete_task start Hidden on a
+	// fresh install, while this harness's subject is task/plan approval
+	// semantics and settlement, not discovery — the fixture offers both at
+	// Full alongside the explicit ceiling entries above.
+	offerToolLevels(cfg, "run_task", "delete_task")
 	for _, apply := range configure {
 		apply(cfg)
 	}

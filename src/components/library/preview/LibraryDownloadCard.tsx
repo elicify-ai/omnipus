@@ -12,12 +12,16 @@ import { formatRelative } from '@/lib/formatRelative'
 import { formatLibrarySize } from '../LibraryEntryRow'
 import type { LibraryEntry } from '@/lib/api'
 
-export type LibraryDownloadReason = 'binary' | 'too_large' | 'unsupported'
+// preview_failed: a preview of this file type exists but could not be shown
+// for this file (network, damaged file, protected file); the reason itself is
+// said next to the card, so this sentence stays neutral.
+export type LibraryDownloadReason = 'binary' | 'too_large' | 'unsupported' | 'preview_failed'
 
 const REASON_COPY: Record<LibraryDownloadReason, string> = {
   binary: "This file isn't text — download it to view it in the right application.",
   too_large: 'This file is too large to preview inline. Download it instead.',
   unsupported: "There's no inline preview for this file type. Download it to view it.",
+  preview_failed: 'Download the original file to open it in another application.',
 }
 
 interface LibraryDownloadCardProps {

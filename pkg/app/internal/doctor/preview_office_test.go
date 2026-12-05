@@ -32,7 +32,7 @@ func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 	warnings := checkConfig(&config.Config{})
 	office := officeDoctorWarnings(warnings, "WARN-PREVIEW-002")
 	require.Equal(t, []string{
-		`Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`,
+		`Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`,
 	}, office, "a missing LibreOffice is the spec item 3 notice, not silence")
 	renderer := officeDoctorWarnings(warnings, "WARN-PREVIEW-001")
 	require.Len(t, renderer, 1, "a missing PDF renderer is one not-installed notice")

@@ -17,7 +17,9 @@ const known = {
   max_parallel_agents: 4,
   effective_max_parallel_agents: 4,
   max_parallel_agents_configured: true,
-  tools_on_demand: true,
+  // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line
+  // 508): the regenerated schema strips the unknown key, so a fixture
+  // carrying it can no longer round-trip.
   goal_max_rounds: 7,
   max_tool_iterations: 1000,
 }

@@ -2,146 +2,41 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Package tools — manifest classification and compressed-manifest builder.
+// Package tools — manifest tiers and the "More tools" block header.
 //
-// The manifest optimization cuts per-turn token cost by sending only the
-// high-frequency "full" tools as callable defs; all other allowed tools appear
-// in a compact text block in the system context and are loaded on demand via
-// the `ToolSearch` infra tool. See
-// docs/internal/design/tool-manifest-optimization-2026-06.md and
-// docs/internal/design/unified-tools-tool-2026-06.md.
+// Each turn sends the tools whose stored level is full as callable defs;
+// every other allowed tool is listed in a compact text block at its level
+// (or not at all at hidden) and loaded on demand via the `ToolSearch` infra
+// tool. The stored levels are the only control (Skills & Tools C-6, C-15;
+// manifest_levels.go); the fixed tier lists are gone.
 
 package tools
 
 import (
-	"fmt"
 	"sort"
-	"strings"
-	"sync/atomic"
-
-	"github.com/elicify-ai/omnipus/pkg/utils"
 )
 
-// ManifestTier classifies how a tool is presented to the LLM when the manifest
-// optimization is active (cfg.Tools.Manifest.Compressed == true).
+// ManifestTier classifies how a tool is presented to the LLM on a turn
+// (ToolSurface.TierOf).
 type ManifestTier int
 
 const (
-	// ManifestFull — high-frequency tools always sent as callable defs every turn.
+	// ManifestFull — tools at the full level, sent as callable defs every turn.
 	ManifestFull ManifestTier = iota
-	// ManifestLazy — all other allowed tools; appear in the compact manifest block
-	// and are made callable on demand via the `ToolSearch` infra tool.
+	// ManifestLazy — every other allowed tool; listed in the compact manifest
+	// block at its level and made callable on demand via the `ToolSearch`
+	// infra tool.
 	ManifestLazy
 	// ManifestInfra — infrastructure tools (the `ToolSearch` infra tool) that are
 	// always callable when registered but never appear in the manifest block itself.
 	ManifestInfra
 )
 
-// fullManifestToolNames is the set of high-frequency tools that are always sent
-// as full callable defs (ManifestFull). These are the tools the agent reaches
-// for in every or nearly-every turn. The list is intentionally small so the
-// compressed surface contains the long tail.
-//
-// ADR-071 D3 §4.1 (17 names, "as of 2026-08-27" against the 89-name post-D4
-// catalog): `bash`, `navigate`, `create_task`, `update_task` moved OUT to the
-// new previewed tier (Tier 2, see previewedLazyToolNames below) — removing
-// bash's permanent visibility advantage over narrower purpose-built tools,
-// and demoting the two task-mutation verbs while `delegate`/`list_tasks`
-// stay Full so ADR-053's ordering (delegate must be at least as visible as
-// the task tools) holds with a wider margin. `list_mounts`, `send_file`,
-// `message_parent`, `recall_conversation` moved IN — conversational-control
-// and addressing primitives with no natural discovery moment, and (for
-// recall_conversation) the agent's only route back to history evicted by
-// ADR-028's windowTrim, where an invisible recall tool reads to the user as
-// the agent having forgotten. Membership is pinned by TestVisibility_TierArithmetic
-// — do not hand-edit this map without updating that test's literal list too.
-var fullManifestToolNames = map[string]struct{}{
-	"AskUserQuestion": {}, "Skill": {}, "append_file": {}, "bash": {},
-	"create_plan": {}, "create_task": {}, "delegate": {}, "edit_file": {},
-	"execute_plan": {}, "fetch_url": {}, "get_workspace": {}, "goal_claim": {},
-	"grep": {}, "inspect_session": {}, "library_list": {}, "library_read": {},
-	"list_agents": {}, "list_directory": {}, "list_jobs": {}, "list_mounts": {},
-	"list_tasks": {}, "message_parent": {}, "plan_correct": {}, "read_file": {},
-	"recall_conversation": {}, "recall_memory": {}, "remember": {}, "search_web": {},
-	"answer_request": {}, "send_file": {}, "send_message": {}, "set_goal": {}, "set_todos": {},
-	"stop_plan": {}, "update_task": {}, "write_file": {},
-}
-
 // infraManifestToolNames is the set of infrastructure tools that are always
 // callable when registered but must never appear in the manifest block (they
 // exist to drive the manifest mechanism itself).
 var infraManifestToolNames = map[string]struct{}{
 	"ToolSearch": {},
-}
-
-// ToolManifestTier returns the ManifestTier for the given tool name. This
-// function is the single classification authority used by the agent loop's
-// turn-build logic and by the manifest builder.
-//
-// The function is named ToolManifestTier (not ManifestTier) to avoid a
-// collision with the ManifestTier type declared in this file.
-func ToolManifestTier(name string) ManifestTier {
-	if _, ok := infraManifestToolNames[name]; ok {
-		return ManifestInfra
-	}
-	if _, ok := fullManifestToolNames[name]; ok {
-		return ManifestFull
-	}
-	return ManifestLazy
-}
-
-// IsFullManifestTool reports whether name belongs to the full (always-callable)
-// set. Exported for use by the agent loop and tests.
-func IsFullManifestTool(name string) bool {
-	_, ok := fullManifestToolNames[name]
-	return ok
-}
-
-// ManifestVisibility controls whether a ManifestLazy tool appears as a
-// preview line in the compressed manifest block (ADR-071 D3 §4.4). It is a
-// SECOND axis, orthogonal to ManifestTier: it is only meaningful for
-// ManifestLazy tools, and callers must resolve the tier first. Full and
-// Infra tools have no manifest presence at all, so visibility does not apply
-// to them.
-//
-// Do NOT fold this into ManifestTier as a fourth constant:
-// SnapshotSearchableTools admits a core tool into the BM25 corpus on
-// `ToolManifestTier(name) == ManifestLazy`, so a separate TIER value would
-// silently delete every search-only tool from the search index — the one
-// mechanism by which it is reachable at all. The corpus is the set of tools
-// that exist to be found, not the set a given agent may see or load; both of
-// those are decided downstream of ranking (see also §3.2.2's identical
-// lesson for policy).
-type ManifestVisibility int
-
-const (
-	// ManifestPreviewed — Tier 2: one `name — description` line in the block.
-	ManifestPreviewed ManifestVisibility = iota
-	// ManifestSearchOnly — Tier 3: no line in the block; reachable only via
-	// ToolSearch (exact name or query). Still policy-governed and still in
-	// the BM25 corpus. Once loaded it stays loaded for the rest of the
-	// session: static tools are IsCore, and PromoteTools/TickTTL are no-ops
-	// on core entries, so the registry TTL never applies here (ADR-071
-	// §1.1.1 / FR-037).
-	ManifestSearchOnly
-)
-
-// previewedLazyToolNames is the Tier 2 set: lazy tools that still render a
-// preview line in the compressed manifest block (ADR-071 D3 §4.1 as amended).
-// Under ADR-090's 37-name upfront set the previewed tier has collapsed to
-// serve_web alone; overall cardinality (36 full + 1 previewed + 1 infra) is
-// pinned by TestVisibility_TierArithmetic, and previewed membership itself by
-// TestVisibility_PreviewedSetIsServeWebOnly in manifest_test.go — adding a
-// tool here (or removing one) without updating that test's literal list is
-// a build failure by design (FR-034). Everything else lazy resolves to
-// ManifestSearchOnly.
-//
-// A preview line is never a policy bypass: BuildCompressedManifest renders
-// only the tools its caller passes, and the agent loop passes the
-// policy-filtered slice, so an agent whose policy denies a name here never
-// sees its line.
-var previewedLazyToolNames = map[string]struct{}{
-	"serve_web": {},
 }
 
 // administrativeToolNames is the exact, drift-tested "destructive-and-
@@ -156,8 +51,7 @@ var previewedLazyToolNames = map[string]struct{}{
 // promotable by a query that lands it in the confident (score-band)
 // clause — the narrowing applies to the speculative band alone.
 //
-// Deliberately adjacent to previewedLazyToolNames so a reader adjudicating a
-// new tool sees both drift-tested sets together. Membership is pinned by
+// Membership is pinned by
 // TestAdministrativeToolNames_Drift — do not hand-edit this map without
 // updating that test's literal list too.
 var administrativeToolNames = map[string]struct{}{
@@ -218,64 +112,6 @@ func AdministrativeToolNames() []string {
 	return names
 }
 
-// previewAllLazy backs the PreviewAllLazy config revert (ADR-071 §4.3.1b,
-// FR-042): a time-boxed kill switch that restores the pre-D3 behavior where
-// every findable lazy tool renders a preview line. Set via SetPreviewAllLazy,
-// which callers invoke with the live cfg.Tools.Manifest.PreviewAllLazy value
-// on every turn (a single atomic store) so the revert is live and does not
-// require a restart, mirroring cfg.Tools.Manifest.Compressed's own per-turn
-// read elsewhere in this codebase.
-var previewAllLazy atomic.Bool
-
-// SetPreviewAllLazy sets the live PreviewAllLazy revert flag consulted by
-// ToolManifestVisibility. Safe to call on every turn; default is false (the
-// three-tier split is active). This flag is explicitly time-boxed (FR-043):
-// it exists to survive the operator's observation window for the two
-// ToolSearch detection counters (omnipus_toolsearch_zero_result_total,
-// omnipus_toolsearch_no_followup_total, see compositor.go), not forever, and
-// must be deleted in the same change that acts on that data.
-func SetPreviewAllLazy(v bool) {
-	previewAllLazy.Store(v)
-}
-
-// ToolManifestVisibility returns the visibility of a lazy-tier tool
-// (ADR-071 D3 §4.4). Defined only for ManifestLazy names; callers must check
-// the tier first via ToolManifestTier. When the PreviewAllLazy revert is set,
-// every lazy tool resolves to ManifestPreviewed — read HERE, inside the
-// single chokepoint, so both manifest-block builders inherit the revert with
-// no second branch of their own (FR-042).
-func ToolManifestVisibility(name string) ManifestVisibility {
-	if previewAllLazy.Load() {
-		return ManifestPreviewed
-	}
-	if _, ok := previewedLazyToolNames[name]; ok {
-		return ManifestPreviewed
-	}
-	return ManifestSearchOnly
-}
-
-// PreviewedLazyToolNames returns a sorted copy of the Tier 2 (previewed)
-// tool name set. Exported for tests and tooling that needs to enumerate it.
-func PreviewedLazyToolNames() []string {
-	names := make([]string, 0, len(previewedLazyToolNames))
-	for n := range previewedLazyToolNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// FullManifestToolNames returns a sorted copy of the full-manifest tool name
-// set. Exported for tests and tooling that needs to enumerate the set.
-func FullManifestToolNames() []string {
-	names := make([]string, 0, len(fullManifestToolNames))
-	for n := range fullManifestToolNames {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
-}
-
 // InfraManifestToolNames returns a sorted copy of the infrastructure tool name
 // set (currently just "ToolSearch"). These are always callable when registered and
 // never appear in the manifest block. Exported as the single source of truth so
@@ -289,97 +125,16 @@ func InfraManifestToolNames() []string {
 	return names
 }
 
-// maxManifestLineLen is the soft cap on each entry's description text
-// (not including the "  - <name> — " prefix). Keeps the manifest cheap.
-const maxManifestLineLen = 140
-
-// BuildCompressedManifest renders the lazy (not-yet-loaded) tools as a compact
-// manifest block suitable for injection into the system context. It groups
-// tools by Category(), one line per tool "  - <name> — <first line of
-// Description()>". Returns "" if there are no lazy unloaded tools so the
-// caller can skip the injection entirely.
-//
-// Parameters:
-//
-//	lazyTools — the tools the agent has available (full+infra names are excluded
-//	            by the tier check so callers may pass the full policy-filtered
-//	            slice and this function will filter appropriately).
-//	loaded    — names already loaded this session (excluded from the manifest).
-//
-// Output is deterministic: categories and tool names are sorted.
-func BuildCompressedManifest(lazyTools []Tool, loaded map[string]bool) string {
-	// Group tools by category, skipping full/infra/loaded.
-	type entry struct {
-		name string
-		desc string
-	}
-	grouped := make(map[ToolCategory][]entry)
-	for _, t := range lazyTools {
-		n := t.Name()
-		if ToolManifestTier(n) != ManifestLazy {
-			continue
-		}
-		// ADR-071 D3 §4.4: search-only (Tier 3) lazy tools get zero preview
-		// text — they stay fully registered, policy-governed and findable by
-		// ToolSearch, but invisible until the agent goes looking. The filter
-		// lives here (inside the builder) rather than in the caller so it has
-		// exactly one owner; see the ADR's "Where the filter lives" note.
-		if ToolManifestVisibility(n) != ManifestPreviewed {
-			continue
-		}
-		if loaded[n] {
-			continue
-		}
-		// Truncate description to first line, then cap length.
-		raw := t.Description()
-		line := raw
-		if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
-			line = raw[:idx]
-		}
-		line = strings.TrimSpace(line)
-		// utils.Truncate is rune-safe (never splits a multi-byte UTF-8
-		// character mid-codepoint) and appends a truncation marker so a cut
-		// description reads as cut, not as a complete sentence. A raw byte
-		// slice here previously did neither — see ADR-071 manifest-preview
-		// truncation bug fix.
-		line = utils.Truncate(line, maxManifestLineLen)
-		cat := t.Category()
-		grouped[cat] = append(grouped[cat], entry{name: n, desc: line})
-	}
-
-	if len(grouped) == 0 {
-		return ""
-	}
-
-	// Sort categories for determinism.
-	cats := make([]string, 0, len(grouped))
-	for c := range grouped {
-		cats = append(cats, string(c))
-	}
-	sort.Strings(cats)
-
-	var sb strings.Builder
-	sb.WriteString("# More tools (load before use)\n")
-	// FR-044: state plainly that more tools exist than are listed here (the
-	// search-only Tier 3 set is deliberately unlisted, ADR-071 D3 §4.3) and
-	// that ToolSearch's `query` finds them by description. Kept to exactly
-	// one line — FR-033 requires the header stay at 2 lines total, so this
-	// wording is a reword of the existing second line, never a third.
-	sb.WriteString(
-		"These tools are available but not loaded — call `ToolSearch` with its exact name in `names` to load one, then call it. Many more tools than are listed here exist; describe what you need in `query` to find and load them.\n",
-	)
-
-	for _, cat := range cats {
-		entries := grouped[ToolCategory(cat)]
-		// Sort entries within each category for determinism.
-		sort.Slice(entries, func(i, j int) bool {
-			return entries[i].name < entries[j].name
-		})
-		fmt.Fprintf(&sb, "\n## %s\n", cat)
-		for _, e := range entries {
-			fmt.Fprintf(&sb, "  - %s — %s\n", e.name, e.desc)
-		}
-	}
-
-	return sb.String()
+// IsInfraManifestTool reports whether name is an infrastructure tool
+// (ToolSearch): always callable when registered, never listed in the block.
+func IsInfraManifestTool(name string) bool {
+	_, ok := infraManifestToolNames[name]
+	return ok
 }
+
+// manifestHeader is the two-line head of the "More tools" block. FR-044:
+// state plainly that more tools exist than are listed here (the unlisted
+// set is deliberate, ADR-071 D3 §4.3) and that ToolSearch's `query` finds
+// them by description. FR-033 keeps the header at exactly 2 lines.
+const manifestHeader = "# More tools (load before use)\n" +
+	"These tools are available but not loaded — call `ToolSearch` with its exact name in `names` to load one, then call it. Many more tools than are listed here exist; describe what you need in `query` to find and load them.\n"

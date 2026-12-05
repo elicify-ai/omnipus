@@ -68,7 +68,13 @@ func TestT02b_CaseD_UnappliedSameReferenceCredential_IdenticalReSaveDeliversB(t 
 	require.NoError(t, err)
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(dir, info.Mode().Perm())) })
-	rec := f.do(http.MethodPut, "/api/v1/channels/line.healthy/configure", `{"channel_access_token":"`+issue1277ConnectAccess+`"}`)
+	// Skills & Tools C-19 (commit point, W7-01): a secret-only save writes no
+	// document, so a read-only config directory cannot fail it. The staged
+	// write carries allow_from as well — a real document change — so the
+	// chmod'd directory fails the document write AFTER the credential's
+	// BeforeRename commit, reproducing the S-88 d stuck state.
+	rec := f.do(http.MethodPut, "/api/v1/channels/line.healthy/configure",
+		`{"channel_access_token":"`+issue1277ConnectAccess+`","allow_from":["qa1277-user"]}`)
 	require.NoError(t, os.Chmod(dir, info.Mode().Perm()))
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	requireWireCode(t, t07ErrorBody(t, rec), "credential_saved_not_saved", "S-88 d, B's configuration write failed")
@@ -235,7 +241,12 @@ func TestT02b_CaseG_StaleBundleInterleaving_OlderRebuildCannotAcknowledgeLaterWr
 	require.NoError(t, os.Chmod(dir, 0o500))
 	writeStarted = true
 	go func() {
-		rec = f.do(http.MethodPut, "/api/v1/channels/line.healthy/configure", `{"channel_access_token":"`+issue1277ConnectAccess+`"}`)
+		// C-19: the body carries allow_from so the save has a real document
+		// change — a secret-only save writes no document and the chmod could
+		// not fail it (W7-01). The credential still commits first, so the
+		// staged state stays "B stored, configuration write failed".
+		rec = f.do(http.MethodPut, "/api/v1/channels/line.healthy/configure",
+			`{"channel_access_token":"`+issue1277ConnectAccess+`","allow_from":["qa1277-user"]}`)
 		close(writeFinished)
 	}()
 	versionB := t02WaitPending(t, reporter, "line.healthy")
@@ -376,8 +387,12 @@ func TestT02b_DuringCaptureInterleaving_RequiresAffectedReferenceReadPause(t *te
 	}
 	writeStarted = true
 	go func() {
+		// C-19: allow_from makes this a real document change — a secret-only
+		// save writes no document, so the later chmod could never fail it
+		// (W7-01). B's credential commits before the document write, keeping
+		// the staged "stored B, configuration write failed" state.
 		rec = f.do(http.MethodPut, "/api/v1/channels/line.healthy/configure",
-			`{"channel_access_token":"`+issue1277ConnectAccess+`"}`)
+			`{"channel_access_token":"`+issue1277ConnectAccess+`","allow_from":["qa1277-user"]}`)
 		close(writeDone)
 	}()
 	select {

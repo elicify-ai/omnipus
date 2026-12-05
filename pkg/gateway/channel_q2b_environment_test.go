@@ -11,6 +11,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +28,7 @@ func TestChannelsQ2B_Q1B_OutageAfterCardSavesWithoutSecondLookup(t *testing.T) {
 				inst := cfg.Channels["discord"]
 				inst.Enabled = true
 				cfg.Channels["discord"] = inst
-				return config.SaveConfig(f.f1277.configPath, cfg)
+				return cfgfile.Save(f.f1277.configPath, cfg)
 			}))
 			adapter := cq2DiscordEdge(f, true, "")
 			var unavailable atomic.Bool
@@ -91,7 +92,7 @@ func TestChannelsQ2B_Q1B_ChangedDiscordRevisionRefusesWithoutWriting(t *testing.
 		inst := cfg.Channels["discord"]
 		inst.Enabled = true
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := cq2DiscordEdge(f, true, "")
 	revision := t14Read(t, f, "discord").Revision

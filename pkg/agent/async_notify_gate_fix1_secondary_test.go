@@ -29,6 +29,8 @@ func TestGateFix1FinishedCallbackReportsSecondaryNoticeSaveFailure(t *testing.T)
 	al, mb, _ := newAsyncChildPublicationTestLoop(t, provider, false)
 	probe := &b3AsyncTool{al: al, name: nativeToolName}
 	al.RegisterTool(probe)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), probe.Name())
 	setAskPolicyForAllAgents(t, al, probe.Name(), config.ToolPolicyAllow)
 	t.Cleanup(func() {
 		b3DrainInbound(mb)
@@ -152,6 +154,7 @@ func gate1OriginCompletedProducer(t *testing.T) (*AgentLoop, *b3AsyncTool, *b3To
 	al, mb, _ := newAsyncChildPublicationTestLoop(t, provider, false)
 	probe := &b3AsyncTool{al: al, name: name}
 	al.RegisterTool(probe)
+	offerToolLevels(al.GetConfig(), probe.Name())
 	setAskPolicyForAllAgents(t, al, probe.Name(), config.ToolPolicyAllow)
 	t.Cleanup(func() {
 		b3DrainInbound(mb)
@@ -347,6 +350,7 @@ func gate1InitialTaskOriginProducer(t *testing.T) (*AgentLoop, *b3AsyncTool, *b3
 	al, mb, _ := newAsyncChildPublicationTestLoop(t, provider, false)
 	probe := &b3AsyncTool{al: al, name: name}
 	al.RegisterTool(probe)
+	offerToolLevels(al.GetConfig(), probe.Name())
 	setAskPolicyForAllAgents(t, al, probe.Name(), config.ToolPolicyAllow)
 	t.Cleanup(func() {
 		b3DrainInbound(mb)

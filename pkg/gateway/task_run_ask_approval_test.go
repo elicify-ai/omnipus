@@ -177,6 +177,11 @@ func newAskTaskHarness(t *testing.T) *askTaskHarness {
 	api := newTestRestAPIAlignedStoresWithProvider(t, worker, builder)
 	probe := &askProbeTool{}
 	api.agentLoop.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9/18: the registered probe is outside the
+	// static catalog and run_task starts Hidden on a fresh install, while this
+	// harness's subject is the Ask refusal inside a real task run — the
+	// fixture's levels gain both at Full.
+	offerToolLevels(api.agentLoop.GetConfig(), askProbeToolName, "run_task")
 	reg := newApprovalRegistryV2(64, 10*time.Minute)
 	// Production wires the same registry into both the approver adapter and
 	// the WS handler (gateway.go); the handler reads it for the reconnect

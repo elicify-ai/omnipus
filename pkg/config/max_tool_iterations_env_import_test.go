@@ -178,7 +178,14 @@ func TestEnvImport_OnceAndClamp(t *testing.T) {
 func TestEnvImport_IgnoredAfterImport(t *testing.T) {
 	logs := captureMTIConfigLogs(t)
 	p := writeMTIConfig(t, `"max_tool_iterations":150,"max_tool_iterations_env_imported":true`)
-	before, _ := os.ReadFile(p)
+	// Settle the C-2 self-heal first (spec line 154): the heal may write on
+	// an unhealed seed, so the byte-identity assertion below must measure
+	// the env import's load behaviour against a settled document.
+	settleSelfHeal(t, p)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read settled seed: %v", err)
+	}
 	t.Setenv(mtiEnvVar, "80")
 
 	cfg, err := LoadConfig(p)
@@ -230,7 +237,14 @@ func TestEnvImport_SecondBootDoesNotReimport(t *testing.T) {
 func TestEnvImport_NonNumericNotImported(t *testing.T) {
 	logs := captureMTIConfigLogs(t)
 	p := writeMTIConfig(t, `"max_tool_iterations":200`)
-	before, _ := os.ReadFile(p)
+	// Settle the C-2 self-heal first (spec line 154) so the byte-identity
+	// assertion measures the env import's load behaviour, not the heal's own
+	// load write.
+	settleSelfHeal(t, p)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read settled seed: %v", err)
+	}
 	t.Setenv(mtiEnvVar, "abc")
 
 	cfg, err := LoadConfig(p)
@@ -260,9 +274,17 @@ func TestEnvImport_NonNumericNotImported(t *testing.T) {
 // hold on the pre-change code too).
 func TestEnvImport_UnsetNoWrite(t *testing.T) {
 	p := writeMTIConfig(t, `"max_tool_iterations":200`)
-	before, _ := os.ReadFile(p)
+	// Settle the C-2 self-heal first (spec line 154) so the byte-identity
+	// assertion measures the env import's load behaviour, not the heal's own
+	// load write.
+	settleSelfHeal(t, p)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read settled seed: %v", err)
+	}
 	t.Setenv(mtiEnvVar, "")
-	if err := os.Unsetenv(mtiEnvVar); err != nil {
+	err = os.Unsetenv(mtiEnvVar)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfig(p)

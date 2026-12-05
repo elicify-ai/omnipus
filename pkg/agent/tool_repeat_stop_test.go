@@ -62,7 +62,9 @@ func (f *fixedResultTool) Execute(_ context.Context, _ map[string]any) *tools.To
 
 // allowToolsForAllAgents grants explicit allow for every name at once
 // (setAskPolicyForAllAgents replaces the whole map, so calling it per tool
-// would leave only the last tool allowed).
+// would leave only the last tool allowed). The names also get a stored Full
+// level (Skills & Tools C-6 via offerToolLevels): a tool the fixture allows
+// is offered, not a discovery subject.
 func allowToolsForAllAgents(t *testing.T, al *AgentLoop, names ...string) {
 	t.Helper()
 	policies := make(map[string]config.ToolPolicy, len(names))
@@ -74,6 +76,7 @@ func allowToolsForAllAgents(t *testing.T, al *AgentLoop, names ...string) {
 			agentInst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: policies})
 		}
 	}
+	offerToolLevels(al.GetConfig(), names...)
 }
 
 // newRepeatStopLoop builds an agent loop for agent "mia" with a generous

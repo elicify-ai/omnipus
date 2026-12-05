@@ -156,10 +156,10 @@ function transportToMode(transport: 'stdio' | 'sse' | 'http' | undefined): Conne
  */
 function invalidateMcpToolCaches(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ['mcp-servers'] })
-  queryClient.invalidateQueries({ queryKey: ['tools-builtin'] }) // SecuritySection global editor
+  queryClient.invalidateQueries({ queryKey: ['tools-builtin'] }) // tool lists keyed by the builtin catalog
   queryClient.invalidateQueries({ queryKey: ['registry-tools'] }) // ToolsAndPermissions per-agent editor
   queryClient.invalidateQueries({ queryKey: ['agent-tools'] }) // prefix match — every agent
-  queryClient.invalidateQueries({ queryKey: ['tools'] }) // SkillsScreen's own tools tab
+  queryClient.invalidateQueries({ queryKey: ['tools'] }) // the plain tool list (GET /tools)
 }
 
 export function McpServerModal({ open, onOpenChange, initialServer }: McpServerModalProps) {
@@ -705,6 +705,9 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
         cancelLabel="Use a network address instead"
         confirmLabel="I understand, continue"
         emphasis="cancel"
+        // V-7: the two long button labels clip inside the kit's 448px box at
+        // sm+; a wider box keeps both labels whole.
+        size="wide"
         onConfirm={handleConfirmStdio}
       />
     </>

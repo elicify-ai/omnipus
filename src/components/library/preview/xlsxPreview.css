@@ -1,0 +1,24 @@
+/* Excel preview (#2054, spec X-14): the viewer's chrome in Omnipus tokens.
+ * react-xlsx-viewer themes itself through --xv-* custom properties; these
+ * override its defaults (and its prefers-color-scheme set) inside our
+ * wrapper only. The sheet itself keeps the file's own colours, as a document
+ * viewer does: --xv-sheet-bg / --xv-sheet-fg / --xv-gridline stay the
+ * viewer's "white paper". */
+.omnipus-xlsx .xv-viewer {
+  --xv-font: var(--font-family-body);
+  --xv-accent: var(--color-accent);
+  --xv-chrome-bg: var(--color-surface-1);
+  --xv-chrome-fg: var(--color-secondary);
+  --xv-muted: var(--color-muted);
+  --xv-border: var(--color-border);
+  --xv-header-bg: var(--color-surface-2);
+  --xv-header-fg: var(--color-secondary);
+  --xv-header-selected: var(--color-surface-3);
+  --xv-selection: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --xv-selection-line: var(--color-accent);
+  --xv-focus: var(--color-accent);
+  --xv-error: var(--color-error);
+  --xv-filter-bg: var(--color-surface-1);
+  --xv-filter-fg: var(--color-secondary);
+  --xv-filter-border: var(--color-border);
+}

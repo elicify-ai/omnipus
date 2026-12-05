@@ -60,6 +60,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	"github.com/elicify-ai/omnipus/pkg/voice"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -2387,6 +2388,18 @@ func startDocumentPreview(homePath string, al *agent.AgentLoop) {
 		logger.ErrorCF("preview", "document preview unavailable: the preview service did not start",
 			map[string]any{"error": err.Error()})
 		return
+	}
+	// Office page pictures come from the built-in Chrome on the Office render
+	// host page (#2054 stage 2). The page and its assets are answered in
+	// process by the SPA handler (same file, same headers); a build without
+	// an embedded SPA has no render page, so Office previews are text only
+	// with the browser_missing reason.
+	if host := newSPAHandler(nil); host != nil && spaHasFile(officeRenderHostPath) {
+		preview.SetOfficeRenderer(browser.NewOfficeRenderer(func() (browser.BrowserConfig, error) {
+			return browser.OfficeRenderBrowserConfig(al.GetConfig())
+		}, host))
+	} else {
+		logger.WarnCF("preview", "Office page pictures unavailable: this build has no embedded web app, so there is no render page; Office previews are text only", nil)
 	}
 	if rep.Removed > 0 || rep.Killed > 0 {
 		logger.InfoCF("preview", "document preview startup recovery",

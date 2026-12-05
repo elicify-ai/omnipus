@@ -194,10 +194,13 @@ known_gates() {
 # then ref-as-given (sha/tag). Prints the full sha; dies if unresolvable.
 # GIT_TERMINAL_PROMPT=0: an unattended dispatcher must FAIL FAST on a credential
 # prompt, not hang on one — the tolerated failure falls back to local refs.
+# This function's STDOUT is captured (main: EXPECTED_FULL=$(resolve_ref ...)),
+# so its diagnostics must go to stderr — an info line here would ride along in
+# EXPECTED_FULL and fail every head_matches check downstream.
 resolve_ref() {
   local ref="$1" target
   GIT_TERMINAL_PROMPT=0 git -C "$REPO_ROOT" fetch --quiet origin >/dev/null 2>&1 \
-    || info "git fetch failed — resolving '$ref' from local refs (may be stale)"
+    || info "git fetch failed — resolving '$ref' from local refs (may be stale)" >&2
   target=$(git -C "$REPO_ROOT" rev-parse --verify --quiet "origin/$ref^{commit}") \
     || target=$(git -C "$REPO_ROOT" rev-parse --verify --quiet "$ref^{commit}") \
     || true

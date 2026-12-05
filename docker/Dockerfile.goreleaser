@@ -6,11 +6,11 @@ ARG TARGETPLATFORM
 ARG TARGETOS
 ARG TARGETARCH
 
-# ca-certificates and tzdata as before; LibreOffice's host libraries from the
-# one shared list (scripts/office-pack/libreoffice-host-libs.env, also used
-# by install.sh and the deb/rpm packages); fontconfig and the Liberation
-# fonts, so documents have fonts to render with. For an "a|b" entry the
-# first package apt knows is installed.
+# ca-certificates and tzdata as before; the System Library list, the host
+# libraries Chrome-for-Testing needs plus the Liberation fonts
+# (scripts/office-pack/libreoffice-host-libs.env, also used by install.sh and
+# the deb/rpm packages); fontconfig, so documents have fonts to render with.
+# For an "a|b" entry the first package apt knows is installed.
 COPY scripts/office-pack/libreoffice-host-libs.env /tmp/libreoffice-host-libs.env
 RUN . /tmp/libreoffice-host-libs.env \
     && apt-get update \
@@ -27,6 +27,15 @@ RUN . /tmp/libreoffice-host-libs.env \
     && rm -rf /var/lib/apt/lists/* /tmp/libreoffice-host-libs.env
 
 COPY $TARGETPLATFORM/omnipus /usr/local/bin/omnipus
+# The release's own Chrome-for-Testing (founder, 5 Dec 2026: one Chrome, not
+# a second download): the folder the cft-bundle.sh build hook staged and
+# checked for this platform, the same one the archive and the deb/rpm ship.
+# /usr/local/chromium is <dir(/usr/local/bin/omnipus)>/../chromium, the
+# runtime's first package-Chrome root (pkg/tools/browser/package_chrome.go::
+# packageChromeRootCandidates); it holds chrome-linux64/chrome with its
+# chrome.sha256 beside it. linux/arm64 has no Chrome-for-Testing build, so
+# that folder is empty and the arm64 image has no Chrome, as before.
+COPY build/chromium/${TARGETOS}_${TARGETARCH}/chromium /usr/local/chromium
 # Office preview components (office-preview spec §10), packaged with their
 # manifests: /usr/local/share/omnipus/<slot> is the resolver's
 # <exe>/../share/omnipus/<slot> for /usr/local/bin/omnipus.
