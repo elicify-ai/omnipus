@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // ImportPlan is the merged plan of every non-agent kind of a bundle (S9
@@ -374,6 +375,16 @@ func (l *ImportLoop) Undo(ctx context.Context, selected func(phase int) bool) []
 		if !ok {
 			errs = append(errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
 			continue
+		}
+		// I7, J2: an owner's cleaners run once, without a guard, right
+		// before the owner is undone, even when no owned item travelled.
+		if !l.cleaned[it.Ref] && (l.ownsItems(it.Ref) || l.createdOwner(it)) {
+			typ, id, _ := strings.Cut(it.Ref, ":")
+			if err := l.CleanOwner(ctx, ElementRef{Type: typ, ID: id}, it.Target, nil); err != nil {
+				errs = append(errs, &ItemUndoError{Item: it, Err: err})
+				continue
+			}
+			l.cleaned[it.Ref] = true
 		}
 		if err := k.Undo(ctx, l.h, it); err != nil {
 			errs = append(errs, &ItemUndoError{Item: it, Err: err})

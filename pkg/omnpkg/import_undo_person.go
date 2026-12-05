@@ -324,7 +324,7 @@ func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
 			return nil
 		}
 		ref := l.items[i].Ref
-		if l.ownsItems(ref) {
+		if l.ownsItems(ref) || l.createdOwner(l.items[i]) {
 			for _, j := range order {
 				if l.items[j].Owner == ref && l.items[j].Ref != ref {
 					if err := walk(j); err != nil {
@@ -367,6 +367,22 @@ func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
 func (l *ImportLoop) ownsItems(ref string) bool {
 	for _, it := range l.items {
 		if it.Owner == ref && it.Ref != ref {
+			return true
+		}
+	}
+	return false
+}
+
+// createdOwner reports whether it is an owner this import created (add)
+// whose type is in an OwnedCleaner's OwnerTypes: its cleaners run before it
+// is undone even when no owned item travelled (I7, J2).
+func (l *ImportLoop) createdOwner(it JournalItem) bool {
+	if it.Action != ItemActionAdd {
+		return false
+	}
+	typ, _, _ := strings.Cut(it.Ref, ":")
+	for _, k := range l.kinds {
+		if _, ok := k.(OwnedCleaner); ok && containsEnd(k.Info().OwnerTypes, typ) {
 			return true
 		}
 	}
