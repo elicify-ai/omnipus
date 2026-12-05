@@ -299,11 +299,10 @@ func (s *stagedToolSource) Tools() []tools.Tool {
 	return s.old
 }
 
-// Refreshes are serialised: the first refresh holds refreshMu while its Tools
-// call runs, so a later refresh waits for it and the newer list wins. The test
-// checks that the lock is held while Tools is blocked; the later refresh may
-// start only after the first has finished, so the final check alone does not
-// prove an overlap.
+// Refreshes are serialised: a refresh that fetched an older list cannot
+// overwrite one that started later with a newer list. The first refresh holds
+// refreshMu while its Tools call runs, and a later refresh started meanwhile
+// does not finish until the first has.
 func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 	older := &toolSourceTestTool{name: "ext_old"}
 	newer := &toolSourceTestTool{name: "ext_new"}
@@ -336,6 +335,14 @@ func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 		al.refreshToolSource()
 		close(second)
 	}()
+	// The second refresh must wait for the first. Give it time to show it
+	// does not: without serialisation it fetches the newer list and finishes.
+	select {
+	case <-second:
+		close(source.released)
+		t.Fatal("a later refresh finished while an earlier one was still fetching")
+	case <-time.After(300 * time.Millisecond):
+	}
 	close(source.released)
 	for _, done := range []chan struct{}{first, second} {
 		select {
