@@ -230,9 +230,14 @@ func TestPackageUndoAddon_GetCommittedAndExpired(t *testing.T) {
 			require.True(t, f.at.Add(7*24*time.Hour).Equal(*state.UndoUntil), "exact seven days from the persisted commit")
 			before := b2WriteImage(t, f.api.homePath)
 			f.now = f.at.Add(7*24*time.Hour + delta)
+			undoAddonGetState(t, f, "expired")
+			require.Equal(t, before, b2WriteImage(t, f.api.homePath), "expiry readback never removes live imported items")
+			// CA 92: no sweep schedule is asserted; invoke real maintenance explicitly.
+			require.Empty(t, f.api.packageRegistry().Sweep(), "expired completed import is not unfinished cleanup")
+			require.NoFileExists(t, b2JournalPath(f.api.homePath, f.id), "CA 92: sweep removed the expired journal")
 			got := undoAddonHTTP(t, f, http.MethodGet, "/api/v1/packages/import/"+f.id, "")
 			undoAddonReadStatus(t, got, http.StatusNotFound, "import_not_found")
-			require.Equal(t, before, b2WriteImage(t, f.api.homePath), "expiry readback never removes live imported items")
+			require.Equal(t, before, b2WriteImage(t, f.api.homePath), "CA 92: sweep and post-sweep read remove no live imported items")
 		})
 	}
 }
@@ -351,9 +356,14 @@ func TestPackageUndoAddon_AuditSuccessHasEmptyWarnings(t *testing.T) {
 	undoRouteRemoved(t, f, undoRouteResult(t, f, got), 0)
 	entries := readPackageAuditEntries(t, f.api.homePath)
 	require.Len(t, entries, before+1, "real audit write succeeded, not a configured AuditWrite result")
-	require.Equal(t, "undo", entries[before].Details["operation"])
-	require.Equal(t, "success", entries[before].Details["outcome"])
-	undoAddonEmptyWarnings(t, b2JSON(t, got.Body))
+	require.Equal(t, "import", entries[before].Details["operation"])
+	require.Equal(t, "undo", entries[before].Details["request"])
+	require.Equal(t, "undone", entries[before].Details["outcome"])
+	if warnings, present := b2JSON(t, got.Body)["warnings"]; present {
+		list, ok := warnings.([]any)
+		require.True(t, ok, "CA 99: optional warnings is an array when present, never null or another shape")
+		require.Len(t, list, 0, "CA 99: written audit has no warnings, including audit_off, audit_failed or unrelated codes")
+	}
 }
 
 // No active-cleanup entry/pause is exposed on this base. This TEST-ONLY
