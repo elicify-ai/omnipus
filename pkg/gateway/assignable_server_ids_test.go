@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -248,4 +251,45 @@ func TestAddToolSourceInventory_SkipsAToolWhoseNamePanics(t *testing.T) {
 	for _, name := range systools.CollectLiveMCPNames(good) {
 		require.Contains(t, inv.LiveMCPTools["src_live"], name)
 	}
+}
+
+// The system agent's inventory carries a registered source's ids and lets it
+// keep unverified bindings; with no source it does neither.
+func TestSysagentAgentConfigInventory_AddsToolSource(t *testing.T) {
+	api := newTestRestAPIWithAgent(t)
+	api.agentLoop.GetConfig().Tools.MCP.Servers = map[string]config.MCPServerConfig{"docs": {}}
+	rc := &runContextWithOptions{agentLoop: api.agentLoop}
+
+	noToolSource(t)
+	inv := sysagentAgentConfigInventory(rc)
+	require.False(t, inv.KeepUnverifiedBindings)
+	require.Equal(t, map[string]struct{}{"docs": {}}, inv.ConfiguredMCP)
+
+	standInToolSource(t, []string{"src_live"}, nil)
+	inv = sysagentAgentConfigInventory(rc)
+	require.True(t, inv.KeepUnverifiedBindings)
+	require.Equal(t, map[string]struct{}{"docs": {}, "src_live": {}}, inv.ConfiguredMCP)
+}
+
+// The inventory logs a skipped source tool's panic type, never the panic's
+// text, which is the source's data.
+func TestAddToolSourceInventory_LogsThePanicTypeNotItsText(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
+	logPath := filepath.Join(t.TempDir(), "inventory.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
+	bad := panicNameMCPTool{tools.NewMCPTool(nil, "src_live", &mcp.Tool{Name: "boom"})}
+	standInToolSource(t, []string{"src_live"}, []tools.Tool{bad})
+	inv := systools.AgentConfigInventory{ConfiguredMCP: map[string]struct{}{}, LiveMCPTools: map[string]map[string]struct{}{}}
+	addToolSourceInventory(&inv)
+	logger.DisableFileLogging()
+
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "skipped in the system agent's inventory")
+	require.Contains(t, string(raw), "panic_type")
+	require.NotContains(t, string(raw), "source tool: Name", "a panic's text must not be logged")
 }
