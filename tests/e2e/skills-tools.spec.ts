@@ -337,28 +337,45 @@ test('S-65 exact Protection and Shell links navigate to current Settings tabs, n
   expect(settings.filter((href) => href && /tool.?permissions|tab=tools|tab=security/.test(href))).toEqual([])
 })
 
-test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no sideways scrolling', async ({ page, native }) => {
+test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no sideways scrolling', async ({ browser, native }, info) => {
   await inventory(native, [['f24-phone', 'tools']])
   await github(native)
-  await page.setViewportSize({ width: 390, height: 844 })
-  for (const tab of ['Skills', 'Omnipus tools', 'External tools'] as const) {
-    await openPage(page, native, tab)
-    const group = tab === 'Skills' ? header('TOOLS') : tab === 'Omnipus tools' ? header('Shell') : header('github')
-    await disclose(page, group)
-    const rows = page.locator('[data-testid^="tool-row-"], [data-testid^="skill-row-"]').filter({ visible: true })
-    expect(await rows.count(), `${tab} actually has visible cards`).toBeGreaterThan(0)
-    for (const row of await rows.all()) {
-      await expect(row.getByText('Permission', { exact: true })).toBeVisible()
-      await expect(row.getByText('What the model sees', { exact: true })).toBeVisible()
+  // FR-051 and the CA 2026-12-04 s03-s68 reading require a touch phone,
+  // not a narrow desktop. The native page fixture owns a desktop context.
+  // Reuse its authenticated storage state without performing a second login.
+  const context = await browser.newContext({
+    storageState: await native.gateway.browserStorageState(),
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+  })
+  const page = await context.newPage()
+  try {
+    expect(page.viewportSize(), 'S-68 phone viewport is exactly 390x844').toEqual({ width: 390, height: 844 })
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'S-68 actually uses a coarse pointer').toBe(true)
+    expect(await page.evaluate(() => navigator.maxTouchPoints), 'S-68 touch input is enabled').toBeGreaterThan(0)
+    for (const tab of ['Skills', 'Omnipus tools', 'External tools'] as const) {
+      await openPage(page, native, tab)
+      const group = tab === 'Skills' ? header('TOOLS') : tab === 'Omnipus tools' ? header('Shell') : header('github')
+      await disclose(page, group)
+      const rows = page.locator('[data-testid^="tool-row-"], [data-testid^="skill-row-"]').filter({ visible: true })
+      expect(await rows.count(), `${tab} actually has visible cards`).toBeGreaterThan(0)
+      for (const row of await rows.all()) {
+        await expect(row.getByText('Permission', { exact: true })).toBeVisible()
+        await expect(row.getByText('What the model sees', { exact: true })).toBeVisible()
+      }
+      const measurements = await page.locator('main').evaluate((main) => {
+        const controls = Array.from(main.querySelectorAll<HTMLElement>('button, input:not([type=hidden]), select, textarea, a[href], [role=tab], [role=switch], [role=radio], [role=combobox]'))
+          .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
+        return controls.map((el) => ({ label: el.getAttribute('aria-label') ?? el.textContent, width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
+      })
+      expect(measurements.length, 'touch-target scanner sees real controls').toBeGreaterThan(0)
+      expect(measurements.filter((item) => item.width < 44 || item.height < 44), `${tab}: every target, not a selected sample`).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
     }
-    const measurements = await page.locator('main').evaluate((main) => {
-      const controls = Array.from(main.querySelectorAll<HTMLElement>('button, input:not([type=hidden]), select, textarea, a[href], [role=tab], [role=switch], [role=radio], [role=combobox]'))
-        .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
-      return controls.map((el) => ({ label: el.getAttribute('aria-label') ?? el.textContent, width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
-    })
-    expect(measurements.length, 'touch-target scanner sees real controls').toBeGreaterThan(0)
-    expect(measurements.filter((item) => item.width < 44 || item.height < 44), `${tab}: every target, not a selected sample`).toEqual([])
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  } catch (error) {
+    await info.attach('F24-native-browser-failure', { contentType: 'image/png', body: await page.screenshot({ fullPage: true }) })
+    throw error
+  } finally {
+    await context.close()
   }
 })
 
