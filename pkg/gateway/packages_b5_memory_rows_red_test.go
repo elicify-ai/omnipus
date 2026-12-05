@@ -66,26 +66,29 @@ func TestPackagesB5MemoryRows(t *testing.T) {
 				require.NoError(t, json.Unmarshal(got.Body, &plan))
 				require.NotNil(t, plan.Items, "CA 85: review must carry owned memory rows; items absent")
 				var memory []gen.PackageItemRow
-				ownerPresent := false
-				// B5-06 specifies row content; review-row order is UNSPECIFIED.
-				// B5-07's owner adjacency applies to bundle elements, not this list.
-				for _, row := range *plan.Items {
+				ownerPosition, memoryPosition := -1, -1
+				// CA 89(2): PackageExportPlan.yaml lines 218–220 orders owned
+				// parts right after their owner; PackageItemRow.yaml line 6 nests them.
+				for i, row := range *plan.Items {
 					if row.Ref == ownerRef {
-						ownerPresent = true
+						ownerPosition = i
 					}
 					if row.Kind == "agent_memory" {
 						memory = append(memory, row)
+						memoryPosition = i
 					}
 				}
 				require.Len(t, memory, 1, "B5-06/26: exactly one memory row for this owner; rows absent")
 				row := memory[0]
 				assert.Equal(t, "agent_memory:"+ownerRef, row.Ref)
 				assert.Equal(t, ownerRef, row.SourceId)
-				require.NotNil(t, row.Owner, "CA 55: owned child, never a root")
-				assert.Equal(t, ownerRef, *row.Owner)
+				require.NotNil(t, row.Owner, "CA 55/89(2): owned child, never a root")
+				assert.Equal(t, ownerRef, *row.Owner, "CA 89(2): memory row names its actual owner ref")
 				assert.Equal(t, wantName, row.Name, "CA 83/85: PackageItemRow.name is owner-dependent server wording")
 				assert.Equal(t, "export", string(row.Action))
-				require.True(t, ownerPresent, "owner row must also be present")
+				require.GreaterOrEqual(t, ownerPosition, 0, "owner row must also be present")
+				assert.Equal(t, ownerPosition+1, memoryPosition,
+					"CA 89(2)/PackageExportPlan.items: memory row is right after its owner")
 			})
 
 			t.Run("catalog", func(t *testing.T) {
