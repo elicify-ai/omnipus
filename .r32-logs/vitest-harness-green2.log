@@ -1,0 +1,84 @@
+Warning: Route file "/workspace/wt/skills-tools-1519f/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt/skills-tools-1519f/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt/skills-tools-1519f/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt/skills-tools-1519f/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt/skills-tools-1519f/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt/skills-tools-1519f/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt/skills-tools-1519f
+
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-skills.test.tsx (9 tests | 1 failed) 108875ms
+     × S-45 US-6 AS1: the page opens on Skills and every tab name carries its count 60405ms
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-external.test.tsx (8 tests | 1 failed) 118552ms
+     × UI states Success S-45: the tab opens one collapsed group per service, each named by its service with its tool count 60408ms
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-tools.test.tsx (11 tests | 1 failed) 123279ms
+     × S-45 US-6 AS1: the tab name counts the Omnipus tools and leaves the external ones out 60555ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-external.test.tsx > External tools tab surface unit contract > UI states Success S-45: the tab opens one collapsed group per service, each named by its service with its tool count
+Error: Hook timed out in 60000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-external.test.tsx:69:1
+     67|
+     68| let Page: ComponentType
+     69| beforeEach(async () => {
+       | ^
+     70|   Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45…
+     71|   vi.resetAllMocks()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-skills.test.tsx > Skills tab surface unit contract > S-45 US-6 AS1: the page opens on Skills and every tab name carries its count
+Error: Hook timed out in 60000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-skills.test.tsx:70:1
+     68|
+     69| let Page: ComponentType
+     70| beforeEach(async () => {
+       | ^
+     71|   Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45…
+     72|   vi.resetAllMocks()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-tools.test.tsx > Omnipus tools tab surface unit contract > S-45 US-6 AS1: the tab name counts the Omnipus tools and leaves the external ones out
+Error: Hook timed out in 60000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ ❯ tests/design-system/surfaces/src-components-skills-skillstoolspage-tsx-tab-tools.test.tsx:67:1
+     65|
+     66| let Page: ComponentType
+     67| beforeEach(async () => {
+       | ^
+     68|   Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45…
+     69|   vi.resetAllMocks()
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  3 failed (3)
+      Tests  3 failed | 25 passed (28)
+   Start at  01:40:26
+   Duration  168.07s (transform 101.31s, setup 10.16s, import 65.44s, tests 350.71s, environment 50.57s)
+

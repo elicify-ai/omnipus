@@ -217,6 +217,31 @@ describe('Skills tab surface unit contract', () => {
     expect(permissions().patches(), 'nothing was written').toEqual([])
   })
 
+  // An installed skill's own description, on its own row. Replaces the
+  // assertion deleted with SkillCard.test.tsx (commit 4974dc1b8, lines
+  // 103-105 of the parent):
+  //   OLD: expect(screen.getByText('Search the web using Google')).toBeInTheDocument()
+  //   NEW: expect(within(rowOf('web-search')).getByText('Search the web using Google')).toBeInTheDocument()
+  // The new line keeps the old one's exact-text strength and adds the row
+  // scope the old page-wide query lacked, plus the sibling control: skill A's
+  // description is in A's row and not in B's, and B's is in B's. The
+  // description reaches the row through skillsToolsModel.ts::skillItems
+  // (description: skill.description) into PermissionRow's description <p>.
+  it("shows each installed skill's own description inside its own row and not inside another skill's row", async () => {
+    world.skills = [
+      skill('web-search', { name: 'Web Search', description: 'Search the web using Google' }),
+      skill('pdf-reader', { name: 'PDF Reader', description: 'Read and extract PDF content' }),
+    ]
+    renderPage(Page)
+    await openGroup(/^tools/i)
+
+    const rowOf = (id: string) => screen.getByTestId(`skill-row-${id}`)
+    expect(within(rowOf('web-search')).getByText('Search the web using Google')).toBeInTheDocument()
+    expect(within(rowOf('pdf-reader')).queryByText('Search the web using Google')).not.toBeInTheDocument()
+    expect(within(rowOf('pdf-reader')).getByText('Read and extract PDF content')).toBeInTheDocument()
+    expect(within(rowOf('web-search')).queryByText('Read and extract PDF content')).not.toBeInTheDocument()
+  })
+
   it('UI states Partial: when the list loads but permissions do not, rows stay read-only and the tab says Permissions could not be loaded with Retry', async () => {
     world.skills = [skill('weather')]
     permissions().failNextRead(500, 'The settings file could not be read')

@@ -131,18 +131,43 @@ export async function onboardViaAPI(opts: OnboardingOptions): Promise<void> {
   }
 
   {
-    const res = await send(opts.baseURL, 'POST', '/api/v1/onboarding/complete', {
-      provider: {
-        auth_method: 'api_key',
-        id: providerID,
-        api_key: apiKey,
-        model,
-      },
-      admin: {
-        username: opts.username ?? DEFAULT_USERNAME,
-        password,
-      },
-    });
+    // 429 = the auth-endpoint rate limiter closing its window. The suite's
+    // designed repeat-onboard flow (the 409 case below: a second shard or a
+    // second spec run hitting the same instance) sends several completes at
+    // one shared gateway, and a fast runner drives them inside the limiter's
+    // window — round-32 Job B attempt 5 died here three times on a quiet
+    // runner (s20/s61/f24mcp, ta/r32/jobB-attempt5-logdump.txt: POST
+    // /api/v1/onboarding/complete returned 429 "retry after 25 seconds"),
+    // while the same runs passed on the loaded pod where the POSTs spaced
+    // out. The server names the wait, so honor it: bounded at three
+    // attempts, wait = the body's "retry after N seconds" (clamped 1..30),
+    // plus one second of margin. Nothing weakens: any non-429 status after
+    // the wait lands in exactly the branches below, unchanged.
+    let res: PlainResponse;
+    for (let attempt = 1; ; attempt++) {
+      res = await send(opts.baseURL, 'POST', '/api/v1/onboarding/complete', {
+        provider: {
+          auth_method: 'api_key',
+          id: providerID,
+          api_key: apiKey,
+          model,
+        },
+        admin: {
+          username: opts.username ?? DEFAULT_USERNAME,
+          password,
+        },
+      });
+      if (res.status !== 429 || attempt >= 3) break;
+      const named = Number((res.text.match(/retry after (\d+) seconds?/i) ?? [])[1]);
+      const waitSecs = Math.min(Math.max(Number.isFinite(named) ? named : 30, 1), 30);
+      // The wait is logged: a retry must be visible in the run's output, not
+      // a silent pause that reads as a green that never had to wait.
+      console.error(
+        `onboard-via-api: POST /api/v1/onboarding/complete returned 429 ` +
+          `(rate limit) — attempt ${attempt}/3, waiting ${waitSecs}s as the server named, then retrying`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitSecs * 1000 + 1000));
+    }
 
     // 200 = fresh onboard: seed the fallback row and every agent's fallback.
     if (res.status === 200) {
