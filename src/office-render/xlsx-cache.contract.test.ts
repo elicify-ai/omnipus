@@ -13,11 +13,23 @@ function targetForCacheContract(): HTMLElement {
 }
 
 async function drawForCacheContract(bytes: Uint8Array, target: HTMLElement) {
-  let outcome: Awaited<ReturnType<typeof renderXlsxPages>> | undefined
+  let finished = false
+  let drawing!: ReturnType<typeof renderXlsxPages>
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   await act(async () => {
-    outcome = await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)
+    drawing = renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)
+    // Observe settlement only; return the original promise below so drawing
+    // errors still reject the test with their actual cause.
+    void drawing.then(() => { finished = true }, () => { finished = true })
+    await frame()
   })
-  return outcome
+  await vi.waitFor(async () => {
+    // Do not await drawing inside act: it waits for cells which React must
+    // commit when this finite frame's act scope closes.
+    await act(async () => { await frame() })
+    expect(finished, 'instrument: the actual reader/viewer finished drawing').toBe(true)
+  })
+  return await drawing
 }
 
 function assertDrawnSheet(target: HTMLElement, value: string): HTMLElement {
