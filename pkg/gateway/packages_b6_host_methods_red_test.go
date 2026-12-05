@@ -231,3 +231,43 @@ func TestB6HostCredentialNames(t *testing.T) {
 		assert.ElementsMatch(t, []string{}, names) // HC:37-38: exact empty set, without inventing nil-vs-empty wire shape.
 	})
 }
+
+// Oracle HC:39-41,73-82; CA 103:377: remove exactly the requested existing names and report their durable write.
+func TestB6HostDeleteCredentials(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		remove    []string
+		remaining []string
+	}{
+		{"subset_keeps_other_credentials", []string{"host_delete_a", "host_delete_b"}, []string{"host_fixture_control", "host_keep"}},
+		{"all_existing_names_leaves_empty_store", []string{"host_delete_a", "host_delete_b", "host_fixture_control", "host_keep"}, []string{}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newB6LiveHostFixture(t)
+			values := map[string]string{
+				"host_fixture_control": "synthetic-control-value", "host_delete_a": "synthetic-delete-a-value",
+				"host_delete_b": "synthetic-delete-b-value", "host_keep": "synthetic-keep-value",
+			}
+			for name, value := range values {
+				require.NoError(t, f.api.credStore.Set(name, value)) // HC:39-41: seed real existing credentials, never a fake store.
+			}
+			before, err := f.api.credStore.List()
+			require.NoError(t, err)                                                                                           // HC:39-41: real nonempty deletion control.
+			require.ElementsMatch(t, []string{"host_fixture_control", "host_delete_a", "host_delete_b", "host_keep"}, before) // HC:39-41: prove every requested key existed before deletion.
+			wr, err := f.host.DeleteCredentials(row.remove)
+			assert.NoError(t, err)                                  // HC:39-41: selected existing names are removable, not not_built.
+			assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // HC:39-41,73-82: known durable credential-store write.
+			reopened := credentials.NewStore(filepath.Join(f.api.homePath, "credentials.json"))
+			require.NoError(t, reopened.UnlockWithKey(f.key)) // HC:39-41: independently reopen the actual encrypted file with its synthetic key.
+			t.Cleanup(reopened.Close)
+			after, err := reopened.List()
+			require.NoError(t, err)                       // HC:39-41: actual persisted membership, not the Host's result alone.
+			assert.ElementsMatch(t, row.remaining, after) // HC:39-41: exact requested removal, no collateral deletions.
+			for _, name := range row.remaining {
+				value, readErr := reopened.Get(name)
+				require.NoError(t, readErr)                                                    // HC:39-41: retained credentials must still decrypt after reopening.
+				assert.Equal(t, values[name], value, "retained synthetic credential %s", name) // HC:39-41: untouched values, not just untouched names.
+			}
+		})
+	}
+}
