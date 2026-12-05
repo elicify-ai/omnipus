@@ -72,7 +72,12 @@ properties:
       details.count, details.limit); export_too_large (422, details.limit
       size or entries, details.count, details.limit_bytes); invalid_element
       (details.element_type, details.element, details.file; details.reason
-      may be builtin_claim, delegation_cycle, owner_prefix or marker);
+      may be builtin_claim, delegation_cycle, owner_prefix or marker; the
+      workspace kinds name the element in details.ref with details.reason
+      and a details.detail text; details.reason overwrite_path_too_long
+      with details.ref: a Replace item whose colliding path is over 512
+      characters, refused before any write, at preview and at apply, never
+      naming the path);
       element_not_creatable (details.type, details.element; details.reason
       may be name_not_rewritable; a kind's write that answers this code
       wrote nothing);
