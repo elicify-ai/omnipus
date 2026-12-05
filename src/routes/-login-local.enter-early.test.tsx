@@ -220,10 +220,12 @@ describe('#1604 L1 — Enter in the password field is never silently lost (submi
     mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
     renderLogin()
 
+    // Fill first, then wait for the check: the button is disabled on empty
+    // fields too, so only after filling does its state isolate the check.
+    fillCredentials()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /sign in/i }), 'the check answered before the person submits').not.toBeDisabled(),
     )
-    fillCredentials()
     pressEnterInPasswordField()
 
     await waitFor(() => expect(mockLogin, 'the Enter submitted the sign-in').toHaveBeenCalledTimes(1))
