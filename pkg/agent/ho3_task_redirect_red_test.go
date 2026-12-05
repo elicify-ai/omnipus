@@ -150,6 +150,22 @@ func (w *ho3Worker) awaitCall(t *testing.T, n int, d time.Duration) []providers.
 	}
 }
 
+// ho3WireTaskRedirectDeps installs the production wiring the redirect and the
+// goal-outcome path need, mirroring the boot wiring (gateway_boot.go wires the
+// lifecycle store onto BOTH the loop — RedirectSteeredSession reads it — and
+// the executor, whose dispatch mints the session's durable record through it)
+// and the landed fixtures (task_executor_judge_test.go's stores;
+// task_run_hard_stop_test.go's goal-ended hook, which is what writes the
+// outcome line). Called before the task starts, so the record exists when the
+// redirect loads it.
+func ho3WireTaskRedirectDeps(t *testing.T, al *AgentLoop) {
+	t.Helper()
+	lifecycle := session.NewLifecycleStore(t.TempDir())
+	al.SetSessionMessagingStores(session.NewMessageInboxStore(t.TempDir()), lifecycle)
+	al.taskExecutor.SetLifecycleStore(lifecycle)
+	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
+}
+
 // ho3GoalOutcomeCount reads the run session's goal outcome entries — the
 // persisted data behind the "Goal not met … Ended after 0 of 20 tries."
 // card (goal_outcome entry, ending "other", rounds_used 0).
@@ -192,6 +208,7 @@ func ho3StartRedirectedTask(t *testing.T, al *AgentLoop, worker *ho3Worker, tk *
 func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
 	judgeInst.Provider = judge
 	tk := newRunLoopTask(t, al, nil)
@@ -232,6 +249,7 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t 
 func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
 	judgeInst.Provider = judge
 	pub := &publishingDeps{fakeAddressDeps: fakeAddressDeps{
@@ -286,6 +304,7 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
 func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
 	judgeInst.Provider = judge
 	tk := newRunLoopTask(t, al, nil)
@@ -327,6 +346,7 @@ func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *test
 func TestHO3_Guard_APlainStopWithoutARedirectStillEndsTheTask(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "unused"}
 	judgeInst.Provider = judge
 	tk := newRunLoopTask(t, al, nil)
@@ -351,6 +371,7 @@ func TestHO3_Guard_APlainStopWithoutARedirectStillEndsTheTask(t *testing.T) {
 	require.Zero(t, final.AttemptCount, "guard: no attempt is used")
 	require.Equal(t, 1, worker.callCount(), "guard: the stopped worker is not prompted again")
 	require.Zero(t, judge.callCount(), "guard: no Judge call")
+	waitForGoalOutcomeEntry(t, al.GetSessionStore(), running.SessionID)
 	require.Equal(t, 1, ho3GoalOutcomeCount(t, al, running.SessionID),
 		"guard: exactly one goal outcome line for the ending")
 	entry := requireOneGoalOutcome(t, al.GetSessionStore(), running.SessionID, taskGoalRecordOf(t, tk.ID).GoalID)
@@ -367,6 +388,7 @@ func TestHO3_Guard_APlainStopWithoutARedirectStillEndsTheTask(t *testing.T) {
 func TestHO3_RefusedRestartEndsTheHeldTaskAsStoppedNotHanging(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "unused"}
 	judgeInst.Provider = judge
 	tk := newRunLoopTask(t, al, nil)
@@ -416,6 +438,7 @@ func TestHO3_RefusedRestartEndsTheHeldTaskAsStoppedNotHanging(t *testing.T) {
 func TestHO3_Guard_ASecondStopAfterTheRedirectIsFinal(t *testing.T) {
 	worker := newHO3Worker().holdContinuationFrom(2) // the continuation stays inside its model call
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+	ho3WireTaskRedirectDeps(t, al)
 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "unused"}
 	judgeInst.Provider = judge
 	tk := newRunLoopTask(t, al, nil)
