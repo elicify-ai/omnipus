@@ -111,6 +111,7 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
     // mechanism precedent).
     act(() => {
       useChatStore.getState().sendMessage(A_TEXT, { clientMessageId: A_CID })
+      useChatStore.getState().sendMessage(A_FOLLOWUP)
       useChatStore.getState().handleFrame({ type: 'session_started', session_id: A_SID, client_message_id: A_CID, agent_id: 'mia' })
       useChatStore.getState().handleFrame({ type: 'message_status', session_id: A_SID, client_message_id: A_CID, state: 'received' })
     })
@@ -118,17 +119,15 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
     expect(aRow?.deliveryStatus, 'fixture: chat A is confirmed saved').toBe('received')
     expect(useChatStore.getState().pendingFirstSend, 'fixture: A no longer pending').toBeNull()
 
-    // Step 1 (cont.): A's answer turn starts (turn_started flips the chat to
-    // streaming), so the follow-up a person types now QUEUES in A — the
-    // issue's "follow-ups queued in A" (mechanism: turn-started-frames.ts;
-    // the issue supplies the expectation).
+    // Step 1 (cont.): the follow-up queued while A awaited its first receipt
+    // is now bound to A. Announce A's running answer so it stays held while
+    // the user opens B — the issue's "follow-ups queued in A" precondition.
     act(() => {
       useChatStore.getState().handleFrame({
         type: 'turn_started',
         session_id: A_SID,
         active_turn: { turn_id: 'ta-1836-turn-a', agent_id: 'mia', started_at: NOW },
       })
-      useChatStore.getState().sendMessage(A_FOLLOWUP)
     })
     const chatState = useChatStore.getState()
     expect(

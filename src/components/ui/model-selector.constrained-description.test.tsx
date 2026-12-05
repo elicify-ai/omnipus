@@ -53,8 +53,8 @@ vi.mock('@/components/ui/popover', () => {
       if (asChild && React.isValidElement(children)) return children
       return React.createElement('div', null, children)
     },
-    PopoverContent: ({ children }: { children: React.ReactNode }) =>
-      React.createElement('div', { 'data-testid': 'popover-content' }, children),
+    PopoverContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) =>
+      React.createElement('div', { ...props, 'data-testid': 'popover-content' }, children),
   }
 })
 
