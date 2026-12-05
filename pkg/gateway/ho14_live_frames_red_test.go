@@ -121,7 +121,7 @@ func (p *ho14GateProvider) openAll() {
 // frames. Returns the pieces the tests read.
 func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, string) {
 	t.Helper()
-	srv, cookie, al, _ := newIdleCancelServer(t, p)
+	srv, cookie, _, _ := newIdleCancelServer(t, p)
 	_ = srv
 	conn := dialIdleCancelBrowser(t, srv, cookie)
 	t.Cleanup(func() { _ = conn.Close() })
