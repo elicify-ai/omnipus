@@ -13,9 +13,24 @@
 //
 // RED today: the badge carries native disabled (not aria-disabled), never
 // receives focus, and no tooltip bubble exists on hover/focus/click.
+//
+// Second pin (steer, lane A FE run3 finding, facts
+// /workspace/logs/skills-tools-1519f/fix-r8/visual/run3/, screenshot
+// r8c-390-v4-lock-tooltip-tap.png): TAPPING a locked badge must LEAVE the
+// reason tooltip open — spec line 1029 "its tooltip reason opens on hover,
+// keyboard focus and tap"; ST-31 line 2641 "the tooltip opens on tap and on
+// focus". Today the locked badge's own onClick sets the controlled tooltip
+// open, but the kit TooltipTrigger composes its own onClick with
+// context.onClose (node_modules @radix-ui/react-tooltip 1.2.14:
+// `onClick: composeEventHandlers(props.onClick, context.onClose)`), which
+// closes the tooltip in the same event that opened it. The badge holds the
+// open state (lane A's controlled-open plan), so the one-line fix is
+// event.preventDefault() in the locked click handler — lane A FE's to build;
+// never edited here.
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { RegistryTool } from '@/lib/api'
+import { PolicyBadge } from './PolicyBadge'
 import { ToolPolicyEditor } from './ToolPolicyEditor'
 
 const tools: RegistryTool[] = [
@@ -118,5 +133,38 @@ describe('V-4 — a locked badge is aria-disabled, focusable, with a real toolti
     expect(onChange).not.toHaveBeenCalled()
     expect(within(screen.getByTestId('tool-row-bash')).getByRole('button', { name: /^allow$/i }))
       .toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+// The tap pin. PolicyBadge is mounted DIRECTLY with `lockedReason` (no
+// editor row around it): the reason string then exists nowhere else in the
+// document, so no sr-only span and no row text can satisfy the assertions —
+// only real open tooltip content can. fireEvent (not userEvent) drives the
+// tap: no pointer travel (no hover-open) and no focus management (no
+// focus-open) — the tap is the ONLY path that may open the tooltip, which is
+// exactly what ST-31 pins.
+describe('V-4/ST-31 — a tap on a locked badge LEAVES the reason tooltip open', () => {
+  it('a pointer tap without hover or focus opens the tooltip and it is still open after the event loop settles', async () => {
+    const onChange = vi.fn()
+    render(
+      <PolicyBadge policy="allow" onClick={onChange} active={false} lockedReason={ASK_SENTENCE} />,
+    )
+    const trigger = screen.getByRole('button', { name: /^allow$/i })
+
+    // Preconditions (the escape paths this pin exists to exclude): the badge
+    // holds no focus and no tooltip is open before the tap.
+    expect(document.activeElement,
+      'precondition: the badge must not be focused — the focus-open path must stay out of this pin').not.toBe(trigger)
+    expect(screen.queryByRole('tooltip'),
+      'precondition: no tooltip is open before the tap').toBeNull()
+
+    // Spec line 1029: the tooltip reason "opens on hover, keyboard focus and
+    // tap". ST-31 line 2641: "the tooltip opens on tap and on focus".
+    touchTap(trigger)
+
+    const why = 'ST-31: a touch tap on the locked badge must leave the reason tooltip open. The kit TooltipTrigger composes context.onClose into onClick (composeEventHandlers(props.onClick, context.onClose), @radix-ui/react-tooltip 1.2.14), and Slot runs the badge handler first, so a locked onClick that only calls setReasonOpen(true) is undone unless it calls event.preventDefault() before the kit handler sees the event (lane A FE run3, r8c-390-v4-lock-tooltip-tap.png). A data-state="closed" bubble left mounted does not count'
+    expectReasonOpen(ASK_SENTENCE, why)
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expectReasonOpen(ASK_SENTENCE, 'ST-31: the tooltip opened by the tap is still open after the event loop settles')
   })
 })

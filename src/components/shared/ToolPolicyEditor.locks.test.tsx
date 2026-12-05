@@ -99,6 +99,7 @@ async function expectLockedFocusable(
 ) {
   expect(control, `${when}: the locked control carries aria-disabled="true" (spec line 1031, CA V-4)`)
     .toHaveAttribute('aria-disabled', 'true')
+  expect(control).not.toBeDisabled()
   control.focus()
   expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
     .toBe(control)
