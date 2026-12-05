@@ -5,8 +5,10 @@
 // have loaded through the normal REST calls, it opens that object, or says
 // "This task no longer exists." / "This plan no longer exists." and stays.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
+import { fetchPlan, fetchTask, isApiError } from '@/lib/api'
+import { getAccountEpoch } from '@/lib/accountEpoch'
 import { useUiStore } from '@/store/ui'
 
 interface NotificationTaskFocusOptions {
@@ -22,21 +24,45 @@ export function useNotificationTaskFocus({ workspaceId, taskIds, planIds, onSele
   const focus = useUiStore((s) => s.notificationTaskFocus)
   const setFocus = useUiStore((s) => s.setNotificationTaskFocus)
   const addToast = useUiStore((s) => s.addToast)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   useEffect(() => {
     if (!focus || focus.workspaceId !== workspaceId) return
+    // #1604 TEAM-B-02d, §7.6 line 708: the cached list may still hold an
+    // object deleted since it loaded, so the object itself is loaded fresh.
+    // Only a 404 is "gone"; any other failure (a 500, the network) opens it
+    // as before and its own screen shows the load state (row step 6).
+    const decide = (check: () => Promise<unknown>, open: () => void, gone: string) => {
+      setFocus(null)
+      const account = getAccountEpoch()
+      check().then(
+        () => {
+          if (getAccountEpoch() === account && mounted.current) open()
+        },
+        (err: unknown) => {
+          if (getAccountEpoch() !== account) return
+          if (isApiError(err) && err.status === 404) addToast({ message: gone, variant: 'error' })
+          else if (mounted.current) open()
+        },
+      )
+    }
     if (focus.taskId !== undefined) {
       if (taskIds === null) return
-      setFocus(null)
-      if (taskIds.includes(focus.taskId)) onSelectTask(focus.taskId)
-      else addToast({ message: 'This task no longer exists.', variant: 'error' })
+      const taskId = focus.taskId
+      decide(() => fetchTask(taskId), () => onSelectTask(taskId), 'This task no longer exists.')
       return
     }
     if (focus.planId !== undefined) {
       if (planIds === null) return
-      setFocus(null)
-      if (planIds.includes(focus.planId)) onSelectPlan(focus.planId)
-      else addToast({ message: 'This plan no longer exists.', variant: 'error' })
+      const planId = focus.planId
+      decide(() => fetchPlan(planId), () => onSelectPlan(planId), 'This plan no longer exists.')
     }
   }, [focus, workspaceId, taskIds, planIds, onSelectTask, onSelectPlan, setFocus, addToast])
 }
