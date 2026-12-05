@@ -235,6 +235,10 @@ func baseGateBeginPerson(t *testing.T, s *baseGateRun) {
 func baseGatePersonEdited(t *testing.T) {
 	s := baseGatePrepared(t, true)
 	baseGateApply(t, s)
+	initialPath := filepath.Join(baseGateRoom(s.h, "project-imported"), "initial.txt")
+	initial, initialErr := os.ReadFile(initialPath)
+	require.NoError(t, initialErr, "Oracle: M2-PERSON-KEEP / U2g: AfterCommit's artifact exists before undo")
+	require.Equal(t, []byte("initialised by AfterCommit"), initial, "Oracle: M2-PERSON-KEEP / U2g: exact fixture initialisation bytes")
 	var child, owner omnpkg.JournalItem
 	for _, it := range s.loop.Items() {
 		if it.Kind == baseGateOwned {
@@ -253,6 +257,9 @@ func baseGatePersonEdited(t *testing.T) {
 		}
 	}
 	require.Empty(t, s.loop.UndoPerson(context.Background()))
+	initial, initialErr = os.ReadFile(initialPath)
+	require.NoError(t, initialErr, "Oracle: M2-PERSON-KEEP / U2c, CA 71: a kept child prevents cleaning its owner's initialised artifact")
+	require.Equal(t, []byte("initialised by AfterCommit"), initial, "Oracle: M2-PERSON-KEEP / U2c,U2g: kept owner's initialised artifact survives byte-for-byte")
 	raw, err := os.ReadFile(baseGateItemPath(s.h, child))
 	require.NoError(t, err)
 	require.Equal(t, "person edited this note", string(raw))
@@ -270,9 +277,15 @@ func baseGatePersonEdited(t *testing.T) {
 func baseGatePersonClean(t *testing.T) {
 	s := baseGatePrepared(t, true)
 	baseGateApply(t, s)
+	initialPath := filepath.Join(baseGateRoom(s.h, "project-imported"), "initial.txt")
+	initial, initialErr := os.ReadFile(initialPath)
+	require.NoError(t, initialErr, "Oracle: M2-PERSON-REMOVE / U2g: AfterCommit's artifact exists before undo")
+	require.Equal(t, []byte("initialised by AfterCommit"), initial, "Oracle: M2-PERSON-REMOVE / U2g: exact fixture initialisation bytes")
 	s.h.store.events = nil
 	baseGateBeginPerson(t, s)
 	require.Empty(t, s.loop.UndoPerson(context.Background()))
+	_, removedInitialErr := os.Stat(initialPath)
+	require.ErrorIs(t, removedInitialErr, os.ErrNotExist, "Oracle: M2-PERSON-REMOVE / I7,J2,U2g, CA 71/88: guarded cleaner removes AfterCommit's artifact; byte effect before call-order check")
 	require.Equal(t, []string{
 		"undo:base_gate_phase:workflow:60", "undo:base_gate_phase:workflow:30", "undo:base_gate_owned:project/note:20",
 		"undo:base_gate_merge:list:10", "undo:base_gate_plain:server:10", "undo:base_gate_dep:helper:10",
@@ -293,8 +306,14 @@ func baseGatePersonClean(t *testing.T) {
 func baseGatePersonNoOwned(t *testing.T) {
 	s := baseGatePrepared(t, false)
 	baseGateApply(t, s)
+	initialPath := filepath.Join(baseGateRoom(s.h, "project-imported"), "initial.txt")
+	initial, initialErr := os.ReadFile(initialPath)
+	require.NoError(t, initialErr, "Oracle: M2-PERSON-NO-OWNED / U2g: AfterCommit initialises the room even with no travelled owned items")
+	require.Equal(t, []byte("initialised by AfterCommit"), initial, "Oracle: M2-PERSON-NO-OWNED / U2g: exact fixture initialisation bytes")
 	baseGateBeginPerson(t, s)
 	require.Empty(t, s.loop.UndoPerson(context.Background()))
+	_, removedInitialErr := os.Stat(initialPath)
+	require.ErrorIs(t, removedInitialErr, os.ErrNotExist, "Oracle: M2-PERSON-NO-OWNED / I7,J2,U2g: guarded cleaner removes initialisation even without travelled owned items")
 	require.Equal(t, []string{"clean:base_gate_root:project:project-imported:guard=true"}, baseGateEventSubset(s.h.store.events, "clean:"), "I7/J2: cleaner still runs with zero travelled owned items")
 	_, err := os.Stat(baseGateRoom(s.h, "project-imported"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -303,10 +322,17 @@ func baseGatePersonNoOwned(t *testing.T) {
 func baseGateAutomaticNoOwned(t *testing.T) {
 	s := baseGatePrepared(t, false)
 	baseGateApply(t, s)
+	initialPath := filepath.Join(baseGateRoom(s.h, "project-imported"), "initial.txt")
+	initial, initialErr := os.ReadFile(initialPath)
+	require.NoError(t, initialErr, "Oracle: M2-AUTOMATIC-NO-GUARD / U2g: AfterCommit's artifact exists before undo")
+	require.Equal(t, []byte("initialised by AfterCommit"), initial, "Oracle: M2-AUTOMATIC-NO-GUARD / U2g: exact fixture initialisation bytes")
+	require.NoError(t, os.WriteFile(initialPath, []byte("person edited this initialisation"), 0o600), "Oracle: M2-AUTOMATIC-NO-GUARD / U1: fixture edits the import-owned artifact after apply")
 	s.h.Run().UndoPolicy = omnpkg.UndoAutomatic
 	s.journal.State, s.journal.Items = omnpkg.JournalRollingBack, s.loop.Items()
 	require.NoError(t, omnpkg.WriteJournal(s.dir, s.journal))
 	require.Empty(t, s.loop.Undo(context.Background(), func(int) bool { return true }))
+	_, removedInitialErr := os.Stat(initialPath)
+	require.ErrorIs(t, removedInitialErr, os.ErrNotExist, "Oracle: M2-AUTOMATIC-NO-GUARD / U1,U2e,I7,J2: guard=false means no automatic-undo guard; edited owned initialisation is removed")
 	require.Equal(t, []string{"clean:base_gate_root:project:project-imported:guard=false"}, baseGateEventSubset(s.h.store.events, "clean:"), "U1/J2: automatic undo calls cleaner too, including zero travelled owned items")
 	_, err := os.Stat(baseGateRoom(s.h, "project-imported"))
 	require.ErrorIs(t, err, os.ErrNotExist)
