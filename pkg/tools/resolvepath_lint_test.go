@@ -113,6 +113,13 @@ var allowlistedRawFSFilesBrowser = map[string]string{
 		"segment that is not a single clean path element. ResolvePath resolves " +
 		"a per-turn agent WorkDir; these are process-wide browser-lifecycle " +
 		"paths with no per-turn confinement decision to enforce.",
+	"office_render.go": "the Office page-picture renderer (not a Tool): its only raw " +
+		"I/O is the fresh per-call Chrome profile folder. officeRenderProfileDir " +
+		"does MkdirAll of <dir of the operator-configured cfg.ProfileDir>/office-render " +
+		"and a MkdirTemp child, and Render RemoveAlls only that child. Both paths " +
+		"are system-computed from the profile configuration, never a caller-supplied " +
+		"\"path\" tool argument; the file contents come in as bytes the gateway " +
+		"already authorized. Same profile-directory category as manager.go and trim.go.",
 	"trim.go": "ADR-075 FR-072..074 profile cache trimming (not a Tool). Its " +
 		"RemoveAll targets are computed by trimAllowListPaths as " +
 		"<profile dir> joined with entries from the fixed trimAllowList " +
