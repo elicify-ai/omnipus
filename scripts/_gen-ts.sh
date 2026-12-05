@@ -140,55 +140,6 @@ for name in $STRICT_SCHEMAS; do
   fi
 done
 
-# Post-process: append `.strict()` to the INLINE body schema of operations
-# whose request body references a STRICT_SCHEMA. The openapi-zod-client
-# generator inlines the body schema (instead of emitting a `Name` reference)
-# when the schema complexity is below the generator's threshold
-# (--complexity-threshold, default 4). For a single-field body like
-# MediaAttachmentRequest after the holistic m-1 field-drop, the body
-# becomes `z.object({ media_id: z.string().max(36).uuid() })` inline — and
-# the inline object has no `.strict()` enforcement at the body-schema
-# validation point, defeating CR-01's intent. The narrow fix below
-# rewrites such inline bodies to add `.strict()` when they correspond to
-# a strict schema (matched by operation alias).
-STRICT_BODY_ALIASES=${STRICT_BODY_ALIASES:-"createWorkspaceMediaAttachment checkSearchProviderConnection"}
-node - "$STRICT_RAW" $STRICT_BODY_ALIASES <<'NODE_SCRIPT'
-const fs = require("fs");
-const [path, ...names] = process.argv.slice(2);
-let src = fs.readFileSync(path, "utf8");
-// For each strict-body alias, scan every inline body schema and add
-// .strict() if the nearest preceding `alias:` is one of the strict-body
-// aliases. This is necessary because the openapi-zod-client generator
-// inlines single-field object schemas at the body-schema position instead
-// of emitting a `Name` reference.
-for (const alias of names) {
-  const re = new RegExp(
-    `name:\\s*"body",\\s*\\n\\s*type:\\s*"Body",\\s*\\n\\s*schema:\\s*(z\\.object\\(\\{[^}]*\\}\\)(?:\\.partial\\(\\))?)\\s*(,)`,
-    "g",
-  );
-  let replaced = false;
-  src = src.replace(re, (m, obj, comma, offset) => {
-    if (replaced) return m;
-    // Look backwards from the match for the nearest `alias:` line and
-    // verify it matches one of our strict-body aliases.
-    const before = src.slice(0, offset);
-    const lastAlias = before.match(/alias:\s*"([^"]+)"/g);
-    if (!lastAlias) return m;
-    const lastAliasName = lastAlias[lastAlias.length - 1].match(/"([^"]+)"/)[1];
-    if (lastAliasName === alias) {
-      replaced = true;
-      return m.replace(/\s*,\s*$/, ".strict(),");
-    }
-    return m;
-  });
-  if (!replaced) {
-    console.error(`strict-body inline rewrite: no body schema inside operation '${names.join(", ")}' found — operation renamed or schema inlined differently?`);
-    process.exit(1);
-  }
-}
-fs.writeFileSync(path, src);
-NODE_SCRIPT
-
 # Post-process: append `.strict()` (unknown-key rejection, mirroring the YAML
 # `additionalProperties: false`) and, where listed, a cross-field `.refine()`
 # to NESTED property-position objects. Same openapi-zod-client v1.18.3 gap as

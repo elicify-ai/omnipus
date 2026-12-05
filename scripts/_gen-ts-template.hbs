@@ -1,4 +1,3 @@
-import { makeApi, Zodios, type ZodiosOptions } from "@zodios/core";
 import { z } from "zod";
 
 {{#if imports}}
@@ -17,67 +16,3 @@ import { {{{@key}}} } from "./{{{this}}}"
 {{#each schemas}}
 export const {{@key}}{{#if (lookup ../emittedType @key)}}: z.ZodType<{{@key}}>{{/if}} = {{{this}}};
 {{/each}}
-
-// The SPA imports individual generated schemas for response validation; it does
-// not use the generated Zodios client. Mark both client-construction steps pure
-// so production bundlers can discard the complete endpoint catalogue (including
-// its descriptions) when neither `api` nor `createApiClient` is imported.
-const endpoints = /* @__PURE__ */ makeApi([
-{{#each endpoints}}
-	{
-		method: "{{method}}",
-		path: "{{path}}",
-		{{#if @root.options.withAlias}}
-		{{#if alias}}
-		alias: "{{alias}}",
-		{{/if}}
-		{{/if}}
-		{{#if description}}
-		description: `{{description}}`,
-		{{/if}}
-		{{#if requestFormat}}
-		requestFormat: "{{requestFormat}}",
-		{{/if}}
-		{{#if parameters}}
-		parameters: [
-			{{#each parameters}}
-			{
-				name: "{{name}}",
-				{{#if description}}
-				description: `{{description}}`,
-				{{/if}}
-				{{#if type}}
-				type: "{{type}}",
-				{{/if}}
-				schema: {{{schema}}}
-			},
-			{{/each}}
-		],
-		{{/if}}
-		response: {{{response}}},
-		{{#if errors.length}}
-		errors: [
-			{{#each errors}}
-			{
-				{{#ifeq status "default" }}
-				status: "default",
-				{{else}}
-				status: {{status}},
-				{{/ifeq}}
-				{{#if description}}
-				description: `{{description}}`,
-				{{/if}}
-				schema: {{{schema}}}
-			},
-			{{/each}}
-		]
-		{{/if}}
-	},
-{{/each}}
-]);
-
-export const api = /* @__PURE__ */ new Zodios(endpoints);
-
-export function createApiClient(baseUrl: string, options?: ZodiosOptions) {
-    return new Zodios(baseUrl, endpoints, options);
-}
