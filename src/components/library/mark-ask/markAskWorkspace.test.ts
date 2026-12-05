@@ -126,28 +126,28 @@ function messageFrames(): MessageFrame[] {
   return sendFrameSpy.mock.calls.map((call) => call[0]).filter((f): f is MessageFrame => f.type === 'message')
 }
 
+beforeEach(() => {
+  vi.clearAllMocks()
+  // No queued or draining send carries over from an earlier row.
+  useChatStore.setState({ outboundQueue: [], pendingDrainQueue: [] })
+  queryClient.removeQueries({ queryKey: ['sessions'] })
+  queryClient.removeQueries({ queryKey: ['session-detail'] })
+  useSessionStore.setState({ activeSessionId: SESSION, activeAgentId: AGENT })
+  useChatStore.setState({ isStreaming: false, sessionsById: {} })
+  useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
+  useWorkspacesStore.setState({ activeWorkspaceId: null })
+  mockFetchLibraryEntries.mockResolvedValue([makeEntry()])
+  // Each row starts with empty composer boxes: a row that ends with a box
+  // left unchanged (the local-refusal rows) must not seed the next row.
+  useDraftStore.setState(initialDraftState())
+})
+
+afterEach(() => {
+  queryClient.removeQueries({ queryKey: ['sessions'] })
+  queryClient.removeQueries({ queryKey: ['session-detail'] })
+})
+
 describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    // No queued or draining send carries over from an earlier row.
-    useChatStore.setState({ outboundQueue: [], pendingDrainQueue: [] })
-    queryClient.removeQueries({ queryKey: ['sessions'] })
-    queryClient.removeQueries({ queryKey: ['session-detail'] })
-    useSessionStore.setState({ activeSessionId: SESSION, activeAgentId: AGENT })
-    useChatStore.setState({ isStreaming: false, sessionsById: {} })
-    useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
-    useWorkspacesStore.setState({ activeWorkspaceId: null })
-    mockFetchLibraryEntries.mockResolvedValue([makeEntry()])
-    // Each row starts with empty composer boxes: a row that ends with a box
-    // left unchanged (the local-refusal rows) must not seed the next row.
-    useDraftStore.setState(initialDraftState())
-  })
-
-  afterEach(() => {
-    queryClient.removeQueries({ queryKey: ['sessions'] })
-    queryClient.removeQueries({ queryKey: ['session-detail'] })
-  })
-
   it('mark-ask-workspace: chat workspace known and EQUAL -> one frame with metadata.workspace_id = the file workspace', async () => {
     seedChatWorkspace(FILE_WS)
     await ask()
@@ -252,6 +252,9 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
   })
 
+})
+
+describe('submitMarkAsk — retry keeps the original workspace', () => {
   it('RED (mark-ask-retry): a Mark & ask send that failed on the wire, retried with Retry, still asserts the FILE workspace', async () => {
     // Chat in ws-other, file in ws-file. The first socket send fails (the
     // connection dropped: "press Retry to resend"); the person presses Retry
@@ -326,6 +329,9 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(Object.keys(resent).sort(), 'the same wire fields as the first attempt').toEqual(Object.keys(first).sort())
   })
 
+})
+
+describe('submitMarkAsk — recovered asks keep their workspace', () => {
   it('RED (mark-ask-recover): a refused Mark & ask recovered into the box and sent again with Send still asserts the FILE workspace', async () => {
     const askFrame = await askRefusedIntoTheBox()
     expect(submitDraft(), 'Send took the recovered text').toBe(true)
@@ -362,53 +368,56 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(frames[1].metadata?.workspace_id, "a new message after clearing the box names the chat's own workspace").toBe(OTHER_WS)
   })
 
-  // ── Reader #2 round (recovered-draft asserted workspace), on 134f7b2af.
-  // Fix rule (XD's proposal, accepted by the coordinator): the draft holds
-  // the recovered asks, each with its file workspace; at Send an ask counts
-  // while its `File: <path>` line (composeAskMessage.ts writes it first) is
-  // still in the box (Chief Architect key, not the exact text). None ->
-  // the chat's own workspace; all one workspace Y -> assert Y (ordinary text
-  // merged next to an ask goes out under Y: the server can only refuse);
-  // two or more different workspaces -> Send is refused locally (no frame,
-  // box unchanged; the sentence is not final and is not pinned here).
+})
 
-  /** The last message frame on the wire is refused before the server took it
-   *  (send_refused): its text is recovered into its chat's composer box. */
-  function refuseLastMessage(): MessageFrame {
-    const frames = messageFrames()
-    const last = frames[frames.length - 1]
-    act(() => useChatStore.getState().handleFrame({
-      type: 'send_refused', reason: 'wrong_chat', refused_frame: 'message', session_id: SESSION, client_message_id: last.client_message_id,
-    }))
-    const bucket = useChatStore.getState().sessionsById[SESSION]
-    if (bucket) useChatStore.setState({ isStreaming: false, sessionsById: { [SESSION]: { ...bucket, isStreaming: false } } as never })
-    return last
-  }
+// ── Reader #2 round (recovered-draft asserted workspace), on 134f7b2af.
+// Fix rule (XD's proposal, accepted by the coordinator): the draft holds
+// the recovered asks, each with its file workspace; at Send an ask counts
+// while its `File: <path>` line (composeAskMessage.ts writes it first) is
+// still in the box (Chief Architect key, not the exact text). None ->
+// the chat's own workspace; all one workspace Y -> assert Y (ordinary text
+// merged next to an ask goes out under Y: the server can only refuse);
+// two or more different workspaces -> Send is refused locally (no frame,
+// box unchanged; the sentence is not final and is not pinned here).
 
-  async function askFor(workspaceId: string, request: string): Promise<MessageFrame> {
-    await submitMarkAsk({
-      entry: makeEntry(), place: 'Sheet "Sales", cells B2:F11', content: 'Q1 | Q2', request,
-      sessionId: SESSION, agentId: AGENT, workspaceId,
-    })
-    const frames = messageFrames()
-    return frames[frames.length - 1]
-  }
+/** The last message frame on the wire is refused before the server took it
+ *  (send_refused): its text is recovered into its chat's composer box. */
+function refuseLastMessage(): MessageFrame {
+  const frames = messageFrames()
+  const last = frames[frames.length - 1]
+  act(() => useChatStore.getState().handleFrame({
+    type: 'send_refused', reason: 'wrong_chat', refused_frame: 'message', session_id: SESSION, client_message_id: last.client_message_id,
+  }))
+  const bucket = useChatStore.getState().sessionsById[SESSION]
+  if (bucket) useChatStore.setState({ isStreaming: false, sessionsById: { [SESSION]: { ...bucket, isStreaming: false } } as never })
+  return last
+}
 
-  async function ordinarySend(text: string): Promise<void> {
-    await sendToChat('Plain message', { text, sessionId: SESSION, agentId: AGENT, workspaceId: null, files: [] })
-  }
+async function askFor(workspaceId: string, request: string): Promise<MessageFrame> {
+  await submitMarkAsk({
+    entry: makeEntry(), place: 'Sheet "Sales", cells B2:F11', content: 'Q1 | Q2', request,
+    sessionId: SESSION, agentId: AGENT, workspaceId,
+  })
+  const frames = messageFrames()
+  return frames[frames.length - 1]
+}
 
-  /** Send the box and return the frame that went out. */
-  function sendTheBox(): MessageFrame {
-    const before = messageFrames().length
-    expect(submitDraft(), 'Send took the box').toBe(true)
-    const frames = messageFrames()
-    expect(frames.length, 'the box went on the wire').toBe(before + 1)
-    return frames[frames.length - 1]
-  }
+async function ordinarySend(text: string): Promise<void> {
+  await sendToChat('Plain message', { text, sessionId: SESSION, agentId: AGENT, workspaceId: null, files: [] })
+}
 
-  const ORDINARY = 'An ordinary question about something else'
+/** Send the box and return the frame that went out. */
+function sendTheBox(): MessageFrame {
+  const before = messageFrames().length
+  expect(submitDraft(), 'Send took the box').toBe(true)
+  const frames = messageFrames()
+  expect(frames.length, 'the box went on the wire').toBe(before + 1)
+  return frames[frames.length - 1]
+}
 
+const ORDINARY = 'An ordinary question about something else'
+
+describe('submitMarkAsk — merged and edited recovered asks', () => {
   it('mark-ask-merge guard: an ordinary send recovered into a box that holds a recovered ask goes out, with the ask, under the file workspace', async () => {
     seedChatWorkspace(OTHER_WS)
     await askFor(FILE_WS, 'Move the totals row')
@@ -505,41 +514,44 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(getDraft('sess-created').assertedWorkspaceId, 'the asserted workspace moved with its text').toBe(FILE_WS)
   })
 
-  // ── Reader #3: same File line from two workspaces. Rule: N identical
-  // `File:` lines in the box keep at most N asks (occurrence count, not
-  // just the line text).
+})
 
-  const W1 = 'ws-file'
-  const W2 = 'ws-file-2'
+// ── Reader #3: same File line from two workspaces. Rule: N identical
+// `File:` lines in the box keep at most N asks (occurrence count, not
+// just the line text).
 
-  /** Ask A (W1) and ask B (W2) on the SAME path, both refused into the box. */
-  async function twoAsksSamePathInTheBox(): Promise<{ a: MessageFrame; b: MessageFrame }> {
-    seedChatWorkspace(OTHER_WS)
-    const a = await askFor(W1, 'Ask A: move the totals row')
-    refuseLastMessage()
-    const b = await askFor(W2, 'Ask B: colour the header')
-    refuseLastMessage()
-    expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
-    expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
-    const fileLine = a.content.split('\n')[0]
-    expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
-    expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
-    const box = getDraft(SESSION).text
-    expect(box, 'instrument: ask A is in the box').toContain(a.content)
-    expect(box, 'instrument: ask B is in the box').toContain(b.content)
-    return { a, b }
-  }
+const W1 = 'ws-file'
+const W2 = 'ws-file-2'
 
-  function withoutBlock(box: string, block: string): string {
-    const next = box.replace(`${block}\n`, '').replace(`\n${block}`, '').replace(block, '')
-    expect(next, 'instrument: the block was removed').not.toContain(block)
-    return next
-  }
+/** Ask A (W1) and ask B (W2) on the SAME path, both refused into the box. */
+async function twoAsksSamePathInTheBox(): Promise<{ a: MessageFrame; b: MessageFrame }> {
+  seedChatWorkspace(OTHER_WS)
+  const a = await askFor(W1, 'Ask A: move the totals row')
+  refuseLastMessage()
+  const b = await askFor(W2, 'Ask B: colour the header')
+  refuseLastMessage()
+  expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
+  expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
+  const fileLine = a.content.split('\n')[0]
+  expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
+  expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
+  const box = getDraft(SESSION).text
+  expect(box, 'instrument: ask A is in the box').toContain(a.content)
+  expect(box, 'instrument: ask B is in the box').toContain(b.content)
+  return { a, b }
+}
 
-  function fileLineCount(text: string, fileLine: string): number {
-    return text.split('\n').filter((line) => line === fileLine).length
-  }
+function withoutBlock(box: string, block: string): string {
+  const next = box.replace(`${block}\n`, '').replace(`\n${block}`, '').replace(block, '')
+  expect(next, 'instrument: the block was removed').not.toContain(block)
+  return next
+}
 
+function fileLineCount(text: string, fileLine: string): number {
+  return text.split('\n').filter((line) => line === fileLine).length
+}
+
+describe('submitMarkAsk — same-file-line workspace ownership', () => {
   it('RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal', async () => {
     const { a, b } = await twoAsksSamePathInTheBox()
     const left = withoutBlock(getDraft(SESSION).text, b.content)
@@ -614,51 +626,54 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(getDraft(SESSION).text, 'the box is unchanged').toBe(left)
   })
 
-  // ── Round 6, cr item R5-A (drafts.ts withCountingAsks): ask A (W1) and
-  // ask B (W2) share one File line but differ in their request text. The
-  // person EDITS one ask's request and then DELETES the other ask's block.
-  // One File line is left, no recovered ask is whole any more, and the line
-  // goes to the FIRST record (A) whichever ask survived; fix B (identical
-  // text) does not apply because the original texts differ. The chat is W1's,
-  // so a frame asserting W1 would be accepted by the server. Expected: the
-  // surviving File line's owner is ambiguous (two asks from two workspaces
-  // with that line, fewer lines than asks, none whole), so Send is refused
-  // locally: no frame, box unchanged, the two-workspaces toast.
+})
 
-  const REQ_A = 'Ask A: move the totals row'
-  const REQ_B = 'Ask B: colour the header'
+// ── Round 6, cr item R5-A (drafts.ts withCountingAsks): ask A (W1) and
+// ask B (W2) share one File line but differ in their request text. The
+// person EDITS one ask's request and then DELETES the other ask's block.
+// One File line is left, no recovered ask is whole any more, and the line
+// goes to the FIRST record (A) whichever ask survived; fix B (identical
+// text) does not apply because the original texts differ. The chat is W1's,
+// so a frame asserting W1 would be accepted by the server. Expected: the
+// surviving File line's owner is ambiguous (two asks from two workspaces
+// with that line, fewer lines than asks, none whole), so Send is refused
+// locally: no frame, box unchanged, the two-workspaces toast.
 
-  /** Ask A (W1) and ask B (W2), same File line, different request text, both
-   *  refused into the box of a chat that belongs to W1. */
-  async function twoAsksSameLineInAW1Chat(): Promise<{ a: MessageFrame; b: MessageFrame; fileLine: string }> {
-    seedChatWorkspace(W1)
-    const a = await askFor(W1, REQ_A)
-    refuseLastMessage()
-    const b = await askFor(W2, REQ_B)
-    refuseLastMessage()
-    expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
-    expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
-    const fileLine = a.content.split('\n')[0]
-    expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
-    expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
-    expect(b.content, 'instrument: the two asks differ in their text').not.toBe(a.content)
-    const box = getDraft(SESSION).text
-    expect(box, 'instrument: ask A is in the box').toContain(a.content)
-    expect(box, 'instrument: ask B is in the box').toContain(b.content)
-    useUiStore.setState({ toasts: [] })
-    return { a, b, fileLine }
-  }
+const REQ_A = 'Ask A: move the totals row'
+const REQ_B = 'Ask B: colour the header'
 
-  /** Send the box; expect a local refusal: no frame, box unchanged, the toast. */
-  function expectRefusedLocally(boxBefore: string): void {
-    const before = messageFrames().length
-    act(() => { submitDraft() })
-    const sent = messageFrames().slice(before).map((f) => `frame asserting ${f.metadata?.workspace_id ?? '(none)'}: ${f.content.split('\n').filter((line) => line.startsWith('Ask')).join(' / ')}`)
-    expect(sent, 'no frame: the remaining File line could belong to either workspace').toEqual([])
-    expect(getDraft(SESSION).text, 'the box is unchanged').toBe(boxBefore)
-    expect(useUiStore.getState().toasts.map((t) => t.message), 'the two-workspaces toast').toContain(ASKS_IN_TWO_WORKSPACES_TEXT)
-  }
+/** Ask A (W1) and ask B (W2), same File line, different request text, both
+ *  refused into the box of a chat that belongs to W1. */
+async function twoAsksSameLineInAW1Chat(): Promise<{ a: MessageFrame; b: MessageFrame; fileLine: string }> {
+  seedChatWorkspace(W1)
+  const a = await askFor(W1, REQ_A)
+  refuseLastMessage()
+  const b = await askFor(W2, REQ_B)
+  refuseLastMessage()
+  expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
+  expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
+  const fileLine = a.content.split('\n')[0]
+  expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
+  expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
+  expect(b.content, 'instrument: the two asks differ in their text').not.toBe(a.content)
+  const box = getDraft(SESSION).text
+  expect(box, 'instrument: ask A is in the box').toContain(a.content)
+  expect(box, 'instrument: ask B is in the box').toContain(b.content)
+  useUiStore.setState({ toasts: [] })
+  return { a, b, fileLine }
+}
 
+/** Send the box; expect a local refusal: no frame, box unchanged, the toast. */
+function expectRefusedLocally(boxBefore: string): void {
+  const before = messageFrames().length
+  act(() => { submitDraft() })
+  const sent = messageFrames().slice(before).map((f) => `frame asserting ${f.metadata?.workspace_id ?? '(none)'}: ${f.content.split('\n').filter((line) => line.startsWith('Ask')).join(' / ')}`)
+  expect(sent, 'no frame: the remaining File line could belong to either workspace').toEqual([])
+  expect(getDraft(SESSION).text, 'the box is unchanged').toBe(boxBefore)
+  expect(useUiStore.getState().toasts.map((t) => t.message), 'the two-workspaces toast').toContain(ASKS_IN_TWO_WORKSPACES_TEXT)
+}
+
+describe('submitMarkAsk — ambiguous edited same-line asks', () => {
   it('RED (mark-ask-edited-sameline): edit ask B, then delete ask A: the one File line left has two possible owners: Send is refused locally', async () => {
     const { a, fileLine } = await twoAsksSameLineInAW1Chat()
     act(() => setDraftText(SESSION, getDraft(SESSION).text.replace(REQ_B, `${REQ_B} in blue, please`)))
@@ -713,6 +728,9 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(out.metadata?.workspace_id, "the edited ask keeps its own workspace (W2), not the chat's").toBe(W2)
   })
 
+})
+
+describe('submitMarkAsk — kept and queued asks keep their workspace', () => {
   // ── Hole c2 (mutation run r4-2054-mut-c2.log): a Mark & ask made while the
   // server cannot take sends yet (send capability 'unsupported') is KEPT in
   // the box (bound-send.ts passGate -> keepInDraft). Sent later with Send, it
