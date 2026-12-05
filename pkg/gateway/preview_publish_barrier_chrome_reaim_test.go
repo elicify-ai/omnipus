@@ -144,7 +144,8 @@ func reaimAssertChromeBarrierRefusals(t *testing.T, api *restAPI, tool *tools.Ex
 	assert.Empty(t, resolved, "mount: refusal must not return a usable target")
 	assert.Empty(t, warning, "mount: this must be a refusal, not an overridable warning")
 	assert.ErrorIs(t, mountErr, workspace.ErrMountRefused)
-	if programErr, ok := mountErr.(*workspace.ProgramFolderError); assert.True(t, ok, "mount: exact program-folder error type, not the home-directory guard") {
+	var programErr *workspace.ProgramFolderError
+	if assert.ErrorAs(t, mountErr, &programErr, "mount: exact program-folder error type, not the home-directory guard") {
 		assert.Equal(t, officepreview.ProgramMountRefusal("LibreOffice", root), programErr.Reason(), "mount: exact person-facing refusal sentence")
 	}
 
