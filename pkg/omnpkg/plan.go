@@ -249,9 +249,11 @@ func BuildExportPlan(h Host, src ExportSource, sel Selection, now time.Time) (*E
 		}
 		elements = append(elements, el)
 	}
-	names := make([]string, 0, len(agents))
-	for _, a := range agents {
-		names = append(names, a.name)
+	names := make([]string, 0, len(elements))
+	allAgents := true
+	for _, el := range elements {
+		names = append(names, el.Name)
+		allAgents = allAgents && el.Type == PlanElementAgent
 	}
 	plan := &ExportPlan{
 		PlanID:       planID.String(),
@@ -262,7 +264,7 @@ func BuildExportPlan(h Host, src ExportSource, sel Selection, now time.Time) (*E
 		LeftOut:      leftOut,
 		NeedsSecrets: bundleNeedsSecrets(agents),
 		Disclosures:  []PlanDisclosure{{Code: PlanDisclosureFreeText, Message: PlanDisclosureFreeTextMsg}},
-		FileName:     BundleFileName(names, created),
+		FileName:     BundleFileNameFor(names, allAgents, created),
 	}
 	if PlanCanarySeam != nil {
 		PlanCanarySeam(plan)
@@ -355,6 +357,19 @@ func BundleFileName(names []string, now time.Time) string {
 		return DownloadFileName(names[0])
 	}
 	return fmt.Sprintf("omnipus-%d-agents-%s.omnpkg", len(names), now.UTC().Format("2006-01-02"))
+}
+
+// BundleFileNameFor is the review's file name for a selection of top-level
+// items of any kind (R-B7-8): one item keeps its own safe name; several
+// agents and nothing else keep B2's omnipus-<N>-agents-<date>.omnpkg; any
+// other selection of several is omnipus-<N>-items-<YYYY-MM-DD>.omnpkg with
+// the UTC date. names are the top-level items' display names; allAgents
+// says every one of them is an agent.
+func BundleFileNameFor(names []string, allAgents bool, now time.Time) string {
+	if len(names) == 1 || allAgents {
+		return BundleFileName(names, now)
+	}
+	return fmt.Sprintf("omnipus-%d-items-%s.omnpkg", len(names), now.UTC().Format("2006-01-02"))
 }
 
 // planRecordView is the part of a stored record the left_out rules read:
