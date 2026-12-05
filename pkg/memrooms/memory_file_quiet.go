@@ -3,8 +3,9 @@
 // check notes that came from another install; such a note may carry
 // anything in its front matter. This parser never logs and never repeats a
 // value: every problem is a ParseIssue of a key and a reason, and an error
-// is one of the value-free errors below. The live parseMemoryFile is
-// unchanged for its callers (ruling 127): same result, same log line.
+// is one of the value-free errors below. The live parseMemoryFile returns
+// the same results as before (ruling 127); its log line names only the key
+// and the reason (ruling 127 addendum).
 //
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors

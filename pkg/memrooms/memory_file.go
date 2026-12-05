@@ -328,10 +328,13 @@ func parseMemoryFile(raw string) (MemoryFile, error) {
 // ParseIssue instead (memory_file_quiet.go, spec-b5-memory.md B5-19).
 type badValueFunc func(key, value string, err error)
 
-// logBadValue is the live parser's warning for a malformed value (M7).
-func logBadValue(_ string, value string, err error) {
+// logBadValue is the live parser's warning for a malformed value (M7). It
+// names the key and the reason only: never the value, never the scan error
+// text, which repeats the value (spec-b5-memory.md B5-19, CA ruling 127
+// addendum).
+func logBadValue(key, _ string, _ error) {
 	logger.WarnCF("memrooms", "parseFrontmatter: invalid confidence value; defaulting to 0",
-		map[string]any{"value": value, "error": err.Error()})
+		map[string]any{"key": key, "reason": ParseReasonNotANumber})
 }
 
 // parseMemoryFileWith is parseMemoryFile with the malformed-value handler
