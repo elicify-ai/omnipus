@@ -17,7 +17,8 @@ import (
 // 13086806c implementation disagrees; do not adopt its error as the oracle.
 func TestB6HostS2DR2NoLoopIsNoOp(t *testing.T) {
 	t.Log("oracle: lead-approved S2D R2 + CA103/110/corrected115: no loop is not a failed pass")
-	h := &packageHost{a: &restAPI{}}
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	h := (&restAPI{}).newPackageHost("", nil)
 	require.NotPanics(t, func() {
 		require.NoError(t, h.ReconcileMCP(), "R2: no loop means no pass to fail, not an unavailable-service error")
 	})

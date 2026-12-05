@@ -178,7 +178,8 @@ func TestB6DeleteWorkspaceLeftovers(t *testing.T) {
 				return nil
 			}
 			t.Cleanup(func() { removeAllFn = oldRemove })
-			_, err := (&packageWorkspaceAccess{a: f.api, actor: "alice"}).DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
+			// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+			_, err := f.api.newPackageHost("alice", nil).Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
 			if tc.stage == "manifest_credential" {
 				// B6W-19, spec-b6-workspace.md line 235: remove only the fixture's vault-lock fault before exact-key read-back.
 				require.NoError(t, f.api.credStore.UnlockWithKey(f.key))

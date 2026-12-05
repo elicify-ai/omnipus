@@ -129,7 +129,8 @@ func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 			concrete, ok := b.host.(*packageHost)
 			require.True(t, ok, "oracle: CA110: exercise the real boot Host, not a test implementation")
 			require.Nil(t, concrete.d.api, "oracle: CA110: boot deps contain no running gateway")
-			require.Nil(t, concrete.a, "oracle: CA110: no request gateway hidden in the boot Host")
+			// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+			require.Nil(t, concrete.d.api, "oracle: CA110: no request gateway hidden in the boot Host")
 			// CA lines 413–414: an api-nil boot method must not panic; turn a panic into this leaf's failure, never a pass.
 			defer func() {
 				if p := recover(); p != nil {
