@@ -303,7 +303,14 @@ func (k baseGateKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.JournalIt
 			return nil
 		}
 		if err != nil || it.Action != omnpkg.ItemActionAdd || it.Identity == "" || !strings.HasPrefix(string(raw), it.Identity+"\n") {
-			return fmt.Errorf("unverified_item:%s", it.Ref)
+			// spec-base.md:447 P2; 568,1007,1031; CA 104:
+			// correct keep is not a failed inverse; preserve it durably and name it.
+			it.State = omnpkg.ItemStateKept
+			it.KeptReason = omnpkg.UndoKeptUnverifiedItem
+			if err := h.Checkpoint(&it); err != nil {
+				return err
+			}
+			return nil
 		}
 	}
 	if it.Action == omnpkg.ItemActionMerge {
