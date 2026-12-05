@@ -141,7 +141,7 @@ func (h *WSHandler) eventForwarder(wc *wsConn, _ string, sub agent.EventSubscrip
 			f.onTaskRunStatus(evt)
 		case agent.EventKindSubTurnSpawn, agent.EventKindSubTurnEnd,
 			agent.EventKindSubagentMessage, agent.EventKindSubagentState,
-			agent.EventKindToolExecStart, agent.EventKindToolExecEnd,
+			agent.EventKindToolExecStart, agent.EventKindToolExecEnd, agent.EventKindToolExecSkipped,
 			agent.EventKindError, agent.EventKindGoalStatusChanged, agent.EventKindGoalOutcome, agent.EventKindHelperEvent,
 			agent.EventKindLLMRetry,
 			agent.EventKindJudgeVerdict, agent.EventKindLoopStatusChanged, agent.EventKindToolResultProjection,
@@ -169,7 +169,7 @@ func (h *WSHandler) eventForwarder(wc *wsConn, _ string, sub agent.EventSubscrip
 		case agent.EventKindTurnStart, agent.EventKindTurnEnd,
 			agent.EventKindLLMRequest, agent.EventKindLLMDelta, agent.EventKindLLMResponse,
 			agent.EventKindContextCompress,
-			agent.EventKindToolExecSkipped, agent.EventKindSteeringInjected, agent.EventKindFollowUpQueued,
+			agent.EventKindSteeringInjected, agent.EventKindFollowUpQueued,
 			agent.EventKindInterruptReceived, agent.EventKindSubTurnResultDelivered, agent.EventKindSubTurnOrphan,
 			agent.EventKindTurnTimeout, agent.EventKindEmptyResponseRetry, agent.EventKindCompactionRetry,
 			agent.EventKindBackgroundProcessKill:

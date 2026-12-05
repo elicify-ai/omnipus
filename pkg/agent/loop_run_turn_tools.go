@@ -1142,7 +1142,7 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 	// reason, so "denied by the user" and "expired after five
 	// minutes with nobody watching" are distinguishable in the
 	// thread and on replay.
-	settleAskToolCallTranscript(
+	savedText := settleAskToolCallTranscript(
 		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, denialReason)
 	// ADR-058 site 3 — the original defect: denialReason here
 	// is verbatim from CheckGrantOrRequestApproval, so it is
@@ -1183,6 +1183,16 @@ func (ex *agentLoopRunTurnToolsExecute) denyAskedCall(tc providers.ToolCall, den
 		ToolExecSkippedPayload{
 			Tool:   ex.toolName,
 			Reason: fmt.Sprintf("permission_denied (ask denied: %s)", denialReason),
+			// #2084: the live chat gets this denial as the call's one
+			// tool_call_result frame, with the text the transcript saved.
+			DeniedAsk: &DeniedAskResult{
+				ToolCallID:        session.ToolCallID(tc.ID),
+				ChatID:            ex.rx.rr.rq.ri.rf.rt.ts.chatID,
+				SessionID:         u9ToolExecSessionIDs(ex.rx.rr.rq.ri.rf.rt.ts),
+				AgentID:           ex.rx.rr.rq.ri.rf.rt.ts.resolveActiveAgentID(),
+				ParentSpawnCallID: session.ToolCallID(ex.rx.rr.rq.ri.rf.rt.ts.parentSpawnCallID),
+				Text:              savedText,
+			},
 		},
 	)
 	// ADR-058 §3.5 (R5, Binding Rule 4 — the positive lower
