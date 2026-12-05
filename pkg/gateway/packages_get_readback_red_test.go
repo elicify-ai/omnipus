@@ -217,3 +217,53 @@ func TestPackageGetReadback_ReadOnly(t *testing.T) {
 		}
 	})
 }
+
+// CA95: a committed agent without its source-ID map entry is a loud server
+// error, never a successful created row with an empty source_id.
+func TestPackageGetReadback_CommittedResultMissingSourceID(t *testing.T) {
+	f := newGetReadbackFixture(t, true)
+	j := f.journal(t)
+	require.Len(t, j.IDs(), 1, "fixture: one committed agent needs one source-ID mapping")
+	// Select fields explicitly so even a future real Apply that writes the
+	// new map cannot accidentally supply it to this negative fixture.
+	raw, err := json.Marshal(map[string]any{
+		"state":         omnpkg.JournalDone,
+		"new_agent_ids": j.IDs(),
+		"new_agent_id":  j.IDs()[0],
+		"staging_id":    f.id,
+		"workspace_id":  j.WorkspaceID,
+		"committed_at":  j.CommittedAt,
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.journalPath(), raw, 0o600))
+	var input map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(fileBytes(t, f.journalPath()), &input))
+	require.NotContains(t, input, "agent_source_ids", "fixture deliberately omits the required entry's map")
+	missing := f.journal(t)
+	require.Equal(t, omnpkg.JournalDone, missing.State)
+	require.Equal(t, j.IDs(), missing.IDs())
+	require.Empty(t, missing.Items, "fixture is an agents-only journal")
+
+	got := callGetReadback(t, f)
+	require.NotEqual(t, http.StatusOK, got.Code, "CA95: missing source-ID entry cannot be a successful result; body=%s", got.Body)
+	require.True(t, got.Code >= 500 && got.Code < 600, "CA95: want a server error (5xx), got %d; body=%s", got.Code, got.Body)
+	// CA95 does not specify the error body's format or code. Inspect any
+	// JSON result rows without requiring an error payload to have that shape.
+	var body any
+	if json.Valid(got.Body) {
+		require.NoError(t, json.Unmarshal(got.Body, &body))
+	}
+	root, _ := body.(map[string]any)
+	result, _ := root["result"].(map[string]any)
+	created, _ := result["created"].([]any)
+	for index, value := range created {
+		row, ok := value.(map[string]any)
+		require.True(t, ok, "cannot inspect result.created[%d] for an empty source_id", index)
+		sourceID, ok := row["source_id"].(string)
+		require.True(t, ok, "CA95: result.created[%d] must not carry a missing/null source_id", index)
+		require.NotEqual(t, "", sourceID, "CA95: no error body may carry result.created[%d] with an empty source_id", index)
+	}
+	if got.Code == http.StatusNotImplemented && root["code"] == "not_built" {
+		t.Fatal("BLOCKED: GET readback not implemented — required by CA ruling 95; HTTP 501 not_built satisfies 5xx but cannot distinguish missing agent_source_ids rejection until BE1's GET exists")
+	}
+}
