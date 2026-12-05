@@ -17,7 +17,7 @@
 // model-selector.test.tsx uses (cmdk needs ResizeObserver/scrollIntoView in
 // jsdom; the Radix portal is stubbed so content renders on mount).
 import { describe, expect, it, vi, beforeAll } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render } from '@testing-library/react'
 import * as React from 'react'
 import { ModelSelector } from './model-selector'
 

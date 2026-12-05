@@ -126,7 +126,7 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
       useChatStore.getState().handleFrame({
         type: 'turn_started',
         session_id: A_SID,
-        active_turn: { turn_id: 'ta-1836-turn-a', agent_id: 'mia' },
+        active_turn: { turn_id: 'ta-1836-turn-a', agent_id: 'mia', started_at: NOW },
       })
       useChatStore.getState().sendMessage(A_FOLLOWUP)
     })
