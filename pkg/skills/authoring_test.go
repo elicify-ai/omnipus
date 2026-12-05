@@ -62,7 +62,7 @@ func TestSkillEdit_BuiltinRefusesUntilCopied(t *testing.T) {
 
 	copied, err := ApplyChange(root, ChangeRequest{Kind: KindCreate, Slug: "plan", To: "plan-personal", Expect: Expectation{Absent: true}})
 	require.NoError(t, err)
-	assert.Equal(t, strings.Replace(original, "name: plan", "name: plan-personal", 1), readFile(t, filepath.Join(root, "plan-personal", "SKILL.md")))
+	assert.Equal(t, strings.Replace(strings.Replace(original, "name: plan", "name: plan-personal", 1), "display_name: Plan", "display_name: plan-personal", 1), readFile(t, filepath.Join(root, "plan-personal", "SKILL.md")))
 	edited := validFor("plan-personal") + "\nOverridden in an explicit copy.\n"
 	commitWrite(t, root, "plan-personal", "SKILL.md", edited, copied.Revision)
 	assert.Equal(t, original, readFile(t, filepath.Join(builtinDir, "SKILL.md")), "copy edits cannot touch the built-in")
@@ -100,7 +100,7 @@ func TestSkillEdit_MaterializedBuiltinRefused_CopyRemainsEditable(t *testing.T) 
 	ids := manifestIDs(t, SkillHistoryRoot(root), "my-plan")
 	require.Len(t, ids, 1)
 	first := ids[0]
-	copyOriginal := strings.Replace(original, "name: plan", "name: my-plan", 1)
+	copyOriginal := strings.Replace(strings.Replace(original, "name: plan", "name: my-plan", 1), "display_name: Plan", "display_name: my-plan", 1)
 	copyGeneration := generationOf(t, filepath.Join(root, "my-plan"))
 	firstEdit := validFor("my-plan") + "\nUser-edited body.\n"
 	changed, _ := commitWrite(t, root, "my-plan", "SKILL.md", firstEdit, copied.Revision)
