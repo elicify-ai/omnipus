@@ -855,6 +855,8 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 		return false, fmt.Errorf("steer: revive %q: dispatch generation %d: %w", sessionID, newGeneration, derr)
 	}
 	dispatched = true
+	// #2043 HO-3: a task run held for this redirect runs again.
+	al.taskExecutor.redirectRevived(sessionID)
 	return true, nil
 }
 

@@ -297,6 +297,14 @@ func (te *TaskExecutor) finishRunTurn(
 		// the run and restarts it.
 		if TranslateTurnError(turnErr).Code == CodeTurnCanceled {
 			reason := te.stoppedTurnReason(t.ID, taskSessionID, turnErr)
+			// #2043 HO-3: a redirect's own Stop is not final. The task, its
+			// goal and its open run stay as they are; the redirect continues
+			// them with the person's instruction (task_redirect_stop.go).
+			if te.holdForRedirect(taskSessionID, t.ID, reason) {
+				logger.InfoCF("task_executor", "task run: the worker's turn was stopped by a redirect — the task continues with the new instruction, no attempt used",
+					map[string]any{"task_id": t.ID, "agent_id": t.AgentID, "session_id": taskSessionID})
+				return runStepEnded, "", ""
+			}
 			logger.InfoCF("task_executor", "task run: the worker's turn was stopped — ending the task, no attempt used, no restart",
 				map[string]any{"task_id": t.ID, "agent_id": t.AgentID})
 			te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
