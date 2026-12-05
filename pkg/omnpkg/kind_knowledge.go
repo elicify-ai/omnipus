@@ -224,7 +224,7 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		capt.Rows = append(capt.Rows, ItemRow{
 			Ref: el.Ref, Kind: ElementTypeKnowledge, KindLabel: "Knowledge", SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
-			FileCount: notes, Counts: map[string]int{"notes": notes},
+			FileCount: len(files), Counts: map[string]int{"notes": notes},
 		})
 	}
 	return capt, nil
