@@ -49,12 +49,12 @@ func TestP6R2_HistoryOriginUsesOwnRecordTimeAndOmitsZero(t *testing.T) {
 	for i, at := range times {
 		// Interleave distinct source records so a neighbouring-record cache or
 		// the clock cannot accidentally satisfy both non-zero assertions.
-		entry := session.ChatHistoryEntry{Position: "p6-r2-source-position", Entry: session.TranscriptEntry{ID: "p6-r2-source-id", TurnID: "p6-r2-recorded-turn", Timestamp: at}}
+		entry := session.ChatHistoryEntry{Position: "hp1_YvQFCTMrQsctCFsEqZbhszZnSmFhtNsVbeVqGuqj3yg", Entry: session.TranscriptEntry{ID: "p6-r2-source-id", TurnID: "p6-r2-recorded-turn", Timestamp: at}}
 		raw, err := json.Marshal(historyFactOrigin(&entry))
 		require.NoError(t, err)
 		var origin map[string]any
 		require.NoError(t, json.Unmarshal(raw, &origin))
-		require.Equal(t, "p6-r2-source-position", origin["position"], "instrument: real origin builder and serialization ran")
+		require.Equal(t, "hp1_YvQFCTMrQsctCFsEqZbhszZnSmFhtNsVbeVqGuqj3yg", origin["position"], "instrument: real origin builder and serialization ran")
 		require.Equal(t, "p6-r2-source-id", origin["entry_id"])
 		require.Equal(t, "p6-r2-recorded-turn", origin["turn_id"])
 		if at.IsZero() {
