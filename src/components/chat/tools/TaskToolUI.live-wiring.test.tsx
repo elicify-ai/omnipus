@@ -72,13 +72,14 @@
  *  TaskToolUI.historical.test.tsx; D2 — the end-date zone rule — in
  *  TaskToolUI.zone-anchor.test.tsx.)
  *
- * ROUND-5b oracles (team-lead decisions Q1 A and Q2 C, 2026-11-09 — the link rule):
- *  - Q1 A: a failed call keeps the "Open tasks" link, with a reason (D8) or
- *    without one (D5).
- *  - Q2 C: "Open tasks" goes to /tasks when the call carries no workspace_id and
- *    to /workspaces/<id>/chat?panel=tasks when it names one. "Open calendar"
- *    appears only when workspace_id is present — never a fallback to the route's
- *    current workspace.
+ * ROUND-5b oracles — RE-AIMED 2026-12-04 (CA decision + finding.md Rulings;
+ * they supersede the Q1 A / Q2 C link rule of 2026-11-09):
+ *  - the links follow ONLY the workspace the task tool RESULT carries — no
+ *    /tasks fallback, no args fallback, no chat-workspace guess;
+ *  - a result without workspace_id (old saved results, and failures, whose
+ *    results carry no workspace) draws NO links at all;
+ *  - a failure result that DOES carry a workspace keeps the link, pointed
+ *    there (pinned in TaskToolUI.result-workspace.test.tsx).
  *
  * TEST-ID CONTRACT this suite pins (the card's observable interface — the
  * developer implements it; see ta-report.md):
@@ -209,11 +210,17 @@ const FOREIGN_REFUSAL =
 
 const COMPLETE = { type: 'complete' } as const
 
-// Round 5b / Q2 C (team-lead decision, 2026-11-09): where the "Open tasks" link goes.
-// A call that names workspace_id (here "ws_1") keeps the workspace tasks panel; a call
-// that names none goes to the top-level /tasks route (src/routes/_app/tasks.tsx).
-const WORKSPACE_TASKS_HREF = '/workspaces/ws_1/chat?panel=tasks'
-const TASKS_INDEX_HREF = '/tasks'
+// RE-AIMED (CA ruling 2026-12-04, finding.md Rulings — supersedes Q2 C): the
+// links follow ONLY the workspace the RESULT carries; there is no /tasks
+// fallback and no args fallback. The positive-fixture workspace (ws_9) is
+// deliberately different from the ws_1 the call args name, so an
+// implementation that still reads the args renders ws_1 and fails.
+const RESULT_WORKSPACE_ID = 'ws_9'
+const RESULT_TASKS_HREF = '/workspaces/ws_9/chat?panel=tasks'
+const RESULT_CALENDAR_HREF = '/workspaces/ws_9/calendar'
+// The success result shape the fixed server sends (workspace_id added to the
+// hand-built result, finding.md "Backend"), used where a link must EXIST.
+const RESULT_CREATE_WS = JSON.stringify({ task_id: 'task_1', status: 'inbox', workspace_id: RESULT_WORKSPACE_ID })
 
 // Raw rule text the founder decision bans from the card (T1 A: "never raw
 // RRULE"; plan §1.2 S1 "never raw RRULE"; D8/D9: no raw cron/rule string).
@@ -393,26 +400,51 @@ describe('case (g) — card links to the task and the workspace calendar', () =>
     expect(within(card).queryAllByRole('link')).toHaveLength(0)
   })
 
-  it('the open-task link targets the tasks-panel route', async () => {
-    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE)
+  it('the open-task link targets the tasks-panel route, at the workspace the RESULT carries', async () => {
+    // RE-AIMED (CA ruling 2026-12-04): the source of the workspace is the
+    // result, so the fixture carries ws_9 while the args name ws_1 — an
+    // args-reading implementation renders ws_1 and fails.
+    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE_WS)
     const card = screen.getByTestId('task-tool-card')
     const open = within(card).getByTestId('task-tool-link-open')
     // Route truth: /workspaces/$workspaceId/chat?panel=tasks is the tasks
     // surface (the board route redirects to exactly this URL).
-    expect(open).toHaveAttribute('href', '/workspaces/ws_1/chat?panel=tasks')
+    expect(open, 'the link targets the tasks panel of the workspace the RESULT carries').toHaveAttribute(
+      'href',
+      RESULT_TASKS_HREF,
+    )
   })
 
-  it('the calendar link targets the workspace calendar route', async () => {
-    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE)
+  it('the calendar link targets the calendar route of the workspace the RESULT carries', async () => {
+    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE_WS)
     const card = screen.getByTestId('task-tool-card')
     const cal = within(card).getByTestId('task-tool-link-calendar')
     // Route truth: workspaces.$workspaceId.calendar.tsx; precedent link in
     // TaskDetailPanel's Trigger field targets the same route.
-    expect(cal).toHaveAttribute('href', '/workspaces/ws_1/calendar')
+    expect(cal, 'the calendar link follows the result workspace (D3 A, same rule as Open tasks)').toHaveAttribute(
+      'href',
+      RESULT_CALENDAR_HREF,
+    )
   })
 
-  it('both links have accessible names and stay keyboard-reachable', async () => {
-    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE)
+  it('a result without workspace_id draws no links; with one, both links are named and keyboard-reachable', async () => {
+    // RE-AIMED (CA ruling 2026-12-04): first, the old-shape result (no
+    // workspace_id — an old saved result) must draw NO links at all; the
+    // args' ws_1 is never a fallback. RED on the pre-fix code, which renders
+    // the args' ws_1 links here.
+    const first = await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE)
+    expect(
+      within(screen.getByTestId('task-tool-card')).queryByTestId('task-tool-link-open'),
+      'the result names no workspace, so the card draws no "Open tasks" link (no args fallback)',
+    ).toBeNull()
+    expect(
+      within(screen.getByTestId('task-tool-card')).queryByTestId('task-tool-link-calendar'),
+      'the result names no workspace, so the card draws no "Open calendar" link',
+    ).toBeNull()
+    first.unmount()
+    // And with the workspace the fixed server sends, the links come back —
+    // the original accessible-name and keyboard assertions, unchanged.
+    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE_WS)
     const card = screen.getByTestId('task-tool-card')
     for (const id of ['task-tool-link-open', 'task-tool-link-calendar']) {
       const link = within(card).getByTestId(id)
@@ -427,8 +459,7 @@ describe('case (g) — card links to the task and the workspace calendar', () =>
     }
     // Round 4 / D6 (voice rules 8/12: the label names the destination): the
     // first link opens the workspace TASKS PANEL (it does not select a task),
-    // the second the workspace calendar. RED today: "Open task" /
-    // "Show in Calendar". The route-truth href assertions above are unchanged.
+    // the second the workspace calendar.
     expect((within(card).getByTestId('task-tool-link-open').textContent ?? '').trim()).toBe('Open tasks')
     expect((within(card).getByTestId('task-tool-link-calendar').textContent ?? '').trim()).toBe('Open calendar')
   })
@@ -450,13 +481,15 @@ describe('case (h) — failed or refused call', () => {
     // readable verb.
     expect(screen.queryByTestId('task-tool-schedule')).toBeNull()
     expect(screen.queryByTestId('task-tool-verb')).toBeNull()
-    // Round 5 / D8 REPLACES the round-4 assertion that stood here
-    // (`queryByTestId('task-tool-link-open')` is null): team-lead decision D8
-    // (2026-11-08) says a call that came back with a KNOWN reason — this
-    // refusal text is one — keeps the "Open tasks" link as the way forward.
-    // The link is expected because ARGS_CREATE carries workspace_id. (Round 5b /
-    // Q1 A: the no-reason failure — the D5 rows below — keeps this link too.)
-    expect(screen.getByTestId('task-tool-link-open')).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+    // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1): the link follows
+    // only the RESULT's workspace_id. This failure's result is the refusal
+    // TEXT — it carries no workspace — so the card draws no "Open tasks" link
+    // (the call's args' ws_1 is never a fallback). The D5 rows below re-aim
+    // the same way.
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
   })
 
   // Round 4 / D5 + D7: a bare error (no result, no error text) says so IN THE
@@ -465,20 +498,18 @@ describe('case (h) — failed or refused call', () => {
   // succeed." renders for every action. The old create-only absence
   // assertions are kept inside the it.each (nothing deleted — strengthened).
   //
-  // Round 5b / Q1 A REPLACES the round-4 assertion that stood at the end of this
-  // test (`queryByTestId('task-tool-link-open')` is null, "no links"): team-lead
-  // decision Q1 A (2026-11-09) says the no-reason failure ALSO keeps the "Open
-  // tasks" link. The target follows Q2 C: ARGS_CREATE and ARGS_UPDATE name
-  // workspace_id -> the workspace tasks panel; ARGS_RUN and ARGS_DELETE name none
-  // (real run_task / delete_task take task_id only) -> /tasks. The alert's whole
-  // text is still pinned to the sentence (round 4, kept as it was), so the link
-  // sits next to the alert, not inside it.
+  // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1 — supersedes the
+  // Q1 A/Q2 C target column): a bare error has NO result, so it names no
+  // workspace, so the failure view draws NO "Open tasks" link — no /tasks
+  // fallback (run_task / delete_task) and no args fallback (create_task /
+  // update_task, whose ARGS name ws_1). The alert's whole text is still
+  // pinned to the sentence (round 4, kept as it was).
   it.each([
-    ['create_task', ARGS_CREATE, "I couldn't create the task, and no reason was given. Try again.", WORKSPACE_TASKS_HREF],
-    ['update_task', ARGS_UPDATE, "I couldn't update the task, and no reason was given. Try again.", WORKSPACE_TASKS_HREF],
-    ['run_task', ARGS_RUN, "I couldn't start the task, and no reason was given. Try again.", TASKS_INDEX_HREF],
-    ['delete_task', ARGS_DELETE, "I couldn't delete the task, and no reason was given. Try again.", TASKS_INDEX_HREF],
-  ])('a bare %s error names the action and the missing reason, with one way forward', async (tool, args, expected, href) => {
+    ['create_task', ARGS_CREATE, "I couldn't create the task, and no reason was given. Try again."],
+    ['update_task', ARGS_UPDATE, "I couldn't update the task, and no reason was given. Try again."],
+    ['run_task', ARGS_RUN, "I couldn't start the task, and no reason was given. Try again."],
+    ['delete_task', ARGS_DELETE, "I couldn't delete the task, and no reason was given. Try again."],
+  ])('a bare %s error names the action and the missing reason, and draws no task link', async (tool, args, expected) => {
     await renderTaskTool(tool, args, undefined, {
       isError: true,
       status: { type: 'incomplete', reason: 'error' },
@@ -492,10 +523,11 @@ describe('case (h) — failed or refused call', () => {
     // readable verb.
     expect(screen.queryByTestId('task-tool-schedule')).toBeNull()
     expect(screen.queryByTestId('task-tool-verb')).toBeNull()
-    // Round 5b / Q1 A: the one way forward the failure view keeps.
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', href)
+    // RE-AIMED: with no result there is no workspace to open — no link.
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'a bare error carries no result, so no workspace and no "Open tasks" link',
+    ).toBeNull()
   })
 })
 
@@ -516,23 +548,27 @@ describe('case (h) — failed or refused call', () => {
 // pinned in TaskToolUI.rest-history.test.tsx and TaskToolUI.live-failure.
 // test.tsx. Each reason below has a lower-case start, an id, quotes or a
 // trailing full stop, so a card that capitalises, trims, hides or rewrites it
-// fails. The link's TARGET follows Round 5b / Q2 C: a call whose args carry
-// workspace_id links to that workspace's tasks panel (the first two rows,
-// ARGS_CREATE / ARGS_UPDATE); a call that names none — real run_task /
-// delete_task args carry only task_id — links to /tasks. Round 5b / Q2 C
-// REPLACES the round-5 `link: boolean` flag (false = "the row asserts the
-// sentence alone") with an explicit expected href on every row, so the two
-// task_id-only rows now also pin the /tasks link (strengthened, nothing removed).
+// The link's TARGET was RE-AIMED (CA ruling 2026-12-04, finding.md Rulings
+// D1 — supersedes the Q2 C href column): these failures' results carry no
+// workspace (a reason string, a {text} envelope, no result, or a structured
+// denial), so every row pins NO "Open tasks" link — the args' ws_1 and /tasks
+// fallbacks the old rows pinned are both gone.
 describe('Round 5 / D8 — a failed call with a known reason', () => {
   const NO_REASON_RE = /no reason was given/i
   const SUCCESS_HEADING_RE = /^(I (scheduled|created|updated|started|deleted) the task|The task is already running)$/
 
-  function expectKnownReasonFailure(verb: string, reason: string, href: string): void {
+  // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1): these failures'
+  // results carry no workspace (a reason string, a {text} envelope, no result
+  // at all, or a structured denial), so the ruled outcome is NO "Open tasks"
+  // link — the old href expectation (the args' ws_1 panel, or /tasks) is gone
+  // with the fallbacks it pinned.
+  function expectKnownReasonFailure(verb: string, reason: string): void {
     const sentence = screen.getByText(`I couldn't ${verb} the task. ${reason}`)
     expect(sentence.closest('[role="alert"]'), 'the sentence sits in the catalogued error region (D7/D8)').not.toBeNull()
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', href)
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
     // D5: a call that has a reason never claims it has none.
     expect(screen.queryByText(NO_REASON_RE)).toBeNull()
     // Never a success card, never a success heading.
@@ -540,38 +576,36 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
     expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
   }
 
-  const KNOWN_REASON_ROWS: Array<{ tool: string; verb: string; args: unknown; reason: string; href: string }> = [
+  const KNOWN_REASON_ROWS: Array<{ tool: string; verb: string; args: unknown; reason: string }> = [
     {
       tool: 'create_task',
       verb: 'create',
       args: ARGS_CREATE,
       reason: 'agent "agent_zz" is not a member of this workspace.',
-      href: WORKSPACE_TASKS_HREF,
     },
-    { tool: 'update_task', verb: 'update', args: ARGS_UPDATE, reason: 'task not found: task_99', href: WORKSPACE_TASKS_HREF },
+    { tool: 'update_task', verb: 'update', args: ARGS_UPDATE, reason: 'task not found: task_99' },
     {
       tool: 'run_task',
       verb: 'start',
       args: ARGS_RUN,
       reason: 'task "task_99" is blocked on an unmet dependency; it becomes runnable automatically once its blockers complete',
-      href: TASKS_INDEX_HREF,
     },
-    { tool: 'delete_task', verb: 'delete', args: ARGS_DELETE, reason: 'Task task_99 was already deleted', href: TASKS_INDEX_HREF },
+    { tool: 'delete_task', verb: 'delete', args: ARGS_DELETE, reason: 'Task task_99 was already deleted' },
   ]
 
   it.each(KNOWN_REASON_ROWS)(
     '$tool: a string result that is a reason is shown after "I couldn\'t $verb the task."',
-    async ({ tool, verb, args, reason, href }) => {
+    async ({ tool, verb, args, reason }) => {
       await renderTaskTool(tool, args, reason, { isError: true })
-      expectKnownReasonFailure(verb, reason, href)
+      expectKnownReasonFailure(verb, reason)
     },
   )
 
   it.each(KNOWN_REASON_ROWS)(
     '5a, $tool: a reason carried only in a {text} result gets the same D8 framing',
-    async ({ tool, verb, args, reason, href }) => {
+    async ({ tool, verb, args, reason }) => {
       await renderTaskTool(tool, args, { text: reason }, { isError: true })
-      expectKnownReasonFailure(verb, reason, href)
+      expectKnownReasonFailure(verb, reason)
     },
   )
 
@@ -579,7 +613,7 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
     await renderTaskTool('run_task', ARGS_RUN, { text: 'task "task_99" not found' }, {
       status: { type: 'incomplete', reason: 'error' },
     })
-    expectKnownReasonFailure('start', 'task "task_99" not found', TASKS_INDEX_HREF)
+    expectKnownReasonFailure('start', 'task "task_99" not found')
   })
 
   it('D5: the reason field of a structured delegation_denied failure counts as a reason', async () => {
@@ -593,7 +627,7 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
       target_agent_id: 'scout',
     }
     await renderTaskTool('run_task', { ...ARGS_RUN, workspace_id: 'ws_1' }, denial, { isError: true })
-    expectKnownReasonFailure('start', denial.reason, WORKSPACE_TASKS_HREF)
+    expectKnownReasonFailure('start', denial.reason)
   })
 
   // Round 5b / Q1 A: the two D5 controls below ALSO assert the "Open tasks" link
@@ -603,7 +637,11 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
     const alert = screen.getByRole('alert')
     expect((alert.textContent ?? '').trim()).toBe("I couldn't update the task, and no reason was given. Try again.")
     expect(screen.queryByText(/^I couldn't update the task\. /)).toBeNull()
-    expect(screen.getByTestId('task-tool-link-open')).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+    // RE-AIMED (CA ruling 2026-12-04): no result, no workspace, no link.
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'a bare error carries no result, so no workspace and no "Open tasks" link',
+    ).toBeNull()
   })
 
   it('D5 control: a {text} result that is only whitespace is not a reason — the no-reason sentence is still shown', async () => {
@@ -611,21 +649,26 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
     const alert = screen.getByRole('alert')
     expect((alert.textContent ?? '').trim()).toBe("I couldn't update the task, and no reason was given. Try again.")
     expect(screen.queryByText(/^I couldn't update the task\. /)).toBeNull()
-    expect(screen.getByTestId('task-tool-link-open')).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+    // RE-AIMED (CA ruling 2026-12-04): a workspace-less result, no link.
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link',
+    ).toBeNull()
   })
 })
 
-// ── Round 5b / Q2 C — where "Open tasks" goes when the call names no workspace ──
+// ── RE-AIMED: a call whose RESULT names no workspace (old saved results, failures) ──
 //
-// Team-lead decisions Q1 A and Q2 C (2026-11-09), the oracle for every row here:
-//  - Q1 A: a failed call keeps the "Open tasks" link whether it came back with a
-//    reason (D8) or with none (D5).
-//  - Q2 C: when the call carries no workspace_id, "Open tasks" goes to /tasks
-//    (the top-level task route, src/routes/_app/tasks.tsx). When it names
-//    workspace_id the link keeps the workspace chat target
-//    (/workspaces/<id>/chat?panel=tasks — the rows above). "Open calendar"
-//    appears only when workspace_id is present; without one it is absent, and the
-//    card does NOT fall back to the route's current workspace.
+// Oracle re-aimed by the CA ruling 2026-12-04 and the finding's Rulings
+// (supersedes Q1 A/Q2 C as the link oracle):
+//  - the links follow ONLY the workspace the task tool RESULT carries — no
+//    fallback to the call's args, no chat-workspace guess, and the /tasks
+//    route drops out of these cards entirely;
+//  - a result without workspace_id (old saved results, and failures, whose
+//    results carry no workspace by D1) draws NO links at all: no "Open
+//    tasks", no "Open calendar";
+//  - the ruled positive case (result carries workspace_id) is pinned by the
+//    ws_9-fixture rows above and in TaskToolUI.result-workspace.test.tsx.
 // A call with no workspace_id is the COMMON case, not an edge: run_task and
 // delete_task take only task_id (pkg/tools/run_task.go::TaskRunTool.Parameters,
 // pkg/tools/task.go::TaskDeleteTool.Parameters) and create_task / update_task take
@@ -635,7 +678,7 @@ describe('Round 5 / D8 — a failed call with a known reason', () => {
 // missing link alone. The calendar link is pinned absent here only where the call names
 // no workspace. (Round 6 / R3-2: for a failure that DOES name one, the describe at the end
 // of this file pins it absent too — the accepted failure view offers "Open tasks" only.)
-describe('Round 5b / Q2 C — a call that names no workspace', () => {
+describe('RE-AIMED — a call whose result names no workspace draws no links', () => {
   const NO_WORKSPACE_ROWS = [
     {
       tool: 'create_task',
@@ -663,63 +706,68 @@ describe('Round 5b / Q2 C — a call that names no workspace', () => {
     },
   ]
 
-  function expectTasksIndexLinkAndNoCalendar(): void {
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+  // RE-AIMED helper (CA ruling 2026-12-04): no result workspace ⇒ no links.
+  function expectNoTaskLinks(): void {
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
     expect(screen.queryByTestId('task-tool-link-calendar')).toBeNull()
   }
 
   it.each(NO_WORKSPACE_ROWS)(
-    '$tool: a failed call with a reason and no workspace_id links "Open tasks" to /tasks and has no calendar link',
+    '$tool: a failed call with a reason and a workspace-less result draws no task link and no calendar link',
     async ({ tool, args, reason }) => {
       await renderTaskTool(tool, args, reason, { isError: true })
       expect(screen.getByRole('alert').textContent ?? '').toContain(reason)
-      expectTasksIndexLinkAndNoCalendar()
+      expectNoTaskLinks()
     },
   )
 
   it.each(NO_WORKSPACE_ROWS)(
-    '$tool: a failed call with no reason and no workspace_id keeps the D5 sentence, links "Open tasks" to /tasks and has no calendar link',
+    '$tool: a failed call with no reason and a workspace-less result keeps the D5 sentence and draws no task link',
     async ({ tool, args, noReason }) => {
       await renderTaskTool(tool, args, undefined, { isError: true })
       expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(noReason)
-      expectTasksIndexLinkAndNoCalendar()
+      expectNoTaskLinks()
     },
   )
 
-  // Success state. TODAY a successful card shows its two links only when the
-  // call's args carry workspace_id (TaskToolCardBlock builds both from it) and
-  // none at all otherwise — so every row here is red for the missing /tasks link.
+  // Success state, RE-AIMED (CA ruling 2026-12-04): these rows render the
+  // OLD result shapes (no workspace_id) — what a result saved before the fix
+  // looks like — so the ruled outcome is NO links: no /tasks fallback, and no
+  // link from the call's args. RED on the pre-fix code, which renders the
+  // /tasks link here.
   it.each([
     ['create_task', ARGS_CREATE_NO_WS, RESULT_CREATE],
     ['update_task', ARGS_UPDATE_NO_WS, RESULT_UPDATE],
     ['run_task', ARGS_RUN, RESULT_RUN],
     ['delete_task', ARGS_DELETE, RESULT_DELETE],
-  ])('%s: a successful call with no workspace_id links "Open tasks" to /tasks and has no calendar link', async (tool, args, result) => {
+  ])('%s: a successful call whose saved result names no workspace draws no task link and no calendar link', async (tool, args, result) => {
     await renderTaskTool(tool, args, result)
     const card = screen.getByTestId('task-tool-card')
-    const open = within(card).getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+    expect(
+      within(card).queryByTestId('task-tool-link-open'),
+      'an old saved result names no workspace, so the card draws no "Open tasks" link',
+    ).toBeNull()
     expect(within(card).queryByTestId('task-tool-link-calendar')).toBeNull()
   })
 
   // Boundary (an EXTRAPOLATION of "carries no workspace_id", flagged in the round-5b
   // report for team-lead to confirm or strike): the real tools treat an absent or
   // null workspace_id as "my own workspace", and refuse an empty or blank one
-  // (pkg/tools/task.go::resolveTargetWorkspace) — so none of the three names a
-  // workspace the card could link to, and a link to /workspaces//chat would be broken.
+  // (pkg/tools/task.go::resolveTargetWorkspace) — none of the three names a
+  // workspace, and the failure's (missing) result names none either.
   it.each([
     { label: 'null', workspaceId: null },
     { label: 'an empty string', workspaceId: '' },
     { label: 'only blanks', workspaceId: '   ' },
-  ])('a failed call whose workspace_id is $label names no workspace: /tasks link, no calendar link', async ({ workspaceId }) => {
+  ])('a failed call whose workspace_id is $label names no workspace: no task link, no calendar link', async ({ workspaceId }) => {
     await renderTaskTool('create_task', { ...ARGS_CREATE_NO_WS, workspace_id: workspaceId }, undefined, { isError: true })
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(
       "I couldn't create the task, and no reason was given. Try again.",
     )
-    expectTasksIndexLinkAndNoCalendar()
+    expectNoTaskLinks()
   })
 })
 
@@ -780,26 +828,25 @@ describe('readable verb per task tool', () => {
   })
 })
 
-// ── Round 6 / R3-2 — a failed call that names a workspace offers "Open tasks" only ──
+// ── RE-AIMED from Round 6 / R3-2 — a failed call whose RESULT carries no workspace offers no action ──
 //
-// CHECK3 (R3-2, mutant m08): switching the failure view's calendar link on left every test green,
-// because the calendar-absence checks above sit on calls that name NO workspace, where the card's own
-// workspace guard hides the link whatever the failure view asks for. The accepted failure view is the
-// alert followed by ONE action — dev2-report.md, "Two choices, accepted by the coordinator" (12:59Z):
-// "A failed call shows only 'Open tasks', with no 'Open calendar', even when it names a workspace" —
-// reaffirmed in the CHECK3 dispatch and in the round-6 brief. The rows here name a workspace
-// (create_task and update_task take workspace_id as an optional parameter; the structured-denial row
-// follows the D5 precedent above) and fail for ANY second action, not just a link with one test id.
-describe('Round 6 / R3-2 — a failed call that names a workspace offers "Open tasks" only', () => {
-  /** The one action a failed call offers: "Open tasks" at `href`, alone in its group, no calendar link or text anywhere. */
-  function expectOnlyOpenTasksAction(href: string): void {
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', href)
-    const actions = Array.from(open.parentElement?.children ?? []).map((el) => (el.textContent ?? '').trim())
-    expect(actions, 'R3-2: "Open tasks" is the only action a failed call offers').toEqual(['Open tasks'])
-    expect(screen.queryByTestId('task-tool-link-calendar'), 'R3-2: a failed call has no calendar link').toBeNull()
-    expect(screen.queryByText(/open calendar/i), 'R3-2: a failed call says nothing about opening the calendar').toBeNull()
+// The R3-2 failure view ("only 'Open tasks', with no 'Open calendar'") is
+// superseded for the link TARGET by the CA ruling 2026-12-04 / finding.md
+// Rulings D1: the "Open tasks" link exists only when the failure RESULT
+// carries a workspace. Every row here carries its reason in a workspace-less
+// result (a reason string, no result at all, or a structured denial) — the
+// call args' ws_1 is never a fallback — so the ruled outcome is NO action
+// beside the alert at all. (The ruled positive — a failure result WITH a
+// workspace — is pinned in TaskToolUI.result-workspace.test.tsx.)
+describe('RE-AIMED — a failed call whose result carries no workspace offers no action', () => {
+  /** The ruled failure view for a workspace-less result: the alert alone — no "Open tasks", no calendar link or text anywhere. */
+  function expectFailureOffersNoActions(): void {
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
+    expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
+    expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
   }
 
   const NAMED_WORKSPACE_ROWS: Array<{ tool: string; verb: string; args: unknown; reason: string }> = [
@@ -807,25 +854,25 @@ describe('Round 6 / R3-2 — a failed call that names a workspace offers "Open t
     { tool: 'update_task', verb: 'update', args: ARGS_UPDATE, reason: 'task not found: task_99' },
   ]
 
-  it.each(NAMED_WORKSPACE_ROWS)('$tool with a reason: the D8 sentence, then "Open tasks" alone', async ({ tool, verb, args, reason }) => {
+  it.each(NAMED_WORKSPACE_ROWS)('$tool with a reason: the D8 sentence, then no action', async ({ tool, verb, args, reason }) => {
     await renderTaskTool(tool, args, reason, { isError: true })
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(`I couldn't ${verb} the task. ${reason}`)
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it.each(NAMED_WORKSPACE_ROWS)('$tool with no reason: the D5 sentence, then "Open tasks" alone', async ({ tool, verb, args }) => {
+  it.each(NAMED_WORKSPACE_ROWS)('$tool with no reason: the D5 sentence, then no action', async ({ tool, verb, args }) => {
     await renderTaskTool(tool, args, undefined, { isError: true })
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(`I couldn't ${verb} the task, and no reason was given. Try again.`)
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it('a failure only the part status reports (incomplete, reason error) offers "Open tasks" alone too', async () => {
+  it('a failure only the part status reports (incomplete, reason error) offers no action either', async () => {
     await renderTaskTool('update_task', ARGS_UPDATE, 'task not found: task_99', { status: { type: 'incomplete', reason: 'error' } })
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe("I couldn't update the task. task not found: task_99")
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it('a structured delegation_denied failure that names a workspace offers "Open tasks" alone', async () => {
+  it('a structured delegation_denied failure whose result names no workspace offers no action', async () => {
     // Shaped by the generated DelegationFailure contract (asyncapi.yaml), as in the D5 row above.
     const denial = {
       error: 'delegation_denied',
@@ -836,13 +883,14 @@ describe('Round 6 / R3-2 — a failed call that names a workspace offers "Open t
     }
     await renderTaskTool('run_task', { ...ARGS_RUN, workspace_id: 'ws_1' }, denial, { isError: true })
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(`I couldn't start the task. ${denial.reason}`)
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it('control: the SAME create call, once it succeeded, does offer "Open calendar" — the rows above can see the link', async () => {
-    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE)
+  it('control: the SAME create call, once it succeeded and its result names a workspace, does offer "Open calendar" — the rows above can see the link', async () => {
+    // RE-AIMED: the workspace comes from the RESULT fixture (ws_9), not the args.
+    await renderTaskTool('create_task', ARGS_CREATE, RESULT_CREATE_WS)
     const card = screen.getByTestId('task-tool-card')
-    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute('href', '/workspaces/ws_1/calendar')
+    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute('href', RESULT_CALENDAR_HREF)
     expect((within(card).getByTestId('task-tool-link-calendar').textContent ?? '').trim()).toBe('Open calendar')
   })
 })

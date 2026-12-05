@@ -213,7 +213,7 @@ function renderSavedToolCall({
         args={tc.params}
         result={tc.result}
         status={replayPartStatus(tc.status, running)}
-        isRunning={tc.status === 'running'}
+        isRunning={running}
         isError={tc.status === 'error'}
         error={tc.error}
       />

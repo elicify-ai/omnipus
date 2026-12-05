@@ -41,11 +41,10 @@
  * on replay like live. The REAL saved-history dispatcher pin (D1) lives in
  * TaskToolUI.historical.test.tsx — this file stays on ToolCallBadge.
  *
- * ROUND-5b additions (team-lead decisions Q1 A and Q2 C, 2026-11-09 — the link
- * rule): a failed call keeps the "Open tasks" link with or without a reason
- * (Q1 A); the link goes to /tasks when the call carries no workspace_id and to
- * /workspaces/<id>/chat?panel=tasks when it names one, and "Open calendar"
- * appears only when workspace_id is present (Q2 C).
+ * ROUND-5b additions — RE-AIMED 2026-12-04 (CA decision + finding.md Rulings;
+ * they supersede the Q1 A / Q2 C link rule): the links follow ONLY the
+ * workspace the task tool RESULT carries — no /tasks fallback, no args
+ * fallback — and a result without workspace_id draws no links at all.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -83,10 +82,21 @@ const ARGS_UPDATE = { task_id: 'task_1', ...BASE_ARGS, trigger: RECURRING_TRIGGE
 const NO_WORKSPACE_BASE = { title: 'Weekly report', prompt: 'Write the weekly report', agent_id: 'agent_mia' }
 const ARGS_CREATE_NO_WS = { ...NO_WORKSPACE_BASE, trigger: RECURRING_TRIGGER }
 const ARGS_UPDATE_NO_WS = { task_id: 'task_1', ...NO_WORKSPACE_BASE, trigger: RECURRING_TRIGGER }
-const WORKSPACE_TASKS_HREF = '/workspaces/ws_1/chat?panel=tasks'
-const TASKS_INDEX_HREF = '/tasks'
+// RE-AIMED (CA ruling 2026-12-04, finding.md Rulings — supersedes Q2 C): the
+// links follow ONLY the workspace the RESULT carries; there is no /tasks
+// fallback and no args fallback. The positive-fixture workspace (ws_9) is
+// deliberately different from the ws_1 the call params name, so an
+// implementation that still reads the params renders ws_1 and fails.
+const RESULT_WORKSPACE_ID = 'ws_9'
+const RESULT_TASKS_HREF = '/workspaces/ws_9/chat?panel=tasks'
+const RESULT_CALENDAR_HREF = '/workspaces/ws_9/calendar'
+const NO_LINK_WHY =
+  'the result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)'
 
 const RESULT_CREATE = JSON.stringify({ task_id: 'task_1', status: 'inbox' })
+// The success result shape the fixed server sends (workspace_id added), used
+// where a link must EXIST.
+const RESULT_CREATE_WS = JSON.stringify({ task_id: 'task_1', status: 'inbox', workspace_id: RESULT_WORKSPACE_ID })
 const RESULT_UPDATE = JSON.stringify({ task_id: 'task_1', status: 'inbox', updated_fields: ['trigger'] })
 const RESULT_RUN = JSON.stringify({ task_id: 'task_1', status: 'running', session_id: 'sess_1' })
 const RESULT_DELETE = JSON.stringify({ deleted: 'task_1' })
@@ -142,19 +152,15 @@ describe('case (f) — history replay renders the same readable card', () => {
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
   })
 
-  it('replay card links carry the same route-truth targets as live', async () => {
-    await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ result: { text: RESULT_CREATE } })} />)
+  it('replay card links carry the same route-truth targets as live, at the workspace the RESULT carries', async () => {
+    // RE-AIMED (CA ruling 2026-12-04): the workspace comes from the result
+    // fixture (ws_9), not the params (ws_1) — an args-reading replay renders
+    // ws_1 and fails.
+    await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ result: { text: RESULT_CREATE_WS } })} />)
     const card = screen.getByTestId('task-tool-card')
-    expect(within(card).getByTestId('task-tool-link-open')).toHaveAttribute(
-      'href',
-      '/workspaces/ws_1/chat?panel=tasks',
-    )
-    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute(
-      'href',
-      '/workspaces/ws_1/calendar',
-    )
+    expect(within(card).getByTestId('task-tool-link-open')).toHaveAttribute('href', RESULT_TASKS_HREF)
+    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute('href', RESULT_CALENDAR_HREF)
     // Round 4 / D6 parity: the copy names the destination, live and replay.
-    // RED today: "Open task" / "Show in Calendar".
     expect((within(card).getByTestId('task-tool-link-open').textContent ?? '').trim()).toBe('Open tasks')
     expect((within(card).getByTestId('task-tool-link-calendar').textContent ?? '').trim()).toBe('Open calendar')
   })
@@ -196,14 +202,11 @@ describe('case (f) — history replay renders the same readable card', () => {
     // semantics on replay too. RED today: no role="alert" exists.
     expect(screen.getByRole('alert').textContent ?? '').toContain('Nothing was created')
     expect(screen.queryByTestId('task-tool-schedule')).toBeNull()
-    // Round 5 / D8 REPLACES the round-4 assertion that stood here
-    // (`queryByTestId('task-tool-link-open')` is null): team-lead decision D8
-    // (2026-11-08) says a call that came back with a KNOWN reason — this
-    // refusal text, carried in the call's error field, is one — keeps the
-    // "Open tasks" link as the way forward. The link is expected because
-    // ARGS_CREATE carries workspace_id. (Round 5b / Q1 A: the no-reason
-    // failure keeps the link too — the D5 control below.)
-    expect(screen.getByTestId('task-tool-link-open')).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+    // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1): this failure's
+    // result carries no workspace (result undefined; the reason lives in the
+    // error field), so the replayed card draws no "Open tasks" link — the
+    // params' ws_1 is never a fallback.
+    expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
     expect(screen.queryByTestId('task-tool-verb')).toBeNull()
   })
 
@@ -248,48 +251,49 @@ describe('case (f) — history replay renders the same readable card', () => {
 //    the "Open tasks" link, and the alert stays role="alert".
 // This file stays on ToolCallBadge (the replay badge). The saved-history
 // dispatcher and the REST adapter are pinned in TaskToolUI.historical.test.tsx
-// and TaskToolUI.rest-history.test.tsx. The link's TARGET follows Round 5b / Q2
-// C: params that carry workspace_id link to that workspace's tasks panel (the
-// create / update rows); real run_task and delete_task params carry only
-// task_id, so those rows link to /tasks. Round 5b / Q2 C REPLACES the round-5
-// `link: boolean` flag (false = "the row asserts the sentence alone") with an
-// explicit expected href on every row — the two task_id-only rows now pin the
-// /tasks link too (strengthened, nothing removed).
+// and TaskToolUI.rest-history.test.tsx. The link's TARGET was RE-AIMED (CA
+// ruling 2026-12-04, finding.md Rulings D1 — supersedes the Q2 C href column):
+// these failures' results carry no workspace, so every row pins NO "Open
+// tasks" link — the params' ws_1 and /tasks fallbacks the old rows pinned are
+// both gone.
 describe('Round 5 / D8 — a replayed failed call with a known reason', () => {
   const NO_REASON_RE = /no reason was given/i
   const SUCCESS_HEADING_RE = /^(I (scheduled|created|updated|started|deleted) the task|The task is already running)$/
 
-  const ROWS: Array<{ tool: string; verb: string; params: Record<string, unknown>; reason: string; href: string }> = [
+  // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1): these failures'
+  // results carry no workspace (a stored error, a {text} envelope, a reason
+  // string, result undefined, or a structured denial), so the ruled outcome
+  // is NO "Open tasks" link — the old href expectation (the params' ws_1
+  // panel, or /tasks) is gone with the fallbacks it pinned.
+  const ROWS: Array<{ tool: string; verb: string; params: Record<string, unknown>; reason: string }> = [
     {
       tool: 'create_task',
       verb: 'create',
       params: ARGS_CREATE,
       reason: 'agent "agent_zz" is not a member of this workspace.',
-      href: WORKSPACE_TASKS_HREF,
     },
-    { tool: 'update_task', verb: 'update', params: ARGS_UPDATE, reason: 'task not found: task_99', href: WORKSPACE_TASKS_HREF },
+    { tool: 'update_task', verb: 'update', params: ARGS_UPDATE, reason: 'task not found: task_99' },
     {
       tool: 'run_task',
       verb: 'start',
       params: { task_id: 'task_1' },
       reason: 'task "task_1" is blocked on an unmet dependency; it becomes runnable automatically once its blockers complete',
-      href: TASKS_INDEX_HREF,
     },
     {
       tool: 'delete_task',
       verb: 'delete',
       params: { task_id: 'task_1' },
       reason: 'Task task_1 was already deleted',
-      href: TASKS_INDEX_HREF,
     },
   ]
 
-  function expectKnownReasonFailure(verb: string, reason: string, href: string): void {
+  function expectKnownReasonFailure(verb: string, reason: string): void {
     const sentence = screen.getByText(`I couldn't ${verb} the task. ${reason}`)
     expect(sentence.closest('[role="alert"]'), 'the sentence sits in the catalogued error region (D7/D8)').not.toBeNull()
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', href)
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
     // D5: a call that has a reason never claims it has none.
     expect(screen.queryByText(NO_REASON_RE)).toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
@@ -297,19 +301,19 @@ describe('Round 5 / D8 — a replayed failed call with a known reason', () => {
     expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
   }
 
-  it.each(ROWS)('$tool: a stored error field is shown after "I couldn\'t $verb the task."', async ({ tool, verb, params, reason, href }) => {
+  it.each(ROWS)('$tool: a stored error field is shown after "I couldn\'t $verb the task."', async ({ tool, verb, params, reason }) => {
     await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', error: reason, result: undefined })} />)
-    expectKnownReasonFailure(verb, reason, href)
+    expectKnownReasonFailure(verb, reason)
   })
 
-  it.each(ROWS)('5a, $tool: a reason carried only in a {text} result gets the same framing', async ({ tool, verb, params, reason, href }) => {
+  it.each(ROWS)('5a, $tool: a reason carried only in a {text} result gets the same framing', async ({ tool, verb, params, reason }) => {
     await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', result: { text: reason } })} />)
-    expectKnownReasonFailure(verb, reason, href)
+    expectKnownReasonFailure(verb, reason)
   })
 
-  it.each(ROWS)('$tool: a reason carried as a string result gets the same framing', async ({ tool, verb, params, reason, href }) => {
+  it.each(ROWS)('$tool: a reason carried as a string result gets the same framing', async ({ tool, verb, params, reason }) => {
     await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', result: reason })} />)
-    expectKnownReasonFailure(verb, reason, href)
+    expectKnownReasonFailure(verb, reason)
   })
 
   it('D5: the reason field of a structured delegation_denied failure counts as a reason', async () => {
@@ -332,34 +336,37 @@ describe('Round 5 / D8 — a replayed failed call with a known reason', () => {
         })}
       />,
     )
-    expectKnownReasonFailure('start', denial.reason, WORKSPACE_TASKS_HREF)
+    expectKnownReasonFailure('start', denial.reason)
   })
 
-  // Round 5b / Q1 A: the D5 control ALSO asserts the "Open tasks" link (added in
-  // place; the sentence assertions are unchanged). ARGS_UPDATE names workspace_id.
+  // RE-AIMED (CA ruling 2026-12-04): with no error and no result there is no
+  // workspace anywhere, so the D5 control pins NO link (the params' ws_1 is
+  // never a fallback); the sentence assertions are unchanged.
   it('D5 control: with no error and no result the no-reason sentence is still shown (the checks above can tell the two apart)', async () => {
     await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool: 'update_task', params: ARGS_UPDATE, status: 'error', result: undefined })} />)
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(
       "I couldn't update the task, and no reason was given. Try again.",
     )
     expect(screen.queryByText(/^I couldn't update the task\. /)).toBeNull()
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+    expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
   })
 })
 
-// ── Round 5b / Q2 C — a replayed call that names no workspace ───────────────
+// ── RE-AIMED — a replayed call whose result names no workspace ─────────────
 //
-// Team-lead decisions Q1 A and Q2 C (2026-11-09) are the oracle: a failed call
-// keeps "Open tasks" with a reason (D8) or without one (D5); with no workspace_id
-// in the call's params the link goes to /tasks, and "Open calendar" is absent
-// (it appears only when workspace_id is present — never the route's current
-// workspace). The failure rows pin the alert and the reason it carries, not the
-// D8 framing (the round-5 describe above owns that), so each row goes red for
-// the missing link alone. TODAY a successful card shows its links only when the
-// params carry workspace_id, so the success rows are red for the missing /tasks link.
-describe('Round 5b / Q2 C — a replayed call that names no workspace', () => {
+// RE-AIMED (CA ruling 2026-12-04, finding.md Rulings — supersedes the Q1 A /
+// Q2 C link oracle): these rows render workspace-LESS results (old saved
+// shapes and failures), so the ruled outcome is NO links at all. The failure
+// rows pin the alert and the reason it carries, not the D8 framing (the
+// round-5 describe above owns that). RED on the pre-fix code, which renders
+// the /tasks link on every row here.
+// RE-AIMED (CA ruling 2026-12-04, finding.md Rulings — supersedes Q2 C as the
+// link oracle): these rows render workspace-LESS results (old saved shapes and
+// failures), so the ruled outcome is NO links at all — the /tasks fallback and
+// the params fallback the old rows pinned are both gone. The ruled positive
+// case (a result WITH workspace_id) is pinned by the ws_9-fixture rows above
+// and in TaskToolUI.result-workspace.test.tsx.
+describe('RE-AIMED — a replayed call whose result names no workspace draws no links', () => {
   const NO_WORKSPACE_ROWS: Array<{
     tool: string
     params: Record<string, unknown>
@@ -397,66 +404,67 @@ describe('Round 5b / Q2 C — a replayed call that names no workspace', () => {
     },
   ]
 
-  function expectTasksIndexLinkAndNoCalendar(): void {
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+  // RE-AIMED helper (CA ruling 2026-12-04): no result workspace ⇒ no links.
+  function expectNoTaskLinks(): void {
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
     expect(screen.queryByTestId('task-tool-link-calendar')).toBeNull()
   }
 
   it.each(NO_WORKSPACE_ROWS)(
-    '$tool: a failed call with a stored reason and no workspace_id links "Open tasks" to /tasks and has no calendar link',
+    '$tool: a failed call with a stored reason and a workspace-less result draws no task link and no calendar link',
     async ({ tool, params, reason }) => {
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', error: reason, result: undefined })} />)
       expect(screen.getByRole('alert').textContent ?? '').toContain(reason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
-      expectTasksIndexLinkAndNoCalendar()
+      expectNoTaskLinks()
     },
   )
 
   it.each(NO_WORKSPACE_ROWS)(
-    '$tool: a failed call with no reason and no workspace_id keeps the D5 sentence, links "Open tasks" to /tasks and has no calendar link',
+    '$tool: a failed call with no reason and a workspace-less result keeps the D5 sentence and draws no task link',
     async ({ tool, params, noReason }) => {
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', result: undefined })} />)
       expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(noReason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
-      expectTasksIndexLinkAndNoCalendar()
+      expectNoTaskLinks()
     },
   )
 
   it.each(NO_WORKSPACE_ROWS)(
-    '$tool: a successful call with no workspace_id links "Open tasks" to /tasks and has no calendar link',
+    '$tool: a successful call whose saved result names no workspace draws no task link and no calendar link',
     async ({ tool, params, result }) => {
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, result: { text: result } })} />)
       const card = screen.getByTestId('task-tool-card')
-      const open = within(card).getByTestId('task-tool-link-open')
-      expect((open.textContent ?? '').trim()).toBe('Open tasks')
-      expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+      expect(
+        within(card).queryByTestId('task-tool-link-open'),
+        'an old saved result names no workspace, so the card draws no "Open tasks" link',
+      ).toBeNull()
       expect(within(card).queryByTestId('task-tool-link-calendar')).toBeNull()
     },
   )
 })
 
-// ── Round 6 / R3-2 — a replayed failed call that names a workspace offers "Open tasks" only ──
+// ── RE-AIMED from Round 6 / R3-2 — a replayed failed call whose result carries no workspace offers no action ──
 //
-// CHECK3 (R3-2, mutant m08): switching the failure view's calendar link on left every test green,
-// because the calendar-absence checks above sit on calls that name NO workspace, where the card's own
-// workspace guard hides the link whatever the failure view asks for. The accepted failure view is the
-// alert followed by ONE action — dev2-report.md, "Two choices, accepted by the coordinator" (12:59Z):
-// "A failed call shows only 'Open tasks', with no 'Open calendar', even when it names a workspace" —
-// reaffirmed in the CHECK3 dispatch and the round-6 brief. The rows name a workspace (create_task and
-// update_task take workspace_id as an optional parameter), carry the reason the three ways a saved call
-// can carry one, and fail for ANY second action, not just a link with one test id.
-describe('Round 6 / R3-2 — a replayed failed call that names a workspace offers "Open tasks" only', () => {
-  /** The one action a failed call offers: "Open tasks" at `href`, alone in its group, no calendar link or text anywhere. */
-  function expectOnlyOpenTasksAction(href: string): void {
-    const open = screen.getByTestId('task-tool-link-open')
-    expect((open.textContent ?? '').trim()).toBe('Open tasks')
-    expect(open).toHaveAttribute('href', href)
-    const actions = Array.from(open.parentElement?.children ?? []).map((el) => (el.textContent ?? '').trim())
-    expect(actions, 'R3-2: "Open tasks" is the only action a failed call offers').toEqual(['Open tasks'])
-    expect(screen.queryByTestId('task-tool-link-calendar'), 'R3-2: a failed call has no calendar link').toBeNull()
-    expect(screen.queryByText(/open calendar/i), 'R3-2: a failed call says nothing about opening the calendar').toBeNull()
+// The R3-2 failure view ("only 'Open tasks', with no 'Open calendar'") is
+// superseded for the link TARGET by the CA ruling 2026-12-04 / finding.md
+// Rulings D1: the "Open tasks" link exists only when the failure RESULT
+// carries a workspace. The rows name a workspace in their PARAMS (create_task
+// and update_task take workspace_id as an optional parameter) but carry the
+// reason the three ways a saved call can carry one — all workspace-less — so
+// the ruled outcome is NO action beside the alert at all.
+describe('RE-AIMED — a replayed failed call whose result carries no workspace offers no action', () => {
+  /** The ruled failure view for a workspace-less result: the alert alone — no "Open tasks", no calendar link or text anywhere. */
+  function expectFailureOffersNoActions(): void {
+    expect(
+      screen.queryByTestId('task-tool-link-open'),
+      'the failure result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)',
+    ).toBeNull()
+    expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
+    expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
   }
 
@@ -476,23 +484,23 @@ describe('Round 6 / R3-2 — a replayed failed call that names a workspace offer
   )
 
   it.each(WITH_REASON_ROWS)(
-    '$tool, reason in $carrier: the D8 sentence, then "Open tasks" alone',
+    '$tool, reason in $carrier: the D8 sentence, then no action',
     async ({ tool, verb, params, reason, overrides }) => {
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', ...overrides })} />)
       expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(`I couldn't ${verb} the task. ${reason}`)
-      expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+      expectFailureOffersNoActions()
     },
   )
 
-  it.each(NAMED_WORKSPACE_ROWS)('$tool with no reason: the D5 sentence, then "Open tasks" alone', async ({ tool, verb, params }) => {
+  it.each(NAMED_WORKSPACE_ROWS)('$tool with no reason: the D5 sentence, then no action', async ({ tool, verb, params }) => {
     await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', result: undefined })} />)
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(
       `I couldn't ${verb} the task, and no reason was given. Try again.`,
     )
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it('a structured delegation_denied failure that names a workspace offers "Open tasks" alone', async () => {
+  it('a structured delegation_denied failure whose result names no workspace offers no action', async () => {
     // Shaped by the generated DelegationFailure contract (asyncapi.yaml), as in the D5 row above.
     const denial = {
       error: 'delegation_denied',
@@ -507,13 +515,14 @@ describe('Round 6 / R3-2 — a replayed failed call that names a workspace offer
       />,
     )
     expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(`I couldn't start the task. ${denial.reason}`)
-    expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+    expectFailureOffersNoActions()
   })
 
-  it('control: the SAME create call, once it succeeded, does offer "Open calendar" — the rows above can see the link', async () => {
-    await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ result: { text: RESULT_CREATE } })} />)
+  it('control: the SAME create call, once it succeeded with a result that names a workspace, does offer "Open calendar" — the rows above can see the link', async () => {
+    // RE-AIMED: the workspace comes from the RESULT fixture (ws_9), not the params.
+    await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ result: { text: RESULT_CREATE_WS } })} />)
     const card = screen.getByTestId('task-tool-card')
-    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute('href', '/workspaces/ws_1/calendar')
+    expect(within(card).getByTestId('task-tool-link-calendar')).toHaveAttribute('href', RESULT_CALENDAR_HREF)
     expect((within(card).getByTestId('task-tool-link-calendar').textContent ?? '').trim()).toBe('Open calendar')
   })
 })
