@@ -198,7 +198,11 @@ func patchConfigMap(raw, before, after map[string]any) {
 
 // packageMCPReconcileTimeout bounds one ReconcileMCP pass; the REST MCP
 // routes use the same 20 seconds for their live reconcile.
-const packageMCPReconcileTimeout = 20 * time.Second
+//
+// Test seam, production value is 20 s (CA ruling 120 addendum): only tests
+// assign it, each restores it with t.Cleanup, and none of them runs in
+// parallel.
+var packageMCPReconcileTimeout = 20 * time.Second
 
 // ReconcileMCP runs one live reconcile of the running MCP manager against
 // the running config (AgentLoop.ReconcileMCP, as the REST MCP routes do
