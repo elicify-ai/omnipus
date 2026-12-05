@@ -113,6 +113,8 @@ var allowlistedRawFSFilesBrowser = map[string]string{
 		"segment that is not a single clean path element. ResolvePath resolves " +
 		"a per-turn agent WorkDir; these are process-wide browser-lifecycle " +
 		"paths with no per-turn confinement decision to enforce.",
+	// Whole-file exemption, accepted by the PM on 2026-12-05 as a recorded exception: it covers exactly three raw calls
+	// on the system-computed Chrome profile folder (MkdirAll, MkdirTemp, RemoveAll). A fourth raw call here needs a reviewer.
 	"office_render.go": "the Office page-picture renderer (not a Tool): its only raw " +
 		"I/O is the fresh per-call Chrome profile folder. officeRenderProfileDir " +
 		"does MkdirAll of <dir of the operator-configured cfg.ProfileDir>/office-render " +
