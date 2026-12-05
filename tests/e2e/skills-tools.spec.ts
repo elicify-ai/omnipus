@@ -516,6 +516,8 @@ test('UXH-1 US-1 AC1 and FR-103: Omnipus tools lists every tool exactly once and
   const registry = await nativeGet(native, '/api/v1/tools', wire.ToolRegistryEntry.array())
   const builtin = registry.filter((tool) => tool.source === 'builtin')
   expect(builtin.length, 'positive control: the native registry reports Omnipus tools').toBeGreaterThan(0)
+  // docs/internal/specs/uxh-spec1-showstoppers-and-registry.md:250, SC-101 fixes the default native minimum independently of rendering equality.
+  expect(registry.length, `SC-101: the default native catalogue has ${registry.length} entries; it must have more than 41`).toBeGreaterThan(41)
   await openPage(page, native, 'Omnipus tools')
   const tabText = (await skillsToolsTab(page, 'Omnipus tools').textContent()) ?? ''
   expect(Number(/(\d+)\s*$/.exec(tabText)?.[1]), `S-45: the tab "${tabText}" counts the registry's Omnipus tools`).toBe(builtin.length)
