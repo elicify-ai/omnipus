@@ -1,0 +1,94 @@
+{
+  "coded": {
+    "entries": [
+      {
+        "agent_id": "",
+        "content": "Original Board task instruction.",
+        "history_position": "hp1_OAXfTVqdw6tiuh3OUMFZnZ10zmbBoAzf5rn2axnyTWs",
+        "id": "r4-task-original-prompt",
+        "role": "user",
+        "timestamp": "2026-12-05T19:28:13.240531Z",
+        "view_membership": "chat"
+      },
+      {
+        "agent_id": "r4-task-worker",
+        "content": "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.",
+        "history_position": "hp1_D3n4-Z17GBXyIj4jG-t-Hl8JeIKjnuMhKddNiqXVivs",
+        "id": "97241d80-8cd2-40fb-8ff4-1064a3bd18d6",
+        "status": "error",
+        "timestamp": "2026-12-05T19:28:13.368982Z",
+        "type": "system",
+        "view_membership": "chat"
+      }
+    ],
+    "has_earlier": false,
+    "has_later": false,
+    "page_info": {
+      "byte_budget_exceeded": false,
+      "byte_ceiling": 8388608,
+      "context": {
+        "duplicate_ids": [],
+        "spans": []
+      },
+      "first_position": "hp1_OAXfTVqdw6tiuh3OUMFZnZ10zmbBoAzf5rn2axnyTWs",
+      "last_position": "hp1_D3n4-Z17GBXyIj4jG-t-Hl8JeIKjnuMhKddNiqXVivs",
+      "limit": 40,
+      "min_rows": 20,
+      "mode": "latest",
+      "projected_bytes": 1688,
+      "retention_generation": "msg_01M93TVA4H3M10J138A953EJYP",
+      "row_count": 2,
+      "soft_byte_budget": 4194304,
+      "source_group_count": 2,
+      "stop_reason": "end"
+    },
+    "session_id": "session_01M93TVA368MC3EQN6WT3VY432",
+    "session_tokens_total": 0
+  },
+  "uncoded": {
+    "entries": [
+      {
+        "agent_id": "",
+        "content": "Original Board task instruction.",
+        "history_position": "hp1_H8UP8-L_OZzLGJwpI5oLLUsR1RPy7zZ4VypdaGM_nQA",
+        "id": "r4-task-original-prompt",
+        "role": "user",
+        "timestamp": "2026-12-05T19:28:11.85255Z",
+        "view_membership": "chat"
+      },
+      {
+        "agent_id": "r4-task-worker",
+        "content": "I couldn't deliver your message: this task runs in OpenCode and doesn't accept chat messages here. To change the work, open Tasks and stop the task or its plan before editing the task.",
+        "history_position": "hp1_aPhMSEzYkGl3uMCKG4O5gvVjgFvSHdPwl-GM_TGzpco",
+        "id": "5e6fbf5a-4ba3-41cb-9bac-b8d27aea219c",
+        "status": "error",
+        "timestamp": "2026-12-05T19:28:11.982031Z",
+        "type": "system",
+        "view_membership": "chat"
+      }
+    ],
+    "has_earlier": false,
+    "has_later": false,
+    "page_info": {
+      "byte_budget_exceeded": false,
+      "byte_ceiling": 8388608,
+      "context": {
+        "duplicate_ids": [],
+        "spans": []
+      },
+      "first_position": "hp1_H8UP8-L_OZzLGJwpI5oLLUsR1RPy7zZ4VypdaGM_nQA",
+      "last_position": "hp1_aPhMSEzYkGl3uMCKG4O5gvVjgFvSHdPwl-GM_TGzpco",
+      "limit": 40,
+      "min_rows": 20,
+      "mode": "latest",
+      "projected_bytes": 1473,
+      "retention_generation": "msg_01M93TV8QRS3TZMCZXDE5DCZD7",
+      "row_count": 2,
+      "soft_byte_budget": 4194304,
+      "source_group_count": 2,
+      "stop_reason": "end"
+    },
+    "session_id": "session_01M93TV8PDXG2QTBXMHEPKD94R",
+    "session_tokens_total": 0
+  }
+}
