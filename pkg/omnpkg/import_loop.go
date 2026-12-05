@@ -412,12 +412,13 @@ type undoItemCheckerHost struct {
 
 // keepUnverified adds path to item i's Unverified list (sorted, without
 // repeats) and checkpoints at once; on a failed checkpoint the list is
-// restored and the error returned. An item whose ref contains "/" is
-// refused and nothing is saved: its unverified_addition:<ref>/<path> entry
-// would be ambiguous (CA ruling 80).
+// restored and the error returned. The journal keeps the path relative to
+// the item's folder; only the entry text uses the owner form (CA ruling
+// 123, unverifiedEntryBase). An item whose entry would hold a ref with "/"
+// is refused and nothing is saved (CA rulings 80, 123).
 func (l *ImportLoop) keepUnverified(i int, path string) error {
-	if strings.Contains(l.items[i].Ref, "/") {
-		return fmt.Errorf("%w: %q", ErrUnverifiedRefHasSlash, l.items[i].Ref)
+	if _, err := unverifiedEntryBase(l.items[i]); err != nil {
+		return err
 	}
 	cur := l.items[i].Unverified
 	n := sort.SearchStrings(cur, path)
@@ -435,20 +436,65 @@ func (l *ImportLoop) keepUnverified(i int, path string) error {
 }
 
 // UnverifiedAdditions is every listed unverified addition of the import,
-// "unverified_addition:<ref>/<path>", in journal order and each item's path
-// order, without repeats (CA ruling 78). The caller puts them into the
-// rollback's or the undo's leftovers; they never make an undo incomplete.
+// "unverified_addition:<ref>/<path>" (owner form for an owned item, CA
+// ruling 123), in journal order and each item's path order, without
+// repeats (CA ruling 78). The caller puts them into the rollback's or the
+// undo's leftovers; they never make an undo incomplete.
 func (l *ImportLoop) UnverifiedAdditions() []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, it := range l.items {
-		for _, p := range it.Unverified {
-			s := LeftoverUnverifiedAddition + ":" + it.Ref + "/" + p
+		for _, s := range unverifiedEntries(it) {
 			if !seen[s] {
 				seen[s] = true
 				out = append(out, s)
 			}
 		}
+	}
+	return out
+}
+
+// unverifiedEntryBase is the text an item's unverified_addition entries
+// start from, before "/<path>" (CA ruling 123). A ref without "/" is used
+// as it is: unverified_addition:agent_memory:m1/memories/a.tmp. An owned
+// item, whose ref is <kind>:<owner id>/<local folder>, is written under its
+// Owner ref with the local folder in front of the path:
+// work_files:ws1/work with Owner workspace:ws1 gives
+// unverified_addition:workspace:ws1/work/u1.md. The ref inside an entry
+// never contains "/": a ref with "/" but no Owner, an Owner with "/", or an
+// empty local folder is an ErrUnverifiedRefHasSlash error, never a silent
+// drop.
+func unverifiedEntryBase(it JournalItem) (string, error) {
+	_, local, owned := strings.Cut(it.Ref, "/")
+	if !owned {
+		return it.Ref, nil
+	}
+	switch {
+	case it.Owner == "":
+		return "", fmt.Errorf("%w: %q has no owner ref", ErrUnverifiedRefHasSlash, it.Ref)
+	case strings.Contains(it.Owner, "/"):
+		return "", fmt.Errorf("%w: owner ref %q of %q", ErrUnverifiedRefHasSlash, it.Owner, it.Ref)
+	case local == "":
+		return "", fmt.Errorf("%w: %q has an empty local folder", ErrUnverifiedRefHasSlash, it.Ref)
+	}
+	return it.Owner + "/" + local, nil
+}
+
+// unverifiedEntries is the item's unverified_addition entries, in its path
+// order. keepUnverified saves no path for an item without an entry base, so
+// that case only comes from a journal this code did not write; its paths
+// are then still listed under the raw ref, so a kept file is never hidden.
+func unverifiedEntries(it JournalItem) []string {
+	if len(it.Unverified) == 0 {
+		return nil
+	}
+	base, err := unverifiedEntryBase(it)
+	if err != nil {
+		base = it.Ref
+	}
+	out := make([]string, 0, len(it.Unverified))
+	for _, p := range it.Unverified {
+		out = append(out, LeftoverUnverifiedAddition+":"+base+"/"+p)
 	}
 	return out
 }

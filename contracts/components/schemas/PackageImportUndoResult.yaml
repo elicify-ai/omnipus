@@ -60,7 +60,10 @@ properties:
       string format as PackageImportUndoneDetails.leftovers:
       unverified_addition:<ref>/<path> (a file the import may have added
       whose ownership could not be proven; <path> is relative to the item's
-      folder with "/" separators, never a host path) and unverified_item:<ref>
+      folder with "/" separators, never a host path; an owned part is named
+      under its owner's ref with its local folder in front of the path, for
+      example unverified_addition:workspace:<id>/work/u1.md, CA ruling 123)
+      and unverified_item:<ref>
       (an item the import may have changed but cannot prove it did). A ref
       never contains "/", so the entry splits at the first "/" after the
       code prefix (CA ruling 80). Names, never content. At most 50 entries

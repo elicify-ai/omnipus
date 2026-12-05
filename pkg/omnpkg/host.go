@@ -232,8 +232,10 @@ var (
 	// ErrUnsafeUnverifiedPath: KeepUnverified got an empty, absolute,
 	// backslash or dot-segment path.
 	ErrUnsafeUnverifiedPath = errors.New("omnpkg: unsafe unverified addition path")
-	// ErrUnverifiedRefHasSlash: the item ref contains "/", so its
-	// unverified_addition:<ref>/<path> entry would be ambiguous (CA ruling 80).
+	// ErrUnverifiedRefHasSlash: the item ref contains "/" and cannot be
+	// written in the owner form (no Owner, an Owner with "/", or an empty
+	// local folder), so its unverified_addition entry would be ambiguous
+	// (CA rulings 80, 123).
 	ErrUnverifiedRefHasSlash = errors.New("omnpkg: unverified addition ref contains a slash")
 )
 

@@ -40,7 +40,11 @@ properties:
       unverified_item entries, which never make the undo incomplete.
       unverified_addition:<ref>/<path>: a file the import may have added
       whose ownership could not be proven, so it is kept; <path> is relative
-      to the item's folder with "/" separators, never a host path.
+      to the item's folder with "/" separators, never a host path. A part
+      owned by another element (work files, knowledge, memory) is named
+      under its owner's ref, with the part's local folder in front of the
+      path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md,
+      unverified_addition:agent:<id>/memory/<file>.
       unverified_item:<ref>: an item the import may have changed but cannot
       prove it did; kept as it is, so it may now be the imported version.
       A ref never contains "/", so an entry splits at the first "/" after

@@ -458,7 +458,8 @@ func finishJournal(dir, stagingID string, j JournalFile, state JournalState, mes
 // journal order (CA ruling 105, the strings of PackageImportUndoneDetails
 // leftovers): "<kept_reason>:<ref>" for a kept item (for example
 // unverified_item:<ref>, P2), then that item's unverified additions
-// ("unverified_addition:<ref>/<path>", CA ruling 78), without repeats.
+// ("unverified_addition:<ref>/<path>", CA ruling 78; owner form for an
+// owned item, CA ruling 123), without repeats.
 func RecoveryLeftovers(items []JournalItem) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -472,8 +473,8 @@ func RecoveryLeftovers(items []JournalItem) []string {
 		if it.State == ItemStateKept && it.KeptReason != "" {
 			add(it.KeptReason + ":" + it.Ref)
 		}
-		for _, p := range it.Unverified {
-			add(LeftoverUnverifiedAddition + ":" + it.Ref + "/" + p)
+		for _, s := range unverifiedEntries(it) {
+			add(s)
 		}
 	}
 	return out
