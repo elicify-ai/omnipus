@@ -134,7 +134,10 @@ func newB6UndoAuditFixture(t *testing.T, names []string, kept, state string) (*b
 	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{}
 	f.api.agentLoop.SetCentralMCPRegistries(tools.NewMCPRegistry(), tools.NewBuiltinRegistry())
 	values := map[string]string{"host_fixture_control": "synthetic-control-value"}
-	var pending []string
+	pending := make([]string, 0, len(names))
+	if len(names) == 0 {
+		pending = nil // Preserve the original nil value through the journal's omitempty round-trip.
+	}
 	refs := map[string]string{}
 	for _, name := range names {
 		value := "synthetic-undo-audit-value-for-" + name
@@ -152,7 +155,8 @@ func newB6UndoAuditFixture(t *testing.T, names []string, kept, state string) (*b
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err, "fixture: encode real live config")
 	require.NoError(t, os.WriteFile(f.api.configPath(), raw, 0o600), "fixture: real config writer input")
-	beforeNames := []string{"host_fixture_control"}
+	beforeNames := make([]string, 0, len(names)+1)
+	beforeNames = append(beforeNames, "host_fixture_control")
 	beforeNames = append(beforeNames, names...)
 	b6Ruling113CredentialRemainder(t, f, beforeNames, values)
 	reg := f.api.packageRegistry()

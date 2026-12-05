@@ -43,8 +43,8 @@ func TestB6DeleteWorkspaceNeedsRunningGateway(t *testing.T) {
 }
 
 // oracle: CA110 + addendum 2cc3ed4: each error-bearing WorkspaceAccess
-// operation refuses at api nil before any stage. IsWorkerAgent/DelegationDepthCeiling
-// have no error result in the pinned interface; their sentinel expectations are OPEN.
+// operation refuses at api nil before any stage. CA115 resolves
+// IsWorkerAgent/DelegationDepthCeiling: real boot-config values, no error or sentinel requirement.
 func TestB6BootWorkspaceAccessNeedsRunningGateway(t *testing.T) {
 	cases := []struct {
 		name string
@@ -82,13 +82,19 @@ func TestB6BootWorkspaceAccessNeedsRunningGateway(t *testing.T) {
 // CA103/110 require the one real boot assembly, never a request Host with
 // services stripped or a test-authored Host/constructor/sentinel implementation.
 // BE1's agreed call is newBootPackageHost(packageHostDeps{... api: nil}).
-// Neither symbol exists at the requested BE1 pin 13086806c. Do not insert an
-// undefined-symbol call: this explicit blocker must be reconciled by the test
-// author when BE1 supplies the real constructor and no-api config writer.
-func b6DeleteWorkspaceBootHost(t *testing.T, _ *b6NeedsRunningFixture) omnpkg.Host {
+// f.api only seeds the real stores: never pass it as the boot Host's api.
+func b6DeleteWorkspaceBootHost(t *testing.T, f *b6NeedsRunningFixture) omnpkg.Host {
 	t.Helper()
-	t.Fatal("BLOCKED: packageHostDeps/newBootPackageHost with api nil not implemented — required by CA ruling 110 + addendum 2cc3ed4")
-	return nil // Unreachable; never a successful nil Host, skip, or fake implementation.
+	cfg := f.api.agentLoop.GetConfig()
+	require.NotNil(t, cfg, "fixture supplies the real boot configuration")
+	home := f.api.homePath
+	path := filepath.Join(home, "config.json")
+	return newBootPackageHost(packageHostDeps{
+		home: home, configPath: path,
+		config:       func() *config.Config { return cfg },
+		configWriter: bootConfigWriter(path, cfg),
+		creds:        f.api.credStore, api: nil,
+	})
 }
 
 // Test observations and seed handles only; this does not implement Host.

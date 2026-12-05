@@ -21,10 +21,14 @@ import (
 // The production name agreed for this seam is newBootPackageHost(packageHostDeps).
 // Do not substitute a request Host, fake writer, or a disk-reloaded cfg here:
 // the same real boot rc.cfg must be passed to the later roster save.
-func b6BootConfigHostForRoster(t *testing.T, _ *runContextWithOptions) omnpkg.Host {
+func b6BootConfigHostForRoster(t *testing.T, rc *runContextWithOptions) omnpkg.Host {
 	t.Helper()
-	t.Fatal("BLOCKED: packageHostDeps/newBootPackageHost with the real boot config writer updating rc.cfg and config.json not implemented — required by CA ruling 115 addendum (14:15Z)")
-	return nil
+	return newBootPackageHost(packageHostDeps{
+		home: rc.homePath, configPath: rc.configPath,
+		config:       func() *config.Config { return rc.cfg },
+		configWriter: bootConfigWriter(rc.configPath, rc.cfg),
+		creds:        rc.credStore, api: nil,
+	})
 }
 
 func b6BootRosterDiskConfig(t *testing.T, path string) *config.Config {
