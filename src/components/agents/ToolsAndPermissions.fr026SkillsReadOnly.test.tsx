@@ -11,29 +11,78 @@
 //   FR-024: the Skills group's permission controls are the per-skill
 //   Allow / Ask / Deny choices (strictest-wins against the global value).
 //
+// Lane: #2051 follow-up (epic #1963) | Author model: GLM (glm-5.3-flash)
+// | Independent check: Claude Sonnet, CHECK-REPORT-7bc61c09c.md (WARN).
+// Strengthening round for that check's OPEN items (nothing weakened):
+//   O1 — the no-write assertion now survives the autosave debounce: clicks
+//        run under fake timers and the assertion fires only after advancing
+//        past the 500 ms debounce window (src/hooks/useAutoSave.ts:192,
+//        default debounceMs = 500; ToolsAndPermissions.tsx:273 passes no
+//        debounceMs of its own), so a save wired but debounced cannot hide.
+//   O2 — the external worker's notice assertion is pinned to the same
+//        rendered root as the Skills group and to its source-order position
+//        ahead of it (ToolsAndPermissions.tsx:510 renders the notice, :588
+//        the group).
+//   O4 — one test renders through the real parent (AgentProfile) that
+//        derives `locked` via agentKindFlags (AgentProfile.tsx:1352,
+//        src/lib/agentKind.ts:66 — agent.locked === true, the backend-seeded
+//        field the gateway locks for the named system roles), so the
+//        read-only Skills group is reached through the real wiring, not a
+//        hand-passed prop.
+//
 // Oracle independence: every "read-only" expectation below is derived from
-// those spec lines, NOT from running the component. A skill permission control
-// is read-only exactly when it cannot change a permission — natively disabled,
-// or aria-disabled (the locked-badge shape the kit uses when a stricter global
-// value floors the choice, FR-023) — and clicking it changes nothing: no save
-// fires and no badge's active state moves.
+// those spec lines, NOT from running the component. A skill permission
+// control is read-only exactly when it cannot change a permission — natively
+// disabled, or aria-disabled (the locked-badge shape the kit uses when a
+// stricter global value floors the choice, FR-023) — and clicking it changes
+// nothing: no save fires (even past the debounce) and no badge's active
+// state moves.
 //
 // Presence-only disclosure: the spec pins no exact notice text ("today's
-// read-only notice", S-23 line 1441; US-3 AS6 "as today"). Per the brief, the
-// two notice assertions therefore assert only that the notice element is
-// present — they do not pin its wording, which would be a characterization of
-// whatever the component says today, not a spec check.
+// read-only notice", S-23 line 1441; US-3 AS6 "as today"). The notice
+// assertions therefore assert the notice element's presence and position —
+// not its wording, which would be a characterization of whatever the
+// component says today, not a spec check.
 //
-// The fourth test is an instrument control, clearly labelled: it renders the
-// same census on an EDITABLE Main agent and requires the badges to be enabled.
-// It pins the editable path (characterization — the spec does not describe it)
-// so the census above is proven able to fail: if every control reported
-// "disabled" regardless of the agent, the read-only tests would be vacuous.
+// The editable-Main test is an instrument control, clearly labelled: it
+// renders the same census on an EDITABLE agent and requires the badges to be
+// enabled. It pins the editable path (characterization — the spec does not
+// describe it) so the census above is proven able to fail.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, act, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within, act, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+// Stub the browser pieces jsdom lacks; the AgentProfile harness needs them
+// (same stubs as AgentProfile.toolIterationLimitWiring.test.tsx).
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+}
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = function () {}
+}
+if (typeof Element !== 'undefined' && !Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+    useParams: () => ({}),
+    Link: ({ children, to, ...rest }: { children?: React.ReactNode; to?: string } & Record<string, unknown>) => (
+      <a href={typeof to === 'string' ? to : '#'} {...(rest as Record<string, unknown>)}>
+        {children}
+      </a>
+    ),
+  }
+})
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -43,6 +92,16 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   fetchMcpServersForAgent: vi.fn(),
   updateAgentTools: vi.fn(),
   fetchGodMode: vi.fn(),
+  // AgentProfile's own reads/writes (the O4 parent-path test).
+  fetchAgent: vi.fn(),
+  fetchWorkspace: vi.fn(),
+  updateAgent: vi.fn(),
+  deleteAgent: vi.fn(),
+  fetchSkills: vi.fn(),
+  fetchProviders: vi.fn(),
+  testAgentRunner: vi.fn(),
+  fetchExecutorPreview: vi.fn(),
+  fetchPerformanceSettings: vi.fn(),
 }))
 
 // Controllable re-auth gate (house pattern): a pass-through spy, so a write
@@ -54,9 +113,11 @@ vi.mock('@/components/settings/useReAuthGate', () => ({
 }))
 
 import * as api from '@/lib/api'
+import type { Agent } from '@/lib/api'
 import type { AgentSkillEntry } from '@/lib/api/generated/openapi-types'
 import type { ToolPolicy } from '@/components/shared/PolicyBadge'
 import { ToolsAndPermissions } from './ToolsAndPermissions'
+import { AgentProfile } from './AgentProfile'
 import { useSkillPermissionNetwork } from '../../../tests/helpers/skill-permission-network'
 
 // The global value (Skills & Tools, GET /security/permissions) that floors the
@@ -69,7 +130,16 @@ const permissions = useSkillPermissionNetwork(() => ({
 vi.mock('./MCPServerPicker', () => ({ MCPServerPicker: () => null }))
 vi.mock('@/components/ui/AutoSaveIndicator', () => ({ AutoSaveIndicator: () => null }))
 vi.mock('@/store/ui', () => ({
-  useUiStore: (selector: (s: { addToast: () => void }) => unknown) => selector({ addToast: vi.fn() }),
+  // Slices used by ToolsAndPermissions (addToast) and AgentProfile
+  // (editAgentId, closeEditAgentSlideOver, editAgentWorkspaceId).
+  useUiStore: (selector: (s: Record<string, unknown>) => unknown) =>
+    selector({
+      addToast: vi.fn(),
+      toasts: [],
+      editAgentId: null,
+      closeEditAgentSlideOver: vi.fn(),
+      editAgentWorkspaceId: null,
+    }),
 }))
 
 const REGISTRY_TOOL = {
@@ -109,6 +179,36 @@ function agentToolsResponse(skills: AgentSkillEntry[]) {
   }
 }
 
+// A Judge-shaped Agent as the backend seeds it (the gateway locks the named
+// system roles AND keeps tool_policy_changes non-editable for them — see
+// pkg/gateway/locked_system_agent_skill_policy_test.go at this head and the
+// field matrix). Shape mirrors AgentProfile.toolIterationLimitWiring.test.tsx's
+// baseAgent; the client derives `locked` from this field via agentKindFlags
+// (AgentProfile.tsx:1352, src/lib/agentKind.ts:66). Note the component's
+// documented contract: a tool_policy_changes descriptor OVERRIDES the
+// blanket lock UI (ToolsAndPermissions.tsx:56-57, :112) — the two inputs are
+// both server-owned and agree for these roles, which is what the server-side
+// FR-026 test pins.
+const JUDGE_AGENT: Agent = {
+  revision: '3'.repeat(64),
+  editable_fields: [],
+  id: 'judge',
+  name: 'Judge',
+  type: 'system',
+  locked: true,
+  needs_model: false,
+  status: 'active',
+  model: 'claude-sonnet-4-6',
+  description: 'Adjudicates delegation answers',
+  soul: '',
+  max_tool_iterations: 200,
+  max_tool_iterations_source: 'global',
+  max_tool_iterations_override_ignored: false,
+  memory_enabled: true,
+  figure: 'Omnipus',
+  role: 'general',
+}
+
 function makeQueryClient() {
   return new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
@@ -121,7 +221,7 @@ function renderSkillsTab(props: { agentId: string; agentType: 'Main' | 'system' 
   vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
   vi.mocked(api.updateAgentTools).mockResolvedValue(agentToolsResponse(props.skills))
   const qc = makeQueryClient()
-  render(
+  return render(
     <QueryClientProvider client={qc}>
       <ToolsAndPermissions
         agentId={props.agentId}
@@ -130,6 +230,28 @@ function renderSkillsTab(props: { agentId: string; agentType: 'Main' | 'system' 
         tools={{ builtin: { policies: {} } }}
         onChange={() => {}}
       />
+    </QueryClientProvider>,
+  )
+}
+
+// Renders the REAL parent (AgentProfile) for an agent fixture and opens its
+// Tools tab — the path that derives `locked` from the agent object and hands
+// it to ToolsAndPermissions (AgentProfile.tsx:1352, :1703-1708).
+function renderJudgeProfile(agent: Agent) {
+  vi.mocked(api.fetchRegistryTools).mockResolvedValue([REGISTRY_TOOL])
+  vi.mocked(api.fetchAgentTools).mockResolvedValue(agentToolsResponse(SKILLS))
+  vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
+  vi.mocked(api.updateAgentTools).mockResolvedValue(agentToolsResponse(SKILLS))
+  vi.mocked(api.fetchAgent).mockResolvedValue(agent)
+  vi.mocked(api.fetchSkills).mockResolvedValue([])
+  vi.mocked(api.fetchProviders).mockResolvedValue([])
+  vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({ max_tool_iterations: 200 } as never)
+  vi.mocked(api.fetchExecutorPreview).mockReturnValue(new Promise(() => {}))
+  vi.mocked(api.updateAgent).mockResolvedValue(agent)
+  const qc = makeQueryClient()
+  return render(
+    <QueryClientProvider client={qc}>
+      <AgentProfile agentId={agent.id} />
     </QueryClientProvider>,
   )
 }
@@ -174,18 +296,36 @@ function rowSkillName(row: HTMLElement): string {
   return row.getAttribute('data-testid') ?? ''
 }
 
-// Behaviour, not just attributes: clicking every badge changes nothing — no
-// badge's active state (aria-pressed) moves, and no write fires (the tools PUT
-// and the global-permissions PATCH are the only write edges the tab has).
-async function expectClicksChangeNothing(badges: HTMLElement[]) {
-  const user = userEvent.setup()
+// Behaviour, not just attributes (CHECK O1): clicking every badge changes
+// nothing — no badge's active state (aria-pressed) moves — AND no write fires
+// even past the autosave debounce. The census above already pins the
+// user-facing disabled state; this probe drives the click handlers DIRECTLY
+// (fireEvent — jsdom delivers clicks to disabled buttons, house pattern
+// ToolsAndPermissions.test.tsx:1047-1090) so a regression that wires a write
+// behind ANY of these controls is caught at the handler layer. The clicks run
+// under fake timers and the no-write assertion fires only after advancing
+// past the 500 ms debounce window (src/hooks/useAutoSave.ts:192, default
+// debounceMs = 500; the Tools tab passes no debounceMs of its own —
+// ToolsAndPermissions.tsx:273), so a debounced write cannot hide from this
+// assertion. The tools PUT and the global-permissions PATCH are the only
+// write edges the tab has; both are observed.
+async function expectClicksChangeNothingPastSaveWindow(badges: HTMLButtonElement[]) {
   const before = badges.map((b) => b.getAttribute('aria-pressed'))
-  for (const badge of badges) {
-    await user.click(badge)
+  vi.useFakeTimers()
+  try {
+    for (const badge of badges) {
+      fireEvent.click(badge)
+    }
+    // Past the debounce (500 ms) and past any immediate follow-up window.
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    await act(async () => {})
+    expect(api.updateAgentTools).not.toHaveBeenCalled()
+    expect(permissions().patches()).toEqual([])
+  } finally {
+    vi.useRealTimers()
   }
   expect(badges.map((b) => b.getAttribute('aria-pressed'))).toEqual(before)
-  expect(api.updateAgentTools).not.toHaveBeenCalled()
-  expect(permissions().patches()).toEqual([])
 }
 
 describe('FR-026 — the agent Tools tab Skills group (skills as for tools)', () => {
@@ -194,49 +334,81 @@ describe('FR-026 — the agent Tools tab Skills group (skills as for tools)', ()
     mockRunGated.mockImplementation(async (fn: (token: string) => unknown) => fn(''))
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('Judge: every skill permission control is read-only and the read-only notice is present', async () => {
     // agentId 'judge' and agentType 'system' are the seeded Locked System
-    // Agent's identity (src/lib/omnipus.ts JUDGE_AGENT_ID; the wire type the
-    // gateway seeds locked — FR-026's subject, same subject as the server-side
-    // pkg/gateway/locked_system_agent_skill_policy_test.go).
-    renderSkillsTab({ agentId: 'judge', agentType: 'system', isLocked: true, skills: SKILLS })
+    // Agent's identity (src/lib/omnipus.ts JUDGE_AGENT_ID); the parent-path
+    // rendering of the same agent is pinned by the AgentProfile test below.
+    const { container } = renderSkillsTab({ agentId: 'judge', agentType: 'system', isLocked: true, skills: SKILLS })
     await readsSettled()
     const group = screen.getByTestId('skills-group')
     const badges = expectEveryBadgeReadonly(group)
     expect(badges.length).toBe(SKILLS.length * 3)
-    await expectClicksChangeNothing(badges)
+    await expectClicksChangeNothingPastSaveWindow(badges)
     // Presence-only: the spec pins "today's read-only notice" (S-23) with no
     // exact text, so this asserts the notice element is there, not its wording.
-    expect(screen.getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
+    expect(within(container).getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
   })
 
   it('Plan Supervisor: every skill permission control is read-only and the read-only notice is present', async () => {
-    renderSkillsTab({ agentId: 'plansupervisor', agentType: 'system', isLocked: true, skills: SKILLS })
+    const { container } = renderSkillsTab({ agentId: 'plansupervisor', agentType: 'system', isLocked: true, skills: SKILLS })
     await readsSettled()
     const group = screen.getByTestId('skills-group')
     const badges = expectEveryBadgeReadonly(group)
     expect(badges.length).toBe(SKILLS.length * 3)
-    await expectClicksChangeNothing(badges)
+    await expectClicksChangeNothingPastSaveWindow(badges)
     // Presence-only, as above: the spec pins no exact notice text.
-    expect(screen.getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
+    expect(within(container).getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
   })
 
   it('external worker (subagent_3p): the Skills group keeps the external notice, not the locked-agent one', async () => {
-    renderSkillsTab({ agentId: 'worker-1', agentType: 'subagent_3p', skills: SKILLS })
+    const { container } = renderSkillsTab({ agentId: 'worker-1', agentType: 'subagent_3p', skills: SKILLS })
     await readsSettled()
     // FR-026: "external workers MUST keep their notice … for skills as for
-    // tools." The spec quotes no exact text, so: the notice element is present
-    // (presence-only) and it is the external worker's own — the locked-agent
-    // notice is not substituted for it.
-    expect(screen.getByTestId('external-cli-tools-notice')).toBeInTheDocument()
-    expect(screen.queryByTestId('locked-agent-readonly-notice')).not.toBeInTheDocument()
+    // tools." The spec quotes no exact text, so: the notice element is
+    // present in the SAME rendered root as the Skills group (CHECK O2) and
+    // ahead of it in source order (ToolsAndPermissions.tsx:510 notice,
+    // :588 group) — and it is the external worker's own, not the
+    // locked-agent notice substituted for it.
+    const notice = within(container).getByTestId('external-cli-tools-notice')
+    const group = screen.getByTestId('skills-group')
+    expect(notice.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(within(container).queryByTestId('locked-agent-readonly-notice')).not.toBeInTheDocument()
     // "For skills as for tools": the notice exists because per-agent skill (as
     // tool) policy does not govern an external runner, so the group must offer
     // no working permission control either — inferred from the notice's own
     // meaning and the field matrix, asserted here as part of FR-026's pin.
+    const badges = expectEveryBadgeReadonly(group)
+    await expectClicksChangeNothingPastSaveWindow(badges)
+  })
+
+  it('Judge through the real parent (AgentProfile): the backend-seeded locked system agent renders a read-only Skills group (CHECK O4)', async () => {
+    // The parent derives `locked` with agentKindFlags (AgentProfile.tsx:1352;
+    // src/lib/agentKind.ts:66 — agent.locked === true, the field the gateway
+    // seeds for the named system roles) and hands it to ToolsAndPermissions
+    // (AgentProfile.tsx:1703-1708). This test walks that whole path: agent
+    // object → flags → Tools tab → Skills group census, no hand-passed prop.
+    // Its census is the same one proven able to fail by the component-level
+    // mutants (probe2: through this parent path too, the disabled mutation
+    // is caught).
+    renderJudgeProfile(JUDGE_AGENT)
+    await screen.findByText('Judge')
+    const trigger = screen.getByTestId('tab-tools')
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'Enter' })
+    fireEvent.click(trigger)
+    await readsSettled()
     const group = screen.getByTestId('skills-group')
     const badges = expectEveryBadgeReadonly(group)
-    await expectClicksChangeNothing(badges)
+    expect(badges.length).toBe(SKILLS.length * 3)
+    await expectClicksChangeNothingPastSaveWindow(badges)
+    // AgentProfile renders the profile (and its Tools tab) through a Radix
+    // portal, so the notice is asserted at document level; the Skills group
+    // the census just read came from that same portal content.
+    expect(screen.getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
   })
 
   it('instrument control — an editable Main agent has enabled skill badges and no notice (the census can fail)', async () => {
