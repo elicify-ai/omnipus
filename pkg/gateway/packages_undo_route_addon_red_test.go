@@ -39,7 +39,7 @@ func undoAddonHTTP(t *testing.T, f *undoRouteFixture, method, path, body string)
 func undoAddonReadStatus(t *testing.T, got packageHTTP, status int, code string) {
 	t.Helper()
 	if got.Code == http.StatusNotImplemented && packageErrCode(decodePackageErr(t, got.Body)) == omnpkg.CodeNotBuilt {
-		t.Fatalf("BLOCKED: single-import GET readback not implemented (BE1) — required by B8R-22/B8-S-38 and ruling 77; want HTTP %d code %q, got 501 not_built", status, code)
+		t.Fatalf("BLOCKED: single-import GET readback not implemented — required by B8R-22/B8-S-38 and ruling 77; want HTTP %d code %q, got 501 not_built", status, code)
 	}
 	require.Equal(t, status, got.Code, "B8-S-38: GET result; body=%s", got.Body)
 	if code != "" {
@@ -66,7 +66,7 @@ func undoAddonSingleEnum(t *testing.T, want string) {
 	require.True(t, gen.PackageImportStateState("committed").Valid(), "instrument: known generated state is valid")
 	require.False(t, gen.PackageImportStateState("not-a-package-state").Valid(), "instrument: enum rejects an unknown value")
 	if !gen.PackageImportStateState(want).Valid() {
-		t.Fatalf("BLOCKED: PackageImportState.state lacks %q (BE4 contract enum); BE1 must derive it from rolled_back/person/kept evidence — required by ruling 77, not a new journal state", want)
+		t.Fatalf("BLOCKED: PackageImportState.state lacks %q (BE4 contract enum); the server must derive it from rolled_back/person/kept evidence — required by ruling 77, not a new journal state", want)
 	}
 }
 
@@ -75,7 +75,7 @@ func undoAddonListEnum(t *testing.T, want string) {
 	require.True(t, gen.PackageImportSummaryState("committed").Valid(), "instrument: known list state is valid")
 	require.False(t, gen.PackageImportSummaryState("not-a-package-state").Valid(), "instrument: list enum rejects an unknown value")
 	if !gen.PackageImportSummaryState(want).Valid() {
-		t.Fatalf("BLOCKED: PackageImportSummary.state lacks %q (BE4 contract enum); BE1 server derivation is required by rulings 80/81 with ruling 79's closed equality", want)
+		t.Fatalf("BLOCKED: PackageImportSummary.state lacks %q (BE4 contract enum); server derivation is required by rulings 80/81 with ruling 79's closed equality", want)
 	}
 }
 
@@ -366,15 +366,14 @@ func TestPackageUndoAddon_AuditSuccessHasEmptyWarnings(t *testing.T) {
 	}
 }
 
-// No active-cleanup entry/pause is exposed on this base. This TEST-ONLY
-// binding must start and hold REAL runtime cleanup on this same gateway and
-// register a release/join cleanup with t; it must not just set NeedsCleanup.
-// Same-author reconciliation binds it after BE1 supplies the real path.
-var undoAddonStartRunningCleanup func(*testing.T, *undoRouteFixture) (releaseAndJoin func())
+// This TEST-ONLY binding starts real failed-apply cleanup on this same gateway
+// and pauses its final journal sync while the real runtime reservation is held.
+// It registers release/join with t; it never just sets NeedsCleanup (ruling 122).
+var undoAddonStartRunningCleanup = undoAddonRealRunningCleanup
 
 func TestPackageUndoAddon_CleanupRunningRefusesUndo(t *testing.T) {
 	if undoAddonStartRunningCleanup == nil {
-		t.Fatal("BLOCKED: real running-cleanup reservation/pause fixture not implemented (BE1) — required by B8R-22 for 409 import_in_progress; NeedsCleanup is pending work, startup recovery is not concurrent runtime cleanup")
+		t.Fatal("BLOCKED: running-cleanup test fixture binding is unavailable — required by B8R-22/ruling 122 point 3 for 409 import_in_progress; NeedsCleanup is pending work, startup recovery is not concurrent runtime cleanup")
 	}
 	f := newUndoRouteFixture(t, 1)
 	release := undoAddonStartRunningCleanup(t, f)
@@ -446,13 +445,14 @@ type undoAddonUnverifiedSetup struct {
 // to call RunContext.KeepUnverified. Person mode returns a real committed
 // import with one removable agent; automatic mode returns a real staged bundle
 // whose later apply step fails after those additions. Never return wire results
-// or replace the route/loop. BE1's KeepUnverified API does not exist on this base.
+// or replace the route/loop. Ruling 122 assigns the remaining test binding to
+// the test author, not to the already-built KeepUnverified production API.
 var undoAddonBuildUnverified func(t *testing.T, automatic bool, paths []string) undoAddonUnverifiedSetup
 
 func undoAddonUnverified(t *testing.T, automatic bool, count int) (undoAddonUnverifiedSetup, []string) {
 	t.Helper()
 	if undoAddonBuildUnverified == nil {
-		t.Fatal("BLOCKED: RunContext.KeepUnverified (BE1) not implemented; no real-kind unverified-file fixture can bind — required by ruling 78 / B5-R5-03; BE4 Undo leftovers and both answers' leftover_count carriers are also pending (ruling 80)")
+		t.Fatal("BLOCKED: real-kind unverified-file test fixture is not bound — required by ruling 78/B5-R5-03 and ruling 122 point 3; this guard checks the test binding, not production KeepUnverified availability")
 	}
 	paths := make([]string, count)
 	for i := range paths {
