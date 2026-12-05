@@ -319,6 +319,41 @@ function clearFinishedAt(key: string): void {
   finishedObservedAtMap.delete(key)
 }
 
+/**
+ * F-a (founder follow-up, 2026-12-05): how long a finished background command
+ * keeps the Commands pill visible once nothing is running any more.
+ *
+ * A successfully-finished command used to leave the Activity bar completely
+ * unmounted — `showCommands` counted still-running commands and retained
+ * failures but not a fresh success — so the just-finished command's done row
+ * in the panel was unreachable the moment the poll returned (VA-11c on
+ * e305184d1). Now the pill stays as "N finished" for this window after the
+ * client OBSERVED the finish — the same recency signal `finishedObservedAtMap`
+ * already provides for merge ordering — and the bar unmounts again once it
+ * passes, preserving Fix 1's "glance, not a permanent history browser" idle
+ * intent for the quiet case. Deliberate stops ('cancelled') window the same
+ * way; failures keep Fix 1's permanent-at-idle retention and are never
+ * windowed.
+ *
+ * After a reload the transcript-derived finished rows are re-stamped at first
+ * observation (see `finishedObservedAtMap`'s doc comment), so the window
+ * restarts on reload — the done row stays readable after a reload the same
+ * way it was live.
+ */
+export const FINISHED_COMMAND_RETENTION_MS = 5 * 60_000
+
+/**
+ * True when `key`'s finish was observed within FINISHED_COMMAND_RETENTION_MS
+ * of `now` (see the constant's doc comment). Callers pass keys from
+ * `recentlyFinished` only — those are stamped in the same render pass that
+ * produced the list, so a missing stamp (never expected) reads as expired
+ * rather than holding the pill forever.
+ */
+export function finishedObservedWithinRetention(key: string, now: number): boolean {
+  const at = finishedObservedAtMap.get(key)
+  return at !== undefined && now - at < FINISHED_COMMAND_RETENTION_MS
+}
+
 /** A finished `ActivityItem` plus its recency signal, pending merge. */
 interface FinishedCandidate {
   item: ActivityItem

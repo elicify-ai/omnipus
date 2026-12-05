@@ -34,10 +34,18 @@
 // NUMBER is runningChildren (ADR-091 FR-E-005 — lifecycleState 'running'
 // only, so bash and queued children are not counted). A judge verdict is
 // not an agent failure, even when the goal was missed (status 'error').
-// Commands mounts for background bash, or a retained bash failure. Each
-// pill also stays while the panel it opened is still open. Commands opens
-// that same panel scrolled to the background-commands section, or to the
-// retained failed command when none are still running.
+// Commands mounts for background bash, a retained bash failure, or (F-a,
+// 2026-12-05) a background command whose SUCCESSFUL finish (or deliberate
+// stop) the client observed within FINISHED_COMMAND_RETENTION_MS — five
+// minutes, documented in useRunningActivity.ts — shown as "N finished", so a
+// just-finished command's done row stays readable after nothing is running
+// any more (VA-11c on e305184d1: after one poll the pill vanished and the
+// done row in the panel became unreachable). Once the window passes with
+// nothing running and no failure retained, the quiet idle case unmounts the
+// bar again exactly as before. Each pill also stays while the panel it
+// opened is still open. Commands opens that same panel scrolled to the
+// background-commands section, or to the retained failed command when none
+// are still running.
 
 import { useState, type ReactNode } from 'react'
 import { ArrowsClockwise, CaretRight } from '@phosphor-icons/react'
@@ -45,7 +53,7 @@ import { ActivityAvatar } from './ActivityAvatar'
 import { AvatarStack } from '@/components/ui/avatar-stack'
 import { ActivityPanel } from './ActivityPanel'
 import { Button } from '@/components/ui/button'
-import { useRunningActivity } from '@/hooks/useRunningActivity'
+import { finishedObservedWithinRetention, useRunningActivity } from '@/hooks/useRunningActivity'
 import type { ActivityItem } from '@/hooks/useRunningActivity'
 import { statusDot } from '@/lib/toolStatusConfig'
 
@@ -150,9 +158,23 @@ export function ActivityBar() {
   // and the old `kind !== 'bash'` filter counted it as an agent failure.
   const failedAgents = recentlyFinished.filter((item) => item.kind === 'agent' && isFailedStatus(item.status))
   const failedCommands = recentlyFinished.filter((item) => item.kind === 'bash' && isFailedStatus(item.status))
+  // F-a (2026-12-05): successfully-finished (or deliberately stopped)
+  // background commands whose finish was observed within the retention
+  // window. Date.now() is re-read every render — the hook's 1 Hz tick
+  // guarantees the window re-evaluates, so the pill expires on its own.
+  const recentFinishedCommands = recentlyFinished.filter(
+    (item) =>
+      item.kind === 'bash' &&
+      !isFailedStatus(item.status) &&
+      finishedObservedWithinRetention(item.key, Date.now()),
+  )
 
   const showAgents = agentOpen || failedAgents.length > 0 || (panelOpen && heldByPanel === 'agents')
-  const showCommands = bashRunning > 0 || failedCommands.length > 0 || (panelOpen && heldByPanel === 'commands')
+  const showCommands =
+    bashRunning > 0 ||
+    failedCommands.length > 0 ||
+    recentFinishedCommands.length > 0 ||
+    (panelOpen && heldByPanel === 'commands')
   if (!showAgents && !showCommands) return null
 
   const agentLabel = activityLabel(
@@ -165,7 +187,10 @@ export function ActivityBar() {
     bashRunning,
     `${bashRunning} background ${bashRunning === 1 ? 'command' : 'commands'}`,
     failedCommands.length,
-    'Activity',
+    // F-a: a retained fresh finish is the idle text — "N finished" — so the
+    // pill names what it is holding the bar open for. Still beats plain
+    // "Activity"; a retained failure wins over it via failedCount above.
+    recentFinishedCommands.length > 0 ? `${recentFinishedCommands.length} finished` : 'Activity',
   )
 
   const stackItems = runningChildItems.slice(0, MAX_STACK_AVATARS)
