@@ -2271,7 +2271,24 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                   draft.isStreaming = true
                 }
                 if (!existingTC || existingTC.status === 'running') {
-                  draft.toolCalls[frame.call_id] = { id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running' }
+                  // R4 (fix round 2): a call replayed from saved history
+                  // carries its source record's provenance — savedFromHistory
+                  // whenever the carrier names a history origin (this frame
+                  // exists because a record was persisted), savedAt only when
+                  // that origin carries the record's write time. A saved
+                  // carrier without a readable time anchors the finished
+                  // window as already expired — never the wall clock, never a
+                  // neighbouring record's time. Live frames have no
+                  // history_origin and stay unmarked (first-observation
+                  // anchor, as before). The result frame only mutates fields,
+                  // so the stamp survives it.
+                  const origin = frame.history_origin
+                  draft.toolCalls[frame.call_id] = {
+                    id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
+                    ...(origin
+                      ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
+                      : {}),
+                  }
                 }
                 if (!orderHasCall && !alreadyBaked) draft.toolCallOrder.push(frame.call_id)
                 if (existingSnapshot === undefined && !alreadyBaked) {

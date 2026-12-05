@@ -357,7 +357,11 @@ export function ActivityPanel({
   // 1-second activity refresh does not yank the panel back to the top.
   const scrolledNonce = useRef<number | null>(null)
   const { queued, waiting, active, commands } = partitionRunning(running)
-  const runningCount = active.length + commands.length
+  // R2 (fix round 2): the header badge answers "how many are running", so an
+  // unresolved command (status 'unknown' — its only observed result failed
+  // the schema) must not be counted as one. It still lists in the Background
+  // commands section with its own honest 'unknown' status row.
+  const runningCount = active.length + commands.filter((item) => item.status === 'running').length
   const isEmpty = running.length === 0 && recentlyFinished.length === 0
   // A retained failure keeps the Commands pill up after the command has left
   // "running", so it is not in the commands section. The first such row is

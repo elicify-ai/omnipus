@@ -153,7 +153,13 @@ export function ActivityBar() {
   const agentOpen = running.some((item) => item.kind === 'agent') ||
     recentlyFinished.some((item) => item.kind === 'agent' && item.lifecycleState === 'stopped')
   const queuedAgents = running.filter((item) => item.kind === 'agent' && item.lifecycleState === 'queued').length
-  const bashRunning = running.filter((item) => item.kind === 'bash').length
+  // R2 (fix round 2): only a session whose status is literally 'running'
+  // counts as a running command. An unresolved row (status 'unknown' — its
+  // only observed result failed the schema) is open work that holds the pill
+  // open on its own, but must never be counted — or labelled — as running
+  // or as finished.
+  const bashRunning = running.filter((item) => item.kind === 'bash' && item.status === 'running').length
+  const unresolvedCommands = running.filter((item) => item.kind === 'bash' && item.status === 'unknown').length
   // kind === 'agent' on purpose. An unmet judge verdict is also status 'error',
   // and the old `kind !== 'bash'` filter counted it as an agent failure.
   const failedAgents = recentlyFinished.filter((item) => item.kind === 'agent' && isFailedStatus(item.status))
@@ -172,6 +178,7 @@ export function ActivityBar() {
   const showAgents = agentOpen || failedAgents.length > 0 || (panelOpen && heldByPanel === 'agents')
   const showCommands =
     bashRunning > 0 ||
+    unresolvedCommands > 0 ||
     failedCommands.length > 0 ||
     recentFinishedCommands.length > 0 ||
     (panelOpen && heldByPanel === 'commands')
@@ -190,7 +197,14 @@ export function ActivityBar() {
     // F-a: a retained fresh finish is the idle text — "N finished" — so the
     // pill names what it is holding the bar open for. Still beats plain
     // "Activity"; a retained failure wins over it via failedCount above.
-    recentFinishedCommands.length > 0 ? `${recentFinishedCommands.length} finished` : 'Activity',
+    // R2: an unresolved command outranks both — its honest label is
+    // "N unknown", never a finished count (unreadable status is unresolved,
+    // not completed) — and holds the pill open without a window.
+    unresolvedCommands > 0
+      ? `${unresolvedCommands} unknown`
+      : recentFinishedCommands.length > 0
+        ? `${recentFinishedCommands.length} finished`
+        : 'Activity',
   )
 
   const stackItems = runningChildItems.slice(0, MAX_STACK_AVATARS)
