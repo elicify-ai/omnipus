@@ -935,6 +935,12 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	} else {
 		fields["removed_with_work"] = work
 	}
+	if p.kinds != nil {
+		// CA ruling 114: the credentials the undo deleted, names only.
+		if names := p.kinds.host.credentialsDeleted(); names != "" {
+			fields["credentials_deleted"] = names
+		}
+	}
 	if err := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); err != nil {
 		slog.Error("packages: audit of an undone import failed", "staging_id", p.stagingID, "error", err)
 	}

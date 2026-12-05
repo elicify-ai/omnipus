@@ -102,7 +102,7 @@ func (d packageHostDeps) needsRunning() error {
 // the boot config object, and deps.configWriter is normally bootConfigWriter
 // over the same object. A nil deps.run becomes one empty RunContext, so Run
 // always returns the same pointer.
-func newBootPackageHost(deps packageHostDeps) omnpkg.Host {
+func newBootPackageHost(deps packageHostDeps) *packageHost {
 	if deps.run == nil {
 		deps.run = &omnpkg.RunContext{}
 	}

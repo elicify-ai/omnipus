@@ -22,6 +22,8 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -48,6 +50,10 @@ type packageHost struct {
 	// checkpoint persists the import journal with the loop's current items
 	// (S8 W2); set by the apply's loop, nil outside an apply.
 	checkpoint func() error
+	// credsMu guards credsDeleted: every name a done DeleteCredentials made
+	// absent, for the undo audit (CA ruling 114).
+	credsMu      sync.Mutex
+	credsDeleted map[string]bool
 }
 
 var _ omnpkg.Host = (*packageHost)(nil)
@@ -276,7 +282,33 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 			return omnpkg.WriteResult{Persistence: persistence}, fmt.Errorf("delete credential %q: %w", name, err)
 		}
 	}
+	h.credsMu.Lock()
+	if h.credsDeleted == nil {
+		h.credsDeleted = make(map[string]bool, len(seen))
+	}
+	for name := range seen {
+		h.credsDeleted[name] = true
+	}
+	h.credsMu.Unlock()
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
+}
+
+// credentialsDeleted is the audit value of every name a done
+// DeleteCredentials of this Host made absent: sorted and comma-joined, ""
+// when none (CA ruling 114; the caller then omits the field). Names only,
+// never a value.
+func (h *packageHost) credentialsDeleted() string {
+	if h == nil {
+		return ""
+	}
+	h.credsMu.Lock()
+	defer h.credsMu.Unlock()
+	names := make([]string, 0, len(h.credsDeleted))
+	for name := range h.credsDeleted {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return strings.Join(names, ",")
 }
 
 // CredentialInUse reports whether the running config references name

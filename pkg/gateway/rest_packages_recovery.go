@@ -138,7 +138,10 @@ type packageRecoveryOps struct {
 	home string
 	cfg  *config.Config
 	// hostDeps are the deps of the Host HostFor builds per journal.
-	hostDeps   packageHostDeps
+	hostDeps packageHostDeps
+	// hosts are the Hosts HostFor built, by staging ID, for the
+	// credentials_deleted field of the audit entry (CA ruling 114).
+	hosts      map[string]*packageHost
 	auditWrite packageRecoveryAuditWrite
 	logger     *audit.Logger // opened on first use when auditWrite is nil and audit is on
 	// sessions returns the one shared session store, for removing an agent an
@@ -154,7 +157,12 @@ func (o *packageRecoveryOps) HostFor(dir string) omnpkg.Host {
 	deps := o.hostDeps
 	deps.journalDir = dir
 	deps.run = &omnpkg.RunContext{}
-	return newBootPackageHost(deps)
+	h := newBootPackageHost(deps)
+	if o.hosts == nil {
+		o.hosts = map[string]*packageHost{}
+	}
+	o.hosts[filepath.Base(dir)] = h
+	return h
 }
 
 func (o *packageRecoveryOps) store() *agentstore.Store { return agentstore.New(o.home) }
@@ -287,6 +295,10 @@ func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message str
 	fields := map[string]any{"outcome": outcome, "staging_id": stagingID, "message": message}
 	if count > 0 {
 		fields["leftovers"], fields["leftover_count"] = append([]string{}, listed...), count
+	}
+	// CA ruling 114: the credentials this recovery's undo deleted, names only.
+	if names := o.hosts[stagingID].credentialsDeleted(); names != "" {
+		fields["credentials_deleted"] = names
 	}
 	if o.auditWrite != nil {
 		return o.auditWrite(agentID, fields)
