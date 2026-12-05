@@ -38,16 +38,17 @@ Native install:
 curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/install.sh | sh
 ```
 
-The installer also installs two optional document components: LibreOffice 26.8 and the PDF renderer. Each is a separate download, checked against the release's `checksums.txt` before anything is installed. They go next to the binary: on Linux under `share/omnipus/` beside the install folder's parent (for the default `/usr/local/bin`, that is `/usr/local/share/omnipus/office` and `…/pdfium`), on macOS beside the install folder (`/usr/local/office` and `/usr/local/pdfium`). On Linux the installer also installs the system libraries LibreOffice needs, with `apt-get` or `dnf`.
+The installer also installs two optional document components: LibreOffice 26.8 and the PDF renderer. Each is a separate download, checked against the release's `checksums.txt` before anything is installed. They go next to the binary: on Linux under `share/omnipus/` beside the install folder's parent (for the default `/usr/local/bin`, that is `/usr/local/share/omnipus/office` and `…/pdfium`), on macOS beside the install folder (`/usr/local/office` and `/usr/local/pdfium`). On Linux the installer also installs the system libraries Chrome needs, and fonts, with `apt-get` or `dnf`.
 
-To leave a component out, pass an option after `sh -s --`:
+To leave the PDF renderer out, pass an option after `sh -s --`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/install.sh | sh -s -- --without-office
 curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/install.sh | sh -s -- --without-pdf-renderer
 ```
 
-Word, Excel and PowerPoint files open in the Library in your own browser, and an agent's page images of them are drawn by the built-in browser. Neither needs LibreOffice; LibreOffice is used only if a release switches a format back to the older conversion, and in this version none is. Page images of PDF files need the PDF renderer; without it, agents still get the PDF or its text but no page images. Running the installer again follows your latest choice: a component you leave out is removed if an earlier run installed it. On Linux, a LibreOffice you install yourself can be registered only from a folder inside Omnipus's own folder (for the default install folder, `/usr/local/share/omnipus`). Details are in [documents.md](documents.md).
+LibreOffice is always installed; there is no option to leave it out. An installer run with `--without-office` stops with `unknown option '--without-office' (supported: --without-pdf-renderer)` and installs nothing.
+
+Word, Excel and PowerPoint files open in the Library in your own browser, and an agent's page images of them are drawn by the built-in browser. Neither needs LibreOffice; LibreOffice is used only if a release switches a format back to the older conversion, and in this version none is. Page images of PDF files need the PDF renderer; without it, agents still get the PDF or its text but no page images. Running the installer again follows your latest choice: a PDF renderer you leave out is removed if an earlier run installed it. On Linux, a LibreOffice you install yourself can be registered only from a folder inside Omnipus's own folder (for the default install folder, `/usr/local/share/omnipus`). Details are in [documents.md](documents.md).
 
 Docker:
 
@@ -80,9 +81,9 @@ The check on screen 4 runs when you pick a model, or when you press its Check co
 - **Port 5000 is a popular port.** The macOS AirPlay receiver and many dev tools use it. If it is taken, pick another port with `gateway.port` in the config, or the `OMNIPUS_GATEWAY_PORT` variable, and open that instead. [troubleshooting](troubleshooting.md) walks through it.
 - **Keep the address private until setup is done.** Whoever completes the wizard owns the install. The default binding, and the Docker command above, keep it reachable only from your own machine.
 - **The installer covers four platforms.** Linux x86-64, Linux ARM64, Apple-Silicon Macs and Intel Macs. Windows uses the Docker image instead.
-- **The default install is large.** LibreOffice is several hundred megabytes. Use `--without-office` if you do not need the older LibreOffice conversion; current Word, Excel and PowerPoint previews do not use it.
+- **The install is large.** LibreOffice is several hundred megabytes, and the installer always installs it. Current Word, Excel and PowerPoint previews do not use it.
 - **Back up the master key.** Omnipus encrypts every secret it stores. The encryption key is `master.key`, inside the data directory: `~/.omnipus/` natively, the mounted `./data` folder with Docker. Lose it and every stored credential is unrecoverable.
-- **The published Docker image has no browser.** Agents that browse the web need the larger image you build yourself — see [docker.md](docker.md).
+- **The published ARM64 Docker image has no browser.** The x86-64 image carries Chrome; on ARM64, agents that browse the web need the larger image you build yourself — see [docker.md](docker.md).
 
 ## Related pages
 

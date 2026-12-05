@@ -26,14 +26,14 @@ Two `Dockerfile`s ship in `docker/`. They are not two flavours of the same build
 
 | Image | Dockerfile | How it is built | Browser tools | Python / Node MCP |
 |---|---|---|---|---|
-| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with LibreOffice and the PDF renderer for document previews, the libraries LibreOffice needs, and a basic font set | No | No |
+| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with the release's own Chrome-for-Testing (x86-64 only), LibreOffice and the PDF renderer for document previews, the system libraries Chrome needs, and a basic font set | x86-64: yes — the release's bundled Chrome-for-Testing. ARM64: no | No |
 | **Heavy** — build it yourself | [`docker/Dockerfile.heavy`](../docker/Dockerfile.heavy) | Builds the SPA and the Go binary from source, then layers a full browser and scripting runtime | Yes — bundled Chrome-for-Testing | Yes — Node 24, Python 3, `uv`/`uvx`, `git`, `jq` |
 
 ### One image is the intent, not yet the reality
 
 ADR-067 decided the project should ship **one** container image, the heavy one. That decision is recorded, and part of it has landed — but the consolidation is not finished, and this guide describes what exists today rather than what is planned:
 
-- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry LibreOffice and the PDF renderer for document previews (see "Document previews in the published image" below); it still has no browser and no Python or Node.
+- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry LibreOffice and the PDF renderer for document previews (see "Document previews in the published image" below). The x86-64 image also carries a browser (see "The published image and browser tools"); it still has no Python or Node.
 - `Dockerfile.heavy` is still **build-it-yourself**. Nothing publishes it.
 - Merging the two is genuine redesign work, not a path swap: goreleaser's container model copies an already-built binary, while the heavy image compiles its own. A single Dockerfile would have to accept goreleaser's prebuilt binary *and* carry the heavy runtime. That is tracked as follow-up work. See ADR-067 §10.1.
 
@@ -61,15 +61,15 @@ The former `-full` variants of these targets were deleted along with the Dockerf
 
 ### The published image and browser tools
 
-The published image (`ghcr.io/elicify-ai/omnipus:latest`) contains **no browser**. Without one, the entire `browser.*` tool family (`browser.navigate`, `browser.screenshot`, `browser.read_content`, `browser.console_logs`, `browser.action`) will not work, nor will `web_serve` dev-server previews, nor any skill or MCP server that shells out to a system Chrome.
+The x86-64 published image (`ghcr.io/elicify-ai/omnipus:latest`) carries the same Chrome-for-Testing that the release's `.tar.gz` archives and `.deb` / `.rpm` packages ship, in `/usr/local/chromium` with its `chrome.sha256`, plus the system libraries Chrome needs. Omnipus finds it there on its own, checks it against `chrome.sha256` and does not download a second one. The `browser.*` tools, `web_serve` dev-server previews and Office page pictures use it.
 
-It also does not carry the bundled Chrome-for-Testing payload that the `.tar.gz` archives and the `.deb` / `.rpm` packages ship, nor the full set of system libraries Chrome needs: the image installs only the libraries LibreOffice needs. The gateway falls through to its managed-Chromium download path on first call; do not rely on that download working inside this image. When a browser cannot start, the agent degrades to `web_fetch` and surfaces the failure inline in chat.
+The ARM64 published image has **no browser**: Chrome-for-Testing has no Linux ARM64 build. There, the `browser.*` tool family (`browser.navigate`, `browser.screenshot`, `browser.read_content`, `browser.console_logs`, `browser.action`) will not work, nor will `web_serve` dev-server previews, nor any skill or MCP server that shells out to a system Chrome, unless you point `tools.browser.exec_path` at a Chrome you add yourself. When a browser cannot start, the agent degrades to `web_fetch` and surfaces the failure inline in chat.
 
-**If you need browser tools, build the heavy image.**
+**On ARM64, if you need browser tools, build the heavy image or add a Chrome yourself.**
 
 ### Document previews in the published image
 
-The published image carries LibreOffice 26.8 and the PDF renderer, packaged and ready. PDF page images need the PDF renderer. Word, Excel and PowerPoint page images are drawn by a Chrome, not by LibreOffice, and this image has no Chrome (see "The published image and browser tools" above). Without a browser those Office previews give the agent the document's text only, and the chat shows "Page previews unavailable — no browser is available to draw the pages". LibreOffice is used only for a format a release switches back to the older PDF conversion; in this version none is.
+The published image carries LibreOffice 26.8 and the PDF renderer, packaged. PDF page images need the PDF renderer. Word, Excel and PowerPoint page images are drawn by a Chrome, not by LibreOffice: the x86-64 image has one (see "The published image and browser tools" above), the ARM64 image does not. Without a browser those Office previews give the agent the document's text only, and the chat shows "Page previews unavailable — no browser is available to draw the pages". LibreOffice is used only for a format a release switches back to the older PDF conversion; in this version none is, and the image no longer installs the extra system libraries LibreOffice needs to start.
 
 | Component | Where it is in the image |
 |---|---|
