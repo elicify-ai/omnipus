@@ -115,6 +115,19 @@ type AuthFrame struct {
 	Type  string `json:"type"`
 }
 
+// BashSessionResult — Tool-result payload of the bash tool's background-session actions: the run_in_background dispatch, poll, read and kill. It is the tool's ForLLM verbatim, carried bare in a tool_call_result frame's `result` and, after a reload, as the `text` of the saved { text } envelope on ToolCall.result. The SPA reads it in src/hooks/useRunningActivity.ts. It has no discriminator key, so it is deliberately NOT a $ref member of ToolCallResultFrame.result's oneOf: it matches the object catch-all, and a $ref would make it match two branches and break the oneOf.
+type BashSessionResult struct {
+	// Absent while running and on a clean exit 0 (historic omitempty behaviour).
+	ExitCode *int `json:"exitCode,omitempty"`
+	// Drained output (read action only); absent when empty.
+	Output    *string `json:"output,omitempty"`
+	SessionId string  `json:"sessionId"`
+	// When the background command started, Unix seconds (ProcessSession.StartTime). Optional: results saved before this field existed have none.
+	StartedAt *int64 `json:"startedAt,omitempty"`
+	// pkg/tools/session.go SessionStatus: running | done | timeout | killed | canceled. Kept as an open string, not an enum, because the SPA maps an unrecognised status to a visible failure instead of dropping the row (useRunningActivity.ts::mapBashSessionStatus default branch).
+	Status string `json:"status"`
+}
+
 // BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for control-lock and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
 type BrowserAttachFrame struct {
 	AgentId string `json:"agent_id"`

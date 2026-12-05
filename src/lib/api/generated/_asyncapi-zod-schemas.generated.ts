@@ -536,6 +536,16 @@ export const HistoryResultPreview = z
   })
   .strict();
 
+export const BashSessionResult = z
+  .object({
+    sessionId: z.string().min(1),
+    status: z.string().min(1),
+    exitCode: z.number().int().optional(),
+    output: z.string().optional(),
+    startedAt: z.number().int().min(1).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),

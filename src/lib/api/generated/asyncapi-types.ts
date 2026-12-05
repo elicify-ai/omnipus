@@ -526,6 +526,14 @@ export interface HistoryResultPreview {
   preview: string;
 }
 
+export interface BashSessionResult {
+  sessionId: string;
+  status: string;
+  exitCode?: number;
+  output?: string;
+  startedAt?: number;
+}
+
 export interface DelegationFailure {
   error: "delegation_denied";
   reason: string;
