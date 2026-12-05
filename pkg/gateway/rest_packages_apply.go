@@ -88,9 +88,13 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 	// Landing 1 base (BASE-19, r3 I15): POST …/{id}/preview is the replan
 	// (replanPackageImport, B8); the interface commit answers 501 not_built.
 	// Other methods keep the landed answers below.
-	// Founder Q128: POST …/{id}/undo is "Undo this import" (undoPackageImport);
-	// the interface commit answers 501 not_built.
+	// Founder Q128: POST …/{id}/undo is "Undo this import" (undoPackageImport,
+	// rest_packages_undo.go).
 	if id, sub, _ := strings.Cut(rest, "/"); id != "" && (sub == "preview" || sub == "undo") && r.Method == http.MethodPost {
+		if sub == "undo" {
+			a.handlePackageImportUndo(w, r)
+			return
+		}
 		writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
 		return
 	}
