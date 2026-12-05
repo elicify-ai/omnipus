@@ -21,33 +21,29 @@ const editionRoutePrefix = "/api/v1/"
 // editionRouteRegistrar is the main mux as registerEditionRoutes needs it:
 // it must be able to tell whether a path is already served, because
 // RegisterHTTPHandler replaces an existing pattern silently and an exact
-// pattern takes a path away from a prefix handler.
+// pattern takes a path away from a prefix handler, and whether a subtree
+// pattern would surround routes already registered under it.
 type editionRouteRegistrar interface {
 	RegisterHTTPHandler(pattern string, handler http.Handler)
 	ServesHTTPPath(path string) bool
+	HasPatternUnder(prefix string) bool
 }
 
 // registerEditionRoutes registers the routes contributed with
 // RegisterEditionRoutes. It runs after every exact engine route is
 // registered, so a path the engine already serves, exactly or under one of
-// its prefixes, is refused rather than taken over. With nothing registered
-// it registers nothing.
-func (a *restAPI) registerEditionRoutes(cm editionRouteRegistrar) {
+// its prefixes, is refused rather than taken over. It stops at the first
+// route it refuses and returns why, and boot then fails with that error.
+// With nothing registered it registers nothing.
+func (a *restAPI) registerEditionRoutes(cm editionRouteRegistrar) error {
 	if len(editionRouteBuilders) == 0 {
-		return
+		return nil
 	}
 	h := a.signInHost()
 	for _, build := range editionRouteBuilders {
 		for _, rt := range build(h) {
-			switch {
-			case !strings.HasPrefix(rt.Path, editionRoutePrefix) || rt.Path == editionRoutePrefix:
-				panic(fmt.Sprintf("gateway: edition route %q is not below %s", rt.Path, editionRoutePrefix))
-			case rt.Handler == nil:
-				panic(fmt.Sprintf("gateway: edition route %q has no handler", rt.Path))
-			case rt.CSRFExempt:
-				panic(fmt.Sprintf("gateway: edition route %q asks to be CSRF-exempt; edition routes keep CSRF protection", rt.Path))
-			case cm.ServesHTTPPath(rt.Path):
-				panic(fmt.Sprintf("gateway: edition route %q is already served by a registered route", rt.Path))
+			if err := checkEditionRoute(cm, rt); err != nil {
+				return err
 			}
 			cm.RegisterHTTPHandler(rt.Path, a.wrapRoute(authRoute{
 				path:    rt.Path,
@@ -56,4 +52,27 @@ func (a *restAPI) registerEditionRoutes(cm editionRouteRegistrar) {
 			}))
 		}
 	}
+	return nil
+}
+
+// checkEditionRoute returns why rt may not be registered, or nil.
+func checkEditionRoute(cm editionRouteRegistrar, rt ProviderRoute) error {
+	switch {
+	case !strings.HasPrefix(rt.Path, editionRoutePrefix) || rt.Path == editionRoutePrefix:
+		return fmt.Errorf("edition route %q is not below %s", rt.Path, editionRoutePrefix)
+	case rt.Handler == nil:
+		return fmt.Errorf("edition route %q has no handler", rt.Path)
+	case rt.CSRFExempt:
+		return fmt.Errorf("edition route %q asks to be CSRF-exempt; edition routes keep CSRF protection", rt.Path)
+	case rt.Wrap != ProviderRouteRequireSession && rt.Wrap != ProviderRouteBare:
+		// ProviderRouteOptionalAuth is the zero value, so this also refuses a
+		// route that leaves Wrap unset: an edition route never opens by default.
+		return fmt.Errorf("edition route %q must set Wrap to ProviderRouteRequireSession or ProviderRouteBare; "+
+			"an unset Wrap is ProviderRouteOptionalAuth, which edition routes do not accept", rt.Path)
+	case cm.ServesHTTPPath(rt.Path):
+		return fmt.Errorf("edition route %q is already served by a registered route", rt.Path)
+	case strings.HasSuffix(rt.Path, "/") && cm.HasPatternUnder(rt.Path):
+		return fmt.Errorf("edition route %q is a subtree over routes already registered under it", rt.Path)
+	}
+	return nil
 }

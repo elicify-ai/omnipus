@@ -238,3 +238,24 @@ func TestDynamicServeMuxDispatchTable(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerHasPatternUnder(t *testing.T) {
+	m := &Manager{}
+	if m.HasPatternUnder("/api/v1/auth/") {
+		t.Fatal("a manager with no mux has no patterns")
+	}
+	m.mux = newDynamicServeMux()
+	m.RegisterHTTPHandler("/api/v1/auth/login", http.NotFoundHandler())
+	m.RegisterHTTPHandler("/api/v1/sessions/", http.NotFoundHandler())
+	for prefix, want := range map[string]bool{
+		"/api/v1/auth/":     true,
+		"/api/v1/":          true,
+		"/api/v1/sessions/": true,
+		"/api/v1/authx/":    false,
+		"/api/v1/edition/":  false,
+	} {
+		if got := m.HasPatternUnder(prefix); got != want {
+			t.Errorf("HasPatternUnder(%q) = %v, want %v", prefix, got, want)
+		}
+	}
+}

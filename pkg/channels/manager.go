@@ -1143,6 +1143,14 @@ func (m *Manager) ServesHTTPPath(path string) bool {
 	return m.mux != nil && m.mux.serves(path)
 }
 
+// HasPatternUnder reports whether any pattern registered on the shared mux
+// starts with prefix. A subtree pattern (one ending in "/") takes every
+// otherwise unmatched path below it, so a caller about to register prefix as
+// a subtree checks here for routes it would surround.
+func (m *Manager) HasPatternUnder(prefix string) bool {
+	return m.mux != nil && m.mux.hasPatternUnder(prefix)
+}
+
 // unregisterChannelHTTPHandler removes the webhook/health handlers for a
 // single channel from m.mux.
 func (m *Manager) unregisterChannelHTTPHandler(name string, ch Channel) {

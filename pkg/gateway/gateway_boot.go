@@ -1550,9 +1550,11 @@ func (stg *setupAndStartServicesState) prepareListener() (*services, bool, error
 
 	// Routes contributed with RegisterEditionRoutes (edition_routes.go):
 	// registered after every exact engine route so a path collision is
-	// refused at boot, and before the /api/ catch-all below. None in the
-	// open-source build.
-	stg.api.registerEditionRoutes(stg.runningServices.ChannelManager)
+	// refused, and before the /api/ catch-all below. A refused route fails
+	// boot with its reason. None in the open-source build.
+	if err := stg.api.registerEditionRoutes(stg.runningServices.ChannelManager); err != nil {
+		return nil, true, fmt.Errorf("registering edition routes: %w", err)
+	}
 
 	// Catch-all for any /api/ path not registered — returns JSON 404 instead of SPA HTML.
 	// Do not echo r.URL.Path in the response; that leaks internal routing details.

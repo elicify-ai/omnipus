@@ -71,6 +71,18 @@ func (dm *dynamicServeMux) matchLocked(path string) http.Handler {
 	return bestHandler
 }
 
+// hasPatternUnder reports whether any registered pattern starts with prefix.
+func (dm *dynamicServeMux) hasPatternUnder(prefix string) bool {
+	dm.mu.RLock()
+	defer dm.mu.RUnlock()
+	for pattern := range dm.handlers {
+		if strings.HasPrefix(pattern, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // serves reports whether a request for path would reach a registered
 // handler, by the same matching ServeHTTP uses.
 func (dm *dynamicServeMux) serves(path string) bool {
