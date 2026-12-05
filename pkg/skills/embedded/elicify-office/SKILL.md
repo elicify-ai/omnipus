@@ -66,7 +66,9 @@ person declines or the tool is unavailable, deliver a clearly marked draft and n
 missing prerequisite.
 
 `python3` on your command path is the bundled Python 3.12 that carries the document
-libraries. When a task needs a package the bundled Python lacks, use one
+libraries while the document runtime is in use; if Omnipus reports it missing or
+disabled, `python3` is whatever the host provides and the document libraries may be
+absent. When a task needs a package the bundled Python lacks, use one
 `environment_setup` run (workspace scope) whose script builds the environment inside
 its install folder and installs into it:
 `python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"`
