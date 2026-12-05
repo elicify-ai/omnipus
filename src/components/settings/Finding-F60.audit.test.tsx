@@ -87,18 +87,51 @@ describe('F60 — radios are the kit RadioGroup everywhere', () => {
   })
 })
 
-describe('F60 — selects are the kit picker everywhere', () => {
-  it('Gateway renders no native <select>; its settings pickers are kit comboboxes', async () => {
+describe('F60 — selects are one shared control with the catalogued look (main decision: selects A, SettingsSelect)', () => {
+  // SettingsSelect is the shared settings drop-down: a native <select> wearing
+  // the catalogued Select field-trigger look (same border, fill, padding,
+  // height and caret), fixed by the component — it takes no className, so no
+  // caller can restyle it. The trigger-look tokens below are that contract.
+  const TRIGGER_LOOK = [
+    'appearance-none',
+    'h-9',
+    'border-[var(--color-border)]',
+    'bg-[var(--color-surface-1)]',
+    'pl-[var(--space-2-5)]',
+    'pr-[var(--space-6)]',
+    'pointer-coarse:min-h-[var(--target-touch-minimum)]',
+  ] as const
+
+  function assertSettingsSelectLook(select: Element, where: string) {
+    const classes = Array.from(select.classList)
+    for (const token of TRIGGER_LOOK) {
+      expect(
+        classes,
+        `F60 (selects A): the ${where} drop-down must wear the catalogued SettingsSelect trigger look — missing ${token}`,
+      ).toContain(token)
+    }
+    return classes.sort()
+  }
+
+  it('the Gateway bind address and the Active transcriber drop-downs share the same SettingsSelect look', async () => {
+    const signatures: string[][] = []
     await mountSection('gateway')
-    await screen.findByRole('spinbutton', { name: 'Port' })
-    expect(
-      document.querySelector('select'),
-      'F60: audit — Gateway uses native browser selects while other sections use the custom picker; every select must be the catalogued kit Select',
-    ).toBeNull()
-    expect(
-      screen.getAllByRole('combobox').length,
-      'F60: the bind-address and log-level pickers must render as the kit Select (combobox pattern)',
-    ).toBeGreaterThanOrEqual(1)
+    const bindAddress = await screen.findByRole('combobox', { name: 'Bind address' })
+    signatures.push(assertSettingsSelectLook(bindAddress, 'Gateway bind address'))
+    cleanup()
+
+    await mountSection('providers')
+    const transcriber = await screen.findByTestId('active-transcriber')
+    signatures.push(assertSettingsSelectLook(transcriber, 'Active transcriber'))
+    cleanup()
+
+    const [first, ...rest] = signatures
+    for (const other of rest) {
+      expect(
+        other,
+        'F60 (selects A): audit — "Selects: native browser selects in Gateway" looked different from the pickers elsewhere; every settings drop-down is the shared SettingsSelect with one catalogued look',
+      ).toEqual(first)
+    }
   })
 })
 
