@@ -93,7 +93,7 @@ describe('ToolApprovalPanel — Auto pre-flight escalation explanation', () => {
     render(<ToolApprovalPanel />)
 
     const banner = screen.getByTestId('auto-escalation-explanation')
-    expect(banner).toHaveTextContent(/could not be classified/i)
+    expect(banner).toHaveTextContent(/could not read which files this command uses/i)
   })
 
   it('L1 §1.2 R6: shows no rule banner for a rule_ask card with no note (describeEscalation requires both fields)', () => {
