@@ -641,7 +641,7 @@ p8_build_documents_release() {
     cp "$stage/bin/python3" "$stage/bin/python"
     printf 'font-fixture\n' > "$stage/fonts/family.ttf"
     printf 'licence-fixture\n' > "$stage/licenses/family.txt"
-    printf '{"schema":1,"component":"documents","trust":"packaged","platform":"%s_%s","executable":"bin/python3"}\n' "$os" "$arch" > "$stage/manifest.json"
+    printf '{"schema":1,"component":"documents","trust":"packaged","platform":"%s-%s","executable":"bin/python3"}\n' "$os" "$arch" > "$stage/manifest.json"
     ( cd "$stage" && tar -czf "$base/documents_${os}_${arch}.tar.gz" manifest.json bin lib fonts licenses )
   done
 }

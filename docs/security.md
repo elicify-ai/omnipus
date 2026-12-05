@@ -488,6 +488,8 @@ When you pick **Allow for** a time on a shell approval card, you also choose how
 
 Either way, it covers that agent only and ends as described in "What a time choice covers" above; other agents still ask. **Approve Once** never remembers anything. A command rule in `config.json` is the opposite: it applies to every agent and every chat, permanently, until you edit the file again.
 
+A file prompt, a network prompt and the card for a command Omnipus could not read do not show this choice and never remember the command itself: there a time choice covers the path or the network access the card describes. On the card for an unreadable command, a **What approving does** box above the buttons says that file access applies to this run only and is never added, which addresses the command shows, which ports it can reach, and that a time choice remembers only network access, for that agent in all its chats, until it ends.
+
 The "starting with" choice is offered only for a single plain command, where approving the prefix cannot quietly cover more than you saw. It is not offered for:
 
 - a chained command (`a && b`), because the words after a prefix could belong to the next part;
