@@ -7,8 +7,9 @@
 # Not released: windows/amd64 (#113; Windows gets the PDF renderer zip for
 # registration), linux/{riscv64,loong64,arm,mipsle}.
 #
-# Office preview components (office-preview spec §10): the LibreOffice and
-# PDF renderer folders are built per platform by
+# Office preview components (office-preview spec §10) and the document
+# runtime (P8 design §7): the LibreOffice, PDF renderer and documents
+# folders are built per platform by
 # .github/workflows/office-components.yml BEFORE GoReleaser runs, and arrive
 # in build/components/ (scripts/office-pack/unpack-linux.sh lays out the Linux
 # folders). They ship as separate release downloads listed in checksums.txt,
@@ -118,8 +119,9 @@ dockers_v2:
       # install.sh and the deb/rpm dependencies below share;
       # scripts/check-office-host-libs-sync.sh).
       - scripts/office-pack/libreoffice-host-libs.env
-      # Office preview components per image platform (Dockerfile.goreleaser
-      # copies build/components/<os>_<arch>/{office,pdfium}).
+      # Office preview components and the document runtime per image
+      # platform (Dockerfile.goreleaser copies
+      # build/components/<os>_<arch>/{office,pdfium,documents}).
       - build/components/linux_amd64
       - build/components/linux_arm64
       # The release's own Chrome-for-Testing, staged once per platform by
@@ -206,6 +208,10 @@ nfpms:
       - src: build/components/linux_{{ .Arch }}/pdfium/
         dst: /usr/share/omnipus/pdfium
         type: tree
+      # Document runtime (P8 design §7): /usr/share/omnipus/documents.
+      - src: build/components/linux_{{ .Arch }}/documents/
+        dst: /usr/share/omnipus/documents
+        type: tree
     # The System Library list (scripts/office-pack/libreoffice-host-libs.env):
     # the libraries Chrome-for-Testing links against, plus fonts. Not
     # LibreOffice (founder, 5 Dec 2026). The renderer needs none.
@@ -265,7 +271,8 @@ nfpms:
 
 # install.sh reads checksums.txt (GoReleaser's default name carries the
 # version, which the installer cannot know). The Office preview component
-# files are not GoReleaser artifacts, so each one is listed by name.
+# and document runtime files are not GoReleaser artifacts, so each one is
+# listed by name.
 checksum:
   name_template: checksums.txt
   extra_files:
@@ -278,6 +285,10 @@ checksum:
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
 
 changelog:
   sort: asc
@@ -288,7 +299,8 @@ changelog:
 
 release:
   disable: '{{ isEnvSet "NIGHTLY_BUILD" }}'
-  # The Office preview components, as separate downloads (spec §10).
+  # The Office preview components (spec §10) and the document runtime (P8),
+  # as separate downloads.
   extra_files:
     - glob: ./build/components/release/office_linux_amd64.tar.gz
     - glob: ./build/components/release/office_linux_arm64.tar.gz
@@ -299,6 +311,10 @@ release:
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
   footer: >-
 
     ---

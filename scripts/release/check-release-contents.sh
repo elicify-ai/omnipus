@@ -12,6 +12,7 @@
 #       omnipus_{Linux_x86_64,Linux_arm64,Darwin_arm64,Darwin_x86_64}.tar.gz
 #       office_{linux,darwin}_{amd64,arm64}.tar.gz
 #       pdfium_{linux,darwin}_{amd64,arm64}.tar.gz, pdfium_windows_amd64.zip
+#       documents_{linux,darwin}_{amd64,arm64}.tar.gz (P8 document runtime)
 #   - checksums.txt has an entry for each, and the entry matches the file;
 #   - the main archives of the Chrome-for-Testing platforms carry the bundled
 #     Chrome (ADR-052): chromium/chrome-linux64/{chrome,chrome.sha256} in
@@ -24,9 +25,9 @@
 #   - each main archive holds the omnipus binary;
 #   - each component download holds its manifest.json and programs;
 #   - the deb/rpm packages (omnipus_{x86_64,aarch64}.{deb,rpm}) hold the
-#     binary, both components under /usr/share/omnipus and, for x86_64, the
-#     bundled Chrome;
-#   - each named Docker image holds both components under
+#     binary, the Office preview components and the document runtime under
+#     /usr/share/omnipus and, for x86_64, the bundled Chrome;
+#   - each named Docker image holds the same three components under
 #     /usr/local/share/omnipus.
 # and prints, per file, its entry count and the entries that were checked.
 #
@@ -71,7 +72,7 @@ need_tool() {
 main_archives=(omnipus_Linux_x86_64.tar.gz omnipus_Linux_arm64.tar.gz omnipus_Darwin_arm64.tar.gz omnipus_Darwin_x86_64.tar.gz)
 components=()
 for p in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
-  components+=("office_$p.tar.gz" "pdfium_$p.tar.gz")
+  components+=("office_$p.tar.gz" "pdfium_$p.tar.gz" "documents_$p.tar.gz")
 done
 components+=(pdfium_windows_amd64.zip)
 
@@ -164,6 +165,13 @@ if [ "$deep" -eq 1 ]; then
         darwin_*) require "$f" "$listing" manifest.json omnipus-pdfium libpdfium.dylib ;;
       esac
     fi
+    # P8 design §7: the document runtime's manifest and its interpreter
+    # (bin/python3 a file, bin/python a copy or a link inside the root).
+    f="documents_$p.tar.gz"
+    if [ -f "$rel/$f" ]; then
+      listing="$(list_file "$f")"
+      require "$f" "$listing" manifest.json bin/python3 bin/python fonts licenses
+    fi
   done
   f=pdfium_windows_amd64.zip
   if [ -f "$rel/$f" ]; then
@@ -184,7 +192,8 @@ if [ "$deep" -eq 1 ]; then
       listing="$(list_file "$f" | sed 's|^/||')"
       want=(usr/bin/omnipus
         usr/share/omnipus/office/manifest.json usr/share/omnipus/office/program/soffice.bin
-        usr/share/omnipus/pdfium/manifest.json usr/share/omnipus/pdfium/omnipus-pdfium)
+        usr/share/omnipus/pdfium/manifest.json usr/share/omnipus/pdfium/omnipus-pdfium
+        usr/share/omnipus/documents/manifest.json usr/share/omnipus/documents/bin/python3)
       if [ "$arch" = x86_64 ]; then
         want+=(usr/share/omnipus/chromium/chrome-linux64/chrome usr/share/omnipus/chromium/chrome-linux64/chrome.sha256)
       fi
@@ -199,7 +208,8 @@ if [ "$deep" -eq 1 ]; then
     echo "== image $image: $(grep -c . <<<"$listing") entries (depth 3)" >&2
     require "image $image" "$listing" usr/local/bin/omnipus \
       usr/local/share/omnipus/office/manifest.json usr/local/share/omnipus/office/program/soffice.bin \
-      usr/local/share/omnipus/pdfium/manifest.json usr/local/share/omnipus/pdfium/omnipus-pdfium
+      usr/local/share/omnipus/pdfium/manifest.json usr/local/share/omnipus/pdfium/omnipus-pdfium \
+      usr/local/share/omnipus/documents/manifest.json usr/local/share/omnipus/documents/bin/python3
   done
 fi
 

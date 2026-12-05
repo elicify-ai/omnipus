@@ -12,7 +12,8 @@ name: Office packaging dry run
 #   3. install      install.sh against the snapshot files on Linux and macOS
 #                   runners of both architectures, then the installed folders
 #                   are checked (manifests, fingerprints, renderer smoke,
-#                   LibreOffice start, macOS signature) and the opt-outs
+#                   LibreOffice start, macOS signature, the document runtime's
+#                   P8 smoke from its installed folder) and the opt-outs
 #   4. real-programs the real-program Office preview tests on Linux, run
 #                   against the folders install.sh installed
 #   5. windows-zip  the Windows renderer release zip, unpacked as a user
@@ -168,6 +169,7 @@ jobs:
             cp "$RUNNER_TEMP/release/omnipus_${plat}.tar.gz" \
                "$RUNNER_TEMP/release/office_${comp}.tar.gz" \
                "$RUNNER_TEMP/release/pdfium_${comp}.tar.gz" \
+               "$RUNNER_TEMP/release/documents_${comp}.tar.gz" \
                "$RUNNER_TEMP/release/checksums.txt" "$dir"/
           done
 

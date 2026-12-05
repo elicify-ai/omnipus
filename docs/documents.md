@@ -481,3 +481,31 @@ four separate document skills earlier versions shipped (`elicify-docx`,
 with Python libraries, checks the package structure with the bundled inspector
 scripts, and uses `preview_document` to look at the result. Excel formulas are
 not recalculated by Omnipus: they calculate when the workbook is opened.
+
+### What the skill needs, and how it gets installed
+
+The skill runs on its own Python with five document libraries: python-docx
+1.2.0 (Word), openpyxl 3.1.5 (Excel), python-pptx 1.0.2 (PowerPoint),
+reportlab 5.0.1 (creating PDFs) and pypdf 6.19.0 (reading and editing PDFs),
+plus one font family, DejaVu Sans, for text in any script. It needs no Node
+and no LibreOffice. Omnipus ships all of this as one component, the
+*document runtime*, installed together with Omnipus:
+
+| How you installed Omnipus | Document runtime |
+|---|---|
+| One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
+| `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
+| Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks you first. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+
+The document runtime is a separate download in each release,
+`documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
+listed in the release's `checksums.txt`; the installer refuses the whole
+install when its checksum does not match. Inside, `licenses/` holds the
+licence of the Python, of every library and of the font. On Linux the
+libraries need glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8 and
+later).
+
+Agents can read and run the document runtime but never change it: Omnipus
+checks the folder's fingerprints before using it, and does not use it at all
+while any agent has write access to that folder.
