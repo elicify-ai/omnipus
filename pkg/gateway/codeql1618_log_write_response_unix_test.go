@@ -89,7 +89,7 @@ func TestCodeQL1618_ToolResultWriteResponseLogHasSafeIdentifiers(t *testing.T) {
 			logs := captureRedactionSlog(t)
 			api := &restAPI{homePath: t.TempDir()}
 			sessionID, ref := "session-write-1618", "result-write-1618"
-			guarded := ref
+			var guarded string
 			if field == "session_id" {
 				sessionID += "\n-item"
 				guarded = sessionID

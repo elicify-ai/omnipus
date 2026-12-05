@@ -74,8 +74,12 @@ type OfficeRenderResult struct {
 	// into fixed-height slices at page proportions (ruling Q6).
 	Approximate bool
 	// Notes are extra lines for the model, in page order (the Excel "first
-	// N rows and M columns shown" line, ruling Q5).
+	// N rows and M columns shown" line, ruling Q5): none, or one per picture.
 	Notes []string
+	// NoCache is set when the pictures show values of this moment (an Excel
+	// workbook that calculated NOW, TODAY, RAND or RANDBETWEEN, or whose time
+	// budget stopped early): they are never kept in the page cache (AD-9).
+	NoCache bool
 }
 
 // OfficeRenderer draws Office files in the built-in Chrome. The gateway
@@ -95,25 +99,46 @@ func (e *BrowserMissingError) Error() string {
 	return "no browser (" + e.Detail + ")"
 }
 
-// officeRendererHolder wraps the interface so atomic.Pointer can hold it.
-type officeRendererHolder struct{ r OfficeRenderer }
+// officeRendererHolder wraps the interface so atomic.Pointer can hold it,
+// together with the generation it was installed as.
+type officeRendererHolder struct {
+	r   OfficeRenderer
+	gen uint64
+}
 
-var officeRenderer atomic.Pointer[officeRendererHolder]
+var (
+	officeRenderer atomic.Pointer[officeRendererHolder]
+	// officeRendererGen goes up at every SetOfficeRenderer call. It is the
+	// renderer part of the page-cache key on the Chrome path (AD-9, #2054
+	// ruling D2/D3): the render page is embedded in the binary and the cache
+	// lives only in memory, so pictures are reused only while the same
+	// installed renderer draws them.
+	officeRendererGen atomic.Uint64
+)
 
 // SetOfficeRenderer installs the gateway's Office renderer (nil uninstalls).
 func SetOfficeRenderer(r OfficeRenderer) {
+	gen := officeRendererGen.Add(1)
 	if r == nil {
 		officeRenderer.Store(nil)
 		return
 	}
-	officeRenderer.Store(&officeRendererHolder{r: r})
+	officeRenderer.Store(&officeRendererHolder{r: r, gen: gen})
 }
 
 func currentOfficeRenderer() OfficeRenderer {
+	r, _ := currentOfficeRendererID()
+	return r
+}
+
+// currentOfficeRendererID returns the installed renderer and its cache
+// identity, read together so a concurrent SetOfficeRenderer cannot pair one
+// renderer with another's identity.
+func currentOfficeRendererID() (OfficeRenderer, string) {
 	if h := officeRenderer.Load(); h != nil {
-		return h.r
+		return h.r, fmt.Sprintf("office-renderer#%d", h.gen)
 	}
-	return nil
+	return nil, ""
 }
 
 // noRendererDetail is the browser_missing detail when this process has no
@@ -123,12 +148,22 @@ const noRendererDetail = "this process has no built-in browser for Office page p
 
 // previewOfficeChrome fills res for an Office file through the built-in
 // Chrome. The admission's Office slot keeps it to one Office render at a
-// time (ruling Q8). Errors are MV-1 failures, as Preview's.
-func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Result) (*Result, error) {
+// time (ruling Q8). Errors are MV-1 failures, as Preview's. sum is the
+// SHA-256 of the Office file: with the renderer's identity it keys the page
+// cache (AD-9), checked before Chrome is started.
+func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Result, sum [32]byte) (*Result, error) {
 	res.OfficeText, res.Ext = true, req.Ext
 	officeText(req, res)
 
-	renderer := currentOfficeRenderer()
+	renderer, rendererID := currentOfficeRendererID()
+	key := func(page int) cacheKey {
+		return cacheKey{source: sum, page: page, settings: fmt.Sprintf("chrome%s/%d", req.Ext, MaxLongEdge), renderer: rendererID}
+	}
+	if renderer != nil && s.officeFromCache(req, res, key) {
+		res.Validity = "rendered"
+		res.MemoryUnenforced = s.memoryUnenforced
+		return res, nil
+	}
 	var out *OfficeRenderResult
 	err := error(&BrowserMissingError{Detail: noRendererDetail})
 	if renderer != nil {
@@ -138,8 +173,8 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 			Data:        req.Data,
 			MaxLongEdge: MaxLongEdge,
 			Select: func(pageCount int) (int, int, error) {
-				if err := clamp(res, pageCount, req); err != nil {
-					return 0, 0, err
+				if clampErr := clamp(res, pageCount, req); clampErr != nil {
+					return 0, 0, clampErr
 				}
 				return res.First, res.Last, nil
 			},
@@ -179,7 +214,72 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 	res.Notes = out.Notes
 	res.Validity = "rendered"
 	res.MemoryUnenforced = s.memoryUnenforced
+	if !out.NoCache {
+		s.officeToCache(req, res, key)
+	}
 	return res, nil
+}
+
+// officeFromCache fills res from the page cache when every page of the
+// request is there, and reports whether it did. The page count comes from
+// the cached first page, so the range is clamped exactly as a render would.
+func (s *Service) officeFromCache(req Request, res *Result, key func(int) cacheKey) bool {
+	first := req.First
+	if req.Default {
+		first = 1
+	}
+	_, facts, ok := s.cache.getOffice(key(first))
+	if !ok {
+		return false
+	}
+	probe := *res
+	if clamp(&probe, facts.pageCount, req) != nil {
+		return false
+	}
+	pages := make([]Page, 0, probe.Last-probe.First+1)
+	var notes []string
+	approximate := false
+	for p := probe.First; p <= probe.Last; p++ {
+		pg, f, ok := s.cache.getOffice(key(p))
+		if !ok || f.pageCount != facts.pageCount {
+			return false
+		}
+		pages = append(pages, pg)
+		if f.note != "" {
+			notes = append(notes, f.note)
+		}
+		approximate = approximate || f.approximate
+	}
+	*res = probe
+	res.Pages, res.Notes, res.Approximate = pages, notes, approximate
+	return true
+}
+
+// officeToCache keeps a successful render's pages, each with the document
+// facts a cache hit must give back. A render whose pages or notes do not
+// line up with the range is served but not kept, because a later hit could
+// not return the same result; the log says why.
+func (s *Service) officeToCache(req Request, res *Result, key func(int) cacheKey) {
+	notesPerPage := len(res.Notes) == len(res.Pages)
+	if len(res.Notes) != 0 && !notesPerPage {
+		logger.WarnCF("preview", "Office page pictures not cached: the browser returned notes that do not match its pictures",
+			map[string]any{"name": req.Name, "pictures": len(res.Pages), "notes": len(res.Notes)})
+		return
+	}
+	for i, pg := range res.Pages {
+		if pg.Number != res.First+i {
+			logger.WarnCF("preview", "Office page pictures not cached: the browser numbered a picture out of order",
+				map[string]any{"name": req.Name, "want_page": res.First + i, "got_page": pg.Number})
+			return
+		}
+	}
+	for i, pg := range res.Pages {
+		facts := officePageFacts{pageCount: res.PageCount, approximate: res.Approximate}
+		if notesPerPage {
+			facts.note = res.Notes[i]
+		}
+		s.cache.putOffice(key(pg.Number), pg, facts)
+	}
 }
 
 func pagesLen(out *OfficeRenderResult) int {
