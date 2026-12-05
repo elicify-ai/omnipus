@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ComponentType } from 'react'
@@ -120,6 +120,10 @@ beforeEach(() => {
   }))
 })
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('ToolsAndPermissions — edition mount slot', () => {
   it('renders the connectors section exactly as before when no edition module is present', async () => {
     slot.mode = 'none'
@@ -171,12 +175,11 @@ describe('ToolsAndPermissions — edition mount slot', () => {
   })
 
   it('keeps the connectors section rendered when an edition component throws', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
     slot.mode = 'throwing'
     renderTools()
     const section = await hydratedSection()
     expect(within(section).getByLabelText('Assign Docs')).toBeInTheDocument()
-    errors.mockRestore()
   })
 
   it('is not mounted when the agent has no connectors section', async () => {
