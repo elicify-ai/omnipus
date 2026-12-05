@@ -4,14 +4,15 @@
 # release folder on the machine it should install on, then checks what
 # landed:
 #
-#   1. default install: the binary, office/ and pdfium/ in the §10 folders
-#      (Linux <prefix>/share/omnipus/<slot>, macOS <prefix>/<slot>) and the
-#      bundled Chrome where the platform carries one;
+#   1. default install: the binary, office/, pdfium/ and documents/ in the
+#      §10 folders (Linux <prefix>/share/omnipus/<slot>, macOS
+#      <prefix>/<slot>) and the bundled Chrome where the platform carries one;
 #   2. the omnipus binary resolves both components as packaged and verified
 #      (internal/tools/office-manifest resolve);
 #   3. the installed renderer answers a real request and the installed
 #      LibreOffice converts a Word document to PDF (macOS: the app's code
-#      signature is still valid);
+#      signature is still valid); the installed document runtime passes the
+#      P8 smoke (tests/p8/test_native_packaging.py) from its installed folder;
 #   4. the opt-out: --without-office is refused as an unknown option and
 #      changes nothing (founder, 5 Dec 2026, Q3); --without-pdf-renderer
 #      keeps office/ and removes pdfium/;
@@ -20,7 +21,8 @@
 #
 # usage: install-check.sh <release-dir> <prefix>
 #   <release-dir> holds omnipus_<Os>_<arch>.tar.gz, office_<os>_<arch>.tar.gz,
-#   pdfium_<os>_<arch>.tar.gz and checksums.txt for this machine.
+#   pdfium_<os>_<arch>.tar.gz, documents_<os>_<arch>.tar.gz and checksums.txt
+#   for this machine.
 #   <prefix> is created; the binary goes to <prefix>/bin.
 set -euo pipefail
 
@@ -46,6 +48,7 @@ case "$(uname -m)" in
 esac
 office="$goos_root/office"
 pdfium="$goos_root/pdfium"
+documents="$goos_root/documents"
 chromium="$goos_root/chromium"
 
 run_install() { # <prefix> <release-dir> [flags]
@@ -64,6 +67,8 @@ find "$prefix" -maxdepth 4 | sort | sed "s|^$prefix|<prefix>|"
 [ -f "$office/manifest.json" ] || die "no office/manifest.json at $office"
 [ -f "$pdfium/manifest.json" ] || die "no pdfium/manifest.json at $pdfium"
 [ -x "$pdfium/omnipus-pdfium" ] || die "no renderer program at $pdfium/omnipus-pdfium"
+[ -f "$documents/manifest.json" ] || die "no documents/manifest.json at $documents"
+[ -x "$documents/bin/python3" ] || die "no document Python at $documents/bin/python3"
 if [ "$os" = linux ]; then
   soffice="$office/program/soffice"
 else
@@ -102,6 +107,10 @@ if [ "$os" = darwin ]; then
   echo "install-check: LibreOffice.app signature valid"
 fi
 
+step "document runtime passes the P8 smoke from its installed folder"
+OMNIPUS_P8_DOCUMENTS_ROOT="$documents" python3 "$repo/tests/p8/test_native_packaging.py" \
+  || die "the installed document runtime failed tests/p8/test_native_packaging.py"
+
 step "LibreOffice converts a Word document"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -119,13 +128,15 @@ if run_install "$prefix" "$rel" --without-office; then
 fi
 [ -f "$office/manifest.json" ] || die "office/ missing after a refused --without-office"
 [ -f "$pdfium/manifest.json" ] || die "pdfium/ missing after a refused --without-office"
-echo "install-check: --without-office refused, office/ and pdfium/ kept"
+[ -f "$documents/manifest.json" ] || die "documents/ missing after a refused --without-office"
+echo "install-check: --without-office refused, office/, pdfium/ and documents/ kept"
 
 step "re-run with --without-pdf-renderer"
 run_install "$prefix" "$rel" --without-pdf-renderer || die "install.sh --without-pdf-renderer exited $?"
 [ -f "$office/manifest.json" ] || die "office/ missing after --without-pdf-renderer"
 [ ! -e "$pdfium" ] || die "pdfium/ still present after --without-pdf-renderer"
-echo "install-check: office/ kept, pdfium/ removed"
+[ -f "$documents/manifest.json" ] || die "documents/ missing after --without-pdf-renderer"
+echo "install-check: office/ and documents/ kept, pdfium/ removed"
 
 # ── 5. A tampered component refuses the install ──────────────────────────────
 step "tampered office download is refused"
@@ -139,6 +150,7 @@ fi
 if [ "$os" = linux ]; then bad_root="$work/bad-prefix/share/omnipus"; else bad_root="$work/bad-prefix"; fi
 [ ! -e "$bad_root/office" ] || die "a tampered install left $bad_root/office behind"
 [ ! -e "$bad_root/pdfium" ] || die "a tampered install left $bad_root/pdfium behind"
+[ ! -e "$bad_root/documents" ] || die "a tampered install left $bad_root/documents behind"
 echo "install-check: tampered download refused, nothing installed"
 
 echo

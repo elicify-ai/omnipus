@@ -41,6 +41,9 @@ COPY build/chromium/${TARGETOS}_${TARGETARCH}/chromium /usr/local/chromium
 # <exe>/../share/omnipus/<slot> for /usr/local/bin/omnipus.
 COPY build/components/${TARGETOS}_${TARGETARCH}/office /usr/local/share/omnipus/office
 COPY build/components/${TARGETOS}_${TARGETARCH}/pdfium /usr/local/share/omnipus/pdfium
+# Document runtime (P8 design §7): the Python, libraries and font the bundled
+# office skills use, in the resolver's documents slot for /usr/local/bin/omnipus.
+COPY build/components/${TARGETOS}_${TARGETARCH}/documents /usr/local/share/omnipus/documents
 COPY docker/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh

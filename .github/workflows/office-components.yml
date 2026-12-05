@@ -1,12 +1,15 @@
 name: Office preview components
 
-# Builds the Office preview components that ship as separate release downloads
-# (office-preview spec §10, founder decisions 2026-11-19) and uploads them as
-# one artifact per platform, "office-components-<platform>", holding only the
-# release files:
+# Builds the Office preview components and the document runtime that ship as
+# separate release downloads (office-preview spec §10, founder decisions
+# 2026-11-19; P8 design §3.1 and §7) and uploads them as one artifact per
+# platform, "office-components-<platform>", holding only the release files:
 #
-#   pdfium_<os>_<arch>.tar.gz  (linux/darwin amd64/arm64)
-#   office_<os>_<arch>.tar.gz  (same four)
+#   pdfium_<os>_<arch>.tar.gz     (linux/darwin amd64/arm64)
+#   office_<os>_<arch>.tar.gz     (same four)
+#   documents_<os>_<arch>.tar.gz  (same four): Python, the document libraries
+#                                 and a font, smoke-tested on this runner by
+#                                 tests/p8/test_native_packaging.py
 #   pdfium_windows_amd64.zip
 #
 # Called by release.yml, nightly.yml and office-packaging-dryrun.yml before
@@ -102,6 +105,9 @@ jobs:
           fi
           bash scripts/office-pack/build-components.sh "${{ matrix.platform }}" \
             "$RUNNER_TEMP/office-pack" "$RUNNER_TEMP/office-pack-downloads"
+        env:
+          # The document runtime's manifest version (P8 design §7).
+          OMNIPUS_COMPONENT_VERSION: ${{ inputs.ref }}
 
       - name: List what the release files contain
         run: |
