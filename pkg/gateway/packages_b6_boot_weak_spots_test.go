@@ -14,7 +14,8 @@ func TestB6BootReconcileMCPNoAPIIsNoOp(t *testing.T) {
 	t.Log("oracle: CA110: real boot Host has nil API; boot MCP no-op must neither panic nor return an unavailable error")
 	cfg := config.DefaultConfig()
 	h := newBootPackageHost(packageHostDeps{config: func() *config.Config { return cfg }, api: nil})
-	concrete, ok := h.(*packageHost)
+	// oracle: CA ruling 120 / BE1 f73ff4a09 constructor: static return type is now *packageHost; runtime check kept only so no assertion is removed.
+	concrete, ok := any(h).(*packageHost)
 	require.True(t, ok, "exercise the real production boot constructor")
 	require.Nil(t, concrete.d.api, "no running API in boot deps")
 	require.Nil(t, concrete.a, "no legacy request API on boot Host")
@@ -31,7 +32,8 @@ func TestB6BootNilRunReusesConstructorContext(t *testing.T) {
 	t.Log("oracle: constructor RunContext contract: nil run seeds one non-nil pointer reused by every Run call")
 	cfg := config.DefaultConfig()
 	h := newBootPackageHost(packageHostDeps{config: func() *config.Config { return cfg }, run: nil, api: nil})
-	concrete, ok := h.(*packageHost)
+	// oracle: CA ruling 120 / BE1 f73ff4a09 constructor: static return type is now *packageHost; runtime check kept only so no assertion is removed.
+	concrete, ok := any(h).(*packageHost)
 	require.True(t, ok, "inspect actual constructor state before invoking Run")
 	seeded := concrete.d.run
 	require.NotNil(t, seeded, "constructor must seed nil run before the first Run call")
