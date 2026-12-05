@@ -250,12 +250,27 @@ func TestHO14_NotRunLineReachesTheOpenChatLiveAsItsOwnEntry(t *testing.T) {
 }
 
 // T4 — a Stop that drops a waiting redirect is not reported as idle: the web
-// Stop answers NO cancel_idle. Arrange: the redirect's own Stop lands turn A
-// with its FORCED stop (the terminal entry is awaited below), so the
-// person's Stop has nothing left to fire — the exact hands-on shape that
-// produced cancel_idle in the lane — while the redirect still waits with the
-// person's instruction. The redirect's own Stop is the one that landed the
-// live turn (the arrange's ordering proves it was not idle when it fired).
+// Stop answers NO cancel_idle (#2043 FR-036: the Stop touched the waiting
+// instruction, so the #1841 idle predicate must not fire). The fix counts the
+// drop into the gateway's discarded inputs (websocket_stop_scope.go::
+// requestScopedStopCounted via StopResult.RedirectsDropped); the broken head
+// counts nothing.
+//
+// Honest limitation, evidenced by run ho-red3-f5b0f818c: on the broken head
+// this arrange resolves as "the Stop waited out the hand-over and landed the
+// hand-off turn before its model call" (pendingRedirectStops' own wait,
+// stop_redirect_pending.go) — a Stop that FIRED a turn is correctly not
+// idle, so this test is green there too. The lane's cancel_idle bug shape —
+// a Stop that touches nothing but the waiting instruction, because it lands
+// in the gap between the old turn's terminal entry and the hand-off's
+// beginHandoff — is a lost race on the broken head: no landed seam freezes
+// the waiter in that gap, so a deterministic red on b7fa3a3de is not
+// achievable from outside. What THIS test pins deterministically is the
+// fixed behaviour: when the Stop DROPS the waiting redirect (the arrange's
+// fixture guard: no new turn may start), it is never answered cancel_idle.
+// Its failability against a regression (removing the RedirectsDropped
+// counting restores cancel_idle on this exact arrange) is proven by the
+// mutation check, which belongs to CHECK.
 func TestHO14_AStopDroppingAWaitingRedirectIsNotAnsweredCancelIdle(t *testing.T) {
 	p := newHO14GateProvider()
 	srv, cookie, al, _ := newIdleCancelServer(t, p)
@@ -317,8 +332,9 @@ func TestHO14_AStopDroppingAWaitingRedirectIsNotAnsweredCancelIdle(t *testing.T)
 }
 
 // T4's failed-Stop neighbour — unchanged on both heads: a Stop that is
-// refused (an empty target) keeps its error frame and never gets a
-// cancel_idle.
+// refused (an empty target) keeps its send_refused frame
+// (ws_send_origin.go::refuseSend — reason frame_malformed, echoing the
+// refused cancel) and never gets a cancel_idle.
 func TestHO14_ARefusedStopKeepsItsErrorFrameAndNoCancelIdle(t *testing.T) {
 	p := newHO14GateProvider()
 	srv, cookie, _, _ := newIdleCancelServer(t, p)
@@ -334,17 +350,21 @@ func TestHO14_ARefusedStopKeepsItsErrorFrameAndNoCancelIdle(t *testing.T) {
 	}), "the refused cancel frame is sent")
 	frames := ho14CollectFrames(t, conn, 2*time.Second)
 
-	errors, idle := 0, 0
+	refusals, idle := 0, 0
 	for _, raw := range frames {
 		var peek ho14FramePeek
 		require.NoError(t, json.Unmarshal(raw, &peek), "every frame parses")
 		switch peek.Type {
-		case string(generated.WsFrameTypeError):
-			errors++
+		case string(generated.WsFrameTypeSendRefused):
+			var rf generated.SendRefusedFrame
+			require.NoError(t, json.Unmarshal(raw, &rf))
+			if rf.Reason == sendRefusedFrameMalformed && rf.RefusedFrame == "cancel" {
+				refusals++
+			}
 		case string(generated.WsFrameTypeCancelIdle):
 			idle++
 		}
 	}
-	require.Equal(t, 1, errors, "the refused Stop keeps its error frame (cancel requires session_id)")
+	require.Equal(t, 1, refusals, "the refused Stop keeps its send_refused frame (cancel requires session_id)")
 	require.Equal(t, 0, idle, "a refused Stop is never answered cancel_idle")
 }
