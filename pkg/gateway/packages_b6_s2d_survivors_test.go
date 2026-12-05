@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
@@ -97,11 +98,35 @@ func TestB6HostS2DR1aPropagatesRealPassFailure(t *testing.T) {
 	require.NoError(t, f.host.ReconcileMCP(), "R1a positive control: a valid empty pass is not permanently failed")
 }
 
-// oracle: lead-approved S2D R1b / packageMCPReconcileTimeout contract:
-// the Host bounds a pass to 20 seconds. At 13086806c the duration is a const
-// and the concrete AgentLoop call has no injectable pass or short clock.
-// This row is deliberately loud, not a wall-clock guess or skipped test.
+// oracle: lead-approved S2D R1b + CA120 16:57Z addendum: keep the shipped
+// 20 s default, but observe cancellation using only the approved short clock.
+// No Parallel; the only modified production variable is restored by Cleanup.
 func TestB6HostS2DR1bDeadlineNeedsExistingClockSeam(t *testing.T) {
 	t.Log("oracle: lead-approved S2D R1b: waiting pass must receive a bounded context and return its deadline error")
-	t.Fatal("BLOCKED: deterministic short-clock/pass injection for Host.ReconcileMCP not implemented at 13086806c — required by lead-approved S2D R1b 20-second contract; BE1 seam needed")
+	t.Run("production_default_is_20_seconds", func(t *testing.T) {
+		require.Equal(t, 20*time.Second, packageMCPReconcileTimeout, "R1b: independently pin the unshortened production default")
+	})
+	t.Run("waiting_pass_receives_deadline_and_returns_cancellation", func(t *testing.T) {
+		const shortClock = 20 * time.Millisecond // Test clock only, not a widened wall-time tolerance.
+		original := packageMCPReconcileTimeout
+		t.Cleanup(func() { packageMCPReconcileTimeout = original })
+		packageMCPReconcileTimeout = shortClock
+		cfg := &config.Config{}
+		calls := 0
+		h := newBootPackageHost(packageHostDeps{
+			config: func() *config.Config { return cfg },
+			mcp: func(ctx context.Context) error {
+				calls++
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok, "R1b instrument: removing WithTimeout must fail instead of hanging")
+				require.LessOrEqual(t, time.Until(deadline), shortClock, "R1b: the callback must receive the selected short bound, not an unbounded/20 s context")
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		})
+		require.Nil(t, h.d.api, "R1b: waiting callback is supplied through real boot deps without an API")
+		err := h.ReconcileMCP()
+		require.ErrorIs(t, err, context.DeadlineExceeded, "R1b: the real Host must bound the wait and retain its deadline error")
+		require.Equal(t, 1, calls, "R1b: exactly one reconcile pass, not a retry loop")
+	})
 }
