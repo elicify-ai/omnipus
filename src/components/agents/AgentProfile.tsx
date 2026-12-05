@@ -378,6 +378,21 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
   // the hook instead of forking this block.
   const { onOpenAutoFocus: handleOpenAutoFocus } = useFocusRestore(isOpen)
 
+  // ST-07 (#2051, spec S-127): a "Change the global setting" link opens
+  // Skills & Tools with its row in view and focused. The open sheet is modal
+  // and keeps focus inside itself, so it closes (saving pending edits first,
+  // like any close) when the app moves to Skills & Tools.
+  const closeSheetRef = useRef<() => void>(() => {})
+  closeSheetRef.current = handleCloseAgentSheet
+  useEffect(() => {
+    if (!isOpen) return
+    const onHashChange = () => {
+      if (window.location.hash.startsWith('#/skills')) closeSheetRef.current()
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [isOpen])
+
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [model, setModel] = useState('')
