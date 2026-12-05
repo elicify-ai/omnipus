@@ -104,10 +104,15 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			Message: "The import is complete, but the audit log could not be written.",
 		})
 	}
-	p.recordUndoBaseline() // U2g for the agents: after the main chats, before the answer
 	if err := p.journal(omnpkg.JournalDone); err != nil {
 		slog.Warn("packages: write done journal", "staging_id", p.stagingID, "error", err)
 	}
+	// U2g for the agents, for every import (CA ruling 125): after the main
+	// chats and the done journal, before the answer, into the journal's
+	// agent_baselines (p.journal rebuilds the journal, so this step comes
+	// after its last write). The journal items' own baseline is the loop's
+	// (packageKinds.baseline, TakeBaseline), taken only when there are items.
+	p.recordUndoBaseline()
 	if err := p.a.packageRegistry().FinishApply(p.stagingID); err != nil {
 		slog.Warn("packages: delete finished staging", "staging_id", p.stagingID, "error", err)
 	}

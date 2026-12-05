@@ -12,7 +12,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,7 +30,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/entity"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -39,10 +37,6 @@ import (
 
 const (
 	packageUndoSuffix = "/undo"
-	// packageAgentBaselineName is the agents' undo baseline in the import's
-	// private folder (U2g for the agents): written after the commit, before
-	// the apply answer; never served.
-	packageAgentBaselineName = "agent-undo-baseline.json"
 )
 
 // packageUndoMu lets one person undo run at a time in this gateway process
@@ -50,30 +44,16 @@ const (
 // second Undo while one runs answers 409 import_in_progress (B8R-22).
 var packageUndoMu sync.Mutex
 
-// packageAgentBaseline is one agent's undo baseline: its IDs and name for
-// the answer rows and the footprint parts taken after the commit. Parts nil
-// means no baseline (the agent is kept, final_state_not_recorded).
-type packageAgentBaseline struct { // not-wire-format: a file in the import's private folder, never served
-	NewID    string           `json:"new_id"`
-	SourceID string           `json:"source_id"`
-	Name     string           `json:"name"`
-	Parts    omnpkg.UndoParts `json:"parts,omitempty"`
-}
-
-// packageAgentBaselines is the file packageAgentBaselineName.
-type packageAgentBaselines struct { // not-wire-format: a file in the import's private folder, never served
-	Agents []packageAgentBaseline `json:"agents"`
-}
-
 // recordUndoBaseline writes every agent's undo baseline (U2g for the agents)
-// after the commit and the imported main chats, before the apply answer. An
-// agent whose parts cannot be read gets no parts and a failed write leaves
-// no file: Undo then keeps that agent (final_state_not_recorded), so the
-// failure is never a silent removal.
+// into the journal (agent_baselines, CA ruling 125) after the commit and the
+// imported main chats, before the apply answer. An agent whose parts cannot
+// be read gets no parts and a failed write leaves the journal without them:
+// Undo then keeps that agent (final_state_not_recorded), so the failure is
+// never a silent removal.
 func (p *packageApplyRun) recordUndoBaseline() {
-	out := packageAgentBaselines{Agents: make([]packageAgentBaseline, 0, len(p.agents))}
+	rows := make([]omnpkg.AgentBaseline, 0, len(p.agents))
 	for _, g := range p.agents {
-		row := packageAgentBaseline{NewID: g.id(), SourceID: g.sourceID, Name: g.plan.Name}
+		row := omnpkg.AgentBaseline{NewID: g.id(), SourceID: g.sourceID, Name: g.plan.Name}
 		parts, err := p.a.packageAgentParts(g.id())
 		if err != nil {
 			slog.Warn("packages: agent undo baseline not taken; Undo will keep this agent",
@@ -81,48 +61,27 @@ func (p *packageApplyRun) recordUndoBaseline() {
 		} else {
 			row.Parts = parts
 		}
-		out.Agents = append(out.Agents, row)
+		rows = append(rows, row)
 	}
-	if err := writePackageAgentBaselines(p.stagingDir, out); err != nil {
+	j, err := omnpkg.ReadJournal(p.stagingDir)
+	if err == nil {
+		j.AgentBaselines = rows
+		err = omnpkg.WriteJournal(p.stagingDir, j)
+	}
+	if err != nil {
 		slog.Warn("packages: agent undo baseline not written; Undo will keep the agents",
 			"staging_id", p.stagingID, "error", err)
 	}
 }
 
-func packageAgentBaselinePath(stagingDir string) string {
-	return filepath.Join(stagingDir, omnpkg.StagingPrivateDir, packageAgentBaselineName)
-}
-
-func writePackageAgentBaselines(stagingDir string, b packageAgentBaselines) error {
-	raw, err := json.Marshal(b)
-	if err != nil {
-		return fmt.Errorf("encode the agent undo baseline: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Join(stagingDir, omnpkg.StagingPrivateDir), 0o700); err != nil {
-		return fmt.Errorf("create the private folder: %w", err)
-	}
-	return fileutil.WriteFileAtomicSyncDir(packageAgentBaselinePath(stagingDir), raw, 0o600)
-}
-
-// readPackageAgentBaselines reads the agents' baselines by new ID; a missing
-// file is an empty map (every agent is then kept).
-func readPackageAgentBaselines(stagingDir string) (map[string]packageAgentBaseline, error) {
-	out := map[string]packageAgentBaseline{}
-	raw, err := os.ReadFile(packageAgentBaselinePath(stagingDir))
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read the agent undo baseline: %w", err)
-	}
-	var b packageAgentBaselines
-	if err := json.Unmarshal(raw, &b); err != nil {
-		return nil, fmt.Errorf("decode the agent undo baseline: %w", err)
-	}
-	for _, row := range b.Agents {
+// agentBaselines is the journal's agent baselines by new ID; an agent
+// without one is kept by Undo.
+func agentBaselines(j omnpkg.JournalFile) map[string]omnpkg.AgentBaseline {
+	out := make(map[string]omnpkg.AgentBaseline, len(j.AgentBaselines))
+	for _, row := range j.AgentBaselines {
 		out[row.NewID] = row
 	}
-	return out, nil
+	return out
 }
 
 // packageAgentPart names one footprint part of an agent.
@@ -173,7 +132,7 @@ func packageUndoStagingID(path string) (string, bool) {
 
 // packageUndoAgent is one agent of the import and the undo's decision on it.
 type packageUndoAgent struct {
-	base     packageAgentBaseline
+	base     omnpkg.AgentBaseline
 	approved omnpkg.UndoParts // the parts the decide pass saw (decided undo)
 	kept     string           // an omnpkg.UndoKept* reason; "" while decided undo
 	holds    string           // holds_changed_item: the kept item it holds
@@ -338,14 +297,11 @@ func (u *packageUndoRun) decide() error {
 		// The item is kept (changed_since_import); the cause is only logged.
 		slog.Warn("packages: undo check failed; the item is kept", "staging_id", u.id, "error", err)
 	}
-	bases, err := readPackageAgentBaselines(u.dir)
-	if err != nil {
-		return err
-	}
+	bases := agentBaselines(u.j)
 	for _, id := range u.j.IDs() {
 		base, ok := bases[id]
 		if !ok {
-			base = packageAgentBaseline{NewID: id, Name: id}
+			base = omnpkg.AgentBaseline{NewID: id, Name: id}
 		}
 		g := &packageUndoAgent{base: base}
 		u.agents = append(u.agents, g)
