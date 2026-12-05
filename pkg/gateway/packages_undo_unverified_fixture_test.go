@@ -31,6 +31,11 @@ func (k undoAddonExistingOwner) Plan(_ context.Context, h omnpkg.Host, els []omn
 		return omnpkg.KindPlan{}, errors.New("unverified fixture requires the real ImportPlan target lookup")
 	}
 	for _, el := range els {
+		// Staged elements may omit Ref; use the same source-derived owner ref
+		// as readWorkspaceBundle and the real work-files planner's lookup.
+		if el.Ref == "" {
+			el.Ref = omnpkg.ElementTypeWorkspace + ":" + el.SourceID
+		}
 		if el.Ref != "workspace:"+k.id {
 			return omnpkg.KindPlan{}, fmt.Errorf("unverified fixture received unexpected owner %q", el.Ref)
 		}
@@ -95,7 +100,8 @@ func undoAddonPlanUnprovenFiles(t *testing.T, f *undoRouteFixture, paths []strin
 	require.Equal(t, "work_files:"+f.ws+"/work", it.Ref, "CA123: exercise a real owned ref containing a slash")
 	require.Equal(t, "workspace:"+f.ws, it.Owner)
 	require.Equal(t, f.ws, it.Target, "instrument: the owner predates this import")
-	entries := []string{"f\t\t" + undoAddonVerifiedWorkName}
+	entries := make([]string, 0, 1+len(paths))
+	entries = append(entries, "f\t\t"+undoAddonVerifiedWorkName)
 	for _, path := range paths {
 		require.True(t, strings.HasPrefix(path, "work/"), "fixture paths use CA123's owner-relative work folder")
 		entries = append(entries, "f\t\t"+strings.TrimPrefix(path, "work/"))
@@ -130,7 +136,8 @@ func undoAddonUnverifiedBundle(t *testing.T, ws string, paths []string) []byte {
 	add(ownerFiles[1], "[]")
 	elements = append(elements, map[string]any{"type": "workspace", "schema": 1, "source_id": ws,
 		"name": "Existing owner", "files": ownerFiles})
-	workFiles := []string{base + "work/" + undoAddonVerifiedWorkName}
+	workFiles := make([]string, 0, 1+len(paths))
+	workFiles = append(workFiles, base+"work/"+undoAddonVerifiedWorkName)
 	add(workFiles[0], "verified import control\n")
 	for _, path := range paths {
 		name := base + path
