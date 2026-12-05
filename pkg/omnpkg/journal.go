@@ -67,9 +67,14 @@ type JournalFile struct {
 	// a committed result back after the package itself is gone. Written by
 	// the apply with new_agent_ids; absent on journals written before it.
 	AgentSources map[string]string `json:"agent_source_ids,omitempty"`
-	AgentID      string            `json:"new_agent_id,omitempty"`
-	StagingID    string            `json:"staging_id,omitempty"`
-	WorkspaceID  string            `json:"workspace_id,omitempty"`
+	// AgentBaselines (CA ruling 125) holds every agent's undo baseline (U2g
+	// for the agents), written after the commit and the imported main chats
+	// for every import; part names and hashes only, never content. An agent
+	// without an entry, or with no parts, is kept by person undo.
+	AgentBaselines []AgentBaseline `json:"agent_baselines,omitempty"`
+	AgentID        string          `json:"new_agent_id,omitempty"`
+	StagingID      string          `json:"staging_id,omitempty"`
+	WorkspaceID    string          `json:"workspace_id,omitempty"`
 
 	// Landing 1 base (S8): a version 2 journal also lists every item of every
 	// other kind; agents stay in new_agent_ids. Version is 2 for such a
@@ -173,6 +178,17 @@ const (
 	ItemStateKept   = "kept"
 	ItemStateUndone = "undone"
 )
+
+// AgentBaseline is one agent's undo baseline in the journal (CA ruling 125):
+// its IDs and name for the answer rows and the footprint parts (part name to
+// hash) taken after the commit. Parts nil means no baseline: person undo
+// keeps the agent (final_state_not_recorded).
+type AgentBaseline struct {
+	NewID    string    `json:"new_id"`
+	SourceID string    `json:"source_id"`
+	Name     string    `json:"name"`
+	Parts    UndoParts `json:"parts,omitempty"`
+}
 
 // NewImportJournal is the B2 journal of an import of ids (manifest order) into
 // workspace wsID.
