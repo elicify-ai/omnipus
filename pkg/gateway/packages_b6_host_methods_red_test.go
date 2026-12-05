@@ -364,3 +364,98 @@ func TestB6HostCredentialInUse(t *testing.T) {
 		})
 	}
 }
+
+// Oracle CA ruling 113 point 2: one callback per reached mutation; no Host retry.
+// A read/parse failure calls it zero times and reports none with that error.
+func TestB6HostUpdateConfigRuling113(t *testing.T) {
+	t.Run("successful_write_calls_once", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		calls := 0
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return nil
+		})
+		assert.NoError(t, err)                                            // CA 113 point 2 / HC UpdateConfig: successful real mutation.
+		assert.Equal(t, 1, calls)                                         // CA 113 point 2: exactly once, not zero or a retry.
+		assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence)           // HC UpdateConfig: the requested write persisted.
+		assert.Equal(t, "debug", b6LiveDiskConfig(t, f).Gateway.LogLevel) // HC UpdateConfig: actual durable effect.
+	})
+	t.Run("refused_callback_calls_once", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		before := b6HostRead(t, f.api.configPath())
+		calls := 0
+		refused := errors.New("synthetic ruling113 refusal")
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return refused
+		})
+		assert.ErrorIs(t, err, refused)                            // CA 113 point 2 / HC UpdateConfig: return the callback refusal.
+		assert.Equal(t, 1, calls)                                  // CA 113 point 2: a refused mutation is not retried.
+		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence)    // HC UpdateConfig: refusal saves nothing.
+		assert.Equal(t, before, b6HostRead(t, f.api.configPath())) // HC UpdateConfig: exact no-write control.
+	})
+	t.Run("refresh_failure_does_not_retry", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		f.api.credStore.Close() // Real refresh fault, as in the existing save-then-refresh row.
+		calls := 0
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return nil
+		})
+		assert.Error(t, err)                                              // HC UpdateConfig: the refresh fault is surfaced; exact wrapping remains unruled.
+		assert.Equal(t, 1, calls)                                         // CA 113 point 2: a refresh error never retries the callback.
+		assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence)           // HC UpdateConfig / B4 R8: the save still happened.
+		assert.Equal(t, "debug", b6LiveDiskConfig(t, f).Gateway.LogLevel) // HC UpdateConfig: inspect actual saved bytes.
+	})
+	t.Run("unreadable_config_never_calls_callback", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		f.api.homePath = t.TempDir() // Real absent config file in a fresh home; no deletion or permission assumptions.
+		_, readErr := os.ReadFile(f.api.configPath())
+		require.ErrorIs(t, readErr, os.ErrNotExist) // CA 113 point 2: prove the real read fault before invoking Host.
+		beforeLive, err := json.Marshal(f.api.agentLoop.GetConfig())
+		require.NoError(t, err) // CA 113 point 2: capture the live-state no-mutation control.
+		calls := 0
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return nil
+		})
+		assert.Equal(t, 0, calls)                               // CA 113 point 2: no callback when config cannot be read.
+		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence) // CA 113 point 2: no write occurred.
+		assert.ErrorIs(t, err, os.ErrNotExist)                  // CA 113 point 2: the read error, not not_built, reaches the caller.
+		var pathErr *os.PathError
+		if assert.ErrorAs(t, err, &pathErr) { // CA 113 point 2: preserve the concrete read failure.
+			assert.Equal(t, f.api.configPath(), pathErr.Path) // CA 113 point 2: fault belongs to this config file.
+		}
+		afterLive, marshalErr := json.Marshal(f.api.agentLoop.GetConfig())
+		require.NoError(t, marshalErr)                          // CA 113 point 2: inspect actual live config after refusal.
+		assert.JSONEq(t, string(beforeLive), string(afterLive)) // CA 113 point 2: live state stays unchanged.
+		_, afterErr := os.Stat(f.api.configPath())
+		assert.ErrorIs(t, afterErr, os.ErrNotExist) // CA 113 point 2: Host did not replace the missing input with a write.
+	})
+	t.Run("malformed_config_never_calls_callback", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		malformed := []byte("{")
+		require.False(t, json.Valid(malformed))                                // CA 113 point 2: known malformed input, not a valid JSON fixture.
+		require.NoError(t, os.WriteFile(f.api.configPath(), malformed, 0o600)) // CA 113 point 2: real parse fault at the filesystem edge.
+		beforeLive, err := json.Marshal(f.api.agentLoop.GetConfig())
+		require.NoError(t, err) // CA 113 point 2: capture the unchanged live-state control.
+		calls := 0
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return nil
+		})
+		assert.Equal(t, 0, calls)                               // CA 113 point 2: no callback when config cannot be parsed.
+		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence) // CA 113 point 2: no write occurred.
+		var syntaxErr *json.SyntaxError
+		assert.ErrorAs(t, err, &syntaxErr)                            // CA 113 point 2: the parse failure, not not_built, reaches the caller.
+		assert.Equal(t, malformed, b6HostRead(t, f.api.configPath())) // CA 113 point 2: exact input bytes remain untouched.
+		afterLive, marshalErr := json.Marshal(f.api.agentLoop.GetConfig())
+		require.NoError(t, marshalErr)                          // CA 113 point 2: inspect actual live config after parse refusal.
+		assert.JSONEq(t, string(beforeLive), string(afterLive)) // CA 113 point 2: no mutation escaped to live config.
+	})
+}
