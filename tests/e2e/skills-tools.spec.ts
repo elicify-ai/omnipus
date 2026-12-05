@@ -203,11 +203,11 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   const group = await external(page, native, 'context7')
   // US-8 AS3, S-61: an error notice shows the server's reason with Retry and Edit. The notice is the only alert in
   // the group; its two buttons are named exactly "Retry" and "Edit" (the header's icon buttons read "Edit context7").
-  // The reason text is the SERVER's (S-61: "the server's reason is shown"), so the assertion pins the missing
-  // reference's name, not an illustrative sentence shape (the real gateway says
-  // `... (ref "CONTEXT7_KEY"): credentials: "CONTEXT7_KEY" not found in credential store`).
+  // The reason text is the FULL string the server forms (spec S-61 "Reason text", commit 23d9ed6fc:
+  // `server <name>: missing secret reference <KEY>`), so the assertion pins the whole
+  // `server context7: missing secret reference CONTEXT7_KEY`; the screen never cuts text out of it.
   const notice = group.getByRole('alert')
-  await expect(notice).toContainText('CONTEXT7_KEY')
+  await expect(notice).toContainText('server context7: missing secret reference CONTEXT7_KEY')
   await expect(notice.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(notice.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
   // Retry is that service's Test (architect ruling F6): the native gateway is asked again, and the service still
@@ -219,7 +219,7 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   const retry = wire.McpServerTestResponse.parse(await retried.json())
   expect(retry.success).toBe(false)
   expect(retry.message).toContain('CONTEXT7_KEY')
-  await expect(notice).toContainText('CONTEXT7_KEY')
+  await expect(notice).toContainText('server context7: missing secret reference CONTEXT7_KEY')
   // Edit opens the same Edit window as the header's Edit (architect ruling F6).
   await notice.getByRole('button', { name: 'Edit', exact: true }).click()
   const panel = page.getByTestId('mcp-sheet')
