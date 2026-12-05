@@ -44,9 +44,37 @@ type Manifest struct {
 	PythonRequirements []Requirement `json:"python_requirements"`
 	Assets             []Asset       `json:"assets"`
 	Platforms          []string      `json:"platforms"`
+	// PythonTrust is "packaged" when Python names the verified interpreter of
+	// the installed "documents" release component, empty otherwise (P8 §7.1).
+	PythonTrust string `json:"python_trust,omitempty"`
+	// PythonRoot is the verified real path of the packaged component root
+	// (= Layout.Packaged.Root); empty when PythonTrust is empty.
+	PythonRoot string `json:"python_root,omitempty"`
+	// PackagedFingerprint is the component manifest's file_list_sha256
+	// (= Layout.Packaged.Fingerprint); empty when PythonTrust is empty.
+	PackagedFingerprint string `json:"packaged_fingerprint,omitempty"`
 }
 
-type Layout struct{ Prefix, Bin, Lib, Manifest, Cache string }
+// PackagedRuntime is the verified identity of the installed "documents"
+// release component. The zero value means "no packaged runtime" (missing
+// component, refused component, or a source build).
+type PackagedRuntime struct {
+	Root        string // verified real path of the component root
+	Bin         string // verified real path of Root/bin
+	Python      string // verified real path of the interpreter (component.Component.Executable)
+	Fingerprint string // the component manifest's file_list_sha256
+}
+
+// IsZero reports whether no packaged runtime is selected.
+func (p PackagedRuntime) IsZero() bool { return p.Root == "" }
+
+// Layout is the document runtime's folder layout. It stays a comparable value
+// type with no pointers, so copies share nothing. ResolveLayout returns
+// Packaged as zero; the caller sets it from the verified component (P8 §7.1).
+type Layout struct {
+	Prefix, Bin, Lib, Manifest, Cache string
+	Packaged                          PackagedRuntime // zero = none
+}
 
 func ResolveLayout(dataRoot, revision, workerID string) (Layout, error) {
 	if !filepath.IsAbs(dataRoot) {

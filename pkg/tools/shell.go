@@ -54,6 +54,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -236,6 +237,14 @@ func (t *ExecTool) SetDocumentRuntime(layout documentruntime.Layout) {
 	layoutCopy := layout
 	t.documentRuntime = &layoutCopy
 }
+
+// SetDocumentWriters installs the source of every agent write authority the
+// per-call writer exclusion of the packaged document runtime checks against
+// (P8 design §7.1 d; SEC-P8-5). A nil source refuses the packaged runtime.
+//
+// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
+// no behaviour. The per-call check lands in WP-1 phase 2.
+func (t *ExecTool) SetDocumentWriters(w func() []component.WriteRoot) {}
 
 // GodModeForTest exposes the resolved god-mode flag for white-box testing.
 // Kept as a production method because pkg/agent tests require cross-package

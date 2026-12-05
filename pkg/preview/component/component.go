@@ -38,10 +38,13 @@ import (
 // Kind names a component.
 type Kind string
 
-// The two components.
+// The components. KindDocuments is the packaged document Python runtime
+// (P8 design §7.1); phase 1 adds only the name, its slot and folder handling
+// land in WP-1 phase 2.
 const (
 	KindPDFRenderer Kind = "pdf-renderer"
 	KindOffice      Kind = "office"
+	KindDocuments   Kind = "documents"
 )
 
 // Trust values recorded in a manifest.

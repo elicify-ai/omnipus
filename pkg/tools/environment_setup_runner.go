@@ -29,9 +29,19 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
+
+// SetDocumentWriters installs the source of every agent write authority the
+// per-start writer exclusion of the packaged document runtime checks against,
+// before buildSetupLimits and setupEnv (P8 design §7.1 d; SEC-P8-5). A nil
+// source refuses the packaged runtime.
+//
+// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
+// no behaviour. The per-start check lands in WP-1 phase 2.
+func (t *EnvironmentSetupTool) SetDocumentWriters(w func() []component.WriteRoot) {}
 
 // startPlan is everything the session machinery needs to start one install.
 // area ownership transfers to the completion goroutine on a successful start:
