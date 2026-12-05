@@ -482,9 +482,17 @@ func (f *b1CompFixture) bells() []agent.NotificationPayload {
 	f.collectEvents()
 	var out []agent.NotificationPayload
 	for _, e := range f.events {
-		if p, ok := e.Payload.(agent.NotificationPayload); e.Kind == agent.EventKindNotification && ok && p.NotificationType == "goal_paused" {
-			out = append(out, p)
+		p, ok := e.Payload.(agent.NotificationPayload)
+		if e.Kind != agent.EventKindNotification || !ok || p.NotificationType != "goal_paused" {
+			continue
 		}
+		// §8.3: a resolution (Change resolved) is centre bookkeeping — the
+		// pause being handled — not a new bell; removal frames carry no
+		// payload entry. Only created and refreshed pause notices count.
+		if p.Change == "resolved" || p.Frame == "notification_deleted" || p.Frame == "notification_cleared" {
+			continue
+		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -497,8 +505,8 @@ func (f *b1CompFixture) saved(t *testing.T, user string) []notifications.Notific
 
 func TestGoalPauseB1BootContract(t *testing.T) {
 	t.Run("GeneratedClosedEnum", func(t *testing.T) {
-		require.True(t, gen.NotificationType("knowledge_drift").Valid())
-		assert.True(t, gen.NotificationType("goal_paused").Valid())
+		require.True(t, gen.NotificationKind("knowledge_drift").Valid())
+		assert.True(t, gen.NotificationKind("goal_paused").Valid())
 	})
 	for _, failed := range []bool{true, false} {
 		name := "FiveCompleted"
@@ -547,24 +555,25 @@ func TestGoalPauseB1BootContract(t *testing.T) {
 		assert.ElementsMatch(t, []string{b1CompOwner, "b1-foreign-viewer"}, recipients)
 		other := f.saved(t, "b1-foreign-viewer")
 		require.Len(t, other, 1)
-		assert.NotEqual(t, own.ID, other[0].ID)
+		assert.Equal(t, own.ID, other[0].ID,
+			"§8.2: the one router mints the id BEFORE the recipient branches — one event, one id, two per-recipient rows")
 		assert.Equal(t, "goal_paused:"+f.gid, other[0].CoalesceKey)
 		assert.Equal(t, f.sid, other[0].SessionID)
 	})
-	t.Run("AccountlessLiveOnlyNonemptyID", func(t *testing.T) {
+	t.Run("AccountlessPauseProducesNothing", func(t *testing.T) {
 		f := b1CompBoot(t, true, true)
 		f.arm(t)
 		f.user(t, "blocked", "Fixture accountless pause")
-		bells := f.bells()
-		require.Len(t, bells, 1)
-		assert.Equal(t, agent.NotificationAdminBroadcast, bells[0].Recipient)
-		assert.NotEmpty(t, bells[0].ID)
-		assert.Empty(t, f.saved(t, agent.NotificationAdminBroadcast))
-		f.assertLive(t, bells[0], true)
+		// §8.1: a readable session with NO owner and NO configured account has
+		// nobody to receive the entry — one WARN, nothing stored, nothing
+		// pushed. The retired live-only admin broadcast is gone.
+		assert.Empty(t, f.bells(), "§8.1: with no recipient resolving, no bell may fire")
+		assert.Empty(t, f.saved(t, agent.NotificationAdminBroadcast),
+			"§8.1: with no recipient resolving, no entry may be stored")
 	})
-	t.Run("ResumeDoesNotAutoClearThenReadAllowsNewPause", b1CompReadResume)
-	t.Run("UnreadRePauseCoalescesPerRecipient", b1CompUnreadCoalesces)
-	t.Run("RealStoreFailureIsLiveOnlyNotDurable", b1CompStoreFailure)
+	t.Run("ResumeResolvesNotClearsThenRePauseOpensNewEntry", b1CompReadResume)
+	t.Run("ResolvedPauseKeepsItsStateAndRePauseOpensNewEntry", b1CompUnreadCoalesces)
+	t.Run("RealStoreFailureLogsErrorAndPushesNothing", b1CompStoreFailure)
 	t.Run("ExactChiefUnicodeReasonProjection", b1CompReasonCases)
 	t.Run("PositiveRawOutputDoesNotEnterBell", func(t *testing.T) {
 		f := b1CompBoot(t, false, false)
@@ -597,7 +606,8 @@ func b1CompAssertBell(t *testing.T, f *b1CompFixture, recipient string, total in
 	require.NotEmpty(t, last.ID)
 	assert.Equal(t, recipient, last.Recipient)
 	assert.Equal(t, "goal_paused", last.NotificationType)
-	assert.Equal(t, "warning", last.Severity)
+	assert.Equal(t, "needs_you", last.Severity,
+		"§6 (D67): goal_paused is a Needs-you kind — severity needs_you, both switches locked")
 	assert.Equal(t, f.sid, last.SessionID)
 	assert.Equal(t, "mia", last.AgentID)
 	assert.Contains(t, last.Title, b1CompTitle)
@@ -632,28 +642,40 @@ func b1CompReadResume(t *testing.T) {
 	f.arm(t)
 	f.user(t, "blocked", "Fixture initial pause")
 	first := b1CompAssertBell(t, f, b1CompOwner, 1)
+	// A genuine human message lifts the pause; the goal domain fires the
+	// resume, which §8.3 resolves through.
 	f.user(t, "text", "")
 	rows := f.saved(t, b1CompOwner)
-	require.Len(t, rows, 1)
+	require.Len(t, rows, 1, "the resume does not auto-clear the entry — the resolved pause stays in the centre (§8.3)")
 	assert.Equal(t, first.ID, rows[0].ID)
-	assert.False(t, rows[0].Read, "genuine human resume is NOT bell MarkRead")
-	require.NoError(t, f.rs.notifStore.MarkRead(b1CompOwner, first.ID))
+	assert.True(t, rows[0].Read, "§8.3: the resolve the resume fires marks the entry read")
+	assert.NotEmpty(t, rows[0].ResolvedAtMs, "§8.3: the resolve stamps resolved_at_ms")
+	// The resolved entry freed the coalesce key, so the re-pause is a NEW
+	// entry (§8.3: only a resolve frees the key for a new row).
 	f.user(t, "waiting_on_user", "Fixture later pause")
 	later := b1CompAssertBell(t, f, b1CompOwner, 2)
 	assert.NotEqual(t, first.ID, later.ID)
 	rows = f.saved(t, b1CompOwner)
 	require.Len(t, rows, 2)
+	assert.False(t, rows[0].Read, "the new pause arrives unread")
 }
 func b1CompUnreadCoalesces(t *testing.T) {
 	f := b1CompBoot(t, false, false)
 	f.arm(t)
 	f.user(t, "blocked", "Fixture first pause")
 	first := b1CompAssertBell(t, f, b1CompOwner, 1)
+	// No manual read anywhere: the resume's own resolve (§8.3) is what reads
+	// the first entry, and the re-pause must not disturb that resolved state.
 	f.user(t, "text", "")
 	f.user(t, "waiting_on_user", "Fixture second pause")
 	later := b1CompAssertBell(t, f, b1CompOwner, 2)
-	assert.Equal(t, first.ID, later.ID)
-	assert.Len(t, f.saved(t, b1CompOwner), 1)
+	assert.NotEqual(t, first.ID, later.ID, "§8.3: the resolve freed the coalesce key — a re-pause opens a new entry")
+	rows := f.saved(t, b1CompOwner)
+	require.Len(t, rows, 2)
+	assert.True(t, rows[1].Read, "the first entry keeps its resolved, read state")
+	assert.NotEmpty(t, rows[1].ResolvedAtMs, "§8.3: the resolved entry keeps its stamp")
+	assert.False(t, rows[0].Read, "the second pause arrives unread")
+	assert.True(t, rows[0].ResolvedAtMs == 0, "the new pause is unresolved")
 }
 func b1CompStoreFailure(t *testing.T) {
 	f := b1CompBoot(t, false, false)
@@ -682,16 +704,19 @@ func b1CompStoreFailure(t *testing.T) {
 	require.Error(t, probeErr, "SETUP: fresh actual store write must demonstrate the isolated fault")
 	before := b1CompActualErrorCount(t, f.logPath, probeErr)
 	f.user(t, "blocked", "Fixture save-failure pause")
-	bells := f.bells()
-	require.Len(t, bells, 1, "actual persistence failure cannot erase the live warning")
-	assert.NotEmpty(t, bells[0].ID)
-	assert.Equal(t, b1CompOwner, bells[0].Recipient)
-	assert.Greater(t, b1CompActualErrorCount(t, f.logPath, probeErr), before, "actual storage failure must be operationally logged at Error, not replaced by an unrelated fixture error or silent live-only success")
+	// §8.2 step 6: a failed store write pushes NOTHING — no bell payload, and
+	// no goal_paused carrier may reach the live forwarder either. The frozen
+	// spec reverses the old live-only push-anyway behaviour.
+	assert.Empty(t, f.bells(), "§8.2 step 6: the failed store write must not produce a live bell")
+	f.stopLive()
+	liveFrames := b1CompFrames(t, f.liveOwn)
+	f.startLive(t)
+	assert.Empty(t, liveFrames, "§8.2 step 6: no goal_paused carrier may reach the live forwarder on a persist failure")
+	assert.Greater(t, b1CompActualErrorCount(t, f.logPath, probeErr), before, "actual storage failure must be operationally logged at Error, not replaced by an unrelated fixture error or silent success")
 	_, err := f.rs.notifStore.ListForUser(b1CompOwner)
 	require.Error(t, err, "SETUP: actual store must be unavailable, not a mocked save result")
 	restore()
-	assert.Empty(t, f.saved(t, b1CompOwner), "live delivery is NOT a claim that the failed write was durable")
-	f.assertLive(t, bells[0], false)
+	assert.Empty(t, f.saved(t, b1CompOwner), "a failed write leaves nothing durable (§8.2 step 6: no entry, no push)")
 	// Exact identifying failure-log shape is not frozen; do not use unrelated
 	// existing fixture policy errors as its positive proof. Combined CHECK must
 	// verify the actual storage-failure diagnostic separately.
@@ -711,6 +736,10 @@ func (f *b1CompFixture) startLive(t *testing.T) {
 	f.liveOwn = ownCh
 	f.liveForeign = otherCh
 }
+
+// b1CompFrames keeps the WP-0 carrier frames (§7.2): notification_created and
+// notification_changed carrying a nested goal_paused entry. The retired flat
+// `notification` frame this fixture once matched no longer exists.
 func b1CompFrames(t *testing.T, ch <-chan []byte) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -719,7 +748,15 @@ func b1CompFrames(t *testing.T, ch <-chan []byte) []map[string]any {
 		case raw := <-ch:
 			var frame map[string]any
 			require.NoError(t, json.Unmarshal(raw, &frame))
-			if frame["type"] == "notification" && frame["notification_type"] == "goal_paused" {
+			typ, _ := frame["type"].(string)
+			if typ != "notification_created" && typ != "notification_changed" {
+				continue
+			}
+			item, _ := frame["notification"].(map[string]any)
+			if item == nil {
+				continue
+			}
+			if ntype, _ := item["type"].(string); ntype == "goal_paused" {
 				out = append(out, frame)
 			}
 		default:
@@ -727,15 +764,48 @@ func b1CompFrames(t *testing.T, ch <-chan []byte) []map[string]any {
 		}
 	}
 }
+
+// b1CompCreatedOnly keeps the created carriers (a pause notice), dropping the
+// changed/resolved bookkeeping carriers §8.3 also puts on the wire.
+func b1CompCreatedOnly(t *testing.T, frames []map[string]any) []map[string]any {
+	t.Helper()
+	out := make([]map[string]any, 0, len(frames))
+	for _, frame := range frames {
+		if typ, _ := frame["type"].(string); typ == "notification_created" {
+			out = append(out, frame)
+		}
+	}
+	return out
+}
+
+// b1CompEntry reads the nested entry the WP-0 carrier transports.
+func b1CompEntry(t *testing.T, frame map[string]any) map[string]any {
+	t.Helper()
+	item, ok := frame["notification"].(map[string]any)
+	require.True(t, ok, "the WP-0 carrier transports the entry under notification")
+	return item
+}
+
 func (f *b1CompFixture) assertLive(t *testing.T, p agent.NotificationPayload, broadcast bool) {
 	t.Helper()
 	f.stopLive()
-	own, other := b1CompFrames(t, f.liveOwn), b1CompFrames(t, f.liveForeign)
+	// §8.3: a resolution rides the same carrier as a changed frame; it is the
+	// pause being handled, not a new bell, and is pinned at the store level
+	// (and for the router in TestRouter_EmitsResolvedFrames). The live assert
+	// below counts only the pause's own created carrier.
+	own := b1CompCreatedOnly(t, b1CompFrames(t, f.liveOwn))
+	other := b1CompCreatedOnly(t, b1CompFrames(t, f.liveForeign))
 	require.Len(t, own, 1, "real boot producer must reach existing live notification forwarder")
-	assert.Equal(t, p.ID, own[0]["id"])
-	assert.Equal(t, p.SessionID, own[0]["session_id"])
-	assert.Equal(t, p.AgentID, own[0]["agent_id"])
-	assert.Equal(t, p.Title, own[0]["title"])
+	item := b1CompEntry(t, own[0])
+	assert.Equal(t, p.ID, item["id"])
+	if target, ok := item["target"].(map[string]any); ok {
+		assert.Equal(t, p.SessionID, target["session_id"])
+	} else {
+		assert.Equal(t, p.SessionID, item["session_id"],
+			"the entry carries its session in target.session_id (§7.6)")
+	}
+	assert.Equal(t, p.AgentID, item["agent_id"])
+	assert.Equal(t, p.Title, item["title"])
 	if broadcast {
 		require.Len(t, other, 1)
 		expected := p
@@ -749,9 +819,14 @@ func (f *b1CompFixture) assertLive(t *testing.T, p agent.NotificationPayload, br
 			}
 			require.True(t, found, "SETUP: shared-chat second recipient requires its own actual positive producer event")
 		}
-		assert.Equal(t, expected.ID, other[0]["id"])
-		assert.Equal(t, expected.SessionID, other[0]["session_id"])
-		assert.Equal(t, expected.Title, other[0]["title"])
+		otherItem := b1CompEntry(t, other[0])
+		assert.Equal(t, expected.ID, otherItem["id"])
+		if target, ok := otherItem["target"].(map[string]any); ok {
+			assert.Equal(t, expected.SessionID, target["session_id"])
+		} else {
+			assert.Equal(t, expected.SessionID, otherItem["session_id"])
+		}
+		assert.Equal(t, expected.Title, otherItem["title"])
 	} else {
 		assert.Empty(t, other, "configured foreign recipient zero is paired with actual owner positive")
 	}
@@ -764,11 +839,11 @@ func b1CompReasonCases(t *testing.T) {
 			f.arm(t)
 			f.user(t, "blocked", tc.input)
 			row := b1CompAssertBell(t, f, b1CompOwner, 1)
-			prefix := "Goal paused in " + b1CompTitle + ": "
-			require.True(t, strings.HasPrefix(row.Title, prefix))
-			actual := strings.TrimPrefix(row.Title, prefix)
-			assert.Equal(t, tc.want, actual)
-			assert.LessOrEqual(t, utf8.RuneCountInString(actual), 160)
+			assert.Equal(t, "Goal paused in "+b1CompTitle, row.Title,
+				"the title names only the chat; the reason is the body (§13.6)")
+			assert.Equal(t, tc.want, row.Body,
+				"the chief's 160-code-point reason projection lands on the body exactly: byte-exact at or below the cap, a trimmed prefix plus one ellipsis above")
+			assert.LessOrEqual(t, utf8.RuneCountInString(row.Body), 160)
 		})
 	}
 }

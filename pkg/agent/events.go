@@ -821,6 +821,23 @@ type NotificationPayload struct {
 	ScheduleID       string `json:"schedule_id,omitempty"`
 	SessionID        string `json:"session_id,omitempty"`
 	AgentID          string `json:"agent_id,omitempty"`
+
+	// Frame selects the centre frame the forwarder sends (notifications spec
+	// §7.2): notification_created (also when empty), notification_changed,
+	// notification_deleted or notification_cleared.
+	Frame string `json:"frame,omitempty"`
+	// Change is the notification_changed kind: updated, read or resolved.
+	Change string `json:"change,omitempty"`
+	// Popup is the server's pop-up verdict on a created frame (§10.1).
+	Popup bool `json:"popup,omitempty"`
+	// Notification is the full stored entry for created/changed frames. When
+	// nil on a created frame, the forwarder builds it from the flat fields
+	// above.
+	Notification *generated.Notification `json:"notification,omitempty"`
+	// RemovedIDs and Revision carry a deleted (one id) or cleared (all ids of
+	// one operation) frame; Revision is the store revision after the removal.
+	RemovedIDs []string `json:"removed_ids,omitempty"`
+	Revision   int64    `json:"revision,omitempty"`
 }
 
 // WhatsAppPairingPayload carries a WhatsApp native/QR linked-device pairing

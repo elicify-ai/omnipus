@@ -3,6 +3,14 @@ import { generateId } from '@/lib/constants'
 import type { ActivePanel, OpenPanel, PanelOpenArgs } from '@/components/panel-shell/types'
 import { capturePanelTriggerOrigin } from '@/components/panel-shell/panelFocus'
 
+/** Which task or plan a notification target opens (§7.6); built from the
+ * generated `NotificationTarget` ids. */
+export interface NotificationTaskFocus { // not-wire-format: SPA-internal open request
+  workspaceId: string
+  taskId?: string
+  planId?: string
+}
+
 export interface Toast {
   id: string
   message: string
@@ -76,6 +84,10 @@ interface UiStore {
   openNotificationPanel: () => void
   closeNotificationPanel: () => void
   toggleNotificationPanel: () => void
+  /** A notification target (§7.6) asking the Tasks panel to open one task or
+   * plan. The Tasks panel consumes it once its lists have loaded. */
+  notificationTaskFocus: NotificationTaskFocus | null
+  setNotificationTaskFocus: (focus: NotificationTaskFocus | null) => void
 
   // Toast
   toasts: Toast[]
@@ -234,6 +246,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   closeNotificationPanel: () => set({ notificationPanelOpen: false }),
   toggleNotificationPanel: () =>
     set((state) => ({ notificationPanelOpen: !state.notificationPanelOpen })),
+  notificationTaskFocus: null,
+  setNotificationTaskFocus: (notificationTaskFocus) => set({ notificationTaskFocus }),
 
   toasts: [],
   addToast: (toast) => {

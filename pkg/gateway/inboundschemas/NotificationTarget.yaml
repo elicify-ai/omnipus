@@ -1,0 +1,67 @@
+title: NotificationTarget
+description: >
+  Where a notification leads when opened (notifications spec §7.6,
+  R-NC-6). Every entry has a usable screen; there is no `none`. Each
+  screen names the ids it needs: `chat` needs `session_id`; `task`
+  needs `workspace_id` and `task_id` (plus `run_id` and `session_id` when
+  a run exists); `plan` needs `workspace_id` and `plan_id`; `agent` needs
+  `agent_id`; `providers_settings` takes an optional `provider_id`;
+  `performance_settings` needs nothing; `knowledge_base` needs
+  `workspace_id`, `root_path` and `collection_id`. That per-screen rule is
+  encoded as an `anyOf` in the AsyncAPI copy only: the OpenAPI 3.0 type
+  generators mis-type `properties` beside `anyOf`, and every runtime
+  validator of this shape (the frames, and the REST list through the
+  shared Notification validator) reads the AsyncAPI copy. Navigation never trusts
+  a carried id: the destination loads its object through the normal
+  authenticated REST call and shows the "no longer exists" text on 404.
+
+
+  Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at
+  components.schemas.NotificationTarget (the generators read that copy) —
+  keep both copies in sync by hand (the copies differ only by that anyOf).
+type: object
+additionalProperties: false
+required:
+  - screen
+properties:
+  screen:
+    type: string
+    enum:
+      - chat
+      - task
+      - plan
+      - agent
+      - providers_settings
+      - performance_settings
+      - knowledge_base
+  workspace_id:
+    type: string
+    minLength: 1
+  session_id:
+    type: string
+    minLength: 1
+  task_id:
+    type: string
+    minLength: 1
+  run_id:
+    type: string
+    minLength: 1
+  plan_id:
+    type: string
+    minLength: 1
+  agent_id:
+    type: string
+    minLength: 1
+  root_path:
+    type: string
+    minLength: 1
+    description: >
+      Workspace-relative knowledge-base root, the same form as
+      KnowledgeBaseInfo.root_path.
+  collection_id:
+    type: string
+    minLength: 1
+    description: Opaque collection id, as KnowledgeBaseInfo.collection_id.
+  provider_id:
+    type: string
+    minLength: 1

@@ -124,6 +124,7 @@ func (te *TaskExecutor) runTask(
 	// Open this execution's TaskRun with that real session — see openRun's
 	// own doc comment for why run-open cannot happen any earlier.
 	run = te.openRun(t.ID, occurrenceMs, kind, taskSessionID, te.captureRunRecipients(ctx, t, te.lifecycleInitiator(taskSessionID))...)
+	te.captureTaskOrigin(t, taskSessionID, kind, run)
 
 	taskCtx := tools.WithAgentID(ctx, t.AgentID)
 	if t.WorkspaceID != "" {
@@ -556,6 +557,9 @@ func (te *TaskExecutor) runTaskFromInProgress(
 	// was already created and persisted synchronously by the dispatch owner
 	// before this goroutine was launched, so it is available immediately.
 	run = te.runForSession(ctx, t, taskSessionID)
+	// A launched run keeps the origin its launcher captured; a Run-now
+	// started here is a manual run.
+	te.captureTaskOrigin(t, taskSessionID, task.RunKindManual, run)
 
 	taskCtx := tools.WithAgentID(ctx, t.AgentID)
 	if t.WorkspaceID != "" {
