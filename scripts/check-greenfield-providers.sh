@@ -172,6 +172,13 @@ GENERIC_EXEMPT_LINES = {
         # writes through UpdateConfigFile; same mechanism, rewritten write line.
         'return nil, fmt.Errorf("write config for CLI-token migration: %w", err)',
     },
+    # Row 3's load-time drop (CA ruling A, coordination edd74eb; founder Q2 A
+    # 5 Dec): one exact sanctioned call site — StripRetiredToolLoadingKeys(doc)
+    # drops the retired section from the in-memory config at load, config.json
+    # untouched. Every other line in this file stays a violation.
+    'pkg/config/migration.go': {
+        'if len(StripRetiredToolLoadingKeys(doc)) == 0 {',
+    },
     'pkg/config/config.go': {
         # ADR-096 web-search roles marker — founder decision 2026-09-27: amend ADR-067
         # with a narrow exemption for this one marker. Exact-text entries only.

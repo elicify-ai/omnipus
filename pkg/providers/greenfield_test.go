@@ -145,6 +145,10 @@ var conversionExemptSites = map[string]conversionExemption{
 		reason: "person's-save strip of retired tool-loading keys, CA ruling 2026-12-03 (retired config keys, A), founder Q39 A line 228, ADR-067 §8d",
 		idents: []string{"StripRetiredToolLoadingKeys", "removeRetiredToolLoadingLeaves"},
 	},
+	"config/migration.go": {
+		reason: "the row 3 load-time drop's single sanctioned call site, CA ruling A addendum 5 Dec (retired config keys, coordination edd74eb): StripRetiredToolLoadingKeys(doc) drops the retired section from the in-memory config at load, config.json untouched",
+		idents: []string{"StripRetiredToolLoadingKeys"},
+	},
 }
 
 // greenfieldRoots are the two package trees US-11.AC1 names, as paths relative
@@ -611,20 +615,14 @@ func TestGreenfield_ConversionExemptionEndToEnd(t *testing.T) {
 	}
 	src := `package config
 
-import "strings"
-
-type updateResult struct {
-	retiredRemoved []string
-}
-
-func finish(res *updateResult, path string) {
-	if len(res.retiredRemoved) > 0 {
-		logger.InfoCF("config", "retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools",
-			map[string]any{"path": path, "keys": strings.Join(res.retiredRemoved, ", ")})
+func dropAtLoad(doc map[string]any) map[string]any {
+	if len(StripRetiredToolLoadingKeys(doc)) == 0 {
+		return doc
 	}
+	return doc
 }
 `
-	if err := os.WriteFile(filepath.Join(root, "config_file_write.go"), []byte(src), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if hits := collectGreenfieldHits(t, []string{root}); len(hits) != 0 {
@@ -634,7 +632,7 @@ func finish(res *updateResult, path string) {
 	src += `
 var providerRetiredShim = true
 `
-	if err := os.WriteFile(filepath.Join(root, "config_file_write.go"), []byte(src), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	hits := collectGreenfieldHits(t, []string{root})
