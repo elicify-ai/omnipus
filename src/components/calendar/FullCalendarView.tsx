@@ -281,6 +281,7 @@ export function FullCalendarView({
   events,
   calendarRef,
   initialView,
+  initialDate,
   isLoading,
   isEmpty,
   onEventDrop,
@@ -310,6 +311,8 @@ export function FullCalendarView({
         // SP-39: Calendar docks on Week by default — Week is the host's
         // initial view unless it passes one explicitly.
         initialView={initialView ?? 'timeGridWeek'}
+        // #2084: a task card's "Open calendar" opens on the task's next run.
+        initialDate={initialDate}
         // Week starts Monday (FR-006, §3)
         firstDay={1}
         // Full 24h grid (was 06:00–22:00 per spec §A7/F-15's documented

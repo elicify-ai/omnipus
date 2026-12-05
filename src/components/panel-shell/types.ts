@@ -61,6 +61,10 @@ export interface WorkspacePanelContext {
   messageRef?: string | null
   /** #1449: the group chat a Participants panel belongs to. */
   roomId?: string
+  /** #2084: the instant the Calendar panel shows when it opens (a task card's
+   * "Open calendar" link). A new object on every open, so a second click on
+   * the same link moves the calendar back to it. */
+  calendarFocus?: { atMs: number }
   sessionId?: never
   agentId?: never
 }
@@ -75,6 +79,7 @@ export interface BrowserPanelContext {
   folder?: never
   messageRef?: never
   roomId?: never
+  calendarFocus?: never
 }
 
 export type PanelContext = WorkspacePanelContext | BrowserPanelContext
