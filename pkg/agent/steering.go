@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -904,14 +905,20 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
 	}
-	if err := store.AppendTranscriptStrict(sessionID, session.TranscriptEntry{
-		ID:      entryID,
-		Role:    "user",
-		AgentID: agentID,
-		Content: instruction,
-	}); err != nil {
+	entry := session.TranscriptEntry{
+		ID:        entryID,
+		Role:      "user",
+		AgentID:   agentID,
+		Content:   instruction,
+		Timestamp: time.Now().UTC(),
+	}
+	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
 		return fmt.Errorf("record the new instruction for %q in the transcript the revived turn reads: %w", sessionID, err)
 	}
+	// #2043 HO-3: show the saved instruction live in the session's open chat
+	// (a task or scheduled run chat is revived here); nothing else on this
+	// path publishes it, so it appeared only after a reload.
+	al.publishUserEntry(sessionID, entry)
 	return nil
 }
 
