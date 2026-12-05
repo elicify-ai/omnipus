@@ -337,6 +337,10 @@ type exportCapture struct {
 	// them; the bundle does not).
 	rows        []ItemRow
 	disclosures []PlanDisclosure
+	// agentRequires is each captured agent's requires as selection refs
+	// (the review row's; connector:<name>), keyed by the agent's ref. The
+	// agent element's requires hold the same items as bundle refs.
+	agentRequires map[string][]string
 }
 
 // collectExport captures the agents (captureAgents: each under its entity
@@ -392,37 +396,52 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 		left := slices.Sorted(maps.Keys(byType))
 		return nil, fmt.Errorf("omnpkg: no registered kind captures selected type %q", left[0])
 	}
-	fillAgentRequires(c.elements, rs.Items)
+	fillAgentRequires(c, rs.Items)
 	orderElements(c.elements, rs.Items)
 	applyExclusions(c, rs.Excluded)
 	return c, nil
 }
 
-// fillAgentRequires gives each agent element the refs of the items it pulled
-// in (B3S-08 skills, B4C-08 connectors: an agent's requires are the bundled
-// items it uses), in the resolved order. Only items a kind captured as an
-// element count, so an item its kind left out (a connector not configured)
-// never becomes a dangling requires; excluded items are never resolved items
-// (S5 R2), and applyExclusions still filters as R5 says.
-func fillAgentRequires(elements []BundleElement, items []ResolvedItem) {
-	captured := make(map[string]bool, len(elements))
-	for _, be := range elements {
+// fillAgentRequires gives each captured agent the items it pulled in
+// (B3S-08 skills, B4C-08 connectors; S5 R2), in the resolved order: the
+// review row's requires as selection refs (c.agentRequires) and the agent
+// element's requires as the bundle refs of the same items. Only items a kind
+// captured as an element count, so an item its kind left out (a connector
+// not configured) never becomes a dangling requires; excluded items are
+// never resolved items, and applyExclusions still filters as R5 says.
+func fillAgentRequires(c *exportCapture, items []ResolvedItem) {
+	captured := make(map[string]bool, len(c.elements))
+	for _, be := range c.elements {
 		captured[elementRef(be.Element)] = true
 	}
-	for i := range elements {
-		el := &elements[i].Element
+	c.agentRequires = make(map[string][]string)
+	for i := range c.elements {
+		el := &c.elements[i].Element
 		if el.Type != ElementTypeAgent {
 			continue
 		}
 		self := elementRef(*el)
 		for _, it := range items {
-			ref := refText(it.Ref)
-			if ref == self || !captured[ref] || !slices.Contains(it.RequiredBy, self) || slices.Contains(el.Requires, ref) {
+			bundle := bundleRefOf(it.Ref)
+			if bundle == self || !captured[bundle] || !slices.Contains(it.RequiredBy, self) {
 				continue
 			}
-			el.Requires = append(el.Requires, ref)
+			c.agentRequires[self] = append(c.agentRequires[self], refText(it.Ref))
+			if !slices.Contains(el.Requires, bundle) {
+				el.Requires = append(el.Requires, bundle)
+			}
 		}
 	}
+}
+
+// bundleRefOf is the bundle ref of selected item r: a connector element's
+// source_id is ConnectorSourceID of its server name (B4C-08, field table);
+// every other kind's element keeps the item's ID.
+func bundleRefOf(r ElementRef) string {
+	if r.Type == ElementTypeConnector {
+		return ElementTypeConnector + ":" + ConnectorSourceID(r.ID)
+	}
+	return refText(r)
 }
 
 // orderElements sorts elements into the resolved item order (agents in B2
