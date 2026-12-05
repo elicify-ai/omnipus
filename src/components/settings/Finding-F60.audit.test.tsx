@@ -125,6 +125,21 @@ describe('F60 — selects are one shared control with the catalogued look (main 
     signatures.push(assertSettingsSelectLook(transcriber, 'Active transcriber'))
     cleanup()
 
+    // steer-4 lines 26–29: Providers' own AWS picker shares this same look.
+    const { catalogG1, providersG1 } = await import('../../../tests/helpers/settings-gate-g1')
+    const userEvent = (await import('@testing-library/user-event')).default
+    const t = transportG1()
+    t.on('GET', '/providers', () => jsonG1([{ ...providersG1[0], id: 'amazon-bedrock', name: 'amazon-bedrock', display_name: 'Amazon Bedrock' }]))
+    t.on('GET', '/providers/catalog', () => jsonG1({ ...catalogG1, providers: [{ ...catalogG1.providers[0],
+      id: 'amazon-bedrock', name: 'Amazon Bedrock', company: 'Amazon Bedrock', region: 'us-east-1',
+      regions: [{ id: 'us-east-1', group: 'us' }, { id: 'eu-central-1', group: 'eu' }],
+    }] }))
+    sectionG1('providers')
+    await userEvent.click(await screen.findByTestId('configure-btn-amazon-bedrock'))
+    const awsRegion = await screen.findByTestId('aws-region-input-amazon-bedrock')
+    signatures.push(assertSettingsSelectLook(awsRegion, 'AWS region (Providers key entry)'))
+    cleanup()
+
     const [first, ...rest] = signatures
     for (const other of rest) {
       expect(
