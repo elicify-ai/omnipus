@@ -116,10 +116,6 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		jsonErrField(w, http.StatusBadRequest, `scope is required and must be "agents"`, "scope")
 		return
 	}
-	if len(req.AgentIds) != 1 {
-		writePackageError(w, packageErr(omnpkg.CodeExportSelectionInvalid, "reason", "exactly one agent must be selected"), nil)
-		return
-	}
 	if packageT5.PlanOpenSecretFile != nil {
 		packageT5.PlanOpenSecretFile()
 	}

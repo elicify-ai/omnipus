@@ -169,6 +169,9 @@ interface ToolApprovalCardProps {
   skillUnverifiedInstall?: boolean
   /** C-9: the skill this card loads or installs, for the result line. */
   skillName?: string
+  /** C-12 rows 3, 4, 6 (ST-10): the skill's shown name and whether it is unverified. */
+  skillDisplayName?: string
+  skillUnverified?: boolean
 }
 
 function ToolApprovalCard({
@@ -186,6 +189,8 @@ function ToolApprovalCard({
   allowDurations,
   skillUnverifiedInstall,
   skillName,
+  skillDisplayName,
+  skillUnverified,
 }: ToolApprovalCardProps) {
   const dequeue = useToolApprovalStore((s) => s.dequeue)
   const markResolved = useToolApprovalStore((s) => s.markResolved)
@@ -447,6 +452,22 @@ function ToolApprovalCard({
           </div>
         )}
 
+        {/* C-12 rows 3, 4, 6 (ST-10): a skill card names the skill and, when
+            it is unverified, says so in words. */}
+        {skillDisplayName && (
+          <div data-testid="tool-approval-skill" className="px-[var(--space-3)] pt-[var(--space-3)]">
+            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mb-[var(--space-1)]">Skill</p>
+            <p className="font-mono text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] font-semibold">
+              {skillDisplayName}
+            </p>
+            {skillUnverified && (
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]">
+                This skill is unverified.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Tool info — a 'replace'-mode readable summary
             (e.g. request_mount), or the generic Tool line + optional
             'additive' preview (e.g. bash) + raw Arguments JSON fallback. */}
@@ -687,6 +708,8 @@ export function ToolApprovalPanel({ roomId }: { roomId?: string } = {}) {
       allowDurations={first.allowDurations}
       skillUnverifiedInstall={first.toolName === 'install_skill' && first.skill?.unverified === true}
       skillName={first.skill?.name}
+      skillDisplayName={first.skill ? first.skill.display_name || first.skill.name : undefined}
+      skillUnverified={first.skill?.unverified === true}
     />
   )
 }

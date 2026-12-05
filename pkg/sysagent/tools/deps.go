@@ -648,7 +648,11 @@ func errorJSON(code, message, suggestion string) string {
 		},
 	})
 	if err != nil {
-		return `{"success":false,"error":{"code":"` + code + `","message":"` + message + `"}}`
+		// Encoding a map of strings does not fail today. Should it ever,
+		// return the encoder's error as plain text instead of building JSON
+		// by hand: a quote or backslash in the message would break
+		// hand-built JSON and let the message change its structure.
+		return "error response could not be encoded: " + err.Error() + "; error code " + code + ": " + message
 	}
 	return strings.TrimSuffix(buf.String(), "\n")
 }

@@ -74,7 +74,7 @@ function PhoneLabel({ children }: { children: string }) {
 }
 
 /**
- * A skill row's facts: the Verified mark (S-34, C-5), when it was last used
+ * A skill row's facts: Verified or Unverified (S-34, C-5), when it was last used
  * (ADR-072 D3.1) and, at Full, what it costs (C-14, D18 rows 1-5).
  */
 function SkillFacts({ facts, sizeShown }: { facts: NonNullable<CatalogItem['skill']>; sizeShown: boolean }) {
@@ -82,13 +82,16 @@ function SkillFacts({ facts, sizeShown }: { facts: NonNullable<CatalogItem['skil
     <>
       {/* The spaces keep each fact a separate word in the row's text. */}
       {' '}
-      {facts.verified && (
+      {facts.verified ? (
         <span className={`inline-flex items-center gap-[var(--space-1)] ${FACT_CLASS}`}>
           <SealCheck size={12} weight="bold" aria-hidden="true" />
           Verified
         </span>
+      ) : (
+        // V-7: an unverified skill says so in words, not only by a missing mark.
+        <span className={FACT_CLASS}>Unverified</span>
       )}
-      {facts.verified && ' '}
+      {' '}
       <span className={FACT_CLASS}>
         {facts.lastInvoked ? `Last used ${formatRelative(facts.lastInvoked)}` : 'Never used'}
       </span>

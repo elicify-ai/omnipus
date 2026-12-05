@@ -458,7 +458,7 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       cancel: { cancel: () => noContent() },
       cancelCount: 0,
       assert: async () => {
-        expect(await screen.findByText('Save one of your agents as a bundle file.')).toBeInTheDocument()
+        expect(await screen.findByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
         expect(screen.queryByText('Import finished')).toBeNull()
       },
     },
