@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -249,10 +250,25 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
 }
 
-// CredentialInUse answers in use with not_built until BE3 wires it to
-// credentials.ReferencedNames (ruling 51 G1): an unbuilt check never frees a
-// credential.
-func (h *packageHost) CredentialInUse(name string) (bool, error) { return true, errPackageNotBuilt }
+// CredentialInUse reports whether the running config references name
+// (credentials.ReferencedNames, the names-only walk shared with
+// pkg/credentials; CA ruling 51 G1, ruling 106): it never touches the store
+// and never resolves a value. On any error it answers in use with the
+// error, so a failed check never frees a credential.
+func (h *packageHost) CredentialInUse(name string) (bool, error) {
+	if h.a == nil || h.a.agentLoop == nil {
+		return true, errors.New("credential in use: no running config")
+	}
+	cfg := h.a.agentLoop.GetConfig()
+	if cfg == nil {
+		return true, errors.New("credential in use: no running config")
+	}
+	names, err := credentials.ReferencedNames(cfg)
+	if err != nil {
+		return true, fmt.Errorf("credential in use: %w", err)
+	}
+	return slices.Contains(names, name), nil
+}
 
 // AgentRecord and AgentHomeDir are the landed export rules: they delegate to
 // packageExportSource, never a copy (a bad or unknown ID is agent_not_found).
