@@ -8,13 +8,13 @@ package omnpkg
 // written by BE5 only.
 //
 // Interface step: the type, Info, the D5-1 path builders and the name
-// patterns are final; Owned, Collect and Check answer not_built until the
-// export half is built. The kind is registered (init) together with Collect,
-// because a registered kind answering not_built would refuse every review
-// and export that ticks Memory.
+// patterns are final. Owned and Collect are in kind_memory_collect.go
+// (writer: BE5), Check in kind_memory_check.go (writer: BE6). The kind is
+// registered (init) together with Collect, because a registered kind
+// answering not_built would refuse every review and export that ticks
+// Memory.
 
 import (
-	"context"
 	"path"
 	"regexp"
 	"strings"
@@ -156,11 +156,3 @@ func memoryRef(owner ElementRef) ElementRef {
 func (memoryKind) Catalog(Host) ([]CatalogItem, error) { return nil, nil }
 
 func (memoryKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }
-
-func (memoryKind) Owned(Host, ElementRef, []string) ([]ElementRef, error) {
-	return nil, newErr(CodeNotBuilt)
-}
-
-func (memoryKind) Collect(context.Context, Host, []ElementRef) (KindCapture, error) {
-	return KindCapture{}, newErr(CodeNotBuilt)
-}
