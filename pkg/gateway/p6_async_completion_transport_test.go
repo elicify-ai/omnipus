@@ -136,6 +136,9 @@ func TestP6B2_OtherChannelsKeepOrdinaryCompletionDelivery(t *testing.T) {
 	assert.Equal(t, "telegram", completions[0].Channel)
 	assert.Equal(t, f.sid, completions[0].ChatID)
 	assert.Contains(t, completions[0].Content, "finished (exit code 0)")
+	// CHECK R2-3: these markers are webchat-only, not merely ignored by telegram.
+	assert.False(t, completions[0].AsyncFeedbackLiveNotice, "B2: other-channel completion has no webchat live-notice marker")
+	assert.False(t, completions[0].AsyncFeedbackFallback, "B2: successful other-channel persistence has no webchat fallback marker")
 }
 
 func TestP6B3_PersistFailureFallsBackWithoutUnsavedNoticeAndLogsError(t *testing.T) {

@@ -1325,6 +1325,10 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 			if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
 				persisted = cfg.FilterSensitiveData(persisted)
 			}
+			// CHECK R2-3 (fix round 2): both markers are webchat-only — a
+			// non-webchat completion is a plain ordinary outbound message, not
+			// merely one whose markers another channel happens to ignore.
+			webchatFeedback := ts.channel == "webchat"
 			publishOutbound := func(liveNotice, fallback bool) {
 				outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer outCancel()
@@ -1333,8 +1337,8 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 					ChatID:                  ts.chatID,
 					SessionID:               outboundSessionID,
 					Content:                 userContent,
-					AsyncFeedbackLiveNotice: liveNotice,
-					AsyncFeedbackFallback:   fallback,
+					AsyncFeedbackLiveNotice: liveNotice && webchatFeedback,
+					AsyncFeedbackFallback:   fallback && webchatFeedback,
 				}); pubErr != nil {
 					logger.WarnCF("agent", "Async tool ForUser content failed to publish",
 						map[string]any{
