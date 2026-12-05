@@ -303,11 +303,53 @@ func (l *SteerLauncher) inheritDelegatePermissions(lifecycle *session.LifecycleS
 	l.al.inheritSessionPermissions(parentSessionID, rec.ParentAgentID, childSessionID, rec.AgentID)
 }
 
+// MaxSubagentTaskLabelUnits is the SubagentStartFrame wire cap for task_label
+// (contracts/components/schemas/SubagentStartFrame.yaml, maxLength: 100). The
+// two validators that read that cap count it differently — the browser's
+// generated Zod schema counts UTF-16 code units (z.string().max(100) reads
+// .length), the server's JSON Schema counts runes — so a conforming label
+// must satisfy BOTH: at most 100 UTF-16 units, which is at most 100 runes.
+// An over-cap frame fails validation twice: src/lib/ws.ts drops it
+// client-side, and history replay refuses it server-side, where ONE invalid
+// frame fails the WHOLE page (#2094).
+const MaxSubagentTaskLabelUnits = 100
+
+// ClampSubagentTaskLabel cuts a task label to the wire cap so the result
+// fits both length counts the validators use: at most
+// MaxSubagentTaskLabelUnits UTF-16 code units — the binding count, a
+// supplementary rune costs two — and therefore at most 100 runes. It cuts on
+// a rune boundary and never splits a surrogate pair (never bytes — slicing
+// mid-rune on a multi-byte character would corrupt the frame). It is the one
+// shared clamp for every subagent_start label writer and every wire
+// projection of a stored frame: the launcher's frame
+// (subagentSpanTaskLabel), replay's reconstruction
+// (pkg/gateway/replay.go::resolveTaskLabel), and pkg/gateway's read-side
+// self-heal over records the pre-#2094 writers stored verbatim — the replay
+// frames (replay.go::dispatchPersistedSubagentStart), the page span context
+// (history_page_carriers.go::historyWirePageInfo) and the message projection
+// (history_page_prepare.go::historyWireMessage).
+func ClampSubagentTaskLabel(label string) string {
+	units := 0
+	for offset, r := range label {
+		width := 1
+		if r > 0xFFFF {
+			width = 2 // a supplementary rune encodes as a surrogate pair in UTF-16
+		}
+		if units+width > MaxSubagentTaskLabelUnits {
+			return label[:offset]
+		}
+		units += width
+	}
+	return label
+}
+
 // subagentSpanTaskLabel resolves the live subagent_start frame's task_label
 // exactly the way pkg/gateway/replay.go::resolveTaskLabel reconstructs it
-// from the persisted transcript on replay: an explicit label is used as-is;
-// the task-text fallback is truncated to 60 RUNES (never bytes — slicing
-// mid-rune on a multi-byte character would corrupt the frame).
+// from the persisted transcript on replay: an explicit label is clamped to
+// the wire cap (MaxSubagentTaskLabelUnits, #2094 — it used to be used as-is
+// and the over-cap record failed every later history read); the task-text
+// fallback (also the follow-up title, via ensureFollowUpSpanStart) is
+// truncated to 60 RUNES and then clamped to the same wire cap.
 //
 // Fix for the "no row appears until reload" defect (reviewer finding,
 // 2026-09-24): the deleted subturn.go used to truncate this fallback; the
@@ -325,13 +367,19 @@ func (l *SteerLauncher) inheritDelegatePermissions(lifecycle *session.LifecycleS
 // above) is untouched and keeps the full text.
 func subagentSpanTaskLabel(label, task string) string {
 	if label != "" {
-		return label
+		return ClampSubagentTaskLabel(label)
 	}
 	runes := []rune(task)
 	if len(runes) > 60 {
-		return string(runes[:60])
+		runes = runes[:60]
 	}
-	return task
+	// The fallback keeps its 60-rune display policy, then meets the same wire
+	// cap as the explicit label: 60 supplementary characters are 120 UTF-16
+	// units and the browser's z.string().max(100) drops the live frame above
+	// 100 units (#2094 round 2). Covers the no-label launch AND the follow-up
+	// span (ensureFollowUpSpanStart resolves its label through this fallback
+	// with the child's full stored title).
+	return ClampSubagentTaskLabel(string(runes))
 }
 
 // publishSteeredLaunch preserves the subagent span event while the old
