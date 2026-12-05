@@ -697,6 +697,11 @@ func (u *packageUndoRun) audit(outcome string, removed []gen.PackageItemRow, kep
 	if u.failedStep != "" {
 		fields["failed_step"] = u.failedStep
 	}
+	// CA ruling 114: the names of the credentials this undo deleted, sorted
+	// and comma-joined; no key when none (names only, never values).
+	if names := u.host.credentialsDeleted(); names != "" {
+		fields["credentials_deleted"] = names
+	}
 	for k, v := range extra {
 		fields[k] = v
 	}
