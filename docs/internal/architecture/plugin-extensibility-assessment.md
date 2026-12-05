@@ -61,6 +61,7 @@ P4 (true runtime loading) is **not** delivered by that refactor and would be a s
 - **No `init()`-based tool registration** — unlike channels, tools have no per-package self-registration. Adding a tool requires editing one of the registration sites.
 - **No dynamic loading** — no `plugin.Open`, no subprocess tools. ❌ P4.
 - **There is one well-defined out-of-process tool source: MCP** (covered in §4).
+- **A build can also add tools through one compile-time seam**, `pkg/agent/tool_source.go::RegisterToolSource` (2026-12-04). A build that registers a `ToolSource` has its tools registered on every agent through the hardened `RegisterMCP` path, under the normal tool policy and, for tools that implement `tools.MCPSource`, the MCP server assignment check. It is inert when nothing registers a source, which the open-source build does not, so it is not a plugin system either: there is no loading, and at most one source per build.
 
 ### Verdict
 
