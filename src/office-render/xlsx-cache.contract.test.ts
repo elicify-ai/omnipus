@@ -32,6 +32,24 @@ async function drawForCacheContract(bytes: Uint8Array, target: HTMLElement) {
   return await drawing
 }
 
+function expirePreparationBudget(target: HTMLElement): void {
+  const realNow = performance.now.bind(performance)
+  let elapsed = 0
+  let drawingStarted: number | undefined
+  vi.spyOn(performance, 'now').mockImplementation(() => {
+    if (drawingStarted === undefined && target.querySelector('section[data-office-page]') === null) {
+      const at = elapsed
+      elapsed += 4000 // independently exceeds the specified 3000 ms preparation budget
+      return at
+    }
+    // The visible page marks the end of preparation. Keep the clock monotonic
+    // and let the separate 10-second draw watchdog measure real elapsed time,
+    // not another artificial four seconds on every React/watchdog read.
+    drawingStarted ??= realNow()
+    return elapsed + realNow() - drawingStarted
+  })
+}
+
 function assertDrawnSheet(target: HTMLElement, value: string): HTMLElement {
   const pages = Array.from(target.querySelectorAll<HTMLElement>('section[data-office-page]'))
   expect(pages.map((page) => page.dataset.sheetName), 'instrument: the actual reader/viewer drew the one authored sheet').toEqual(['Values'])
@@ -81,11 +99,10 @@ describe('Office cache contract — actual Excel sheet pictures', () => {
 
   it('a formula-budget stop alone prevents caching and visibly leaves formula text', async () => {
     const bytes = await buildXlsxBytes({ sheets: [{ name: 'Values', rows: [[null]], extraCells: { A1: '<f>2*3</f>' } }] })
-    // Test-controlled elapsed 4000 ms exceeds X-18's 3000 ms budget. No
-    // real sleep and no machine-speed dependence; no colour rules exist.
-    let reads = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => reads++ * 4000)
+    // Test-controlled elapsed 4000 ms exceeds X-18's 3000 ms preparation
+    // budget; drawing keeps its real watchdog. No colour rules exist.
     const target = targetForCacheContract()
+    expirePreparationBudget(target)
     expect(await drawForCacheContract(bytes, target)).toEqual({ notShown: 1, noCache: true })
     const page = assertDrawnSheet(target, '=2*3')
     expect(Array.from(page.querySelectorAll('ul li'), (li) => li.textContent)).toEqual([
@@ -99,9 +116,8 @@ describe('Office cache contract — actual Excel sheet pictures', () => {
       rules: [{ sqref: 'A1', operator: 'greaterThan', formulae: ['0'], priority: 1 }],
       dxfs: [{ bgColour: 'FFC6EFCE' }],
     })
-    let reads = 0
-    vi.spyOn(performance, 'now').mockImplementation(() => reads++ * 4000)
     const target = targetForCacheContract()
+    expirePreparationBudget(target)
     expect(await drawForCacheContract(bytes, target)).toEqual({ notShown: 1, noCache: true })
     const page = assertDrawnSheet(target, '7')
     expect(Array.from(page.querySelectorAll('ul li'), (li) => li.textContent)).toEqual([
