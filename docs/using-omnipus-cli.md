@@ -254,7 +254,7 @@ The command uploads the file, prints a **provisional** preview, then asks:
 Import 1 agent as new? [y/N]
 ```
 
-All agents in the package go into the one workspace. When the package holds more than one agent, the command prints this loss warning on the error output after the preview and before it asks, also with `--yes`:
+Every agent of an agent package goes into the one workspace. A package that also carries a workspace can take its own agents into that bundled workspace; agents no bundled workspace takes in go into the one workspace. When the package holds more than one agent, the command prints this loss warning on the error output after the preview and before it asks, also with `--yes`:
 
 ```text
 If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept.
@@ -267,7 +267,7 @@ The preview lists the agent that would be added and the name it would get, anyth
 | Flag | What it does |
 |---|---|
 | `<file>` | Required. The package to import. |
-| `--workspace <id\|name>` | Join this workspace instead of the default one. An id is used first, then a name that matches exactly one workspace. Two matches are refused and both ids are listed. An unknown workspace is refused (`workspace_not_found`). |
+| `--workspace <id\|name>` | Join this workspace instead of the default one, for agents no bundled workspace in the package takes in. An id is used first, then a name that matches exactly one workspace. Two matches are refused and both ids are listed. An unknown workspace is refused (`workspace_not_found`). |
 | `--yes` | Skip the confirm prompt. |
 | `--mode new` | Optional. New is the only mode. Leaving the flag out also means New. |
 
@@ -287,7 +287,7 @@ The name in quotes is the final name. The id is new: it is never the id from the
 "<name>" is a worker: it is reached by delegation. Draw a delegation line to it from a Main agent in the Team graph.
 ```
 
-The import result sent by the server carries its own sentence in `activation_message`, when the reload was confirmed: "This agent is a worker: it is not a chat partner. It is reached by delegation once you draw a delegation line to it from a Main agent in the Team graph." When activation is pending, that sentence is not set and the pending sentence is sent instead. The command still prints the worker line above from the package itself.
+When the reload was confirmed and the package held one agent, the result sent by the server carries the worker sentence in `activation_message`: "This agent is a worker: it is not a chat partner. It is reached by delegation once you draw a delegation line to it from a Main agent in the Team graph." When activation is pending, that sentence is not set and the pending sentence is sent instead. The command still prints the worker line above from the package itself.
 
 A Main agent gets its own main chat in that workspace once the live list has confirmed the import. No other member's chat is created or changed. A worker gets no main chat, and no existing agent gains a delegation line to it. You draw that line yourself. When the live list has confirmed the import, an open Team tab shows the new member without a page reload. Warnings (a dropped skill, a provider that is not configured here, a main chat that could not be created yet) still exit 0. The agent is imported.
 
@@ -381,7 +381,7 @@ If you do not see the recovery line, set `gateway.log_level` to `info` and resta
 
 While audit logging is on (the default), the audit log also has one entry whose message is `import completed at start-up`, `import rolled back at start-up` or `import found complete at start-up; journal closed`. That sentence is in the audit log, not in the gateway's ordinary log. If you turned `sandbox.audit_log` off, recovery still runs and is not refused, and there is no audit entry. A missing audit sentence does not mean recovery failed.
 
-The agent id is in the incomplete-undo message, in the `unfinished_import_found` warning (the agent ids, then the staging id, after the message), in the gateway log, or as `new_agent_id` (a package of one agent from an older version) or the `new_agent_ids` list in `$OMNIPUS_HOME/backups/.staging/<staging_id>/journal.json`.
+The agent id is in the incomplete-undo message, in the `unfinished_import_found` warning (the agent ids, then the staging id, after the message), in the gateway log, or as `new_agent_id` (a one-agent import: always written for one, and the only field in a journal from an older version) or the `new_agent_ids` list in `$OMNIPUS_HOME/backups/.staging/<staging_id>/journal.json`.
 
 Manual cleanup is only for this import's recovery that keeps failing after you have fixed the cause reported by the gateway. Match the agent and staging ids to the warning or journal before removing anything. A running gateway is not proof that recovery succeeded. Stop the gateway immediately before any file cleanup.
 
