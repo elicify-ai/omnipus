@@ -220,7 +220,9 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       ) : (
       <Tabs value={tab} onValueChange={setTab}>
         {/* FR-070: each tab is a 44 px target under a coarse pointer. */}
-        <TabsList className="pointer-coarse:h-auto">
+        {/* ST-18 (#2051): the three tabs wrap at phone width instead of
+            pushing the page 13 px sideways (390 px viewport). */}
+        <TabsList className="h-auto max-w-full flex-wrap pointer-coarse:h-auto">
           <TabsTrigger value="skills" onClick={() => setTab('skills')} className={TAB_TOUCH}>
             Skills
             <span className="ml-[var(--space-1)] text-[var(--color-muted)]">{skillsQuery.isPending ? '…' : skills.length}</span>
