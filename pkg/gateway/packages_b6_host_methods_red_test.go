@@ -8,6 +8,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -146,4 +148,61 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 		assert.Equal(t, want, *stored, "agent %s", want.ID) // HC:59-61 / existing editor: exact remainder, including binding generations and other fields.
 	}
 	assert.Equal(t, controlBefore, b6Read(t, controlPath)) // Existing editor: an agent without this key is not written.
+}
+
+// HC:35-36: real network-edge MCP server, real loop/manager/registry, real Host.
+func newB6LiveMCPFixture(t *testing.T) (*b6LiveHostFixture, *tools.MCPRegistry) {
+	t.Helper()
+	connector := issue1296MCPServer(t) // Existing loopback fixture advertises read/write and a fixed synthetic reply.
+	f := newB6LiveHostFixture(t)
+	cfg := f.api.agentLoop.GetConfig()
+	cfg.Tools.MCP.Enabled = true
+	cfg.Tools.MCP.Discovery.Enabled = false
+	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{
+		"hostprobe": {Enabled: true, Type: "http", URL: connector.URL},
+	}
+	registry := tools.NewMCPRegistry()
+	f.api.agentLoop.SetCentralMCPRegistries(registry, tools.NewBuiltinRegistry())
+	return f, registry
+}
+
+// Oracle HC:35-36; B4:182,245-247 (apply config; an off entry disconnects and removes its tools).
+func TestB6HostReconcileMCP(t *testing.T) {
+	t.Run("connects_configured_server_and_its_tools_work", func(t *testing.T) {
+		f, registry := newB6LiveMCPFixture(t)
+		before, _, _ := f.api.agentLoop.MCPServerStatus("hostprobe")
+		require.Equal(t, "disconnected", before) // HC:35-36: configured-but-not-running positive control.
+		err := f.host.ReconcileMCP()
+		assert.NoError(t, err) // HC:35-36: must apply to the real running manager, not not_built.
+		status, count, message := f.api.agentLoop.MCPServerStatus("hostprobe")
+		assert.Equal(t, "connected", status, "%s", message) // HC:35-36: observe live manager, not configured snapshot.
+		assert.Equal(t, 2, count)                           // HC:35-36: loopback fixture has exactly read/write, no missing/duplicate registration.
+		names := []string{}
+		for _, tool := range registry.All() {
+			names = append(names, tool.Name())
+		}
+		assert.ElementsMatch(t, []string{"mcp_hostprobe_read", "mcp_hostprobe_write"}, names) // HC:35-36: exact advertised set; documented lossless public prefix.
+		tool, found := registry.Get("mcp_hostprobe_read")
+		require.True(t, found) // HC:35-36: execution control must use the tool registered by the real reconciliation.
+		result := tool.Execute(context.Background(), map[string]any{})
+		require.NotNil(t, result)                                           // HC:35-36: real network tool call, not a forged connected flag.
+		assert.False(t, result.IsError, "%s", result.ForLLM)                // HC:35-36: connected tool must be usable.
+		assert.Contains(t, result.ForLLM, "mcp-assignment-network-control") // HC:35-36: exact synthetic network reply from the existing fixture.
+	})
+	t.Run("disabled_config_disconnects_previously_running_server", func(t *testing.T) {
+		f, registry := newB6LiveMCPFixture(t)
+		require.NoError(t, f.api.agentLoop.ReconcileMCP(context.Background())) // B4:245-246: establish a genuinely running server as the removal control.
+		before, count, message := f.api.agentLoop.MCPServerStatus("hostprobe")
+		require.Equal(t, "connected", before, "%s", message) // B4:245-246: otherwise disconnect would be vacuous.
+		require.Equal(t, 2, count)                           // B4:246: both real advertised tools must exist before removal.
+		cfg := f.api.agentLoop.GetConfig()
+		disabled := cfg.Tools.MCP.Servers["hostprobe"]
+		disabled.Enabled = false
+		cfg.Tools.MCP.Servers["hostprobe"] = disabled
+		assert.NoError(t, f.host.ReconcileMCP()) // HC:35-36 / B4:246: apply the now-disabled configuration.
+		status, count, message := f.api.agentLoop.MCPServerStatus("hostprobe")
+		assert.Equal(t, "disconnected", status, "%s", message) // B4:246: live connection gone, not merely configured off.
+		assert.Equal(t, 0, count)                              // B4:246: no registered tool from the disconnected server.
+		assert.Empty(t, registry.All())                        // B4:246: all of this isolated server's tools evicted.
+	})
 }
