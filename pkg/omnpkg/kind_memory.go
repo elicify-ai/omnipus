@@ -298,9 +298,12 @@ func collectMemoryOwner(ctx context.Context, h Host, owner ElementRef) (*memoryC
 	if err != nil {
 		return nil, err
 	}
-	room, err := mc.openRoom(home)
-	if err != nil || room == nil {
-		return mc, err
+	room, found, err := mc.openRoom(home)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return mc, nil
 	}
 	defer room.Close()
 	mc.room = room
@@ -363,43 +366,47 @@ func (mc *memoryCapture) reject(reason, item string) {
 // openRoom acquires the room below home (B5-02): home opened as a root, the
 // .omnipus entry Lstat'ed (a link or other non-folder is listed and nothing
 // of it is read), the room opened as a root of its own, and its handle
-// checked to be the entry Lstat'ed. An absent home or room is an empty room
-// (nil, nil; nothing is created); a room that cannot be opened refuses the
-// export (B5-25: never an apparently empty export of an unreadable room).
-func (mc *memoryCapture) openRoom(home string) (*os.Root, error) {
+// checked to be the entry Lstat'ed. found is false for an absent home or
+// room, or a rejected .omnipus entry: the room is empty and nothing is
+// created. A room that cannot be opened refuses the export (B5-25: never an
+// apparently empty export of an unreadable room).
+func (mc *memoryCapture) openRoom(home string) (room *os.Root, found bool, err error) {
+	unreadable := func(cause error) error {
+		return fmt.Errorf("%w: %w", mc.refuse(memoryRoomDir, MemoryReasonFolderUnreadable), cause)
+	}
 	hr, err := os.OpenRoot(home)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", mc.refuse(memoryRoomDir, MemoryReasonFolderUnreadable), err)
+		return nil, false, unreadable(err)
 	}
 	defer hr.Close()
 	fi, err := hr.Lstat(memoryRoomDir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, nil
+		return nil, false, nil
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", mc.refuse(memoryRoomDir, MemoryReasonFolderUnreadable), err)
+		return nil, false, unreadable(err)
 	case fi.Mode()&fs.ModeSymlink != 0:
 		mc.reject(LeftOutReasonLink, memoryRoomDir)
-		return nil, nil
+		return nil, false, nil
 	case !fi.IsDir():
 		mc.reject(LeftOutReasonSpecialFile, memoryRoomDir)
-		return nil, nil
+		return nil, false, nil
 	}
-	room, err := hr.OpenRoot(memoryRoomDir)
+	room, err = hr.OpenRoot(memoryRoomDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // removed after the Lstat: never there (B5-25)
+		return nil, false, nil // removed after the Lstat: never there (B5-25)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", mc.refuse(memoryRoomDir, MemoryReasonFolderUnreadable), err)
+		return nil, false, unreadable(err)
 	}
-	if st, err := room.Stat("."); err != nil || !os.SameFile(fi, st) {
+	if st, serr := room.Stat("."); serr != nil || !os.SameFile(fi, st) {
 		_ = room.Close() // nothing was read through it
-		return nil, mc.refuse(memoryRoomDir, MemoryReasonChangedWhileReading)
+		return nil, false, mc.refuse(memoryRoomDir, MemoryReasonChangedWhileReading)
 	}
-	return room, nil
+	return room, true, nil
 }
 
 // list lists the room folder rel without following a link (ListDirIn). An
