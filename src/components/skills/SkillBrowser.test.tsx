@@ -5,7 +5,8 @@
  *
  * A. ClawHub search + install-by-slug (v0.1.0):
  *    - a query renders results (display_name + summary)
- *    - clicking Install calls installSkillBySlug(slug) and invalidates ['skills']
+ *    - clicking Install hands the slug to the install review (skills-tools
+ *      spec FR-042 / C-13; #2051 ST-16) — the browser never direct-installs
  *    - a 502 search error shows the "registry is unavailable" message (no crash)
  *    - an empty result set shows the no-results state
  *
@@ -23,6 +24,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 
 const addToast = vi.fn()
+// C-13 / FR-042: catalog Install hands off to the page's install review.
+// The browser unit pins the handoff; the review itself is pinned in
+// SkillsToolsPage.catalogInstallReview.test.tsx.
+const onReviewCatalogInstall = vi.fn()
 
 vi.mock('@/store/ui', () => ({
   useUiStore: () => ({ addToast }),
@@ -116,7 +121,7 @@ function withClient(ui: ReactElement): ReactElement {
 
 function renderBrowser(open = true) {
   const onOpenChange = vi.fn()
-  render(withClient(<SkillBrowser open={open} onOpenChange={onOpenChange} />))
+  render(withClient(<SkillBrowser open={open} onOpenChange={onOpenChange} onReviewCatalogInstall={onReviewCatalogInstall} />))
   return { onOpenChange }
 }
 
@@ -194,26 +199,33 @@ describe('SkillBrowser — ClawHub search', () => {
     expect(screen.getByText('by acme')).toBeInTheDocument()
   })
 
-  it('clicking Install calls installSkillBySlug(slug) and invalidates ["skills"]', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  // Re-aimed to the spec (old: direct installSkillBySlug + ['skills']
+  // invalidation): FR-042 (spec :3143) — "Every install (catalog and file)
+  // MUST pass a review of the staged files (C-13)"; C-13 (spec :321) — the
+  // review stages, asks the required category and publishes exactly the
+  // reviewed revision. As strict as before: exact handoff arguments, and the
+  // direct-install call, its success toast and its Installed marker are each
+  // pinned absent.
+  it('clicking Install hands the slug to the install review; nothing installs directly (FR-042, C-13)', async () => {
     renderBrowser()
     await userEvent.type(await screen.findByTestId('skill-search-input'), 'web')
     await screen.findByText('Web Search')
 
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
 
-    await waitFor(() => {
-      expect(vi.mocked(installSkillBySlug)).toHaveBeenCalledWith('web-search', '1.4.0', undefined)
-    })
-    await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['skills'] })
-    })
-    // success toast + row marked Installed
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success' }))
-    expect(await screen.findByText('Installed')).toBeInTheDocument()
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
+    expect(screen.queryByText('Installed')).not.toBeInTheDocument()
   })
 
-  it('carries the reviewed revision when replacing an installed skill', async () => {
+  // Re-aimed to the spec (old: direct replace carrying the installed
+  // revision): under FR-042/C-13 the replacement facts live in the review
+  // (SkillInstallReview replaces_existing / has_local_changes_to_replace,
+  // spec C-13 table) — the browser hands slug and version to it unchanged
+  // and never installs directly. As strict as before on the browser's own
+  // surface: exact handoff, no direct install call, no toast.
+  it('hands a replacement install to the review with slug and version (C-13 carries the replacement facts)', async () => {
     vi.mocked(fetchSkills).mockResolvedValue([{
       has_local_changes: false,
       revision: 'a'.repeat(64), id: 'web-search', name: 'Web Search', version: '1.3.0',
@@ -225,11 +237,10 @@ describe('SkillBrowser — ClawHub search', () => {
     await userEvent.type(await screen.findByTestId('skill-search-input'), 'web')
     await screen.findByText('Web Search')
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
-    await waitFor(() => {
-      expect(vi.mocked(installSkillBySlug)).toHaveBeenCalledWith(
-        'web-search', '1.4.0', 'a'.repeat(64),
-      )
-    })
+
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
   })
 
   it('shows the "registry unavailable" message on a 502 search error (no crash)', async () => {
@@ -252,22 +263,22 @@ describe('SkillBrowser — ClawHub search', () => {
     expect(await screen.findByText(/No skills found for/i)).toBeInTheDocument()
   })
 
-  it('toasts a clear message when install fails with 409 (already installed)', async () => {
-    vi.mocked(installSkillBySlug).mockRejectedValue(
-      new ApiError(409, 'This conflicts with the current state.'),
-    )
+  // Re-aimed to the spec (old: a direct-install 409 toast "already
+  // installed"): FR-042 removes the direct catalog install that 409 belonged
+  // to; "already installed" is a review/publish outcome now (C-13; the
+  // review's own pins are ST-16 in SkillsToolsPage.catalogInstallReview).
+  // As strict as before: the installed row still hands off, with no install
+  // call and no toast from the browser.
+  it('an already-installed result goes to the review — no direct-install 409 path (FR-042)', async () => {
+    vi.mocked(fetchSkills).mockResolvedValue([installedSkill('web-search')])
     renderBrowser()
     await userEvent.type(await screen.findByTestId('skill-search-input'), 'web')
     await screen.findByText('Web Search')
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
-    await waitFor(() => {
-      expect(addToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: 'error',
-          message: expect.stringContaining('already installed'),
-        }),
-      )
-    })
+
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
   })
 })
 

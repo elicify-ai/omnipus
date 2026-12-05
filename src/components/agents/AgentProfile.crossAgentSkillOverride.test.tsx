@@ -251,7 +251,7 @@ async function openToolsTab(agentName: string) {
 describe('F2 — one editor session: a skill override saved for agent A never reaches agent B', () => {
   it('carries only agent B’s own change in B’s request and leaves B’s stored rules byte-identical until B saves', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } } })
-    const { rerender } = mountSheet('mia', qc)
+    const { rerender, unmount } = mountSheet('mia', qc)
     await openToolsTab('Mia')
 
     // Mia's sheet: her granted notes-helper row, then her own change — Deny.
@@ -314,5 +314,52 @@ describe('F2 — one editor session: a skill override saved for agent A never re
     // Read-back after the whole flow: only B's own change landed.
     expect(stored.jim.config).toEqual({ builtin: { policies: { ...JIM_POLICIES, get_usage: 'ask' } }, mcp: { servers: [] } })
     expect(JSON.stringify(stored.jim.config)).not.toContain('notes-helper')
+    const storedInterleaved = JSON.stringify(stored.jim.config)
+    const bodyInterleaved = JSON.stringify(body)
+
+    // CA addition (Team B lead 20:08Z, on the CA F2 addition): byte-identity
+    // against B's OWN EDIT ALONE. The pins above compare against spec-derived
+    // fixtures; this pin compares the two EXECUTIONS: rerun only Jim's edit
+    // in a fresh editor session — fresh store, fresh query client, direct
+    // mount on Jim, no Mia save first — and require Jim's PUT body and his
+    // stored rules to be byte-identical (same serialized string, not merely
+    // a deep-equal object) to the interleaved run.
+    unmount()
+    vi.mocked(api.updateAgentTools).mockClear()
+    seedStore()
+    const qcAlone = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } } })
+    const alone = render(
+      <QueryClientProvider client={qcAlone}>
+        <AgentProfile agentId="jim" />
+      </QueryClientProvider>,
+    )
+    await openToolsTab('Jim')
+    fireEvent.click(screen.getByTestId('category-pill-platform').closest('button')!)
+    const jimRowAlone = await screen.findByTestId('tool-row-get_usage')
+    const askAlone = within(jimRowAlone).getByRole('button', { name: 'Ask' })
+    await waitFor(() => expect(askAlone).toBeEnabled())
+    fireEvent.click(askAlone)
+    await waitFor(() => expect(api.updateAgentTools).toHaveBeenCalledWith('jim', expect.anything(), ''), { timeout: 4000 })
+    const aloneCalls = vi.mocked(api.updateAgentTools).mock.calls.filter(([id]) => id === 'jim')
+    expect(aloneCalls).toHaveLength(1)
+    const aloneBody = aloneCalls[0][1] as { config: Record<string, unknown> }
+    const bodyAlone = JSON.stringify(aloneBody)
+    const storedAlone = JSON.stringify(stored.jim.config)
+    alone.unmount()
+
+    // Baseline control (the check can see a leak): the alone run itself must
+    // carry no skill key from A — otherwise byte-identity could pass with
+    // both runs leaking the same way.
+    expect(aloneBody.config).not.toHaveProperty('skills')
+    expect(bodyAlone).not.toContain('notes-helper')
+
+    expect(
+      bodyInterleaved,
+      'CA addition 20:08Z: agent B’s saved request body must be byte-identical to B’s own edit alone',
+    ).toBe(bodyAlone)
+    expect(
+      storedInterleaved,
+      'CA addition 20:08Z: agent B’s stored rules must be byte-identical to B’s own edit alone',
+    ).toBe(storedAlone)
   })
 })
