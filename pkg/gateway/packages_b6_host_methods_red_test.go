@@ -186,8 +186,9 @@ func TestB6HostReconcileMCP(t *testing.T) {
 		status, count, message := f.api.agentLoop.MCPServerStatus("hostprobe")
 		assert.Equal(t, "connected", status, "%s", message) // HC:35-36: observe live manager, not configured snapshot.
 		assert.Equal(t, 2, count)                           // HC:35-36: loopback fixture has exactly read/write, no missing/duplicate registration.
-		names := []string{}
-		for _, tool := range registry.All() {
+		registered := registry.All()
+		names := make([]string, 0, len(registered))
+		for _, tool := range registered {
 			names = append(names, tool.Name())
 		}
 		assert.ElementsMatch(t, []string{"mcp_hostprobe_read", "mcp_hostprobe_write"}, names) // HC:35-36: exact advertised set; documented lossless public prefix.

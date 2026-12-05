@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("oracle: CA ruling 110 + addendum 2cc3ed4; boot method contracts cited by this leaf")
-			b := b6NewBootMethodFixture(t)
+			b := b6NewBootMethodFixture(t, tc.name)
 			// CA lines 413–414: an api-nil boot method must not panic; turn a panic into this leaf's failure, never a pass.
 			defer func() {
 				if p := recover(); p != nil {
@@ -147,11 +148,56 @@ type b6BootMethodFixture struct {
 
 // CA 103 line 375, amended by CA 110 lines 413–415: use BE1's actual boot-deps construction.
 // Seed the fixed real-store inputs specified in this proposal; no test-authored method implementations.
-func b6NewBootMethodFixture(t *testing.T) *b6BootMethodFixture {
+func b6NewBootMethodFixture(t *testing.T, method string) *b6BootMethodFixture {
 	t.Helper()
-	// CA lines 375/413–414 and BASE line 323: do not fake missing construction or checkpoint wiring.
-	t.Fatal("BLOCKED: packageHostDeps/newBootPackageHost with api nil and production checkpoint hookup not implemented — required by CA ruling 110 + addendum 2cc3ed4 and BASE S4")
-	return nil // Unreachable after Fatal; no skip or fabricated success.
+	switch method {
+	case "AgentRecord", "AgentHomeDir", "IsCoreAgent":
+		t.Fatalf("BLOCKED: boot %s home/config export-rule extraction not implemented — required by CA110/115; BE2 owns the extract", method)
+	}
+	home := t.TempDir()
+	t.Setenv(config.EnvHome, home)
+	cfg := config.DefaultConfig()
+	cfg.Gateway.Port = 8071 // Fixed input of the retained UpdateConfig case.
+	cfg.Mailboxes = config.MailboxesConfig{"b6-boot-custom": {
+		"boot-workspace": {Enabled: true, WorkspaceID: "boot-workspace", PasswordRef: "b6_boot_config_ref"},
+	}}
+	cfg.Agents.List = []config.AgentConfig{
+		{ID: "b6-boot-custom", Name: "Boot record", Type: "custom", Skills: []string{"b6-boot-remove", "b6-boot-keep"}},
+		{ID: "b6-boot-other", Name: "Other record", Type: "custom", Skills: []string{"b6-boot-other-keep", "b6-boot-remove"}},
+		{ID: "b6-boot-control", Name: "Control record", Type: "custom", Skills: []string{"b6-boot-control-only"}},
+		{ID: "b6-boot-system", Name: "System record", Type: "system", Locked: true},
+	}
+	seedAgentEntities(t, home, cfg.Agents.List)
+	for _, record := range cfg.Agents.List {
+		require.NoError(t, os.MkdirAll(filepath.Join(home, "agents", record.ID), 0o700), "seed the real agent home")
+	}
+	configPath := filepath.Join(home, "config.json")
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err, "seed the retained boot config inputs")
+	require.NoError(t, os.WriteFile(configPath, raw, 0o600), "seed actual config.json")
+	key := bytes.Repeat([]byte{0x36}, 32) // Synthetic fixture key, never an operator key.
+	store := credentials.NewStore(filepath.Join(home, "credentials.json"))
+	require.NoError(t, store.UnlockWithKey(key))
+	t.Cleanup(store.Close)
+	require.NoError(t, store.Set("b6_boot_delete_me", "boot-delete-value"))
+	require.NoError(t, store.Set("b6_boot_keep_me", "boot-keep-value"))
+	journalDir := filepath.Join(home, "backups", ".staging", "boot-host")
+	private, err := omnpkg.OpenDirStore(filepath.Join(journalDir, omnpkg.StagingPrivateDir))
+	require.NoError(t, err, "open the real recovery private store")
+	t.Cleanup(func() { require.NoError(t, private.Close()) })
+	stale := omnpkg.JournalItem{Ref: "skill:b6-boot-remove", Kind: "skill", Target: "b6-boot-remove", Action: omnpkg.ItemActionAdd, Phase: 10, State: omnpkg.ItemStateApplying}
+	require.NoError(t, omnpkg.WriteJournal(journalDir, omnpkg.JournalFile{
+		Version: omnpkg.JournalVersionItems, State: omnpkg.JournalStarted,
+		Mode: "new", UndoPolicy: omnpkg.UndoAutomatic, Items: []omnpkg.JournalItem{stale},
+	}), "seed an actual stale journal item for the retained Checkpoint case")
+	run := &omnpkg.RunContext{Op: omnpkg.RunOpRecover, Mode: "new", UndoPolicy: omnpkg.UndoAutomatic, Private: private}
+	host := newBootPackageHost(packageHostDeps{
+		home: home, configPath: configPath,
+		config:       func() *config.Config { return cfg },
+		configWriter: bootConfigWriter(configPath, cfg),
+		creds:        store, mcp: nil, journalDir: journalDir, run: run, api: nil,
+	})
+	return &b6BootMethodFixture{host: host, cfg: cfg, home: home, configPath: configPath, key: key, journalDir: journalDir, run: run}
 }
 
 // b6BootRead has the same fatal-on-read-error behavior as the old b6Read,
