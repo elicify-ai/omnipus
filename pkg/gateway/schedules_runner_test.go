@@ -357,6 +357,10 @@ func TestRunner_SessionMode_MainDerivesTheDefaultWorkspaceMain(t *testing.T) {
 // alert to the owner's default channel (FR-013).
 func TestRunner_Failure_NotifiesAndAlerts(t *testing.T) {
 	cfg := baseConfig()
+	// §8.1 R1: the failed run's session is ownerless but readable, so the
+	// entry reaches every configured account; CreatedBy is attribution only
+	// (FR-005a). One account is configured, and it is not the creator.
+	cfg.Gateway.Users = []config.UserConfig{{Username: "dana"}}
 	// Owner "mia" is bound to telegram → that is the default channel for the alert.
 	cfg.Bindings = []config.AgentBinding{
 		{AgentID: "mia", Match: config.BindingMatch{Channel: "telegram"}},
@@ -382,13 +386,21 @@ func TestRunner_Failure_NotifiesAndAlerts(t *testing.T) {
 	assert.Contains(t, alert.Content, "report")
 	assert.Contains(t, alert.Content, "provider exploded")
 
-	// Notification for the creator "bob" — the sole recipient now that
-	// owner-user resolution via OwnerUsername has been removed (single-user
-	// product: CreatedBy is the only resolvable recipient).
-	bobList, _ := notifs.ListForUser("bob")
-	require.Len(t, bobList, 1)
+	// §8.1 R1 (owner set → owner is the recipient): the runner stamps the
+	// failed run's isolated session with the creator as its user-owner
+	// (schedules.go::stampScheduledSessionOwner), so "bob" — here the session
+	// owner, not mere attribution — is the recipient. Another configured
+	// account must stay OUT of an owned session's entry; the schedule
+	// identity routes coalescing via the coalesce key (G1: schedule_id is
+	// internal routing data, not a wire or stored field).
+	bobList, err := notifs.ListForUser("bob")
+	require.NoError(t, err)
+	require.Len(t, bobList, 1, "§8.1 R1: the run's owned session delivers to its owner")
 	assert.Equal(t, notifications.TypeScheduleFailed, bobList[0].Type)
-	assert.Equal(t, "j6", bobList[0].ScheduleID)
+	assert.Equal(t, "schedule:j6", bobList[0].CoalesceKey,
+		"§8.3: coalescing keys on schedule:<id>; ScheduleID itself stays empty routing data")
+	danaList, _ := notifs.ListForUser("dana")
+	assert.Empty(t, danaList, "§8.1 R1: a set owner excludes the other configured accounts")
 
 	// Live WS push emitted for the recipient.
 	assert.GreaterOrEqual(t, len(exec.emitted), 1)
@@ -440,10 +452,11 @@ func TestRunner_Failure_NoRecipients_FallsBackToSoleAccount(t *testing.T) {
 	assert.Len(t, rootList, 1, "the sole account should be notified when no other recipient resolves")
 }
 
-// TestRunner_Failure_PushesEvenWhenCreateFails asserts H3: when notification
-// persistence fails, the live WS push still fires for the recipient (so a
-// connected user sees the alert) instead of being silently dropped.
-func TestRunner_Failure_PushesEvenWhenCreateFails(t *testing.T) {
+// TestRunner_Failure_PersistFailure_PushesNothing asserts §8.2 step 6: when
+// the store write fails, the router reports one ERROR and pushes NOTHING —
+// the frozen spec reverses the old push-anyway behaviour (a recipient must
+// never be told about a notification nobody could persist).
+func TestRunner_Failure_PersistFailure_PushesNothing(t *testing.T) {
 	cfg := baseConfig()
 	store, err := session.NewUnifiedStore(t.TempDir())
 	require.NoError(t, err)
@@ -469,15 +482,8 @@ func TestRunner_Failure_PushesEvenWhenCreateFails(t *testing.T) {
 	_, runErr := r.RunScheduled(context.Background(), job)
 	require.Error(t, runErr)
 
-	// Persistence failed (Create errored), but the live push still fired for
-	// the recipient (creator "bob" — the sole resolvable recipient now that
-	// owner-user resolution via OwnerUsername has been removed).
-	require.GreaterOrEqual(t, len(exec.emitted), 1, "live push must fire even when persistence fails")
-	recipients := map[string]bool{}
-	for _, p := range exec.emitted {
-		recipients[p.Recipient] = true
-	}
-	assert.True(t, recipients["bob"], "creator must get a live push")
+	assert.Empty(t, exec.emitted,
+		"§8.2 step 6: a failed store write pushes NOTHING — no recipient frame may fire on a persist failure")
 }
 
 // TestRunner_NoDeadline_RunContextIsUnbounded pins issue #1306: a scheduled

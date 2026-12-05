@@ -20,19 +20,27 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { parseFrameSafe, resetDroppedFrameCount, getDroppedFrameCount } from '@/lib/ws'
 import { useChatStore } from './chat'
 import { useNotificationsStore } from './notifications'
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 
-const driftFrame: NotificationFrame = {
-  type: 'notification',
-  id: 'kdrift-1',
-  notification_type: 'knowledge_drift',
-  title: 'Search index for "team-vault" was out of date',
-  body:
-    'Omnipus checks each knowledge base against its folder on a schedule. ' +
-    'Your files were not changed — only Omnipus’s own index of them was wrong.',
-  severity: 'warning',
-  read: false,
-  created_at_ms: 1_760_000_000_000,
+// WP-0 (notifications spec §7.2) mechanical retype: the flat `notification`
+// frame became `notification_created` carrying the full Notification.
+const driftFrame: NotificationCreatedFrame = {
+  type: 'notification_created',
+  popup: false,
+  notification: {
+    id: 'kdrift-1',
+    type: 'knowledge_drift',
+    category: 'system_wide',
+    title: 'Search index for "team-vault" was out of date',
+    body:
+      'Omnipus checks each knowledge base against its folder on a schedule. ' +
+      'Your files were not changed — only Omnipus’s own index of them was wrong.',
+    severity: 'warning',
+    read: false,
+    created_at_ms: 1_760_000_000_000,
+    revision: 1,
+    target: { screen: 'knowledge_base', workspace_id: 'ws-1', root_path: 'team-vault', collection_id: 'col-1' },
+  },
 }
 
 beforeEach(() => {
@@ -45,7 +53,7 @@ describe('knowledge_drift notification — the SPA edge (ADR-067 FR-038a)', () =
     const parsed = parseFrameSafe(JSON.stringify(driftFrame))
 
     expect(parsed).not.toBeNull()
-    expect(parsed?.type).toBe('notification')
+    expect(parsed?.type).toBe('notification_created')
     expect(getDroppedFrameCount()).toBe(0)
   })
 
@@ -54,7 +62,7 @@ describe('knowledge_drift notification — the SPA edge (ADR-067 FR-038a)', () =
     // turn it into "accept anything", or the next real drift would be
     // indistinguishable from a malformed frame.
     const parsed = parseFrameSafe(
-      JSON.stringify({ ...driftFrame, notification_type: 'not_a_real_notification_type' }),
+      JSON.stringify({ ...driftFrame, notification: { ...driftFrame.notification, type: 'not_a_real_notification_type' } }),
     )
 
     expect(parsed).toBeNull()

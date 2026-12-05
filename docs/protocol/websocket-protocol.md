@@ -519,6 +519,23 @@ Emitted by the WhatsApp native/QR channel during linked-device pairing so the SP
 **Producer**: WhatsApp native channel (`pkg/channels/whatsapp_native/`), forwarded by the gateway WebSocket handler (`pkg/gateway/websocket.go`)
 **Consumer**: `WhatsAppNativeNotice` in the channel Configure panel — renders the QR (`qrcode.react`) when `status === "code"` and the live waiting → linked status otherwise.
 
+### Notification centre frames
+
+The notification centre sends four frame types. Each is delivered only to the connections of the account the entry belongs to. Every frame type is defined in `contracts/asyncapi.yaml`.
+
+| Frame | Fields | Meaning |
+|---|---|---|
+| `notification_created` | `notification`, `popup` | A new entry. `popup` is the server's decision: `true` only when both the kind's **Notify** and **Pop-up** switches resolve on for this account. |
+| `notification_changed` | `notification`, `change` | An existing entry changed. `change` is `updated` (the same event happened again and the entry was refreshed; its read state is kept), `read`, or `resolved` (the thing it was about was handled anywhere; the entry is also read). This frame never carries `popup`. |
+| `notification_deleted` | `id`, `revision` | One entry was removed. |
+| `notification_cleared` | `cleared_ids`, `revision` | Several entries were removed by one operation. Clear all sends exactly one of these frames. |
+
+**The entry.** `notification` carries `id`, `type` (the kind), `category` (`needs_you`, `tasks_plans` or `system_wide`), `title`, an optional `body`, `severity`, `read`, `created_at_ms`, optional `updated_at_ms` and `resolved_at_ms`, `revision`, optional `workspace_id` and `agent_id`, and `target`. Title and body are masked before they are saved (see [Security for users](../security.md#notifications)).
+
+**The target.** `target.screen` names where the entry leads, and the ids that screen needs come with it: `chat` with `session_id`; `task` with `workspace_id` and `task_id` (plus `run_id` and the run's `session_id` when a run record exists); `plan` with `workspace_id` and `plan_id`; `agent` with `agent_id`; `knowledge_base` with `workspace_id`, `root_path` and `collection_id`.
+
+**Ordering.** Each account's entries have one `revision` counter that goes up for every saved change — normally by one. When the server replaces an entries file it could not read, the counter jumps to a value above every revision the lost file produced, so the step between two revisions is not always exactly one. An entry carries the revision of its last change; `notification_deleted`, `notification_cleared` and the `GET /api/v1/notifications` list carry the current revision. A client applies a pushed frame and replaces its list with a fetched one unless the fetched list's `revision` is lower than the newest revision it has already applied — compare revisions, never assume the step is exactly one.
+
 ---
 
 ## Frame Type Summary
@@ -558,7 +575,10 @@ Emitted by the WhatsApp native/QR channel during linked-device pairing so the SP
 | S→C | `pong` | Server-originated heartbeat reply to a client `ping` (consumed by SPA for liveness; not surfaced to reducers) |
 | S→C | `device_pairing_request` | A remote device requests pairing; SPA shows the approval modal |
 | S→C | `whatsapp_pairing` | WhatsApp linked-device pairing QR/status (#283) |
-| S→C | `notification` | User-facing notification raised for the recipient user (#264); delivered only to that user's connections |
+| S→C | `notification_created` | A new notification-centre entry for this user, with the server's pop-up decision; delivered only to that user's connections |
+| S→C | `notification_changed` | An existing entry changed: refreshed by a repeat of the same event (`updated`), marked read (`read`) or handled (`resolved`) |
+| S→C | `notification_deleted` | One entry was removed, by you or by the 30-day age rule |
+| S→C | `notification_cleared` | Several entries were removed by one operation (Clear all, an age sweep, or the size limit) |
 
 The current complete frame discriminator set and every field constraint are defined by the generated AsyncAPI contract (`contracts/asyncapi.yaml`, `WsFrameType` and the per-frame component schemas). This page's examples are not a complete frame inventory. In particular, current session-core clients also use redirect, message delivery/status, subagent state/message, tool-result projection, snapshot/catch-up and attention-acknowledgement fields. Consult the corresponding current component schema before implementing a client. Any new frame type must be added to the AsyncAPI spec first, then to this document.
 

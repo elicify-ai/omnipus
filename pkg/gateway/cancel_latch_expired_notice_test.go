@@ -59,6 +59,14 @@ type genericWSTestFrame struct {
 	SessionID        string `json:"session_id,omitempty"`
 	Body             string `json:"body,omitempty"`
 	NotificationType string `json:"notification_type,omitempty"`
+	// Notification is the WP-0/1 centre carrier's nested entry
+	// (notification_created/changed frames, §7.2) — the fields the wording
+	// guard reads.
+	Notification *struct {
+		Type  string  `json:"type"`
+		Title string  `json:"title"`
+		Body  *string `json:"body"`
+	} `json:"notification,omitempty"`
 }
 
 // readAllWSFramesFor drains every frame conn delivers for exactly one bounded

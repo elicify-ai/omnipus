@@ -1,0 +1,21 @@
+title: FailureReason
+description: >
+  Why a provider request failed, as classified by the network-vs-API split
+  (notifications spec §7.3, §14.1). Used by Notification.causes for
+  `provider_connections_failing`.
+
+
+  Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline
+  in components.schemas.Notification.causes[].reason — keep both copies in
+  sync by hand.
+type: string
+enum:
+  - dns_failure
+  - connection_refused
+  - network_unreachable
+  - tls_failure
+  - timed_out
+  - connection_dropped
+  - http_status
+  - invalid_response
+  - unknown

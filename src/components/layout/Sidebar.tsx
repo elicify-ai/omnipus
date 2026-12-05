@@ -28,10 +28,10 @@ import { useUiStore } from '@/store/ui'
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useNotificationsStore } from '@/store/notifications'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import { fetchWorkspaces, createWorkspace, workspacesQueryKeys, fetchSessions, fetchAgents, logout } from '@/lib/api'
+import { fetchWorkspaces, createWorkspace, workspacesQueryKeys, fetchSessions, fetchAgents } from '@/lib/api'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { currentIdentityMode } from '@/lib/api/identityMode'
-import { logError } from '@/lib/telemetry'
+import { signOutHere } from '@/lib/signIn'
 import type { Workspace } from '@/lib/api'
 import { WorkspaceAgentList } from './sidebar/WorkspaceAgentList'
 import { OmnipusEntry } from './sidebar/OmnipusEntry'
@@ -139,28 +139,12 @@ export function Sidebar() {
   const wasOverlayOpenRef = useRef(false)
 
   const handleLogout = useCallback(() => {
-    // FR-020 (grafted from hotfix/v0.1.1): revoke the session server-side
-    // BEFORE clearing local state — client-side clearing alone would leave
-    // the omnipus-session cookie valid and replayable. Best-effort: proceed
-    // to local teardown even if the network call fails (e.g. offline), so
-    // the user is never stuck.
-    void logout().catch((err) => {
-      // The user is signing out regardless (see comment above) — but a
-      // server-side revoke failure must not vanish silently. Log it so an
-      // operator can spot a cookie that stayed valid server-side.
-      logError({ event: 'logoutRevokeFailed', error: String(err) })
-    }).finally(() => {
-      useAuthStore.getState().clearAuth()
-      // Drop every cached query/mutation along with the session — otherwise
-      // a subsequent login (same tab, possibly a different user) can ride
-      // this session's cached workspaces/sessions/agents data for as long as
-      // its staleTime window allows. Mirrors forceLogout()'s own
-      // queryClient.clear() (src/lib/authLogout.ts) for the involuntary path;
-      // this is the deliberate manual "Sign out" path, which calls
-      // clearAuth()/navigate() directly rather than forceLogout() so it never
-      // shows the involuntary-logout banner (D2 fix #3) — but it needs the
-      // same cache teardown.
-      queryClient.clear()
+    // FR-020: revoke the session server-side BEFORE clearing local state;
+    // the local teardown (auth, cached queries) runs even when the revoke
+    // failed, which is logged. One shared path (src/lib/signIn.ts), also
+    // used when a sign-in starts while someone is signed in (#1604 S1-R7-2).
+    // The deliberate Sign out never shows the involuntary-logout banner.
+    void signOutHere(queryClient).finally(() => {
       navigate({ to: '/login' })
     })
   }, [navigate, queryClient])
@@ -760,7 +744,9 @@ export function Sidebar() {
           <DropdownMenuSeparator className="bg-[var(--color-border)]" />
           <DropdownMenuItem
             data-testid="sidebar-notifications"
-            onSelect={() => { toggleNotificationPanel(); if (!effectivelyPinned) close() }}
+            // §8.6 line 827, D33: opening the centre keeps the sidebar, so the
+            // account menu button stays mounted and Escape can return focus to it.
+            onSelect={() => toggleNotificationPanel()}
             className="flex items-center gap-[var(--space-2)] cursor-pointer"
           >
             <Tray size={14} />
