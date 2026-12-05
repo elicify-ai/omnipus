@@ -209,13 +209,17 @@ func (al *AgentLoop) continueOrdinaryAfterStopPending(ctx context.Context, msg b
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("session %q has no store", msg.SessionID))
 			return
 		}
-		if err := store.AppendTranscriptStrict(msg.SessionID, session.TranscriptEntry{
+		entry := session.TranscriptEntry{
 			ID: "redirect-" + uuid.NewString(), Role: "user", Content: msg.Content,
 			AgentID: msg.Metadata["agent_id"], Timestamp: time.Now().UTC(),
-		}); err != nil {
+		}
+		if err := store.AppendTranscriptStrict(msg.SessionID, entry); err != nil {
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("the instruction could not be saved: %w", err))
 			return
 		}
+		// #2043 HO-1: the web intake that shows a typed message live is not
+		// on this path; show the saved instruction live as the person's bubble.
+		al.publishUserEntry(msg.SessionID, entry)
 	}
 	// #1931 FR-028: a Main continued on a connector chat runs its instruction
 	// as a captured request of that chat (admission records the transcript).

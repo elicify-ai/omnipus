@@ -1,6 +1,10 @@
 package bus
 
-import "github.com/elicify-ai/omnipus/pkg/api/generated"
+import (
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+)
 
 // PeerKind classifies the routing peer type for a message.
 type PeerKind string
@@ -207,6 +211,13 @@ type OutboundMessage struct {
 	// In-process only: this is not a gateway/SPA wire field.
 	ProgressNotice bool `json:"-"`
 
+	// SystemEntry, when set, marks Content as a chat system entry the
+	// producer already saved in the session transcript under this id and
+	// time. Webchat shows it live as that entry (the replay_message frame a
+	// reload shows too), never as assistant tokens; other channels deliver
+	// Content as text. In-process only: this is not a gateway/SPA wire field.
+	SystemEntry *SystemEntryRef `json:"-"`
+
 	// Operation is the send class of channels-spec-r8 FR-040/FR-043: "" for
 	// system producers, OperationChecked when the send tool already applied
 	// ADR-065's ownership rule to a non-start send, and OperationStart for a
@@ -296,4 +307,11 @@ type OutboundMediaMessage struct {
 	ToolCallID   string                  `json:"tool_call_id,omitempty"`
 	Presentation string                  `json:"presentation,omitempty"`
 	Preview      *generated.MediaPreview `json:"preview,omitempty"`
+}
+
+// SystemEntryRef names a saved chat system entry (OutboundMessage.SystemEntry).
+// In-process only. // not-wire-format
+type SystemEntryRef struct {
+	ID        string
+	Timestamp time.Time
 }

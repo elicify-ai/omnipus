@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -830,6 +831,19 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	// so the hold can name the execution it was dispatched as.
 	runID, bootSeq := freshRunID(), al.bootEpochFor()
 	externalHold.bind(newGeneration, runID)
+	// #2043 HO-3: a task-origin session is dispatched into its task run, not
+	// rebuilt from its newest transcript entry; hand the run the instruction
+	// so its first turn sends it as the person's latest message
+	// (task_revived_instruction.go). Forgotten again if the dispatch fails.
+	if instr := strings.TrimSpace(instruction); instr != "" && rec.Origin != nil &&
+		rec.Origin.Kind == session.OriginKindTask && al.taskExecutor != nil {
+		al.taskExecutor.holdRevivedInstruction(sessionID, newGeneration, instr)
+		defer func() {
+			if !dispatched {
+				al.taskExecutor.dropRevivedInstruction(sessionID, newGeneration)
+			}
+		}()
+	}
 	// al.dispatchSteeredSession IS steer.SessionLauncher.Dispatch's own body
 	// (SteerLauncher.Dispatch, steer_launcher.go: "a thin delegate onto
 	// AgentLoop.dispatchSteeredSession") — called directly here, exactly as
@@ -841,6 +855,8 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 		return false, fmt.Errorf("steer: revive %q: dispatch generation %d: %w", sessionID, newGeneration, derr)
 	}
 	dispatched = true
+	// #2043 HO-3: a task run held for this redirect runs again.
+	al.taskExecutor.redirectRevived(sessionID)
 	return true, nil
 }
 
@@ -891,14 +907,20 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
 	}
-	if err := store.AppendTranscriptStrict(sessionID, session.TranscriptEntry{
-		ID:      entryID,
-		Role:    "user",
-		AgentID: agentID,
-		Content: instruction,
-	}); err != nil {
+	entry := session.TranscriptEntry{
+		ID:        entryID,
+		Role:      "user",
+		AgentID:   agentID,
+		Content:   instruction,
+		Timestamp: time.Now().UTC(),
+	}
+	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
 		return fmt.Errorf("record the new instruction for %q in the transcript the revived turn reads: %w", sessionID, err)
 	}
+	// #2043 HO-3: show the saved instruction live in the session's open chat
+	// (a task or scheduled run chat is revived here); nothing else on this
+	// path publishes it, so it appeared only after a reload.
+	al.publishUserEntry(sessionID, entry)
 	return nil
 }
 
