@@ -23,6 +23,18 @@ export function serviceGroupId(serverId: string): string {
 
 const ICON_CLASS = 'h-7 w-7 text-[var(--color-muted)] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)]'
 
+/**
+ * The service switch keeps its small track, and on a touch screen its tap area
+ * grows to 44 x 44 around it (the kit's [data-ds-action]::before expander).
+ * The kit leaves the spacing to the consumer ("Consumers must leave enough
+ * space between controls for these regions not to overlap", library.css), so
+ * this header adds space on both sides of the switch on touch only: at a 12 px
+ * root the area reaches 8.5 px past the track, and the space here is 16 px to
+ * the header button and 12 px to Test. FR-051 (spec line 3158); CA ruling
+ * decisions/2026-12-04-ca-2051-s03-s68-readings.md, overlap addendum, option B.
+ */
+const SWITCH_CLASS = 'pointer-coarse:mx-[var(--space-2)]'
+
 function reasonOf(err: unknown): string {
   if (isApiError(err)) return err.userMessage
   return err instanceof Error ? err.message : String(err)
@@ -109,6 +121,7 @@ export function useExternalServices(disabled: boolean) {
           onCheckedChange={(checked) => toggle.mutate({ id: server.id, enabled: checked })}
           aria-label={`${server.name} on`}
           data-testid={`service-switch-${server.id}`}
+          className={SWITCH_CLASS}
         />
         <IconButton aria-label={`Test ${server.name}`} disabled={disabled || testing === server.id} onClick={() => void test(server)} className={ICON_CLASS}>
           {testing === server.id ? <CircleNotch size={14} className="animate-spin" /> : <PlugsConnected size={14} />}
