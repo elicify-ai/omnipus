@@ -208,9 +208,10 @@ const packageMCPReconcileTimeout = 20 * time.Second
 // shows as that server's live status. The error is the pass's own failure
 // (timeout, discovery misconfiguration).
 //
-// At boot (no mcp in the deps) it does nothing and returns nil (CA, ruling
-// 110 kept): no MCP server runs yet, and MCP starts later from the config
-// the recovery left (AgentLoop.Run).
+// At boot (no mcp in the deps), and on a gateway with no running agent
+// loop, it does nothing and returns nil (CA rulings 103 point 4, 110, 113,
+// 115): no MCP server runs, and MCP starts later from the config the
+// recovery left (AgentLoop.Run).
 func (h *packageHost) ReconcileMCP() error {
 	reconcile := h.deps().mcp
 	if reconcile == nil {
@@ -330,12 +331,14 @@ func (h *packageHost) CredentialInUse(name string) (bool, error) {
 
 // AgentRecord and AgentHomeDir are the landed export rules: they delegate to
 // packageExportSource, never a copy (a bad or unknown ID is agent_not_found).
-// At boot they answer ErrNeedsRunningGateway until the export rules take a
-// home and a config instead of the running gateway (BE2's extract).
+// At boot (no running gateway) they call the same rules over the boot home
+// and config (packageAgentRecordAt, packageAgentHomeDirAt; CA rulings 115,
+// 117).
 func (h *packageHost) AgentRecord(id string) ([]byte, error) {
 	d := h.deps()
 	if d.api == nil && d.config != nil {
-		return nil, omnpkg.ErrNeedsRunningGateway
+		_, record, err := packageAgentRecordAt(d.home, id)
+		return record, err
 	}
 	return (&packageExportSource{a: d.api}).AgentRecord(id)
 }
@@ -343,7 +346,7 @@ func (h *packageHost) AgentRecord(id string) ([]byte, error) {
 func (h *packageHost) AgentHomeDir(id string) (string, error) {
 	d := h.deps()
 	if d.api == nil && d.config != nil {
-		return "", omnpkg.ErrNeedsRunningGateway
+		return packageAgentHomeDirAt(d.runningConfig(), id)
 	}
 	return (&packageExportSource{a: d.api}).AgentHomeDir(id)
 }
@@ -353,13 +356,12 @@ func (h *packageHost) AgentHomeDir(id string) (string, error) {
 func (h *packageHost) IsBuiltinSkill(slug string) bool { return skills.IsBuiltin(slug) }
 
 // IsCoreAgent is the landed export rule (B6 r4 RQ1): it delegates to
-// packageExportSource.IsCoreAgent, never a copy. At boot, until the rule
-// takes a config (BE2's extract), every ID counts as core, so nothing is
-// treated as removable.
+// packageExportSource.IsCoreAgent, never a copy; at boot to the same rule
+// over the boot config (packageIsCoreAgentIn).
 func (h *packageHost) IsCoreAgent(id string) bool {
 	d := h.deps()
 	if d.api == nil && d.config != nil {
-		return true
+		return packageIsCoreAgentIn(d.runningConfig(), id)
 	}
 	return (&packageExportSource{a: d.api}).IsCoreAgent(id)
 }

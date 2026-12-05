@@ -68,7 +68,9 @@ func runtimeDeps(a *restAPI) packageHostDeps {
 		creds:        a.credStore,
 		mcp: func(ctx context.Context) error {
 			if a.agentLoop == nil {
-				return errors.New("no running agent loop")
+				// No running loop, so no MCP server runs: nothing to
+				// reconcile (CA rulings 103 point 4, 110, 113, 115).
+				return nil
 			}
 			return a.agentLoop.ReconcileMCP(ctx)
 		},
