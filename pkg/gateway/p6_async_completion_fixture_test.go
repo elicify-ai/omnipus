@@ -80,8 +80,12 @@ type p6CompletionFixture struct {
 	childID    string
 }
 
-func newP6CompletionFixture(t *testing.T, channel string, exit int) *p6CompletionFixture {
+func newP6CompletionFixture(t *testing.T, channel string, exit int, extraOutput ...string) *p6CompletionFixture {
 	t.Helper()
+	output := p6CompletionMarker
+	if len(extraOutput) > 0 {
+		output += extraOutput[0] // R1: real child output crosses the former 4096-character frame limit.
+	}
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	// The agent may not inspect Omnipus's internal home in any mode. The
@@ -89,10 +93,10 @@ func newP6CompletionFixture(t *testing.T, channel string, exit int) *p6Completio
 	gate := filepath.Join(t.TempDir(), "release-child")
 	// Native shell on the three supported platforms; the child only reads
 	// this gate and writes stdout, so no external service or runtime is used.
-	command := fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done; printf '%s\\n'; exit %d", gate, p6CompletionMarker, exit)
+	command := fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done; printf '%s\\n'; exit %d", gate, output, exit)
 	if runtime.GOOS == "windows" {
 		quoted := strings.ReplaceAll(gate, "'", "''")
-		command = fmt.Sprintf("while (-not (Test-Path -LiteralPath '%s')) { Start-Sleep -Milliseconds 50 }; Write-Output '%s'; exit %d", quoted, p6CompletionMarker, exit)
+		command = fmt.Sprintf("while (-not (Test-Path -LiteralPath '%s')) { Start-Sleep -Milliseconds 50 }; Write-Output '%s'; exit %d", quoted, output, exit)
 	}
 	p := &p6CompletionProvider{command: command, ready: make(chan struct{}), reply: make(chan struct{})}
 	cfg := &config.Config{
