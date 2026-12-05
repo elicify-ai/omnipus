@@ -124,22 +124,25 @@ func (t *ExecTool) blindAppGate(ctx context.Context, command string, grants []fs
 	}
 }
 
-// blindCardNote is the card's server-built note (P8 §5.2): what approving
-// does to files, and — for the combined card — the visible addresses and the
-// platform-truthful reach; for the file-only card, whether a running network
-// allowance already covers the command.
+// blindCardNote is the card's server-built note (P8 §5.2): only the text the
+// server alone can build. The card itself shows the headline and the files
+// rule (the combined card) or the headline (the file-only card), so the note
+// never repeats them. The combined card's note is the visible addresses and
+// the platform-truthful reach; the file-only card's note says until when a
+// running network allowance already covers the command. A file-only card for
+// a command that needs no network has no allowance to name; its note is the
+// files rule, because the card shows the banner only with a non-empty note
+// and shows no files rule of its own.
 func (t *ExecTool) blindCardNote(agentID string, need networkNeed, escalate bool) string {
-	const files = "Files: this run only. No file access is added; the sandbox and protected-file rules still apply."
-	if escalate {
-		return "Omnipus could not read which files or network addresses this command uses. " + files + " " +
-			blindAddressSentence(need.verdict.Hosts) + " " + blindReachSentence()
-	}
-	note := "Omnipus could not read which files this command uses. " + files
-	if need.verdict.Flagged {
-		note += " Network is already allowed " + t.networkAllowanceUntil(agentID, need.verdict.Hosts) +
+	switch {
+	case escalate:
+		return blindAddressSentence(need.verdict.Hosts) + " " + blindReachSentence()
+	case need.verdict.Flagged:
+		return "Network is already allowed " + t.networkAllowanceUntil(agentID, need.verdict.Hosts) +
 			", and this click adds no network access."
+	default:
+		return "This run only. No file access is added; the sandbox and protected-file rules still apply."
 	}
-	return note
 }
 
 // blindAddressSentence names the addresses visible in the command text, and
