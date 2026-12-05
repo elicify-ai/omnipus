@@ -1,0 +1,106 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=1  mutation=baseline  started=2026-12-04T07:30:41Z
+mutation baseline: no change
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > B11 = SUM(B2:B10) fills 179 — the fixture value derived by hand, not from any implementation 36ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > F11 = SUM(F2:F10) resolves THROUGH the freshly computed row sums (a chain over computed cells) 5ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > ordinary text/number semantics survive: IF and CONCATENATE see the computed total (X-B1) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > cross-sheet references resolve ('Other Data'!B2, X-T05's external-ref contrast) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > defined names resolve (H17 = F11*TaxRate, TaxRate = Other Data B2 = 21) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2, X-T02) > a fully-stored sheet computes nothing: no values, no recomputation, stored 999 stays 999 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2, X-T02) > a MIXED sheet computes only the missing cell and never touches a stored neighbour 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > the Calc chain B1 = A1*2, C1 = B1+1 resolves through the uncalculated predecessor 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > each cell is computed exactly once (memoised) even when two cells reference it 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > a two-cell cycle (H4 = I4, I4 = H4) returns both as formula text and does not hang (X-B3) 5ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > an unsupported function (XLOOKUP) lands in formulaTextRefs, sheet still fills 6ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > an external workbook reference ([1]Sheet1!A1) lands in formulaTextRefs 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > a malformed formula (truncated "=SUM(B2:") lands in formulaTextRefs, never throws out of the piece 14ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — nothing reaches the network (X-7, X-B5, X-T06) > WEBSERVICE is excluded (formula text) and zero fetch calls happen during the whole fill 5ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the used range (X-5, X-T07) > SUM(B:B) evaluates over the used range only (Excel value semantics) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > NOW/TODAY produce a plausible preview-time serial; RAND lands in [0,1) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > NOW/TODAY give the exact Excel serial of the preview time (1900 date system, the default) 14ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > RAND returns the random source draw exactly (the engine draws from Math.random) 4ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — the calculation budget stops at a row boundary (X-18, OQ-7, ruling 11) > past the budget the remaining formula cells fall to formula text, split exactly at a row boundary 5ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > keeps MAX_RANGE_CELLS at 4,000,000 (CA ruling section 4: keep; the notice rows are pta3-cap-notice in xlsxPrepare.test.ts, XlsxPreview.test.tsx and office-render/xlsx.test.ts) 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a range read past MAX_RANGE_CELLS is refused: formula text with reason range-too-large (X-5/X-6) 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > the budget stops INSIDE a big range read (checked every 4,096 cells), not only between formulas (X-18) 3ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a cell another sheet asks first is calculated ONCE: every reader sees the same RAND() draw (X-B1) 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1904-system workbook: DATE shows formula text (date-system) and its dependants do too (dependency) 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1904-system workbook keeps a STORED date-formula result: not recalculated, not replaced, and dependants read it (cr3-R2-1c) 2ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > N1: a too-deep chain met from another sheet is not cached as failed — Data fills, and Summary refills to 200 (sfh r1) 91ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 200-cell loop ENDS: every cell falls to formula text with reason cycle or dependency (X-B3) 48ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1,000-deep chain calculates to A1 = 1000 (calculateDeep goes deepest-first, X-B1) 68ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > SUM(A2:XFD1000) is a range-too-large read (the whole-width clamp passes 4,000,000 cells) 1ms
+ ✓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > whole-column SUMs over a sheet used to the row limit finish: the scan is the used rows, not the column height (X-5) 7ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares 60,000 rows without walking the full rectangle (round 3: no stopwatch) 595ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000 538ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > the error operand (=1/0 at B1) leaves C1 uncoloured and the notice names the unknown values 477ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown 564ms
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)
+Excel preview: the reader lost data from this workbook [
+  {
+    code: 'INVALID_SHARED_STRING',
+    message: 'Cell A3 refers to shared string 99, which does not exist; the cell was left empty.',
+    part: 'xl/worksheets/sheet1.xml',
+    sheet: 'Sheet1',
+    ref: 'A3'
+  }
+]
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > the colour budget surfaces its notice line through prepareXlsx (CA ruling 4.3, round 2 item e) 451ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > RED (r3 BLOCKING): an expired budget is honoured on SMALL sheets too — notice, no colouring 68ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx) 25ms
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen)
+Excel preview: colour rules and charts could not be read PackagePartsError: malformed XML part
+    at parseXml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:189:65)
+    at Package.xml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:181:35)
+    at chartsOnWorksheet (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:381:21)
+    at readPackageParts (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:436:19)
+    at prepareXlsx (/workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.ts:466:19)
+    at /workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.test.ts:186:22
+    at async file:///workspace/wt-2054-time/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > charts.xlsx (charts AND a picture sheet) shows the pictures line, never the reader raw line 30ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a charts-only workbook reports the chart but NO pictures line 16ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen) 21ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a stored (but stale) formula result passes through preparation untouched (X-B2; r3 item 1d/9) 12ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > ONE calculation across sheets through preparation: cross-sheet formulas resolve (r3) 13ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4a): a colour scale with an unavailable formula result says the colours shown in the scale may differ 14ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder 1397ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice) > pta3-cap-notice: a range over 4,000,000 cells shows the exact range-cap notice 14ms
+
+ Test Files  2 passed (2)
+      Tests  45 passed (45)
+   Start at  07:30:42
+   Duration  6.28s (transform 512ms, setup 626ms, import 405ms, tests 5.12s, environment 1.53s)
+
+exit=0  wall=8s

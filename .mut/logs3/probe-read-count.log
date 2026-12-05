@@ -1,0 +1,67 @@
+4ddb15c2fea287dd9753d8291f7be249b9e44452
+HEAVY_SLOT=remote run=probe-read-count started=2026-12-04T08:05:25Z (test edits uncommitted on this head)
+probe: the count assertion is forced to fail (limit -1) so its message prints the real read count on the unmutated head
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares 60,000 rows without walking the full rectangle (round 3: no stopwatch)
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch) 485ms
+   → clock reads during prepare (one per 4096 cells visited, plus a few for formulas): 67; the limit allows 4,096,000 visits, the rectangle is 982,982,656: expected 67 to be less than or equal to -1
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > the error operand (=1/0 at B1) leaves C1 uncoloured and the notice names the unknown values
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > the colour budget surfaces its notice line through prepareXlsx (CA ruling 4.3, round 2 item e)
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > RED (r3 BLOCKING): an expired budget is honoured on SMALL sheets too — notice, no colouring
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > charts.xlsx (charts AND a picture sheet) shows the pictures line, never the reader raw line
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a charts-only workbook reports the chart but NO pictures line
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen)
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a stored (but stale) formula result passes through preparation untouched (X-B2; r3 item 1d/9)
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > ONE calculation across sheets through preparation: cross-sheet formulas resolve (r3)
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4a): a colour scale with an unavailable formula result says the colours shown in the scale may differ
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder
+ ↓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice) > pta3-cap-notice: a range over 4,000,000 cells shows the exact range-cap notice
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch)
+AssertionError: clock reads during prepare (one per 4096 cells visited, plus a few for formulas): 67; the limit allows 4,096,000 visits, the rectangle is 982,982,656: expected 67 to be less than or equal to -1
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:70:7
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 15 skipped (16)
+   Start at  08:05:26
+   Duration  2.08s (transform 159ms, setup 187ms, import 222ms, tests 729ms, environment 769ms)
+
+exit=1

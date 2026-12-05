@@ -1,0 +1,77 @@
+1ab0cbb08f7e7a85b3afb051791f3df8b5148007
+HEAVY_SLOT=remote run=xlsx-green started=2026-12-04T08:16:38Z
+production: production as at HEAD
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares 60,000 rows without walking the full rectangle (round 3: no stopwatch) 667ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch) 570ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000 517ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > the error operand (=1/0 at B1) leaves C1 uncoloured and the notice names the unknown values 465ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown 562ms
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)
+Excel preview: the reader lost data from this workbook [
+  {
+    code: 'INVALID_SHARED_STRING',
+    message: 'Cell A3 refers to shared string 99, which does not exist; the cell was left empty.',
+    part: 'xl/worksheets/sheet1.xml',
+    sheet: 'Sheet1',
+    ref: 'A3'
+  }
+]
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > the colour budget surfaces its notice line through prepareXlsx (CA ruling 4.3, round 2 item e) 457ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > RED (r3 BLOCKING): an expired budget is honoured on SMALL sheets too — notice, no colouring 81ms
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen)
+Excel preview: colour rules and charts could not be read PackagePartsError: malformed XML part
+    at parseXml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:189:65)
+    at Package.xml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:181:35)
+    at chartsOnWorksheet (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:381:21)
+    at readPackageParts (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:436:19)
+    at prepareXlsx (/workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.ts:466:19)
+    at /workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.test.ts:217:22
+    at async file:///workspace/wt-2054-time/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx) 29ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > charts.xlsx (charts AND a picture sheet) shows the pictures line, never the reader raw line 41ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a charts-only workbook reports the chart but NO pictures line 20ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen) 31ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a stored (but stale) formula result passes through preparation untouched (X-B2; r3 item 1d/9) 16ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > ONE calculation across sheets through preparation: cross-sheet formulas resolve (r3) 19ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4a): a colour scale with an unavailable formula result says the colours shown in the scale may differ 21ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder 1799ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice) > pta3-cap-notice: a range over 4,000,000 cells shows the exact range-cap notice 16ms
+
+ Test Files  1 passed (1)
+      Tests  16 passed (16)
+   Start at  08:16:40
+   Duration  7.39s (transform 203ms, setup 220ms, import 284ms, tests 5.83s, environment 855ms)
+
+exit=0  wall=9s

@@ -1,0 +1,172 @@
+4ddb15c2fea287dd9753d8291f7be249b9e44452
+HEAVY_SLOT=remote run=P-rectangle started=2026-12-04T08:05:04Z (test edits uncommitted on this head)
+mutation P-rectangle: prepare walks the full rectangle: every row is visited to column 16,384 (XFD), not only its present cells
+--- a/src/components/library/preview/xlsxPrepare.ts
++++ b/src/components/library/preview/xlsxPrepare.ts
+@@ -326,7 +326,7 @@
+   for (let ri = 0; ri < rows.length; ri++) {
+     const row = rows[ri]
+     if (!row) continue
+-    for (let ci = 0; ci < row.length; ci++) {
++    for (let ci = 0; ci < 16_384; ci++) {
+       if (late()) return null
+       const cell = row[ci]
+       if (cell && inAreas(areas, ri + 1, ci + 1)) add(ri + 1, ci + 1, cell)
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares 60,000 rows without walking the full rectangle (round 3: no stopwatch) 3234ms
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch) 289ms
+   → clock reads during prepare (one per 4096 cells visited, plus a few for formulas): 1001; the limit allows 4,096,000 visits, the rectangle is 982,982,656: expected 1001 to be less than or equal to 1000
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000 3194ms
+   → A6 holds 6: greater than 5 paints C6EFCE: expected undefined to be 'C6EFCE' // Object.is equality
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > the error operand (=1/0 at B1) leaves C1 uncoloured and the notice names the unknown values 3203ms
+   → the notice names the unknown values; got: ["The preview ran out of time while colouring cells, so colour rules are not shown from that point on."]: expected false to be true // Object.is equality
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown 3150ms
+   → the blanks notice must be present with its exact wording; got: ["The preview ran out of time while colouring cells, so colour rules are not shown from that point on."]: expected [ Array(1) ] to include 'Colour rules are checked on the first…'
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)
+Excel preview: the reader lost data from this workbook [
+  {
+    code: 'INVALID_SHARED_STRING',
+    message: 'Cell A3 refers to shared string 99, which does not exist; the cell was left empty.',
+    part: 'xl/worksheets/sheet1.xml',
+    sheet: 'Sheet1',
+    ref: 'A3'
+  }
+]
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > the colour budget surfaces its notice line through prepareXlsx (CA ruling 4.3, round 2 item e) 378ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > RED (r3 BLOCKING): an expired budget is honoured on SMALL sheets too — notice, no colouring 81ms
+stderr | src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen)
+Excel preview: colour rules and charts could not be read PackagePartsError: malformed XML part
+    at parseXml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:189:65)
+    at Package.xml (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:181:35)
+    at chartsOnWorksheet (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:381:21)
+    at readPackageParts (/workspace/wt-2054-time/src/components/library/preview/xlsxPackageParts.ts:436:19)
+    at prepareXlsx (/workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.ts:466:19)
+    at /workspace/wt-2054-time/src/components/library/preview/xlsxPrepare.test.ts:215:22
+    at async file:///workspace/wt-2054-time/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx) 21ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > charts.xlsx (charts AND a picture sheet) shows the pictures line, never the reader raw line 27ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a charts-only workbook reports the chart but NO pictures line 13ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > when the package cannot be read, the pictures line STAYS (the drawings were seen) 15ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > a stored (but stale) formula result passes through preparation untouched (X-B2; r3 item 1d/9) 11ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — data loss, pictures and unreadable packages (round 2) > ONE calculation across sheets through preparation: cross-sheet formulas resolve (r3) 11ms
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4a): a colour scale with an unavailable formula result says the colours shown in the scale may differ 16ms
+ × src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder 3307ms
+   → B1 (an early blank, 0 < 1) is coloured before the cap: expected undefined to be 'FFEB9C' // Object.is equality
+ ✓ src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice) > pta3-cap-notice: a range over 4,000,000 cells shows the exact range-cap notice 12ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch)
+AssertionError: clock reads during prepare (one per 4096 cells visited, plus a few for formulas): 1001; the limit allows 4,096,000 visits, the rectangle is 982,982,656: expected 1001 to be less than or equal to 1000
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:70:7
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000
+AssertionError: A6 holds 6: greater than 5 paints C6EFCE: expected undefined to be 'C6EFCE' // Object.is equality
+
+- Expected:
+"C6EFCE"
+
++ Received:
+undefined
+
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:80:83
+     78|     const prepared = await prepareXlsx(sparse)
+     79|     const rows = prepared.workbook.sheets[0].rows
+     80|     expect(rows[5]?.[0]?.style?.fill, 'A6 holds 6: greater than 5 pain…
+       |                                                                                   ^
+     81|     expect(rows[4]?.[0]?.style?.fill, 'A5 holds exactly 5: the boundar…
+     82|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — sparse used range with a wide rule (round 2) > the error operand (=1/0 at B1) leaves C1 uncoloured and the notice names the unknown values
+AssertionError: the notice names the unknown values; got: ["The preview ran out of time while colouring cells, so colour rules are not shown from that point on."]: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:94:7
+     92|       prepared.notShown.some((line) => /value is not known/.test(line)…
+     93|       `the notice names the unknown values; got: ${JSON.stringify(prep…
+     94|     ).toBe(true)
+       |       ^
+     95|     expect(prepared.notShown.some((line) => /empty cells/.test(line)),…
+     96|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling section 4) > a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown
+AssertionError: the blanks notice must be present with its exact wording; got: ["The preview ran out of time while colouring cells, so colour rules are not shown from that point on."]: expected [ Array(1) ] to include 'Colour rules are checked on the first…'
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:122:7
+    120|       prepared.notShown,
+    121|       `the blanks notice must be present with its exact wording; got: …
+    122|     ).toContain(expectedBlanksLine)
+       |       ^
+    123|     // The filled cells the rule does match still paint (the cap costs…
+    124|     // blanks, not the rule).
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  src/components/library/preview/xlsxPrepare.test.ts > prepareXlsx — round-3 notice wording (N4) > RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder
+AssertionError: B1 (an early blank, 0 < 1) is coloured before the cap: expected undefined to be 'FFEB9C' // Object.is equality
+
+- Expected:
+"FFEB9C"
+
++ Received:
+undefined
+
+ ❯ src/components/library/preview/xlsxPrepare.test.ts:307:96
+    305|     // Preconditions: a blank early in the range IS coloured, one at t…
+    306|     // is not (the cap was reached part-way).
+    307|     expect(rows[0]?.[1]?.style?.fill, 'B1 (an early blank, 0 < 1) is c…
+       |                                                                                                ^
+    308|     expect(rows[29_999]?.[18]?.style?.fill, 'S30000 (past the 200,000 …
+    309|     const line = prepared.notShown.find((l) => /empty cells/.test(l))
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  5 failed | 11 passed (16)
+   Start at  08:05:06
+   Duration  18.70s (transform 150ms, setup 169ms, import 219ms, tests 17.39s, environment 759ms)
+
+exit=1  wall=21s

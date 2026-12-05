@@ -1,0 +1,45 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=remote run=F-noclamp-oldrow filter=SUM\(B:B\) evaluates over the used range only started=2026-12-04T07:49:46Z
+mutation F-noclamp: formula ranges are NOT clamped to the used range: SUM(B:B) / SUM(B1:I1048576) read the full 1,048,576-row space
+--- a/src/components/library/preview/xlsxFormulaFill.ts
++++ b/src/components/library/preview/xlsxFormulaFill.ts
+@@ -416,7 +416,7 @@
+ 
+   function onRange(ref: RangePosition): ParserValue[][] {
+     const sheet = sheetOf(ref.sheet)
+-    const lastRow = Math.min(ref.to.row, sheet.input.usedRows)
++    const lastRow = ref.to.row
+     const lastCol = Math.min(ref.to.col, sheet.input.usedCols)
+     const toRow = Math.max(lastRow, ref.from.row)
+     const toCol = Math.max(lastCol, ref.from.col)
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+exit=124  wall=300s
