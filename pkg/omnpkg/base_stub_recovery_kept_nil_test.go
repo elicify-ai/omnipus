@@ -141,11 +141,15 @@ func TestBaseStubRecoveryApplyingKeptNil(t *testing.T) {
 		t.Errorf("P2/447,1031: want unchanged target %q; got %q, error=%v", otherWritersContent, raw, err)
 	}
 
-	// Spec 447,568,1007,1031 also require the production leftovers list to
-	// contain exactly unverified_item:<ref> for this one item. At the RED
-	// base, RecoveryReport has no leftovers and undoItems returns only error;
-	// UnverifiedAdditions reports a different category. Do not invent a
-	// report field or manufacture the listing in this test. Dispatcher
-	// accepted this explicit blocker pending the CA's reporting seam ruling.
-	t.Fatal("BLOCKED: recovery named-leftovers reporting not implemented — required by spec-base.md:447,568,1007,1031; want [unverified_item:" + it.Ref + "]; no test-owned formatter is permitted")
+	// Spec 447,568,1007,1031; CA105/109: the real production reporter
+	// must name this one kept item from the durable journal. The separate
+	// gateway audit row verifies that these names reach details.leftovers.
+	reported, reportErr := json.Marshal(RecoveryLeftovers(got.Items))
+	if reportErr != nil {
+		t.Fatalf("encode the production recovery leftovers: %v", reportErr)
+	}
+	const wantReported = `["unverified_item:base_kept_nil:server"]`
+	if string(reported) != wantReported {
+		t.Fatalf("P2/447,568,1007,1031, CA105/109: want production recovery leftovers=%s; got=%s", wantReported, reported)
+	}
 }
