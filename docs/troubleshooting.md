@@ -149,8 +149,9 @@ A provider can also report an error after it has already started streaming a rep
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
-| The request itself was rejected (400, 422) | The provider-rejected message | No |
-| Moderation or content policy | The content-policy message | No |
+| The request itself was rejected (400, 422) | The provider-rejected message, when no Fallback model could answer instead | No — the next Fallback model is tried instead |
+| The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
+| Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
@@ -258,7 +259,7 @@ For an HTTP 400 rejection, the failure notice distinguishes a wrong model from a
 | Notice | Meaning and next step |
 |---|---|
 | `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 

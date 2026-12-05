@@ -149,7 +149,7 @@ When the lifetime accounting baseline is known, the response also includes `sess
 
 The response entries keep `history_position` and their recorded `id`. `next_before` and `next_after` exist exactly when their corresponding continuation flag is true and equal the selected first and last positions. Empty and exactly-full terminal pages have no phantom cursor. URL-encode the returned position when using it as a query value.
 
-A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited` or `model_retired`) carry what was recorded when the note was written. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
+A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited`, `model_retired` or `model_not_found`) carry what was recorded when the note was written. `model_not_found` marks a model the provider said was not found or not offered; `rate_limited` is also the value a note carries when the first model rejected the request (an HTTP 400) and the fallback answered. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
 
 `page_info` preserves effective sizing, logical `row_count`, `source_group_count`, mode, positions, clear/context boundaries, retention generation and bounded public dependencies. Source groups and drawn rows are different: a `turn_canceled` metadata entry keeps its occurrence identity but adds no narration row; a visible clear divider is a system row. The browser normalizes payloads but preserves metadata keys. It validates metadata before committing rows or flags: an invalid individual message with a usable position gets a stable visible placeholder, while contradictory page metadata fails the read.
 
@@ -385,10 +385,43 @@ call/result groups ahead of the notes. Removing old history from the live window
 does not remove the original system instructions.
 
 On thinking-enabled Anthropic tool turns, the original signed thinking and
-redacted-thinking blocks are retained in private model history and replayed
-before the tool call on the continuation request. Their signatures and redacted
-data are not rewritten or included in the accounting log. A synthesized answer
-assembled from several truncated replies does not inherit one reply's signature.
+redacted-thinking blocks are retained in private model history. Within the
+current tool turn they are replayed before each tool call on the continuation
+request. Their signatures and redacted data are not rewritten or included in
+the accounting log. A synthesized answer assembled from several truncated
+replies does not inherit one reply's signature.
+
+On the native Anthropic API, the preserved-thinking models (Claude Fable 5.1
+and 5.2, Claude Mythos 5.1 and 5.2, Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5) accept a replayed thinking block only when everything before
+it is unchanged since the block was written: the system prompt, the tools and
+the earlier messages. Omnipus rebuilds parts of that on every request — the
+clock and tool-summary notes above, and the dynamic parts of the system prompt
+on each new turn — so it applies these rules to those models. "Native" means
+the `anthropic` provider or any provider whose address is `api.anthropic.com`.
+The rules follow the model the request goes to, so a turn that falls back to
+an older model mid-way sends that model the request it always got.
+
+- Thinking blocks from earlier turns are not sent again. The gateway log notes
+  this at info level as `earlier turns' thinking blocks left out of the request`.
+- The current tool turn's blocks are sent with adaptive thinking and the
+  setting `thinking.block_binding.prefix_mismatch_behavior: "drop_block"`
+  (beta header `thinking-binding-controls-2026-08-01`). A block the API cannot
+  verify is then dropped instead of failing the turn. The gateway log records
+  each drop at warning level as `API dropped replayed thinking blocks`, with
+  the model, the response id, the number of blocks and the position of each.
+  A block that failed the check on a request where the API does not enforce
+  it, and therefore reached the model anyway, is logged at warning level as
+  `API let unverifiable replayed thinking blocks through`.
+- When thinking is switched off or withheld for the request, the current
+  turn's blocks are not sent either, because the drop setting needs adaptive
+  thinking. The gateway log records this at warning level as
+  `thinking blocks of the current tool turn left out of the request`, with the
+  model, the count and the reason.
+
+A dropped block costs the model its earlier reasoning for that step, not the
+turn. Other Claude models, and Anthropic-compatible providers (for example
+MiniMax), keep receiving every stored block unchanged.
 
 ### Stored accounting for each call
 
