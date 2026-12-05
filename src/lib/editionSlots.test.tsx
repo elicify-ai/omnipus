@@ -89,4 +89,20 @@ describe('edition slots', () => {
     expect(container.innerHTML).toBe('<p>kept</p>')
     expect(boundaryLogs(errors)).toBe(1)
   })
+
+  it('mount a Tools & Permissions component afresh for the next agent after it threw for one', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const slots = createEditionSlots({
+      '/src/editions/a/slots.tsx': {
+        toolsAndPermissions: ({ agentId }) => {
+          if (agentId === 'mia') throw new Error('edition component failed')
+          return <p>{agentId}</p>
+        },
+      },
+    })
+    const { container, rerender } = render(<slots.ToolsAndPermissionsSlot {...toolsProps} agentId="mia" />)
+    expect(container.innerHTML).toBe('')
+    rerender(<slots.ToolsAndPermissionsSlot {...toolsProps} agentId="jim" />)
+    expect(container.innerHTML).toBe('<p>jim</p>')
+  })
 })

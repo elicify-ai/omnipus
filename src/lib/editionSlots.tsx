@@ -37,6 +37,8 @@ export interface EditionSlots {
 // nothing in its place and is logged once, and the host screen and the slot's
 // other components stay mounted. The fallback is an empty fragment, not null,
 // because ErrorBoundary shows its own error panel when the fallback is null.
+// The Tools & Permissions boundaries are keyed on the agent, so a component
+// that threw for one agent is mounted afresh for the next.
 const renderNothing = <></>
 
 /**
@@ -68,7 +70,7 @@ export function createEditionSlots(modules: Record<string, EditionSlotModule>): 
     return (
       <>
         {toolsAndPermissions.map((Mounted, i) => (
-          <ErrorBoundary key={i} fallback={renderNothing}>
+          <ErrorBoundary key={`${i}:${props.agentId}`} fallback={renderNothing}>
             <Mounted {...props} />
           </ErrorBoundary>
         ))}
