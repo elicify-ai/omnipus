@@ -279,6 +279,19 @@ func (p *packageApplyRun) ids() []string {
 	return out
 }
 
+// agentSources maps each new agent ID to its bundle source ID for the
+// journal (CA ruling 95); nil when the import has no agent.
+func (p *packageApplyRun) agentSources() map[string]string {
+	if len(p.agents) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(p.agents))
+	for _, g := range p.agents {
+		out[g.id()] = g.sourceID
+	}
+	return out
+}
+
 // items are the bundle's item refs (base S2) for the audit entries: the
 // agents in manifest order, "agent:<source id>", then every other kind's
 // items once each, in plan order.
@@ -458,6 +471,7 @@ func onlyIn(a, b []string) []string {
 // committed every write carries its commit time (committed_at).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
 	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
+	j.AgentSources = p.agentSources()
 	j.CommittedAt = p.committedAt
 	if items := p.kinds.items(); len(items) > 0 {
 		// Base S8: a bundle with other kinds writes the version-2 journal
