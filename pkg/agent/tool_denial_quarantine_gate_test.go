@@ -151,6 +151,8 @@ func TestRunTurn_QuarantineGate_ShortCircuitsAndTurnContinues(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	approver := &countingDenyApprover{reason: "timeout"}
@@ -262,6 +264,7 @@ func TestRunTurn_ToolDenialBudget_AbortsAtTenNotEleven(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	approver := &countingDenyApprover{reason: "timeout"}
@@ -410,6 +413,7 @@ func TestRunTurn_QuarantineGate_KeyMatchesAcrossRenamingHook(t *testing.T) {
 	// to be registered.
 	stub := &dangerousStubTool{}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, renamedToolName, config.ToolPolicyAsk)
 
 	hook := &renamingBeforeToolHook{t: t, from: incomingToolName, to: renamedToolName}
@@ -517,6 +521,7 @@ func TestRunTurn_QuarantineGate_SkipsBeforeToolHookOnReplay(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	approver := &countingDenyApprover{reason: "timeout"}

@@ -209,6 +209,8 @@ func TestRunTurn_TimeoutDenial_PersistedPayloadNeverClaimsUserDenied(t *testing.
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	approver := &countingDenyApprover{reason: "timeout"}
@@ -310,6 +312,7 @@ func TestRunTurn_HeterogeneousDenialStorm_AbortsAtAggregateTenAcrossThreeTools(t
 		stub := &namedStubTool{name: name}
 		stubs[name] = stub
 		al.RegisterTool(stub)
+		offerToolLevels(al.GetConfig(), stub.Name())
 	}
 	setAskPolicyForToolsAllAgents(t, al, toolNames, config.ToolPolicyAsk)
 
@@ -406,6 +409,7 @@ func TestRunTurn_SaturatedDenial_NeverQuarantines_ApproverConsultedEveryTime(t *
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	// Always denies with reason "saturated" — the one RETRYABLE reason
@@ -531,6 +535,7 @@ func TestRunTurn_PolicyDeniedExcludedFromQuarantine_MidBatchAllowFlipExecutes(t 
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	// Filter-time (and initial live) policy: allow. Both calls share this
 	// ONE snapshot, computed once at the top of the single LLM iteration
 	// both calls belong to — the hook's mid-batch flips never touch it.
@@ -635,6 +640,7 @@ func TestRunTurn_HookDenyTool_BoundedByLedger_QuarantinesAfterFirstDenial(t *tes
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 
 	hook := &alwaysDenyToolHook{reason: "blocked by policy hook"}
 	require.NoError(t, al.MountHook(NamedHook("always-deny-tool", hook)))
@@ -704,6 +710,7 @@ func TestRunTurn_ApprovalHookDeny_BoundedByLedger_QuarantinesAfterFirstDenial(t 
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 
 	hook := &alwaysDenyApprovalHook{reason: "blocked"}
 	require.NoError(t, al.MountHook(NamedHook("always-deny-approval", hook)))
@@ -750,6 +757,7 @@ func TestRunTurn_HeadlessAutoDeny_UsesDedicatedTableRowNotUnknownFallback(t *tes
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{toolName: "ask"},
 	})
@@ -839,6 +847,7 @@ func TestRunTurn_QuarantineReplay_PersistsTranscriptEntryPerCall(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{toolName: "ask"},
 	})
@@ -1075,6 +1084,7 @@ func TestRunTurn_ToolDenialBudgetAbort_AuditsNewEventNotOldOne(t *testing.T) {
 
 	stub := &namedStubTool{name: toolName}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	setAskPolicyForAllAgents(t, al, toolName, config.ToolPolicyAsk)
 
 	approver := &countingDenyApprover{reason: "timeout"}

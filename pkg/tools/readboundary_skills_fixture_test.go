@@ -8,6 +8,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,6 +51,6 @@ func newRBSkillsFixture(t *testing.T, granted, editor bool) (*rbFixture, string,
 	}
 	cfg := config.DefaultConfig()
 	cfg.Agents.List = []config.AgentConfig{*stored}
-	require.NoError(t, config.SaveConfig(filepath.Join(f.home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(f.home, "config.json"), cfg))
 	return f, root, demo
 }

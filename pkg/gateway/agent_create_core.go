@@ -55,6 +55,11 @@ type agentCreateInput struct {
 	ToolsCfg          *agentCreateToolsCfgInput
 	MaxToolIterations *int
 	Executor          *executorRequestInput // subagent_3p only
+	// SkillPolicies are per-skill values for granted skills (package
+	// import only: a package agent's Skill ask or deny, translated into
+	// per-skill values by omnpkg's mapSkillToolPolicy, plus the package's own
+	// per-skill values; Skills & Tools C-21 row). Keys are skill keys of Skills.
+	SkillPolicies map[string]config.ToolPolicy
 }
 
 // agentCreateRefusalError is a create-rule refusal. The REST adapter writes it
@@ -367,6 +372,11 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 	// a builtin policy map; no tools_cfg at all falls through to the complete,
 	// server-generated baseline.
 	if b.toolsCfgIn != nil && b.toolsCfgIn.BuiltinPolicies != nil {
+		// Skills & Tools C-21 row: a submitted Skill allow is not stored,
+		// ask or deny is refused.
+		if err := config.DropSubmittedSkillToolPolicy(b.toolsCfgIn.BuiltinPolicies); err != nil {
+			return createRefusal(http.StatusBadRequest, err.Error())
+		}
 		if defects := validateSubmittedBuiltinToolPolicyMap(b.toolsCfgIn.BuiltinPolicies); !defects.Empty() {
 			return createRefusal(http.StatusBadRequest, "tools_cfg.builtin.policies "+defects.String())
 		}
@@ -423,9 +433,22 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 		b.ac.Tools.Builtin.Policies = updated
 	}
 	for name := range buildKnownBuiltinToolNames() {
+		if name == config.SkillToolName {
+			continue // no per-agent value (Skills & Tools C-21 row)
+		}
 		if _, exists := b.ac.Tools.Builtin.Policies[name]; !exists {
 			b.ac.Tools.Builtin.Policies[name] = config.ToolPolicyDeny
 		}
+	}
+	if len(b.in.SkillPolicies) > 0 {
+		policies := make(map[string]config.ToolPolicy, len(b.in.SkillPolicies))
+		for k, v := range b.in.SkillPolicies {
+			if v != config.ToolPolicyAllow && v != config.ToolPolicyAsk && v != config.ToolPolicyDeny {
+				return createRefusal(http.StatusBadRequest, fmt.Sprintf("invalid policy %q for skill %q", v, k))
+			}
+			policies[config.NormalizeSkillKey(k)] = v
+		}
+		b.ac.Tools.Skills = &config.AgentSkillsCfg{Policies: policies}
 	}
 	return nil
 }

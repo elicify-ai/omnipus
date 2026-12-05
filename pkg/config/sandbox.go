@@ -19,29 +19,21 @@ const (
 	SkillTrustBlockUnverified SkillTrustLevel = "block_unverified"
 	// SkillTrustWarnUnverified warns but allows unverified installs (default).
 	SkillTrustWarnUnverified SkillTrustLevel = "warn_unverified"
-	// SkillTrustAllowAll skips all hash verification. omnipus doctor warns when set.
+	// SkillTrustAllowAll skips all hash verification.
 	SkillTrustAllowAll SkillTrustLevel = "allow_all"
 )
 
-// UnmarshalJSON validates and deserializes a SkillTrustLevel from JSON.
-// Rejects unknown values at decode time so config.json with a typo fails fast
-// at boot instead of silently resolving to the zero value.
+// UnmarshalJSON decodes a stored sandbox.skill_trust value as it is stored.
+// A value outside allow, ask and deny is an unrecognised stored value: it
+// never refuses the load and reads as deny (C-3, CA ruling Q-A; the load
+// normalizes it and logs it).
 func (l *SkillTrustLevel) UnmarshalJSON(data []byte) error {
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	switch SkillTrustLevel(s) {
-	case SkillTrustBlockUnverified, SkillTrustWarnUnverified, SkillTrustAllowAll:
-		*l = SkillTrustLevel(s)
-		return nil
-	case "":
-		// empty string means field was omitted — keep zero value
-		*l = ""
-		return nil
-	default:
-		return fmt.Errorf("invalid skill_trust: %q (must be one of: block_unverified, warn_unverified, allow_all)", s)
-	}
+	*l = SkillTrustLevel(s)
+	return nil
 }
 
 // FilesystemModel mirrors sandbox.FilesystemModel as a config-side type, the
@@ -452,9 +444,8 @@ type OmnipusSandboxConfig struct {
 	// (config.go) serializes via json.MarshalIndent(cfg), which would drop a
 	// false from the file entirely, and the very next load would read the
 	// now-absent key as the seeded `true` and switch audit back on behind
-	// the operator's back. That path is live in production — pkg/gateway
-	// wires SaveConfig in as the sysagent tools' SaveConfigLocked, so any
-	// `system.*` config write would trip it. A default that cannot express
+	// the operator's back. A struct-based write of the whole config would
+	// trip it. A default that cannot express
 	// its own opposite is worse than having no default at all.
 	AuditLog bool `json:"audit_log"`
 
@@ -495,10 +486,25 @@ type OmnipusSandboxConfig struct {
 	// really is written in their file at that point.
 	AuditLogFromDefault bool `json:"-"`
 
-	// SkillTrust controls how skills without a verifiable SHA-256 hash are handled (SEC-09).
-	// Valid values: SkillTrustBlockUnverified, SkillTrustWarnUnverified (default), SkillTrustAllowAll.
-	// SkillTrustAllowAll disables hash verification and triggers an omnipus doctor warning.
+	// SkillTrust decides installs and loads of unverified skills (C-3):
+	// allow, ask (also the meaning of an empty value) or deny. Any other
+	// stored value, an old word (block_unverified, warn_unverified,
+	// allow_all) included, reads as deny. allow turns off the check for
+	// unverified skills.
 	SkillTrust SkillTrustLevel `json:"skill_trust,omitempty"`
+
+	// SkillPolicies is the global permission of every skill, keyed by the
+	// C-23 skill key (C-2). Complete over installed skills (self-healed by
+	// ReconcileSkillPolicyMaps); written only by PATCH /security/permissions.
+	SkillPolicies map[string]string `json:"skill_policies,omitempty"`
+
+	// ToolVisibility is what the model sees about each tool (C-1, C-6):
+	// tool name or mcp_<server>_* to hidden / name_only /
+	// name_and_description / full.
+	ToolVisibility map[string]string `json:"tool_visibility,omitempty"`
+
+	// SkillVisibility is what the model sees about each skill (C-1).
+	SkillVisibility map[string]string `json:"skill_visibility,omitempty"`
 
 	// PromptInjectionLevel controls how aggressively the prompt guard
 	// sanitizes untrusted tool results (SEC-25). Valid: "low", "medium"

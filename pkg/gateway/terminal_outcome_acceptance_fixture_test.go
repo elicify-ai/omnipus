@@ -112,6 +112,10 @@ func newTerminalAcceptanceHandler(
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered probe is outside the static
+	// catalog, so the fixture's levels gain it at Full — this family's subject
+	// is the terminal outcome's surfaces agreement, not discovery.
+	offerToolLevels(al.GetConfig(), terminalAcceptanceTool)
 	inst, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok, "fixture: Mia must be registered")
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{

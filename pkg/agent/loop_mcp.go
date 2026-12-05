@@ -8,11 +8,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -185,6 +187,34 @@ func (r *mcpRuntime) centralRegistries() (*tools.MCPRegistry, *tools.BuiltinRegi
 	defer r.mu.Unlock()
 	return r.centralMCP, r.centralBuiltin
 }
+
+// credentialRefConnectErr is the recorded connect error of a server whose
+// credential references could not be resolved. A reference that is not in the
+// credential store reads "missing secret reference <ref>" (Skills & Tools
+// S-61, the reason shown in McpServer.status_reason); the full chain, with the
+// header or env name, stays in the warning logged by the caller. Any other
+// resolution failure (store locked, no resolver) keeps its own text. The
+// original error stays wrapped either way.
+func credentialRefConnectErr(server string, err error) error {
+	var missing *credentials.NotFoundError
+	if errors.As(err, &missing) {
+		return &missingSecretRefError{server: server, ref: missing.Name, err: err}
+	}
+	return fmt.Errorf("server %s: %w", server, err)
+}
+
+// missingSecretRefError is the curated connect error of a server whose
+// credential reference is not in the store; it unwraps to the full chain.
+type missingSecretRefError struct {
+	server, ref string
+	err         error
+}
+
+func (e *missingSecretRefError) Error() string {
+	return fmt.Sprintf("server %s: missing secret reference %s", e.server, e.ref)
+}
+
+func (e *missingSecretRefError) Unwrap() error { return e.err }
 
 // setConnectErr records the last connect error observed for a server during
 // ReconcileMCP. Passing a nil err clears any previously recorded failure
@@ -455,7 +485,7 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 			if err != nil {
 				logger.WarnCF("agent", "Skipping MCP server: cannot resolve env credential reference(s)",
 					map[string]any{"server": name, "error": err.Error()})
-				al.mcp.setConnectErr(name, fmt.Errorf("server %s: %w", name, err))
+				al.mcp.setConnectErr(name, credentialRefConnectErr(name, err))
 				skipped[name] = true
 				continue
 			}
@@ -469,7 +499,7 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 			if err != nil {
 				logger.WarnCF("agent", "Skipping MCP server: cannot resolve header credential reference(s)",
 					map[string]any{"server": name, "error": err.Error()})
-				al.mcp.setConnectErr(name, fmt.Errorf("server %s: %w", name, err))
+				al.mcp.setConnectErr(name, credentialRefConnectErr(name, err))
 				skipped[name] = true
 				continue
 			}
@@ -667,8 +697,8 @@ func (al *AgentLoop) MCPServerStatus(name string) (status string, toolCount int,
 }
 
 // registerServerTools registers all of one connected MCP server's tools into
-// every agent's per-agent tool registry (Register, or RegisterHidden per
-// serverIsDeferred) and into the central MCPRegistry (admission-checked
+// every agent's per-agent tool registry (Register, or RegisterHidden while
+// tools.mcp.discovery.enabled is on) and into the central MCPRegistry (admission-checked
 // against centralBuiltin). Extracted from the original ensureMCPInitialized
 // inline loop so ReconcileMCP can reuse it both for newly connected servers
 // and to unconditionally re-heal registries a fresh AgentRegistry may have
@@ -688,10 +718,9 @@ func (al *AgentLoop) registerServerTools(
 	}
 	uniqueTools = len(conn.Tools)
 
-	// Determine whether this server's tools should be deferred (hidden).
-	// Per-server "deferred" field takes precedence over the global Discovery.Enabled.
-	serverCfg := mcpCfg.Servers[serverName]
-	registerAsHidden := serverIsDeferred(mcpCfg.Discovery.Enabled, serverCfg)
+	// With discovery on, a server's tools are registered for search only
+	// (hidden); their stored levels decide what each turn lists (C-6).
+	registerAsHidden := mcpCfg.Discovery.Enabled
 
 	wrapped := make([]tools.Tool, 0, len(conn.Tools))
 	var agentIDs []string
@@ -797,21 +826,6 @@ func (al *AgentLoop) unregisterServerTools(
 	}
 }
 
-// serverIsDeferred reports whether an MCP server's tools should be registered
-// as hidden (deferred/discovery mode).
-//
-// The per-server Deferred field takes precedence over the global discoveryEnabled
-// default. When Deferred is nil, discoveryEnabled is used as the fallback.
-func serverIsDeferred(discoveryEnabled bool, serverCfg config.MCPServerConfig) bool {
-	if !discoveryEnabled {
-		return false
-	}
-	if serverCfg.Deferred != nil {
-		return *serverCfg.Deferred
-	}
-	return true
-}
-
 // serverConfigEqual reports whether two MCPServerConfig values are
 // equivalent for reconcileLocked's removal-pass drift check. It differs from
 // a literal reflect.DeepEqual in exactly one way: a nil Args/Env/Headers and
@@ -821,9 +835,7 @@ func serverIsDeferred(discoveryEnabled bool, serverCfg config.MCPServerConfig) b
 // DeepEqual would read that as config drift and force a one-time
 // disconnect+reconnect of every such server on the very next reload, even
 // though nothing an operator actually set changed. All other fields
-// (Enabled, Command, EnvFile, Type, URL) are compared exactly. Deferred is a
-// *bool: compared by pointee, not pointer identity — nil vs. non-nil is a
-// real difference, and two non-nil pointers are equal iff *a == *b.
+// (Enabled, Command, EnvFile, Type, URL) are compared exactly.
 func serverConfigEqual(a, b config.MCPServerConfig) bool {
 	if a.Enabled != b.Enabled || a.Command != b.Command || a.EnvFile != b.EnvFile ||
 		a.Type != b.Type || a.URL != b.URL {
@@ -838,13 +850,7 @@ func serverConfigEqual(a, b config.MCPServerConfig) bool {
 	if !stringMapsEqualIgnoringNilVsEmpty(a.EnvRefs, b.EnvRefs) {
 		return false
 	}
-	if !stringMapsEqualIgnoringNilVsEmpty(a.Headers, b.Headers) {
-		return false
-	}
-	if (a.Deferred == nil) != (b.Deferred == nil) {
-		return false
-	}
-	return a.Deferred == nil || *a.Deferred == *b.Deferred
+	return stringMapsEqualIgnoringNilVsEmpty(a.Headers, b.Headers)
 }
 
 // stringSlicesEqualIgnoringNilVsEmpty compares two string slices by content;

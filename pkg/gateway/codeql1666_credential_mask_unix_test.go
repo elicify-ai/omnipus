@@ -49,13 +49,44 @@ func codeQL1666DriveToolResultReadFailure(t *testing.T, cred string) {
 }
 
 func TestCodeQL1666_ToolResultQuotedCredentialNeverReachesFileSink(t *testing.T) {
+	// CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)
+	// Source: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1519-r8-v1-v7.md,
+	// "06:35Z #2051 CodeQL clean-up". The "control" shape is a tab inside the session id.
+	// HandleToolResults validates the session id before the read, and no other
+	// path reaches "rest: tool-results: read failed", so that shape can no
+	// longer reach the log site. The route must answer 400 and write nothing.
+	// The quote shape and the U+2028 shape still reach the site; their masking
+	// assertions are unchanged.
 	for _, shape := range codeQL1666ToolResultSessionShapes() {
-		t.Run(shape.name, func(t *testing.T) {
+		if shape.name == "control" {
+			t.Run("route_refuses_control/"+shape.name, func(t *testing.T) {
+				require.Error(t, validateEntityID(shape.value),
+					"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+				logPath := codeQL1666WithMaskedFileSink(t, shape.value)
+				api := &restAPI{homePath: t.TempDir()}
+				response := httptest.NewRecorder()
+				api.HandleToolResults(response, codeQL1618ToolResultRequest(t, shape.value, "result-1666"))
+				require.Equal(t, http.StatusBadRequest, response.Code,
+					"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+				require.JSONEq(t, `{"error":"invalid session_id"}`, response.Body.String())
+				require.NotContains(t, response.Body.String(), shape.value,
+					"fixture: the client body must stay free of the session id")
+				raw, err := os.ReadFile(logPath)
+				require.NoError(t, err, "fixture: read the real file sink even when the route emits no record")
+				require.NotContains(t, string(raw), "rest: tool-results: read failed",
+					"a refused session id must stop before the read-failed log site")
+				require.NotContains(t, string(raw), shape.value,
+					"a refused session id must not write the credential into the file sink")
+			})
+			continue
+		}
+		t.Run("route/"+shape.name, func(t *testing.T) {
 			logPath := codeQL1666WithMaskedFileSink(t, shape.value)
 			codeQL1666DriveToolResultReadFailure(t, shape.value)
 			codeQL1666AssertCredentialMasked(t, logPath, shape.name, shape.value, "rest: tool-results: read failed")
 		})
 	}
+	codeQL2051CredentialCarrierCases(t, false)
 }
 
 func TestCodeQL1666_ToolResultPlainCredentialIsMaskedInFileSink(t *testing.T) {

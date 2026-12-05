@@ -141,14 +141,8 @@ func (mat *mcpAddToolExecute) checkAttachmentDescriptor(entry config.MCPServerCo
 
 // boundEntry checks the complete candidate before changing any shared map.
 func (mat *mcpAddToolExecute) boundEntry(entry config.MCPServerConfig) (config.MCPServerConfig, error) {
-	candidate := &config.Config{}
-	candidate.Tools.MCP.Servers = map[string]config.MCPServerConfig{mat.name: entry}
-	for _, key := range sortedStringKeys(mat.envRefs) {
-		recipients, _, _, err := secretrequest.ResolveRecipient(candidate, secretrequest.Input{Server: mat.name, EnvKey: key})
-		if err != nil || len(recipients) != 1 {
-			return entry, &referenceSelectionError{err: errors.New("MCP reference recipient could not be resolved; request a secret for the saved stdio server and environment key")}
-		}
-		if err := checkSecretReference(mat.t.deps.CredStore, mat.envRefs[key], recipients[0]); err != nil {
+	if !mat.deferRefCheck {
+		if err := mat.checkEntryRefs(entry); err != nil {
 			return entry, err
 		}
 	}
@@ -160,4 +154,22 @@ func (mat *mcpAddToolExecute) boundEntry(entry config.MCPServerConfig) (config.M
 		entry.EnvRefs[key] = ref
 	}
 	return entry, nil
+}
+
+// checkEntryRefs checks every selected reference against its recipient on
+// entry. It reads the credential store, so inside a config.json write it runs
+// only as a config.BeforeRename step (Skills & Tools C-19 lock order).
+func (mat *mcpAddToolExecute) checkEntryRefs(entry config.MCPServerConfig) error {
+	candidate := &config.Config{}
+	candidate.Tools.MCP.Servers = map[string]config.MCPServerConfig{mat.name: entry}
+	for _, key := range sortedStringKeys(mat.envRefs) {
+		recipients, _, _, err := secretrequest.ResolveRecipient(candidate, secretrequest.Input{Server: mat.name, EnvKey: key})
+		if err != nil || len(recipients) != 1 {
+			return &referenceSelectionError{err: errors.New("MCP reference recipient could not be resolved; request a secret for the saved stdio server and environment key")}
+		}
+		if err := checkSecretReference(mat.t.deps.CredStore, mat.envRefs[key], recipients[0]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // gate1760 blocks each run until released; it records which jobs started and
@@ -131,7 +132,7 @@ func boot1760(t *testing.T, laneCap, nJobs int) *fixture1760 {
 		Agents:  config.AgentsConfig{Defaults: config.AgentDefaults{Home: filepath.Join(home, "workspace"), MaxTokens: 4096}},
 	}
 	seed.Schedules.MaxConcurrentRuns = laneCap
-	require.NoError(t, config.SaveConfig(path, seed))
+	require.NoError(t, cfgfile.Save(path, seed))
 	creds := newUnlockedStore(t, home)
 	cfg, err := config.LoadConfigWithStore(path, creds)
 	require.NoError(t, err)

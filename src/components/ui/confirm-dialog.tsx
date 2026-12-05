@@ -31,6 +31,11 @@ export interface ConfirmDialogProps {
    * in this mode, since the emphasized button is Cancel, not Confirm).
    */
   emphasis?: 'confirm' | 'cancel'
+  /**
+   * Box width. `'default'` keeps the kit's box; `'wide'` widens it from the
+   * sm breakpoint so two long button labels stay whole on one row.
+   */
+  size?: 'default' | 'wide'
 }
 
 const ConfirmDialog = ({
@@ -44,6 +49,7 @@ const ConfirmDialog = ({
   pending = false,
   destructive = false,
   emphasis = 'confirm',
+  size = 'default',
 }: ConfirmDialogProps) => {
   const cancelVariant = emphasis === 'cancel' ? 'default' : 'outline'
   const confirmVariant = emphasis === 'cancel' ? 'outline' : destructive ? 'destructive' : 'default'
@@ -52,6 +58,7 @@ const ConfirmDialog = ({
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
+        className={size === 'wide' ? 'sm:max-w-lg' : undefined}
         aria-busy={pending || undefined}
         onEscapeKeyDown={(event) => {
           event.preventDefault()

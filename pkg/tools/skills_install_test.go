@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -61,6 +62,9 @@ func TestInstallSkillToolAvaDelegatedContextCanInstall(t *testing.T) {
 	mgr := skills.NewRegistryManager()
 	mgr.AddRegistry(fakeSkillRegistry{})
 	tool := NewInstallSkillTool(mgr, root)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about delegation, not about trust. No assertion changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 	ctx := WithDelegationDepth(WithAgentID(context.Background(), "ava"), 1)
 	result := tool.Execute(ctx, map[string]any{"slug": "delegated-skill", "registry": "fake"})
 	require.False(t, result.IsError, result.ForLLM)
@@ -221,6 +225,10 @@ func TestInstallSkillToolOwnerHandleDispatchesToScopedInstall(t *testing.T) {
 	mgr.AddRegistry(fake)
 
 	tool := NewInstallSkillTool(mgr, t.TempDir())
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about the owner-scoped dispatch, not about trust. No
+	// assertion changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 	result := tool.Execute(context.Background(), map[string]any{
 		"slug":        "docker-compose",
 		"registry":    "fake-owner-scoped",
@@ -255,6 +263,10 @@ func TestInstallSkillTool_DiscoverableByDifferentAgent(t *testing.T) {
 	registryMgr.AddRegistry(fakeSkillRegistry{})
 
 	tool := NewInstallSkillTool(registryMgr, globalSkills)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about where a skill lands, not about trust. No assertion
+	// changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 	result := tool.Execute(context.Background(), map[string]any{
 		"slug":     "shared-fake-skill",
 		"registry": "fake",
@@ -346,6 +358,10 @@ func TestInstallSkillTool_StagingDirectoryNeverVisibleToListSkills(t *testing.T)
 	registryMgr.AddRegistry(reg)
 
 	tool := NewInstallSkillTool(registryMgr, globalSkills)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about the staging folder, not about trust. No assertion
+	// changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 
 	done := make(chan *ToolResult, 1)
 	go func() {

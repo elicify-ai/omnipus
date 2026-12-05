@@ -221,6 +221,9 @@ func (c *Config) FindModelConfigBySlug(slug string) (*ModelConfig, error) {
 // that is how multi-key load balancing is expressed.
 func (c *Config) ValidateProviders() error {
 	for i := range c.Providers {
+		if c.Providers[i] == nil {
+			return fmt.Errorf("providers[%d]: the entry is empty (null); remove it or give it a provider and a model", i)
+		}
 		if err := c.Providers[i].Validate(); err != nil {
 			return fmt.Errorf("providers[%d]: %w", i, err)
 		}

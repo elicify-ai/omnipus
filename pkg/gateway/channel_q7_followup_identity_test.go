@@ -10,6 +10,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +24,7 @@ func q7FollowupContext(t *testing.T, f *wu6Fixture) {
 				count++
 			}
 		}
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	require.Equal(t, 1, count, "instrument: only the scripted provider needs space for the real catalog")
 }
