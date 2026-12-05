@@ -179,6 +179,10 @@ export function removedWorkText(row: PackageImportRemovedAgent): string {
 interface ImportUndoneResultProps {
   /** The agents the undo removed (details.removed_with_work), in the answer's order. */
   removed: PackageImportRemovedAgent[]
+  /** details.leftovers on import_rolled_back: only unverified entries, kept on purpose (CA ruling 78). */
+  leftovers?: string[]
+  /** details.leftover_count: the full number (leftovers lists at most 50, ruling 80). */
+  leftoverCount?: number
   onStartOver: () => void
 }
 
