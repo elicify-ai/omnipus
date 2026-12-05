@@ -81,5 +81,5 @@ func (o *baseGateNoAgentRecoveryOps) DiscardPending(id string) error {
 func (o *baseGateNoAgentRecoveryOps) UnpublishAndDiscard(id string) error {
 	return o.unexpected("unpublish:" + id)
 }
-func (o *baseGateNoAgentRecoveryOps) PendingIDs() ([]string, error) { return nil, nil }
-func (o *baseGateNoAgentRecoveryOps) Audit(_, _, _, _ string)       {}
+func (o *baseGateNoAgentRecoveryOps) PendingIDs() ([]string, error)       { return nil, nil }
+func (o *baseGateNoAgentRecoveryOps) Audit(_, _, _, _ string, _ []string) {}

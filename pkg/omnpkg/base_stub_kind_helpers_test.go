@@ -414,5 +414,5 @@ func (o *baseGateRecoveryOps) UnpublishAndDiscard(id string) error {
 	o.calls = append(o.calls, "unpublish:"+id)
 	return fmt.Errorf("unexpected published agent %s", id)
 }
-func (o *baseGateRecoveryOps) PendingIDs() ([]string, error) { return nil, nil }
-func (o *baseGateRecoveryOps) Audit(_, _, _, _ string)       {}
+func (o *baseGateRecoveryOps) PendingIDs() ([]string, error)       { return nil, nil }
+func (o *baseGateRecoveryOps) Audit(_, _, _, _ string, _ []string) {}
