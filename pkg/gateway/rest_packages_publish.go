@@ -104,12 +104,12 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			Message: "The import is complete, but the audit log could not be written.",
 		})
 	}
-	// U2g for the agents: after the main chats, before the answer; only when
-	// the journal has items (CA ruling 122): an agents-only import keeps the
-	// B2 journal (J6) and writes no baseline and no private folder.
-	if len(p.kinds.items()) > 0 {
-		p.recordUndoBaseline()
-	}
+	// U2g for the agents: after the main chats, before the answer, for every
+	// import (CA ruling 124). The file sits at the staging root, so an
+	// agents-only import still keeps the B2 journal and gets no private
+	// folder (J6). The journal items' own baseline is the loop's
+	// (packageKinds.baseline, TakeBaseline), taken only when there are items.
+	p.recordUndoBaseline()
 	if err := p.journal(omnpkg.JournalDone); err != nil {
 		slog.Warn("packages: write done journal", "staging_id", p.stagingID, "error", err)
 	}
