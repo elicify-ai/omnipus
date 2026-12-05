@@ -21,12 +21,15 @@
 // 2026-11-08): in a chat the agent speaks as "I", says what happened, and an
 // error or warning ends with one thing the person can do.
 
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
 import { CalendarBlank, Warning } from '@phosphor-icons/react'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import { makeAssistantToolUI, resolvedToolPartError } from '@/lib/assistant-tool-status'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
@@ -122,6 +125,18 @@ function resultWorkspaceId(result: unknown): string | null {
   if (typeof raw !== 'string') return null
   const id = raw.trim()
   return id === '' ? null : id
+}
+
+/**
+ * The task's next run as the server reports it (#2084 TL-02a/TL-05): the
+ * result's `next_run_at_ms` (the same name as ScheduleState.next_run_at_ms),
+ * in any of the three result shapes. Anything but a whole number of
+ * milliseconds is null, and "Open calendar" then opens the current week. It
+ * is never computed here from the call's trigger.
+ */
+function resultNextRunMs(result: unknown): number | null {
+  const raw = unwrapPayload(result)?.next_run_at_ms
+  return typeof raw === 'number' && Number.isSafeInteger(raw) ? raw : null
 }
 
 function readString(args: unknown, key: string): string {
@@ -393,7 +408,16 @@ function OpenTasksLink({ workspaceId }: { workspaceId: string }) {
  * outside the app shell) shows the card or the alert without them, the same
  * router-optional pattern as ToolApprovalModal and AgentProfile.
  */
-function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string | null; calendar: boolean }) {
+function TaskToolLinks({
+  workspaceId,
+  calendar,
+  calendarAtMs = null,
+}: {
+  workspaceId: string | null
+  calendar: boolean
+  /** #2084: the next run the server reported; the calendar opens on it. */
+  calendarAtMs?: number | null
+}) {
   const router = useRouter({ warn: false })
   if (!router || workspaceId === null) return null
   return (
@@ -403,6 +427,7 @@ function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string | null; 
         <Link
           to="/workspaces/$workspaceId/calendar"
           params={{ workspaceId }}
+          search={calendarAtMs === null ? {} : { at: calendarAtMs }}
           data-testid="task-tool-link-calendar"
           className={LINK_CLASS}
           tabIndex={0}
@@ -412,6 +437,35 @@ function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string | null; 
         </Link>
       )}
     </div>
+  )
+}
+
+// Used only when no QueryClientProvider is mounted (a card rendered outside
+// the app shell); the query is then disabled and this client fetches nothing.
+const detachedQueryClient = new QueryClient()
+
+/**
+ * "In workspace <name>." on a create card whose task went to another
+ * workspace than the one open (#2084 TL-02b). The workspace is the one the
+ * server names (`workspace_id`); its name comes from the active workspace
+ * list, the same query the sidebar uses. With no open workspace to compare,
+ * or no name for the id, the line is not shown — a name is never guessed.
+ */
+function TaskWorkspaceLine({ workspaceId }: { workspaceId: string }) {
+  const activeWorkspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
+  const contextClient = useContext(QueryClientContext)
+  const foreign = activeWorkspaceId !== null && activeWorkspaceId !== workspaceId
+  const { data: workspaces } = useQuery(
+    { ...activeWorkspacesQueryOptions, enabled: foreign && contextClient !== undefined },
+    contextClient ?? detachedQueryClient,
+  )
+  if (!foreign) return null
+  const name = workspaces?.find((workspace) => workspace.id === workspaceId)?.name.trim()
+  if (!name) return null
+  return (
+    <p data-testid="task-tool-workspace" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]">
+      In workspace {name}.
+    </p>
   )
 }
 
@@ -483,6 +537,7 @@ export function TaskToolCardBlock({
           {schedule}
         </p>
       )}
+      {toolName === 'create_task' && workspaceId !== null && <TaskWorkspaceLine workspaceId={workspaceId} />}
       {warning && (
         <p
           data-testid="task-tool-schedule-warning"
@@ -492,7 +547,7 @@ export function TaskToolCardBlock({
           <span>{SCHEDULE_NOT_ACTIVE}</span>
         </p>
       )}
-      <TaskToolLinks workspaceId={workspaceId} calendar={schedule !== null} />
+      <TaskToolLinks workspaceId={workspaceId} calendar={schedule !== null} calendarAtMs={resultNextRunMs(result)} />
     </Card>
   )
 }

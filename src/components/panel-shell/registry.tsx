@@ -116,7 +116,9 @@ function CalendarPanelContent(props: PanelContentProps) {
     <WorkspaceScopedPanelContent
       context={props.context}
       registerExpandContext={props.registerExpandContext}
-      render={(id) => <CalendarPanel workspaceId={id} />}
+      render={(id) => (
+        <CalendarPanel workspaceId={id} focus={(props.context as WorkspacePanelContext).calendarFocus} />
+      )}
     />
   )
 }
