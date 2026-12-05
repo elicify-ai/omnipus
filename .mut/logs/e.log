@@ -1,0 +1,126 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=remote  mutation=e  started=2026-12-04T06:41:40Z
+mutation e: occurrence count removed: one File line in the box keeps every ask with that line
+--- a/src/store/chat/drafts.ts
++++ b/src/store/chat/drafts.ts
+@@ -116,7 +116,6 @@
+   for (const ask of [...all.filter(whole), ...all.filter((ask) => !whole(ask))]) {
+     const n = left.get(ask.fileLine) ?? 0
+     if (ask.fileLine === '' || n === 0) continue
+-    left.set(ask.fileLine, n - 1)
+     kept.add(ask)
+   }
+   const asks = all.filter((ask) => kept.has(ask))
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-mut
+
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > mark-ask-workspace: an asserted workspace equal to the chat own is the frame metadata.workspace_id (green today: the two ids agree) 20ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > RED (mark-ask-workspace): with the chat workspace UNKNOWN, the frame still carries exactly the asserted id 2ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > RED (mark-ask-workspace): when the chat own workspace DIFFERS, the asserted id wins (the server then refuses) 3ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > regression: a send WITHOUT the field keeps the chat own loaded workspace (never the ambient one) 3ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > regression: a send WITHOUT the field to a chat whose workspace is unknown carries no workspace_id 3ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: chat workspace known and EQUAL -> one frame with metadata.workspace_id = the file workspace 22ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): chat workspace UNKNOWN -> the frame still carries the file workspace 3ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): chat workspace known and DIFFERENT -> no client refusal, no reroute; the frame asserts the file workspace 5ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): the server workspace-immutable refusal reaches the person as a plain error in that chat 11ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: an ACCEPTED asserted send is answered; a later unrelated refusal with the same server text keeps the server words 6ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: the next PLAIN send to the chat ends the asserted claim; a refusal after it keeps the server words 6ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-retry): a Mark & ask send that failed on the wire, retried with Retry, still asserts the FILE workspace 6ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-retry: Retry of an ORDINARY failed message is unchanged: it carries the chat own workspace and the same fields 5ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): a refused Mark & ask recovered into the box and sent again with Send still asserts the FILE workspace 7ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): switching to another chat and back does not end the recovered ask workspace; Send asserts the FILE workspace 5ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-recover: clearing the box ends the recovered ask workspace; a new message typed there names the chat own workspace 5ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: an ordinary send recovered into a box that holds a recovered ask goes out, with the ask, under the file workspace 6ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: ordinary text recovered FIRST, then an ask recovered into the same box: the box goes out under the file workspace 4ms
+[teardown-guard] /workspace/wt-2054-mut/src/components/library/mark-ask/markAskWorkspace.test.ts: 4 timer(s) still pending when the file ended:
+  - setTimeout 4000ms created at src/store/ui.ts:244:19
+  - setTimeout 4000ms created at src/store/ui.ts:244:19
+  - setTimeout 4000ms created at src/store/ui.ts:244:19
+  - setTimeout 4000ms created at src/store/ui.ts:244:19
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-merge): two asks from files of different workspaces recovered into one box: Send is refused locally, no frame, box unchanged 8ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): replacing the recovered ask with unrelated text (select all, type) sends under the chat own workspace 3ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit: the person edits the question but leaves the File line: Send still asserts the file workspace 4ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): the person deletes the File line: Send uses the chat own workspace 4ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit guard: the recovered ask lightly appended to still sends under the file workspace 4ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-newchat): a recovered ask in a new-chat draft keeps its file workspace when the draft moves to the created chat 2ms
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal 8ms
+   → Send is not refused: one ask, one workspace: expected 2 to be 3 // Object.is equality
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): mirror: the person deletes ask A: Send asserts W2 only, no local refusal 5ms
+   → Send is not refused: one ask, one workspace: expected 2 to be 3 // Object.is equality
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-sameline guard: both asks kept (two identical File lines, two workspaces): Send is refused locally, no frame, box unchanged 4ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): the SAME ask recovered twice into the box is one workspace: Send asserts it, no local refusal 6ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal
+AssertionError: Send is not refused: one ask, one workspace: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:545:83
+    543|     const before = messageFrames().length
+    544|     act(() => { submitDraft() })
+    545|     expect(messageFrames().length, 'Send is not refused: one ask, one …
+       |                                                                                   ^
+    546|     const out = messageFrames()[messageFrames().length - 1]
+    547|     expect(out.content).toContain('Ask A: move the totals row')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): mirror: the person deletes ask A: Send asserts W2 only, no local refusal
+AssertionError: Send is not refused: one ask, one workspace: expected 2 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 2
+
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:558:83
+    556|     const before = messageFrames().length
+    557|     act(() => { submitDraft() })
+    558|     expect(messageFrames().length, 'Send is not refused: one ask, one …
+       |                                                                                   ^
+    559|     const out = messageFrames()[messageFrames().length - 1]
+    560|     expect(out.content).toContain('Ask B: colour the header')
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 26 passed (28)
+   Start at  06:41:41
+   Duration  5.83s (transform 3.16s, setup 435ms, import 8.79s, tests 178ms, environment 1.71s)
+
+exit=1

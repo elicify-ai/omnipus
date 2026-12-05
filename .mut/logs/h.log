@@ -1,0 +1,387 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=remote  mutation=h  started=2026-12-04T06:42:03Z
+mutation h: the old client guard is back (submitMarkAsk refuses a chat of another workspace, as before 7d127adfc)
+--- a/src/components/library/mark-ask/submitMarkAsk.ts
++++ b/src/components/library/mark-ask/submitMarkAsk.ts
+@@ -29,6 +29,16 @@
+ import { useChatStore } from '@/store/chat'
+ import { useConnectionStore } from '@/store/connection'
+ import { useSessionStore } from '@/store/session'
++import { useDraftStore } from '@/store/chat/drafts'
++import { loadedSessionWorkspaceId } from '@/store/chat/slices/outbound-lifecycle'
++function sessionWorkspaceId(sessionId: string): string | null | undefined {
++  const loaded = loadedSessionWorkspaceId(sessionId)
++  if (loaded !== undefined) return loaded
++  const { keyBySession, newChats } = useDraftStore.getState()
++  const key = keyBySession[sessionId]
++  const created = key ? newChats[key] : undefined
++  return created ? created.workspaceId : undefined
++}
+ import { composeAskMessage } from './composeAskMessage'
+ 
+ export const MARK_ASK_TEXT = {
+@@ -100,6 +110,8 @@
+   throwIfAborted(signal)
+   if (!sessionId || !agentId) throw new Error(MARK_ASK_TEXT.noChat)
+   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT.busy)
++  const chatWorkspace = sessionWorkspaceId(sessionId)
++  if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) throw new Error('The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.')
+   if (!useConnectionStore.getState().isConnected) throw new Error(MARK_ASK_TEXT.notConnected)
+   // Frozen before any wait: the model choice of this send.
+   const model = modelChoiceNow()
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-mut
+
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > mark-ask-workspace: an asserted workspace equal to the chat own is the frame metadata.workspace_id (green today: the two ids agree) 20ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > RED (mark-ask-workspace): with the chat workspace UNKNOWN, the frame still carries exactly the asserted id 3ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > RED (mark-ask-workspace): when the chat own workspace DIFFERS, the asserted id wins (the server then refuses) 4ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > regression: a send WITHOUT the field keeps the chat own loaded workspace (never the ambient one) 3ms
+ ✓ src/lib/bound-send.asserted-workspace.test.ts > sendToChat — the asserted workspace (Mark & ask, founder Q3 A) > regression: a send WITHOUT the field to a chat whose workspace is unknown carries no workspace_id 3ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: chat workspace known and EQUAL -> one frame with metadata.workspace_id = the file workspace 24ms
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): chat workspace UNKNOWN -> the frame still carries the file workspace 4ms
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): chat workspace known and DIFFERENT -> no client refusal, no reroute; the frame asserts the file workspace 9ms
+   → promise rejected "Error: The open chat belongs to a differe…" instead of resolving
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): the server workspace-immutable refusal reaches the person as a plain error in that chat 3ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: an ACCEPTED asserted send is answered; a later unrelated refusal with the same server text keeps the server words 17ms
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: the next PLAIN send to the chat ends the asserted claim; a refusal after it keeps the server words 3ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-retry): a Mark & ask send that failed on the wire, retried with Retry, still asserts the FILE workspace 6ms
+   → instrument: the first send was attempted: expected [] to have a length of 1 but got +0
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-retry: Retry of an ORDINARY failed message is unchanged: it carries the chat own workspace and the same fields 6ms
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): a refused Mark & ask recovered into the box and sent again with Send still asserts the FILE workspace 3ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): switching to another chat and back does not end the recovered ask workspace; Send asserts the FILE workspace 3ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-recover: clearing the box ends the recovered ask workspace; a new message typed there names the chat own workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: an ordinary send recovered into a box that holds a recovered ask goes out, with the ask, under the file workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: ordinary text recovered FIRST, then an ask recovered into the same box: the box goes out under the file workspace 5ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-merge): two asks from files of different workspaces recovered into one box: Send is refused locally, no frame, box unchanged 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): replacing the recovered ask with unrelated text (select all, type) sends under the chat own workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit: the person edits the question but leaves the File line: Send still asserts the file workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): the person deletes the File line: Send uses the chat own workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit guard: the recovered ask lightly appended to still sends under the file workspace 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ✓ src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-newchat): a recovered ask in a new-chat draft keeps its file workspace when the draft moves to the created chat 3ms
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): mirror: the person deletes ask A: Send asserts W2 only, no local refusal 3ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-sameline guard: both asks kept (two identical File lines, two workspaces): Send is refused locally, no frame, box unchanged 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ × src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): the SAME ask recovered twice into the box is one workspace: Send asserts it, no local refusal 2ms
+   → The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 18 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): chat workspace known and DIFFERENT -> no client refusal, no reroute; the frame asserts the file workspace
+AssertionError: promise rejected "Error: The open chat belongs to a differe…" instead of resolving
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:165:76
+    163|   it('RED (mark-ask-workspace): chat workspace known and DIFFERENT -> …
+    164|     seedChatWorkspace(OTHER_WS)
+    165|     await expect(ask(), 'the client no longer refuses: the server deci…
+       |                                                                            ^
+    166|     const frames = messageFrames()
+    167|     expect(frames, 'exactly one frame, to the captured chat').toHaveLe…
+
+Caused by: Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:165:18
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-workspace): the server workspace-immutable refusal reaches the person as a plain error in that chat
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:174:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-workspace: the next PLAIN send to the chat ends the asserted claim; a refusal after it keeps the server words
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:226:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-retry): a Mark & ask send that failed on the wire, retried with Retry, still asserts the FILE workspace
+AssertionError: instrument: the first send was attempted: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:272:70
+    270|     await ask().catch(() => undefined)
+    271|     const sentFrames = (): MessageFrame[] => socket.mock.calls.map((ca…
+    272|     expect(sentFrames(), 'instrument: the first send was attempted').t…
+       |                                                                      ^
+    273|     expect(sentFrames()[0].metadata?.workspace_id, 'instrument: the fi…
+    274|     const messageId = sentFrames()[0].client_message_id!
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): a refused Mark & ask recovered into the box and sent again with Send still asserts the FILE workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:325:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-recover): switching to another chat and back does not end the recovered ask workspace; Send asserts the FILE workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:335:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-recover: clearing the box ends the recovered ask workspace; a new message typed there names the chat own workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:350:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: an ordinary send recovered into a box that holds a recovered ask goes out, with the ask, under the file workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:409:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-merge guard: ordinary text recovered FIRST, then an ask recovered into the same box: the box goes out under the file workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:423:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-merge): two asks from files of different workspaces recovered into one box: Send is refused locally, no frame, box unchanged
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:434:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): replacing the recovered ask with unrelated text (select all, type) sends under the chat own workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:450:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit: the person edits the question but leaves the File line: Send still asserts the file workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:459:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-edit): the person deletes the File line: Send uses the chat own workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:471:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-edit guard: the recovered ask lightly appended to still sends under the file workspace
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ ask src/components/library/mark-ask/markAskWorkspace.test.ts:92:9
+ ❯ askRefusedIntoTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:108:9
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:483:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ twoAsksSamePathInTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:513:21
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:539:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): mirror: the person deletes ask A: Send asserts W2 only, no local refusal
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ twoAsksSamePathInTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:513:21
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:552:28
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > mark-ask-sameline guard: both asks kept (two identical File lines, two workspaces): Send is refused locally, no frame, box unchanged
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ twoAsksSamePathInTheBox src/components/library/mark-ask/markAskWorkspace.test.ts:513:21
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:565:11
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[17/18]⎯
+
+ FAIL  src/components/library/mark-ask/markAskWorkspace.test.ts > submitMarkAsk — the file workspace goes to the server (founder Q3 A) > RED (mark-ask-sameline): the SAME ask recovered twice into the box is one workspace: Send asserts it, no local refusal
+Error: The open chat belongs to a different workspace than this file. Open a chat in this workspace, then send.
+ ❯ Module.submitMarkAsk src/components/library/mark-ask/submitMarkAsk.ts:114:75
+    112|   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT…
+    113|   const chatWorkspace = sessionWorkspaceId(sessionId)
+    114|   if (chatWorkspace !== undefined && chatWorkspace !== workspaceId) th…
+       |                                                                           ^
+    115|   if (!useConnectionStore.getState().isConnected) throw new Error(MARK…
+    116|   // Frozen before any wait: the model choice of this send.
+ ❯ askFor src/components/library/mark-ask/markAskWorkspace.test.ts:384:11
+ ❯ src/components/library/mark-ask/markAskWorkspace.test.ts:575:25
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/18]⎯
+
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  18 failed | 10 passed (28)
+   Start at  06:42:05
+   Duration  5.37s (transform 3.04s, setup 469ms, import 7.91s, tests 151ms, environment 1.69s)
+
+exit=1

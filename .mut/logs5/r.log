@@ -1,0 +1,86 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=remote  run=r  started=2026-12-04T07:35:55Z  (test files uncommitted on this head)
+mutation r: a Retry button is mounted again on the finished (non-streaming) assistant row; it re-sends the last user text
+--- a/src/components/chat/ChatScreen.tsx
++++ b/src/components/chat/ChatScreen.tsx
+@@ -1292,6 +1292,9 @@
+         {!showEmptyPlaceholder && !isTerminalEmpty && (
+           <div className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
+             <StaticCopyButton text={message.content ?? ''} />
++            {message.status === 'error' && (
++              <Button variant="ghost" aria-label="Retry — resend the last user message" onClick={() => { const u = [...useChatStore.getState().messages].reverse().find((m) => m.role === 'user'); if (u) useChatStore.getState().sendMessage(u.content) }}>Retry</Button>
++            )}
+           </div>
+         )}
+ 
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-mut/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-mut/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-mut
+
+stderr | src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend): the finished refusal bubble has no Retry / Generate again control
+[chat] ResizeObserver unavailable — rendering full message list without virtualization
+
+[teardown-guard] /workspace/wt-2054-mut/src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx: 4 timer(s) still pending when the file ended:
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+ × src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend): the finished refusal bubble has no Retry / Generate again control 455ms
+   → no resend control on the refusal bubble: expected [ Array(1) ] to deeply equal []
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend): the finished refusal bubble has no Retry / Generate again control
+AssertionError: no resend control on the refusal bubble: expected [ Array(1) ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   "Retry — resend the last user message",
++ ]
+
+ ❯ src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx:124:121
+    122|
+    123|     const resend = within(rows[0]).queryAllByRole('button', { name: RE…
+    124|     expect(resend.map((b) => b.getAttribute('aria-label') ?? b.textCon…
+       |                                                                                                                         ^
+    125|     // Nowhere else on screen either (a resend would re-send the ask w…
+    126|     expect(document.body.querySelectorAll('[aria-label^="Retry"]'), 'n…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  07:35:57
+   Duration  8.40s (transform 3.08s, setup 235ms, import 6.63s, tests 459ms, environment 865ms)
+
+exit=1
