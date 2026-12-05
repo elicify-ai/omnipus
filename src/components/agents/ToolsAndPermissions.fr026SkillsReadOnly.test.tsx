@@ -1,0 +1,267 @@
+// FR-026 — the Skills group of an agent's Tools tab stays read-only for the
+// locked system agents, and an external worker keeps its notice.
+//
+// Specification oracle (docs/internal/specs/skills-tools-redesign-spec.md):
+//   FR-026 (line 3121): "Judge and Plan Supervisor MUST stay read-only and
+//   external workers MUST keep their notice, for skills as for tools."
+//   US-3 AS6 (line 811): "Given Judge or Plan Supervisor, When their Tools tab
+//   opens, Then it is read-only, as today."
+//   S-23 (lines 1434-1441): "every badge, including the Skills group, is
+//   disabled with today's read-only notice."
+//   FR-024: the Skills group's permission controls are the per-skill
+//   Allow / Ask / Deny choices (strictest-wins against the global value).
+//
+// Oracle independence: every "read-only" expectation below is derived from
+// those spec lines, NOT from running the component. A skill permission control
+// is read-only exactly when it cannot change a permission — natively disabled,
+// or aria-disabled (the locked-badge shape the kit uses when a stricter global
+// value floors the choice, FR-023) — and clicking it changes nothing: no save
+// fires and no badge's active state moves.
+//
+// Presence-only disclosure: the spec pins no exact notice text ("today's
+// read-only notice", S-23 line 1441; US-3 AS6 "as today"). Per the brief, the
+// two notice assertions therefore assert only that the notice element is
+// present — they do not pin its wording, which would be a characterization of
+// whatever the component says today, not a spec check.
+//
+// The fourth test is an instrument control, clearly labelled: it renders the
+// same census on an EDITABLE Main agent and requires the badges to be enabled.
+// It pins the editable path (characterization — the spec does not describe it)
+// so the census above is proven able to fail: if every control reported
+// "disabled" regardless of the agent, the read-only tests would be vacuous.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, within, act, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  fetchRegistryTools: vi.fn(),
+  fetchBuiltinTools: vi.fn(),
+  fetchAgentTools: vi.fn(),
+  fetchMcpServersForAgent: vi.fn(),
+  updateAgentTools: vi.fn(),
+  fetchGodMode: vi.fn(),
+}))
+
+// Controllable re-auth gate (house pattern): a pass-through spy, so a write
+// that fires is observable through updateAgentTools instead of a dialog.
+const mockRunGated = vi.fn(async (fn: (token: string) => unknown) => fn(''))
+vi.mock('@/components/settings/useReAuthGate', () => ({
+  useReAuthGate: () => ({ runGated: mockRunGated, dialog: null, open: false }),
+  isReAuthCancelled: vi.fn(() => false),
+}))
+
+import * as api from '@/lib/api'
+import type { AgentSkillEntry } from '@/lib/api/generated/openapi-types'
+import type { ToolPolicy } from '@/components/shared/PolicyBadge'
+import { ToolsAndPermissions } from './ToolsAndPermissions'
+import { useSkillPermissionNetwork } from '../../../tests/helpers/skill-permission-network'
+
+// The global value (Skills & Tools, GET /security/permissions) that floors the
+// badges. Empty policies = global Allow everywhere, so any lock the tests see
+// comes from the agent being locked, not from the global ceiling.
+const permissions = useSkillPermissionNetwork(() => ({
+  policies: {}, skill_policies: {}, visibility: {}, skill_visibility: {}, skill_trust: 'ask',
+}))
+
+vi.mock('./MCPServerPicker', () => ({ MCPServerPicker: () => null }))
+vi.mock('@/components/ui/AutoSaveIndicator', () => ({ AutoSaveIndicator: () => null }))
+vi.mock('@/store/ui', () => ({
+  useUiStore: (selector: (s: { addToast: () => void }) => unknown) => selector({ addToast: vi.fn() }),
+}))
+
+const REGISTRY_TOOL = {
+  name: 'read_file', scope: 'general', category: 'filesystem', description: 'Read file contents',
+  source: 'builtin', visibility: 'full', visibility_locked: false, permission_fixed: false,
+} as const
+
+// Two skills, chosen so both read-only shapes the kit renders are exercised
+// (S-23: "every badge, including the Skills group, is disabled"):
+//   - deep-research: global Ask, no own override → its Allow badge is floored
+//     by the stricter global value (aria-disabled shape, FR-023) and Ask/Deny
+//     ride the read-only disable.
+//   - web-scraper: global Allow with the agent's own stricter Deny → an active
+//     own value whose badges must still not be usable.
+function skill(key: string, displayName: string, configured: ToolPolicy | null, globalPolicy: ToolPolicy): AgentSkillEntry {
+  const rank: Record<ToolPolicy, number> = { allow: 0, ask: 1, deny: 2 }
+  const effective = configured && rank[configured] > rank[globalPolicy] ? configured : globalPolicy
+  return {
+    key, name: key, display_name: displayName, granted: true, project_workspace: null,
+    configured_policy: configured, global_policy: globalPolicy, effective_policy: effective,
+    unverified: false,
+  }
+}
+
+const SKILLS: AgentSkillEntry[] = [
+  skill('deep-research', 'Deep Research', null, 'ask'),
+  skill('web-scraper', 'Web Scraper', 'deny', 'allow'),
+]
+
+function agentToolsResponse(skills: AgentSkillEntry[]) {
+  return {
+    revision: '2'.repeat(64),
+    override_names: [],
+    config: { builtin: { policies: {} } },
+    tools: [],
+    skill_entries: skills,
+  }
+}
+
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
+  })
+}
+
+function renderSkillsTab(props: { agentId: string; agentType: 'Main' | 'system' | 'subagent_3p'; isLocked?: boolean; skills: AgentSkillEntry[] }) {
+  vi.mocked(api.fetchRegistryTools).mockResolvedValue([REGISTRY_TOOL])
+  vi.mocked(api.fetchAgentTools).mockResolvedValue(agentToolsResponse(props.skills))
+  vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
+  vi.mocked(api.updateAgentTools).mockResolvedValue(agentToolsResponse(props.skills))
+  const qc = makeQueryClient()
+  render(
+    <QueryClientProvider client={qc}>
+      <ToolsAndPermissions
+        agentId={props.agentId}
+        agentType={props.agentType}
+        isLocked={props.isLocked}
+        tools={{ builtin: { policies: {} } }}
+        onChange={() => {}}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+// Both reads answered and one settle tick: the agent-tools GET has landed
+// (isDraftReady hydration effect ran) and the global value is in. After this,
+// "disabled" can no longer mean "still loading" — it can only mean locked or
+// external, which is exactly the state FR-026 pins.
+async function readsSettled() {
+  await screen.findByTestId('skills-group')
+  await waitFor(() => expect(permissions().seen.some(({ method }) => method === 'GET')).toBe(true))
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+}
+
+// The three FR-024 permission controls of one skill row.
+function rowBadges(row: HTMLElement) {
+  return within(row).getAllByRole('button', { name: /^(Allow|Ask|Deny)$/ })
+}
+
+// Census (S-23): every badge, in every skill row of the Skills group, is
+// unusable — natively disabled, or aria-disabled when a stricter global value
+// floors the choice. Each badge carries its own message so a failure names the
+// exact skill and policy that went enabled.
+function expectEveryBadgeReadonly(group: HTMLElement) {
+  const rows = within(group).getAllByTestId(/^agent-skill-row-/)
+  expect(rows.length).toBeGreaterThan(0)
+  for (const row of rows) {
+    const skillName = row.querySelector('span')?.textContent ?? rowSkillName(row)
+    const badges = rowBadges(row)
+    expect(badges.length, `${skillName}: Allow/Ask/Deny controls`).toBe(3)
+    for (const badge of badges) {
+      const label = badge.textContent ?? ''
+      const usable = !badge.disabled && badge.getAttribute('aria-disabled') !== 'true'
+      expect(usable, `${skillName} / ${label} must not be enabled for this agent (FR-026, S-23)`).toBe(false)
+    }
+  }
+  return rows.flatMap((row) => rowBadges(row))
+}
+
+function rowSkillName(row: HTMLElement): string {
+  return row.getAttribute('data-testid') ?? ''
+}
+
+// Behaviour, not just attributes: clicking every badge changes nothing — no
+// badge's active state (aria-pressed) moves, and no write fires (the tools PUT
+// and the global-permissions PATCH are the only write edges the tab has).
+async function expectClicksChangeNothing(badges: HTMLElement[]) {
+  const user = userEvent.setup()
+  const before = badges.map((b) => b.getAttribute('aria-pressed'))
+  for (const badge of badges) {
+    await user.click(badge)
+  }
+  expect(badges.map((b) => b.getAttribute('aria-pressed'))).toEqual(before)
+  expect(api.updateAgentTools).not.toHaveBeenCalled()
+  expect(permissions().patches()).toEqual([])
+}
+
+describe('FR-026 — the agent Tools tab Skills group (skills as for tools)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRunGated.mockImplementation(async (fn: (token: string) => unknown) => fn(''))
+  })
+
+  it('Judge: every skill permission control is read-only and the read-only notice is present', async () => {
+    // agentId 'judge' and agentType 'system' are the seeded Locked System
+    // Agent's identity (src/lib/omnipus.ts JUDGE_AGENT_ID; the wire type the
+    // gateway seeds locked — FR-026's subject, same subject as the server-side
+    // pkg/gateway/locked_system_agent_skill_policy_test.go).
+    renderSkillsTab({ agentId: 'judge', agentType: 'system', isLocked: true, skills: SKILLS })
+    await readsSettled()
+    const group = screen.getByTestId('skills-group')
+    const badges = expectEveryBadgeReadonly(group)
+    expect(badges.length).toBe(SKILLS.length * 3)
+    await expectClicksChangeNothing(badges)
+    // Presence-only: the spec pins "today's read-only notice" (S-23) with no
+    // exact text, so this asserts the notice element is there, not its wording.
+    expect(screen.getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
+  })
+
+  it('Plan Supervisor: every skill permission control is read-only and the read-only notice is present', async () => {
+    renderSkillsTab({ agentId: 'plansupervisor', agentType: 'system', isLocked: true, skills: SKILLS })
+    await readsSettled()
+    const group = screen.getByTestId('skills-group')
+    const badges = expectEveryBadgeReadonly(group)
+    expect(badges.length).toBe(SKILLS.length * 3)
+    await expectClicksChangeNothing(badges)
+    // Presence-only, as above: the spec pins no exact notice text.
+    expect(screen.getByTestId('locked-agent-readonly-notice')).toBeInTheDocument()
+  })
+
+  it('external worker (subagent_3p): the Skills group keeps the external notice, not the locked-agent one', async () => {
+    renderSkillsTab({ agentId: 'worker-1', agentType: 'subagent_3p', skills: SKILLS })
+    await readsSettled()
+    // FR-026: "external workers MUST keep their notice … for skills as for
+    // tools." The spec quotes no exact text, so: the notice element is present
+    // (presence-only) and it is the external worker's own — the locked-agent
+    // notice is not substituted for it.
+    expect(screen.getByTestId('external-cli-tools-notice')).toBeInTheDocument()
+    expect(screen.queryByTestId('locked-agent-readonly-notice')).not.toBeInTheDocument()
+    // "For skills as for tools": the notice exists because per-agent skill (as
+    // tool) policy does not govern an external runner, so the group must offer
+    // no working permission control either — inferred from the notice's own
+    // meaning and the field matrix, asserted here as part of FR-026's pin.
+    const group = screen.getByTestId('skills-group')
+    const badges = expectEveryBadgeReadonly(group)
+    await expectClicksChangeNothing(badges)
+  })
+
+  it('instrument control — an editable Main agent has enabled skill badges and no notice (the census can fail)', async () => {
+    // Characterization of the editable path, kept so the read-only census
+    // above is proven able to distinguish enabled from disabled: same census,
+    // opposite requirement, per elicify-test-writing's "test the instrument".
+    // Per-skill expectations (FR-023 strictest-wins, not FR-026): with a
+    // global Allow, web-scraper's three badges are all genuinely enabled;
+    // deep-research's Allow stays aria-disabled because the global Ask floors
+    // it — proving the census sees the aria-disabled shape as locked, too.
+    renderSkillsTab({ agentId: 'agent-1', agentType: 'Main', skills: SKILLS })
+    const group = await screen.findByTestId('skills-group')
+    await waitFor(() => {
+      const rows = within(group).getAllByTestId(/^agent-skill-row-/)
+      expect(rows.length).toBe(SKILLS.length)
+      const bySkill = (key: string) => rows.find((r) => r.getAttribute('data-testid') === `agent-skill-row-${key}`)!
+      for (const badge of rowBadges(bySkill('web-scraper'))) {
+        expect(badge, `web-scraper / ${badge.textContent}`).toBeEnabled()
+      }
+      const deepAllow = rowBadges(bySkill('deep-research')).find((b) => b.textContent === 'Allow')!
+      // Floored by the stricter global Ask (FR-023): not natively disabled —
+      // it stays focusable — but aria-disabled, the shape the census reads.
+      expect(deepAllow.getAttribute('aria-disabled'), 'deep-research / Allow (global Ask floor, FR-023)').toBe('true')
+      expect(deepAllow.disabled, 'deep-research / Allow is focusable, not natively disabled').toBe(false)
+    })
+    expect(screen.queryByTestId('locked-agent-readonly-notice')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('external-cli-tools-notice')).not.toBeInTheDocument()
+  })
+})
