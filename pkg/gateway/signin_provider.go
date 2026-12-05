@@ -73,6 +73,11 @@ const (
 	// for a route a plain browser navigation reaches with no session and no
 	// API envelope, like the platform callback page.
 	ProviderRouteBare
+	// ProviderRouteRequireSession registers the handler behind the engine's
+	// own session check (authWrapAuth, withAuth): a caller with no signed-in
+	// session gets 401 and the handler never runs. Any value not declared
+	// here is treated the same way, so an unknown wrap fails closed.
+	ProviderRouteRequireSession
 )
 
 // ProviderRoute is one HTTP route a registered SignInProvider contributes.
@@ -190,6 +195,35 @@ type RateLimiter interface {
 	// into a private struct field.
 	Limit() int
 	Window() time.Duration
+}
+
+// editionRouteBuilders holds the route builders registered with
+// RegisterEditionRoutes, in registration order. Set before the gateway starts
+// serving; read once, when the gateway registers its routes.
+var editionRouteBuilders []func(Host) []ProviderRoute
+
+// RegisterEditionRoutes adds HTTP routes that a package other than the
+// sign-in provider contributes. Call it from a build's main package before
+// the gateway starts; it may be called more than once, and the routes are
+// registered in call order. A nil builder panics.
+//
+// Each builder is called once, when the gateway registers its routes, with
+// the same Host a sign-in provider gets. Each route's Wrap applies as it does
+// for a sign-in provider's route, so ProviderRouteRequireSession refuses a
+// caller with no signed-in session. Edition routes are registered in every
+// auth mode. Registration panics at boot, rather than serving a route that
+// could shadow or weaken the engine's own, when a route's path is not under
+// /api/v1/, is already served by a registered route (the engine's, exactly or
+// under one of its prefixes, or an earlier edition route), has no handler, or
+// sets CSRFExempt: edition routes always keep the engine's CSRF protection.
+//
+// Nothing in this repository registers edition routes, so its route table is
+// unchanged.
+func RegisterEditionRoutes(build func(Host) []ProviderRoute) {
+	if build == nil {
+		panic("gateway: RegisterEditionRoutes called with a nil builder")
+	}
+	editionRouteBuilders = append(editionRouteBuilders, build)
 }
 
 // signInProvider is the process-global registration slot. Set once, by

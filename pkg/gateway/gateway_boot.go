@@ -1548,6 +1548,12 @@ func (stg *setupAndStartServicesState) prepareListener() (*services, bool, error
 	// browser_start_page.go.
 	stg.api.registerBrowserStartPage(stg.runningServices.ChannelManager)
 
+	// Routes contributed with RegisterEditionRoutes (edition_routes.go):
+	// registered after every exact engine route so a path collision is
+	// refused at boot, and before the /api/ catch-all below. None in the
+	// open-source build.
+	stg.api.registerEditionRoutes(stg.runningServices.ChannelManager)
+
 	// Catch-all for any /api/ path not registered — returns JSON 404 instead of SPA HTML.
 	// Do not echo r.URL.Path in the response; that leaks internal routing details.
 	stg.runningServices.ChannelManager.RegisterHTTPHandler(

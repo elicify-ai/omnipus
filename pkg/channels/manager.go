@@ -1134,6 +1134,15 @@ func (m *Manager) RegisterHTTPHandler(pattern string, handler http.Handler) {
 	}
 }
 
+// ServesHTTPPath reports whether a request for path would already reach a
+// handler on the shared mux, by an exact pattern or a subtree prefix, using
+// the same matching the mux dispatches with. RegisterHTTPHandler replaces an
+// existing pattern silently, and an exact pattern takes a path away from a
+// prefix handler, so a caller that must not shadow a route checks here first.
+func (m *Manager) ServesHTTPPath(path string) bool {
+	return m.mux != nil && m.mux.serves(path)
+}
+
 // unregisterChannelHTTPHandler removes the webhook/health handlers for a
 // single channel from m.mux.
 func (m *Manager) unregisterChannelHTTPHandler(name string, ch Channel) {

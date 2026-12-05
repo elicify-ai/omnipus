@@ -45,30 +45,36 @@ func (dm *dynamicServeMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dm.mu.RLock()
 	defer dm.mu.RUnlock()
 
-	path := r.URL.Path
-
-	// Exact match first.
-	if h, ok := dm.handlers[path]; ok {
+	if h := dm.matchLocked(r.URL.Path); h != nil {
 		h.ServeHTTP(w, r)
 		return
 	}
 
-	// Longest subtree prefix match (patterns ending with "/").
+	http.NotFound(w, r)
+}
+
+// matchLocked returns the handler a request for path reaches: an exact
+// pattern first, then the longest subtree (trailing-slash) prefix; nil when
+// none matches. The caller holds dm.mu.
+func (dm *dynamicServeMux) matchLocked(path string) http.Handler {
+	if h, ok := dm.handlers[path]; ok {
+		return h
+	}
 	var bestLen int
 	var bestHandler http.Handler
 	for pattern, handler := range dm.handlers {
-		if strings.HasSuffix(pattern, "/") && strings.HasPrefix(path, pattern) {
-			if len(pattern) > bestLen {
-				bestLen = len(pattern)
-				bestHandler = handler
-			}
+		if strings.HasSuffix(pattern, "/") && strings.HasPrefix(path, pattern) && len(pattern) > bestLen {
+			bestLen = len(pattern)
+			bestHandler = handler
 		}
 	}
+	return bestHandler
+}
 
-	if bestHandler != nil {
-		bestHandler.ServeHTTP(w, r)
-		return
-	}
-
-	http.NotFound(w, r)
+// serves reports whether a request for path would reach a registered
+// handler, by the same matching ServeHTTP uses.
+func (dm *dynamicServeMux) serves(path string) bool {
+	dm.mu.RLock()
+	defer dm.mu.RUnlock()
+	return dm.matchLocked(path) != nil
 }
