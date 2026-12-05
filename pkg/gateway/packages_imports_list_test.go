@@ -64,8 +64,8 @@ func TestPackageImportsList(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
 		var body gen.PackageImportList
 		require.NoError(t, json.Unmarshal(got.Body, &body))
-		require.Len(t, body.Imports, 2, "the expired import is not listed")
-		first, second := body.Imports[0], body.Imports[1]
+		require.Len(t, body.Imports, 3, "O-79/O-80/O-81: the expired import remains listed")
+		first, second, third := body.Imports[0], body.Imports[1], body.Imports[2]
 		require.Equal(t, newer, first.Id, "newest first")
 		require.Equal(t, gen.PackageImportSummaryStateCommitted, first.State)
 		require.True(t, now.Add(-time.Hour).Equal(first.ImportedAt))
@@ -73,6 +73,11 @@ func TestPackageImportsList(t *testing.T) {
 		require.Equal(t, map[string]int{"agent": 1, "skill": 1}, first.Counts)
 		require.Equal(t, older, second.Id)
 		require.Equal(t, gen.PackageImportSummaryStateUndone, second.State)
+		require.Equal(t, expired, third.Id, "O-81: exact expired staging ID, last in newest-first order")
+		require.Equal(t, gen.PackageImportSummaryStateExpired, third.State, "O-79/O-80/O-81: server-derived expired state")
+		require.True(t, now.Add(-8*24*time.Hour).Equal(third.ImportedAt), "O-81: exact expired import time")
+		require.True(t, now.Add(-8*24*time.Hour).Add(omnpkg.UndoWindow).Equal(third.UndoUntil), "O-79/O-81: exact expired Undo deadline")
+		require.Equal(t, map[string]int{"agent": 1, "skill": 1}, third.Counts, "O-81: frozen counts remain present after expiry")
 	})
 
 	t.Run("other_methods_answer_405", func(t *testing.T) {
