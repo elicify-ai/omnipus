@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -106,4 +107,43 @@ func TestB6HostUpdateConfig(t *testing.T) {
 		assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence)           // HC:32 / B4:265: refresh error does not erase durable-write evidence.
 		assert.Equal(t, "debug", b6LiveDiskConfig(t, f).Gateway.LogLevel) // HC:32: independently confirm the save, not just error/no-error.
 	})
+}
+
+// Oracle HC:59-61,73-82; CA 103:374,110:413; existing delete-editor contract
+// skills_boot.go:207-230 and agentstore/skill_grants.go:48-53: drop only this grant from every stored agent.
+func TestB6HostRemoveSkillGrants(t *testing.T) {
+	f := newB6LiveHostFixture(t)
+	const slug = "host-remove"
+	originals := []config.AgentConfig{
+		{ID: "host-grant-a", Name: "First control", Description: "Keep this description", Type: config.AgentTypeCustom,
+			Skills: []string{slug, "host-keep-a"}, SkillGrants: map[string]string{slug: "synthetic-drop-a", "host-keep-a": "synthetic-keep-a"}},
+		{ID: "host-grant-b", Name: "Second control", MaxToolIterations: 7, Type: config.AgentTypeCustom,
+			Skills: []string{"host-keep-b", slug}, SkillGrants: map[string]string{slug: "synthetic-drop-b", "host-keep-b": "synthetic-keep-b"}},
+		{ID: "host-grant-control", Name: "Untouched agent", Type: config.AgentTypeCustom,
+			Skills: []string{"host-keep-c"}, SkillGrants: map[string]string{"host-keep-c": "synthetic-keep-c"}},
+	}
+	for _, original := range originals {
+		seedListedAgent(t, f.api, original)
+		stored, err := agentstore.New(f.api.homePath).Get(original.ID)
+		require.NoError(t, err)             // HC:59-61: prove real durable records exist before invoking the Host.
+		require.Equal(t, original, *stored) // HC:59-61: nonvacuous grants and unrelated-field controls.
+	}
+	controlPath := filepath.Join(f.api.homePath, "entities", "agents", "host-grant-control.json")
+	controlBefore := b6Read(t, controlPath)
+	wr, err := f.host.RemoveSkillGrants(slug)
+	assert.NoError(t, err)                                  // HC:59-61: real existing delete editor must run, not not_built.
+	assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // HC:60,73-82: changed grant records actually persisted.
+	expected := []config.AgentConfig{
+		{ID: "host-grant-a", Name: "First control", Description: "Keep this description", Type: config.AgentTypeCustom,
+			Skills: []string{"host-keep-a"}, SkillGrants: map[string]string{"host-keep-a": "synthetic-keep-a"}},
+		{ID: "host-grant-b", Name: "Second control", MaxToolIterations: 7, Type: config.AgentTypeCustom,
+			Skills: []string{"host-keep-b"}, SkillGrants: map[string]string{"host-keep-b": "synthetic-keep-b"}},
+		originals[2],
+	}
+	for _, want := range expected {
+		stored, readErr := agentstore.New(f.api.homePath).Get(want.ID)
+		require.NoError(t, readErr)                         // HC:59-61: reopen the real store, not a cached roster or fake Host.
+		assert.Equal(t, want, *stored, "agent %s", want.ID) // HC:59-61 / existing editor: exact remainder, including binding generations and other fields.
+	}
+	assert.Equal(t, controlBefore, b6Read(t, controlPath)) // Existing editor: an agent without this key is not written.
 }
