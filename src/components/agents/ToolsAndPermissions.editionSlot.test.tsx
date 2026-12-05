@@ -39,16 +39,21 @@ vi.mock('@/lib/editionSlots', async (importOriginal) => {
   return { ...real, ToolsAndPermissionsSlot }
 })
 
-vi.mock('@/lib/api', () => ({
+// The real module, with its network calls replaced. The global tool policies
+// come from fetchGlobalToolPolicies in older hosts and from
+// fetchPermissionSettings and fetchGodMode in newer ones; both are answered,
+// so this file runs against either.
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   fetchRegistryTools: vi.fn(),
   fetchBuiltinTools: vi.fn(),
   fetchAgentTools: vi.fn(),
   fetchMcpServersForAgent: vi.fn(),
   updateAgentTools: vi.fn(),
-  fetchGlobalToolPolicies: vi.fn(),
+  fetchGlobalToolPolicies: vi.fn().mockResolvedValue({ policies: { read_file: 'allow' } }),
+  fetchGodMode: vi.fn().mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true }),
   reAuth: vi.fn(),
   isApiError: vi.fn(() => false),
-  REAUTH_HEADER: 'X-Reauth-Token',
 }))
 
 vi.mock('@/components/settings/useReAuthGate', () => ({
@@ -68,15 +73,26 @@ import * as api from '@/lib/api'
 import type { AgentToolsCfg, McpServer, RegistryTool } from '@/lib/api'
 import { ToolsAndPermissions } from './ToolsAndPermissions'
 
-const READ_FILE: RegistryTool = {
+// Fixtures are typed by assertion so this file typechecks against older and
+// newer API types alike; newer types add the visibility and skill_entries fields.
+const READ_FILE = {
   name: 'read_file',
   scope: 'general',
   category: 'filesystem',
   description: 'Read file contents',
   source: 'builtin',
-}
+  visibility: 'full',
+  visibility_locked: false,
+  permission_fixed: false,
+} as RegistryTool
 const REVISION = '3'.repeat(64)
 const SERVER: McpServer = { id: 'docs', name: 'Docs', enabled: true } as McpServer
+
+function toolsResponse(config: AgentToolsCfg, overrideNames: string[]) {
+  return { revision: REVISION, override_names: overrideNames, config, tools: [], skill_entries: [] } as Awaited<
+    ReturnType<typeof api.fetchAgentTools>
+  >
+}
 
 function renderTools() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } } })
@@ -107,20 +123,11 @@ beforeEach(() => {
   slot.throws = 0
   mockRunGated.mockImplementation(async (fn: (token: string) => unknown) => fn(''))
   vi.mocked(api.fetchRegistryTools).mockResolvedValue([READ_FILE])
-  vi.mocked(api.fetchAgentTools).mockResolvedValue({
-    revision: REVISION,
-    override_names: [],
-    config: { builtin: { policies: {} }, mcp: { servers: [] } },
-    tools: [],
-  })
-  vi.mocked(api.fetchGlobalToolPolicies).mockResolvedValue({ policies: { read_file: 'allow' } })
+  vi.mocked(api.fetchAgentTools).mockResolvedValue(toolsResponse({ builtin: { policies: {} }, mcp: { servers: [] } }, []))
   vi.mocked(api.fetchMcpServersForAgent).mockResolvedValue([SERVER])
-  vi.mocked(api.updateAgentTools).mockImplementation(async (_id, cfg) => ({
-    revision: REVISION,
-    override_names: cfg.override_names,
-    config: cfg.config ?? { builtin: { policies: {} } },
-    tools: [],
-  }))
+  vi.mocked(api.updateAgentTools).mockImplementation(async (_id, cfg) =>
+    toolsResponse(cfg.config ?? { builtin: { policies: {} } }, cfg.override_names),
+  )
 })
 
 afterEach(() => {
