@@ -101,8 +101,17 @@ export interface CatalogItem {
     lastInvoked: string | null
     /** What the skill costs at Full, when the server sent it. */
     fullTokens?: number
+    /** A built-in skill (source "builtin"): read-only, cannot be removed (founder Q2 A, 2026-12-05). */
+    builtin?: boolean
+    /** The skill's author; absent when the server sent none or an empty one. */
+    author?: string
+    /** The version to show; absent for an empty version or the "0.0.0" placeholder. */
+    version?: string
   }
 }
+
+/** The server's version when no version is declared (Skill.version); never shown. */
+const PLACEHOLDER_VERSION = '0.0.0'
 
 export function toolItems(tools: readonly ToolRegistryEntry[]): CatalogItem[] {
   return tools.map((tool) => {
@@ -144,6 +153,9 @@ export function skillItems(skills: readonly Skill[]): CatalogItem[] {
         verified: skill.verified,
         lastInvoked: skill.last_invoked ?? null,
         ...(typeof skill.full_tokens === 'number' ? { fullTokens: skill.full_tokens } : {}),
+        ...(skill.source === 'builtin' ? { builtin: true } : {}),
+        ...(skill.author ? { author: skill.author } : {}),
+        ...(skill.version && skill.version !== PLACEHOLDER_VERSION ? { version: skill.version } : {}),
       },
     }
   })
