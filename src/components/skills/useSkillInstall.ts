@@ -131,6 +131,38 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
     }
   }, [])
 
+  /**
+   * A catalog skill goes through the same review as an upload (C-13,
+   * FR-042, S-55; ST-16, #2051): it is staged, the person picks its required
+   * category, and Install publishes exactly the reviewed revision.
+   */
+  const stageCatalog = useCallback(async (slug: string, version?: string) => {
+    setStageError(null)
+    setCancelNotice(null)
+    setOutcome(undefined)
+    setBusy(true)
+    setStaging(true)
+    const run = ++stagingRun.current
+    const cancelled = () => run !== stagingRun.current || !alive.current
+    const catalogSource: InstallSource = { slug }
+    try {
+      const staged = await stageSkillInstallReview(version ? { slug, version } : { slug })
+      if (cancelled()) {
+        discardSkillInstallReview(staged.review_id).catch(() => { /* expires on its own */ })
+        return
+      }
+      setSource(catalogSource)
+      setReview(staged)
+    } catch (err) {
+      if (!cancelled()) setStageError(`Could not open ${slug} for review: ${errorReason(err).replace(/\.+$/, '')}.`)
+    } finally {
+      if (!cancelled()) {
+        setBusy(false)
+        setStaging(false)
+      }
+    }
+  }, [])
+
   /** Cancel while the skill is being staged (C-13): nothing is installed. */
   const cancelStaging = useCallback(() => {
     stagingRun.current++
@@ -207,5 +239,5 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
     }
   }, [review])
 
-  return { review, outcome, busy, staging, cancelling, cancelNotice, stageError, upload, install, retry, cancel, cancelStaging, close }
+  return { review, outcome, busy, staging, cancelling, cancelNotice, stageError, upload, stageCatalog, install, retry, cancel, cancelStaging, close }
 }

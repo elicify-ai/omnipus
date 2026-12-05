@@ -328,7 +328,17 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       </Tabs>
       )}
       <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
-      {browseOpen && <SkillBrowser open onOpenChange={setBrowseOpen} />}
+      {browseOpen && (
+        <SkillBrowser
+          open
+          onOpenChange={setBrowseOpen}
+          onReviewCatalogInstall={(slug, version) => {
+            // The review shows on this page, so the catalog closes first.
+            setBrowseOpen(false)
+            void install.stageCatalog(slug, version)
+          }}
+        />
+      )}
       {services.dialogs}
       <Sheet open={webSettingsOpen} onOpenChange={setWebSettingsOpen}>
         <SheetContent className="overflow-y-auto">

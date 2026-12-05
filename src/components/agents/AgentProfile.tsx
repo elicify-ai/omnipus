@@ -512,6 +512,11 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
     conflictRef.current = false
     hbDirtyRef.current = false
     lastIncorporatedUpdatedAtRef.current = undefined
+    // F2 (#2051): drop the previous agent's tool config. GET /agents/{id}
+    // carries no tools_cfg, so the hydration below never replaces it, and the
+    // old agent's saved config (with its skill overrides) would otherwise stay
+    // here for the next agent's sheet.
+    setToolsCfg({ builtin: { policies: {} } })
     // D3 fix: re-arm the hydration-readiness gate for the new agent — see
     // `formHydrated`'s own doc comment above for why this reset is required.
     setFormHydrated(false)
