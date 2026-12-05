@@ -421,15 +421,52 @@ func (a *restAPI) packageAuditLogger() *audit.Logger {
 // (export, upload, import, recovery); the entry's Details carry it as
 // "operation" plus fields. With audit logging off it writes nothing.
 func (a *restAPI) packageAudit(kind, actor, agentID string, fields map[string]string) error {
+	return a.packageAuditDetails(kind, actor, agentID, packageAuditAny(fields))
+}
+
+// packageAuditDetails is packageAudit with detail values of any JSON shape
+// (a list such as the recovery entry's leftovers, CA ruling 105).
+func (a *restAPI) packageAuditDetails(kind, actor, agentID string, fields map[string]any) error {
 	if packageT5.AuditWrite != nil {
-		return packageT5.AuditWrite(kind, fields)
+		seam, err := packageAuditStrings(fields)
+		if err != nil {
+			return err
+		}
+		return packageT5.AuditWrite(kind, seam)
 	}
 	logger := a.packageAuditLogger()
 	if logger == nil {
 		slog.Info("packages: audit entry not written: audit log is off", "operation", kind)
 		return nil
 	}
-	return writePackageAuditEntry(logger, kind, actor, agentID, fields)
+	return writePackageAuditDetails(logger, kind, actor, agentID, fields)
+}
+
+// packageAuditAny is fields as audit details of any JSON shape.
+func packageAuditAny(fields map[string]string) map[string]any {
+	out := make(map[string]any, len(fields))
+	for k, v := range fields {
+		out[k] = v
+	}
+	return out
+}
+
+// packageAuditStrings is fields for the string-valued AuditWrite seam: a
+// string stays as it is, any other value is its JSON encoding.
+func packageAuditStrings(fields map[string]any) (map[string]string, error) {
+	out := make(map[string]string, len(fields))
+	for k, v := range fields {
+		if s, ok := v.(string); ok {
+			out[k] = s
+			continue
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("package audit: encode %s: %w", k, err)
+		}
+		out[k] = string(raw)
+	}
+	return out, nil
 }
 
 // packageAuditEvents maps a package operation to its registered audit event.
@@ -440,7 +477,10 @@ var packageAuditEvents = map[string]string{
 	"recovery": audit.EventPackageRecovery,
 }
 
-func writePackageAuditEntry(logger *audit.Logger, kind, actor, agentID string, fields map[string]string) error {
+// writePackageAuditDetails writes one package audit entry; detail values
+// may be of any JSON shape (CA ruling 105: the recovery entry's leftovers
+// list).
+func writePackageAuditDetails(logger *audit.Logger, kind, actor, agentID string, fields map[string]any) error {
 	event, ok := packageAuditEvents[kind]
 	if !ok {
 		return fmt.Errorf("package audit: unknown operation %q", kind)

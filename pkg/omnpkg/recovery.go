@@ -31,8 +31,10 @@ type RecoveryOps interface {
 	// PendingIDs lists the agent IDs that have an entities/agents/*.pending.
 	PendingIDs() ([]string, error)
 	// Audit writes one audit entry for a recovered import. A failure is the
-	// caller's to log; it never changes the recovery outcome.
-	Audit(outcome, agentID, stagingID, message string)
+	// caller's to log; it never changes the recovery outcome. leftovers is
+	// every named leftover of the journal (RecoveryLeftovers, uncapped); the
+	// entry lists them with the ListLeftovers cap (CA rulings 105, 109).
+	Audit(outcome, agentID, stagingID, message string, leftovers []string)
 }
 
 // PublishedRemover is the store edge that removes an agent an unfinished
@@ -424,7 +426,32 @@ func finishJournal(dir, stagingID string, j JournalFile, state JournalState, mes
 	} else if err := os.RemoveAll(dir); err != nil {
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
 	}
-	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message)
+	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message, RecoveryLeftovers(j.Items))
+}
+
+// RecoveryLeftovers is the named leftovers a recovered journal leaves, in
+// journal order (CA ruling 105, the strings of PackageImportUndoneDetails
+// leftovers): "<kept_reason>:<ref>" for a kept item (for example
+// unverified_item:<ref>, P2), then that item's unverified additions
+// ("unverified_addition:<ref>/<path>", CA ruling 78), without repeats.
+func RecoveryLeftovers(items []JournalItem) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, it := range items {
+		if it.State == ItemStateKept && it.KeptReason != "" {
+			add(it.KeptReason + ":" + it.Ref)
+		}
+		for _, p := range it.Unverified {
+			add(LeftoverUnverifiedAddition + ":" + it.Ref + "/" + p)
+		}
+	}
+	return out
 }
 
 // removeOrphanPending discards every pending record that no kept journal

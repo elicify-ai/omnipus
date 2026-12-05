@@ -39,7 +39,7 @@ import (
 // opened on first need before the roster and HTTP (B2A-16; Chief Architect
 // ruling option (a)).
 func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
-	auditWrite func(outcome, agentID, stagingID, message string) error,
+	auditWrite packageRecoveryAuditWrite,
 ) {
 	recoverImportsWith(ctx, home, cfg, auditWrite, func() (systools.AgentSessionStore, error) {
 		store, err := agent.SharedSessionStoreFor(cfg)
@@ -53,7 +53,7 @@ func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
 // recoverImportsWith is bootRecoverImports with the session store the removal
 // of a published agent uses.
 func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
-	auditWrite func(outcome, agentID, stagingID, message string) error,
+	auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
 ) {
 	ops := &packageRecoveryOps{home: home, cfg: cfg, auditWrite: auditWrite, sessions: sessions}
@@ -82,10 +82,8 @@ func (a *restAPI) recoverImportsBeforeRoster(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), func(outcome, agentID, stagingID, message string) error {
-		return a.packageAudit("recovery", "", agentID, map[string]string{
-			"outcome": outcome, "staging_id": stagingID, "message": message,
-		})
+	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), func(agentID string, fields map[string]any) error {
+		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
 			return store, nil
@@ -109,7 +107,7 @@ func (a *restAPI) bootImportsThenRoster(ctx context.Context) ([]string, error) {
 type packageRecoveryOps struct {
 	home       string
 	cfg        *config.Config
-	auditWrite func(outcome, agentID, stagingID, message string) error
+	auditWrite packageRecoveryAuditWrite
 	logger     *audit.Logger // opened on first use when auditWrite is nil and audit is on
 	// sessions returns the one shared session store, for removing an agent an
 	// unfinished import already published (B2A-16).
@@ -225,19 +223,41 @@ func (o *packageRecoveryOps) PendingIDs() ([]string, error) {
 	return ids, nil
 }
 
-func (o *packageRecoveryOps) Audit(outcome, agentID, stagingID, message string) {
-	err := o.writeAudit(outcome, agentID, stagingID, message)
+// Audit writes the one recovery audit entry (J3) with the named leftovers
+// in details.leftovers, capped by ListLeftovers, and their full number in
+// details.leftover_count (CA rulings 105, 109, 80). No leftovers add
+// neither key.
+func (o *packageRecoveryOps) Audit(outcome, agentID, stagingID, message string, leftovers []string) {
+	listed, count := omnpkg.ListLeftovers(leftovers)
+	err := o.writeAudit(agentID, outcome, stagingID, message, listed, count)
 	if err != nil {
 		slog.Error("packages: audit of a recovered import failed", "agent_id", agentID, "staging_id", stagingID, "error", err)
 	}
 }
 
-func (o *packageRecoveryOps) writeAudit(outcome, agentID, stagingID, message string) error {
+// packageRecoveryAuditWrite writes one recovery audit entry for agentID
+// with the given details (outcome, staging_id, message, and the leftovers
+// when there are any).
+type packageRecoveryAuditWrite func(agentID string, fields map[string]any) error
+
+func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message string, listed []string, count int) error {
+	fields := map[string]any{"outcome": outcome, "staging_id": stagingID, "message": message}
+	if count > 0 {
+		fields["leftovers"], fields["leftover_count"] = append([]string{}, listed...), count
+	}
 	if o.auditWrite != nil {
-		return o.auditWrite(outcome, agentID, stagingID, message)
+		return o.auditWrite(agentID, fields)
 	}
 	if packageT5.AuditWrite != nil {
-		return packageT5.AuditWrite("recovery", map[string]string{"outcome": outcome, "staging_id": stagingID})
+		seam := map[string]any{"outcome": outcome, "staging_id": stagingID}
+		if count > 0 {
+			seam["leftovers"], seam["leftover_count"] = fields["leftovers"], count
+		}
+		strs, err := packageAuditStrings(seam)
+		if err != nil {
+			return err
+		}
+		return packageT5.AuditWrite("recovery", strs)
 	}
 	if o.cfg == nil || !o.cfg.Sandbox.AuditLog {
 		// Audit logging is off (ARCH-RULING-T5-A-D, Decision D): no entry.
@@ -253,9 +273,7 @@ func (o *packageRecoveryOps) writeAudit(outcome, agentID, stagingID, message str
 		}
 		o.logger = l
 	}
-	return writePackageAuditEntry(o.logger, "recovery", "", agentID, map[string]string{
-		"outcome": outcome, "staging_id": stagingID, "message": message,
-	})
+	return writePackageAuditDetails(o.logger, "recovery", "", agentID, fields)
 }
 
 func (o *packageRecoveryOps) close() {
