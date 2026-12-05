@@ -10,16 +10,18 @@ package gateway
 // recovery. It names no kind.
 //
 // The read side (Home, RunningConfig, AgentRecord, AgentHomeDir,
-// IsBuiltinSkill, IsCoreAgent) is built; the write side answers not_built
-// until the base logic commit.
+// IsBuiltinSkill, IsCoreAgent) is built; a write method that is not built
+// yet answers not_built (errPackageNotBuilt).
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -155,7 +157,28 @@ func patchConfigMap(raw, before, after map[string]any) {
 	}
 }
 
-func (h *packageHost) ReconcileMCP() error { return errPackageNotBuilt }
+// packageMCPReconcileTimeout bounds one ReconcileMCP pass; the REST MCP
+// routes use the same 20 seconds for their live reconcile.
+const packageMCPReconcileTimeout = 20 * time.Second
+
+// ReconcileMCP runs one live reconcile of the running MCP manager against
+// the running config (AgentLoop.ReconcileMCP, as the REST MCP routes do
+// after their config write): servers configured and enabled are connected
+// and their tools registered, the others are disconnected and their tools
+// removed. A server that fails to connect is not an error of the pass; it
+// shows as that server's live status. The error is the pass's own failure
+// (timeout, discovery misconfiguration).
+func (h *packageHost) ReconcileMCP() error {
+	if h.a.agentLoop == nil {
+		return fmt.Errorf("reconcile mcp: no running agent loop")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), packageMCPReconcileTimeout)
+	defer cancel()
+	if err := h.a.agentLoop.ReconcileMCP(ctx); err != nil {
+		return fmt.Errorf("reconcile mcp: %w", err)
+	}
+	return nil
+}
 
 func (h *packageHost) CredentialNames() ([]string, error) { return nil, errPackageNotBuilt }
 
