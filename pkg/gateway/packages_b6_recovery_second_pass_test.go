@@ -123,7 +123,7 @@ func b6ObserveRecoveryBeforeListener(t *testing.T) {
 	require.True(t, ok, "instrument: actual TCP address, not a guessed port")
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: address.Port},
-		Sandbox: config.SandboxConfig{AuditLog: true},
+		Sandbox: config.OmnipusSandboxConfig{AuditLog: true}, // oracle: CA119 real-audit prerequisite; type-name-only repair.
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{Home: home, DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096},
 			List:     []config.AgentConfig{{ID: "b6-recovery-agent", Name: "Recovery control", Type: "custom"}},
