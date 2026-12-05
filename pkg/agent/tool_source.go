@@ -35,11 +35,11 @@ import (
 // the global layer allows it, as for any other tool, while per-agent policy
 // and always-ask still apply. A build that registers a source therefore
 // supplies policy entries for its tools. The tool policy write path accepts
-// keys only for catalogued names and for names with the mcp_ prefix, so a
-// source tool whose policy keys should be writable is named
-// mcp_<server>_<tool>, and one that should be subject to the MCP server
-// assignment check implements tools.MCPSource with <server> as its server.
-// A source tool's server id must not be a configured MCP server's name: that
+// keys only for catalogued names and for names with the mcp_ prefix, so name
+// source tools mcp_<id>_<tool>, with <id> one of AssignableIDs, and implement
+// tools.MCPSource with <id> as the server: the policy keys can then be
+// written, and the MCP server assignment check applies to the tools. A
+// source tool's server id must not be a configured MCP server's name: that
 // server's assignment binding and policy keys would cover the source's tools
 // too, and removing the server also removes a source *tools.MCPTool that
 // carries its server id and shares a name with one of that server's tools.
@@ -52,10 +52,11 @@ import (
 // reconcile pass has finished, which can include MCP connect timeouts. Until
 // then the rebuilt registries do not hold them.
 //
-// A panic in Start or Tools is recovered and logged. A panic in Start ends the
-// source's goroutine. A panic in Tools skips that refresh and leaves the
-// registries as they were. A tool whose Name panics is logged and left off
-// every agent, and withdrawn if the source had registered it.
+// A panic in Start, Tools or AssignableIDs is recovered and logged. A panic in
+// Start ends the source's goroutine. A panic in Tools skips that refresh and
+// leaves the registries as they were. A panic in AssignableIDs counts as no
+// assignable ids. A tool whose Name panics is logged and left off every
+// agent, and withdrawn if the source had registered it.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -72,9 +73,19 @@ type ToolSource interface {
 	// single-agent rebuild ends with; it never holds up Close or an MCP
 	// reconcile. Tools must never call refresh, or wait on anything that does:
 	// that deadlocks the refresh. A reload or a rebuild calls it whether or not
-	// Start has run, so it must be cheap and safe at any time after
+	// Start has run, and the binding writers call it too, possibly at the same
+	// time, so it must be cheap and safe for concurrent use at any time after
 	// RegisterToolSource.
 	Tools() []tools.Tool
+	// AssignableIDs returns the ids an agent's MCP server binding may name in
+	// addition to the configured MCP servers. The binding writers call it when
+	// they check a new binding. It must not block, must be safe for concurrent
+	// use at any time after RegisterToolSource, and must not return an id that
+	// names a configured MCP server: the source keeps its ids apart from those.
+	// While a source is registered, a writer also keeps an id the agent is
+	// already bound to when it is missing right now, such as one the source
+	// cannot reach; with no source registered it refuses one as before.
+	AssignableIDs() []string
 }
 
 var toolSource ToolSource
@@ -116,6 +127,38 @@ type toolSourceState struct {
 	// refused holds the listed names that are refused for the name itself
 	// (reserved or a builtin), so each is logged once. Guarded by al.mcp.initMu.
 	refused map[string]struct{}
+}
+
+// ToolSourceRegistered reports whether a build registered a tool source.
+func ToolSourceRegistered() bool { return toolSource != nil }
+
+// ToolSourceAssignableIDs returns the registered tool source's AssignableIDs,
+// or nil when no source is registered. A panic in AssignableIDs is recovered,
+// logged, and counts as no ids.
+func ToolSourceAssignableIDs() (ids []string) {
+	s := toolSource
+	if s == nil {
+		return nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorCF("agent", "Tool source panicked in AssignableIDs; no ids assignable",
+				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+			ids = nil
+		}
+	}()
+	return s.AssignableIDs()
+}
+
+// ToolSourceTools returns the registered tool source's current tools, or nil
+// when no source is registered or Tools panicked.
+func ToolSourceTools() []tools.Tool {
+	s := toolSource
+	if s == nil {
+		return nil
+	}
+	list, _ := toolSourceTools(s)
+	return list
 }
 
 // toolSourceName returns the source's name for logs; a panic in Name yields
