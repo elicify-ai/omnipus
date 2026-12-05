@@ -535,6 +535,19 @@ interface RawToolCall { // not-wire-format: adapter alias over the generated Too
   parent_tool_call_id?: string
 }
 
+/**
+ * The four task tools whose calls the chat shows as task cards (docs/tasks.md,
+ * "What you see in chat"). Defined here so the history reader
+ * (rawToToolCall) and the card (components/chat/tools/TaskToolUI.tsx) share
+ * one list.
+ */
+export const TASK_TOOL_NAMES = ['create_task', 'update_task', 'run_task', 'delete_task'] as const
+export type TaskToolName = (typeof TASK_TOOL_NAMES)[number]
+
+export function isTaskToolName(name: string): name is TaskToolName {
+  return (TASK_TOOL_NAMES as readonly string[]).includes(name)
+}
+
 interface RawMessage { // not-wire-format: adapter alias over the generated Message wire schema. Used only in rawToMessage() to delegate ToolCall transformation. The wire `status` enum values differ from the SPA's ('ok'|'error'|'interrupted' vs 'streaming'|'done'|'error'|'interrupted'). Never sent to or received as a standalone type from the gateway.
   id: string
   type?: WireMessage['type']
@@ -650,6 +663,12 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
   //   completed transcript 'pending' should never occur, but we map it safely.
   // 'denied'  → 'cancelled': the tool call was rejected by policy — the SPA
   //   has no 'denied' state, so 'cancelled' is the closest accurate status.
+  //   Except a task tool (#2084 F1-04): a refused task call shows the denial
+  //   alert with the saved reason, the same live and on every reopen
+  //   (docs/tasks.md, "What you see in chat"). The replay carrier already
+  //   sends a denied call as 'error' with the reason as its result
+  //   (pkg/gateway/replay.go::toolCallResultStatus), so 'error' keeps both
+  //   carriers in agreement for the task card.
   let status: ToolCall['status']
   switch (raw.status) {
     case 'success':
@@ -659,7 +678,7 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
       status = raw.status
       break
     case 'denied':
-      status = 'cancelled'
+      status = isTaskToolName(raw.tool) ? 'error' : 'cancelled'
       break
     case 'interrupted':
       status = 'error'

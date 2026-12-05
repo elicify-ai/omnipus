@@ -35,9 +35,9 @@ import { TaskTrigger as TaskTriggerSchema } from '@/lib/api/generated/schemas'
 import { parseRruleString, summarizeRecurrence, type RecurrenceEndCondition } from '@/lib/calendar/recurrence'
 import { scheduledTriggerSummary } from '@/components/workspaces/taskFormFields'
 import { GenericToolCall } from './GenericToolCall'
+import { isTaskToolName, TASK_TOOL_NAMES, type TaskToolName } from '@/lib/api/sessions'
 
-export const TASK_TOOL_NAMES = ['create_task', 'update_task', 'run_task', 'delete_task'] as const
-export type TaskToolName = (typeof TASK_TOOL_NAMES)[number]
+export { isTaskToolName, TASK_TOOL_NAMES, type TaskToolName }
 
 /**
  * The card heading, in the agent's voice. create_task and run_task each have a
@@ -81,10 +81,6 @@ const FAILED_ACTION: Record<TaskToolName, string> = {
 }
 
 type PartStatus = { type: string; reason?: string }
-
-export function isTaskToolName(name: string): name is TaskToolName {
-  return (TASK_TOOL_NAMES as readonly string[]).includes(name)
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
