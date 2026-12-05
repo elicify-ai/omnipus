@@ -1,0 +1,246 @@
+{
+  "label": "default-restored",
+  "url": "http://localhost:33691/#/skills",
+  "width": 390,
+  "height": 844,
+  "coarse": true,
+  "touch": 1,
+  "root": "14px",
+  "rootStyle": null,
+  "headings": [
+    {
+      "tag": "H1",
+      "id": "",
+      "role": null,
+      "ariaHidden": null,
+      "hidden": false,
+      "inert": false,
+      "ariaLabel": null,
+      "ariaLabelledBy": null,
+      "display": "block",
+      "visibility": "visible",
+      "contentVisibility": "visible",
+      "rect": {
+        "x": 76,
+        "y": 24,
+        "width": 165,
+        "height": 26.25
+      },
+      "outerHTML": "<h1 class=\"font-[family-name:var(--type-page-title-family)] text-[length:var(--type-page-title-size)] font-[var(--type-page-title-weight)] leading-[var(--type-page-title-line-height)] tracking-[var(--type-page-title-letter-spacing)] text-[var(--color-secondary)]\">Skills &amp; Tools</h1>",
+      "text": "Skills & Tools",
+      "ancestors": [
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "block",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 76,
+            "y": 24,
+            "width": 165,
+            "height": 87.03125
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 24,
+            "y": 24,
+            "width": 342,
+            "height": 87.03125
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "MAIN",
+          "id": "main-content",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "block",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "flex",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "DIV",
+          "id": "root",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "block",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "BODY",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "block",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        },
+        {
+          "tag": "HTML",
+          "id": "",
+          "role": null,
+          "ariaHidden": null,
+          "hidden": false,
+          "inert": false,
+          "ariaLabel": null,
+          "ariaLabelledBy": null,
+          "display": "block",
+          "visibility": "visible",
+          "contentVisibility": "visible",
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          }
+        }
+      ]
+    }
+  ],
+  "visibleRoleCount": 1,
+  "includingHiddenRoleCount": 1
+}

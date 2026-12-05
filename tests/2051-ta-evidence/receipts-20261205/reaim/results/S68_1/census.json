@@ -1,0 +1,44 @@
+{
+  "sha": "b7afa5e9e169140a7dc23849ed3e9d47ed187fc2",
+  "raw_exit": 0,
+  "collected": 1,
+  "tests": 1,
+  "attempts": 1,
+  "passed": 1,
+  "skipped": 0,
+  "failed": 0,
+  "report_errors": [],
+  "stats": {
+    "startTime": "2026-12-05T09:43:12.047Z",
+    "duration": 71925.28600000001,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "expected_statuses": [
+    "passed"
+  ],
+  "result_statuses": [
+    "passed"
+  ],
+  "retries": [
+    0
+  ],
+  "titles": [
+    "S-68 390x844 every tab has card lines, all visible controls meet 44x44, no sideways scrolling"
+  ],
+  "errors": [],
+  "version_receipts": [
+    {
+      "candidate": "b7afa5e9e169140a7dc23849ed3e9d47ed187fc2",
+      "served": {
+        "version": "0.0.0-dev",
+        "build_sha": "b7afa5e9e169140a7dc23849ed3e9d47ed187fc2"
+      },
+      "browserName": "chromium",
+      "binary_sha256": "f4ad6a6267e94d37a75a4c1d1b950f8acd945ae7e3eb5a125e0e80a77c8a3740",
+      "note": "Setup/version identity only. Product PASS requires the actual row assertions."
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "config": {
+    "argv": [
+      "/home/dev/.local/share/mise/installs/node/22.23.5/bin/node",
+      "/workspace/scratch/2051-ta-next/node_modules/@playwright/test/cli.js",
+      "test",
+      "tests/e2e/skills-tools.spec.ts",
+      "--config=tests/2051-ta-evidence/receipts-20261205/C/playwright.config.mjs",
+      "--grep",
+      "S-68 overlap:",
+      "--list",
+      "--reporter=json",
+      "--workers=1",
+      "--retries=0"
+    ],
+    "configFile": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C/playwright.config.mjs",
+    "rootDir": "/workspace/scratch/2051-ta-next/tests/e2e",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {},
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C/results/S68_1/browser",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "",
+        "name": "",
+        "testDir": "/workspace/scratch/2051-ta-next/tests/e2e",
+        "testIgnore": [],
+        "testMatch": [
+          "skills-tools.spec.ts"
+        ],
+        "timeout": 90000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "json"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.61.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "skills-tools.spec.ts",
+      "file": "skills-tools.spec.ts",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 240000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "9d528943fe4490fc505b-47e190b5d8f54677c22b",
+          "file": "skills-tools.spec.ts",
+          "line": 383,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-05T11:24:21.972Z",
+    "duration": 22244.621,
+    "expected": 0,
+    "skipped": 1,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

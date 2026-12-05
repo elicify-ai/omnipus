@@ -1,0 +1,71 @@
+{
+  "time": "2026-12-05T11:33:35.009210+00:00",
+  "sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "parent": "003f12f0c49dcc910b50abf2369b2c2b8842f5da",
+  "identity": "Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>\nDaniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>",
+  "trailers": "empty",
+  "tracked_clean": true,
+  "exact_addition_lines": 107,
+  "old_spec_bytes_unchanged": true,
+  "shared_helper_unchanged": true,
+  "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+  "vcs_modified": true,
+  "runs": [
+    {
+      "phase": "S68_1",
+      "raw_exit": 1,
+      "collected": 1,
+      "executed": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "retry": 0,
+      "failure": "openPage exact accessible heading not found",
+      "geometry_attachments": 0,
+      "screenshot": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C/results/S68_1/browser/skills-tools-S-68-overlap--092a8-4-square-at-roots-12-and-14/test-failed-1.png",
+      "command": [
+        "/home/dev/.local/share/mise/installs/node/22.23.5/bin/node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "tests/e2e/skills-tools.spec.ts",
+        "--config=tests/2051-ta-evidence/receipts-20261205/C/playwright.config.mjs",
+        "--grep",
+        "S-68 overlap:",
+        "--workers=1",
+        "--retries=0"
+      ]
+    },
+    {
+      "phase": "S68_2",
+      "raw_exit": 1,
+      "collected": 1,
+      "executed": 1,
+      "passed": 0,
+      "failed": 1,
+      "skipped": 0,
+      "retry": 0,
+      "failure": "openPage exact accessible heading not found",
+      "geometry_attachments": 0,
+      "screenshot": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C/results/S68_2/browser/skills-tools-S-68-overlap--092a8-4-square-at-roots-12-and-14/test-failed-1.png",
+      "command": [
+        "/home/dev/.local/share/mise/installs/node/22.23.5/bin/node",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "tests/e2e/skills-tools.spec.ts",
+        "--config=tests/2051-ta-evidence/receipts-20261205/C/playwright.config.mjs",
+        "--grep",
+        "S-68 overlap:",
+        "--workers=1",
+        "--retries=0"
+      ]
+    }
+  ],
+  "source_files_pre_post": 15675,
+  "mismatches": 0,
+  "client_exit": 1,
+  "job_exit": 1,
+  "post_relocation_typecheck": "submitted; pending separate receipt",
+  "product_mutants": 0,
+  "red_proof_for_overlap": "not met: both failures precede geometry and ownership assertions",
+  "self_check_exit": 0
+}

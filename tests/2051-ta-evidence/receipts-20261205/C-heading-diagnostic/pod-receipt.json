@@ -1,0 +1,19 @@
+{
+  "time": "2026-12-05T11:44:01.730537+00:00",
+  "sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "tracked_clean": true,
+  "clean_typecheck_client_exit": 0,
+  "effective_test_timeout_ms": 240000,
+  "expect_timeout_ms": 15000,
+  "existing_openPage_changed": false,
+  "files": {
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs": "8f553d348db413227b5addc77392f6966ed0f683d4186b63ccb6394ad84a4620",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/playwright.config.mjs": "40cce52298837dfb556a9607c4d0f305d0b60f0b3528625b42a07081bd87d549",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/run.sh": "9dd7311275fdf23faee3daf735772d0adc211787569389478b30951cf3135402",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/census.py": "03a653a5f2315e1f9a6fe354d09e4a59371b3c54b2ea26bcaa72d602ebf120f5",
+    "tests/e2e/fixtures/skills-tools-native.ts": "ff5aeb671289e3ea609a3a2a575a0df9dbd6b0ce5cd5f671c0ac49b38ccb75bc",
+    "tests/e2e/skills-tools.spec.ts": "0d3760f133e8bd4187d14cd7ebf19419eb16c0f76725a03758a6f9e8d80077f8"
+  },
+  "diagnostic_executions_requested": 1,
+  "product_mutants": 0
+}

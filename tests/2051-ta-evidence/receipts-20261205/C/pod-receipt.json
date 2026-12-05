@@ -1,0 +1,19 @@
+{
+  "time": "2026-12-05T10:04:46.402722+00:00",
+  "head": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "base": "003f12f0c49dcc910b50abf2369b2c2b8842f5da",
+  "tracked_files": 15675,
+  "source_manifest_sha256": "c60750451212aeb6a7698c89c4f65561a459f9f5d10f43c4542314d34a638cd6",
+  "only_change": "tests/e2e/skills-tools.spec.ts",
+  "new_case_only_old_bytes_retained": true,
+  "helper_unchanged": true,
+  "mutations": false,
+  "identity": "Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>\nDaniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>",
+  "trailers": "",
+  "case": "S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14",
+  "changed_file": {
+    "file": "tests/e2e/skills-tools.spec.ts",
+    "blob": "6532310e0e7f36955b8f5cc4ff30de0602fa7222",
+    "sha256": "0d3760f133e8bd4187d14cd7ebf19419eb16c0f76725a03758a6f9e8d80077f8"
+  }
+}

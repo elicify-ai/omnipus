@@ -1,0 +1,100 @@
+bac363a91e01b2641fc7f44608b0c90bbe3aed85
+
+Running 1 test using 1 worker
+
+GatewayProcess.stop: pid 14844 (port 33691) ignored SIGTERM for 10s; sending SIGKILL
+  ✘  1 tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs:12:1 › C diagnostic: unchanged openPage then default, root12 and root14 heading evidence (2.1m)
+
+
+  1) tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs:12:1 › C diagnostic: unchanged openPage then default, root12 and root14 heading evidence 
+
+    Error: BLOCKED: native page required by F24 External tools flows
+
+    expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Skills & Tools', exact: true })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - BLOCKED: native page required by F24 External tools flows with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Skills & Tools', exact: true })
+
+
+       at ../../../e2e/fixtures/skills-tools-native.ts:173
+
+      171 | export async function openPage(page: Page, native: SkillsToolsNative, tab: 'Skills' | 'Omnipus tools' | 'External tools' = 'Skills') {
+      172 |   await page.goto(`${native.gateway.baseURL}/#/skills`)
+    > 173 |   await expect(page.getByRole('heading', { name: 'Skills & Tools', exact: true }), `BLOCKED: native page required by F24 ${tab} flows`).toBeVisible()
+          |                                                                                                                                         ^
+      174 |   await skillsToolsTab(page, tab).click()
+      175 |   await expect(skillsToolsTab(page, tab)).toHaveAttribute('aria-selected', 'true')
+      176 | }
+        at openPage (/workspace/scratch/2051-ta-next/tests/e2e/fixtures/skills-tools-native.ts:173:137)
+        at /workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs:67:11
+
+    attachment #3: default-root-aria (text/plain) ──────────────────────────────────────────────────
+    - link "Skip to content":
+      - /url: "#main-content"
+    - main:
+      - button "Show sidebar":
+        - img
+      - heading "Skills & Tools" [level=1]
+      - paragraph: What agents may run, and what the model sees about each tool and skill.
+      - button "New skill"
+      - tablist:
+        - tab "Skills …" [selected]
+        - tab...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #5: root-12-aria (text/plain) ───────────────────────────────────────────────────────
+    - link "Skip to content":
+      - /url: "#main-content"
+    - main:
+      - button "Show sidebar":
+        - img
+      - heading "Skills & Tools" [level=1]
+      - paragraph: What agents may run, and what the model sees about each tool and skill.
+      - button "New skill"
+      - tablist:
+        - tab "Skills 1" [selected]
+        - tab...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #7: root-14-aria (text/plain) ───────────────────────────────────────────────────────
+    - link "Skip to content":
+      - /url: "#main-content"
+    - main:
+      - button "Show sidebar":
+        - img
+      - heading "Skills & Tools" [level=1]
+      - paragraph: What agents may run, and what the model sees about each tool and skill.
+      - button "New skill"
+      - tablist:
+        - tab "Skills 1" [selected]
+        - tab...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #9: default-restored-aria (text/plain) ──────────────────────────────────────────────
+    - link "Skip to content":
+      - /url: "#main-content"
+    - main:
+      - button "Show sidebar":
+        - img
+      - heading "Skills & Tools" [level=1]
+      - paragraph: What agents may run, and what the model sees about each tool and skill.
+      - button "New skill"
+      - tablist:
+        - tab "Skills 1" [selected]
+        - tab...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #10: screenshot (image/png) ─────────────────────────────────────────────────────────
+    tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/results/browser/heading-C-diagnostic-uncha-b552b-and-root14-heading-evidence/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/results/browser/heading-C-diagnostic-uncha-b552b-and-root14-heading-evidence/error-context.md
+
+  1 failed
+    tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs:12:1 › C diagnostic: unchanged openPage then default, root12 and root14 heading evidence 

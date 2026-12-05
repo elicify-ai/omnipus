@@ -1,0 +1,1 @@
+node node_modules/@playwright/test/cli.js test /workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs --config=/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/playwright.config.mjs --workers=1 --retries=0 

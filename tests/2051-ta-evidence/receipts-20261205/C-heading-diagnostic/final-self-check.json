@@ -1,0 +1,83 @@
+{
+  "time": "2026-12-05T11:51:17.246800+00:00",
+  "sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "raw_diagnostic_exit": 1,
+  "raw_client_exit": 1,
+  "executed": 1,
+  "retry": 0,
+  "skipped": 0,
+  "source_mismatches": 0,
+  "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+  "source_files_verified": 15675,
+  "captures": [
+    {
+      "label": "default-root",
+      "root": "14px",
+      "dom_heading_count": 0,
+      "visible_role_count": 0,
+      "include_hidden_count": 0,
+      "aria_has_exact_heading": true,
+      "dom_sha256": "d1becddeeece0d3a0548703ba9f72d0fce83f6247439e9d957590d971dd61061",
+      "aria_sha256": "c94462e2245893225d96620d0564d8c1589ede3c8f2d7e28b464cb7d26168895",
+      "screenshot_sha256": "f74891a4e142e9b796691df747a6a1742bdf9f8262fe60b73c35aae4123c8250"
+    },
+    {
+      "label": "root-12",
+      "root": "12px",
+      "dom_heading_count": 1,
+      "visible_role_count": 1,
+      "include_hidden_count": 1,
+      "aria_has_exact_heading": true,
+      "dom_sha256": "c005bba80e579c113af4b72cbb937bcfe3f7bc1ea81923c9fad1d69a05c00c13",
+      "aria_sha256": "2024eefcd8773293b3d397413d2689b218b8e57580d6e27516fc966c8010504d",
+      "screenshot_sha256": "82c1323d296a575fb23015744fe28b101ee5c17fa79db17f6806382613ee5233"
+    },
+    {
+      "label": "root-14",
+      "root": "14px",
+      "dom_heading_count": 1,
+      "visible_role_count": 1,
+      "include_hidden_count": 1,
+      "aria_has_exact_heading": true,
+      "dom_sha256": "6754bba476a90d4d0a69da7cdc5c6c3d1c55224673ac6080af1a761bb0718c0d",
+      "aria_sha256": "2024eefcd8773293b3d397413d2689b218b8e57580d6e27516fc966c8010504d",
+      "screenshot_sha256": "67094f8a2b168b3e3160640e50d2b36ca88967984ddd898454a93b5cf3ce1aee"
+    },
+    {
+      "label": "default-restored",
+      "root": "14px",
+      "dom_heading_count": 1,
+      "visible_role_count": 1,
+      "include_hidden_count": 1,
+      "aria_has_exact_heading": true,
+      "dom_sha256": "29b7d9b47e8792d0579b27838cce23a81a24231aac1ceb1343be703ccf597628",
+      "aria_sha256": "2024eefcd8773293b3d397413d2689b218b8e57580d6e27516fc966c8010504d",
+      "screenshot_sha256": "67094f8a2b168b3e3160640e50d2b36ca88967984ddd898454a93b5cf3ce1aee"
+    }
+  ],
+  "baseline_identical_sources": [
+    {
+      "path": "tests/e2e/fixtures/skills-tools-native.ts",
+      "both_commits_blob": "a6629aa2b8ee5e38885f7e9ab60f810ee942d156"
+    },
+    {
+      "path": "src/components/skills/SkillsToolsPage.tsx",
+      "both_commits_blob": "e9dee1d5c94ab0a95cd1b264775159c67c578a25"
+    },
+    {
+      "path": "src/components/ui/page-header.tsx",
+      "both_commits_blob": "6482ac278825d3b4377f417cb0e646c973dfad5e"
+    },
+    {
+      "path": "src/routes/_app/skills.tsx",
+      "both_commits_blob": "5fb910ece9d6f07553669fb25d985f5f2013973f"
+    }
+  ],
+  "baseline_numeric_root": "Unknown; not captured in old green receipts",
+  "new_case_entry_order": "External tools first",
+  "old_case_entry_order": "Skills, Omnipus tools, External tools",
+  "precise_root_cause": "Unknown; ordered reads show initially absent DOM/count and then a present accessible heading at unchanged route/default size; delayed rendering is an inference, not a pinned source mechanism",
+  "old_C_browser_results": "still failed 1/1; no geometry evidence",
+  "product_mutants": 0,
+  "self_check_exit": 0
+}

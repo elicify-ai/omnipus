@@ -1,0 +1,17 @@
+bac363a91e01b2641fc7f44608b0c90bbe3aed85
+started=2026-12-05T11:35:15Z
+heavy_slot=remote
+mutants=none
+runner_git_commands=none
+old_snapshot_roots_absent=true
+2026-12-05T11:35:15Z INPUTS_BEFORE
+INPUTS_BEFORE_exit=0
+2026-12-05T11:35:18Z INSTALL
+INSTALL_exit=0
+2026-12-05T11:35:46Z TYPECHECK
+TYPECHECK_exit=0
+2026-12-05T11:38:38Z INPUTS_AFTER
+INPUTS_AFTER_exit=0
+dependency_cleanup_exit=0
+finished=2026-12-05T11:38:41Z
+job_exit=0

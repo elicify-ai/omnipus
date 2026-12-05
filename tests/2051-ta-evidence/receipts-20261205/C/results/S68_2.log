@@ -1,0 +1,46 @@
+bac363a91e01b2641fc7f44608b0c90bbe3aed85
+positive_collection_control=1; file=skills-tools.spec.ts; title=S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14
+phase=S68_2; spec=skills-tools.spec.ts; grep=S-68 overlap:; retries=0; workers=1
+
+Running 1 test using 1 worker
+
+GatewayProcess.stop: pid 29224 (port 42671) ignored SIGTERM for 10s; sending SIGKILL
+  ✘  1 tests/e2e/skills-tools.spec.ts:383:1 › S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14 (1.9m)
+
+
+  1) tests/e2e/skills-tools.spec.ts:383:1 › S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14 
+
+    Error: BLOCKED: native page required by F24 External tools flows
+
+    expect(locator).toBeVisible() failed
+
+    Locator: getByRole('heading', { name: 'Skills & Tools', exact: true })
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - BLOCKED: native page required by F24 External tools flows with timeout 15000ms
+      - waiting for getByRole('heading', { name: 'Skills & Tools', exact: true })
+
+
+       at fixtures/skills-tools-native.ts:173
+
+      171 | export async function openPage(page: Page, native: SkillsToolsNative, tab: 'Skills' | 'Omnipus tools' | 'External tools' = 'Skills') {
+      172 |   await page.goto(`${native.gateway.baseURL}/#/skills`)
+    > 173 |   await expect(page.getByRole('heading', { name: 'Skills & Tools', exact: true }), `BLOCKED: native page required by F24 ${tab} flows`).toBeVisible()
+          |                                                                                                                                         ^
+      174 |   await skillsToolsTab(page, tab).click()
+      175 |   await expect(skillsToolsTab(page, tab)).toHaveAttribute('aria-selected', 'true')
+      176 | }
+        at openPage (/workspace/scratch/2051-ta-next/tests/e2e/fixtures/skills-tools-native.ts:173:137)
+        at /workspace/scratch/2051-ta-next/tests/e2e/skills-tools.spec.ts:393:5
+
+    attachment #3: screenshot (image/png) ──────────────────────────────────────────────────────────
+    tests/2051-ta-evidence/receipts-20261205/C/results/S68_2/browser/skills-tools-S-68-overlap--092a8-4-square-at-roots-12-and-14/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: tests/2051-ta-evidence/receipts-20261205/C/results/S68_2/browser/skills-tools-S-68-overlap--092a8-4-square-at-roots-12-and-14/error-context.md
+
+  1 failed
+    tests/e2e/skills-tools.spec.ts:383:1 › S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14 

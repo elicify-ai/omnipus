@@ -1,0 +1,33 @@
+{
+  "time": "2026-12-05T12:58:28.769565+00:00",
+  "staged_C_evidence_files": 188,
+  "source_whitespace_check_raw_exit": 0,
+  "all_raw_receipts_whitespace_check_exit": 2,
+  "raw_receipts_unchanged": true,
+  "explanation": "Generated command/log/Playwright error-context records include original trailing whitespace and blank EOF lines; preserved as raw evidence, not silently rewritten. No code whitespace failure.",
+  "source_files_checked": [
+    "tests/2051-ta-evidence/receipts-20261205/C-clean-typecheck/client.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C-clean-typecheck/run.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/PLAN.md",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/REPORT.md",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/census.py",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/client.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/heading.spec.mjs",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/playwright.config.mjs",
+    "tests/2051-ta-evidence/receipts-20261205/C-heading-diagnostic/run.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C/REPORT.md",
+    "tests/2051-ta-evidence/receipts-20261205/C/bootstrap.mjs",
+    "tests/2051-ta-evidence/receipts-20261205/C/client.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C/playwright.config.mjs",
+    "tests/2051-ta-evidence/receipts-20261205/C/run.sh",
+    "tests/2051-ta-evidence/receipts-20261205/C/verify.mjs"
+  ],
+  "binaries_temp_homes_credentials_in_commit": false,
+  "A_evidence_commit": "89166636dc24a05e4d94e3bc13fff788ab6c671b",
+  "product_mutants": 0,
+  "C_original_raw_exits": [
+    1,
+    1
+  ],
+  "C_geometry_proof": false
+}

@@ -1,0 +1,11 @@
+{
+  "sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "historical_moves_rechecked": 108,
+  "old_snapshot_roots_absent": true,
+  "tracked_clean": true,
+  "run_script_sha256": "9bba9c607e89056e6b6821e980ca3de1a66b999d2ce7aacf9171e72baf74e765",
+  "client_script_sha256": "c24147db984b45ed40feed383ec8e08bba54a1ecdb6c46598bb93b7244a5b37f",
+  "source_manifest_sha256": "c60750451212aeb6a7698c89c4f65561a459f9f5d10f43c4542314d34a638cd6",
+  "command": "npm run typecheck",
+  "earlier_typecheck_counts_as_gate": false
+}

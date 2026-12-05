@@ -1,0 +1,13 @@
+{
+  "label": "default-root",
+  "url": "http://localhost:33691/#/skills",
+  "width": 390,
+  "height": 844,
+  "coarse": true,
+  "touch": 1,
+  "root": "14px",
+  "rootStyle": null,
+  "headings": [],
+  "visibleRoleCount": 0,
+  "includingHiddenRoleCount": 0
+}

@@ -1,0 +1,38 @@
+- link "Skip to content":
+  - /url: "#main-content"
+- main:
+  - button "Show sidebar":
+    - img
+  - heading "Skills & Tools" [level=1]
+  - paragraph: What agents may run, and what the model sees about each tool and skill.
+  - button "New skill"
+  - tablist:
+    - tab "Skills …" [selected]
+    - tab "External tools (MCP)"
+    - tab "Omnipus tools"
+  - tabpanel "Skills …":
+    - region "Unverified skills":
+      - heading "Unverified skills" [level=3]
+      - radiogroup "Unverified skills":
+        - radio "Allow" [disabled]
+        - radio "Ask" [disabled]
+        - radio "Deny" [disabled]
+      - term: Allow
+      - definition: Unverified skills install and load without a check.
+      - term: Ask
+      - definition: Installing or loading an unverified skill asks you first.
+      - term: Deny
+      - definition: Unverified skills cannot be installed or loaded.
+      - status
+    - searchbox "Search skills" [disabled]
+    - button "Permission filter" [disabled]: Permission
+    - button "What the model sees" [disabled]
+    - paragraph: Loading skills…
+  - status
+- status
+- status
+- status
+- status
+- status
+- status
+- status

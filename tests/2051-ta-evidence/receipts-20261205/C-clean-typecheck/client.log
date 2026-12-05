@@ -1,0 +1,14 @@
+bac363a91e01b2641fc7f44608b0c90bbe3aed85
+heavy-capped: 11:20:52Z 3 open clients (cap 4), waiting
+heavy-capped: 11:21:54Z 2 open clients (cap 4), waiting
+heavy-capped: 11:22:55Z 4 open clients (cap 4), waiting
+heavy-capped: 11:23:56Z 5 open clients (cap 4), waiting
+heavy-capped: 11:24:57Z 5 open clients (cap 4), waiting
+heavy-capped: 11:25:58Z 5 open clients (cap 4), waiting
+heavy-capped: 11:26:59Z 5 open clients (cap 4), waiting
+heavy-capped: 11:28:01Z 5 open clients (cap 4), waiting
+heavy-capped: 11:29:02Z 4 open clients (cap 4), waiting
+heavy-capped: 11:30:04Z 4 open clients (cap 4), waiting
+devpods: queued at position 3
+devpods: queued at position 2
+devpods: runner-b (home) · waited 105.2s · start 6s · sent 21722 files/1 GB in 137.2s · ran 206.4s · copied back 581 files in 3.5s · exit 0
