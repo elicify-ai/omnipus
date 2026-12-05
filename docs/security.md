@@ -495,7 +495,10 @@ When you pick **Allow for** a time on a shell approval card, you also choose how
 
 Either way, it covers that agent only and ends as described in "What a time choice covers" above; other agents still ask. **Approve Once** never remembers anything. A command rule in `config.json` is the opposite: it applies to every agent and every chat, permanently, until you edit the file again.
 
-A file prompt, a network prompt and the card for a command Omnipus could not read do not show this choice and never remember the command itself: there a time choice covers the path or the network access the card describes. On the card for an unreadable command, a **What approving does** box above the buttons says that file access applies to this run only and is never added, which addresses the command shows, which ports it can reach, and that a time choice remembers only network access, for that agent in all its chats, until it ends.
+A file prompt, a network prompt and the card for a command Omnipus could not read do not show this choice and never remember the command itself: there a time choice covers the path or the network access the card describes. Only the card that asks about both files and network for an unreadable command shows a **What approving does** box above the buttons. It says that file access applies to this run only and is never added, which addresses the command shows, which ports it can reach, and that a time choice remembers only network access, for that agent in all its chats, until it ends. The file-only card for an unreadable command has no time choice and no such box.
+
+After a time choice on one of these shell cards, the card does not show an end time, because Omnipus records the allowance only when the command runs. It says *"Time choice accepted for Mia. The allowance is recorded when the command runs."* (with the agent's name). It does not say that the time limit was not saved.
+<!-- verify-ui-string: shell pre-flight time-choice result, ApprovalCard.tsx::shellPreflightTimedResult -->
 
 The "starting with" choice is offered only for a single plain command, where approving the prefix cannot quietly cover more than you saw. It is not offered for:
 

@@ -54,6 +54,7 @@ import { highlightBinaryInText } from './approvalPreviews/BashApprovalPreview'
 import {
   ApprovalChoices,
   timedChoiceResult,
+  shellPreflightTimedResult,
   refusedAnswerMessage,
   versionApprovedResult,
   type ApprovalAction,
@@ -225,9 +226,11 @@ function ToolApprovalCard({
   // shell command too, and is the safer default (narrowest grant), so it is
   // selected on open regardless of whether a prefix suggestion exists.
   const isShellCommand = toolName === 'bash' && typeof args.command === 'string' && args.command.length > 0
-  // P8 §5.3: a shell pre-flight card's time choice is never a command grant.
-  const scopeChoiceApplies =
-    isShellCommand && !(typeof args.adr092_kind === 'string' && SHELL_PREFLIGHT_KINDS.has(args.adr092_kind))
+  // P8 §5.3: a shell pre-flight card's time choice is never a command grant;
+  // the shell records its path or network allowance when the command runs.
+  const isShellPreflight =
+    isShellCommand && typeof args.adr092_kind === 'string' && SHELL_PREFLIGHT_KINDS.has(args.adr092_kind)
+  const scopeChoiceApplies = isShellCommand && !isShellPreflight
   const [scope, setScope] = useState<NonNullable<ToolApprovalActionRequest['scope']>>('exact')
 
   // A prefix grant needs a server-suggested prefix to offer (FR-026's
@@ -280,7 +283,10 @@ function ToolApprovalCard({
       })
       if (timed) {
         // C-24/C-26: report what the server stored, never what was asked.
-        addToast(timedChoiceResult(resp, resolvedAgentName))
+        addToast(
+          (isShellPreflight ? shellPreflightTimedResult(resp, resolvedAgentName) : undefined) ??
+            timedChoiceResult(resp, resolvedAgentName),
+        )
       } else {
         // C-24: a stored version approval says so; Approve Once never does.
         const approved = versionApprovedResult(resp, skillName)
