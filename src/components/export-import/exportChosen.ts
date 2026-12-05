@@ -128,7 +128,15 @@ export function addChosen(catalog: PackageCatalog, sel: ExportSelection, refs: s
     fresh.push(ref)
   }
   if (fresh.length === 0 || fresh.length > roomLeft(sel)) return sel
-  return { ...sel, roots: [...sel.roots, ...fresh], exclude: sel.exclude.filter((r) => !fresh.includes(r)) }
+  // A chosen workspace brings its own parts (memory, knowledge, work files),
+  // each listed under it and each can be left out (version B; ruling 53 R2,
+  // the same as opening Export from the workspace page).
+  const owned = { ...sel.owned }
+  for (const ref of fresh) {
+    if (itemOf(catalog, ref)?.kind !== WORKSPACE) continue
+    for (const p of catalog.items) if (p.owner === ref && p.exportable) owned[p.ref] = true
+  }
+  return { ...sel, roots: [...sel.roots, ...fresh], exclude: sel.exclude.filter((r) => !fresh.includes(r)), owned }
 }
 
 /** Remove a chosen item; the choices about its parts go with it. */

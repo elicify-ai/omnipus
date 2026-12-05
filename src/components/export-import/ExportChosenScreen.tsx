@@ -24,17 +24,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { IconButton } from '@/components/ui/icon-button'
 import { Label } from '@/components/ui/label'
 import { QueryErrorState } from '@/components/ui/query-error-state'
-import { SearchField } from '@/components/ui/search-field'
+import { Input } from '@/components/ui/input'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { BusyNotice, InlineError, StepHeading } from './shared'
 import { EXPORT_PICK_TEXT, showMoreText } from './ExportPickScreen'
-import { startSelection, toRequest, withMemoryRows, type ExportSelection } from './exportSelection'
+import { canExport, startSelection, toRequest, type ExportSelection } from './exportSelection'
 import {
   MAX_CHOSEN,
   addBack,
   addChosen,
   chosenParts,
-  fileCount,
   leaveOut,
   removeChosen,
   roomLeft,
@@ -54,19 +53,20 @@ export const EXPORT_CHOSEN_TEXT = {
   listLabel: 'Chosen items',
   comesWith: 'Comes with it',
   full: `${MAX_CHOSEN} chosen, the most one export can hold. Remove some to add others, or use Back up everything to export it all.`,
-  countLine: (chosen: number, total: number) => `${chosen} chosen, and ${total - chosen} that come with them: ${total} items go into the file.`,
-  inFile: (n: number) => (n === 1 ? '1 item in the file' : `${n} items in the file`),
+  /** CA ruling 83 v3: the row's own "Comes with it" rows; no caption at 0. */
+  comesCount: (n: number) => (n === 1 ? '1 comes with it' : `${n} come with it`),
   removed: (label: string) => `Removed ${label} from export.`,
   undo: 'Undo',
-  leftOut: (labels: string[]) => `Left out: ${labels.join(', ')}`,
+  leftOut: (label: string) => `Left out: ${label}`,
   addBack: 'Add back',
-  addBackLabel: (part: string, owner: string) => `Add back ${part} of ${owner}`,
   removeItem: (name: string) => `Remove ${name} from export`,
   removePart: (part: string, owner: string) => `Remove ${part} of ${owner} from export`,
   partOf: (part: string, owner: string) => `${part} of ${owner}`,
   show: (name: string) => `Show what comes with ${name}`,
   hide: (name: string) => `Hide what comes with ${name}`,
   pickOne: 'Add at least one item.',
+  /** The total in the file is known only from the server plan (CA ruling 83 C-1), so the button names no number. */
+  exportButton: 'Export',
   backupInstead: 'Back up everything instead',
   dialogDescription: 'Search by name. What an item needs comes with it.',
   kindLabel: 'Kind',
@@ -96,13 +96,15 @@ const KINDS: ReadonlyArray<readonly [string, string]> = [
 /** The dialog shows this many matches at a time, then Show more (CA ruling 68). */
 const PAGE = 25
 
+/** Kinds that are items in their own right; a part's row (memory, knowledge, work files) shows no kind word. */
+const ROOT_KINDS: ReadonlySet<string> = new Set(['workspace', 'agent', 'skill', 'connector'])
+
 const muted = 'text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]'
 const caption = 'text-[length:var(--type-caption-size)] text-[var(--color-muted)]'
 const rowText = 'text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]'
 const row = 'flex min-h-[var(--target-touch-minimum)] items-center gap-[var(--space-2)]'
 const removeButton = 'shrink-0 max-sm:h-[var(--target-touch-minimum)] max-sm:w-[var(--target-touch-minimum)]'
 
-const exportLabel = (n: number) => (n === 0 ? 'Export' : n === 1 ? 'Export 1 item' : `Export ${n} items`)
 const noMatch = (query: string) => `Nothing matches “${query}”`
 
 export interface ExportChosenScreenProps {
@@ -151,10 +153,8 @@ function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
           <li key={`${p.ownerName}/${p.ref}/${p.depth}`} className={cn(row, 'list-none', p.depth > 0 ? 'pl-[var(--space-5)]' : '')}>
             <span className={cn('flex min-w-0 flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
               <TypeIcon kind={p.kind} />
-              <span>{p.name}</span>
-              {p.depth > 0 || p.kind === 'agent' || p.kind === 'skill' || p.kind === 'connector' ? (
-                <span className={caption}>{kindWord(catalog, p.kind)}</span>
-              ) : null}
+              <span>{p.name}</span>{' '}
+              {ROOT_KINDS.has(p.kind) && <span className={caption}>{kindWord(catalog, p.kind)}</span>}
             </span>
             <IconButton size="sm" className={removeButton} aria-label={EXPORT_CHOSEN_TEXT.removePart(p.name, p.ownerName)} disabled={busy} onClick={() => onRemove(p)}>
               <X size={14} aria-hidden="true" />
@@ -162,16 +162,19 @@ function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
           </li>
         ))}
       </ul>
-      {left.length > 0 && (
-        <div className={cn(row, 'flex-wrap')}>
-          <span className={caption}>{EXPORT_CHOSEN_TEXT.leftOut(left.map((p) => EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName)))}</span>
-          {left.map((p) => (
-            <Button key={`${p.ownerName}/${p.ref}`} variant="ghost" size="sm" disabled={busy} aria-label={EXPORT_CHOSEN_TEXT.addBackLabel(p.name, p.ownerName)} onClick={() => onAddBack(p)}>
+      {left.map((p) => {
+        const id = `left-out-${p.ownerName}-${p.ref}`.replace(/[^A-Za-z0-9_-]/g, '-')
+        return (
+          <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
+            <span id={id} className={caption}>
+              {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
+            </span>
+            <Button variant="ghost" size="sm" disabled={busy} aria-describedby={id} onClick={() => onAddBack(p)}>
               {EXPORT_CHOSEN_TEXT.addBack}
             </Button>
-          ))}
-        </div>
-      )}
+          </div>
+        )
+      })}
     </>
   )
 }
@@ -220,8 +223,8 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <span className="w-4 shrink-0" aria-hidden="true" />
           <span className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', muted)}>
             <TypeIcon kind={h.kind} />
-            <span>{h.name}</span>
-            <span className={caption}>{where}</span>
+            <span>{h.name}</span>{' '}
+            <span className={caption}>{where}</span>{' '}
             <span className="rounded-[var(--radius-small)] border border-[var(--color-border)] px-[var(--space-1)] text-[length:var(--type-caption-size)]">
               {h.status.state === 'chosen' ? EXPORT_CHOSEN_TEXT.alreadyChosen : EXPORT_CHOSEN_TEXT.comesWithItem(h.status.with)}
             </span>
@@ -235,7 +238,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
         <Checkbox id={id} checked={picked.includes(h.ref)} onCheckedChange={(c) => toggle(h.ref, c === true)} />
         <Label htmlFor={id} className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
           <TypeIcon kind={h.kind} />
-          <span>{h.name}</span>
+          <span>{h.name}</span>{' '}
           <span className={caption}>{where}</span>
         </Label>
       </li>
@@ -253,15 +256,15 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <Label htmlFor="export-add-search" className="text-[length:var(--type-caption-size)] font-semibold text-[var(--color-muted)]">
             {EXPORT_PICK_TEXT.searchLabel}
           </Label>
-          <SearchField
+          <Input
             id="export-add-search"
             value={query}
-            onValueChange={(v) => {
-              setQuery(v)
+            onChange={(e) => {
+              setQuery(e.target.value)
               setLimit(PAGE)
             }}
             placeholder={EXPORT_PICK_TEXT.searchPlaceholder}
-            aria-label={EXPORT_PICK_TEXT.searchLabel}
+            autoComplete="off"
           />
           <SegmentedControl
             aria-label={EXPORT_CHOSEN_TEXT.kindLabel}
@@ -348,7 +351,8 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
 
 export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan, onBackupEverything }: ExportChosenScreenProps) {
   const catalogQuery = useQuery({ queryKey: ['packages', 'catalog'], queryFn: getPackageCatalog, retry: false })
-  const catalog = useMemo(() => (catalogQuery.data ? withMemoryRows(catalogQuery.data) : undefined), [catalogQuery.data])
+  // Only the catalog's own rows: no memory row is made up on the page (CA ruling 83 C-4).
+  const catalog = catalogQuery.data
   const start = useMemo(() => (catalog ? startSelection(catalog, { preselect }) : undefined), [catalog, preselect])
 
   // null until the person changes something: until then the entry point's start state.
@@ -388,20 +392,11 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
       </section>
     )
   }
-  if (!catalog.items.some((i) => i.exportable)) {
-    return (
-      <section className="flex flex-col gap-[var(--space-3)]">
-        {heading}
-        <p className={rowText}>{EXPORT_PICK_TEXT.nothingOwn}</p>
-      </section>
-    )
-  }
-
   const cat = catalog
   const sel = chosen ?? start.selection
   const busy = plan.isPending
   const room = roomLeft(sel)
-  const total = fileCount(cat, sel)
+  const exportable = canExport(cat, sel)
   const roots = sel.roots.map((ref) => cat.items.find((i) => i.ref === ref)).filter((i): i is PackageCatalog['items'][number] => i !== undefined)
 
   function change(next: ExportSelection, undoLabel?: string) {
@@ -436,7 +431,6 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
             <CalloutDescription>{EXPORT_CHOSEN_TEXT.full}</CalloutDescription>
           </Callout>
         )}
-        {roots.length > 0 && <p className={cn('m-0', muted)}>{EXPORT_CHOSEN_TEXT.countLine(roots.length, total)}</p>}
         <div role="status" aria-live="polite">
           {removed && (
             <div className={cn(row, 'flex-wrap rounded-[var(--radius-small)] bg-[var(--color-surface-2)] px-[var(--space-2)]')}>
@@ -465,7 +459,7 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
           <ul className="m-0 flex flex-col p-0" aria-label={EXPORT_CHOSEN_TEXT.listLabel}>
             {roots.map((root) => {
               const parts = chosenParts(cat, sel, root.ref)
-              const going = 1 + new Set(parts.filter((p) => p.inFile).map((p) => p.ref)).size
+              const comes = parts.filter((p) => p.inFile).length
               const isOpen = closed[root.ref] !== true
               return (
                 <li key={root.ref} className="list-none border-b border-[var(--color-border)] last:border-b-0">
@@ -480,9 +474,9 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
                     </IconButton>
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-[var(--space-2)]">
                       <TypeIcon kind={root.kind} />
-                      <span className={cn('font-semibold', rowText)}>{root.name}</span>
-                      <span className={caption}>{kindWord(cat, root.kind)}</span>
-                      <span className={caption}>{EXPORT_CHOSEN_TEXT.inFile(going)}</span>
+                      <span className={cn('font-semibold', rowText)}>{root.name}</span>{' '}
+                      <span className={caption}>{kindWord(cat, root.kind)}</span>{' '}
+                      {comes > 0 && <span className={caption}>{EXPORT_CHOSEN_TEXT.comesCount(comes)}</span>}
                     </span>
                     <IconButton
                       size="sm"
@@ -516,10 +510,10 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
       <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export') : null} />
       {busy && <BusyNotice>{EXPORT_PICK_TEXT.preparing}</BusyNotice>}
       <div className="flex flex-wrap items-center gap-[var(--space-2-5)]">
-        <Button disabled={total === 0 || busy} onClick={() => plan.mutate(sel)}>
-          {exportLabel(total)}
+        <Button disabled={!exportable || busy} onClick={() => plan.mutate(sel)}>
+          {EXPORT_CHOSEN_TEXT.exportButton}
         </Button>
-        {total === 0 && <span className={caption}>{EXPORT_CHOSEN_TEXT.pickOne}</span>}
+        {!exportable && <span className={caption}>{EXPORT_CHOSEN_TEXT.pickOne}</span>}
         {onBackupEverything && (
           <Button variant="ghost" size="sm" disabled={busy} onClick={onBackupEverything}>
             {EXPORT_CHOSEN_TEXT.backupInstead}
