@@ -193,5 +193,100 @@ class P8DocumentsManifestPlatform(unittest.TestCase):
                         )
 
 
+class P8DocumentsManifestTraversal(unittest.TestCase):
+    """Gate R4 / SFH-03: never publish a partial inventory after walk failure."""
+
+    def _fixture(self, temporary):
+        root = Path(temporary) / "payload"
+        entries = {
+            "bin/python3": b"P8 inert executable identity fixture\n",
+            "private/nested.py": b"# required nested payload\n",
+        }
+        for name, content in entries.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            path.chmod(0o755 if name == "bin/python3" else 0o644)
+        # The writer and the permission probe must use the SAME real OS
+        # identity. Package builders may run as root; root ignores chmod(0),
+        # so drop to nobody there instead of manufacturing unreadability.
+        identity = {}
+        if os.geteuid() == 0:
+            import pwd
+            nobody = pwd.getpwnam("nobody")
+            identity = {"user": nobody.pw_uid, "group": nobody.pw_gid, "extra_groups": []}
+            Path(temporary).chmod(0o755)
+            os.chown(root, nobody.pw_uid, nobody.pw_gid)
+        return root, entries, identity
+
+    def _run_writer(self, root, identity):
+        writer = ROOT / "scripts/office-pack/documents-manifest.py"
+        self.assertTrue(writer.is_file(), "BLOCKED: documents manifest writer missing — required by gate R4")
+        return subprocess.run(
+            [sys.executable, "-I", str(writer), str(root), "p8-walk-fixture", "linux-amd64"],
+            cwd=ROOT, capture_output=True, text=True, timeout=30, **identity,
+        )
+
+    def test_unreadable_subfolder_fails_loudly_without_publishing_manifest(self):
+        import errno
+        with tempfile.TemporaryDirectory(prefix="p8-manifest-unreadable-", dir=ROOT) as temporary:
+            root, _, identity = self._fixture(temporary)
+            unreadable = root / "private"
+            previous_mode = unreadable.stat().st_mode & 0o777
+            unreadable.chmod(0)
+            try:
+                # Test the instrument before trusting the builder result:
+                # a genuine scandir PermissionError, under its actual uid.
+                probe = subprocess.run(
+                    [sys.executable, "-I", "-c", """
+import errno, os, sys
+try:
+    with os.scandir(sys.argv[1]) as entries:
+        list(entries)
+except PermissionError as error:
+    print(f"{error.errno}:{error.filename}")
+    sys.exit(73)
+sys.exit(0)
+""", str(unreadable)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=30, **identity,
+                )
+                self.assertEqual(73, probe.returncode,
+                                 f"BLOCKED: fixture is not actually unreadable: {probe.stdout}\n{probe.stderr}")
+                self.assertEqual(f"{errno.EACCES}:{unreadable}\n", probe.stdout)
+                self.assertEqual("", probe.stderr)
+                proc = self._run_writer(root, identity)
+                # R4 specifies failure, not a particular nonzero exit number.
+                # Accumulate independent obligations so a false success also
+                # exposes a published partial inventory, not just exit code.
+                with self.subTest(obligation="nonzero build exit"):
+                    self.assertNotEqual(0, proc.returncode, f"R4: unreadable subtree silently accepted: {proc.stdout}")
+                with self.subTest(obligation="folder and OS cause"):
+                    self.assertIn(str(unreadable), proc.stderr)
+                    self.assertIn(os.strerror(errno.EACCES), proc.stderr)
+                with self.subTest(obligation="no success inventory"):
+                    self.assertNotIn("files fingerprinted", proc.stdout)
+                with self.subTest(obligation="no published partial manifest"):
+                    self.assertFalse((root / "manifest.json").exists(), "R4: incomplete inventory was published as a manifest")
+                with self.subTest(obligation="no temporary manifest"):
+                    self.assertFalse((root / "manifest.json.tmp").exists(), "R4: failed traversal left partial manifest output")
+            finally:
+                unreadable.chmod(previous_mode)
+
+    def test_readable_subfolder_fingerprints_the_complete_payload_control(self):
+        with tempfile.TemporaryDirectory(prefix="p8-manifest-readable-", dir=ROOT) as temporary:
+            root, entries, identity = self._fixture(temporary)
+            proc = self._run_writer(root, identity)
+            self.assertEqual(0, proc.returncode, f"readable control: {proc.stdout}\n{proc.stderr}")
+            self.assertEqual("", proc.stderr)
+            files = {name: hashlib.sha256(content).hexdigest() for name, content in entries.items()}
+            file_list = "".join(f"{name} {files[name]}\n" for name in sorted(files))
+            self.assertEqual({
+                "schema": 1, "component": "documents", "version": "p8-walk-fixture",
+                "platform": "linux-amd64", "executable": "bin/python3", "trust": "packaged",
+                "files": files, "file_list_sha256": hashlib.sha256(file_list.encode()).hexdigest(),
+            }, json.loads((root / "manifest.json").read_text()))
+            self.assertFalse((root / "manifest.json.tmp").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
