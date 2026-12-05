@@ -39,6 +39,7 @@ import {
   type AgentToolsCfg,
 } from '@/lib/api'
 import { MCPServerPicker } from './MCPServerPicker'
+import { ToolsAndPermissionsSlot } from '@/lib/editionSlots'
 import { Button } from '@/components/ui/button'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
 import { useReAuthGate, isReAuthCancelled } from '@/components/settings/useReAuthGate'
@@ -598,6 +599,12 @@ export function ToolsAndPermissions({
               serverToolNames={mcpToolNamesByServer}
             />
           )}
+          <ToolsAndPermissionsSlot
+            agentId={agentId}
+            mcpConfig={mcpConfig}
+            onMcpChange={handleMcpChange}
+            disabled={!mcpEditable || !isDraftReady}
+          />
         </section>
       )}
 
