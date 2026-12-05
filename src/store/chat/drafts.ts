@@ -346,6 +346,22 @@ export function clearNotStopped(sessionId: string): void {
   })
 }
 
+// ── Nothing-to-stop notices (#2043 HO-14) ───────────────────────────────────
+
+/** The server answered this chat's Stop with cancel_idle: nothing was running there. */
+export function establishNothingStopped(sessionId: string): void {
+  useDraftStore.setState((state) => ({ nothingStopped: { ...state.nothingStopped, [sessionId]: true } }))
+}
+
+export function clearNothingStopped(sessionId: string): void {
+  if (!useDraftStore.getState().nothingStopped[sessionId]) return
+  useDraftStore.setState((state) => {
+    const nothingStopped = { ...state.nothingStopped }
+    delete nothingStopped[sessionId]
+    return { nothingStopped }
+  })
+}
+
 // ── Sign-out (4.4.3) ────────────────────────────────────────────────────────
 
 /** Drops every draft, item, record, alias and notice and advances the auth generation. */
