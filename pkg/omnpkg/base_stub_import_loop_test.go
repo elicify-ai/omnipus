@@ -165,7 +165,10 @@ func baseGatePreviewReplace(t *testing.T) {
 	beforePrivate, err := h.Run().Private.List("")
 	require.NoError(t, err)
 	preview := baseGatePlanUpload(t, h, up, payload, true)
-	var refs []string
+	refs := make([]string, 0, len(preview.Rows))
+	if len(preview.Rows) == 0 {
+		refs = nil
+	}
 	for _, row := range preview.Rows {
 		refs = append(refs, row.Ref)
 	}
