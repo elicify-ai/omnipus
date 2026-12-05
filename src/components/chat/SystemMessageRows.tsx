@@ -58,6 +58,23 @@ export function SystemMessage() {
       </MessagePrimitive.Root>
     )
   }
+  // N4 (fix round 3): same rule as VirtualSystemMessageRow's R5 branch — a
+  // system row whose record says 'error' renders as the centred error notice
+  // on this live AssistantUI path too, never as the neutral grey pill.
+  if (storeMsg?.status === 'error') {
+    return (
+      <MessagePrimitive.Root
+        className="flex justify-center py-[var(--space-2)]"
+        data-message-role="system"
+        data-message-id={storeMsg.id}
+      >
+        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+          <span>{storeMsg.content}</span>
+          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
+        </div>
+      </MessagePrimitive.Root>
+    )
+  }
   return (
     <MessagePrimitive.Root
       className="flex justify-center py-[var(--space-2)]"
