@@ -53,7 +53,10 @@ func sortedKeys(m map[string]string) []string {
 // removes the files a done entry names that are still regular files, the
 // temp names its own Identity made, and the folders it created when they
 // are empty. A planned path with no done entry stays; if it holds a file now
-// it is reported by name in Pending as an unverified addition (W5). Under
+// it is listed by name through RunContext.KeepUnverified as an unverified
+// addition (W5, CA rulings 78 and 123), with its path relative to work/; it
+// never makes the undo incomplete, and a failed listing is the undo's
+// error. Under
 // UndoPerson the guard runs right before the first removal (U2a): the live
 // parts must match the approved ones, and every removed part is marked
 // absent first. Idempotent.
@@ -68,7 +71,12 @@ func undoWorkItem(h Host, it JournalItem) error {
 		return err
 	}
 	finish := func(unverified []string) error {
-		it.State, it.Pending = ItemStateUndone, unverified
+		for _, rel := range unverified {
+			if kerr := h.Run().KeepUnverified(rel); kerr != nil {
+				return fmt.Errorf("omnpkg: %s: list unverified addition %s: %w", it.Ref, rel, kerr)
+			}
+		}
+		it.State = ItemStateUndone
 		return h.Checkpoint(&it)
 	}
 	wsRoot, err := openWorkspaceDir(h.Home(), it.Target)
