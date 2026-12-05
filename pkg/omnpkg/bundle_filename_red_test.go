@@ -14,11 +14,11 @@ import (
 // file_name (208-214: UTC date). Literal expected names are not generated
 // by DownloadFileName or copied from production output.
 //
-// The lead confirmed BundleFileNameFor(names, allAgents, now) as the missing
-// mixed-items seam. Its typed placeholder must be rebound by this same test
-// author when production supplies it. Until then its rows are loudly BLOCKED,
-// never a mock implementation that can pass. Existing single-item and agent
-// rows call the real BundleFileName directly, as explicitly commissioned.
+// The lead confirmed BundleFileNameFor(names, allAgents, now) as the
+// mixed-items seam. The original RED used a loud typed placeholder; this
+// same author now binds it to production without changing cases or oracles.
+// Existing single-item and agent rows call the real BundleFileName directly,
+// as explicitly commissioned.
 // These inputs are already top-level names: this unit does not claim that
 // the real resolver, plan or gateway selects/counts top-level items correctly.
 // Base Part 1 (249-254) makes memory, knowledge and work files owned kinds,
@@ -88,13 +88,8 @@ func TestBundleFileNameRED(t *testing.T) {
 			t.Logf("oracle=%s; names=%q; now=%s; want=%q", tc.oracle, tc.names, tc.now.Format(time.RFC3339), tc.want)
 			var got string
 			if tc.needsKindRule {
-				// R-B7-8: confirmed seam, absent at the RED base. The function
-				// type preserves the real API for the same-author later binding.
-				var fileNameFor func([]string, bool, time.Time) string = func(_ []string, _ bool, _ time.Time) string {
-					t.Helper()
-					t.Fatal("BLOCKED: omnpkg.BundleFileNameFor not built")
-					return ""
-				}
+				// R-B7-8: bind the RED seam to the real production helper.
+				fileNameFor := omnpkg.BundleFileNameFor
 				got = fileNameFor(tc.names, false, tc.now)
 			} else {
 				got = omnpkg.BundleFileName(tc.names, tc.now)
