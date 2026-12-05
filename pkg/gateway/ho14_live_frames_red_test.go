@@ -156,17 +156,23 @@ func ho14SendCancel(t *testing.T, conn *websocket.Conn, sid, clientFrameID strin
 	}), "the cancel frame is sent")
 }
 
-// ho14CollectFrames reads the connection for d, tolerating per-read deadline
-// ticks, and returns every frame received in the window.
+// ho14CollectFrames returns every frame the connection receives within the
+// window d. One deadline covers the whole window and the loop breaks on the
+// FIRST read error: gorilla makes every read error sticky (conn.go::NextReader
+// with hideTempErr — after the first error, even a read-deadline tick, every
+// later ReadMessage returns it at once and the connection panics after 1000
+// repeats), so a per-read tick loop that continues after an error spins hot
+// into that panic — which is exactly how the first RED run's gateway binary
+// died. The landed pattern (websocket_cancel_idle_test.go::collectCancelReplies)
+// never continues after an error either.
 func ho14CollectFrames(t *testing.T, conn *websocket.Conn, d time.Duration) [][]byte {
 	t.Helper()
 	var out [][]byte
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		require.NoError(t, conn.SetReadDeadline(time.Now().Add(200*time.Millisecond)))
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(d)))
+	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			continue // the window's tick; keep reading until the deadline
+			break // the window's deadline or a closed connection — keep what arrived
 		}
 		out = append(out, append([]byte(nil), raw...))
 	}
