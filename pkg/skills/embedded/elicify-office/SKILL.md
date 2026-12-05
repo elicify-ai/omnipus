@@ -65,6 +65,13 @@ environment, and never treat the installer's exit code as proof it works. If the
 person declines or the tool is unavailable, deliver a clearly marked draft and name the
 missing prerequisite.
 
+`python3` on your command path is the bundled Python 3.12 that carries the document
+libraries. When a task needs a package it does not have, create your own virtual
+environment from it (`python3 -m venv <folder in your workspace>`), install into that
+environment through `environment_setup` as usual, and call the environment's
+interpreter by its full path for those steps. Never install into the bundled runtime
+folder; writes there are refused.
+
 ## Be honest about limits
 
 - No inspector warning is not proof of validity or preservation.

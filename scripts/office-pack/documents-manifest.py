@@ -47,9 +47,16 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+def stop_scan(error):
+    # os.walk ignores os.scandir errors by default, which would publish a
+    # partial inventory as if it were the whole component.
+    fail(f"cannot inventory {error.filename}: {error}; "
+         "check read permissions and rebuild the component")
+
+
 def fingerprint(root):
     files = {}
-    for folder, dirs, names in os.walk(root, followlinks=False):
+    for folder, dirs, names in os.walk(root, followlinks=False, onerror=stop_scan):
         for name in sorted(dirs + names):
             path = Path(folder) / name
             rel = path.relative_to(root).as_posix()
