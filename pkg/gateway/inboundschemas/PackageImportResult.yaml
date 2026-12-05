@@ -58,8 +58,11 @@ properties:
     type: array
     description: >
       Items the import changed or left out, including changed_since_preview,
-      main_chat_pending, audit_failed, skill_renamed, connector_renamed and
-      memory_kept_yours.
+      main_chat_pending, audit_failed, audit_off, skill_renamed,
+      connector_renamed and memory_kept_yours. audit_off: audit logging was
+      switched off when the import ran, so nothing was written to the audit
+      log; audit_failed: audit logging was on but the write failed; never
+      both (CA ruling 70).
     items:
       type: object
       required:

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -21,8 +22,8 @@ import (
 // workspace handlers do. Expected values come from the Team tab rules
 // (u1Roster: mia, jim custom; omnipus core; worker1 worker; judge system).
 
-func b6Access(env *u1Env, actor string) *packageWorkspaceAccess {
-	return &packageWorkspaceAccess{a: env.api, actor: actor}
+func b6Access(env *u1Env, actor string) omnpkg.WorkspaceAccess {
+	return env.api.newPackageHost(actor, nil).Workspaces()
 }
 
 func TestB6Access_TeamMemberCheck(t *testing.T) {
@@ -59,7 +60,8 @@ func TestB6Access_DelegationDepthCeiling(t *testing.T) {
 }
 
 func TestB6Access_NoConfigNeverAllows(t *testing.T) {
-	w := &packageWorkspaceAccess{}
+	var api *restAPI // No deps: preserve the zero-access errWorkspaceAccessNoConfig pin.
+	w := api.newPackageHost("", nil).Workspaces()
 	assert.ErrorIs(t, w.TeamMemberCheck("mia"), errWorkspaceAccessNoConfig)
 	assert.False(t, w.IsWorkerAgent("worker1"))
 	_, err := w.ValidateDelegation(map[string]bool{"a": true}, nil)

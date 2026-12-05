@@ -38,8 +38,8 @@ func (o publishedRecoveryOps) UnpublishAndDiscard(string) error {
 	o.t.Fatal("a committed import must not be undone by recovery")
 	return nil
 }
-func (o publishedRecoveryOps) Audit(string, string, string, string) {}
-func (o publishedRecoveryOps) PendingIDs() ([]string, error)        { return nil, nil }
+func (o publishedRecoveryOps) Audit(string, string, string, string, []string) {}
+func (o publishedRecoveryOps) PendingIDs() ([]string, error)                  { return nil, nil }
 
 // crashedAfterCommit writes a staging folder as an apply leaves it when the
 // process dies right after the committed journal write: journal, package,

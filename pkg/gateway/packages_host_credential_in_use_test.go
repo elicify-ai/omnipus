@@ -4,27 +4,22 @@
 
 package gateway
 
-// packages_host_credential_in_use_test.go — epic #1094 landing 1, B4 request
-// R4 and Chief Architect ruling 51 (G1 A): Host.CredentialInUse exists on the
-// gateway Host and, until the base logic is built, answers not_built: never a
-// silent "not in use", which would let clean-up delete a referenced
-// credential.
+// Oracle: epic #1094 B4 R4 / Host.CredentialInUse (keep credentials on error),
+// plus the lead's 5 Dec fixture brief: without running config the answer is
+// true with an error, never a silent "free". The obsolete not_built code is
+// explicitly no longer required; no replacement error type or code is ruled.
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 )
 
-func TestPackageHostCredentialInUseNotBuilt(t *testing.T) {
-	h := &packageHost{}
+func TestPackageHostCredentialInUseWithoutRunningConfigKeepsCredential(t *testing.T) {
+	t.Log("oracle: lead's 5 Dec no-config fail-safe requirement + Host.CredentialInUse: true with error; no not_built requirement")
+	var api *restAPI // The real request constructor builds the zero-data Host.
+	h := api.newPackageHost("", nil)
 	inUse, err := h.CredentialInUse("mcp_github_TOKEN")
-	require.Error(t, err)
-	var pe *omnpkg.PackageError
-	require.True(t, errors.As(err, &pe), "error must be a PackageError, got %T", err)
-	require.Equal(t, omnpkg.CodeNotBuilt, pe.Code)
-	require.True(t, inUse, "an unbuilt check must never report the credential as free")
+	require.Error(t, err, "missing running config must be reported, not treated as an unreferenced credential")
+	require.True(t, inUse, "a failed reference check must never report the credential as free")
 }

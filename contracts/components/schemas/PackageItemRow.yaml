@@ -143,6 +143,29 @@ properties:
     type: integer
     minimum: 0
     description: Review and preview. Number of files of the item.
+  overwrites:
+    type: array
+    maxItems: 50
+    description: >
+      Import side, CA ruling 66 (founder #2091 Q3 B). The files this step
+      writes over, at most 50, sorted: on a preview row the files the
+      import will overwrite, on a result row the files it did overwrite, on
+      an Undo row the files Undo writes back from the saved copy. Paths are
+      relative to the item's folder with "/" separators and no "..", never
+      a host path and never file content. Files changed after the import
+      and kept are listed with the kept items, not here. Covered by
+      plan_digest. overwrite_count gives the full number.
+    items:
+      type: string
+      minLength: 1
+      maxLength: 512
+  overwrite_count:
+    type: integer
+    minimum: 0
+    description: >
+      Import side, CA ruling 66. The full number of files this step writes
+      over (overwrites lists at most 50; the screen shows "and N more").
+      Set whenever overwrites is set.
   counts:
     type: object
     description: Numbers per part (see the schema description for the keys); the screen shows details instead.

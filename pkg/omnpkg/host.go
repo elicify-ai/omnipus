@@ -10,7 +10,9 @@ package omnpkg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -29,13 +31,22 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	// writer (safeUpdateConfigJSON under configMu). The result says whether
 	// the save happened (I29, B4 R8): done when saved even if the in-memory
 	// refresh failed, none when the file was left as it was, else unknown.
+	// fn runs exactly once per call that reaches the write and is never
+	// retried; it runs zero times when config.json cannot be read or parsed,
+	// and the answer is then none with the error (CA ruling 113).
 	UpdateConfig(fn func(*config.Config) error) (WriteResult, error)
 	// ReconcileMCP applies the MCP server config to the running servers.
 	ReconcileMCP() error
-	// CredentialNames lists the stored credential names (never values).
+	// CredentialNames lists the stored credential names (never values). The
+	// result is a set: its order is not promised (CA ruling 113).
 	CredentialNames() ([]string, error)
 	// DeleteCredentials removes the named credentials (I29: Persistence of
-	// the credential store write).
+	// the credential store write). It makes the names absent and is
+	// idempotent (CA ruling 113): a missing name counts as removed without an
+	// error, a repeated name is handled once, an empty list writes nothing
+	// and answers none with no error, and otherwise the answer is done when
+	// every named credential is absent afterwards, even if this call removed
+	// none; a program-owned name keeps its ProgramOwnedError.
 	DeleteCredentials(names []string) (WriteResult, error)
 	// CredentialInUse reports whether anything in the config references the
 	// credential name (B4 request R4, B4C-29; Chief Architect ruling 51 G1),
@@ -121,6 +132,41 @@ type RunContext struct {
 	// nil under UndoAutomatic and outside undo. Undo keeps its signature and
 	// reads it here.
 	Guard *UndoGuard
+	// unverified is the loop's collector for the item being undone (CA
+	// ruling 78); nil outside an undo call.
+	unverified func(path string) error
+}
+
+// KeepUnverified lists path (relative to the item's folder, "/"
+// separators, no "..") as a file this undo may have created but cannot
+// prove it did (B5-RM-03, L-W, CA ruling 78). The file is kept, never
+// removed, and the undo is not incomplete because of it. The loop saves the
+// listing in the journal before it answers, so it survives every restart;
+// a listing that cannot be saved is returned as an error. Outside an undo
+// call it returns ErrNoUndoCollector.
+func (r *RunContext) KeepUnverified(path string) error {
+	if r == nil || r.unverified == nil {
+		return ErrNoUndoCollector
+	}
+	if !safeUnverifiedPath(path) {
+		return fmt.Errorf("%w: %q", ErrUnsafeUnverifiedPath, path)
+	}
+	return r.unverified(path)
+}
+
+// maxUnverifiedPath is the longest path KeepUnverified accepts.
+const maxUnverifiedPath = 512
+
+func safeUnverifiedPath(p string) bool {
+	if p == "" || len(p) > maxUnverifiedPath || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // Receipts is the ReceiptLog of it, named by it.Receipts in r.Private (I29).
@@ -181,6 +227,14 @@ var (
 	// ErrNeedsRunningGateway: the step needs services that run only after
 	// the gateway started (boot recovery's first pass).
 	ErrNeedsRunningGateway = errors.New("omnpkg: needs running gateway")
+	// ErrNoUndoCollector: KeepUnverified was called outside an undo call.
+	ErrNoUndoCollector = errors.New("omnpkg: no undo running to list an unverified addition")
+	// ErrUnsafeUnverifiedPath: KeepUnverified got an empty, absolute,
+	// backslash or dot-segment path.
+	ErrUnsafeUnverifiedPath = errors.New("omnpkg: unsafe unverified addition path")
+	// ErrUnverifiedRefHasSlash: the item ref contains "/", so its
+	// unverified_addition:<ref>/<path> entry would be ambiguous (CA ruling 80).
+	ErrUnverifiedRefHasSlash = errors.New("omnpkg: unverified addition ref contains a slash")
 )
 
 // WorkspaceDeleteOutcome is what WorkspaceAccess.DeleteWorkspace removed
@@ -236,6 +290,20 @@ type WorkspaceAccess interface {
 	// one more pass after the gateway's services start and before the HTTP
 	// listener accepts requests.
 	DeleteWorkspace(ctx context.Context, id, expectedRevision string, manifest []string, guard *UndoGuard) (WorkspaceDeleteOutcome, error)
+	// WorkspaceFootprint returns the WHOLE footprint of workspace id, inside
+	// and outside its folder, as UndoParts ("store:key" to content hash; CA
+	// ruling 111): ws:record, ws:instructions, ws:graph, file:<path> per
+	// top-level entry of workspaces/<id>/ (hashed as a tree), task:<id>,
+	// binding:<channel key>, cron:<job id>, session:<id> per main session
+	// (transcript and uploads as one tree), mailbox:<key>, cred:<name> per
+	// manifest credential key (hash of the name and presence only, never the
+	// value; BASE-05), mailstate:<key>, browser:profile (tree), mount:<id>,
+	// delegation:<id>, media:<path> per top-level entry (tree). The part list
+	// is exactly the B6W-19 verification list. One function serves the decide
+	// pass (workspace Changed), the Baseline after AfterCommit (U2g, I40) and
+	// the E2 guard inside removeRecord. The boot Host (no running services)
+	// returns ErrNeedsRunningGateway.
+	WorkspaceFootprint(ctx context.Context, id string, manifest []string) (UndoParts, error)
 	// JoinWorkspaceTeam is one phase-40 join of the revision chain (base W9,
 	// B6 D6-11, RB-4): inside one LockID(workspaceID) hold it compares the
 	// workspace's live combined revision (workspace.CombinedRevision, as for

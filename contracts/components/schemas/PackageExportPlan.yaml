@@ -209,8 +209,11 @@ properties:
     type: string
     description: >
       The download file name the export will use (same rule as the export's
-      Content-Disposition): for one agent its safe name plus .omnpkg, for
-      several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
+      Content-Disposition): for exactly one top-level item of any kind its
+      safe name plus .omnpkg; for several agents and nothing else
+      omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of
+      several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items),
+      with the review's UTC date.
     example: Writer.omnpkg
   items:
     type: array

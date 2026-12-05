@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/agenthome"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -123,18 +124,34 @@ type packageExportSource struct {
 }
 
 func (s *packageExportSource) AgentRecord(id string) ([]byte, error) {
-	if err := agentstore.ValidateAgentID(id); err != nil {
-		return nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
-	}
-	agent, err := agentstore.New(s.a.homePath).Get(id)
-	if errors.Is(err, entity.ErrNotFound) {
-		return nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
-	}
+	name, rec, err := packageAgentRecordAt(s.a.homePath, id)
 	if err != nil {
 		return nil, err
 	}
-	s.names = append(s.names, agent.Name)
-	return json.Marshal(agent)
+	s.names = append(s.names, name)
+	return rec, nil
+}
+
+// packageAgentRecordAt is the export rule for an agent's stored record under
+// the data directory home, with no running api (CA ruling 115 item 4): a bad
+// or unknown ID is agent_not_found; any other store error is returned as is.
+// It returns the agent's name and its record as JSON.
+func packageAgentRecordAt(home, id string) (name string, record []byte, err error) {
+	if agentstore.ValidateAgentID(id) != nil {
+		return "", nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
+	}
+	agent, err := agentstore.New(home).Get(id)
+	if errors.Is(err, entity.ErrNotFound) {
+		return "", nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	record, err = json.Marshal(agent)
+	if err != nil {
+		return "", nil, err
+	}
+	return agent.Name, record, nil
 }
 
 // CaptureAgent runs read under the agent's entity lock
@@ -158,29 +175,65 @@ func (s *packageExportSource) CaptureAgent(id string, read func() error) error {
 	return err
 }
 
-// AgentHomeDir is the agent's folder under the data directory. The ID is
-// checked the same way AgentRecord checks it (which runs first), and must be
-// a single local path element, so it can never name a folder outside
-// agents/.
+// AgentHomeDir is the folder the running agent uses (CA ruling 87): the
+// runtime's own rule, agenthome.Resolve over the agent's entry in the
+// running config and the agent defaults. A custom home (AgentConfig.Home)
+// is that folder; any other agent gets agents/<id> under the data
+// directory. The ID is checked the same way AgentRecord checks it (which
+// runs first) and must be a single local path element.
+// errNoAgentHomeConfig is packageAgentHomeDirAt's refusal without a config
+// (CA ruling 117): an internal error, not a wire code.
+var errNoAgentHomeConfig = errors.New("agent home folder: no config to resolve it from")
+
 func (s *packageExportSource) AgentHomeDir(id string) (string, error) {
-	if err := agentstore.ValidateAgentID(id); err != nil {
+	return packageAgentHomeDirAt(s.a.agentLoop.GetConfig(), id)
+}
+
+// packageAgentHomeDirAt is the export rule for an agent's home folder over a
+// config with no running api (CA ruling 115 item 4): the request method and
+// the boot Host both call it. A bad or non-local ID is agent_not_found. A nil
+// cfg is an error, never a default path (CA ruling 117: unlike
+// packageIsCoreAgentIn, a guessed home would read the wrong folder).
+func packageAgentHomeDirAt(cfg *config.Config, id string) (string, error) {
+	if agentstore.ValidateAgentID(id) != nil {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
 	}
 	if !filepath.IsLocal(id) {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
 	}
-	return filepath.Join(s.a.homePath, "agents", id), nil
+	if cfg == nil {
+		return "", errNoAgentHomeConfig
+	}
+	ac := &config.AgentConfig{ID: id}
+	for i := range cfg.Agents.List {
+		if cfg.Agents.List[i].ID == id {
+			ac = &cfg.Agents.List[i]
+			break
+		}
+	}
+	return agenthome.Resolve(ac, &cfg.Agents.Defaults), nil
 }
 
 // IsCoreAgent reports built-in, system and shipped agents (Dataset D4): a
 // shipped core ID, or a live roster entry of type core or system. Built-in
 // agents are never exported (chief ruling 4).
 func (s *packageExportSource) IsCoreAgent(id string) bool {
+	return packageIsCoreAgentIn(s.a.agentLoop.GetConfig(), id)
+}
+
+// packageIsCoreAgentIn is the one export rule for built-in, system and
+// shipped agents, over a config with no running api (CA ruling 115 item 4):
+// the request method and the boot Host both call it. A nil cfg counts only
+// the shipped core, subagent-tier and system ID checks.
+func packageIsCoreAgentIn(cfg *config.Config, id string) bool {
 	cid := coreagent.CoreAgentID(id)
 	if coreagent.IsCoreAgent(id) || coreagent.IsSubagentTierID(cid) || coreagent.IsSystemAgentID(cid) {
 		return true
 	}
-	for _, ac := range s.a.agentLoop.GetConfig().Agents.List {
+	if cfg == nil {
+		return false
+	}
+	for _, ac := range cfg.Agents.List {
 		if ac.ID == id {
 			return ac.Locked || ac.Type == config.AgentTypeCore || ac.Type == config.AgentTypeSystem
 		}

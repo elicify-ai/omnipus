@@ -72,10 +72,10 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 	// other method on either shape answers 405.
 	rest, _ := strings.CutPrefix(r.URL.Path, packageApplyPrefix)
 	if !strings.Contains(rest, "/") {
-		// Landing 1 base (I33): GET is the readback getPackageImport; the
-		// interface follow-up answers 501 not_built.
+		// Landing 1 base (I33): GET is the readback getPackageImport
+		// (rest_packages_state.go).
 		if r.Method == http.MethodGet {
-			writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+			a.handlePackageImportGet(w, rest)
 			return
 		}
 		if r.Method != http.MethodDelete {
@@ -117,22 +117,55 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	reg := a.packageRegistry()
+	actor, mode := a.packageActor(r), string(req.Mode)
 	if err := reg.BeginApply(stagingID); err != nil {
+		a.auditApplyRefused(actor, stagingID, mode, nil, err)
 		writePackageErr(w, "apply", err)
 		return
 	}
 	if req.Mode != gen.PackageImportApplyRequestModeNew {
 		a.abortPackageApply(stagingID)
-		writePackageError(w, packageErr(packageCodeModeNotAvailable, "mode", string(req.Mode)), nil)
+		pe := packageErr(packageCodeModeNotAvailable, "mode", mode)
+		a.auditApplyRefused(actor, stagingID, mode, nil, pe)
+		writePackageError(w, pe, nil)
 		return
 	}
-	run := &packageApplyRun{a: a, stagingID: stagingID, actor: a.packageActor(r), ctx: r.Context()}
+	run := &packageApplyRun{a: a, stagingID: stagingID, actor: actor, mode: mode, ctx: r.Context(),
+		jstate: omnpkg.JournalStarted}
+	defer run.close()
 	if err := run.prepare(req.WorkspaceId); err != nil {
 		a.abortPackageApply(stagingID)
+		a.auditApplyRefused(actor, stagingID, mode, nil, err)
 		writePackageErr(w, "apply", err)
 		return
 	}
 	run.execute(w)
+}
+
+// auditApplyRefused writes the one package_import entry of an apply refused
+// before anything was kept (security review condition 2): the actor, the
+// staging ID as the operation, the mode, the items when they are known and
+// the refusal's error code as the result. It carries no error message, path
+// or value. With audit logging off it writes nothing.
+func (a *restAPI) auditApplyRefused(actor, stagingID, mode string, items []string, err error) {
+	fields := map[string]string{"outcome": "refused", "staging_id": stagingID, "mode": mode,
+		"reason": packageAuditReason(err)}
+	if len(items) > 0 {
+		fields["items"] = strings.Join(items, ",")
+	}
+	if aerr := a.packageAudit("import", actor, "", fields); aerr != nil {
+		slog.Error("packages: audit of a refused import failed", "staging_id", stagingID, "error", aerr)
+	}
+}
+
+// packageAuditReason is the error code a refusal answers with, or
+// internal_error for an uncoded failure (a 500 without a code).
+func packageAuditReason(err error) string {
+	var pe *omnpkg.PackageError
+	if errors.As(err, &pe) && pe.Code != "" {
+		return pe.Code
+	}
+	return "internal_error"
 }
 
 // packageApplyStagingID extracts and validates the staging ID of an apply path.
@@ -165,6 +198,7 @@ type packageApplyRun struct {
 	stagingID   string
 	stagingDir  string
 	actor       string
+	mode        string // the requested mode (the audit entries)
 	ctx         context.Context
 	workspaceID string
 	packageSHA  string // hex SHA-256 of the staged package (the success audit)
@@ -174,17 +208,48 @@ type packageApplyRun struct {
 	// committedAt is the commit time (UTC), set with the committed journal
 	// write; nil before. undo_until is committedAt plus omnpkg.UndoWindow.
 	committedAt *time.Time
+	// kinds is the non-agent part of the bundle (base S9); empty for a bundle
+	// of agents only (J6). src is the staged payload the kinds read from.
+	kinds *packageKinds
+	src   *omnpkg.DiskPayloadSource
+	// jstate is the journal state a kind checkpoint writes: started forward,
+	// rolling_back once the undo is decided (W7).
+	jstate omnpkg.JournalState
+	// agentsStarted is set when the first agent step (E2/E4) is attempted;
+	// a failure before it has no agent to undo.
+	agentsStarted bool
+	// rows are the result rows (agents, then the kinds), set after the
+	// commit point by finishKinds.
+	rows []omnpkg.ItemRow
+}
+
+// close releases the kinds' private folder and the staged payload. It runs
+// before the staging is retired or returned (no open handle under a folder
+// that is removed, also on Windows), when every kind step has run, and again
+// when the request ends (a no-op then).
+func (p *packageApplyRun) close() {
+	p.kinds.close()
+	if p.src != nil {
+		if err := p.src.Close(); err != nil {
+			slog.Warn("packages: close the staged payload", "staging_id", p.stagingID, "error", err)
+		}
+		p.src = nil
+	}
 }
 
 // packageApplyAgent is one agent of an apply and how far the apply got with it.
 type packageApplyAgent struct {
 	sourceID string
+	el       omnpkg.ManifestElement // its manifest element (the result row, packageAgentRow)
 	plan     *packageAgentPlan
 	// needsSecrets are the manifest's needs_secrets rows of this element
 	// (used_by = source ID); the result rewrites used_by to the new ID.
 	needsSecrets []omnpkg.NeedsSecret
 	published    bool // its commit rename happened (it is visible on disk)
 	notDurable   bool
+	// workspaceID is the workspace it joins in phase 40: its join target
+	// from the plans of the kinds, otherwise the workspace of the apply (S9).
+	workspaceID string
 }
 
 func (g *packageApplyAgent) id() string { return g.plan.Create.Agent.ID }
@@ -214,6 +279,48 @@ func (p *packageApplyRun) ids() []string {
 	return out
 }
 
+// agentSources maps each new agent ID to its bundle source ID for the
+// journal (CA ruling 95); nil when the import has no agent.
+func (p *packageApplyRun) agentSources() map[string]string {
+	if len(p.agents) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(p.agents))
+	for _, g := range p.agents {
+		out[g.id()] = g.sourceID
+	}
+	return out
+}
+
+// items are the bundle's item refs (base S2) for the audit entries: the
+// agents in manifest order, "agent:<source id>", then every other kind's
+// items once each, in plan order.
+func (p *packageApplyRun) items() []string {
+	out := make([]string, 0, len(p.agents))
+	for _, g := range p.agents {
+		out = append(out, packageAgentRef(g.sourceID))
+	}
+	if !p.kinds.empty() {
+		seen := map[string]bool{}
+		for _, it := range p.kinds.plan.Items {
+			if !seen[it.Ref] {
+				seen[it.Ref] = true
+				out = append(out, it.Ref)
+			}
+		}
+	}
+	return out
+}
+
+// agentTargets maps every agent's bundle ref to its new ID (S9 step 1).
+func (p *packageApplyRun) agentTargets() map[string]string {
+	out := make(map[string]string, len(p.agents))
+	for _, g := range p.agents {
+		out[packageAgentRef(g.sourceID)] = g.id()
+	}
+	return out
+}
+
 // prepare re-runs every check on the current state before the first write
 // (provisional preview, FR-030): the package, the workspace, every agent's
 // name and create rules (B2A-11: names allocated against the live names and
@@ -226,22 +333,22 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	}
 	p.stagingDir = dir
 	path := filepath.Join(dir, packageFileInStaging)
-	m, els, payload, err := readStagedPackage(path)
+	// Every element and the open payload, which the kinds read until the
+	// apply ends (close); els are the agents, in manifest order.
+	m, _, payload, src, err := readStagedPackageAll(path)
 	if err != nil {
 		return err
 	}
+	p.src = src
+	els := omnpkg.AgentElements(m)
 	if p.packageSHA, err = fileSHA256(path); err != nil {
 		return err
 	}
 	if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
 		return err
 	}
-	plans, err := p.a.planPackageAgents(els, payload, false)
-	if err != nil {
-		return err
-	}
-	// A new ID is never a live ID, a source ID of the bundle or an ID given
-	// to an earlier agent of the same apply.
+	// S9 step 1: a new ID is never a live ID, a source ID of the bundle or an
+	// ID given to an earlier agent of the same apply.
 	taken := map[string]bool{}
 	for _, el := range els {
 		taken[el.SourceID] = true
@@ -249,8 +356,32 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	for _, ac := range p.a.agentLoop.GetConfig().Agents.List {
 		taken[ac.ID] = true
 	}
+	ids := make([]string, len(els))
+	agentTargets := make(map[string]string, len(els))
 	for i, el := range els {
-		g := &packageApplyAgent{sourceID: el.SourceID, plan: plans[i]}
+		id, idErr := omnpkg.FreshAgentID(taken)
+		if idErr != nil {
+			return idErr
+		}
+		taken[id] = true
+		ids[i] = id
+		agentTargets[packageAgentRef(el.SourceID)] = id
+	}
+	// S9 steps 2, 3 and 5: every other kind plans with the agents' IDs in
+	// the target lookup; step 4 maps the agents with the merged renames.
+	var renames omnpkg.ImportRenames
+	if hasKindElements(m) {
+		if p.kinds, err = p.a.planKindsWith(p.ctx, p.actor, omnpkg.RunOpApply, p.mode, dir, agentTargets, m, src, false); err != nil {
+			return err
+		}
+		renames = p.kinds.plan.Renames
+	}
+	plans, err := p.a.planPackageAgents(els, payload, false, renames)
+	if err != nil {
+		return err
+	}
+	for i, el := range els {
+		g := &packageApplyAgent{sourceID: el.SourceID, el: el, plan: plans[i]}
 		for _, s := range m.NeedsSecrets {
 			// The result names the created element (FR-041); a row about an
 			// element that is not created (a skipped one) has no such ID.
@@ -265,12 +396,8 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 		if snap, ok := p.a.previewSnapshot(p.stagingID, el.SourceID); ok {
 			p.warnings = append(p.warnings, changedSincePreview(el.SourceID, snap, previewSnapshotOf(g.plan))...)
 		}
-		id, err := omnpkg.FreshAgentID(taken)
-		if err != nil {
-			return err
-		}
-		taken[id] = true
-		g.plan.Create.Agent.ID = id
+		g.plan.Create.Agent.ID = ids[i]
+		g.workspaceID = p.kinds.joinTarget(el.SourceID, p.workspaceID)
 		p.agents = append(p.agents, g)
 	}
 	return nil
@@ -344,25 +471,46 @@ func onlyIn(a, b []string) []string {
 // committed every write carries its commit time (committed_at).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
 	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
+	j.AgentSources = p.agentSources()
 	j.CommittedAt = p.committedAt
+	if items := p.kinds.items(); len(items) > 0 {
+		// Base S8: a bundle with other kinds writes the version-2 journal
+		// with every item and its state; agents only keeps B2's (J6).
+		j.Version, j.Mode, j.Items, j.UndoPolicy = omnpkg.JournalVersionItems, p.mode, items, omnpkg.UndoAutomatic
+	}
 	return omnpkg.WriteJournal(p.stagingDir, j)
 }
 
-// execute runs the apply and writes the answer (B2A-12): the journal before
-// the first write, every pending agent, then each agent joined and published
-// one at a time with the journal written again before each publication; the
-// last publication is the commit point. A failure before it undoes the whole
-// import (B2A-18).
+// execute runs the apply and writes the answer (B2A-12, base S9): the
+// journal before the first write; phase 10 (the kinds before the agents);
+// every pending agent, then phases 20 and 30 of the kinds; each agent joined
+// and published one at a time with the journal written again before each
+// publication; then phases 40 and 60 of the kinds. The end of phase 60 is the
+// commit point. A failure before it undoes the whole import (B2A-18, J2).
 func (p *packageApplyRun) execute(w http.ResponseWriter) {
+	if !p.kinds.empty() {
+		p.kinds.start(p.src, p.agentTargets(), func() error { return p.journal(p.jstate) })
+	}
 	if err := p.journal(omnpkg.JournalStarted); err != nil { // E1
 		_ = os.Remove(filepath.Join(p.stagingDir, omnpkg.JournalName))
 		p.a.abortPackageApply(p.stagingID)
-		writePackageErr(w, "apply", fmt.Errorf("write import journal: %w", err))
+		err = fmt.Errorf("write import journal: %w", err)
+		p.a.auditApplyRefused(p.actor, p.stagingID, p.mode, p.items(), err)
+		writePackageErr(w, "apply", err)
 		return
 	}
 	if p.crashAt(w, "E1") {
 		return
 	}
+	if err := p.kinds.runPhase(p.ctx, packagePhaseBeforeAgents); err != nil {
+		if omnpkg.IsFirstItemRefusal(err) {
+			p.refuseFirst(w, err) // J1
+			return
+		}
+		p.undo(w, err, packageNoAgentFailed, nil)
+		return
+	}
+	p.agentsStarted = true
 	for i, g := range p.agents { // E2 + E4 for every agent
 		err := p.createPending(g)
 		if err == nil {
@@ -370,12 +518,10 @@ func (p *packageApplyRun) execute(w http.ResponseWriter) {
 		}
 		var refusal *requestRefusalError
 		var gaps *toolPolicyCoverageGapError
-		if i == 0 && (errors.As(err, &refusal) || errors.As(err, &gaps)) {
+		if i == 0 && !p.kinds.wrote() && (errors.As(err, &refusal) || errors.As(err, &gaps)) {
 			// B2A-13: the first agent refused before any write: nothing is
 			// kept, no journal either, and the staging stays usable.
-			_ = os.Remove(filepath.Join(p.stagingDir, omnpkg.JournalName))
-			p.a.abortPackageApply(p.stagingID)
-			writePackageError(w, notCreatable(refusalField(refusal), err.Error()), nil)
+			p.refuseFirst(w, notCreatable(refusalField(refusal), err.Error()))
 			return
 		}
 		p.undo(w, err, i, nil)
@@ -383,6 +529,12 @@ func (p *packageApplyRun) execute(w http.ResponseWriter) {
 	}
 	if p.crashAt(w, "E4") {
 		return
+	}
+	for _, phase := range []int{packagePhasePending, packagePhaseWorkspace} {
+		if err := p.kinds.runPhase(p.ctx, phase); err != nil {
+			p.undo(w, err, packageNoAgentFailed, nil)
+			return
+		}
 	}
 	if packageT5.CrashAt == "membership" {
 		p.undo(w, errors.New("fault before the join (crash seam)"), 0, nil) // D7 rows 2, 6, 18
@@ -403,7 +555,28 @@ func (p *packageApplyRun) execute(w http.ResponseWriter) {
 			return
 		}
 	}
+	for _, phase := range []int{packagePhaseJoin, packagePhaseLast} {
+		if err := p.kinds.runPhase(p.ctx, phase); err != nil {
+			p.undo(w, err, packageNoAgentFailed, nil)
+			return
+		}
+	}
 	p.afterCommit(w)
+}
+
+// packageNoAgentFailed is the failed index of undo when the failing step is
+// not an agent step (a kind item).
+const packageNoAgentFailed = -1
+
+// refuseFirst answers a refusal before anything was written (B2A-13 for the
+// first agent, J1 for the first kind item): no journal is kept, the staging
+// stays usable and one refused audit entry names the items.
+func (p *packageApplyRun) refuseFirst(w http.ResponseWriter, err error) {
+	p.close()
+	_ = os.Remove(filepath.Join(p.stagingDir, omnpkg.JournalName))
+	p.a.abortPackageApply(p.stagingID)
+	p.a.auditApplyRefused(p.actor, p.stagingID, p.mode, p.items(), err)
+	writePackageErr(w, "apply", err)
 }
 
 func refusalField(r *requestRefusalError) string {
@@ -502,9 +675,9 @@ func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.L
 		},
 	}
 	id := g.id()
-	leave, err = systools.JoinWorkspaceTeamAndPublish(opts, p.workspaceID, id, func() error {
+	leave, err = systools.JoinWorkspaceTeamAndPublish(opts, g.workspaceID, id, func() error {
 		crashInsideHelper("self-row") // the helper seeds the self-row before publish
-		delegationPath, pathErr := workspace.DelegationStorePath(p.a.homePath, p.workspaceID)
+		delegationPath, pathErr := workspace.DelegationStorePath(p.a.homePath, g.workspaceID)
 		if pathErr != nil {
 			return pathErr
 		}
@@ -563,6 +736,11 @@ type packageUndo struct {
 	failedStep string
 	agentID    string // the agent of the first failed step
 	errs       []error
+	// causeRef is the bundle ref of the item whose apply step failed, and
+	// failedRef the ref of the kind item whose undo failed first (base K8).
+	// Both stay empty for a bundle of agents only (J6).
+	causeRef  string
+	failedRef string
 }
 
 func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string) {
@@ -583,10 +761,65 @@ func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string)
 // import_rollback_incomplete (B2A-19) naming the agents removed with their
 // work (B2A-21) and writes one package_import audit entry with the same IDs
 // and counts.
+//
+// With other kinds (base S9, J2) the kind items are undone around the agents,
+// newest first: phases 60 and 40, then the owned items of phase 20 before
+// their owners, then the agents, then phase 30 and phase 10. The decision is
+// journaled as rolling_back before the first reverse step (W7); when that
+// write fails nothing is undone now and start-up recovery does it (L-R).
 func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, leave *systools.LeaveResult) {
 	slog.Error("packages: import failed before the commit point; undoing it",
 		"staging_id", p.stagingID, "agent_ids", p.ids(), "error", cause)
 	u := &packageUndo{}
+	if !p.kinds.empty() {
+		u.causeRef = p.failedRef(failed)
+		p.jstate = omnpkg.JournalRollingBack
+		if err := p.journal(omnpkg.JournalRollingBack); err != nil {
+			p.answerDeferred(w, u, err)
+			return
+		}
+	}
+	p.undoKinds(u, func(phase int) bool { return phase >= packagePhaseJoin })
+	p.undoKinds(u, func(phase int) bool { return phase == packagePhasePending })
+	if p.agentsStarted {
+		p.undoAgents(u, failed, leave)
+	}
+	p.undoKinds(u, func(phase int) bool { return phase < packagePhaseJoin && phase != packagePhasePending })
+	p.answerUndo(w, u)
+}
+
+// failedRef is the bundle ref of the failed step: the agent at index failed,
+// otherwise the kind item whose Write or Publish failed.
+func (p *packageApplyRun) failedRef(failed int) string {
+	if failed >= 0 && failed < len(p.agents) {
+		return packageAgentRef(p.agents[failed].sourceID)
+	}
+	if it, ok := p.kinds.loop.Failed(); ok {
+		return it.Ref
+	}
+	return ""
+}
+
+// undoKinds undoes the selected phases of the kind items. A failed item is
+// a leftover "<kind>:<target>", with its kind as the failed step and its ref
+// as failed_ref (base K8). A failed journal write after an undone item is
+// logged: the final journal write carries every state again.
+func (p *packageApplyRun) undoKinds(u *packageUndo, sel func(phase int) bool) {
+	for _, err := range p.kinds.undo(p.ctx, sel) {
+		var ue *omnpkg.ItemUndoError
+		if !errors.As(err, &ue) {
+			slog.Error("packages: journal write during the undo failed", "staging_id", p.stagingID, "error", err)
+			continue
+		}
+		if u.failedStep == "" {
+			u.failedRef = ue.Item.Ref
+		}
+		u.fail(ue.Item.Kind, "", err, ue.Item.Kind+":"+ue.Item.Target)
+	}
+}
+
+// undoAgents is the landed B2 agent undo (B2A-18), in reverse manifest order.
+func (p *packageApplyRun) undoAgents(u *packageUndo, failed int, leave *systools.LeaveResult) {
 	removed := make([]*gen.PackageImportRemovedAgent, len(p.agents))
 	for i := len(p.agents) - 1; i >= 0; i-- {
 		g := p.agents[i]
@@ -613,7 +846,30 @@ func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, l
 			u.removed = append(u.removed, *row)
 		}
 	}
-	p.answerUndo(w, u)
+}
+
+// answerDeferred is L-R: the rolling_back journal could not be written, so
+// no undo step ran; the staging waits for start-up recovery, which undoes
+// the import. 500 import_rollback_incomplete with deferred.
+func (p *packageApplyRun) answerDeferred(w http.ResponseWriter, u *packageUndo, err error) {
+	p.close()
+	slog.Error("packages: rolling_back journal not written; the next start undoes the import",
+		"staging_id", p.stagingID, "error", err)
+	fields := map[string]string{"outcome": "rollback_incomplete", "staging_id": p.stagingID,
+		"workspace_id": p.workspaceID, "agent_count": strconv.Itoa(len(p.agents)), "mode": p.mode,
+		"items": strings.Join(p.items(), ","), "deferred": "true"}
+	if aerr := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); aerr != nil {
+		slog.Error("packages: audit of a deferred undo failed", "staging_id", p.stagingID, "error", aerr)
+	}
+	if nerr := p.a.packageRegistry().NeedsCleanup(p.stagingID); nerr != nil {
+		slog.Warn("packages: mark staging needs-cleanup", "staging_id", p.stagingID, "error", nerr)
+	}
+	deferred, reason := true, omnpkg.UndoneReasonStepFailed
+	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, Deferred: &deferred, Reason: &reason}
+	if u.causeRef != "" {
+		details.FailedRef = &u.causeRef
+	}
+	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), packageUndoneDetails(details))
 }
 
 // compensate is S1a's rollback of the agent whose step failed: C1 from the
@@ -666,9 +922,10 @@ func (p *packageApplyRun) removePublished(g *packageApplyAgent) (row gen.Package
 
 // answerUndo writes the undo's audit entry, journal and answer.
 func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
+	p.close()
 	complete := len(u.errs) == 0
 	fields := map[string]string{"outcome": "rolled_back", "staging_id": p.stagingID, "workspace_id": p.workspaceID,
-		"agent_count": strconv.Itoa(len(p.agents))}
+		"agent_count": strconv.Itoa(len(p.agents)), "mode": p.mode, "items": strings.Join(p.items(), ",")}
 	if !complete {
 		fields["outcome"], fields["failed_step"] = "rollback_incomplete", u.failedStep
 	}
@@ -678,6 +935,12 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	} else {
 		fields["removed_with_work"] = work
 	}
+	if p.kinds != nil {
+		// CA ruling 114: the credentials the undo deleted, names only.
+		if names := p.kinds.host.credentialsDeleted(); names != "" {
+			fields["credentials_deleted"] = names
+		}
+	}
 	if err := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); err != nil {
 		slog.Error("packages: audit of an undone import failed", "staging_id", p.stagingID, "error", err)
 	}
@@ -686,6 +949,17 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 		removed = []gen.PackageImportRemovedAgent{}
 	}
 	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, RemovedWithWork: &removed}
+	if !p.kinds.empty() {
+		reason := omnpkg.UndoneReasonStepFailed
+		details.Reason = &reason
+		ref := u.causeRef
+		if !complete && u.failedRef != "" {
+			ref = u.failedRef
+		}
+		if ref != "" {
+			details.FailedRef = &ref
+		}
+	}
 	reg := p.a.packageRegistry()
 	if complete {
 		if err := p.journal(omnpkg.JournalRolledBack); err != nil {
@@ -707,7 +981,10 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 		slog.Warn("packages: mark staging needs-cleanup", "staging_id", p.stagingID, "error", err)
 	}
 	leftovers, step, agentID := u.leftovers, u.failedStep, u.agentID
-	details.Leftovers, details.FailedStep, details.AgentId = &leftovers, &step, &agentID
+	details.Leftovers, details.FailedStep = &leftovers, &step
+	if agentID != "" {
+		details.AgentId = &agentID
+	}
 	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), packageUndoneDetails(details))
 }
 
@@ -727,6 +1004,15 @@ func packageUndoneDetails(d gen.PackageImportUndoneDetails) map[string]any {
 	}
 	if d.AgentId != nil {
 		out["agent_id"] = *d.AgentId
+	}
+	if d.FailedRef != nil {
+		out["failed_ref"] = *d.FailedRef
+	}
+	if d.Reason != nil {
+		out["reason"] = *d.Reason
+	}
+	if d.Deferred != nil {
+		out["deferred"] = *d.Deferred
 	}
 	return out
 }

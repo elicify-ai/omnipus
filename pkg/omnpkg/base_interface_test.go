@@ -161,8 +161,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, sorted(
 			"Op string", "Selection *omnpkg.ResolvedSelection", "Mode string",
 			"Decisions map[string]omnpkg.Decision", "Targets omnpkg.TargetLookup", "UndoPolicy string",
-			"Private omnpkg.PrivateStore", // I23
-			"Guard *omnpkg.UndoGuard",     // I38
+			"Private omnpkg.PrivateStore",   // I23
+			"Guard *omnpkg.UndoGuard",       // I38
+			"unverified func(string) error", // CA ruling 78: KeepUnverified collector
 		), fieldSet(t, reflect.TypeOf(omnpkg.RunContext{})), "r3 I1")
 		require.Equal(t, sorted(
 			"Create func(string) (io.WriteCloser, error)",
@@ -201,6 +202,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"DeleteWorkspace func(context.Context, string, string, []string, *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error)", // B6 D6-12 manifest, I41 guard
 			"JoinWorkspaceTeam func(context.Context, string, string, string) (omnpkg.WriteResult, error)",                               // B6 D6-11, RB-4, W9
 			"WorkspaceCreated func(context.Context, string) error",
+			"WorkspaceFootprint func(context.Context, string, []string) (omnpkg.UndoParts, error)", // CA ruling 111
 		), methodSet(t, reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem()), "B6 R3, BE4 report 1")
 		require.Equal(t, sorted("NotFound bool", "TasksRemoved int", "ChatsRemoved int"),
 			fieldSet(t, reflect.TypeOf(omnpkg.WorkspaceDeleteOutcome{})))
@@ -257,6 +259,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Identity string json:identity,omitempty",
 			"WrittenFingerprint string json:written_fingerprint,omitempty",
 			"TargetRevision string json:target_revision,omitempty",
+			"Unverified []string json:unverified,omitempty", // CA ruling 78
 			// r7 S8 (Added replaced by the receipt log):
 			"Receipts string json:receipts,omitempty",           // I29
 			"Pending []string json:pending,omitempty",           // S8
@@ -344,6 +347,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Counts map[string]int", "Details []string", "RequiredBy []string",
 			"Requires []string", "SecretNames []string", "AddressCheck bool", "OpenTarget string",
 			"ExcludeEffect string", // r3 I12
+			// Oracle corrected, CA ruling 107.
+			"Overwrites []string",
+			"OverwriteCount int",
 		), fieldSet(t, reflect.TypeOf(omnpkg.ItemRow{})))
 		require.Equal(t, sorted(
 			"Ref string", "Kind string", "ID string", "Name string", "Exportable bool",
@@ -508,7 +514,8 @@ var rowMembers = []string{
 	"proposed_name", "final_name", "renamed", "new_id", "workspace_id", "target_id",
 	"target_name", "target_choices", "bytes", "files", "file_count", "counts", "details",
 	"required_by", "requires", "secret_names", "address_check", "open_target",
-	"exclude_effect", // r3 I18
+	"exclude_effect",                // r3 I18
+	"overwrites", "overwrite_count", // CA rulings 65 and 66, decisions/2026-12-03-ca-1094-b3-b5-rulings.md (coordination repo)
 }
 
 func checkGeneratedGo(t *testing.T) {
@@ -560,10 +567,27 @@ func checkGeneratedGo(t *testing.T) {
 	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason",
 		"deferred") // I34, L-R
 	requireMembers(t, "PackageImportState", reflect.TypeOf(gen.PackageImportState{}), "state", "result", "undo_until") // I33 readback
-	for _, st := range []string{"staging", "applying", "committed", "undone", "expired"} {
+	// CA ruling 77 (decisions/2026-12-03-ca-1094-b3-b5-rulings.md, coordination
+	// repo): partly_undone is a readback state.
+	for _, st := range []string{"staging", "applying", "committed", "undone", "partly_undone", "expired"} {
 		require.True(t, gen.PackageImportStateState(st).Valid(), "I33 readback state %s", st)
 	}
+	// CA ruling 78 (same file): the person's Undo answers leftovers, as the
+	// automatic undo's details do.
+	requireMembers(t, "PackageImportUndoResult", undo, "leftovers")
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "leftovers")
+	// CA ruling 80 (same file): leftovers capped at 50 with the full number
+	// beside it on both answers; the summary list carries partly_undone, and
+	// CA ruling 81 adds expired, with the same meaning as the readback state.
+	requireMembers(t, "PackageImportUndoResult", undo, "leftover_count")
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "leftover_count")
+	for _, st := range []string{"applying", "committed", "undone", "partly_undone", "expired"} {
+		require.True(t, gen.PackageImportSummaryState(st).Valid(), "rulings 80/81: summary state %s", st)
+	}
 	requireMembers(t, "PackageImportUndoResult.kept_items", member(t, undo, "kept_items"), "holds")
+	// CA ruling 70 (decisions/2026-12-03-ca-1094-b3-b5-rulings.md, coordination
+	// repo): Undo answers warnings with the apply result's item shape.
+	requireMembers(t, "PackageImportUndoResult.warnings", member(t, undo, "warnings"), "code", "element_source_id", "message", "items")
 	for _, r := range []string{
 		omnpkg.UndoKeptChangedSinceImport, omnpkg.UndoKeptChangedDuringUndo, omnpkg.UndoKeptHoldsChangedItem,
 		omnpkg.UndoKeptFinalStateMissing, omnpkg.UndoKeptRemovalInterrupted, omnpkg.UndoKeptTooManyParts,
@@ -651,13 +675,64 @@ func checkGeneratedTS(t *testing.T) {
 	require.Contains(t, src, `"/packages/import/{staging_id}/undo"`, "TS paths carry Undo this import (founder Q128)")
 	require.Contains(t, src, "undoPackageImport", "founder Q128 operationId")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items", "holds")
+	// CA ruling 70: the apply result names audit_off among its warning codes,
+	// and the Undo result carries a warnings list.
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "warnings")
+	// CA rulings 77 and 78 (same rulings file).
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "leftovers")
+	require.Contains(t, tsBlock(t, src, "PackageImportState"), `"partly_undone"`, "ruling 77: partly_undone in the readback states")
+	require.Contains(t, tsBlock(t, src, "PackageImportUndoneDetails"), "unverified_addition:<ref>/<path>", "ruling 78: leftover names the item and the room path")
+	require.Contains(t, tsBlock(t, src, "PackageImportUndoResult"), "unverified_addition:<ref>/<path>", "ruling 78: same leftover format on the person's Undo")
+	// CA rulings 80 and 81 (same rulings file).
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "leftover_count")
+	for _, block := range []string{"PackageImportUndoResult", "PackageImportUndoneDetails"} {
+		b := tsBlock(t, src, block)
+		require.Contains(t, b, `A ref never contains "/"`, "ruling 80: %s documents the split at the first /", block)
+		require.Contains(t, b, "leftover_count", "ruling 80: %s has the full number", block)
+	}
+	// The TS types carry no maxItems; the generated Zod schema does.
+	zraw, err := os.ReadFile(filepath.Join(repoRoot(t), "src", "lib", "api", "generated", "schemas.ts"))
+	require.NoError(t, err)
+	zsrc := string(zraw)
+	for _, name := range []string{"PackageImportUndoResult", "PackageImportUndoneDetails"} {
+		head := "export const " + name + ": "
+		i := strings.Index(zsrc, head)
+		require.GreaterOrEqual(t, i, 0, "generated Zod has no schema %s", name)
+		body := zsrc[i+len(head):]
+		if j := strings.Index(body, "export const "); j >= 0 {
+			body = body[:j]
+		}
+		require.Contains(t, body, "leftovers: z.array(z.string()).max(50)", "ruling 80: %s caps leftovers at 50", name)
+	}
+	for _, st := range []string{`"partly_undone"`, `"expired"`} {
+		require.Contains(t, tsBlock(t, src, "PackageImportSummary"), st, "rulings 80/81: summary state %s", st)
+	}
+	require.Contains(t, tsBlock(t, src, "PackageImportResult"), "audit_off", "ruling 70: audit_off in the apply warning codes")
+	// CA ruling 68 point 3 (same rulings file): the screen may leave out one
+	// owned part, so the plan request says so.
+	require.Contains(t, tsBlock(t, src, "PackageExportPlanRequest"), "An owned part may be excluded on its own", "ruling 68: exclude of one owned part")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportState"), "PackageImportState", "state", "result", "undo_until")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportResult"), "PackageImportResult", "undo_until")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoneDetails"), "PackageImportUndoneDetails", "deferred")
 	requireTSMembers(t, tsBlock(t, src, "PackageCatalog"), "PackageCatalog", "default_types", "root_eligible", "include_option", "default_on")
 	require.Contains(t, src, "getPackageImport", "I33 readback operationId")
 	require.Contains(t, src, "insufficient_disk", "I34 code in the error text")
-	require.Contains(t, src, "reauth_required", "I27 code in the error text")
+	// Declared inversion of the I27 check, CA rulings 64 and 64a
+	// (decisions/2026-12-03-ca-1094-b3-b5-rulings.md) on the founder's Q2 A
+	// (decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md, both in
+	// the coordination repo): no password on apply or undo. The package error
+	// text and the apply and undo route texts no longer name reauth_required
+	// or X-Reauth-Token.
+	// Scoped to those blocks only, because other routes still use the token.
+	for _, b := range []string{"ErrorResponse", `"/packages/import/{staging_id}/apply"`, "applyPackageImport",
+		`"/packages/import/{staging_id}/undo"`, "undoPackageImport"} {
+		block := tsBlock(t, src, b)
+		require.NotContains(t, block, "reauth_required", "ruling 64: %s names no password code", b)
+		require.NotContains(t, block, "X-Reauth-Token", "ruling 64: %s names no password header", b)
+	}
+	for _, b := range []string{`"/packages/import/{staging_id}/apply"`, `"/packages/import/{staging_id}/undo"`} {
+		require.Contains(t, tsBlock(t, src, b), "No password is asked (founder, 4 Dec 2026)", "ruling 64a route text in %s", b)
+	}
 	require.Contains(t, strings.ToLower(src), "may now be the imported version", "Q-BASE-E result line")
 }
 

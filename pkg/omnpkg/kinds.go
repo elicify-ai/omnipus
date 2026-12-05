@@ -176,6 +176,18 @@ type AfterCommitter interface {
 	AfterCommit(ctx context.Context, h Host, it JournalItem) error
 }
 
+// ResultReporter is implemented by a kind whose result row or warnings
+// depend on what Write really did, not on the preview (CA ruling 67; B5-17,
+// B5-RM-02). The loop calls it once per journal item of the kind after the
+// commit point and before the apply answer. It is read-only and reads only
+// the item's own write evidence (its ReceiptLog and journal fields), never
+// live state. An error becomes a result warning, never an undo. A kind
+// without it keeps its preview row. Count key for files left as they were
+// on this install: kept_yours.
+type ResultReporter interface {
+	Result(ctx context.Context, h Host, it JournalItem) (ItemRow, []Warning, error)
+}
+
 // KindInfo is the static description of a kind.
 type KindInfo struct {
 	Type          string
@@ -278,6 +290,11 @@ type ItemRow struct {
 	AddressCheck  bool
 	OpenTarget    string // agent, workspace, skills, mcp_servers
 	ExcludeEffect string // r3 I12
+	// Overwrites lists the files this step writes over (CA rulings 66, 107):
+	// at most 50, sorted, relative to the item's folder; the producer caps
+	// it. OverwriteCount is the full number, set whenever Overwrites is.
+	Overwrites     []string
+	OverwriteCount int
 }
 
 // ItemTargetChoice is one existing item a Replace or Merge row can act on.

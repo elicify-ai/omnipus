@@ -38,7 +38,7 @@ const b1PlanTTL = 30 * time.Minute
 // planAt runs BuildExportPlan for one agent and returns the plan.
 func planAt(t *testing.T, src *fakeSource, id string, now time.Time) *omnpkg.ExportPlan {
 	t.Helper()
-	plan, err := omnpkg.BuildExportPlan(src, omnpkg.Selection{AgentIDs: []string{id}}, now)
+	plan, err := omnpkg.BuildExportPlan(newFakeHost(t), src, omnpkg.Selection{AgentIDs: []string{id}}, now)
 	require.NoError(t, err, "the review must be produced for %s", id)
 	require.NotNil(t, plan)
 	return plan
@@ -341,7 +341,7 @@ func TestPlanExport_RefusalsEqualExport(t *testing.T) {
 			exportErr := omnpkg.Export(testCtx(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, &exportBuf)
 			require.Error(t, exportErr, "the fixture must refuse at export (spec precondition)")
 
-			_, planErr := omnpkg.BuildExportPlan(src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, time.Now().UTC())
+			_, planErr := omnpkg.BuildExportPlan(newFakeHost(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, time.Now().UTC())
 			require.Error(t, planErr, "the review must refuse where the export refuses")
 			require.Equal(t, omnpkg.CodeOf(exportErr), omnpkg.CodeOf(planErr),
 				"the review and the export answer the same code for the same agent state")
