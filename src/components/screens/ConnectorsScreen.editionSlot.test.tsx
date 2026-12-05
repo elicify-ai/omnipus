@@ -52,8 +52,9 @@ function renderScreen() {
 }
 
 // React's generated ids differ between two renders; nothing else should.
+// React 19.2 writes them as _r_<n>_ or _R_<tree>_, earlier 19.x as :r<n>: or «r<n>».
 function withoutGeneratedIds(html: string): string {
-  return html.replace(/[:«]r[0-9a-z]+[:»]/g, 'ID')
+  return html.replace(/_[rR]_[0-9a-zA-Z]+_|[:«][rR][0-9a-zA-Z]+[:»]/g, 'ID')
 }
 
 beforeEach(() => {
@@ -68,6 +69,12 @@ afterEach(() => {
 })
 
 describe('ConnectorsScreen — edition mount slot', () => {
+  it('normalises every generated id form', () => {
+    expect(withoutGeneratedIds('id="_r_1a_" for=":r2:" aria-x="«r3»" data-y="_R_5h_"')).toBe(
+      'id="ID" for="ID" aria-x="ID" data-y="ID"',
+    )
+  })
+
   it('renders the screen exactly as before when no edition module is present', async () => {
     slot.mode = 'none'
     const before = renderScreen()

@@ -136,6 +136,14 @@ describe('ToolsAndPermissions — edition mount slot', () => {
     expect(slot.received?.mcpConfig).toEqual({ servers: [] })
   })
 
+  it('passes disabled until the agent\'s tools have loaded', async () => {
+    slot.mode = 'marker'
+    vi.mocked(api.fetchAgentTools).mockReturnValue(new Promise(() => {}))
+    renderTools()
+    await screen.findByTestId('edition-slot-marker')
+    expect(slot.received?.disabled).toBe(true)
+  })
+
   it('saves an MCP binding changed through the slot as the picker would', async () => {
     slot.mode = 'marker'
     renderTools()
