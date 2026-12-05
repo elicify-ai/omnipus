@@ -259,9 +259,11 @@ export function timedChoiceResult(
 
 /**
  * The result line after a timed choice on a shell pre-flight card (P8 gate
- * R3, SFH-02). The gateway accepts the time choice but leaves recording to
- * the shell, which stores the path or network allowance when the command
- * runs, so the reply has timed_allowance and no expires_at. That is a
+ * R3, SFH-02; round 3 DV-06). The gateway accepts the time choice but leaves
+ * recording to the shell, which stores the path or network allowance at its
+ * pre-flight check after approval, before the program starts (a later
+ * refusal leaves it recorded), so the reply has timed_allowance and no
+ * expires_at. That is a
  * deferred record, not a failed save: say so, and name no end time the
  * server did not give. Any other reply returns undefined, and the caller
  * falls back to timedChoiceResult.
@@ -272,7 +274,7 @@ export function shellPreflightTimedResult(
 ): { message: string; variant: 'default' } | undefined {
   if (resp.applied?.timed_allowance !== true || resp.expires_at) return undefined
   return {
-    message: `Time choice accepted for ${agentName}. The allowance is recorded when the command runs.`,
+    message: `Time choice accepted for ${agentName}. The shell records the allowance after approval.`,
     variant: 'default',
   }
 }
