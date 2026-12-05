@@ -321,7 +321,6 @@ func TestHO14_ARefusedStopKeepsItsErrorFrameAndNoCancelIdle(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	drainAdmissionOneShot(t, conn)
 
-	bogus := ""
 	require.NoError(t, conn.SetWriteDeadline(time.Now().Add(10*time.Second)))
 	require.NoError(t, conn.WriteJSON(generated.CancelFrame{
 		Type: "cancel", SessionId: "", ClientFrameId: strPtr("ho14-t4-refused"),
