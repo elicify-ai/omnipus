@@ -226,6 +226,18 @@ export function refusedAnswerMessage(status: number, body: string | undefined): 
 }
 
 /**
+ * The line a card shows when the server refused or could not store an answer
+ * (F1, #2051; spec "Approval card" Error cell: the reason is shown on the
+ * card and the card stays answerable). The server's own reason comes first,
+ * then what the person can still do.
+ */
+export function refusedOnCardLine(reason: string): string {
+  const trimmed = reason.trim()
+  const sentence = /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+  return `${sentence} The request is still waiting for your answer.`
+}
+
+/**
  * The result line of a stored version approval (C-24): said only when the
  * server reports a trust approval, never for Approve Once or a time choice.
  */

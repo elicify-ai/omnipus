@@ -107,6 +107,7 @@ import {
   ApprovalChoices,
   timedChoiceResult,
   refusedAnswerMessage,
+  refusedOnCardLine,
   versionApprovedResult,
   type ApprovalAction,
   type ApprovalChoice,
@@ -245,6 +246,8 @@ function ToolApprovalCard({
   const router = useRouter({ warn: false })
   const viewedSessionId = useSessionStore((s) => s.activeSessionId)
   const [submitting, setSubmitting] = useState(false)
+  // F1 (#2051): the reason the server refused the last answer, shown on the card.
+  const [refusedLine, setRefusedLine] = useState<string | undefined>(undefined)
   const { remainingMs, progressPct } = useCountdown(expiresAt)
   // Default-focus target: the Deny button (the safe default). Focusing Deny
   // means a stray Enter on open denies rather than approves.
@@ -321,14 +324,16 @@ function ToolApprovalCard({
   const resolvedAgentName = actingAgentName || cachedAgentName || fetchedAgentName || agentId
 
   // dismissFirst: take the card off THIS tab before the request goes out.
-  // Cancel and Close/Escape/overlay pass it — they must dismiss locally
-  // whatever the server answers. If the server still holds the approval
+  // Close/Escape/overlay pass it — they must dismiss locally whatever the
+  // server answers. Cancel does not (F1, #2051): a refused Cancel keeps the
+  // card and shows the reason on it. If the server still holds the approval
   // open, the next session_state snapshot restores it (the agent is still
   // waiting), so nothing is lost by dismissing early.
   const handleAction = useCallback(
     async (choice: ApprovalChoice, opts?: { dismissFirst?: boolean }) => {
       if (submitting) return
       setSubmitting(true)
+      setRefusedLine(undefined)
       if (opts?.dismissFirst) dequeue(approvalId)
       const { action, duration } = choice
       const timed = action === 'allow_for' || action === 'approve_version_allow_for'
@@ -375,13 +380,16 @@ function ToolApprovalCard({
               })
             }
           } else {
+            const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`
+            setRefusedLine(refusedOnCardLine(reason))
             addToast({
-              message: refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`,
+              message: reason,
               variant: 'error',
             })
           }
         } else {
           const message = err instanceof Error ? err.message : String(err)
+          setRefusedLine(refusedOnCardLine(`Failed to submit approval: ${message}`))
           addToast({
             message: `Failed to submit approval: ${message}`,
             variant: 'error',
@@ -439,7 +447,8 @@ function ToolApprovalCard({
   const escalation = replaceEntry ? null : describeEscalation(args)
   const primaryLabel = replaceEntry?.primaryLabel ?? 'Approve Once'
   const secondaryLabel = replaceEntry?.secondaryLabel ?? 'Deny'
-  const showCancelButton = replaceEntry ? (replaceEntry.showCancel ?? true) : true
+  // C-24 (F1, #2051): Cancel shows only when the server offers it.
+  const showCancelButton = offered.includes('cancel') && (replaceEntry?.showCancel ?? true)
 
   return (
     <Dialog
@@ -690,6 +699,15 @@ function ToolApprovalCard({
         {/* Action buttons: exactly the server's offered choices (C-24).
             Cancel stays last and right-aligned (ml-auto). flex-wrap keeps
             every choice usable at phone widths. */}
+        {!hasExpired && refusedLine && (
+          <p
+            role="alert"
+            data-testid="tool-approval-refused"
+            className="px-[var(--space-3)] py-[var(--space-2)] border-t border-[var(--color-border)] text-[length:var(--type-caption-size)] text-[var(--color-error)]"
+          >
+            {refusedLine}
+          </p>
+        )}
         {!hasExpired && (
           <div className="flex flex-wrap gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-3)] border-t border-[var(--color-border)] bg-[var(--color-surface-2)]">
             <>
@@ -708,7 +726,7 @@ function ToolApprovalCard({
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => void handleAction({ action: 'cancel' }, { dismissFirst: true })}
+                    onClick={() => void handleAction({ action: 'cancel' })}
                     disabled={submitting}
                     className="h-8 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] ml-auto"
                   >
