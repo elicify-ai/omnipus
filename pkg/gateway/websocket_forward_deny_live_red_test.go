@@ -145,6 +145,13 @@ func runDeniedAskTurn(t *testing.T, toolName, denialReason string) denyLiveRun {
 			}},
 		},
 	}
+	// The release's offer gate (pkg/agent/tool_offer_gate.go, refused by the
+	// loop's toolNotOfferedRefusal check) turns away a call whose tool the
+	// request did not offer — the RED run's base predated that gate, so the
+	// harness must offer the stub the way a real deployment's config does.
+	// Visibility is orthogonal to the ask policy under test: the ask gate,
+	// the approver and every assertion below are unchanged.
+	offerToolLevels(cfg, toolName)
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
@@ -172,7 +179,8 @@ func runDeniedAskTurn(t *testing.T, toolName, denialReason string) denyLiveRun {
 	}
 	owner := "deny-live-owner"
 	ws := testHarnessWorkspaceMembershipID
-	if err := al.GetSessionStore().SetMeta(meta.ID, session.MetaPatch{Owner: &owner, WorkspaceID: &ws}); err != nil {
+	err = al.GetSessionStore().SetMeta(meta.ID, session.MetaPatch{Owner: &owner, WorkspaceID: &ws})
+	if err != nil {
 		t.Fatalf("SetMeta: %v", err)
 	}
 
@@ -199,9 +207,9 @@ func runDeniedAskTurn(t *testing.T, toolName, denialReason string) denyLiveRun {
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case err := <-loopDone:
-			if err != nil && !errors.Is(err, context.Canceled) {
-				t.Errorf("loop shutdown: %v", err)
+		case runErr := <-loopDone:
+			if runErr != nil && !errors.Is(runErr, context.Canceled) {
+				t.Errorf("loop shutdown: %v", runErr)
 			}
 		case <-time.After(10 * time.Second):
 			t.Error("loop did not stop")
@@ -209,12 +217,13 @@ func runDeniedAskTurn(t *testing.T, toolName, denialReason string) denyLiveRun {
 	})
 
 	content := "please " + toolName + " for me"
-	if err := al.GetSessionStore().AppendTranscriptStrict(meta.ID, session.TranscriptEntry{
+	err = al.GetSessionStore().AppendTranscriptStrict(meta.ID, session.TranscriptEntry{
 		ID: "deny-live-user-" + toolName + "-" + denialReason, Role: "user", AgentID: "mia", Content: content, Timestamp: time.Now().UTC(),
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("transcript: %v", err)
 	}
-	if err := msgBus.PublishInbound(context.Background(), bus.InboundMessage{
+	err = msgBus.PublishInbound(context.Background(), bus.InboundMessage{
 		Channel:       "webchat",
 		ChatID:        "deny-live-" + toolName + "-" + denialReason,
 		SessionID:     meta.ID,
@@ -223,7 +232,8 @@ func runDeniedAskTurn(t *testing.T, toolName, denialReason string) denyLiveRun {
 		UserInitiated: true,
 		Sender:        bus.SenderInfo{CanonicalID: "human:deny-live-owner"},
 		Content:       content,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("PublishInbound: %v", err)
 	}
 
