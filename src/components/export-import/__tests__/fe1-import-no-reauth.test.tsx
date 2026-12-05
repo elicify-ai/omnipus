@@ -15,6 +15,9 @@
 // note describes stale text, not an expected screen. CA 81 deletes that branch
 // and excludes older servers, but specifies no replacement screen outcome.
 // Source-branch removal is FE1's work, not an oracle for this file.
+// Query API oracle: @testing-library/dom ByRoleOptions / matches: a string
+// name matches exactly; role queries have no `exact` option. The role-query
+// corrections below preserve exact names; text queries keep their options.
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -182,14 +185,17 @@ describe('Import never asks for a password or calls reAuth', () => {
     writeImportRecord({ staging_id: STAGING_ID, phase: 'previewed' })
     await show(<ImportConfirmStep stagingId={STAGING_ID} preview={preview('new')} onApplied={onApplied} onBack={vi.fn()} />)
     fireEvent.click(await screen.findByRole('radio', { name: mode === 'replace' ? /Replace/ : /Merge/ }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Import', exact: true })).toBeEnabled())
+    // Oracle: wireframe v2.6 Confirmation, 6f9979c51 and lead's 5 Dec label
+    // ruling: this one-item Replace is "Replace 1"; Merge keeps "Import".
+    const applyButtonName = mode === 'replace' ? 'Replace 1' : 'Import'
+    await waitFor(() => expect(screen.getByRole('button', { name: applyButtonName })).toBeEnabled())
     expectNoPasswordOrReauth()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(onApplied).toHaveBeenCalledTimes(0)
     expect(sent.filter((request) => request.path.endsWith('/apply'))).toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: applyButtonName }))
     await waitFor(() => expect(sent.filter((request) => request.path.endsWith('/apply'))).toHaveLength(1))
     expectNoPasswordOrReauth()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -227,18 +233,18 @@ describe('Import never asks for a password or calls reAuth', () => {
       <ImportResultWithUndo result={imported('replace')} stagingId={STAGING_ID} workspaceName={WORKSPACE.name}
         onOpenTeam={vi.fn()} onImportAnother={vi.fn()} onOpenChat={vi.fn()} onStartOver={vi.fn()} onUndone={onUndone} />,
     )
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import', exact: true }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Undo this import?' })
     expectNoPasswordOrReauth()
     expect(sent).toHaveLength(0)
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Undo 1 item', exact: true }))
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Undo 1 item' }))
     await waitFor(() => expect(sent).toHaveLength(1))
     expectNoPasswordOrReauth()
     expect(onUndone).toHaveBeenCalledTimes(0)
     expectNoReauthHeader(sent)
 
     await act(async () => { answer.resolve(json(UNDONE)) })
-    expect(await screen.findByRole('heading', { name: 'Import undone', exact: true })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
     expect(onUndone.mock.calls).toEqual([[]])
     expectNoPasswordOrReauth()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -261,11 +267,11 @@ describe('Import never asks for a password or calls reAuth', () => {
     })
     const onUndone = vi.fn()
     await show(<EarlierImportsBox listImports={listPackageImports} undoImport={undoPackageImport} onUndone={onUndone} now={() => NOW} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import', exact: true }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Undo this import?' })
     expectNoPasswordOrReauth()
     expect(sent.map(({ method, path }) => [method, path])).toEqual([['GET', '/api/v1/packages/imports']])
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Undo 1 item', exact: true }))
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Undo 1 item' }))
     await waitFor(() => expect(sent.filter((request) => request.path.endsWith('/undo'))).toHaveLength(1))
     expectNoPasswordOrReauth()
     expect(onUndone).toHaveBeenCalledTimes(0)
@@ -346,13 +352,15 @@ it('[CA81 addendum/FR-029] unknown-code apply answer (403 reauth_required) shows
   writeImportRecord({ staging_id: STAGING_ID, phase: 'previewed' })
   await show(<ImportConfirmStep stagingId={STAGING_ID} preview={preview('new')} onApplied={onApplied} onBack={vi.fn()} />)
   fireEvent.click(await screen.findByRole('radio', { name: /Replace/ }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Import', exact: true })).toBeEnabled())
+  // Oracle: wireframe v2.6 Confirmation, 6f9979c51 and lead's 5 Dec label
+  // ruling: the single replaced fixture item makes the exact name "Replace 1".
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Replace 1' })).toBeEnabled())
   expect(screen.queryByText(serverError)).toBeNull()
   expect(applyPosts()).toHaveLength(0)
   expect(readImportRecord()?.phase, 'positive control: a real previewed record exists').toBe('previewed')
   expectNoPasswordOrReauth()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Import', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Replace 1' }))
   await waitFor(() => expect(applyPosts()).toHaveLength(1))
   expect(phaseAtDispatch, 'FR-025a: apply_sent is recorded before the POST leaves').toBe('apply_sent')
   expect(readImportRecord()?.phase).toBe('apply_sent')
