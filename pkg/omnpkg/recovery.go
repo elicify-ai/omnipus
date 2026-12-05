@@ -76,7 +76,20 @@ const (
 	RecoveryFinishedMessage   = "import completed at start-up"
 	RecoveryRolledBackMessage = "import rolled back at start-up"
 	RecoveryClosedMessage     = "import found complete at start-up; journal closed"
+	// A journal recovery could not settle (CA ruling 119 addendum A): the
+	// entry names the error kind only, never the raw error text.
+	RecoveryNeedsRunningMessage = "import not settled at start-up: a step needs the running gateway; tried again"
+	RecoveryFailedMessage       = "import not settled at start-up: a step failed; tried again at the next start"
 )
+
+// recoveryFailedMessage is the audit message for a failed recovery: the
+// error kind, never its text (which can name a path or a value).
+func recoveryFailedMessage(err error) string {
+	if errors.Is(err, ErrNeedsRunningGateway) {
+		return RecoveryNeedsRunningMessage
+	}
+	return RecoveryFailedMessage
+}
 
 // RecoveryReport is what one RecoverImports run did. Failed holds the staging
 // IDs whose recovery step failed (kept for the next start, FR-044); Errors
@@ -147,6 +160,10 @@ func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops R
 				rep.Errors = append(rep.Errors, werr)
 			}
 		}
+		// CA ruling 119 addendum A: one audit entry per failed journal per
+		// pass, with the journal state (rollback_incomplete, or committed for
+		// a done import whose closing failed) and the error kind only.
+		ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, recoveryFailedMessage(err), RecoveryLeftovers(j.Items))
 	}
 	if len(j.IDs()) == 0 {
 		// spec-base "item-only journals are valid": a version-2 journal of
