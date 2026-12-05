@@ -74,7 +74,7 @@ func TestListUndoableImports(t *testing.T) {
 		}
 		require.Equal(t, omnpkg.ImportListCommitted, byID[listID1].State, "done is committed")
 		require.Equal(t, omnpkg.ImportListCommitted, byID[listID2].State)
-		require.Equal(t, omnpkg.ImportListUndone, byID[listID3].State, "a finished person undo")
+		require.Equal(t, omnpkg.ImportListPartlyUndone, byID[listID3].State, "O-77/O-80: a finished person undo with a kept item")
 		require.Equal(t, omnpkg.ImportListApplying, byID[listID4].State, "a person undo is running")
 		require.Equal(t, omnpkg.ImportListApplying, byID[listID5].State, "an incomplete person undo is finished at the next start")
 		require.Equal(t, now.Add(-48*time.Hour), byID[listID1].ImportedAt)
@@ -115,7 +115,13 @@ func TestListUndoableImports(t *testing.T) {
 
 		got, skipped, err := omnpkg.ListUndoableImports(base, now)
 		require.NoError(t, err)
-		require.Empty(t, got)
+		require.Equal(t, []omnpkg.ImportSummary{{
+			ID:         listID1,
+			ImportedAt: now.Add(-omnpkg.UndoWindow),
+			UndoUntil:  now,
+			State:      omnpkg.ImportListExpired,
+			Counts:     map[string]int{"agent": 2, "skill": 2, "connector": 1},
+		}}, got, "O-79/O-80/O-81: at undo_until only the expired import remains listed; every other fixture stays excluded")
 		require.Empty(t, skipped)
 	})
 
