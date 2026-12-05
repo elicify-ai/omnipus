@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
@@ -199,8 +200,46 @@ func (h *packageHost) CredentialNames() ([]string, error) {
 	return names, nil
 }
 
+// DeleteCredentials makes the named credentials absent from the running
+// credential store, one Store.Delete per distinct name (CA ruling 113): a
+// name already missing counts as removed, a repeated name is handled once,
+// an empty list writes nothing and answers none. Done when every named
+// credential is absent afterwards, even if this call removed none. A
+// program-owned name stops the call with the store's ProgramOwnedError, as
+// any other store error does: none when nothing was removed before it,
+// unknown when some names were already removed (partial batch, not ruled;
+// the caller treats anything but done as left for all names).
 func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, error) {
-	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+	if len(names) == 0 {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, nil
+	}
+	store := h.a.credStore
+	if store == nil {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNoCredentialStore
+	}
+	seen := make(map[string]bool, len(names))
+	removed := 0
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		err := store.Delete(name)
+		var missing *credentials.NotFoundError
+		switch {
+		case err == nil:
+			removed++
+		case errors.As(err, &missing):
+			// Already absent: counts as removed (CA ruling 113).
+		default:
+			persistence := omnpkg.PersistenceNone
+			if removed > 0 {
+				persistence = omnpkg.PersistenceUnknown
+			}
+			return omnpkg.WriteResult{Persistence: persistence}, fmt.Errorf("delete credential %q: %w", name, err)
+		}
+	}
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
 }
 
 // CredentialInUse answers in use with not_built until BE3 wires it to
