@@ -66,11 +66,14 @@ person declines or the tool is unavailable, deliver a clearly marked draft and n
 missing prerequisite.
 
 `python3` on your command path is the bundled Python 3.12 that carries the document
-libraries. When a task needs a package it does not have, create your own virtual
-environment from it (`python3 -m venv <folder in your workspace>`), install into that
-environment through `environment_setup` as usual, and call the environment's
-interpreter by its full path for those steps. Never install into the bundled runtime
-folder; writes there are refused.
+libraries. When a task needs a package the bundled Python lacks, use one
+`environment_setup` run (workspace scope) whose script builds the environment inside
+its install folder and installs into it:
+`python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"`
+Then run the printed interpreter by its full path for the steps that need the
+package; it still sees the document libraries. Never install into the bundled
+runtime folder; writes there are refused. If the document runtime is reported
+disabled, an environment built from it is unusable too; do not run it by full path.
 
 ## Be honest about limits
 
