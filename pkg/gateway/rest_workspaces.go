@@ -26,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
@@ -54,6 +55,21 @@ func validWorkspaceID(id string) bool {
 // test pass locally (uid 1000) and fail in CI. Mirrors the same seam in
 // pkg/session/unified.go.
 var removeAllFn = os.RemoveAll
+
+// Seams of the hard delete stage (base U2h; B6T-12 lock and call order),
+// the same pattern as removeAllFn (CA ruling 120). Only test code assigns
+// them; a test that swaps one restores it with t.Cleanup and does not run
+// in parallel.
+var (
+	// test seam, production value is workspace.LockID
+	workspaceDeleteLockFn = workspace.LockID
+	// test seam, production value is deleteTasksForWorkspace
+	deleteWorkspaceTasksFn = deleteTasksForWorkspace
+	// test seam, production value is unbindChannelInstancesForWorkspace
+	unbindWorkspaceChannelsFn = unbindChannelInstancesForWorkspace
+	// test seam, production value is fileutil.RemoveLocked
+	removeWorkspaceRecordFn = fileutil.RemoveLocked
+)
 
 // defaultWorkspaceSeedMu serializes concurrent calls to ensureDefaultWorkspace
 // (e.g. from two racing gateway boots) so exactly one default workspace is created.
@@ -1615,12 +1631,20 @@ type restAPIHandleWorkspaceDelete struct {
 	mediaCascadeFailed bool
 	dirRemoveFailed    bool
 	mainsReleaseFailed bool
+	// expectedRevision is the combined revision an import's Undo expects
+	// (B6 D6-11); "" for every ordinary delete. checkBeforeRemoval compares
+	// it inside removeRecord's LockID hold.
+	expectedRevision string
+	// guardErr is why removeRecord refused an import's Undo inside its hold
+	// (errors.Is omnpkg.ErrChangedSinceApproval under a person-undo guard);
+	// nothing was removed when it is set.
+	guardErr error
 }
 
 func (a *restAPI) handleWorkspaceDelete(w http.ResponseWriter, r *http.Request, id string) {
 	rd := &restAPIHandleWorkspaceDelete{a: a, w: w, r: r, id: id}
 
-	if rd.removeRecord() {
+	if rd.removeRecord(nil) {
 		return
 	}
 
@@ -1634,7 +1658,7 @@ func (a *restAPI) handleWorkspaceDelete(w http.ResponseWriter, r *http.Request, 
 }
 
 // removeRecord validates and removes the workspace record after completing hard cascades under its lock.
-func (rd *restAPIHandleWorkspaceDelete) removeRecord() bool {
+func (rd *restAPIHandleWorkspaceDelete) removeRecord(guard *omnpkg.UndoGuard) bool {
 	if err := validateEntityID(rd.id); err != nil {
 		jsonErr(rd.w, http.StatusBadRequest, "invalid workspace ID")
 		return true
@@ -1656,7 +1680,7 @@ func (rd *restAPIHandleWorkspaceDelete) removeRecord() bool {
 	// holding the lock across a potentially multi-second directory RemoveAll
 	// plus config/credential rewrites, which could otherwise block a
 	// shard-colliding kickoff's WS readLoop for no correctness benefit.
-	unlock := workspace.LockID(rd.id)
+	unlock := workspaceDeleteLockFn(rd.id)
 
 	state, err := workspace.CheckRevisionLocked(rd.a.homePath, rd.id, rd.r.URL.Query().Get("revision"))
 	if err != nil {
@@ -1682,10 +1706,21 @@ func (rd *restAPIHandleWorkspaceDelete) removeRecord() bool {
 		return true
 	}
 
+	// An import's Undo (base U2h, I41): the person-undo guard, or the
+	// expected combined revision, is checked inside this hold, after the
+	// revision check and before the first destructive step. A refusal
+	// removes nothing. Ordinary deletes pass nil and set no revision.
+	if err := rd.checkBeforeRemoval(guard); err != nil {
+		unlock()
+		rd.guardErr = err
+		jsonErr(rd.w, http.StatusConflict, "workspace changed since the undo was approved")
+		return true
+	}
+
 	// HARD cascade step (gates the delete — must stay under the lock, before
 	// the workspace file is removed): a task-scan failure aborts the whole
 	// delete with 500.
-	if err := deleteTasksForWorkspace(rd.a.homePath, rd.id); err != nil {
+	if err := deleteWorkspaceTasksFn(rd.a.homePath, rd.id); err != nil {
 		unlock()
 		logsafeError("rest: delete workspace: cascade tasks", "id", rd.id, "error", err)
 		jsonErr(rd.w, http.StatusInternalServerError, "failed to scan tasks for cascade delete")
@@ -1698,7 +1733,7 @@ func (rd *restAPIHandleWorkspaceDelete) removeRecord() bool {
 	// workspace file. If this config write fails the delete aborts with 500,
 	// leaving the workspace + bindings fully consistent (no orphan). Ordering
 	// guarantee: config unbind → workspace file delete.
-	if _, err := unbindChannelInstancesForWorkspace(rd.a, rd.id); err != nil {
+	if _, err := unbindWorkspaceChannelsFn(rd.a, rd.id); err != nil {
 		unlock()
 		logsafeError("rest: delete workspace: cascade channel unbind", "id", rd.id, "error_type", fmt.Sprintf("%T", err))
 		if writeRequestRefusal(rd.w, err) {
@@ -1713,7 +1748,7 @@ func (rd *restAPIHandleWorkspaceDelete) removeRecord() bool {
 	// RemoveLocked takes the record's sidecar lock (the lock every writer of
 	// the record takes) and removes the sidecar with the record.
 	path := filepath.Join(rd.a.homePath, "workspaces", rd.id+".json")
-	if err := fileutil.RemoveLocked(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := removeWorkspaceRecordFn(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		unlock()
 		logsafeError("rest: delete workspace: remove file", "id", rd.id, "error", err)
 		jsonErr(rd.w, http.StatusInternalServerError, "internal server error")
@@ -1846,7 +1881,9 @@ func (rd *restAPIHandleWorkspaceDelete) removeMediaAndDirectory() {
 	// unattributable regardless of who was actually authenticated. The hook
 	// opens a fresh library instance because the original lib (if any) was
 	// held by the request scope, not the delete handler's scope.
-	rd.actor = rd.a.callerIdentity(rd.r).Username
+	if rd.actor == "" {
+		rd.actor = rd.a.callerIdentity(rd.r).Username
+	}
 	rd.mediaCascadeFailed = false
 	if hookErr := workspace.WorkspaceDeleteHook(rd.a.homePath, rd.id, rd.actor, rd.a.auditor); hookErr != nil {
 		if errors.Is(hookErr, workspace.ErrCascadeStraggler) {

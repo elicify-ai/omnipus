@@ -119,14 +119,16 @@ func (w *packageWorkspaceAccess) ValidateDelegation(team map[string]bool, edges 
 	return kept, nil
 }
 
-// DeleteWorkspace: the delete stages in place with the cleanup manifest and
-// the person-undo guard (B6 r8 D6-12, B6W-19, base U2h, I41) follow in the
-// undo commit of the workspace-kinds lane; until then not_built.
+// DeleteWorkspace runs the existing workspace delete stages in place with
+// the cleanup manifest and the person-undo guard, then verifies every stage
+// by ID (B6 D6-12, B6W-19, RQ2; base U2h, I41). At boot it answers
+// ErrNeedsRunningGateway before any stage (CA rulings 108 Q2, 110).
 func (w *packageWorkspaceAccess) DeleteWorkspace(ctx context.Context, id, expectedRevision string, manifest []string, guard *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error) {
-	if err := w.deps().needsRunning(); err != nil {
+	d := w.deps()
+	if err := d.needsRunning(); err != nil {
 		return omnpkg.WorkspaceDeleteOutcome{}, err
 	}
-	return omnpkg.WorkspaceDeleteOutcome{}, errPackageNotBuilt
+	return w.deleteWorkspace(ctx, d.api, id, expectedRevision, manifest, guard)
 }
 
 // WorkspaceFootprint: the person-undo footprint from the delete stages'
