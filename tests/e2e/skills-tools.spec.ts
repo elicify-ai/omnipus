@@ -376,6 +376,113 @@ test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no
   }
 })
 
+// FR-051; CA 4 Dec 17:31Z: service-header touch regions must not overlap
+// at roots 12 and 14. Geometry consumes the unchanged shared matcher; actual
+// elementFromPoint ownership prevents a nominal pseudo-layer size false green.
+// Production spacing-removal mutant and proof-of-failability defer to CHECK.
+test('S-68 overlap: service-header tap regions stay separate and the switch owns its 44x44 square at roots 12 and 14', async ({ browser, native }, info) => {
+  await inventory(native, [['f24-phone', 'tools']])
+  await github(native)
+  const context = await browser.newContext({
+    storageState: await native.gateway.browserStorageState(),
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+  })
+  const page = await context.newPage()
+  let originalStyle: string | null | undefined
+  try {
+    await openPage(page, native, 'External tools')
+    await disclose(page, header('github'))
+    originalStyle = await page.evaluate(() => document.documentElement.getAttribute('style'))
+    expect(await page.evaluate(() => ({ width: innerWidth, height: innerHeight,
+      coarse: matchMedia('(pointer: coarse)').matches, touch: navigator.maxTouchPoints > 0 })),
+    'FR-051 instrument: an actual 390x844 touch phone').toEqual({ width: 390, height: 844, coarse: true, touch: true })
+    const serviceHeader = service(page, 'github').locator(':scope > div').first()
+    await expect(serviceHeader.getByRole('switch', { name: 'github on', exact: true })).toHaveCount(1)
+    for (const name of ['Test github', 'Edit github', 'Remove github']) {
+      await expect(serviceHeader.getByRole('button', { name, exact: true })).toBeVisible()
+    }
+    await expect(serviceHeader.getByRole('button', { name: header('github') })).toBeVisible()
+    await expect(serviceHeader.getByRole('button', { name: /^Set all 5\b/ })).toBeVisible()
+    for (const rootPx of [12, 14]) {
+      await page.evaluate((size) => document.documentElement.style.setProperty('--user-font-size', `${size}px`), rootPx)
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize),
+        `instrument: root ${rootPx} is actually applied`).toBe(`${rootPx}px`)
+      const measurements = await serviceHeader.evaluate(measureFr070TouchTargets)
+      // Six distinct controls: disclosure, switch, Test, Edit, Remove, Set all.
+      expect(measurements.length, `root ${rootPx}: complete service header, not an empty pair scan`).toBe(6)
+      expect(measurements.filter(({ width, height }) => width < 44 || height < 44),
+        `FR-051 root ${rootPx}: every header control has the minimum tap area`).toEqual([])
+      const geometry = await serviceHeader.evaluate((root, measured) => {
+        const elements = [...root.querySelectorAll<HTMLButtonElement>('button')]
+          .filter((element) => element.checkVisibility() && !element.closest('[inert]'))
+        if (elements.length !== measured.length) throw new Error('BLOCKED: header node/matcher census differs')
+        const regions = elements.map((element) => {
+          const name = element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName
+          const matches = measured.filter((item) => item.name === name)
+          if (matches.length !== 1) throw new Error(`BLOCKED: header matcher must identify ${name} exactly once`)
+          const { width, height } = matches[0]
+          const drawn = element.getBoundingClientRect()
+          return { name, left: drawn.x + drawn.width / 2 - width / 2,
+            top: drawn.y + drawn.height / 2 - height / 2, width, height }
+        })
+        const intersections = []
+        for (let i = 0; i < regions.length; i++) {
+          for (let j = i + 1; j < regions.length; j++) {
+            const a = regions[i], b = regions[j]
+            const width = Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left)
+            const height = Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top)
+            if (width > 0 && height > 0) intersections.push({ first: a.name, second: b.name, width, height })
+          }
+        }
+        const switches = elements.filter((element) => element.getAttribute('role') === 'switch' && element.getAttribute('aria-label') === 'github on')
+        if (switches.length !== 1) throw new Error('BLOCKED: physical probe must identify the actual github switch')
+        const target = switches[0], drawn = target.getBoundingClientRect()
+        const minimum = 44, step = 0.5 // FR-051 minimum; physical grid, not a CSS-size substitute.
+        const box = { left: drawn.x + drawn.width / 2 - minimum / 2,
+          top: drawn.y + drawn.height / 2 - minimum / 2, width: minimum, height: minimum }
+        const sample = (x: number, y: number) => {
+          const hit = document.elementFromPoint(x, y)
+          const owner = hit?.closest('button, a[href], input, select, textarea, [role="switch"]')
+          return { x, y, target: hit !== null && (hit === target || target.contains(hit)),
+            hit: hit?.tagName ?? null, owner: owner?.getAttribute('aria-label') ?? owner?.textContent?.trim() ?? null }
+        }
+        const interior = []
+        for (let y = step / 2; y < minimum; y += step) {
+          for (let x = step / 2; x < minimum; x += step) interior.push(sample(box.left + x, box.top + y))
+        }
+        const edge = [], epsilon = 0.001
+        for (let offset = epsilon; offset < minimum; offset += step) {
+          edge.push(sample(box.left + offset, box.top + epsilon), sample(box.left + offset, box.top + minimum - epsilon),
+            sample(box.left + epsilon, box.top + offset), sample(box.left + minimum - epsilon, box.top + offset))
+        }
+        return { regions, intersections, box, interior, edge,
+          misses: [...interior, ...edge].filter((point) => !point.target),
+          centre: sample(drawn.x + drawn.width / 2, drawn.y + drawn.height / 2),
+          background: sample(1, innerHeight - 1) }
+      }, measurements)
+      await info.attach(`S68-overlap-root-${rootPx}`, { contentType: 'application/json', body: Buffer.from(JSON.stringify(geometry)) })
+      expect(geometry.regions.map(({ name }) => name).sort(), `root ${rootPx}: six real, named header controls`).toEqual(measurements.map(({ name }) => name).sort())
+      expect(geometry.intersections, `CA 17:31Z root ${rootPx}: neighbouring header tap regions do not intersect`).toEqual([])
+      expect({ centre: geometry.centre.target, background: geometry.background.target },
+        `root ${rootPx}: physical probe distinguishes the switch from background`).toEqual({ centre: true, background: false })
+      expect({ interior: geometry.interior.length, edge: geometry.edge.length },
+        `root ${rootPx}: full 0.5px interior grid plus all four near-edge scans executed`).toEqual({ interior: 7744, edge: 352 })
+      expect(geometry.misses, `FR-051 root ${rootPx}: the entire sampled 44x44 minimum square belongs to the switch, not a neighbour`).toEqual([])
+    }
+  } catch (error) {
+    await info.attach('F24-native-browser-failure', { contentType: 'image/png', body: await page.screenshot({ fullPage: true }) })
+    throw error
+  } finally {
+    try {
+      if (originalStyle !== undefined) await page.evaluate((style) => {
+        if (style === null) document.documentElement.removeAttribute('style')
+        else document.documentElement.setAttribute('style', style)
+      }, originalStyle)
+    } finally { await context.close() }
+  }
+})
+
 test('S-69 actual Tab then Enter chooses Ask on bash and the live status announces Saved', async ({ page, native }) => {
   const input: PermissionSettingsPatch = { policies: { bash: 'allow' } }
   await nativeWrite(native, 'PATCH', '/api/v1/security/permissions', input, wire.PermissionSettings)
