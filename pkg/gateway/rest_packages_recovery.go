@@ -57,7 +57,7 @@ func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
 		opt(&deps)
 	}
 	deps.configWriter = bootConfigWriter(deps.configPath, cfg)
-	recoverImportsWith(ctx, home, cfg, deps, auditWrite, func() (systools.AgentSessionStore, error) {
+	recoverImportsWith(ctx, 1, home, cfg, deps, auditWrite, func() (systools.AgentSessionStore, error) {
 		store, err := agent.SharedSessionStoreFor(cfg)
 		if err != nil {
 			return nil, err
@@ -79,18 +79,19 @@ func withBootCredentials(store *credentials.Store) bootRecoveryOption {
 	return func(d *packageHostDeps) { d.creds = store }
 }
 
-// recoverImportsWith is bootRecoverImports with the Host deps of the undo
-// (without journal folder and run, which HostFor adds per journal) and the
-// session store the removal of a published agent uses.
-func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
+// recoverImportsWith is bootRecoverImports with the recovery pass (1 before
+// the roster, 2 before the listener; CA ruling 119), the Host deps of the
+// undo (without journal folder and run, which HostFor adds per journal) and
+// the session store the removal of a published agent uses.
+func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.Config,
 	hostDeps packageHostDeps, auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
 ) {
-	ops := &packageRecoveryOps{home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
+	ops := &packageRecoveryOps{pass: pass, home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
 	for _, err := range rep.Errors {
-		slog.Error("packages: start-up recovery step failed; it runs again at the next start", "error", err)
+		slog.Error("packages: start-up recovery step failed; it runs again at the next start", "pass", pass, "error", err)
 	}
 	// WARN when recovery finished or rolled back an import: the shipped
 	// gateway.log_level is warn, and an operator must see that an interrupted
@@ -100,7 +101,7 @@ func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
 		level = slog.LevelWarn
 	}
 	if n := len(rep.Finished) + len(rep.RolledBack) + len(rep.OrphansRemoved) + len(rep.Failed); n > 0 {
-		slog.Log(ctx, level, "packages: start-up recovery", "finished", rep.Finished, "rolled_back", rep.RolledBack,
+		slog.Log(ctx, level, "packages: start-up recovery", "pass", pass, "finished", rep.Finished, "rolled_back", rep.RolledBack,
 			"orphans_removed", rep.OrphansRemoved, "failed", rep.Failed)
 	}
 }
@@ -109,10 +110,31 @@ func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
 // (FR-062). It returns an error only when ctx is already done; a recovery
 // failure never aborts boot.
 func (a *restAPI) recoverImportsBeforeRoster(ctx context.Context) error {
+	return a.recoverImportsPass(ctx, 1)
+}
+
+// recoverImportsBeforeListener is start-up recovery pass 2 (CA rulings 115
+// and 119; spec-b6 RQ2, BASE J3): once, after the gateway services and the
+// REST API exist and before the HTTP listener accepts a request, the same
+// recovery runs again with the running gateway, over every journal still
+// unfinished after pass 1. A step that answered ErrNeedsRunningGateway at
+// boot (a workspace delete, for example) can run now; a journal that fails
+// again stays rollback_incomplete for the next start. There is no third
+// pass. It never fails boot.
+func (a *restAPI) recoverImportsBeforeListener(ctx context.Context) {
+	if err := a.recoverImportsPass(ctx, 2); err != nil {
+		slog.Warn("packages: start-up recovery pass 2 did not run", "error", err)
+	}
+}
+
+// recoverImportsPass runs one start-up recovery pass on this gateway's home
+// with the running gateway's Host deps. It returns an error only when ctx is
+// already done.
+func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
+	recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
 		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
@@ -135,6 +157,9 @@ func (a *restAPI) bootImportsThenRoster(ctx context.Context) ([]string, error) {
 // packageRecoveryOps is omnpkg.RecoveryOps over the agent store, the shared
 // workspace join/leave and the audit log.
 type packageRecoveryOps struct {
+	// pass is the start-up recovery pass: 1 before the roster, 2 before the
+	// listener (CA ruling 119).
+	pass int
 	home string
 	cfg  *config.Config
 	// hostDeps are the deps of the Host HostFor builds per journal.
@@ -295,6 +320,10 @@ func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message str
 	fields := map[string]any{"outcome": outcome, "staging_id": stagingID, "message": message}
 	if count > 0 {
 		fields["leftovers"], fields["leftover_count"] = append([]string{}, listed...), count
+	}
+	// CA ruling 119: an entry written by pass 2 says so.
+	if o.pass == 2 {
+		fields["pass"] = 2
 	}
 	// CA ruling 114: the credentials this recovery's undo deleted, names only.
 	if names := o.hosts[stagingID].credentialsDeleted(); names != "" {
