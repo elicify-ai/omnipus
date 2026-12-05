@@ -14,19 +14,12 @@
 // RED today: the badge carries native disabled (not aria-disabled), never
 // receives focus, and no tooltip bubble exists on hover/focus/click.
 //
-// Second pin (steer, lane A FE run3 finding, facts
-// /workspace/logs/skills-tools-1519f/fix-r8/visual/run3/, screenshot
-// r8c-390-v4-lock-tooltip-tap.png): TAPPING a locked badge must LEAVE the
-// reason tooltip open — spec line 1029 "its tooltip reason opens on hover,
-// keyboard focus and tap"; ST-31 line 2641 "the tooltip opens on tap and on
-// focus". Today the locked badge's own onClick sets the controlled tooltip
-// open, but the kit TooltipTrigger composes its own onClick with
-// context.onClose (node_modules @radix-ui/react-tooltip 1.2.14:
-// `onClick: composeEventHandlers(props.onClick, context.onClose)`), which
-// closes the tooltip in the same event that opened it. The badge holds the
-// open state (lane A's controlled-open plan), so the one-line fix is
-// event.preventDefault() in the locked click handler — lane A FE's to build;
-// never edited here.
+// Tap regression: the same spec requires the reason to remain open after
+// a tap, including the compatibility mouse/focus events a touch tap sends.
+// A click on a never-focused, closed badge is a passing control, NOT proof
+// of the reported click-close defect: Radix ignores a controlled close when
+// its rendered open prop is already false. The focus-before-click path must
+// be driven separately. The oracle below remains the spec, not Radix code.
 import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { RegistryTool } from '@/lib/api'
@@ -162,9 +155,38 @@ describe('V-4/ST-31 — a tap on a locked badge LEAVES the reason tooltip open',
     // tap". ST-31 line 2641: "the tooltip opens on tap and on focus".
     touchTap(trigger)
 
-    const why = 'ST-31: a touch tap on the locked badge must leave the reason tooltip open. The kit TooltipTrigger composes context.onClose into onClick (composeEventHandlers(props.onClick, context.onClose), @radix-ui/react-tooltip 1.2.14), and Slot runs the badge handler first, so a locked onClick that only calls setReasonOpen(true) is undone unless it calls event.preventDefault() before the kit handler sees the event (lane A FE run3, r8c-390-v4-lock-tooltip-tap.png). A data-state="closed" bubble left mounted does not count'
-    expectReasonOpen(ASK_SENTENCE, why)
+    expectReasonOpen(ASK_SENTENCE, 'ST-31: a first touch tap without focus opens the reason; this passing control alone does not pin the click-close regression')
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expectReasonOpen(ASK_SENTENCE, 'ST-31: the tooltip opened by the tap is still open after the event loop settles')
+  })
+
+  it('a touch tap with compatibility focus leaves the reason open after click and never changes the locked value', async () => {
+    const onChange = vi.fn()
+    render(
+      <PolicyBadge policy="allow" onClick={onChange} active={false} lockedReason={ASK_SENTENCE} />,
+    )
+    const trigger = screen.getByRole('button', { name: /^allow$/i })
+    expect(screen.queryByRole('tooltip'), 'the touch sequence starts with no tooltip').toBeNull()
+    expect(document.activeElement, 'the touch sequence starts without keyboard focus').not.toBe(trigger)
+
+    // A touchscreen tap sends compatibility mouse events after pointerup.
+    // jsdom does not implement their default focus action, so perform it
+    // explicitly, just as a browser does between mousedown and mouseup.
+    // No hover is sent. Focus must finish before the following click.
+    fireEvent.pointerDown(trigger, { pointerType: 'touch', pointerId: 1, isPrimary: true })
+    fireEvent.pointerUp(trigger, { pointerType: 'touch', pointerId: 1, isPrimary: true })
+    fireEvent.mouseDown(trigger)
+    act(() => trigger.focus())
+    expect(document.activeElement, 'the compatibility mouse event focuses the badge').toBe(trigger)
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: focus opens the reason before the touch click')
+    fireEvent.mouseUp(trigger)
+    fireEvent.click(trigger, { pointerType: 'touch', pointerId: 1, isPrimary: true })
+
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: the touch click must leave its reason OPEN, not close the reason opened by focus')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: the reason remains open after the touch event loop settles')
+    expect(onChange, 'a locked tap never edits the permission').not.toHaveBeenCalled()
+    expect(trigger).toHaveAttribute('aria-disabled', 'true')
+    expect(trigger).toHaveAttribute('aria-pressed', 'false')
   })
 })

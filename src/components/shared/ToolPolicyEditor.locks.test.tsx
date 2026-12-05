@@ -103,12 +103,17 @@ async function expectLockedFocusable(
   control.focus()
   expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
     .toBe(control)
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.click(control)
   expect(onChange, `${when}: a click on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control, 'a locked permission still receives real focus').toHaveFocus()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.keyboard('{Enter}')
   expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.keyboard(' ')
   expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
 }
 
 describe('ToolPolicyEditor — global locks (order 22)', () => {
@@ -323,4 +328,108 @@ describe('ToolPolicyEditor — Skills group (order 22: S-22, S-24)', () => {
       within(group).getByText("No skills granted. Grant skills on this agent's Skills tab."),
     ).toBeInTheDocument()
   })
+})
+
+// Preserve e5's original pointer-first cases independently of the re-aim's explicit-focus path.
+describe('e5 preserved pointer-first fixture and assertions', () => {
+function mountEditor(
+  value: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
+  globalPolicies: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
+  onChange: (next: { policies: Record<string, 'allow' | 'ask' | 'deny'> }) => void = () => {},
+) {
+  return render(
+    <ToolPolicyEditor
+      tools={tools}
+      value={value}
+      globalPolicies={globalPolicies}
+      onChange={onChange}
+    />,
+  )
+}
+
+// The category groups start collapsed (ToolPolicyEditor's per-category
+// DisclosureRow); expand the Files group the way a person does — through its
+// disclosure control (CHECK round 1 F4; the editor's category label for
+// 'file' is "Files").
+async function expandFilesCategory() {
+  const user = userEvent.setup()
+  const trigger = screen
+    .getAllByRole('button', { name: /^files/i })
+    .find((b) => b.getAttribute('aria-expanded') !== undefined)
+  if (trigger && trigger.getAttribute('aria-expanded') === 'false') {
+    await user.click(trigger)
+  }
+}
+
+// The write_file row, scoped with `within` so no other control can satisfy
+// the query (CHECK round 1 F4).
+function fileRow() {
+  return within(screen.getByTestId('tool-row-write_file'))
+}
+
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+// FR-023/S-19: preserve focusability AND observe inert pointer/keyboard input.
+// Row 6 keeps its existing explicit click/no-write proof and body unchanged.
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+describe('ToolPolicyEditor — global locks (order 22)', () => {
+  it('S-19/D1#3: an agent Allow under a global Ask is disabled with the Ask tooltip', async () => {
+    const onChange = vi.fn()
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } }, onChange)
+    await expandFilesCategory()
+    const allow = fileRow().getByRole('button', { name: /^allow$/i })
+    await expectLockedFocusableAndInert(allow, onChange)
+    expect(allow).toHaveAccessibleDescription(/the global setting is ask/i)
+  })
+
+  it('S-19/D1#4: an agent Allow under a global Deny is disabled with the Deny tooltip', async () => {
+    const onChange = vi.fn()
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'deny' } }, onChange)
+    await expandFilesCategory()
+    const allow = fileRow().getByRole('button', { name: /^allow$/i })
+    await expectLockedFocusableAndInert(allow, onChange)
+    expect(allow).toHaveAccessibleDescription(/the global setting is deny/i)
+  })
+
+  it('S-22 screen half (D1 row 8): a disabled looser control is observed to never change the value', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } }, onChange)
+    await expandFilesCategory()
+    const allow = fileRow().getByRole('button', { name: /^allow$/i })
+    await user.click(allow)
+    // The no-op is OBSERVED, not inferred: the click fires no change and the
+    // stored looser value is kept, never widened silently through the lock.
+    expect(onChange).not.toHaveBeenCalled()
+    expectLockedFocusable(fileRow().getByRole('button', { name: /^allow$/i }))
+  })
+
+  it('FR-023: the tooltip names where to change it', async () => {
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } })
+    await expandFilesCategory()
+    const allow = fileRow().getByRole('button', { name: /^allow$/i })
+    expect(allow).toHaveAccessibleDescription(/skills & tools/i)
+  })
+})
+
+
 })

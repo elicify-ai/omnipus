@@ -79,12 +79,17 @@ async function expectLockedFocusable(
   control.focus()
   expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
     .toBe(control)
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.click(control)
   expect(onChange, `${when}: a click on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control, 'a locked permission still receives real focus').toHaveFocus()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.keyboard('{Enter}')
   expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   await user.keyboard(' ')
   expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
   // OPEN state (spec line 1031): while the reason is open, the trigger is
   // described by the open tooltip's content id BESIDE the sr-only sentence
   // span — the open half of "referenced by aria-describedby".
@@ -171,4 +176,115 @@ describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order
     const emailLink = within(emailRow).getByRole('link', { name: 'Change the global setting' })
     expect(emailLink).toBeInTheDocument()
   })
+})
+
+// Preserve e5's original pointer-first cases independently of the re-aim's explicit-focus path.
+describe('e5 preserved pointer-first fixture and assertions', () => {
+function mountEditor(
+  value: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
+  globalPolicies: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
+) {
+  const onChange = vi.fn()
+  const view = render(
+    <ToolPolicyEditor tools={tools} value={value} globalPolicies={globalPolicies} onChange={onChange} />,
+  )
+  return { ...view, onChange }
+}
+
+// The category groups start collapsed (ToolPolicyEditor's per-category
+// DisclosureRow); expand both fixtures' groups so the rows render.
+async function expandCategories() {
+  const user = userEvent.setup()
+  for (const name of [/shell/i, /messaging/i]) {
+    const trigger = screen
+      .getAllByRole('button', { name })
+      .find((b) => b.getAttribute('aria-expanded') !== undefined)
+    if (trigger && trigger.getAttribute('aria-expanded') === 'false') {
+      await user.click(trigger)
+    }
+  }
+}
+
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+// Native disabled (toBeDisabled) was the pre-fix shape; it is not the pin.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+// FR-023/S-127: a lock is observed, not inferred from aria-disabled.
+// M3_CLICKTHROUGH preserves that attribute but must fail these no-change pins.
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order 62)', () => {
+  it('S-127: the bash Allow badge under a global Ask carries the Ask sentence', async () => {
+    const { onChange } = mountEditor({ policies: { bash: 'allow' } }, { policies: { bash: 'ask' } })
+    await expandCategories()
+
+    const row = screen.getByTestId('tool-row-bash')
+    const allow = within(row).getByRole('button', { name: /^allow$/i })
+    await expectLockedFocusableAndInert(allow, onChange)
+    await userEvent.setup().keyboard('{Escape}')
+    expect(onChange, 'closing the e5 reason before the exact CLOSED-state description changes nothing').not.toHaveBeenCalled()
+    expect(allow).toHaveAccessibleDescription(
+      'The global setting is Ask. Set it to Allow on Skills & Tools first.',
+    )
+  })
+
+  it('S-127: the send_email Allow badge under a global Deny carries the Deny sentence', async () => {
+    const { onChange } = mountEditor({ policies: { send_email: 'allow' } }, { policies: { send_email: 'deny' } })
+    await expandCategories()
+
+    const row = screen.getByTestId('tool-row-send_email')
+    const allow = within(row).getByRole('button', { name: /^allow$/i })
+    await expectLockedFocusableAndInert(allow, onChange)
+    await userEvent.setup().keyboard('{Escape}')
+    expect(onChange, 'closing the e5 reason before the exact CLOSED-state description changes nothing').not.toHaveBeenCalled()
+    expect(allow).toHaveAccessibleDescription(
+      'The global setting is Deny. Change it on Skills & Tools first.',
+    )
+  })
+
+  it('S-127: the send_email Ask badge is disabled too, with the Deny sentence', async () => {
+    const { onChange } = mountEditor({ policies: { send_email: 'ask' } }, { policies: { send_email: 'deny' } })
+    await expandCategories()
+
+    const row = screen.getByTestId('tool-row-send_email')
+    const ask = within(row).getByRole('button', { name: /^ask$/i })
+    await expectLockedFocusableAndInert(ask, onChange)
+    await userEvent.setup().keyboard('{Escape}')
+    expect(onChange, 'closing the e5 reason before the exact CLOSED-state description changes nothing').not.toHaveBeenCalled()
+    expect(ask).toHaveAccessibleDescription(
+      'The global setting is Deny. Change it on Skills & Tools first.',
+    )
+  })
+
+  it('S-127: each row carries a "Change the global setting" link', async () => {
+    mountEditor({ policies: { bash: 'allow' } }, { policies: { bash: 'ask', send_email: 'deny' } })
+    await expandCategories()
+
+    const bashRow = screen.getByTestId('tool-row-bash')
+    const bashLink = within(bashRow).getByRole('link', { name: 'Change the global setting' })
+    expect(bashLink).toBeInTheDocument()
+
+    const emailRow = screen.getByTestId('tool-row-send_email')
+    const emailLink = within(emailRow).getByRole('link', { name: 'Change the global setting' })
+    expect(emailLink).toBeInTheDocument()
+  })
+})
+
 })
