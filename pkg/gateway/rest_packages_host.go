@@ -188,8 +188,23 @@ func (h *packageHost) IsCoreAgent(id string) bool {
 	return (&packageExportSource{a: h.a}).IsCoreAgent(id)
 }
 
+// RemoveSkillGrants removes slug from every stored agent's grants through
+// the existing skill-delete grant editor (newDeleteGrantEditor, as REST
+// DELETE and edit_skill delete use it). Persistence (I29): done when at
+// least one record was written and nothing failed; none when no record
+// held the grant and nothing failed, or when it failed before any write;
+// unknown when some records were written and others failed.
 func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
-	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+	editor := newDeleteGrantEditor(h.a.homePath)
+	err := editor.RemoveGrant(slug)
+	changed := len(editor.agentsChanged(slug)) > 0
+	switch {
+	case err == nil && changed:
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
+	case err == nil, !changed:
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
+	}
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceUnknown}, err
 }
 
 // Run returns the facts of this request; never nil (r3 I1). Interface
