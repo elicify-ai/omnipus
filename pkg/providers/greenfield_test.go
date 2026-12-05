@@ -568,7 +568,7 @@ func TestGreenfield_ConversionExemptionIsNarrow(t *testing.T) {
 			root: "../config",
 			rel:  "config_file_write.go",
 			lit:  `"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools"`,
-			want: true,
+			want: false,
 		},
 		{
 			name: "the sanctioned literal with one more banned word is machinery",
