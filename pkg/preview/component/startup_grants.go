@@ -16,8 +16,8 @@ import (
 // grant read+execute on (office-preview spec §3.8 BR-2.1, founder Q100 A), in
 // BR-2.1's order: for LibreOffice the registered root (if any; on Linux only
 // one inside Omnipus's own folder, §3.9 OF-4) then the
-// packaged slots in PackagedCandidates order, the same for the PDF renderer,
-// then the omnipus program file itself — never its folder. Every path is real
+// packaged slots in PackagedCandidates order, the same for the PDF renderer
+// and the document Python (P8 §3.2), then the omnipus program file itself — never its folder. Every path is real
 // (symlinks resolved) and listed once.
 //
 // A packaged slot is listed when it exists, whether or not it holds a
@@ -38,7 +38,7 @@ func ConfinementStartupGrants(r *Resolver) (grants []string, notes []string) {
 			grants = append(grants, p)
 		}
 	}
-	for _, kind := range []Kind{KindOffice, KindPDFRenderer} {
+	for _, kind := range Kinds {
 		root, note := registeredStartupRoot(r, kind)
 		if note != "" {
 			notes = append(notes, note)

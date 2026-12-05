@@ -39,8 +39,9 @@ import (
 type Kind string
 
 // The components. KindDocuments is the packaged document Python runtime
-// (P8 design §7.1); phase 1 adds only the name, its slot and folder handling
-// land in WP-1 phase 2.
+// (P8 design §3.2, §7): its slot is "documents", it is protected and granted
+// at confined startup like the other two, and pkg/preview selects it
+// (SelectDocumentRuntime).
 const (
 	KindPDFRenderer Kind = "pdf-renderer"
 	KindOffice      Kind = "office"
@@ -412,12 +413,21 @@ func (r *Resolver) goos() string {
 	return runtime.GOOS
 }
 
-// slotName is the packaged folder name of a kind (§10).
+// Kinds lists every component kind, in the order the protected-folder and
+// startup-grant inventories walk them. A new kind is added here, never as a
+// fall-through in a two-kind switch.
+var Kinds = []Kind{KindOffice, KindPDFRenderer, KindDocuments}
+
+// slotName is the packaged folder name of a kind (§10; P8 §7 install slots).
 func slotName(kind Kind) string {
-	if kind == KindOffice {
+	switch kind {
+	case KindOffice:
 		return "office"
+	case KindDocuments:
+		return "documents"
+	default:
+		return "pdfium"
 	}
-	return "pdfium"
 }
 
 // PackagedCandidates returns the packaged slots for kind, in order (§10,

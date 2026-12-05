@@ -220,6 +220,10 @@ type ExecTool struct {
 	backgroundSweepFn func(ctx context.Context, command, cwd, baseDir string, started time.Time, result *ToolResult) *ToolResult
 
 	documentRuntime *documentruntime.Layout
+	// documentWriters is the source of every agent write authority the
+	// packaged document runtime's per-call writer exclusion checks (P8 §3.3,
+	// SEC-P8-5). Nil refuses the packaged runtime (fail closed).
+	documentWriters func() []component.WriteRoot
 
 	// privateEnv: see ExecToolDeps.PrivateEnv.
 	privateEnv PrivateEnvSource
@@ -240,11 +244,10 @@ func (t *ExecTool) SetDocumentRuntime(layout documentruntime.Layout) {
 
 // SetDocumentWriters installs the source of every agent write authority the
 // per-call writer exclusion of the packaged document runtime checks against
-// (P8 design §7.1 d; SEC-P8-5). A nil source refuses the packaged runtime.
-//
-// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
-// no behaviour. The per-call check lands in WP-1 phase 2.
-func (t *ExecTool) SetDocumentWriters(w func() []component.WriteRoot) {}
+// (P8 design §7.1 d; SEC-P8-5). It is read on every call, so new grants and
+// configuration reloads apply without a restart. A nil source refuses the
+// packaged runtime.
+func (t *ExecTool) SetDocumentWriters(w func() []component.WriteRoot) { t.documentWriters = w }
 
 // GodModeForTest exposes the resolved god-mode flag for white-box testing.
 // Kept as a production method because pkg/agent tests require cross-package
@@ -545,7 +548,7 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	var perm *shellPermissionResult
 	if !isDocumentProbe {
 		var permErr *ToolResult
-		perm, permErr = t.enforceShellPermissionMode(withTurnPrograms(ctx, turnPrograms), command)
+		perm, permErr = t.enforceShellPermissionMode(withShellRunCWD(withTurnPrograms(ctx, turnPrograms), cwd), command)
 		if permErr != nil {
 			t.emitAudit(ctx, command, cwd, audit.DecisionDeny)
 			return permErr
@@ -593,7 +596,7 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// their allowances can ride INTO the denial — normal mode through
 	// turnKernelPolicy, the God floor through ResolveLimits — never appended
 	// to a finished one.
-	docLayer := t.documentEnvTurn(baseDir)
+	docLayer := t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), perm.grants())
 	rtLayer, rtErr := runtimeEnvTurn(baseDir)
 	// Truthful readiness reporting: a broken optional layer never blocks the
 	// command, but it is never silent either (coordinator ruling). The doc

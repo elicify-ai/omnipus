@@ -110,6 +110,8 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 
 **Skill installs ask by default.** On a new installation the global policy for `install_skill` is Ask, so a person approves each install (it still asks under Auto-approve). An installation that already saved Allow keeps it.
 
+**`environment_setup` downloads go through Omnipus's network proxy.** A setup run (outside God Mode) is pointed at the same local proxy as `bash`, and the proxy lets it reach the hosts on its list (`sandbox.egress_allow_list`; see [Sandbox configuration](operations/sandbox-config.md)). Python package hosts such as `pypi.org` are not on the default list, so the proxy refuses a `pip install` unless you add them. Where the installer's document Python is present, the common document libraries come with it, so most document work needs no setup run.
+
 **Shell access is unchanged.** A new custom Main or Worker starts with `bash` Off; the shipped global ceiling is Ask. Built-in agents retain their deliberate shell settings, including Jim's Deny. External command-line workers still use their own tool and safety settings internally; this table controls Omnipus tools, not the external program.
 
 The five ordinary built-in agents receive at least their kind's positive defaults: Mia and Jim use the Main core; Planner, Researcher and General Purpose use the Worker core. They retain their role-specific extras, including the specialists' existing task or memory tools. Omnipus, Judge and Plan Supervisor are excluded from these role changes and keep their existing per-agent tool sets. Global policies still apply to them.

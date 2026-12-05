@@ -306,6 +306,10 @@ func (nai *newAgentInstance) registerTools() {
 		// runtime view and no role is excluded by construction. Policy — not
 		// registration — decides who can invoke what.
 		layout, layoutErr := documentruntime.ResolveLayout(config.OmnipusHomeDir(), documentruntime.ManifestRevision, "shared")
+		if layoutErr == nil {
+			// P8 §7.1 d: the verified packaged document Python, or zero.
+			layout.Packaged = selectPackagedDocumentRuntime(nai.cfg)
+		}
 		if layoutErr != nil {
 			logger.ErrorCF("agent", "Failed to resolve document runtime", map[string]any{"error": layoutErr.Error()})
 		} else if _, provisionErr := documentruntime.ProvisionFirstParty(layout); provisionErr != nil {

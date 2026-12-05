@@ -26,8 +26,12 @@ Settings compares each draft with the saved sandbox configuration. A successful 
     "egress_allow_cidrs": [],
     "egress_allow_list": [
       "registry.npmjs.org",
+      "*.npmjs.org",
+      "*.npmjs.com",
       "github.com",
-      "raw.githubusercontent.com"
+      "raw.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org"
     ],
     "max_concurrent_dev_servers": 4,
     "max_concurrent_builds": 2,
@@ -49,13 +53,13 @@ Field reference (defaults applied by the boot validator when the field is omitte
 | `ssrf.enabled` | `false` | Activates SSRF protection on gateway-controlled HTTP clients. When on, a provider address is checked on every save, with or without an API key, and a refused address now returns the plain-words 422 texts listed in [Providers and models](../providers-and-models.md). A local provider (Ollama, vLLM, LM Studio, or a custom row on a loopback or private host) is not refused on a local install. |
 | `ssrf.allow_internal` | `[]` | Exact IPs, CIDRs, or hostnames exempted from SSRF blocking (`pkg/security/ssrf.go:65-72`). On the hosted edition only the operator sets this list: it is not editable in Settings, and a `PUT` to the sandbox-config endpoint that changes it returns 403 ("The list of allowed internal addresses is set by the hosting service and cannot be changed here."). Provider address checks are always on there, even with `ssrf.enabled` off. |
 | `egress_allow_cidrs` | `[]` | Extra CIDRs added to the SSRFChecker allow-list (`pkg/config/sandbox.go:286-314`). |
-| `egress_allow_list` | `["registry.npmjs.org", "github.com", "raw.githubusercontent.com"]` | Host allow-list for the egress proxy used by Tier 2/Tier 3 children. |
+| `egress_allow_list` | the seven hosts `registry.npmjs.org`, `*.npmjs.org`, `*.npmjs.com`, `github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `nodejs.org` (applied when the list is empty) | Hosts every agent's programs may reach through Omnipus's local egress proxy without asking. The programs that go through that proxy are `bash` commands (foreground and background), `environment_setup` runs and the development servers `serve_web` starts. God Mode bypasses it. Python package hosts such as `pypi.org` and `files.pythonhosted.org` are **not** on the default list, because the installer ships the document libraries agents need with its document Python; the proxy refuses an `environment_setup` download from them unless you add those hosts here. A leading `*.` matches one or more labels (`*.npmjs.org` matches `a.npmjs.org` and `a.b.npmjs.org`). |
 | `max_concurrent_dev_servers` | `4` | Tier 3 `web_serve` dev-mode cap across all agents (`pkg/config/sandbox.go:233`). |
 | `max_concurrent_builds` | `2` | Tier 2 `build_static` cap (`pkg/config/sandbox.go:237`). |
 | `dev_server_port_range` | `[18000, 18999]` | Inclusive port range for Tier 3 (`web_serve` dev-mode) dev servers only. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) has no port-exposure capability — that capability was dropped, not ported, when `workspace_shell_bg` was merged (ADR-036 §3.1). Also feeds the Landlock bind/connect allow-list on ABI v4+. |
 | `browser_evaluate_enabled` | `true` (seeded) | Installation-wide switch for `browser_evaluate` (arbitrary in-page JavaScript). **Seeded `true` on a fresh install**; which agents may call the tool is a separate question answered by each agent's tool policy (Jim holds the only agent-level grant on a fresh install). Setting it to `false` is an operator opt-out: the tool stays registered and visible to the model, but refuses at execution with a message naming this setting. **The only way to turn it off is to hand-edit `config.json` and restart** — neither Settings → Sandbox & network nor the sandbox-config API can express this key. Note what the JavaScript runs against: a browser holding your live logins. |
 
-Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) is registered for every agent regardless of sandbox mode and is governed exclusively by each agent's explicit tool-policy entry (CLAUDE.md hard constraint 6) — set the `bash` policy to `deny` or `ask` per agent to restrict it, there is no global gate to flip.
+Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) is registered for every agent regardless of sandbox mode. Who may run it follows the two policy layers: the installation-wide ceiling in `sandbox.tool_policies` is the default for every agent (on a fresh install `bash` is `ask` there), and an agent's own entry can only make it stricter, never looser. To lock `bash` down, set `deny` (or `ask`) globally in `sandbox.tool_policies`, or on one agent. Auto-approve (`sandbox.auto_approve`) is a separate switch, not a policy value: it acts only on a call whose policy resolves to `ask`, and it never turns a `deny` into a run.
 
 ## Modes
 

@@ -30,6 +30,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -37,20 +38,49 @@ import (
 
 // SetDocumentWriters installs the source of every agent write authority the
 // per-start writer exclusion of the packaged document runtime checks against,
-// before buildSetupLimits and setupEnv (P8 design §7.1 d; SEC-P8-5). A nil
-// source refuses the packaged runtime.
-//
-// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
-// no behaviour. The per-start check lands in WP-1 phase 2.
-func (t *EnvironmentSetupTool) SetDocumentWriters(w func() []component.WriteRoot) {}
+// before buildSetupLimits and setupEnv (P8 design §7.1 d; SEC-P8-5). It is
+// read at every start. A nil source refuses the packaged runtime.
+func (t *EnvironmentSetupTool) SetDocumentWriters(w func() []component.WriteRoot) {
+	t.documentWriters = w
+}
 
-// SetDocumentRuntime makes the versioned document toolchain (and, when
-// selected, the packaged document Python) reachable from the setup child,
-// mirroring ExecTool.SetDocumentRuntime (P8 design §7.1 addendum, fit note 3).
-//
-// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
-// no behaviour. The PATH entry and read+execute rule land in WP-1 phase 2.
-func (t *EnvironmentSetupTool) SetDocumentRuntime(layout documentruntime.Layout) {}
+// SetDocumentRuntime makes the packaged document Python (when selected)
+// reachable from the setup child — first on PATH and read+execute in its
+// kernel policy — mirroring ExecTool.SetDocumentRuntime (P8 design §7.1
+// addendum f). The layout is copied.
+func (t *EnvironmentSetupTool) SetDocumentRuntime(layout documentruntime.Layout) {
+	layoutCopy := layout
+	t.documentRuntime = &layoutCopy
+}
+
+// setupDocumentView is one start's packaged-runtime decision: the identity
+// the child may use (zero when none is wired or the writer check refused it)
+// and the refusal notice the results carry.
+type setupDocumentView struct {
+	packaged documentruntime.PackagedRuntime
+	notice   string
+}
+
+// setupDocumentView runs the per-start writer exclusion (P8 §3.3): the wired
+// write-authority source plus this start's own write roots (its prefix and
+// writable roots). On any overlap the start runs without the packaged runtime
+// and says why; the wired identity is never changed.
+func (t *EnvironmentSetupTool) setupDocumentView(area EnvironmentSetupTarget) setupDocumentView {
+	if t.documentRuntime == nil || t.documentRuntime.Packaged.IsZero() {
+		return setupDocumentView{}
+	}
+	roots := packagedWriterSource(t.documentWriters)
+	roots = append(roots, component.WriteRoot{Path: area.Prefix(), Grant: "this installation's own folder " + area.Prefix()})
+	for _, root := range area.WritableRoots() {
+		if root != "" {
+			roots = append(roots, component.WriteRoot{Path: root, Grant: "this installation's writable folder " + root})
+		}
+	}
+	if problem := preview.DocumentRuntimeUsable(t.documentRuntime.Packaged, roots); problem != nil {
+		return setupDocumentView{notice: preview.DocumentRuntimeRefusalText(problem)}
+	}
+	return setupDocumentView{packaged: t.documentRuntime.Packaged}
+}
 
 // startPlan is everything the session machinery needs to start one install.
 // area ownership transfers to the completion goroutine on a successful start:
@@ -71,6 +101,9 @@ type startPlan struct {
 	ownerSessionID string
 	agentID        string
 	cb             AsyncCallback
+	// documentNotice is the packaged document runtime's refusal for this
+	// start (empty when usable or not wired); the completion carries it.
+	documentNotice string
 }
 
 // buildSetupLimits authors the setup child's sandbox posture with the same
@@ -88,8 +121,22 @@ type startPlan struct {
 // marked as internal runtime input, so one pointing at protected inventory is
 // dropped by the enumeration rather than honoured.
 func (t *EnvironmentSetupTool) buildSetupLimits(ctx context.Context, area EnvironmentSetupTarget, targetRoot string, runtimeEnv environmentsetup.RuntimeEnv, timeoutSeconds int32) (sandbox.Limits, error) {
+	return t.buildSetupLimitsWith(ctx, area, targetRoot, runtimeEnv, timeoutSeconds, t.setupDocumentView(area))
+}
+
+// buildSetupLimitsWith is buildSetupLimits for an already-made per-start
+// document decision (startRun makes it once for the policy and the PATH).
+//
+// P8 Decision 2: outside God Mode the child's connect rules also carry the
+// egress proxy's listener port (parity with bash, #1044); a proxy whose
+// address cannot be parsed fails the start closed. P8 §3.3: a usable
+// packaged document runtime is read+execute, never write.
+func (t *EnvironmentSetupTool) buildSetupLimitsWith(ctx context.Context, area EnvironmentSetupTarget, targetRoot string, runtimeEnv environmentsetup.RuntimeEnv, timeoutSeconds int32, doc setupDocumentView) (sandbox.Limits, error) {
 	prefix := area.Prefix()
 	setupAllowRoots := setupAllowRoots(area, runtimeEnv)
+	if !doc.packaged.IsZero() {
+		setupAllowRoots = append(setupAllowRoots, fspolicy.AllowRoot{Path: filepath.Clean(doc.packaged.Root), Writable: false})
+	}
 	lim, err := sandbox.ResolveLimits(t.godMode, prefix, t.proxy, timeoutSeconds, setupAllowRoots...)
 	if err != nil {
 		return sandbox.Limits{}, err
@@ -98,6 +145,10 @@ func (t *EnvironmentSetupTool) buildSetupLimits(ctx context.Context, area Enviro
 
 	if t.godMode {
 		return lim, nil
+	}
+	proxyPort, err := egressProxyListenerPort(t.proxy)
+	if err != nil {
+		return sandbox.Limits{}, fmt.Errorf("setup egress proxy: %w", err)
 	}
 
 	authored, err := fspolicy.EffectiveFSPolicyWithReadConfined(
@@ -120,6 +171,7 @@ func (t *EnvironmentSetupTool) buildSetupLimits(ctx context.Context, area Enviro
 		in := base
 		in.AllowedPaths = nil // setup keeps only its selected writes (stripped again below)
 		in.AllowRoots = setupAllowRoots
+		in.EgressProxyPort = proxyPort
 		derived := sandbox.DeriveKernelPolicy(authored, in)
 		return &derived
 	}()
@@ -168,6 +220,9 @@ func (t *EnvironmentSetupTool) buildSetupLimits(ctx context.Context, area Enviro
 			branchRules = append(branchRules, sandbox.PathRule{Path: filepath.Clean(root), Access: sandbox.AccessRead | sandbox.AccessExecute})
 		}
 		policy.AllowedBranches = append(policy.AllowedBranches, branchRules...)
+		if !doc.packaged.IsZero() {
+			*policy = withReadOnlyPackagedRoot(*policy, doc.packaged.Root)
+		}
 	}
 	lim.KernelPolicy = policy
 	return lim, nil
@@ -238,6 +293,12 @@ func pathWithin(dir, path string) bool {
 //	  that ignores them fails visibly if it writes outside the grant
 //	  (ES-FR-03: do not disable the sandbox to make an install succeed).
 func (t *EnvironmentSetupTool) setupEnv(lim sandbox.Limits, area EnvironmentSetupTarget, runtimeEnv environmentsetup.RuntimeEnv) []string {
+	return t.setupEnvWith(lim, area, runtimeEnv, t.setupDocumentView(area))
+}
+
+// setupEnvWith is setupEnv for an already-made per-start document decision:
+// a usable packaged document runtime's bin folder leads PATH (P8 §3.4).
+func (t *EnvironmentSetupTool) setupEnvWith(lim sandbox.Limits, area EnvironmentSetupTarget, runtimeEnv environmentsetup.RuntimeEnv, doc setupDocumentView) []string {
 	var env []string
 	if t.godMode {
 		env = scrubbedEnv(os.Environ())
@@ -269,7 +330,10 @@ func (t *EnvironmentSetupTool) setupEnv(lim sandbox.Limits, area EnvironmentSetu
 	// PATH ahead of the scrubbed base. Same per-OS bin-dir names storage uses
 	// ("bin" always; "Scripts" also on Windows) and the PATH separator rule,
 	// kept in lockstep like the env-var literals above.
-	binDirs := make([]string, 0, 2+len(runtimeEnv.BinDirs))
+	binDirs := make([]string, 0, 3+len(runtimeEnv.BinDirs))
+	if !doc.packaged.IsZero() {
+		binDirs = append(binDirs, doc.packaged.Bin)
+	}
 	if runtime.GOOS == "windows" {
 		binDirs = append(binDirs, filepath.Join(prefix, "Scripts"))
 	}
@@ -285,9 +349,11 @@ func (t *EnvironmentSetupTool) setupEnv(lim sandbox.Limits, area EnvironmentSetu
 			existingPath = strings.TrimPrefix(kv, "PATH=")
 		}
 	}
-	env = append(env, "PATH="+strings.Join(binDirs, string(os.PathListSeparator))+
+	// Replace, never append: a second PATH entry leaves every reader of env
+	// (envValue, the program attachment, a person reading the audit) with the
+	// stale first value while exec silently takes the last one.
+	return setEnvValue(env, "PATH", strings.Join(binDirs, string(os.PathListSeparator))+
 		string(os.PathListSeparator)+existingPath)
-	return env
 }
 
 // startSession starts the real install subprocess as a background session,
@@ -675,6 +741,9 @@ func (t *EnvironmentSetupTool) setupCompletionNotice(plan startPlan, pub setupPu
 		lines = fmt.Sprintf(
 			"\n\n[environment_setup] installation area: %s (workspace scope; partial effects are yours to inspect and fix).",
 			plan.area.Prefix())
+	}
+	if plan.documentNotice != "" {
+		lines += "\n\n[environment_setup] " + plan.documentNotice + "."
 	}
 	return lines + " Exit 0 reports command success only — verify the installed capability in your own runtime before resuming."
 }

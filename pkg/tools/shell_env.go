@@ -40,6 +40,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,8 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -122,6 +125,41 @@ func (t *ExecTool) documentEnvTurn(baseDir string) documentEnvLayer {
 	return documentEnvLayer{layout: layout, ok: true}
 }
 
+// packagedWriterCheck is the per-use writer exclusion of the packaged
+// document runtime (P8 §3.3, SEC-P8-5). When doc exposes a packaged runtime
+// and any agent write authority — the wired source (every configured and
+// granted writer) plus this turn's own write roots — overlaps its folder,
+// the call gets a COPY of the layout with Packaged cleared (no packaged PATH
+// entry, no read+execute rule) and a visible refusal notice. The wired
+// identity on t is never changed: the next call checks again. A nil source,
+// or a turn policy that cannot be resolved, refuses (fail closed).
+func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer, grants []fspolicy.PathGrant) documentEnvLayer {
+	if !doc.ok || doc.layout.Packaged.IsZero() {
+		return doc
+	}
+	roots := packagedWriterSource(t.documentWriters)
+	policy, err := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, grants)
+	if err != nil {
+		roots = append(roots, component.WriteRoot{All: true, Grant: "this turn's write access (it could not be resolved: " + err.Error() + ")"})
+	} else {
+		roots = append(roots, preview.TurnWriteRoots(policy)...)
+	}
+	if problem := preview.DocumentRuntimeUsable(doc.layout.Packaged, roots); problem != nil {
+		doc.layout.Packaged = documentruntime.PackagedRuntime{}
+		doc.notice = joinNotice(doc.notice, preview.DocumentRuntimeRefusalText(problem))
+	}
+	return doc
+}
+
+// packagedWriterSource reads the wired write-authority source once, copying
+// its result; a nil source is an All root naming the missing wiring.
+func packagedWriterSource(w func() []component.WriteRoot) []component.WriteRoot {
+	if w == nil {
+		return []component.WriteRoot{{All: true, Grant: "agent write access (no write-authority source is wired)"}}
+	}
+	return append([]component.WriteRoot(nil), w()...)
+}
+
 // turnAllowRoots resolves the §2 A5/A6 runtime allowances for one run call —
 // the published shared generations and workspace env root (read+execute) and
 // the managed document runtime prefix (read+execute), plus the turn's own
@@ -145,6 +183,11 @@ func turnAllowRoots(rt environmentsetup.RuntimeEnv, doc documentEnvLayer, skillF
 			fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Prefix), Writable: false},
 			fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Cache), Writable: true},
 		)
+		// P8 §3.3: the packaged document component (outside the data dir),
+		// read+execute only, and only when this call's writer check passed.
+		if !doc.layout.Packaged.IsZero() {
+			roots = append(roots, fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Packaged.Root), Writable: false})
+		}
 	}
 	// Skills spec r15 §6.2 item 1: each loadable skill folder (its real path)
 	// is read+execute for the child, on the ordinary and the God path alike;
@@ -262,7 +305,13 @@ func composeExecutionEnv(base []string, doc documentEnvLayer, rt environmentsetu
 		base = documentruntime.ChildEnvironment(base, doc.layout)
 	}
 
-	segments := append([]string(nil), rt.BinDirs...)
+	// P8 §3.4: a packaged interpreter that passed this call's writer check
+	// precedes every other layer, so the probe's `python` is the packaged one.
+	var segments []string
+	if doc.ok && !doc.layout.Packaged.IsZero() {
+		segments = append(segments, doc.layout.Packaged.Bin)
+	}
+	segments = append(segments, rt.BinDirs...)
 	if doc.ok {
 		segments = append(segments, doc.layout.Bin)
 	}
@@ -368,6 +417,9 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		if doc.ok {
 			out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(doc.layout.Cache), Access: sandbox.AccessRead | sandbox.AccessWrite})
 		}
+		if doc.ok && !doc.layout.Packaged.IsZero() {
+			out = withReadOnlyPackagedRoot(out, doc.layout.Packaged.Root)
+		}
 	}
 
 	// The cwd hosts document IPC sockets; it must be writable through the
@@ -376,6 +428,35 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		return sandbox.SandboxPolicy{}, os.ErrPermission
 	}
 	return out, nil
+}
+
+// withReadOnlyPackagedRoot exposes the packaged document component to a
+// child read+execute and never write (P8 §3.3, T-RT-8): every filesystem rule
+// and allowed branch equal to, above or below root loses its write bit — a
+// covering ancestor (even "/") included, the same deliberate broad strip the
+// document prefix gets (R3 above) — then root gets an explicit read+execute
+// rule and branch, and a write-only deny (macOS renders it last, so no
+// earlier allow re-opens writes; Linux relies on the stripped rules). The
+// slices are copied: policy's backing arrays belong to the caller.
+func withReadOnlyPackagedRoot(policy sandbox.SandboxPolicy, root string) sandbox.SandboxPolicy {
+	root = filepath.Clean(root)
+	readExec := sandbox.PathRule{Path: root, Access: sandbox.AccessRead | sandbox.AccessExecute}
+	policy.FilesystemRules = append(stripWriteOverlapping(policy.FilesystemRules, root), readExec)
+	policy.AllowedBranches = append(stripWriteOverlapping(policy.AllowedBranches, root), readExec)
+	policy.WriteDeniedPaths = append(append([]string(nil), policy.WriteDeniedPaths...), root)
+	return policy
+}
+
+// stripWriteOverlapping returns a copy of rules with AccessWrite removed from
+// every rule whose path overlaps root (equal, ancestor or descendant).
+func stripWriteOverlapping(rules []sandbox.PathRule, root string) []sandbox.PathRule {
+	out := append([]sandbox.PathRule(nil), rules...)
+	for i := range out {
+		if pathOverlaps(out[i].Path, root) {
+			out[i].Access &^= sandbox.AccessWrite
+		}
+	}
+	return out
 }
 
 // pathOverlaps reports whether child is equal to or nested under root

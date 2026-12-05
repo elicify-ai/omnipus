@@ -111,7 +111,12 @@ func ChildEnvironment(base []string, layout Layout) []string {
 		}
 		out = append(out, kv)
 	}
+	// A selected packaged runtime (P8 §3.4) puts its verified interpreter
+	// folder before both the managed prefix and the host PATH.
 	pathValue := layout.Bin
+	if !layout.Packaged.IsZero() {
+		pathValue = layout.Packaged.Bin + string(os.PathListSeparator) + layout.Bin
+	}
 	for _, kv := range base {
 		if strings.HasPrefix(strings.ToUpper(kv), "PATH=") {
 			pathValue += string(os.PathListSeparator) + strings.TrimPrefix(kv, kv[:5])

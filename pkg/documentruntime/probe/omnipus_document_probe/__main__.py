@@ -40,6 +40,33 @@ def validate(fmt,path):
         required={"docx":"word/document.xml","xlsx":"xl/workbook.xml","pptx":"ppt/presentation.xml"}[fmt]
         return required in names and z.testzip() is None
 
+def python_identity_problem(manifest, prefix):
+    """Packaged trust (P8 SEC-P8-6): the running interpreter must be exactly the
+    manifest's verified interpreter, inside the recorded component root. Root
+    membership alone is not identity. Otherwise the managed-prefix rule holds."""
+    running=pathlib.Path(sys.executable).resolve()
+    if manifest.get("python_trust")=="packaged":
+        root=manifest.get("python_root",""); named=manifest.get("python","")
+        if not root or not named: return "packaged interpreter identity is incomplete in the manifest"
+        root=pathlib.Path(root).resolve()
+        if running!=pathlib.Path(named).resolve(): return f"interpreter {running} is not the packaged interpreter {named}"
+        if root not in running.parents: return f"interpreter {running} resolves outside the packaged root {root}"
+        return ""
+    if prefix not in running.parents: return "interpreter resolves outside versioned prefix"
+    return ""
+
+def check_node(named, prefix):
+    """An empty manifest node means none is shipped or required (Q1=A); a
+    named node must exist and resolve inside the versioned prefix."""
+    if not named: return ""
+    node=pathlib.Path(named)
+    if not node.is_file(): return f"missing {node}"
+    try:
+        node_path=subprocess.run([str(node),"-p","process.execPath"],check=True,capture_output=True,text=True,timeout=60).stdout.strip()
+        if prefix not in pathlib.Path(node_path).resolve().parents: return "runtime resolves outside versioned prefix"
+    except Exception as e: return str(e)
+    return ""
+
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--manifest",required=True); ap.add_argument("--format",choices=("all",)+FORMATS,default="all"); ns=ap.parse_args()
     manifest_path=pathlib.Path(ns.manifest).resolve(); prefix=manifest_path.parent
@@ -48,17 +75,14 @@ def main():
     if manifest.get("revision") != prefix.name: return fail("manifest","revision/prefix mismatch")
     platform_name="windows" if sys.platform.startswith("win") else "darwin" if sys.platform=="darwin" else "linux" if sys.platform.startswith("linux") else sys.platform
     if platform_name not in manifest.get("platforms",[]): return fail("platform",f"unsupported {platform_name}")
-    if prefix not in pathlib.Path(sys.executable).resolve().parents: return fail("python","interpreter resolves outside versioned prefix")
+    identity=python_identity_problem(manifest,prefix)
+    if identity: return fail("python",identity)
     for req in manifest.get("python_requirements",[]):
         try: importlib.import_module(req["import"]); actual=importlib.metadata.version(req.get("distribution",req["import"]))
         except Exception as e: return fail(req.get("import","python"),str(e))
         if not check_version(actual,req.get("version","")): return fail(req["import"],f"version {actual} does not satisfy {req['version']}")
-    node=pathlib.Path(manifest.get("node",""))
-    if not node.is_file(): return fail("node",f"missing {node}")
-    try:
-        node_path=subprocess.run([str(node),"-p","process.execPath"],check=True,capture_output=True,text=True,timeout=60).stdout.strip()
-        if prefix not in pathlib.Path(node_path).resolve().parents: return fail("node","runtime resolves outside versioned prefix")
-    except Exception as e: return fail("node",str(e))
+    node_problem=check_node(manifest.get("node",""),prefix)
+    if node_problem: return fail("node",node_problem)
     for asset in manifest.get("assets",[]):
         try:
             if not validate_asset(prefix,asset): return fail(asset["path"],"checksum mismatch")

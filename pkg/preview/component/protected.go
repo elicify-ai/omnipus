@@ -24,13 +24,17 @@ type ProtectedFolder struct {
 
 // DisplayName is a component's name in person-facing text.
 func DisplayName(kind Kind) string {
-	if kind == KindOffice {
+	switch kind {
+	case KindOffice:
 		return "LibreOffice"
+	case KindDocuments:
+		return "document Python"
+	default:
+		return "PDF renderer"
 	}
-	return "PDF renderer"
 }
 
-// ProtectedFolders lists every program folder of both components: each
+// ProtectedFolders lists every program folder of every component: each
 // packaged slot, whether or not anything is installed there (a packaged
 // manifest is trusted by where it sits, so a folder planted in an empty slot
 // would be trusted), and the root of each registered manifest. It reads the
@@ -38,9 +42,14 @@ func DisplayName(kind Kind) string {
 // separate process. A registered manifest that cannot be read names no
 // folder: that component is "damaged" and never runs (AD-4).
 func ProtectedFolders(home string) []ProtectedFolder {
+	return ProtectedFoldersFor(home, Kinds...)
+}
+
+// ProtectedFoldersFor is ProtectedFolders restricted to kinds, in that order.
+func ProtectedFoldersFor(home string, kinds ...Kind) []ProtectedFolder {
 	resolver, err := NewResolver(home)
 	var folders []ProtectedFolder
-	for _, kind := range []Kind{KindOffice, KindPDFRenderer} {
+	for _, kind := range kinds {
 		name := DisplayName(kind)
 		if root, ok := registeredRoot(home, kind); ok {
 			folders = append(folders, ProtectedFolder{Name: name, Path: root})
