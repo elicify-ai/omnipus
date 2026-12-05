@@ -215,7 +215,7 @@ const sharedLogLevelEnvRefusal = "The log level is set by the OMNIPUS_LOG_LEVEL 
 // OMNIPUS_LOG_LEVEL — the screen and the agent read "one text".
 func TestSettingsRoundSS01Name_RefusalBodyCarriesTheSharedSentence(t *testing.T) {
 	t.Setenv("OMNIPUS_LOG_LEVEL", "info")
-	assert.Contains(t, sharedLogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
+	assert.Contains(t, config.LogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
 		"S-01: the shared refusal sentence itself must name the overriding variable")
 
 	api := newTestRestAPIWithHome(t)
