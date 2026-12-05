@@ -692,7 +692,10 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 func (u *packageUndoRun) answerNotStarted(w http.ResponseWriter, err error) {
 	u.close()
 	slog.Error("packages: rolling_back journal of an undo not written", "staging_id", u.id, "error", err)
-	details := gen.PackageImportUndoneDetails{StagingId: u.id}
+	// The unfinished undo names its failed step in the answer and the audit
+	// (CA ruling 84, b949d70): the undo-intent journal write.
+	u.failedStep = packageUndoStepIntent
+	details := gen.PackageImportUndoneDetails{StagingId: u.id, FailedStep: &u.failedStep}
 	extra := map[string]string{"intent": "not_written"}
 	if rerr := omnpkg.WriteJournal(u.dir, u.j); rerr != nil {
 		slog.Error("packages: put the journal back after a failed undo intent", "staging_id", u.id, "error", rerr)
@@ -757,3 +760,7 @@ const (
 	packageUndoAuditOffMessage    = "Auditing is off on this install, so this undo was not written to the audit log."
 	packageUndoAuditFailedMessage = "The undo is complete, but the audit log could not be written."
 )
+
+// packageUndoStepIntent is details.failed_step when the undo-intent
+// (rolling_back) journal write failed and nothing was removed.
+const packageUndoStepIntent = "intent"
