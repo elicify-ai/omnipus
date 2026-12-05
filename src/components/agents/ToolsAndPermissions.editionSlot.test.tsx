@@ -14,6 +14,7 @@ const mockRunGated = vi.fn(async (fn: (token: string) => unknown) => fn(''))
 const slot = vi.hoisted(() => ({
   mode: 'real' as 'real' | 'none' | 'marker' | 'throwing',
   received: undefined as ToolsAndPermissionsSlotProps | undefined,
+  throws: 0,
 }))
 
 vi.mock('@/lib/editionSlots', async (importOriginal) => {
@@ -21,6 +22,7 @@ vi.mock('@/lib/editionSlots', async (importOriginal) => {
   const throwing = real.createEditionSlots({
     '/src/editions/throws/slots.tsx': {
       toolsAndPermissions: () => {
+        slot.throws += 1
         throw new Error('edition component failed')
       },
     },
@@ -102,6 +104,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   slot.mode = 'real'
   slot.received = undefined
+  slot.throws = 0
   mockRunGated.mockImplementation(async (fn: (token: string) => unknown) => fn(''))
   vi.mocked(api.fetchRegistryTools).mockResolvedValue([READ_FILE])
   vi.mocked(api.fetchAgentTools).mockResolvedValue({
@@ -180,6 +183,27 @@ describe('ToolsAndPermissions — edition mount slot', () => {
     renderTools()
     const section = await hydratedSection()
     expect(within(section).getByLabelText('Assign Docs')).toBeInTheDocument()
+    expect(slot.throws).toBeGreaterThan(0)
+  })
+
+  it('is not mounted without an agent', async () => {
+    slot.mode = 'marker'
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <ToolsAndPermissions
+          agentId={null}
+          agentType="core"
+          isEditable
+          isMcpEditable
+          tools={{ builtin: { policies: {} } } as AgentToolsCfg}
+          onChange={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByTestId('mcp-assignment-section')).toBeInTheDocument()
+    expect(screen.queryByTestId('edition-slot-marker')).toBeNull()
+    expect(slot.received).toBeUndefined()
   })
 
   it('is not mounted when the agent has no connectors section', async () => {

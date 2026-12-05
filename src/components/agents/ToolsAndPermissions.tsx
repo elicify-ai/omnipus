@@ -599,12 +599,14 @@ export function ToolsAndPermissions({
               serverToolNames={mcpToolNamesByServer}
             />
           )}
-          <ToolsAndPermissionsSlot
-            agentId={agentId}
-            mcpConfig={mcpConfig}
-            onMcpChange={handleMcpChange}
-            disabled={!mcpEditable || !isDraftReady}
-          />
+          {agentId !== null && (
+            <ToolsAndPermissionsSlot
+              agentId={agentId}
+              mcpConfig={mcpConfig}
+              onMcpChange={handleMcpChange}
+              disabled={!mcpEditable || !isDraftReady}
+            />
+          )}
         </section>
       )}
 

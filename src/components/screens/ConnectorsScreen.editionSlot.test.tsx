@@ -9,13 +9,14 @@ import type { Mailbox } from '@/lib/api/generated/openapi-types'
 // place (the screen as it was before the slot), "marker" mounts a stand-in so
 // its position can be checked, and "throwing" is the real slot with one edition
 // component that throws.
-const slot = vi.hoisted(() => ({ mode: 'real' as 'real' | 'none' | 'marker' | 'throwing' }))
+const slot = vi.hoisted(() => ({ mode: 'real' as 'real' | 'none' | 'marker' | 'throwing', throws: 0 }))
 
 vi.mock('@/lib/editionSlots', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/editionSlots')>()
   const throwing = real.createEditionSlots({
     '/src/editions/throws/slots.tsx': {
       connectorsScreen: () => {
+        slot.throws += 1
         throw new Error('edition component failed')
       },
     },
@@ -69,6 +70,7 @@ function withoutGeneratedIds(html: string): string {
 beforeEach(() => {
   vi.clearAllMocks()
   slot.mode = 'real'
+  slot.throws = 0
   vi.mocked(fetchChannels).mockResolvedValue([])
   vi.mocked(fetchMailboxes).mockResolvedValue([mailbox])
 })
@@ -122,5 +124,6 @@ describe('ConnectorsScreen — edition mount slot', () => {
     renderScreen()
     expect(await screen.findByRole('heading', { name: 'Email' })).toBeInTheDocument()
     expect(screen.getByTestId('mailbox-row-mail-agent-mail-workspace')).toBeInTheDocument()
+    expect(slot.throws).toBeGreaterThan(0)
   })
 })

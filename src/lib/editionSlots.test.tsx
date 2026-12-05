@@ -1,9 +1,19 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { render } from '@testing-library/react'
+import { useEffect } from 'react'
+
+// logError is a no-op under vitest, so the test replaces it to see each record.
+const telemetry = vi.hoisted(() => ({ logError: vi.fn() }))
+vi.mock('@/lib/telemetry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/telemetry')>()),
+  logError: telemetry.logError,
+}))
+
 import {
   ConnectorsScreenSlot,
   ToolsAndPermissionsSlot,
   createEditionSlots,
+  type EditionSlotModule,
   type ToolsAndPermissionsSlotProps,
 } from './editionSlots'
 
@@ -25,7 +35,12 @@ function boundaryLogs(spy: { mock: { calls: unknown[][] } }): number {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  telemetry.logError.mockClear()
 })
+
+function slotErrorRecord(slot: string, module: string) {
+  return { event: 'editionSlotError', slot, module, message: 'edition component failed' }
+}
 
 describe('edition slots', () => {
   it('render nothing in this repository, which has no edition modules', () => {
@@ -75,6 +90,7 @@ describe('edition slots', () => {
     rerender(<slots.ConnectorsScreenSlot />)
     expect(container.innerHTML).toBe('<p>kept</p>')
     expect(boundaryLogs(errors)).toBe(1)
+    expect(telemetry.logError.mock.calls).toEqual([[slotErrorRecord('connectorsScreen', '/src/editions/a/slots.tsx')]])
   })
 
   it('render nothing for a Tools & Permissions component that throws, log it once, and keep the others', () => {
@@ -88,6 +104,7 @@ describe('edition slots', () => {
     rerender(<slots.ToolsAndPermissionsSlot {...toolsProps} disabled />)
     expect(container.innerHTML).toBe('<p>kept</p>')
     expect(boundaryLogs(errors)).toBe(1)
+    expect(telemetry.logError.mock.calls).toEqual([[slotErrorRecord('toolsAndPermissions', '/src/editions/a/slots.tsx')]])
   })
 
   it('mount a Tools & Permissions component afresh for the next agent after it threw for one', () => {
@@ -104,5 +121,34 @@ describe('edition slots', () => {
     expect(container.innerHTML).toBe('')
     rerender(<slots.ToolsAndPermissionsSlot {...toolsProps} agentId="jim" />)
     expect(container.innerHTML).toBe('<p>jim</p>')
+  })
+
+  it('contain a component that throws in an effect', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    function ThrowsInEffect() {
+      useEffect(() => {
+        throw new Error('edition component failed')
+      }, [])
+      return <p>effect</p>
+    }
+    const slots = createEditionSlots({
+      '/src/editions/a/slots.tsx': { connectorsScreen: ThrowsInEffect },
+      '/src/editions/b/slots.tsx': { connectorsScreen: () => <p>kept</p> },
+    })
+    const { container } = render(<slots.ConnectorsScreenSlot />)
+    expect(container.innerHTML).toBe('<p>kept</p>')
+    expect(telemetry.logError).toHaveBeenCalledTimes(1)
+  })
+
+  it('warn in development about an export key that is not a slot, and ignore it', () => {
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const misspelt = { connectorScreen: () => <p>misspelt</p> } as unknown as EditionSlotModule
+    const slots = createEditionSlots({
+      '/src/editions/a/slots.tsx': misspelt,
+      '/src/editions/b/slots.tsx': { connectorsScreen: () => <p>kept</p>, toolsAndPermissions: () => null },
+    })
+    expect(render(<slots.ConnectorsScreenSlot />).container.innerHTML).toBe('<p>kept</p>')
+    expect(warnings).toHaveBeenCalledTimes(1)
+    expect(String(warnings.mock.calls[0][0])).toContain('/src/editions/a/slots.tsx exports "connectorScreen"')
   })
 })
