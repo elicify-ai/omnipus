@@ -211,10 +211,10 @@ func b6t04LeftOut(t *testing.T, capt KindCapture, want map[string][]string, cana
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("left-out reason/name sets=%v, want exactly %v", got, want)
 	}
-	raw, err := json.Marshal(struct {
-		Rows    []ItemRow
-		LeftOut []LeftOutItem
-	}{capt.Rows, capt.LeftOut})
+	raw, err := json.Marshal(map[string]any{
+		"rows":     capt.Rows,
+		"left_out": capt.LeftOut,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func (w *b6t04ChangingWriter) Write(p []byte) (int, error) {
 	if err != nil {
 		return n, err
 	}
-	_, writeErr := f.Write([]byte("!")) // size changes even on a coarse mtime filesystem
+	_, writeErr := f.WriteString("!") // size changes even on a coarse mtime filesystem
 	closeErr := f.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		return n, err
@@ -450,7 +450,7 @@ func b6t04CollectIncluded(t *testing.T, h *b6t04Host, types []string, oracle str
 		kind ItemKind
 		refs []ElementRef
 	}
-	var parts []part
+	parts := make([]part, 0, 2) // Work files and Knowledge are the two include kinds.
 	for _, kind := range []ItemKind{workFilesKind{}, knowledgeKind{}} {
 		refs, err := kind.Owned(h, owner, types)
 		b6t04Ready(t, err, oracle)
@@ -615,6 +615,58 @@ func TestB6T04EmptyKnowledgeMarkerHasDescriptor(t *testing.T) {
 			if len(payload) != 1 {
 				t.Fatalf("DB6-3: empty marker produced %d payload files, want the descriptor only", len(payload))
 			}
+		})
+	}
+}
+
+// Oracle: B6T-04 / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec) /
+// B6-S-04; CA ruling 23 addendum (09:58Z). Work-path links are left out,
+// never workspace_not_exportable/link, whether their targets are inside or
+// outside the install home. These are static fixtures, not a no-open watcher
+// or a claim about an unspecified maximum ancestor depth.
+func TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		inside, ancestor bool
+	}{
+		{name: "leaf_outside_home"},
+		{name: "ancestor_outside_home", ancestor: true},
+		{name: "leaf_inside_home", inside: true},
+		{name: "ancestor_inside_home", inside: true, ancestor: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oracle := b6t04Oracle + " / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec 2026) / B6-S-04; " +
+				"/workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md :: addendum 23 (09:58Z)"
+			t.Log("Oracle:", oracle)
+			h := b6t04Install(t, "ws1")
+			b6t04Write(t, b6t04Work(h, "ws1", "notes/a.md"), "ordinary work")
+			var targetRoot string
+			if tc.inside {
+				targetRoot = filepath.Join(h.home, "sentinels")
+			} else {
+				targetRoot = t.TempDir()
+			}
+			target := filepath.Join(targetRoot, "sentinel")
+			readPath := target
+			entry := "link"
+			if tc.ancestor {
+				readPath = filepath.Join(target, "private.txt")
+				entry = "repo"
+			}
+			canary := "CANARY_B6T04_WORK_PATH_" + tc.name
+			b6t04Write(t, readPath, canary)
+			link := b6t04Work(h, "ws1", entry)
+			b6t04Symlink(t, target, link)
+			control := link
+			if tc.ancestor {
+				control = filepath.Join(link, "private.txt")
+			}
+			if raw, err := os.ReadFile(control); err != nil || string(raw) != canary {
+				t.Fatalf("fixture positive-control read through %s: bytes=%q err=%v, want %q", tc.name, raw, err, canary)
+			}
+			capt := b6t04CollectWork(t, h, oracle, "ws1")
+			b6t04WantPayload(t, capt, map[string]string{"omnipus/workspaces/ws1/work/notes/a.md": "ordinary work"})
+			b6t04LeftOut(t, capt, map[string][]string{"link": {entry}}, canary)
 		})
 	}
 }
