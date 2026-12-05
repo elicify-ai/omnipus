@@ -180,7 +180,24 @@ func (h *packageHost) ReconcileMCP() error {
 	return nil
 }
 
-func (h *packageHost) CredentialNames() ([]string, error) { return nil, errPackageNotBuilt }
+// errPackageNoCredentialStore answers a credential method when the gateway
+// runs without a credential store.
+var errPackageNoCredentialStore = errors.New("package host: no credential store")
+
+// CredentialNames lists the names in the running credential store
+// (Store.List), never a value. The result is a set; its order is not
+// promised (CA ruling 113).
+func (h *packageHost) CredentialNames() ([]string, error) {
+	store := h.a.credStore
+	if store == nil {
+		return nil, errPackageNoCredentialStore
+	}
+	names, err := store.List()
+	if err != nil {
+		return nil, fmt.Errorf("list credentials: %w", err)
+	}
+	return names, nil
+}
 
 func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, error) {
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
