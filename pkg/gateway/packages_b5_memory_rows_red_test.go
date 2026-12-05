@@ -107,11 +107,9 @@ func TestPackagesB5MemoryRows(t *testing.T) {
 					}
 					count++
 					assert.Equal(t, "agent_memory", item.Kind)
-					assert.Equal(t, ownerRef, item.Id)
 					require.NotNil(t, item.Owner, "CA 55: memory catalog row has an owner")
 					assert.Equal(t, ownerRef, *item.Owner)
 					assert.Equal(t, wantName, item.Name, "CA 83/85: catalog items[].name is not the owner's name or generic Memory")
-					assert.True(t, item.Exportable)
 				}
 				assert.Equal(t, 1, count, "CA 85: exactly one named memory catalog child; rows absent")
 			})

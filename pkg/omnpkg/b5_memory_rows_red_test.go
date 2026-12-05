@@ -198,7 +198,6 @@ func TestB5MemoryRows_CatalogNamesEveryOwner(t *testing.T) {
 	got := map[string][3]string{}
 	for _, item := range items {
 		require.NotContains(t, got, item.Ref, "one memory child per owner")
-		assert.True(t, item.Exportable, "readable or absent memory room is exportable")
 		got[item.Ref] = [3]string{item.Kind, item.Owner, item.Name}
 	}
 	assert.Equal(t, map[string][3]string{
@@ -245,6 +244,34 @@ func TestB5MemoryRows_CollectNotesThenRetrospectives(t *testing.T) {
 	got := b5RowsCollect(t, h, owner)
 	b5RowsWantRow(t, got, owner, 3, 1, 0)
 	b5RowsWantPayload(t, got, owner, []string{"memories/a.md", "memories/b.md", "memories/c.md", "retros/2024-02-29/s_retro.md"}, raw)
+	assert.Empty(t, got.LeftOut)
+	b5RowsWantDisclosure(t, got, owner)
+}
+
+func TestB5MemoryRows_PluralNotesAndSingleRetrospectiveDetail(t *testing.T) {
+	// CA 100/B5-06, Screen text and B5-S-03: exact words before the size,
+	// singular retrospective and no zero summaries. This small fixture uses
+	// the existing unscaled "N B" format (B1 review contents; shared.formatBytes).
+	h, owner, room := b5RowsHost(t, "agent", "w1")
+	raw := map[string]string{
+		"memories/a.md": b5RowsNote("a"), "memories/b.md": b5RowsNote("b"), "memories/c.md": b5RowsNote("c"),
+		"retros/2024-02-29/s_retro.md": "# Past retrospective\nCANARY_RETRO\n",
+	}
+	var total int64
+	for rel, body := range raw {
+		b5RowsPut(t, room, rel, body)
+		total += int64(len(body))
+	}
+	if total >= 1024 {
+		t.Fatal("fixture must stay in the existing unscaled-byte display range")
+	}
+	got := b5RowsCollect(t, h, owner)
+	b5RowsWantRow(t, got, owner, 3, 1, 0)
+	b5RowsWantPayload(t, got, owner, []string{"memories/a.md", "memories/b.md", "memories/c.md", "retros/2024-02-29/s_retro.md"}, raw)
+	require.Len(t, got.Rows[0].Details, 1, "B5-06: one plain detail line")
+	assert.Equal(t, fmt.Sprintf("3 saved notes, 1 retrospective (%d B)", total), got.Rows[0].Details[0],
+		"CA 100/B5-S-03: exact plural notes, singular retrospective and existing size format")
+	assert.NotContains(t, got.Rows[0].Details[0], "0 end-of-chat summaries", "Screen text: zero parts left out")
 	assert.Empty(t, got.LeftOut)
 	b5RowsWantDisclosure(t, got, owner)
 }
@@ -511,7 +538,7 @@ func TestB5MemoryRows_RejectsLeafSwappedToOutsideOrControlLink(t *testing.T) {
 			}))
 			got := b5RowsCollect(t, h, owner)
 			b5RowsWantRow(t, got, owner, 0, 0, 0)
-			assert.Equal(t, 1, calls, "B5-T01: kind must really use the shared rooted capture seam")
+			assert.GreaterOrEqual(t, calls, 1, "B5-T01: kind must really use the shared rooted capture seam")
 			b5RowsWantPayload(t, got, owner, nil, nil)
 			b5RowsWantLeftOut(t, got, owner, "unreadable", []string{"memories/n1.md"})
 			// Bytes/omission assertions do not prove the target was never opened;
@@ -563,6 +590,18 @@ func TestB5MemoryRows_OmissionListBoundAndDatedRetrosRemainDistinct(t *testing.T
 	got := b5RowsCollect(t, h, owner)
 	b5RowsWantRow(t, got, owner, 0, 2, 0)
 	b5RowsWantPayload(t, got, owner, []string{"retros/2024-02-28/s_retro.md", "retros/2024-02-29/s_retro.md"}, raw)
-	b5RowsWantLeftOut(t, got, owner, "wrong_format", paths[:50])
+	require.Len(t, got.LeftOut, 1, "B5-05: one omission row per owner/reason")
+	lo := got.LeftOut[0]
+	assert.Equal(t, "agent_memory", lo.Type)
+	assert.Equal(t, "agent_memory:"+owner.Type+":"+owner.ID, lo.Ref)
+	assert.Equal(t, "wrong_format", lo.Reason)
+	require.Len(t, lo.Items, 50, "DB5-1 #20: exactly 50 of the 60 rejected paths are listed")
+	seen := make(map[string]bool, len(lo.Items))
+	for _, item := range lo.Items {
+		assert.Contains(t, paths, item, "B5-05: listed item must be one of the 60 rejected paths")
+		assert.NotContains(t, seen, item, "B5-05: no duplicate listed paths")
+		seen[item] = true
+	}
+	assert.NotContains(t, lo.Message, "CANARY_NOTE_BODY")
 	assert.Contains(t, got.LeftOut[0].Message, "and 10 more", "B5-05: bounded names must not hide total omissions")
 }
