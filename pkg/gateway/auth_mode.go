@@ -183,10 +183,7 @@ func platformAuthMode(a *restAPI) authMode {
 	routes := make([]authRoute, 0, len(provRoutes))
 	csrfExempt := make([]string, 0, 1)
 	for _, rt := range provRoutes {
-		wrap := authWrapOptionalAuth
-		if rt.Wrap == ProviderRouteBare {
-			wrap = authWrapBare
-		}
+		wrap := providerRouteWrap(rt.Wrap)
 		// No `limiter` here: a provider route arrives already wrapped with
 		// its OWN rate limiter (Host.NewRateLimiter, applied inside
 		// ProviderRoute.Handler) — "rate-limited on the provider's own
@@ -201,6 +198,21 @@ func platformAuthMode(a *restAPI) authMode {
 		authRoutes:      routes,
 		onboardingWrap:  authWrapAuth,
 		csrfExemptPaths: csrfExempt,
+	}
+}
+
+// providerRouteWrap maps a sign-in provider's or an edition route's declared
+// wrap onto the engine's own authRouteWrap. ProviderRouteRequireSession, and
+// any value not declared in signin_provider.go, maps to authWrapAuth, so an
+// unknown wrap fails closed rather than open.
+func providerRouteWrap(w ProviderRouteWrap) authRouteWrap {
+	switch w {
+	case ProviderRouteOptionalAuth:
+		return authWrapOptionalAuth
+	case ProviderRouteBare:
+		return authWrapBare
+	default:
+		return authWrapAuth
 	}
 }
 

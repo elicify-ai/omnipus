@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 package gateway
 
 // #2051 lane A log-site rows (spec sections 2 and 3). Every row's oracle is the spec's
@@ -304,7 +306,13 @@ func codeQL2051MergeConfigJSON(t *testing.T, raw []byte, seed string) []byte {
 		servers = map[string]any{}
 		mcp["servers"] = servers
 	}
-	for name, entry := range seeded["tools"].(map[string]any)["mcp"].(map[string]any)["servers"].(map[string]any) {
+	seedTools, ok := seeded["tools"].(map[string]any)
+	require.True(t, ok, "fixture: seed.tools must be a JSON object")
+	seedMCP, ok := seedTools["mcp"].(map[string]any)
+	require.True(t, ok, "fixture: seed.tools.mcp must be a JSON object")
+	seedServers, ok := seedMCP["servers"].(map[string]any)
+	require.True(t, ok, "fixture: seed.tools.mcp.servers must be a JSON object")
+	for name, entry := range seedServers {
 		servers[name] = entry
 	}
 	out, err := json.Marshal(base)

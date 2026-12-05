@@ -56,7 +56,7 @@ func TestCodeQL2051_PersistNewSessionLockedRefusesTraversalSessionID(t *testing.
 			// refused id, wherever the id resolves under the base dir ("" and
 			// "." resolve to the store root itself), no meta.json may appear.
 			_, statErr := os.Stat(filepath.Join(baseDir, id, "meta.json"))
-			require.True(t, os.IsNotExist(statErr),
+			require.True(t, errors.Is(statErr, os.ErrNotExist),
 				"spec: the refused id must not create a directory or file under the base dir")
 		})
 	}
