@@ -237,9 +237,11 @@ func TestPackageUndoAddon_GetCommittedAndExpired(t *testing.T) {
 	}
 }
 
-// F3: operation is undo; use the apply audit's success/refused/
-// rollback_incomplete vocabulary, not a new partial-success outcome.
+// CA84/B8R-22 + e167ed6/b949d70: import/request=undo; exact settled,
+// refused and unfinished outcomes. Unfinished diagnostics are present,
+// non-empty and distinct, never pinned by spelling.
 func TestPackageUndoAddon_AuditOperationAndOutcome(t *testing.T) {
+	failedSteps := make(map[string]any, 2)
 	for _, name := range []string{"complete", "partial", "unknown", "busy", "expired", "already-undone", "marks-failed", "intent-failed"} {
 		t.Run(name, func(t *testing.T) {
 			count := 1
@@ -247,11 +249,12 @@ func TestPackageUndoAddon_AuditOperationAndOutcome(t *testing.T) {
 				count = 2
 			}
 			f := newUndoRouteFixture(t, count)
-			id, status, code, outcome := f.id, http.StatusOK, "", "success"
+			id, status, code, outcome := f.id, http.StatusOK, "", "undone"
 			var calls *int
 			switch name {
 			case "partial":
 				b2EditSettings(t, f.api, f.ids[0])
+				outcome = "partly_undone"
 			case "unknown":
 				id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 				status, code, outcome = http.StatusNotFound, "import_not_found", "refused"
@@ -283,14 +286,29 @@ func TestPackageUndoAddon_AuditOperationAndOutcome(t *testing.T) {
 			e := entries[before]
 			require.Equal(t, "undo-route-user", e.User, "signed-in actor, not an anonymous/default principal")
 			require.Equal(t, id, e.Details["staging_id"], "requested operation ID")
-			require.Equal(t, "undo", e.Details["operation"], "F3: distinguish person Undo from forward import/recovery")
-			require.Equal(t, outcome, e.Details["outcome"], "F3: truthful per-case outcome")
+			require.Equal(t, "import", e.Details["operation"], "CA84/B8R-22: person Undo uses the import audit operation")
+			require.Equal(t, "undo", e.Details["request"], "CA84/B8R-22: distinguish person Undo from forward import/recovery")
+			require.Equal(t, outcome, e.Details["outcome"], "CA84/B8R-22: exact per-case outcome")
+			if outcome == "refused" {
+				require.Equal(t, code, e.Details["code"], "CA84/B8R-22: refused audit code matches the specified HTTP answer")
+			}
+			if name == "marks-failed" || name == "intent-failed" {
+				failedStep, present := e.Details["failed_step"]
+				require.True(t, present, "CA84/b949d70: unfinished Undo names its failed step")
+				require.NotEmpty(t, failedStep, "CA84/b949d70: failed_step is non-empty")
+				failedSteps[name] = failedStep
+			}
 			raw, err := json.Marshal(e)
 			require.NoError(t, err)
 			for _, private := range []string{undoRoutePrivateCanary, "CANARY_UNDO_MARK_SYNC", "CANARY_UNDO_INITIAL_INTENT_SYNC"} {
 				require.NotContains(t, string(raw), private, "B8R-30: audit carries no private/error values")
 			}
 		})
+	}
+	marksStep, marksSelected := failedSteps["marks-failed"]
+	intentStep, intentSelected := failedSteps["intent-failed"]
+	if marksSelected && intentSelected {
+		require.NotEqual(t, marksStep, intentStep, "CA84/b949d70: marks and first-intent failures name different failed steps")
 	}
 }
 
