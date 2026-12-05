@@ -273,8 +273,8 @@ func baseGateRecoverCrash(t *testing.T, point, source string) {
 		for _, it := range j.Items {
 			kind, ok := omnpkg.KindOf(it.Kind)
 			require.True(t, ok)
-			present, err := kind.Present(context.Background(), h, it)
-			require.NoError(t, err)
+			present, presentErr := kind.Present(context.Background(), h, it)
+			require.NoError(t, presentErr)
 			require.True(t, present, "instrument control: every phase is Present; rolling_back still forbids completion")
 		}
 	}
@@ -420,11 +420,12 @@ func baseGateAssertRecovered(t *testing.T, h *baseGateHost, j omnpkg.JournalFile
 			require.Equal(t, "edited after import", string(raw))
 		case it.State == "applying" && it.Identity == "":
 			require.NoError(t, err, "P2/W2/W3: unprovable mutations are never removed/restored")
-			if point == "W3_before_image_before_replace_write" {
+			switch point {
+			case "W3_before_image_before_replace_write":
 				require.Equal(t, "person's original", string(raw))
-			} else if point == "W3_replace_written_before_checkpoint" {
+			case "W3_replace_written_before_checkpoint":
 				require.Equal(t, "other writer's identical replacement", string(raw))
-			} else {
+			default:
 				require.Equal(t, "\nimported content", string(raw))
 			}
 		default:
