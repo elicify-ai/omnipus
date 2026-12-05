@@ -146,6 +146,14 @@ func (a *restAPI) HandleLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.handleLibraryInlineDisposition(w, r, workspaceID)
+	case "office-pdf":
+		// Epic #2034: the PDF version of a .docx/.xlsx/.pptx for the
+		// Library's PDF viewer (rest_library_office_pdf.go). Read-only.
+		if r.Method != http.MethodGet {
+			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		a.handleLibraryOfficePDF(w, r, workspaceID)
 	case "files":
 		// Only the exact files/search sub-path reaches here (guarded above);
 		// a bare /library/{workspace_id}/files (len(segs)==2) falls through to

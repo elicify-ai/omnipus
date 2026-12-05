@@ -12413,6 +12413,84 @@ The loader is the one the Library listing uses (include_views on GET .../entries
     ],
   },
   {
+    method: "get",
+    path: "/library/:workspace_id/office-pdf",
+    alias: "getLibraryOfficePdf",
+    description: `Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library&#x27;s PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace&#x27;s work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file&#x27;s content. The PDF renderer component is not needed. Errors carry a code (see ErrorResponse) and a fixed sentence that never contains a path.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "workspace_id",
+        type: "Path",
+        schema: z.string(),
+      },
+      {
+        name: "path",
+        type: "Query",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `office_preview_too_large: the file is larger than the 50 MiB preview input limit.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 415,
+        description: `office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names &quot;omnipus office register&quot;.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 504,
+        description: `office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/library/:workspace_id/rename",
     alias: "renameLibraryEntry",

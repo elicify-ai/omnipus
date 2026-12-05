@@ -20,6 +20,7 @@ import type { AutoSaveStatus } from '@/hooks/useAutoSave'
 import { pdfWorkerPool } from './pdfWorkerPool'
 import type { PdfWorkerLease } from './pdfWorkerPool'
 import type { LibraryPreviewVariant } from './libraryPreviewVariant'
+import type { PdfBytesSource } from './LibraryPdfPreview'
 import {
   ASSET_BASE,
   MAX_PIXEL_RATIO,
@@ -83,6 +84,9 @@ export interface UsePdfLoadEffectParams {
   workspaceId: string
   entryName: string
   entryPath: string
+  /** Epic #2034 — where the bytes come from (see LibraryPdfPreview's
+   *  `source` prop). Part of the load's identity: a change refetches. */
+  source: PdfBytesSource
   reloadNonce: number
   pageFragment: number | undefined
   variant: LibraryPreviewVariant
@@ -273,6 +277,7 @@ interface PdfLoadParams {
   workspaceId: string
   entryName: string
   entryPath: string
+  source: PdfBytesSource
   pageFragment: number | undefined
   variant: LibraryPreviewVariant
   refs: PdfLoadRefs
@@ -301,7 +306,10 @@ async function acquirePdfBytes(run: PdfLoadRun, params: PdfLoadParams): Promise<
     run.abort.abort()
   }, downloadTimeoutMs())
   try {
-    const read = await fetchPdfBytes(params.workspaceId, params.entryPath, run.abort.signal)
+    const read = await fetchPdfBytes(params.workspaceId, params.entryPath, run.abort.signal, params.source)
+    // The office source always reads back `version: null` (epic #2034,
+    // addendum point 6): no save token exists for converted bytes, so
+    // handleSave's own missing-token refusal stands behind the canEdit gate.
     refs.versionRef.current = read.version
     return read.bytes
   } catch (err) {
@@ -749,7 +757,7 @@ async function runPdfLoad(run: PdfLoadRun, controls: PdfLoadControls, params: Pd
  *  LibraryPdfPreview.tsx's module header for the behavioural contract; this
  *  is a direct extraction with no behaviour change. */
 export function usePdfLoadEffect(params: UsePdfLoadEffectParams): void {
-  const { containerRef, workspaceId, entryName, entryPath, reloadNonce, pageFragment, variant, refs, setters } = params
+  const { containerRef, workspaceId, entryName, entryPath, source, reloadNonce, pageFragment, variant, refs, setters } = params
 
   useEffect(() => {
     const container = containerRef.current
@@ -765,6 +773,7 @@ export function usePdfLoadEffect(params: UsePdfLoadEffectParams): void {
       workspaceId,
       entryName,
       entryPath,
+      source,
       pageFragment,
       variant,
       refs,
@@ -802,9 +811,9 @@ export function usePdfLoadEffect(params: UsePdfLoadEffectParams): void {
       // already did (a worker crash or any other in-flight failure).
       controls.endWorkerThreadThenReleaseLease()
     }
-    // workspaceId/entryPath/reloadNonce/pageFragment/variant are this load's
-    // real identity. containerRef/refs/setters/entryName are stable across
+    // workspaceId/entryPath/source/reloadNonce/pageFragment/variant are this
+    // load's real identity. containerRef/refs/setters/entryName are stable across
     // renders (refs and setState setters never change identity; entryName
     // tracks entryPath 1:1 for a given Library entry).
-  }, [workspaceId, entryPath, reloadNonce, pageFragment, variant])
+  }, [workspaceId, entryPath, source, reloadNonce, pageFragment, variant])
 }

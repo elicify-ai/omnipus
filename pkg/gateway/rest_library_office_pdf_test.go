@@ -108,12 +108,14 @@ func officePdfZip(t *testing.T, files map[string]string) []byte {
 // compound file carrying an EncryptedPackage stream — the shape
 // officeContentCheck answers officeEncrypted for.
 func officePdfOLEEncrypted() []byte {
-	header := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+	magic := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 	name := []byte("EncryptedPackage")
 	utf16 := make([]byte, 0, 2*len(name))
 	for _, r := range name {
-		utf16 = append(utf16, byte(r), 0)
+		utf16 = append(utf16, r, 0)
 	}
+	header := make([]byte, 0, len(magic)+len(utf16))
+	header = append(header, magic...)
 	return append(header, utf16...)
 }
 

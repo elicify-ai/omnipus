@@ -112,7 +112,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { SpinnerGap, Eye, PencilSimple, FloppyDisk, Signature, X } from '@phosphor-icons/react'
-import { ApiError, downloadLibraryFileVersioned, putLibraryContentBinary, isLibraryVersionConflict } from '@/lib/api'
+import { ApiError, downloadLibraryFileVersioned, fetchLibraryOfficePdf, putLibraryContentBinary, isLibraryVersionConflict } from '@/lib/api'
 import type { LibraryEntry } from '@/lib/api'
 import type { AutoSaveStatus } from '@/hooks/useAutoSave'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
@@ -429,7 +429,18 @@ interface LibraryPdfPreviewProps {
    *  `PreviewHeaderSlotProvider` outside the pane — see previewHeaderSlot.tsx),
    *  so it is left wired but unreachable rather than special-cased here. */
   pageFragment?: number
+  /** Epic #2034 — where the bytes come from. `download` (default) is the
+   *  file itself through the versioned `/download` read, byte-identical for
+   *  every existing caller (the `pdf` pane kind, embedded PDF pages).
+   *  `office-pdf` is the gateway's PDF conversion of a `.docx`/`.xlsx`/`.pptx`
+   *  (the pane's `office` kind): bytes only, no version token, and therefore
+   *  strictly view-only — no Edit, no form fill, no signature, no save (a
+   *  converted PDF must never be written over the source document). */
+  source?: PdfBytesSource
 }
+
+/** Which route LibraryPdfPreview reads its bytes from — see the `source` prop. */
+export type PdfBytesSource = 'download' | 'office-pdf'
 
 class PdfAssetError extends Error {}
 
@@ -532,7 +543,20 @@ interface PdfBytesRead {
   version: string | null
 }
 
-export async function fetchPdfBytes(workspaceId: string, path: string, signal: AbortSignal): Promise<PdfBytesRead> {
+export async function fetchPdfBytes(
+  workspaceId: string,
+  path: string,
+  signal: AbortSignal,
+  source: PdfBytesSource = 'download',
+): Promise<PdfBytesRead> {
+  if (source === 'office-pdf') {
+    // Epic #2034, addendum point 6: the converted PDF carries NO version
+    // token — `version: null` is structural, not "an older gateway". Nothing
+    // here may reach downloadLibraryFileVersioned, the only token source, so
+    // handleSave's mandatory `expect_version` can never exist on this path.
+    const bytes = await fetchLibraryOfficePdf(workspaceId, path, signal)
+    return { bytes, version: null }
+  }
   // ADR-083 EMB-007/EMB-007c — this download IS the only read on this
   // component's save path (there is no JSON `GET .../content` call here at
   // all), so it is the sole source of the version token `handleSave` below
@@ -615,7 +639,7 @@ interface PlacedSignature {
   pageNumber: number
 }
 
-export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFragment }: LibraryPdfPreviewProps) {
+export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFragment, source = 'download' }: LibraryPdfPreviewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   // 'queued' is EMB-032's visible waiting state — set only when the pool
   // could not grant a worker slot immediately (pdfWorkerPool's `onQueued`
@@ -938,6 +962,7 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
     workspaceId,
     entryName: entry.name,
     entryPath: entry.path,
+    source,
     reloadNonce,
     pageFragment,
     variant,
@@ -1106,6 +1131,9 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
   }, [mode, allPagesRendered])
 
   function handleToggleMode(next: 'view' | 'edit') {
+    // Epic #2034 (FR-019): the office source never enters Edit, even if a
+    // stray toggle reached here — the control is not rendered for it below.
+    if (next === 'edit' && source === 'office-pdf') return
     setMode(next)
   }
 
@@ -1348,7 +1376,10 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
     }
   }
 
-  const canEdit = status === 'ready'
+  // Epic #2034 (FR-019): the office source is view-only — its bytes are a
+  // conversion of the source document, so no Edit/fill/sign/save entry may
+  // exist for it, whatever the load status.
+  const canEdit = status === 'ready' && source !== 'office-pdf'
   const readyForFormsAndSignature = allPagesRendered && mode === 'edit'
   const inline = variant === 'inline'
 
@@ -1493,32 +1524,36 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
 `}</style>
 
       <PreviewHeaderPortal>
-        <SegmentedControl
-          aria-label="View mode"
-          value={mode}
-          onValueChange={(v) => handleToggleMode(v as 'view' | 'edit')}
-          className="gap-0 p-[var(--space-0-5)]"
-        >
-          <SegmentedControlItem
-            value="view"
-            aria-label="View"
-            title="View"
-            data-testid="library-pdf-mode-view"
-            className="h-7 w-7 p-0"
+        {/* Epic #2034 (FR-019, S-16): the office source is view-only, so the
+            View/Edit switch is absent rather than offering one dead option. */}
+        {source !== 'office-pdf' && (
+          <SegmentedControl
+            aria-label="View mode"
+            value={mode}
+            onValueChange={(v) => handleToggleMode(v as 'view' | 'edit')}
+            className="gap-0 p-[var(--space-0-5)]"
           >
-            <Eye size={15} weight={mode === 'view' ? 'fill' : 'regular'} />
-          </SegmentedControlItem>
-          <SegmentedControlItem
-            value="edit"
-            disabled={!canEdit}
-            aria-label="Edit"
-            title={canEdit ? 'Fill fields or add a signature' : 'Edit'}
-            data-testid="library-pdf-mode-edit"
-            className="h-7 w-7 p-0"
-          >
-            <PencilSimple size={15} weight={mode === 'edit' ? 'fill' : 'regular'} />
-          </SegmentedControlItem>
-        </SegmentedControl>
+            <SegmentedControlItem
+              value="view"
+              aria-label="View"
+              title="View"
+              data-testid="library-pdf-mode-view"
+              className="h-7 w-7 p-0"
+            >
+              <Eye size={15} weight={mode === 'view' ? 'fill' : 'regular'} />
+            </SegmentedControlItem>
+            <SegmentedControlItem
+              value="edit"
+              disabled={!canEdit}
+              aria-label="Edit"
+              title={canEdit ? 'Fill fields or add a signature' : 'Edit'}
+              data-testid="library-pdf-mode-edit"
+              className="h-7 w-7 p-0"
+            >
+              <PencilSimple size={15} weight={mode === 'edit' ? 'fill' : 'regular'} />
+            </SegmentedControlItem>
+          </SegmentedControl>
+        )}
         <ZoomPill zoom={zoom} onZoomIn={zoomIn} onZoomOut={zoomOut} onFit={zoomToFit} onZoomTo100={zoomTo100} />
         {mode === 'edit' && (
           <IconButton
