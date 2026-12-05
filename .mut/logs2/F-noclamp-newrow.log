@@ -1,0 +1,104 @@
+455a52db383998a95c4f55a4c69a34ade89501f6
+HEAVY_SLOT=remote run=F-noclamp-newrow filter=whole-column SUMs over a sheet used to the row limit finish started=2026-12-04T07:49:43Z
+mutation F-noclamp: formula ranges are NOT clamped to the used range: SUM(B:B) / SUM(B1:I1048576) read the full 1,048,576-row space
+--- a/src/components/library/preview/xlsxFormulaFill.ts
++++ b/src/components/library/preview/xlsxFormulaFill.ts
+@@ -416,7 +416,7 @@
+ 
+   function onRange(ref: RangePosition): ParserValue[][] {
+     const sheet = sheetOf(ref.sheet)
+-    const lastRow = Math.min(ref.to.row, sheet.input.usedRows)
++    const lastRow = ref.to.row
+     const lastCol = Math.min(ref.to.col, sheet.input.usedCols)
+     const toRow = Math.max(lastRow, ref.from.row)
+     const toCol = Math.max(lastCol, ref.from.col)
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > B11 = SUM(B2:B10) fills 179 — the fixture value derived by hand, not from any implementation
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > F11 = SUM(F2:F10) resolves THROUGH the freshly computed row sums (a chain over computed cells)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > ordinary text/number semantics survive: IF and CONCATENATE see the computed total (X-B1)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > cross-sheet references resolve ('Other Data'!B2, X-T05's external-ref contrast)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01) > defined names resolve (H17 = F11*TaxRate, TaxRate = Other Data B2 = 21)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2, X-T02) > a fully-stored sheet computes nothing: no values, no recomputation, stored 999 stays 999
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2, X-T02) > a MIXED sheet computes only the missing cell and never touches a stored neighbour
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > the Calc chain B1 = A1*2, C1 = B1+1 resolves through the uncalculated predecessor
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > each cell is computed exactly once (memoised) even when two cells reference it
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04) > a two-cell cycle (H4 = I4, I4 = H4) returns both as formula text and does not hang (X-B3)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > an unsupported function (XLOOKUP) lands in formulaTextRefs, sheet still fills
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > an external workbook reference ([1]Sheet1!A1) lands in formulaTextRefs
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05) > a malformed formula (truncated "=SUM(B2:") lands in formulaTextRefs, never throws out of the piece
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — nothing reaches the network (X-7, X-B5, X-T06) > WEBSERVICE is excluded (formula text) and zero fetch calls happen during the whole fill
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the used range (X-5, X-T07) > SUM(B:B) evaluates over the used range only (Excel value semantics)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > NOW/TODAY produce a plausible preview-time serial; RAND lands in [0,1)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > NOW/TODAY give the exact Excel serial of the preview time (1900 date system, the default)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11) > RAND returns the random source draw exactly (the engine draws from Math.random)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > xlsxFormulaFill (piece 1) — the calculation budget stops at a row boundary (X-18, OQ-7, ruling 11) > past the budget the remaining formula cells fall to formula text, split exactly at a row boundary
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > keeps MAX_RANGE_CELLS at 4,000,000 (CA ruling section 4: keep; the notice rows are pta3-cap-notice in xlsxPrepare.test.ts, XlsxPreview.test.tsx and office-render/xlsx.test.ts)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a range read past MAX_RANGE_CELLS is refused: formula text with reason range-too-large (X-5/X-6)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > the budget stops INSIDE a big range read (checked every 4,096 cells), not only between formulas (X-18)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a cell another sheet asks first is calculated ONCE: every reader sees the same RAND() draw (X-B1)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1904-system workbook: DATE shows formula text (date-system) and its dependants do too (dependency)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1904-system workbook keeps a STORED date-formula result: not recalculated, not replaced, and dependants read it (cr3-R2-1c)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > N1: a too-deep chain met from another sheet is not cached as failed — Data fills, and Summary refills to 200 (sfh r1)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 200-cell loop ENDS: every cell falls to formula text with reason cycle or dependency (X-B3)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > a 1,000-deep chain calculates to A1 = 1000 (calculateDeep goes deepest-first, X-B1)
+ ↓ src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > SUM(A2:XFD1000) is a range-too-large read (the whole-width clamp passes 4,000,000 cells)
+ × src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > whole-column SUMs over a sheet used to the row limit finish: the scan is the used rows, not the column height (X-5) 38ms
+   → the clamped read is accepted, not refused at the cap: expected 'range-too-large' to be undefined
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/library/preview/xlsxFormulaFill.test.ts > piece 1 — the round-2 regression rows (A2 fixes, CA rulings) > whole-column SUMs over a sheet used to the row limit finish: the scan is the used rows, not the column height (X-5)
+AssertionError: the clamped read is accepted, not refused at the cap: expected 'range-too-large' to be undefined
+
+- Expected:
+undefined
+
++ Received:
+"range-too-large"
+
+ ❯ src/components/library/preview/xlsxFormulaFill.test.ts:637:90
+    635|     const r = fillMissingFormulaResults(wb, 'Limit')
+    636|     for (let n = 1; n <= 24; n++) {
+    637|       expect(r.reasons[`K${n}`], 'the clamped read is accepted, not re…
+       |                                                                                          ^
+    638|       expect(r.values[`K${n}`], `K${n} sums the whole range over the u…
+    639|     }
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 29 skipped (30)
+   Start at  07:49:45
+   Duration  1.63s (transform 189ms, setup 290ms, import 192ms, tests 42ms, environment 904ms)
+
+exit=1  wall=3s

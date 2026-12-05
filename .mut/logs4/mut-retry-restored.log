@@ -1,0 +1,136 @@
+1ab0cbb08f7e7a85b3afb051791f3df8b5148007
+HEAVY_SLOT=remote run=mut-retry-restored started=2026-12-04T08:16:17Z
+production: drafts.ts from 2f914557a; ChatScreen.tsx = git show 455a52db3 (original AssistantMessageRetryButton + its mount in AssistantMessage)
+--- a/src/components/chat/ChatScreen.tsx@2f914557a
++++ b/src/components/chat/ChatScreen.tsx@455a52db3
+@@ -10,6 +10,7 @@
+   useThreadViewportStore,
+ } from '@assistant-ui/react'
+ import {
++  ArrowCounterClockwise,
+   User,
+   Copy,
+   Check,
+@@ -662,6 +663,41 @@
+   )
+ }
+ 
++function AssistantMessageRetryButton() {
++  const message = useMessage()
++  const sendMessage = useChatStore((s) => s.sendMessage)
++  const messages = useChatStore((s) => s.messages)
++  const isStreaming = useChatStore((s) => s.isStreaming)
++
++  const status = message.status?.type
++  // AssistantUI maps our store's 'error' and 'interrupted' statuses both to
++  // { type: 'incomplete' } via buildMessageStatus in omnipus-runtime.ts.
++  const isErrorOrIncomplete = status === 'incomplete'
++  const hasUserMessage = messages.some((m) => m.role === 'user')
++
++  if (!isErrorOrIncomplete || isStreaming || !hasUserMessage) return null
++
++  function handleRetry() {
++    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
++    if (lastUserMsg) {
++      sendMessage(lastUserMsg.content)
++    }
++  }
++
++  return (
++    <Button
++      variant="ghost"
++      onClick={handleRetry}
++      aria-label="Retry — resend the last user message"
++      className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-error)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
++      title="Retry — resend the last user message"
++    >
++      <ArrowCounterClockwise size={11} />
++      <span>Retry</span>
++    </Button>
++  )
++}
++
+ // Renders inline media attachments (images, files) attached to the assistant
+ // message this component is mounted inside. Keyed by message id so each
+ // message bubble only shows its own media — not the most recent assistant's,
+@@ -1567,6 +1603,7 @@
+                 </AuiIf>
+               </Button>
+             </ActionBarPrimitive.Copy>
++            <AssistantMessageRetryButton />
+           </ActionBarPrimitive.Root>
+         )}
+         {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/wt-2054-time/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/wt-2054-time/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/wt-2054-time
+
+stderr | src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend, settled row only): in ChatScreen the finished refusal row has no Retry / Generate again control
+[chat] ResizeObserver unavailable — rendering full message list without virtualization
+
+[teardown-guard] /workspace/wt-2054-time/src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx: 5 timer(s) still pending when the file ended:
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+  - setTimeout 1000ms created at node_modules/@tanstack/query-core/build/modern/timeoutManager.js:13:36
+ ✓ src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend, settled row only): in ChatScreen the finished refusal row has no Retry / Generate again control 465ms
+ × src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend, live bubble): the live AssistantMessage for the refusal, turn finished, has no Retry control 53ms
+   → no resend control on the live refusal bubble: expected [ Array(1) ] to deeply equal []
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx > #2054 a Mark & ask refused by the server: the refusal bubble offers no resend > guard (mark-ask-no-resend, live bubble): the live AssistantMessage for the refusal, turn finished, has no Retry control
+AssertionError: no resend control on the live refusal bubble: expected [ Array(1) ] to deeply equal []
+
+- Expected
++ Received
+
+- []
++ [
++   "Retry — resend the last user message",
++ ]
+
+ ❯ src/components/chat/ChatScreen.markAskRefusalNoRetry.test.tsx:168:126
+    166|
+    167|     const resend = view.queryAllByRole('button', { name: RESEND_NAME })
+    168|     expect(resend.map((b) => b.getAttribute('aria-label') ?? b.textCon…
+       |                                                                                                                              ^
+    169|     expect(document.body.querySelectorAll('[aria-label^="Retry"]'), 'n…
+    170|     expect(messageFrames(), 'nothing else went on the wire').toHaveLen…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 1 passed (2)
+   Start at  08:16:19
+   Duration  8.56s (transform 3.05s, setup 242ms, import 6.67s, tests 523ms, environment 875ms)
+
+exit=1  wall=10s
