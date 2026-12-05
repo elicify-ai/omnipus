@@ -317,11 +317,50 @@ func yamlStr(s string) string {
 
 // --- Parsing ---------------------------------------------------------------
 
+// ParseIssue is one value-free problem the parser found in a note's front
+// matter (B5-19): the key and a fixed reason, never the value and never the
+// text of the underlying scan error (which echoes the value).
+type ParseIssue struct {
+	// Key is the front-matter key, one of the known schema keys.
+	Key string
+	// Reason is a fixed code, e.g. ParseReasonNotANumber.
+	Reason string
+}
+
+// ParseReasonNotANumber: a numeric key (confidence) holds no number; the
+// field keeps its zero default.
+const ParseReasonNotANumber = "not_a_number"
+
+// ParseMemoryFileQuiet parses a note like ReadMemoryFile does, but never
+// logs (B5-11, B5-19): problems the live parser would log come back as
+// value-free issues. The error, as for the live parser, is a missing
+// front-matter fence or a failed line scan; neither carries file content.
+func ParseMemoryFileQuiet(raw []byte) (MemoryFile, []ParseIssue, error) {
+	return parseMemoryFileIssues(string(raw))
+}
+
 // parseMemoryFile parses the YAML-frontmatter format produced by serializeMemoryFile.
 // It is lenient: unknown keys are silently skipped; missing fields default to zero values.
+// Each issue is logged with its key and reason only (B5-19).
 func parseMemoryFile(raw string) (MemoryFile, error) {
+	mf, issues, err := parseMemoryFileIssues(raw)
+	logParseIssues(issues)
+	return mf, err
+}
+
+// logParseIssues is the live parser's warning: key and reason, never the
+// value or the scan error text (B5-19).
+func logParseIssues(issues []ParseIssue) {
+	for _, is := range issues {
+		logger.WarnCF("memrooms", "parseFrontmatter: invalid front-matter value; defaulting to 0",
+			map[string]any{"key": is.Key, "reason": is.Reason})
+	}
+}
+
+// parseMemoryFileIssues is the one parse core of a note (both parsers).
+func parseMemoryFileIssues(raw string) (MemoryFile, []ParseIssue, error) {
 	if !strings.HasPrefix(raw, "---\n") && !strings.HasPrefix(raw, "---\r\n") {
-		return MemoryFile{}, fmt.Errorf("memrooms: missing opening --- delimiter")
+		return MemoryFile{}, nil, fmt.Errorf("memrooms: missing opening --- delimiter")
 	}
 	// Find the closing --- delimiter. The normal form ends with "\n---\n"; a file
 	// with no trailing newline after the closing fence ends with "\n---". We must
@@ -336,7 +375,7 @@ func parseMemoryFile(raw string) (MemoryFile, error) {
 		// Try with trailing EOF (no trailing newline after last ---).
 		closeIdx = strings.Index(rest, delimEOF)
 		if closeIdx < 0 {
-			return MemoryFile{}, fmt.Errorf("memrooms: missing closing --- delimiter")
+			return MemoryFile{}, nil, fmt.Errorf("memrooms: missing closing --- delimiter")
 		}
 		delimLen = len(delimEOF)
 	}
@@ -345,16 +384,18 @@ func parseMemoryFile(raw string) (MemoryFile, error) {
 	afterClose := rest[closeIdx+delimLen:]       // skip the matched closing delimiter
 	body := strings.TrimPrefix(afterClose, "\n") // skip blank separator line
 
-	fm, err := parseFrontmatter(frontmatterText)
+	fm, issues, err := parseFrontmatter(frontmatterText)
 	if err != nil {
-		return MemoryFile{}, err
+		return MemoryFile{}, issues, err
 	}
-	return MemoryFile{Frontmatter: fm, Body: body}, nil
+	return MemoryFile{Frontmatter: fm, Body: body}, issues, nil
 }
 
 // parseFrontmatter parses the key:value lines of the YAML frontmatter block.
-func parseFrontmatter(text string) (MemoryFrontmatter, error) {
+// It never logs; a value it cannot use is reported as a ParseIssue.
+func parseFrontmatter(text string) (MemoryFrontmatter, []ParseIssue, error) {
 	var fm MemoryFrontmatter
+	var issues []ParseIssue
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	inTags := false
 
@@ -396,9 +437,9 @@ func parseFrontmatter(text string) (MemoryFrontmatter, error) {
 			var f float64
 			if _, scanErr := fmt.Sscanf(val, "%f", &f); scanErr != nil {
 				// Malformed confidence: keep the zero default (counters.jsonl is
-				// authoritative anyway) but don't silently swallow the signal.
-				logger.WarnCF("memrooms", "parseFrontmatter: invalid confidence value; defaulting to 0",
-					map[string]any{"value": val, "error": scanErr.Error()})
+				// authoritative anyway) but don't silently swallow the signal:
+				// the caller logs or returns it, value-free (B5-19).
+				issues = append(issues, ParseIssue{Key: "confidence", Reason: ParseReasonNotANumber})
 				f = 0
 			}
 			fm.Confidence = f
@@ -412,7 +453,7 @@ func parseFrontmatter(text string) (MemoryFrontmatter, error) {
 			fm.BornIn = unquoteYAML(val)
 		}
 	}
-	return fm, scanner.Err()
+	return fm, issues, scanner.Err()
 }
 
 // parseKV splits "key: value" into (key, value, true). Returns (_, _, false) on mismatch.
