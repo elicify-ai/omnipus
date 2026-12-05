@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,8 +62,11 @@ func undoAddonRealUnverified(t *testing.T, automatic bool, paths []string) undoA
 	got := callPackageImport(t, f.api, undoAddonUnverifiedBundle(t, f.ws, paths))
 	require.Equal(t, http.StatusCreated, got.Code, "fixture: stage an actual agents/work-files bundle; body=%s", got.Body)
 	f.id = decodePreview(t, got.Body).StagingId
-	undoAddonPlanUnprovenFiles(t, f, paths)
 	room := filepath.Join(f.api.homePath, "workspaces", f.ws)
+	// Existing-owner planning opens the real workspace room, not just its record.
+	// Only the empty room exists now; unproven files still follow the plan receipt.
+	require.NoError(t, os.MkdirAll(room, 0o700), "instrument: existing owner's real workspace room exists before planning")
+	undoAddonPlanUnprovenFiles(t, f, paths)
 	for _, path := range paths {
 		b2ForeignFile(t, filepath.Join(room, filepath.FromSlash(path)), undoAddonStrayBytes)
 	}
