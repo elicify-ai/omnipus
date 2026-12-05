@@ -3,7 +3,7 @@ package gateway
 // HC: /workspace/wt/a-1094-worker22-red/pkg/omnpkg/host.go.
 // B4: /workspace/logs/1094/spec-b4-connectors.md.
 // CA: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md.
-// Live request construction matches rest_packages_loop.go:84 at 694f73e99.
+// Live request construction uses restAPI.newPackageHost, as the real request path does.
 // CA 103:375-377 and 110:413-418: one real Host, api non-nil here, no boot substitute.
 
 import (
@@ -44,7 +44,7 @@ func newB6LiveHostFixture(t *testing.T) *b6LiveHostFixture {
 	require.NoError(t, api.credStore.UnlockWithKey(key))                                     // HC:37-41 / CA 103:377: real open store.
 	require.NoError(t, api.credStore.Set("host_fixture_control", "synthetic-control-value")) // HC:37-41: nonempty readable control store.
 	t.Cleanup(api.credStore.Close)
-	return &b6LiveHostFixture{api: api, host: &packageHost{a: api, actor: "alice"}, key: key}
+	return &b6LiveHostFixture{api: api, host: api.newPackageHost("alice", nil), key: key}
 }
 
 // HC:30-34,59-61: inspect the actual persisted artifact; read failure must stay fatal.
