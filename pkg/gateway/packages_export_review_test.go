@@ -115,7 +115,7 @@ func TestExportReview_ExcludedDependenciesLeaveNoRowEdgeOrSize(t *testing.T) {
 			require.Greater(t, *r.Bytes, int64(0), "nonzero excluded item is a size-sum control")
 			body := `{"scope":"agents","agent_ids":["review-zulu","review-alpha"],"exclude":[{"type":"` + tc.kind + `","id":"` + tc.id + `"}]}`
 			p, _ := reviewCreate(t, api, body)
-			want := []string{"agent:" + reviewAlphaID, "agent:" + reviewZuluID}
+			want := append(make([]string, 0, 3), "agent:"+reviewAlphaID, "agent:"+reviewZuluID)
 			remaining := "connector:" + reviewServer
 			if tc.kind == "connector" {
 				remaining = "skill:" + reviewSkill
@@ -194,7 +194,7 @@ func TestExportReview_SecretsAndConnectorDisclosureFollowCaptureAndExclusion(t *
 		t.Run(name, func(t *testing.T) {
 			api := reviewFixture(t, false)
 			p, raw := reviewCreate(t, api, body)
-			codes := []string{}
+			codes := make([]string, 0, len(p.Disclosures))
 			for _, d := range p.Disclosures {
 				codes = append(codes, d.Code)
 				if d.Code == "connector_address_check" {
