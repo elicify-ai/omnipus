@@ -480,6 +480,10 @@ func (l *ImportLoop) settleUndo(i int, err error, undone bool, errs *[]error) (s
 		return false
 	case !undone:
 		return false
+	case l.items[i].State == ItemStateKept:
+		// CA ruling 104: the kind kept the item and checkpointed that
+		// itself (undoHost); a nil Undo is success, never an undo.
+		return false
 	}
 	l.items[i].State = ItemStateUndone
 	if serr := l.save(); serr != nil {

@@ -375,7 +375,39 @@ func (l *ImportLoop) undoCollecting(ctx context.Context, k ItemKind, i int) erro
 	prev := run.unverified
 	run.unverified = func(path string) error { return l.keepUnverified(i, path) }
 	defer func() { run.unverified = prev }()
-	return k.Undo(ctx, l.h, l.items[i])
+	return k.Undo(ctx, l.undoHost(i), l.items[i])
+}
+
+// undoHost is the Host a kind's Undo of item i sees (CA ruling 104): its
+// Checkpoint first copies the state and kept reason the kind set on its own
+// item (same ref and phase) into the loop's item i, then saves through the
+// real Host. A Checkpoint naming another item passes through unchanged.
+// The optional CredentialInUseChecker service of the real Host stays
+// visible, so the connector undo's type check answers as before.
+func (l *ImportLoop) undoHost(i int) Host {
+	u := undoItemHost{Host: l.h, l: l, i: i}
+	if c, ok := l.h.(CredentialInUseChecker); ok {
+		return undoItemCheckerHost{undoItemHost: u, CredentialInUseChecker: c}
+	}
+	return u
+}
+
+type undoItemHost struct {
+	Host
+	l *ImportLoop
+	i int
+}
+
+func (h undoItemHost) Checkpoint(it *JournalItem) error {
+	if cur := &h.l.items[h.i]; it != nil && it.Ref == cur.Ref && it.Phase == cur.Phase {
+		cur.State, cur.KeptReason = it.State, it.KeptReason
+	}
+	return h.Host.Checkpoint(it)
+}
+
+type undoItemCheckerHost struct {
+	undoItemHost
+	CredentialInUseChecker
 }
 
 // keepUnverified adds path to item i's Unverified list (sorted, without
