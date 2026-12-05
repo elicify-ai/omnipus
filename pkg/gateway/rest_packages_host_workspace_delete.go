@@ -93,10 +93,10 @@ func (w *packageWorkspaceAccess) deleteWorkspace(ctx context.Context, a *restAPI
 		// follow below exactly as for a present record.
 		out.NotFound = true
 		rd.ws = storedWorkspace{ID: id}
-		if err := deleteWorkspaceTasksFn(a.homePath, id); err != nil {
+		if err = deleteWorkspaceTasksFn(a.homePath, id); err != nil {
 			return out, fmt.Errorf("workspace import: delete %s: tasks: %w", id, err)
 		}
-		if _, err := unbindWorkspaceChannelsFn(a, id); err != nil {
+		if _, err = unbindWorkspaceChannelsFn(a, id); err != nil {
 			return out, fmt.Errorf("workspace import: delete %s: channel bindings: %w", id, err)
 		}
 	}
@@ -245,7 +245,7 @@ func existingMailPairID(home, agentID, id string) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("mail pair identity: %w", err)
 	}
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	} else if err != nil {
 		return "", false, fmt.Errorf("mail pair identity: %w", err)
