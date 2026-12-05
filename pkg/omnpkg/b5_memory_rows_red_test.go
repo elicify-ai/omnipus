@@ -249,6 +249,23 @@ func TestB5MemoryRows_CollectNotesThenRetrospectives(t *testing.T) {
 	b5RowsWantDisclosure(t, got, owner)
 }
 
+func TestB5MemoryRows_OneNoteUsesSingularDetail(t *testing.T) {
+	// DB5-1 #2 (line 628), Screen text (line 251): singular for one,
+	// zero parts omitted. Display-size units/rounding are UNSPECIFIED;
+	// b5RowsWantPayload separately checks the exact row/payload byte total.
+	h, owner, room := b5RowsHost(t, "agent", "w1")
+	body := b5RowsNote("n1")
+	b5RowsPut(t, room, "memories/n1.md", body)
+	got := b5RowsCollect(t, h, owner)
+	b5RowsWantRow(t, got, owner, 1, 0, 0)
+	b5RowsWantPayload(t, got, owner, []string{"memories/n1.md"}, map[string]string{"memories/n1.md": body})
+	require.Len(t, got.Rows[0].Details, 1, "B5-06: one plain detail line")
+	assert.Regexp(t, `^1 saved note \([^()\r\n]+\)$`, got.Rows[0].Details[0],
+		"DB5-1 #2/Screen text: singular saved note, no zero-count parts, display size present")
+	assert.Empty(t, got.LeftOut)
+	b5RowsWantDisclosure(t, got, owner)
+}
+
 func TestB5MemoryRows_MissingAgentRoomKeepsEmptyRow(t *testing.T) {
 	h, owner, room := b5RowsHost(t, "agent", "w1")
 	_, err := os.Lstat(room)
@@ -367,14 +384,14 @@ func TestB5MemoryRows_NoteFormatAndIDBoundaries(t *testing.T) {
 func TestB5MemoryRows_RetrospectiveDateAndNameBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name, date, prefix string
-		accepted           bool
+		accepted, badDate  bool
 	}{
-		{"leap_day", "2024-02-29", "s", true},
-		{"invalid_leap_day", "2025-02-29", "s", false},
-		{"not_a_date", "latest", "s", false},
-		{"prefix_below_max", "2024-02-29", strings.Repeat("s", 199), true},
-		{"prefix_at_max", "2024-02-29", strings.Repeat("s", 200), true},
-		{"prefix_over_max", "2024-02-29", strings.Repeat("s", 201), false},
+		{"leap_day", "2024-02-29", "s", true, false},
+		{"invalid_leap_day", "2025-02-29", "s", false, true},
+		{"not_a_date", "latest", "s", false, true},
+		{"prefix_below_max", "2024-02-29", strings.Repeat("s", 199), true, false},
+		{"prefix_at_max", "2024-02-29", strings.Repeat("s", 200), true, false},
+		{"prefix_over_max", "2024-02-29", strings.Repeat("s", 201), false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, owner, room := b5RowsHost(t, "agent", "w1")
@@ -387,7 +404,23 @@ func TestB5MemoryRows_RetrospectiveDateAndNameBoundaries(t *testing.T) {
 			} else {
 				b5RowsWantRow(t, got, owner, 0, 0, 0)
 				b5RowsWantPayload(t, got, owner, nil, nil)
-				b5RowsWantLeftOut(t, got, owner, "wrong_format", []string{rel})
+				if tc.badDate {
+					// B5-04/DB5-1 #7: wrong_format, listed by a room-relative
+					// path. Folder versus file is UNSPECIFIED; require the
+					// bad-date subtree, not one invented representation.
+					require.Len(t, got.LeftOut, 1, "B5-05: one owner/reason omission row")
+					lo := got.LeftOut[0]
+					assert.Equal(t, "agent_memory", lo.Type)
+					assert.Equal(t, "agent_memory:"+owner.Type+":"+owner.ID, lo.Ref)
+					assert.Equal(t, "wrong_format", lo.Reason)
+					require.Len(t, lo.Items, 1, "DB5-1 #7: the rejected date is listed once")
+					datePath := "retros/" + tc.date
+					assert.True(t, lo.Items[0] == datePath || strings.HasPrefix(lo.Items[0], datePath+"/"),
+						"B5-04: omitted room-relative path identifies %q, got %q", datePath, lo.Items[0])
+					assert.NotContains(t, lo.Message, "CANARY_NOTE_BODY")
+				} else {
+					b5RowsWantLeftOut(t, got, owner, "wrong_format", []string{rel})
+				}
 			}
 		})
 	}
@@ -442,11 +475,11 @@ func TestB5MemoryRows_RejectsLeafAndAncestorLinks(t *testing.T) {
 			rel := "memories/link.md"
 			require.NoError(t, os.MkdirAll(filepath.Join(room, "memories"), 0o700))
 			if where == "leaf" {
-				require.NoError(t, os.Symlink(filepath.Join(outside, "credentials.json"), filepath.Join(room, filepath.FromSlash(rel))))
+				ljSymlink(t, filepath.Join(outside, "credentials.json"), filepath.Join(room, filepath.FromSlash(rel)))
 			} else {
 				rel = "memories"
 				require.NoError(t, os.Remove(filepath.Join(room, rel)))
-				require.NoError(t, os.Symlink(outside, filepath.Join(room, rel)))
+				ljSymlink(t, outside, filepath.Join(room, rel))
 			}
 			got := b5RowsCollect(t, h, owner)
 			b5RowsWantRow(t, got, owner, 0, 0, 0)
@@ -477,7 +510,7 @@ func TestB5MemoryRows_RejectsLeafSwappedToOutsideOrControlLink(t *testing.T) {
 				if calls == 1 {
 					p := filepath.Join(room, "memories", "n1.md")
 					require.NoError(t, os.Remove(p))
-					require.NoError(t, os.Symlink(filepath.Join(dir, filepath.FromSlash(relTarget(target))), p))
+					ljSymlink(t, filepath.Join(dir, filepath.FromSlash(relTarget(target))), p)
 				}
 			}))
 			got := b5RowsCollect(t, h, owner)
