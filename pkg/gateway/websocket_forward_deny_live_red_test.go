@@ -45,7 +45,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -282,8 +281,10 @@ func denyLiveResultFrames(frames []map[string]any, callID string) []map[string]a
 
 // assertOneDenialResultFrame is the CA ruling as assertions: exactly one
 // tool_call_result frame for the denied call (condition 3), status "error"
-// (option A), and a result identical to the transcript's saved call result
-// (condition 1 — the same source, no second copy of the sentence).
+// (option A), and — option 1 (addendum 07:30Z) — a result that is the saved
+// reason STRING, exactly the transcript's saved Result["text"] (condition 1:
+// one source, no second copy of the sentence; not the replay's persisted
+// map).
 func assertOneDenialResultFrame(t *testing.T, r denyLiveRun, toolName, reason string) {
 	t.Helper()
 	got := denyLiveResultFrames(r.frames, r.callID)
@@ -298,9 +299,14 @@ func assertOneDenialResultFrame(t *testing.T, r denyLiveRun, toolName, reason st
 	if frame["status"] != "error" {
 		t.Fatalf("denial frame status = %v, want \"error\" (CA option A: an ordinary tool_call_result, the same frame the replay sends)", frame["status"])
 	}
-	if !reflect.DeepEqual(frame["result"], r.saved.Result) {
-		t.Fatalf("denial frame result = %#v, want the transcript's saved call result %#v — the reason must come from the same source the transcript saves, not a second copy (CA 2026-12-05 deny-live condition 1)",
-			frame["result"], r.saved.Result)
+	resultText, ok := frame["result"].(string)
+	if !ok {
+		t.Fatalf("denial frame result = %#v (%T), want the saved reason as a STRING — CA 2026-12-05 option 1: the live frame's result is the transcript's saved Result[\"text\"], not the replay's persisted map (condition: same source)",
+			frame["result"], frame["result"])
+	}
+	if resultText != r.saved.Result["text"] {
+		t.Fatalf("denial frame result = %q, want exactly the transcript's saved Result[\"text\"] %q — one source, no second copy of the sentence (CA 2026-12-05 option 1, condition: same source)",
+			resultText, r.saved.Result["text"])
 	}
 }
 
