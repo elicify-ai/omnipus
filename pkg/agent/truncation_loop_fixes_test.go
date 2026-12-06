@@ -62,6 +62,8 @@ func (e *truncationEchoTool) Execute(_ context.Context, args map[string]any) *to
 func registerTruncationEchoTool(al *AgentLoop, inst *AgentInstance) *truncationEchoTool {
 	tool := &truncationEchoTool{}
 	al.RegisterTool(tool)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), tool.Name())
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"echo_tool": "allow"},
 	})

@@ -32,7 +32,7 @@ Each release publishes:
 | Docker image `ghcr.io/elicify-ai/omnipus` — binary and both document-preview components | linux/amd64, linux/arm64 |
 | `checksums.txt` — a SHA256 entry for every file above | — |
 
-The one-line installer fetches the binary archive and, unless told otherwise with `--without-office` or `--without-pdf-renderer`, both components for the machine it runs on, and checks each against `checksums.txt` before installing. Windows has no LibreOffice download: on Windows you install LibreOffice 26.8 yourself and register it with `omnipus office register <folder>`. See [getting-started](../getting-started.md) and [documents](../documents.md).
+The one-line installer fetches the binary archive, LibreOffice and, unless told otherwise with `--without-pdf-renderer`, the PDF renderer for the machine it runs on, and checks each against `checksums.txt` before installing. Windows has no LibreOffice download: on Windows you install LibreOffice 26.8 yourself and register it with `omnipus office register <folder>`. See [getting-started](../getting-started.md) and [documents](../documents.md).
 
 ## Test-only candidate binaries
 

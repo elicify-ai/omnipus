@@ -66,10 +66,13 @@ func TestRouting1340_Round2AvailabilityAssertions(t *testing.T) {
 				t.Errorf("routing=%+v, want %s/status400", got, want)
 			}
 			// Spec change (founder Q70, 2026-10-24): bad_model is now
-			// retriable (falls back to the backup); format stays terminal.
-			// The classification subject oracle above is unchanged.
-			if wantRetriable := tc.wantBadModel; got != nil && got.IsRetriable() != wantRetriable {
-				t.Errorf("retriability=%t, want %t for %q", got.IsRetriable(), wantRetriable, tc.message)
+			// retriable (falls back to the backup). Spec change (founder
+			// ruling 2026-12-04): OLD — format stayed terminal; NEW — format
+			// moves to the configured fallback too, so every row is
+			// retriable. The classification subject oracle above is
+			// unchanged.
+			if got != nil && !got.IsRetriable() {
+				t.Errorf("retriability=false, want true for %q", tc.message)
 			}
 		})
 	}

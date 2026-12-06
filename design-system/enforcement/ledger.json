@@ -5697,6 +5697,20 @@
       "syntax": "Stepper#className",
       "owner": "frontend-lead — #1967 B1 Export & Import",
       "reason": "Caller pass-through: the published Stepper (#1967 B1) forwards its own className unchanged through cn to its wrapper element, for layout classes only (R41). The exact caller classes are scanned at their source; this exception covers no literal values or transformed class data."
+    },
+    {
+      "ruleId": "ts-colors/extension-boundary",
+      "path": "src/components/library/preview/xlsxPrepare.ts",
+      "syntax": "withFontColour#dom-style.color<-hex",
+      "owner": "lane A2 — Excel viewer (#2054 stage 1)",
+      "reason": "The colour is the workbook's own: hex comes from the opened file's cell formatting (resolved through javascript-excel's theme/indexed tables) and must reach the viewer's font verbatim, or the preview would misrepresent the user's file. Excel content styling is not product UI styling; no token is involved, and callers cannot inject product surfaces through this path."
+    },
+    {
+      "ruleId": "ts-colors/extension-boundary",
+      "path": "src/components/library/preview/xlsxPrepare.ts",
+      "syntax": "painted#dom-style.fill<-paint.fill",
+      "owner": "lane A2 — Excel viewer (#2054 stage 1)",
+      "reason": "The fill is the workbook's own: paint.fill is the opened file's cell background (already resolved to a concrete hex by preparation) applied verbatim so the preview shows the file truthfully. Excel content styling is not product UI styling; no token is involved, and callers cannot inject product surfaces through this path."
     }
   ],
   "reviewedBoundaries": [
@@ -9019,6 +9033,26 @@
       "path": "src/components/export-import/ExportImportWizard.reload.test.tsx",
       "kind": "test",
       "reason": "Exact test-only boundary for #1967 B1 (Import wizard reload rows, GREEN CHECK P07): the test shims the catalogued Select with plain elements (a role=combobox button trigger), the same shim as ImportConfirmStep.test.tsx. Test-only markup never ships; no production import, public export, scanner rule or assertion is changed."
+    },
+    {
+      "path": "src/components/library/preview/xlsxColourRules.test.ts",
+      "kind": "test",
+      "reason": "Test-only boundary for #2054 stage 1 (Excel viewer, X-7 colour rules): the row feeds the real conditional-formatting engine a cellIs rule whose font colour literal '9C0006' is workbook-cell formatting under test — a file-content value, not product CSS. Asserts the engine's own decision; no shipped style, token, or scanner rule is changed."
+    },
+    {
+      "path": "src/components/library/preview/xlsxColourRules.test.ts",
+      "kind": "test",
+      "reason": "Test-only boundary for #2054 stage 1 (Excel viewer, X-7 colour rules): the dxf font literal '9C0006' here is fixture data a test hands the rules engine to assert the workbook's own formatting survives preparation — file content, not product CSS. No shipped style, token, or scanner rule is changed."
+    },
+    {
+      "path": "src/components/library/preview/xlsxColourRules.test.ts",
+      "kind": "test",
+      "reason": "Test-only boundary for #2054 stage 1 (Excel viewer, X-7 colour rules): the cellIs/greaterThan rule's font literal 'FF0000' is workbook-cell formatting the test feeds the real engine — file content, not product CSS. No shipped style, token, or scanner rule is changed."
+    },
+    {
+      "path": "src/components/library/preview/PptxPreview.options.test.ts",
+      "kind": "test",
+      "reason": "Test-only boundary for #2054 stage 1 (PowerPoint options): the url(data:image/png;base64,x) backgroundImage is a fixture the test sets to assert the withBackground option honours a slide's own image — file content, not product CSS. No shipped style, token, or scanner rule is changed."
     }
   ]
 }

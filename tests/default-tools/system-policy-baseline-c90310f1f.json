@@ -1,7 +1,6 @@
 {
   "judge": {
     "AskUserQuestion": "deny",
-    "Skill": "allow",
     "ToolSearch": "allow",
     "add_mcp_server": "deny",
     "answer_request": "deny",
@@ -179,7 +178,6 @@
   },
   "plansupervisor": {
     "AskUserQuestion": "deny",
-    "Skill": "allow",
     "ToolSearch": "allow",
     "add_mcp_server": "deny",
     "answer_request": "deny",

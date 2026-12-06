@@ -12,9 +12,11 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,7 +92,7 @@ func TestT_CMD_S36_RealRuntimeCapabilityStatusAndRefusals(t *testing.T) {
 			al, store := fullEffortRequestLoop(t, url, "medium", nil)
 			sid := containmentSessionID
 			path := filepath.Join(config.OmnipusHomeDir(), "config.json")
-			require.NoError(t, config.SaveConfig(path, al.GetConfig()))
+			require.NoError(t, cfgfile.Save(path, al.GetConfig()))
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
 			seeded := runConversationCommand(t, al, sid, "/effort "+row.seed)
@@ -119,7 +121,7 @@ func TestT_CMD_S37_S38_S39_RealConversationScopeServingModelAndRestart(t *testin
 	other, err := store.NewSession(session.SessionTypeChat, "telegram", testDefaultAgentID)
 	require.NoError(t, err)
 	path := filepath.Join(config.OmnipusHomeDir(), "config.json")
-	require.NoError(t, config.SaveConfig(path, al.GetConfig()))
+	require.NoError(t, cfgfile.Save(path, al.GetConfig()))
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	reply := runConversationCommand(t, al, sid, "/effort high")

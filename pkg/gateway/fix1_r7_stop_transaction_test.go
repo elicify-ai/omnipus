@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // Only the paid-model boundary is controlled. Cancellation is observed on the
@@ -109,20 +110,32 @@ func fix1HeldConfigStop(t *testing.T, holdDuringSave bool) {
 	require.NoError(t, err, "instrument: the real running turn has a durable lifecycle")
 	held, resume, writerDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
+	var heldOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	if holdDuringSave {
-		d.SaveConfigLocked = func(cfg *config.Config) error {
+		// The save runs inside the open config transaction (the real
+		// MutateConfig holds the loop write lock), so the plain writer is the
+		// only legal shape here: cfgfile.UpdateFile reads and writes the file
+		// and never touches the live config.
+		d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			close(held)
 			<-resume
-			return config.SaveConfig(f.f1277.configPath, cfg)
+			return cfgfile.UpdateFile(f.f1277.configPath)(change, opts...)
 		}
 	} else {
 		// Control: the real transaction already owns config-write + channel
 		// order and admitted A, but has not yet entered al.MutateConfig.
+		// The hold wraps the fixture's own MutateConfig (not the raw loop
+		// method) so the fresh save's begin/end bracketing still fires.
+		// WithConfigOperation's refusal install calls MutateConfig a SECOND
+		// time (config_operation.go), so both the signal and the wait must be
+		// idempotent: close(held) once, and the second call's <-resume falls
+		// straight through the already-closed channel.
+		origMutate := d.MutateConfig
 		d.MutateConfig = func(fn func(*config.Config) error) error {
-			close(held)
+			heldOnce.Do(func() { close(held) })
 			<-resume
-			return f.al.MutateConfig(fn)
+			return origMutate(fn)
 		}
 	}
 	revision := orderingToolRevision(t, d)

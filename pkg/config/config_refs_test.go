@@ -381,7 +381,7 @@ func TestChannelConfig_AllRefsRoundTrip(t *testing.T) {
 			tc.setup(cfg)
 
 			path := filepath.Join(t.TempDir(), "config.json")
-			if err := SaveConfig(path, cfg); err != nil {
+			if err := saveConfigForTest(path, cfg); err != nil {
 				t.Fatalf("SaveConfig: %v", err)
 			}
 

@@ -99,6 +99,8 @@ import { KnowledgePanel } from './knowledge/KnowledgePanel'
 import { LibrarySearchBar } from './search/LibrarySearchBar'
 import { useLibraryCrossTabRefresh } from './useLibraryCrossTabRefresh'
 import { ListPreviewLayout, ListPreviewRegion } from '@/components/panel-shell/ListPreviewLayout'
+import { PANEL_TAKEOVER_PX } from '@/components/panel-shell/panelWidth'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import {
   confirmDiscardLibraryEdits,
   discardConfirmDialogHostUnmounted,
@@ -502,6 +504,14 @@ export function LibraryExplorer({
   // The preview pane needs a real workspace to fetch from, so the virtual root
   // never opens one however the selection got set.
   const previewOpen = selectedEntry !== null && workspaceId !== null
+
+  // Phone width (#2054): below the shell's takeover threshold the Library is
+  // the whole screen in every entry point, and at 375 px a split left the
+  // preview about 210 px wide. There the explorer shows ONE pane at a time —
+  // the list, or the open file with a Back control — whatever `layout` says.
+  // Tablet and desktop keep both panes exactly as before.
+  const phoneWidth = useMediaQuery(`(max-width: ${PANEL_TAKEOVER_PX - 1}px)`)
+  const listHiddenForPreview = phoneWidth && previewOpen
 
   // US-3 AS-5 — an address naming a file that isn't there must land on the
   // containing folder with a message, never an error page and never a blank
@@ -1217,9 +1227,15 @@ export function LibraryExplorer({
       {/* ── List + preview split ────────────────────────────────────────────
           Stacked in the docked aside, side-by-side in the fullscreen tab. In
           BOTH the list stays visible and clickable while a file is open, which
-          is the in-app navigation path confirmDiscardLibraryEdits() guards. */}
+          is the in-app navigation path confirmDiscardLibraryEdits() guards.
+          Phone width is the exception: there the list is HIDDEN while a file
+          is open (hidden, not unmounted, so its loaded listing and any search
+          query are still there on Back), and the preview takes the whole area. The
+          wrapper is `display: contents` otherwise, so it never changes the
+          flex layout of the two regions. */}
       <ListPreviewLayout layout={layout}>
       {/* Body */}
+      <div className="contents" hidden={listHiddenForPreview} data-testid="library-list-pane">
       <ListPreviewRegion
         layout={layout}
         region="list"
@@ -1331,6 +1347,7 @@ export function LibraryExplorer({
           </LibrarySearchBar>
         )}
       </ListPreviewRegion>
+      </div>
 
       {/* ── Preview / edit pane (library-spec.md D-5) ─────────────────────── */}
       {previewOpen && (
@@ -1352,6 +1369,7 @@ export function LibraryExplorer({
               goTo(workspaceId, null)
             }}
             onDownload={handleDownload}
+            backToList={phoneWidth}
             // FR-012 / US-7 AS-7: following a wikilink, a relative link or a
             // linked mention inside an open note swaps the pane to the target
             // AND updates the address, so the note the reader is looking at is

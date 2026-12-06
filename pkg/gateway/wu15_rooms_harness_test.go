@@ -27,6 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 const wu15Workspace = "sales"
@@ -126,7 +127,7 @@ func wu15Boot(t *testing.T, home string, cfg *config.Config) *wu15RoomHarness {
 		}
 
 		cfg.Gateway.Port = port
-		require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+		require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 		b := bus.NewMessageBus()
 		al, loopErr := agent.NewAgentLoop(cfg, b, &wu15ScriptProvider{answer: "room answer"})
 		require.NoError(t, loopErr, "SETUP: real agent-loop construction")

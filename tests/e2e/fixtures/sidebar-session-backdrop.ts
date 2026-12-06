@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import type { Session as SessionType } from '../../../src/lib/api/generated/openapi-types';
-import { Agent, AppState, GodModeStatus, PlanListResponse, Room, SandboxStatus, Session, SessionDetail, SessionPage, Workspace, WorkspaceDelegation } from '../../../src/lib/api/generated/schemas';
+import { Agent, AppState, GodModeStatus, PermissionSettings, PlanListResponse, Room, SandboxStatus, Session, SessionDetail, SessionPage, Workspace, WorkspaceDelegation } from '../../../src/lib/api/generated/schemas';
 import { WsFrame } from '../../../src/lib/api/generated/ws-schemas';
 import { wireAvailableDetail, wireHistoryPage, wireHistorySnapshot } from '../../chat-history-paging/legacy-wire';
 
@@ -112,6 +112,15 @@ export async function installSidebarBackdropEdges(page: Page, options: { extraSe
     if (endpoint === '/notifications') return json({ notifications: [], unread_count: 0 });
     if (endpoint === '/version') return json({ version: '0.1.1', build_sha: 'q81-layout-fixture' });
     if (endpoint === '/config') return json({ gateway: {}, sandbox: {}, agents: { defaults: {} } });
+    // The Skills & Tools page reads the permission catalog on mount (spec C-2:
+    // GET /security/permissions serves the two-layer settings). The backdrop
+    // walk never opens a permission control, so the empty catalog is the
+    // honest fixture answer — the schema, not a hand-shaped guess.
+    if (endpoint === '/security/permissions') {
+      return json(PermissionSettings.parse({
+        policies: {}, skill_policies: {}, visibility: {}, skill_visibility: {}, skill_trust: 'ask',
+      }));
+    }
     // The composer's effort chip reads the served levels (effort-levels FR-019).
     if (endpoint === '/providers/catalog') return json(providersCatalog);
     traffic.unknown.push(endpoint);

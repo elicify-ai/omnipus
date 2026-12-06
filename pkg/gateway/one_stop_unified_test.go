@@ -157,6 +157,10 @@ func newOneStopGatewayFixture(t *testing.T) *oneStopGatewayFixture {
 
 	probe := newOneStopProbeTool()
 	al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — these rows' subject is
+	// the stop/delete timeline, not discovery.
+	offerToolLevels(al.GetConfig(), oneStopProbeToolName)
 	inst, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok, "SETUP: agent mia must be registered")
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{oneStopProbeToolName: "allow"}})
@@ -319,6 +323,7 @@ func TestOneStop_RestDeletePlainChatWithLiveTurn_SameStopThenDeleteOrVisibleErro
 	// tool for the plain chat's own turn by waiting on a second tool instance.
 	probe := newOneStopProbeTool()
 	f.al.RegisterTool(probe)
+	offerToolLevels(f.al.GetConfig(), oneStopProbeToolName)
 	inst, ok := f.al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{oneStopProbeToolName: "allow"}})

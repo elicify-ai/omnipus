@@ -2,6 +2,7 @@
 name: deep-research
 description: Produce a cited evidence bundle from external sources for a delegated research question.
 metadata:
+  category: research
   display_name: Deep Research
 ---
 # Deep Research

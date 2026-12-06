@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,7 +70,7 @@ func runSkillAuthoringLoop(t *testing.T, home string, provider *testutil.Scenari
 	policies["edit_skill"] = config.ToolPolicyAsk
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia", Home: filepath.Join(home, "agents", "mia"), Tools: &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: policies}}}}
 	require.NoError(t, agentstore.New(home).Create("mia", &cfg.Agents.List[0]))
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	// NewAgentLoop does not seed workspace membership; persist the real fixture.
 	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "authoring", Name: "Authoring", Status: "active", CoreTeam: []string{"mia"}}))
 	mb := bus.NewMessageBus()
@@ -167,7 +168,7 @@ func TestSkillEditTool_BuiltinReadOnlyRequiresExplicitCopy(t *testing.T) {
 	body := wu3Error(t, result, "BUILTIN_READ_ONLY")
 	assert.Equal(t, "'plan' is a built-in skill. Built-in skills are read-only and are replaced with the shipped version on every Omnipus update, so this change was not saved. Copy it first: edit_skill action=copy skill=plan to=<new-name>, then edit the copy and grant it to the agents that should use it.", body["message"])
 	wu3Success(t, systools.NewSkillEditTool(deps).Execute(ctx, map[string]any{"action": "copy", "skill": "plan", "to": "my-plan"}))
-	assert.Equal(t, strings.Replace(string(original), "name: plan", "name: my-plan", 1), string(wu3ReadFile(t, filepath.Join(root, "my-plan", "SKILL.md"))))
+	assert.Equal(t, strings.Replace(strings.Replace(string(original), "name: plan", "name: my-plan", 1), "display_name: Plan", "display_name: my-plan", 1), string(wu3ReadFile(t, filepath.Join(root, "my-plan", "SKILL.md"))))
 	assert.Equal(t, original, wu3ReadFile(t, filepath.Join(root, "plan", "SKILL.md")))
 	assert.NoDirExists(t, filepath.Join(skills.SkillHistoryRoot(root), "plan"))
 }

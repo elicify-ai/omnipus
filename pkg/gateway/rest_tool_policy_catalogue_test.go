@@ -155,6 +155,10 @@ func policyCatalogueFromGET(t *testing.T, chain http.Handler) map[string]string 
 		policies[entry.Name] = "deny"
 	}
 	require.Equal(t, "deny", policies["bash"], "implemented-key positive control")
+	// C-21: `Skill` has no permission of its own per agent; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too"). The registry still lists
+	// the tool, so a `deny` fill would be refused with the Skills-tab sentence.
+	delete(policies, "Skill")
 	return policies
 }
 

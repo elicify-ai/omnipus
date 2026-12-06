@@ -349,7 +349,7 @@ func TestSaveConfig_FilePermissions(t *testing.T) {
 	path := filepath.Join(tmpDir, "config.json")
 
 	cfg := DefaultConfig()
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
@@ -372,7 +372,7 @@ func TestSaveConfig_WritesZeroDefaultModelPair(t *testing.T) {
 	path := filepath.Join(tmpDir, "config.json")
 
 	cfg := DefaultConfig()
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
@@ -412,7 +412,7 @@ func TestSaveConfig_PreservesDisabledTelegramPlaceholder(t *testing.T) {
 		cfg.Channels["telegram"] = inst
 	}
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
@@ -459,7 +459,7 @@ func TestSaveConfig_FiltersVirtualModels(t *testing.T) {
 	cfg.Providers = []*ModelConfig{primaryModel, virtualModel}
 
 	// SaveConfig should filter out virtual models
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
@@ -1256,7 +1256,7 @@ func TestModelConfig_ExtraBodyRoundTrip(t *testing.T) {
 		},
 	}
 
-	if err := SaveConfig(cfgPath, cfg); err != nil {
+	if err := saveConfigForTest(cfgPath, cfg); err != nil {
 		t.Fatalf("SaveConfig error: %v", err)
 	}
 

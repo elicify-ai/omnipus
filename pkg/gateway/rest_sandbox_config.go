@@ -565,7 +565,7 @@ func writeSandboxSaveError(w http.ResponseWriter, err error) {
 	if writeRequestRefusal(w, err) {
 		return
 	}
-	slog.Error("rest: update sandbox config", "error", err)
+	logsafeError("rest: update sandbox config", "error", err)
 	jsonErr(w, http.StatusInternalServerError, "could not save config")
 }
 

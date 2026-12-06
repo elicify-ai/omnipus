@@ -75,7 +75,7 @@ func (a *restAPI) putChannelPrograms(w http.ResponseWriter, r *http.Request, id 
 		jsonErr(w, werr.status, werr.message)
 		return
 	case err != nil:
-		slog.Error("rest: save channel programs setting", "channel", id, "error", err)
+		logsafeError("rest: save channel programs setting", "channel", id, "error", err)
 		jsonErr(w, http.StatusInternalServerError, "could not save config")
 		return
 	}

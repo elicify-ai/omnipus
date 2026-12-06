@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/gateway"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -113,7 +114,9 @@ func run(resultPath string) (err error) {
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 	cfg.Sandbox.Mode = "off"
 	configPath := filepath.Join(home, "config.json")
-	if err = config.SaveConfig(configPath, cfg); err != nil {
+	// C-19 removed config.SaveConfig; this fixture seeds a starting file, not
+	// a product write, so it uses the byte-identical test seeding helper.
+	if err = cfgfile.Save(configPath, cfg); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())

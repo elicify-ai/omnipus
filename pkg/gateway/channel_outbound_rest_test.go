@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,7 +44,7 @@ func t14Fixture(t *testing.T) (*wu6Fixture, *systools.Deps) {
 				},
 			}
 		}
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	// Positive instrument: this request traverses the same registered channel
 	// dispatcher and real bearer middleware as the new subroutes.

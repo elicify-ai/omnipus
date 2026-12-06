@@ -218,11 +218,31 @@ Both are narrow by construction and proven so: editing an exempted line, adding 
 
 **Accepted cost.** This is a deliberate exception to the 2026-09-15 greenfield ruling, made by the founder with that ruling in view. It is recorded here so the exception is visible where the rule lives, and so it is not read as precedent for provider-identity migrations — those remain forbidden.
 
+## 8d. Amendment 2026-12-02: the Skills & Tools tool-loading conversion is exempt from the greenfield gates
+
+**Basis.** Founder decision ST-Q4 B (2026-11-21), plus the founder rule of 2026-11-28: the Skills & Tools redesign (spec `skills-tools-redesign-spec.md` C-19, C-22) converts the old tool-loading settings (`tools.manifest.compressed`, `tools.manifest.preview_all_lazy`, `tools.mcp.servers.<id>.deferred`) into tool levels once, and removes those keys from `config.json` in the same write. Chief Architect ruling 2026-12-02 (coordination `decisions/2026-12-02-ca-1963-greenfield-exemption-adr067-8d.md`).
+
+**Why this is not what the greenfield rule was written against.** As in §8c, the rule targets provider-identity machinery. This step renames no provider and translates no stored id. The gates flag it only because its names contain "retired". It is not precedent for provider-identity migrations: those remain forbidden.
+
+**What is exempt, and nothing more.**
+
+| Gate | Mechanism | Scope |
+|---|---|---|
+| Go guard `pkg/providers/greenfield_test.go::TestGreenfield_NoAliasMachinery` | An allow-list in the same form as `rolesMarkerExemptSites`, with the same stale-row rule | Only `pkg/config/config_file_write.go` and `pkg/config/retired_tool_loading_keys.go`, and in each only the exact identifiers and literals listed in its row |
+| Shell gate `scripts/check-greenfield-providers.sh` | The existing exact-line exemption mechanism | The same two files and the same tokens |
+
+Both are narrow by construction and proven so:
+- a new banned token in either file is rejected;
+- a listed token in any other file is rejected;
+- a row whose token no longer occurs fails the stay-honest test.
+
+**Accepted cost.** This is a second deliberate exception to the 2026-09-15 greenfield ruling. The founder made it when he chose conversion over reset (ST-Q4 B).
+
 ## 9. Exit proof
 
 1. **Exact resolution** — `Resolve(provider, model)` returns the route's own limits: `(openrouter, z-ai/glm-5.2)` → 1,048,576 and `(zai, glm-5.2)` → 1,000,000; `(openrouter, glm-5.2)` is a miss, not a prefix-stripped hit.
 2. **Feed integrity** — a release whose `.sha256` does not match, **or has no `.sha256`**, or exceeds 16 MB, or carries a non-`https` / private-host `api` for a hosted provider, is rejected and the embedded snapshot serves, with one WARN naming the reason; a release at any `schema_version` other than 2.0.0 is ignored the same way. `v2026.8.9 < v2026.8.10` and `v2026.9.30 < v2026.10.1` order correctly.
 3. **Offline selector** — with the network down, the model picker lists every catalog provider and model with limits and modalities attached; no live call is made to populate it.
 4. **Protocol dispatch** — `factory_provider.go` has no `case` on a vendor name; the ~5 protocol cases construct every reachable provider from the table's URL, key variable and protocol.
-5. **Greenfield** — `grep -rnE '_migrated|alias|deprecat' pkg/providers pkg/config` returns nothing provider-related (the catalog's `status: retired` token and the search-only `aliases[]` field are the two allowed exceptions; *amended 2026-09-27, §8c:* the ADR-096 web-search roles migration is a third, narrowly scoped exception — it is not provider machinery); a config with `provider: "z-ai"` or `"moonshot-cn-anthropic"` fails as unknown-provider with no rename and no WARN naming a canonical id. The proof asserts the **absence of a canonical id** in the error, log, and API bodies — it does not assert on the echoed user-supplied id, whose wording (`unknown provider %q`) ADR-068 shares.
+5. **Greenfield** — `grep -rnE '_migrated|alias|deprecat' pkg/providers pkg/config` returns nothing provider-related (the catalog's `status: retired` token and the search-only `aliases[]` field are the two allowed exceptions; *amended 2026-09-27, §8c:* the ADR-096 web-search roles migration is a third, narrowly scoped exception — it is not provider machinery; *amended 2026-12-02, §8d:* the Skills & Tools tool-loading conversion is a fourth, narrowly scoped exception); a config with `provider: "z-ai"` or `"moonshot-cn-anthropic"` fails as unknown-provider with no rename and no WARN naming a canonical id. The proof asserts the **absence of a canonical id** in the error, log, and API bodies — it does not assert on the echoed user-supplied id, whose wording (`unknown provider %q`) ADR-068 shares.
 6. **No antigravity** — `grep -ri antigravity pkg cmd src contracts config docs` returns only historical decision records (the deletion itself is ADR-068 §2.4).

@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +53,7 @@ func TestSkillPolicy_RealLoopComposesBeforeGenericApproval(t *testing.T) {
 			}
 			cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia", Home: filepath.Join(home, "agents", "mia"), Tools: &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{"write_file": config.ToolPolicyAllow, "read_file": config.ToolPolicyAllow, "edit_skill": tc.policy}}}}}
 			require.NoError(t, agentstore.New(home).Create("mia", &cfg.Agents.List[0]))
-			require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+			require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 			provider := testutil.NewScenario()
 			msgBus := bus.NewMessageBus()
 			t.Cleanup(msgBus.Close)

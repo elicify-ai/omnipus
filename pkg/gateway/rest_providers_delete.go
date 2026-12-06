@@ -257,7 +257,7 @@ func (a *restAPI) runProviderDelete(
 			defaults["default_model"] = dm
 			return nil
 		}); err != nil {
-			slog.Error("rest: provider delete: new_default write failed",
+			logsafeError("rest: provider delete: new_default write failed",
 				"provider_id", rd.providerID, "error", err)
 			return rd.writeFailed(err, failed)
 		}
@@ -360,7 +360,7 @@ func (a *restAPI) runProviderDelete(
 		}
 		return nil
 	}); err != nil {
-		slog.Error("rest: provider delete: config write failed",
+		logsafeError("rest: provider delete: config write failed",
 			"provider_id", rd.providerID, "error", err)
 		return rd.writeFailed(err, failed)
 	}

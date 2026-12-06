@@ -64,6 +64,10 @@ func newCeilingLiveHarness(t *testing.T, budget int, streaming bool) *ceilingLiv
 	al := mustAgentLoop(t, cfg, messageBus, model)
 	tool := newCeilingLiveTool()
 	al.RegisterTool(tool)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — this harness's subject
+	// is the steering ceiling and the notice-save edges, not discovery.
+	offerToolLevels(al.GetConfig(), ceilingLiveToolName)
 	handler := newWSHandler(messageBus, al, "")
 	handler.webchatCh = newWebchatChannel(handler)
 	// Match production: the bus delegates through Manager, then its WS fallback.

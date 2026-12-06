@@ -227,6 +227,8 @@ func TestProcessScheduled_AskToolAutoDenied(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"dangerous_tool": "ask"},
 	})
@@ -386,6 +388,7 @@ func TestProcessScheduled_AskToolAutoDenied_EmitsScheduledAudit(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"dangerous_tool": "ask"},
 	})

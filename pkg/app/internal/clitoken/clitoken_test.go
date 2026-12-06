@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // seedMinimalConfig writes a minimal config.json into home so that
@@ -369,7 +370,7 @@ func TestEnsureCLIToken_AfterLegacyMigration_TokenSurvivesAndAuthenticates(t *te
 		{Username: "daniel"}, // the (now singular) human account, at Users[0]
 		{Username: "cli", TokenHash: config.BcryptHash(tokenHash)}, // legacy machine entry
 	}
-	if err = config.SaveConfig(configPath, cfg); err != nil {
+	if err = cfgfile.Save(configPath, cfg); err != nil {
 		t.Fatalf("seed legacy config.json: %v", err)
 	}
 

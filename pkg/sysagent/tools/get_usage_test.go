@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // makeSession is a helper that constructs a *session.UnifiedMeta with the
@@ -47,11 +48,11 @@ func newTestDepsWithSessions(cfg *config.Config, sessions []*session.UnifiedMeta
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	return &systools.Deps{
-		Home:             "/tmp/omnipus-test",
-		ConfigPath:       "/tmp/omnipus-test/config.json",
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
+		Home:               "/tmp/omnipus-test",
+		ConfigPath:         "/tmp/omnipus-test/config.json",
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("get_usage is a read-only report"),
 		ListSessions: func() ([]*session.UnifiedMeta, []error) {
 			return sessions, nil
 		},
@@ -309,11 +310,11 @@ func TestGetUsage_PartialErrors(t *testing.T) {
 	cfg := config.DefaultConfig()
 	getCfg := func() *config.Config { return cfg }
 	deps := &systools.Deps{
-		Home:             "/tmp/omnipus-test",
-		ConfigPath:       "/tmp/omnipus-test/config.json",
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
+		Home:               "/tmp/omnipus-test",
+		ConfigPath:         "/tmp/omnipus-test/config.json",
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("get_usage is a read-only report"),
 		ListSessions: func() ([]*session.UnifiedMeta, []error) {
 			return []*session.UnifiedMeta{goodSession}, []error{
 				errors.New("store-1: read error"),

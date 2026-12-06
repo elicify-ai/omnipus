@@ -108,6 +108,10 @@ func TestStop_WhileApprovalPending_EndsTheTurnStopped(t *testing.T) {
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"approval_stop_test_tool": "ask"},
 	})
+	// Skills & Tools C-6, D7 row 9: the subject is the approval park, not
+	// tool discovery — the probe must be offered on turn 1 or the offer gate
+	// refuses tool_not_offered before any approval exists to park on.
+	offerToolLevels(al.GetConfig(), "approval_stop_test_tool")
 
 	approver := &parkingApprover{entered: make(chan struct{}), release: make(chan struct{})}
 	al.SetToolApprover(approver)

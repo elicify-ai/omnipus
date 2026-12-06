@@ -47,7 +47,7 @@ func TestPlanningGoalTimersC1(t *testing.T) {
 			// Nil pointers are omitted on save; a fresh normal load seeds the
 			// defaults. Actual nil-effective GET/sweep coverage is in sibling roots.
 			path := filepath.Join(t.TempDir(), "config.json")
-			require.NoError(t, SaveConfig(path, cfg))
+			require.NoError(t, saveConfigForTest(path, cfg))
 			fresh, err := LoadConfig(path)
 			require.NoError(t, err)
 			c1PlanningTuple(t, fresh, 60, true, 30)
@@ -80,7 +80,7 @@ func TestPlanningGoalTimersC1(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 7, cfg.Planning.EffectiveGoalMaxRounds())
 					path := filepath.Join(t.TempDir(), "config.json")
-					require.NoError(t, SaveConfig(path, cfg))
+					require.NoError(t, saveConfigForTest(path, cfg))
 					fresh, err := LoadConfig(path)
 					require.NoError(t, err)
 					quiet, minutes := 60, 30
@@ -99,7 +99,7 @@ func TestPlanningGoalTimersC1(t *testing.T) {
 			cfg, err := c1PlanningLoad(t, map[string]any{"goal_max_rounds": 7, "goal_reminder_quiet_seconds": 120, "goal_stalled_checkin_enabled": enabled, "goal_stalled_checkin_minutes": 45})
 			require.NoError(t, err)
 			path := filepath.Join(t.TempDir(), "config.json")
-			require.NoError(t, SaveConfig(path, cfg))
+			require.NoError(t, saveConfigForTest(path, cfg))
 			fresh, err := LoadConfig(path)
 			require.NoError(t, err)
 			c1PlanningTuple(t, fresh, 120, enabled, 45)

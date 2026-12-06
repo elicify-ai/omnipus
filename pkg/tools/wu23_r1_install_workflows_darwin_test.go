@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	fixture "github.com/elicify-ai/omnipus/tests/l1_red/protectedfixture"
 )
 
@@ -154,7 +155,7 @@ func wu23R1DocumentToolsRun(t *testing.T, god bool) {
 	cfg := config.DefaultConfig()
 	cfg.Sandbox.ToolPolicies["bash"] = string(config.ToolPolicyAllow)
 	cfg.Agents.List = []config.AgentConfig{*persisted}
-	if saveErr := config.SaveConfig(filepath.Join(f.Home, "config.json"), cfg); saveErr != nil {
+	if saveErr := cfgfile.Save(filepath.Join(f.Home, "config.json"), cfg); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	python, err := exec.LookPath("python3")

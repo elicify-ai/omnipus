@@ -108,7 +108,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
       max_parallel_agents: 4,
       effective_max_parallel_agents: 4,
       max_parallel_agents_configured: true,
-      tools_on_demand: false,
+      // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line 508).
       goal_max_rounds: 20,
       goal_reminder_quiet_seconds: 60,
       goal_stalled_checkin_enabled: true,
@@ -256,37 +256,36 @@ describe('D-9 rows 1-2, row 12 — Limits holds the three groups', () => {
         `BLOCKED RED (FR-072): the "${group}" group must render its collapsed toggle`,
       ).toHaveAttribute('aria-expanded', 'false')
     }
-    // D-9 row 12: the tool-loading switch stays in Limits → Agents and goals.
-    // FR-072: a collapsed group renders no body, so the row is asserted after
-    // expanding the group. The row's name is the wireframe's ("Tool loading",
-    // one row description) — the old per-state copy "Load tools on demand" is
-    // retired (see PerformanceSection.test.tsx, "Tool loading" block).
+    // D-9 row 12 ended with this landing: the Skills & Tools spec amends it
+    // to "stays in Limits until Skills & Tools lands (ST-Q4 B), which
+    // removes it" (spec line 3479), and C-22 row 2 (spec line 508) removes
+    // the switch outright — FR-039 (line 3134) requires it gone. The group
+    // still renders its retained rows, and no tool-loading row may exist.
     const agentsToggle = screen.getByRole('button', { name: /Agents and goals/i })
     fireEvent.click(agentsToggle)
-    const toggle = await screen.findByLabelText(/tool loading/i)
-    expect(toggle).toBeInTheDocument()
-    expect(screen.getByText(/Load tools only when an agent needs them/)).toBeInTheDocument()
+    expect(await screen.findByLabelText(/max parallel agents/i)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/tool loading/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Load tools only when an agent needs them/)).not.toBeInTheDocument()
     // D-9 rows 3, 13: no per-control save buttons — the Save bar owns saving.
     expect(screen.queryAllByRole('button', { name: /^save$/i })).toHaveLength(0)
   })
 })
 
 describe('D-9 rows 5-6, row 8 — Providers voice, moved-out skills, God Mode', () => {
-  it('Providers holds a Voice input group with Active transcriber (D-9 row 5)', async () => {
+  it('Providers holds a Voice input group with Active transcriber, and web search has left for Skills & Tools (D-9 row 5; C-22 row 5)', async () => {
     await openSettings('?tab=providers')
     expect(await screen.findByText('Voice input')).toBeInTheDocument()
     expect(screen.getByText('Active transcriber')).toBeInTheDocument()
-    // TEAM-LEAD ACCEPTED STATE (2026-11-20, part-9 brief): FR-060 stays as
-    // written, but web search remains under Providers until Skills & Tools
-    // carries it — the same "Removed later" disposition as D-9 row 12's
-    // tool-loading switch — with the doc lines (DOC-007/DOC-011) saying so.
-    // The old oracle asserted absence; the accepted present state is pinned
-    // here (the tab's "Web Search" section heading) so the move-out (FR-060)
-    // flips this test when it lands.
-    expect(screen.getByText('Web Search')).toBeInTheDocument()
+    // The interim "web search stays under Providers" state (team-lead
+    // accepted state 2026-11-20) ended with this landing: C-22 row 5 (spec
+    // line 511) removes WebSearchGroup from Providers, the group title
+    // becomes "Voice input", and web search lives on Skills & Tools (R30a
+    // side panel). FR-060's move-out has landed, so the pinned-present
+    // oracle flips to pinned-absent.
+    expect(screen.queryByText('Web Search')).not.toBeInTheDocument()
   })
 
-  it('Q1 A / D-9 row 6: Protection names the temporary tool-permission and skill-trust gap without a Skills link', async () => {
+  it('Q1 A resolved by the landing (C-22 row 6, spec lines 25/501): Protection points the moved tool-permission and skill-trust controls to Skills & Tools', async () => {
     await openSettings('?tab=protection')
     // Retain the working-section witness and the D-9 row 8 / FR-051 oracle.
     expect(
@@ -294,13 +293,19 @@ describe('D-9 rows 5-6, row 8 — Providers voice, moved-out skills, God Mode', 
     ).toBeInTheDocument()
     const notice = await screen.findByTestId('protection-moved-permissions')
     expect(notice, 'instrument: inspect the real Protection callout, not an unloaded screen').toBeVisible()
-    expect.soft(notice, 'Q1 A: the callout names the unavailable tool permissions').toHaveTextContent(/tool(?: and skill)? permissions|tool permission grid/i)
-    expect.soft(notice, 'Q1 A: the callout names the unavailable skill trust').toHaveTextContent(/skill trust/i)
-    expect.soft(notice, 'Q1 A: describe the temporary gap').toHaveTextContent(/temporarily unavailable/i)
-    expect.soft(notice, 'Q1 A: name the update that ends the gap').toHaveTextContent(/until the Skills & Tools update lands/i)
-    expect.soft(notice, 'Q1 A: do not claim the controls have already moved').not.toHaveTextContent(/moved|set on that page now/i)
-    const destinations = within(notice).queryAllByRole('link').map((link) => new URL(link.getAttribute('href')!, window.location.origin).pathname)
-    expect.soft(destinations, 'Q1 A: there is no temporary link to the Skills page').not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/skills(?:\/|$)/)]))
+    // Q1 A's interim wording ("temporarily unavailable … until the Skills &
+    // Tools update lands", no Skills link) ended when THIS landing restored
+    // the grid and trust on Skills & Tools: the notice is now the "moved to
+    // Skills & Tools" notice that points to /skills (spec lines 25 and 501;
+    // ST-24 line 2630: following it opens Skills & Tools with the grid and
+    // trust; the D-9 row 6 amendment, spec line 3481). The callout must say
+    // moved — asserting the interim "temporary gap" text is now the negative.
+    expect.soft(notice, 'landing state: the callout names the moved tool permissions').toHaveTextContent(/tool(?: and skill)? permissions|tool permission grid/i)
+    expect.soft(notice, 'landing state: the callout names the moved skill trust').toHaveTextContent(/skill trust/i)
+    expect.soft(notice, 'landing state: the notice says the controls are handled on Skills & Tools').toHaveTextContent(/set (in|on) skills & tools/i)
+    expect.soft(notice, 'landing state: the interim temporary-gap wording is gone').not.toHaveTextContent(/temporarily unavailable|until the skills & tools update lands/i)
+    const destinations = within(notice).queryAllByRole('link').map((link) => link.getAttribute('href') ?? '')
+    expect.soft(destinations, 'landing state: the notice opens Skills & Tools at its real address (FR-023 addendum 2026-12-04; CA "Hash-route deep link")').toEqual(expect.arrayContaining([expect.stringMatching(/^\/#\/skills(?:[/?#]|$)/)]))
   })
 
   it('Gateway has no God Mode control (FR-051)', async () => {

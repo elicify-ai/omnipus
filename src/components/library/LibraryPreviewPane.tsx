@@ -11,9 +11,12 @@
 //                   content fetch needed (the raw download URL IS the source).
 //   pdf          -> LibraryPdfPreview (PDF.js, drawn by our own SPA into a
 //                   canvas — a PDF never becomes a browser document, D15.1).
-//   office       -> the same LibraryPdfPreview, fed the gateway's PDF
-//                   conversion of a .docx/.xlsx/.pptx (source="office-pdf",
-//                   epic #2034) — view-only; Download still gives the original.
+//   office       -> OfficePreview (#2054 stage 1), which picks the viewer per
+//                   format for a .docx/.xlsx/.pptx: the Word, PowerPoint and
+//                   Excel viewers. The gateway's PDF conversion drawn by
+//                   LibraryPdfPreview (source="office-pdf", epic #2034) is
+//                   only the per-format rollback (OFFICE_VIEWER). View-only;
+//                   Download still gives the original.
 //   html         -> a SANDBOXED <iframe src> on the preview-token path, with
 //                   Edit revealing the markup (US-1 AS-1/AS-2). See
 //                   LibraryHtmlFrame below for the isolation contract.
@@ -44,7 +47,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { X, SpinnerGap, ShieldWarning, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
+import { X, ArrowLeft, SpinnerGap, ShieldWarning, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
 import {
   fetchLibraryContent,
@@ -63,6 +66,7 @@ import { LibraryImagePreview } from './preview/LibraryImagePreview'
 import { LibraryVideoPreview } from './preview/LibraryVideoPreview'
 import { LibraryAudioPreview } from './preview/LibraryAudioPreview'
 import { LibraryPdfPreview } from './preview/LibraryPdfPreview'
+import { OfficePreview } from './preview/OfficePreview'
 import { LibraryMarkdownPreview } from './preview/LibraryMarkdownPreview'
 import { LibraryMermaidPreview } from './preview/LibraryMermaidPreview'
 import { LibraryCodePreview } from './preview/LibraryCodePreview'
@@ -127,6 +131,14 @@ export interface LibraryPreviewPaneProps {
    * simply do not swap the pane.
    */
   onOpenNote?: (workspacePath: string) => void
+  /**
+   * Phone width (#2054): the explorer shows ONE pane at a time, so the
+   * preview replaces the file list instead of sitting beside it. True puts a
+   * "Back to files" control at the start of the header in place of Close —
+   * it calls the same `onClose`, and two controls doing one thing in a 375 px
+   * header would only cost room.
+   */
+  backToList?: boolean
 }
 
 export function LibraryPreviewPane({
@@ -136,6 +148,7 @@ export function LibraryPreviewPane({
   onDownload,
   mintPreviewToken = PREVIEW_TOKEN_MINTER,
   onOpenNote,
+  backToList = false,
 }: LibraryPreviewPaneProps) {
   const kind = classifyLibraryEntry(entry)
   // HTML is in this set for its EDIT side only — the rendered view comes from
@@ -189,9 +202,9 @@ export function LibraryPreviewPane({
       case 'pdf':
         return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} />
       case 'office':
-        // Epic #2034: no content fetch (needsContent excludes it) — the viewer
-        // reads its own bytes from the office-pdf route.
-        return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} source="office-pdf" />
+        // No content fetch (needsContent excludes it): OfficePreview picks the
+        // viewer per format (#2054) and each viewer reads its own bytes.
+        return <OfficePreview workspaceId={workspaceId} entry={liveEntry} onDownload={onDownload} />
       case 'html': {
         // Wait for the content read to SETTLE before mounting the body, even
         // though the render itself needs none of those bytes. Without this the
@@ -308,6 +321,17 @@ export function LibraryPreviewPane({
           The middle slot is filled by whichever body mounts an editor — see
           previewHeaderSlot for why that is a portal and not lifted state. */}
       <div className="flex h-9 shrink-0 items-center gap-[var(--space-2)] border-b border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-2)]">
+        {backToList && (
+          <IconButton
+            onClick={onClose}
+            aria-label="Back to files"
+            title="Back to files"
+            data-testid="library-preview-back"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+          >
+            <ArrowLeft size={15} />
+          </IconButton>
+        )}
         <p
           className="min-w-0 flex-1 truncate text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-secondary)]"
           title={liveEntry.name}
@@ -316,15 +340,17 @@ export function LibraryPreviewPane({
           {liveEntry.name}
         </p>
         <div ref={setHeaderSlot} className="flex shrink-0 items-center gap-[var(--space-0-5)]" />
-        <IconButton
-          onClick={onClose}
-          aria-label="Close preview"
-          title="Close preview"
-          data-testid="library-preview-close"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
-        >
-          <X size={15} />
-        </IconButton>
+        {!backToList && (
+          <IconButton
+            onClick={onClose}
+            aria-label="Close preview"
+            title="Close preview"
+            data-testid="library-preview-close"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+          >
+            <X size={15} />
+          </IconButton>
+        )}
       </div>
 
       {/* FR-007 — the untrusted-content boundary. It lives HERE, in the pane's

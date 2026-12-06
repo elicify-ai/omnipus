@@ -40,7 +40,11 @@ A worker that runs on Claude Code, Codex or opencode, and **Check** under **Sett
 
 The programs behind document previews (LibreOffice, the PDF renderer and the
 PDF text extractor; see [Documents in chat](../documents.md)) run as separate,
-resource-limited processes. Their memory limit differs by platform:
+resource-limited processes. Agents' Word, Excel and PowerPoint previews no
+longer start LibreOffice: the built-in browser draws them. LibreOffice runs
+only for a format a release switches back to the older conversion (none in
+this version), so the LibreOffice notes on this page apply only then. The
+programs' memory limit differs by platform:
 
 | Platform | Memory limit |
 |---|---|

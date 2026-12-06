@@ -93,6 +93,10 @@ func TestAsyncNotifierB3OriginLiveReplay(t *testing.T) {
 	al.SetSteerAudienceDeps(agent.NewSteerAudienceResolver(agent.NewSteerRecordClassifier(al.GetSessionLifecycleStore(), al.GetSessionStore())), steer.NopBoundaryObserver{}, agent.NewSteerUpwardDeliverer())
 	probe := &b3GatewayAsyncTool{release: make(chan struct{}), done: make(chan struct{})}
 	al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — this row's subject is
+	// the B3 origin delivery, not discovery.
+	offerToolLevels(al.GetConfig(), b3GatewayToolName)
 	h := newWSHandler(mb, al, "") // Installs the REAL sole synchronous hub tap.
 	t.Cleanup(func() {
 		al.SetEventSyncTap(nil)

@@ -31,7 +31,7 @@ func (a *restAPI) persistIntegrationProviderUpdate(w http.ResponseWriter, def in
 	if err := a.updateConfigJSONLocked(func(raw map[string]any) error {
 		return applyIntegrationRoles(raw, def, write)
 	}); err != nil {
-		slog.Error("integrations: config update failed", "provider", def.id, "error", err)
+		logsafeError("integrations: config update failed", "provider", def.id, "error", err)
 		if writeRequestRefusal(w, err) {
 			return false
 		}

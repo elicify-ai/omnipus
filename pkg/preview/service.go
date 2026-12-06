@@ -229,9 +229,28 @@ type Result struct {
 	MemoryUnenforced string
 	// RendererBuild identifies the renderer for the cache key, if used.
 	RendererBuild string
+
+	// OfficeText marks an Office result drawn by the built-in Chrome (or
+	// refused by it): PDF is nil, the text is DocText, not Text.
+	OfficeText bool
+	// Ext is the source's extension (set on the Office path).
+	Ext string
+	// DocText is the whole document's text from pkg/docextract (read_file's
+	// extractor), capped at the 4 MiB text budget.
+	DocText string
+	// PagesUncounted reports that no page count could be taken (no
+	// pictures): PageCount/First/Last then hold 1 only for the record.
+	PagesUncounted bool
+	// Approximate reports Word pages cut at page proportions (no stored
+	// page breaks).
+	Approximate bool
+	// Notes are extra model lines from the Office render (Excel sheet area).
+	Notes []string
 }
 
-// IsOffice reports whether ext needs LibreOffice.
+// IsOffice reports whether ext is an Office file (.docx, .xlsx, .pptx). Its
+// pictures come from the built-in Chrome unless the format is switched back
+// to LibreOffice (OfficeUsesChrome).
 func IsOffice(ext string) bool { return ext == ".docx" || ext == ".xlsx" || ext == ".pptx" }
 
 // Preview runs one preview under adm. Errors are MV-1 failures whose
@@ -242,6 +261,11 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 	}
 	sum := sha256.Sum256(req.Data)
 	res := &Result{SourceVersion: hex.EncodeToString(sum[:])[:12], RequestedFirst: req.First, RequestedLast: req.Last}
+	if OfficeUsesChrome(req.Ext) {
+		// No child program and no scratch folder: the built-in Chrome draws
+		// the pictures, pkg/docextract gives the text (#2054 stage 2).
+		return s.previewOfficeChrome(ctx, req, res, sum)
+	}
 	c, err := newCall(s.cfg.Home, s.gatewayPID, s.gatewayStart)
 	if err != nil {
 		return nil, programFailure("preview scratch unavailable")

@@ -84,7 +84,7 @@ Only a plain program name, such as `python3`, is checked. Anything else, for exa
 
 Agents change a skill with the ordinary file tools (`write_file`, `edit_file`, `append_file`) and with `edit_skill`. `edit_skill` does four things only: `copy` a skill, `delete_file` (remove one file), `delete` (remove the whole skill) and `restore` (bring back an older version). There is no `create_skill` or `remove_skill` any more. To create a skill, an agent writes `<new-name>/SKILL.md`. To delete one, it uses `edit_skill` with `action=delete`.
 
-Skill changes are governed by the `edit_skill` permission together with the file tool's permission. The installation-wide tool-permission editor is temporarily unavailable in the web app until the Skills & Tools update lands; it is not in the new Settings, and Skills & Tools has no replacement editor yet. An agent's own **Tools & Permissions** panel can tighten that agent's access, but cannot loosen the global ceiling (see [tools](tools.md)).
+Skill changes are governed by the `edit_skill` permission together with the file tool's permission. The installation-wide value is set on **Skills & Tools** (see [tools](tools.md#how-to-change-the-installation-wide-setting)). An agent's own **Tools & Permissions** panel can tighten that agent's access, but cannot loosen the global ceiling (see [tools](tools.md)).
 
 | Setting | What happens |
 |---|---|
@@ -104,12 +104,12 @@ Built-in skills belong to Omnipus. Nobody can edit or delete them, you and agent
 
 To change a built-in skill:
 
-1. Open **Skills & Tools**, then Installed Skills.
+1. Open **Skills & Tools**, then the **Skills** tab.
 2. Click **Make a copy** on the skill. Built-in rows show "Built-in · read-only".
 3. Type a name for your copy. It starts as `<name>-copy`. The dialog checks the name as you type.
 4. Click **Create copy**, then grant the copy to the agents that should use it.
 
-An agent can do the same with `edit_skill` and `action=copy`. A copy is yours. It does not update when Omnipus updates, and no agent has it until you grant it. User-owned skills have a **Make a copy** button too.
+An agent can do the same with `edit_skill` and `action=copy`, and can name the copy's category. A copy made with **Make a copy** keeps the category of the skill it was copied from. A copy is yours. It does not update when Omnipus updates, and no agent has it until you grant it. User-owned skills have a **Make a copy** button too.
 
 ### Built-ins are put back at every start
 
@@ -140,19 +140,40 @@ Every change to a skill you own is saved as a version of the whole folder. The h
 
 ## How to add a skill and grant it
 
-1. Open **Skills & Tools** in the sidebar. You see three tabs: Installed Skills, MCP Servers, Built-in Tools.
-2. Click **Browse Skills**. A search window opens over the screen.
-3. Type what you are looking for. Results come from the ClawHub registry, each with its name, version, and summary.
-4. Click **Install** on the one you want. The skill appears under Installed Skills, marked Community.
-5. To use a file you already have, choose **Install from file** in the same window. A file install cannot be verified against a published checksum, so Omnipus shows what the skill claims to do and asks you to confirm. The file is a `SKILL.md` or a `.zip`, named after the skill (for example `my-skill.zip`). In a zip, `SKILL.md` must sit at the top level: a zip whose files are all inside one folder is refused with that reason. Files under `scripts/` that are executable in the zip stay executable.
+1. Open **Skills & Tools** in the sidebar. You see three tabs: **Skills**, **Omnipus tools** and **External tools (MCP)**, each with its count. With no skill installed, the Skills tab says "No skills installed" with **Browse the catalog**.
+2. Click **New skill**. It offers **Write with Omnipus** (opens Omnipus's chat with the write-a-skill workflow), **Upload a skill** and **Browse the catalog**.
+3. To browse, type what you are looking for. Results come from the ClawHub registry, each with its name, version, and summary. Click **Install** on the one you want. The skill appears on the Skills tab, marked Community.
+4. To use a file you already have, choose **Upload a skill**. Omnipus first shows a review: the skill's name and version, whether it is verified, what the **Unverified skills** setting does with it, and a category to choose. While the file is checked the page says "Checking the skill…"; **Cancel** there stops it and nothing is installed. If the catalog could not be asked, the review says "Not verified: the catalog did not answer." and the **Unverified skills** setting applies. A review is kept for 15 minutes; after that, upload the file again. Click **Install** to install it. The page then checks what was actually installed and says "Installed <name>." only once the installed version matches the reviewed one. If it cannot confirm the install, it says so with **Retry**; Retry checks again and never installs twice. **Cancel** before you click Install throws the reviewed copy away and says "Nothing was installed."; after you click Install, Cancel stays greyed out until the answer is known. The file is a `SKILL.md` or a `.zip`, named after the skill (for example `my-skill.zip`). In a zip, `SKILL.md` must sit at the top level: a zip whose files are all inside one folder is refused with that reason. Files under `scripts/` that are executable in the zip stay executable.
 6. Grant the skill. Open the agent, new or existing, and tick the skill in its skills list. An agent with nothing ticked has no skills.
-7. Send the agent a task that matches the skill's description. You can also type `/` in chat and pick the skill to activate it for that one message.
+7. Send the agent a task that matches the skill's description. You can also type `/` in chat and pick the skill to activate it for that one message. Picking it yourself counts as your yes when the skill is set to Ask. A skill set to Deny still stays out. An unverified skill whose current version you have not approved first shows the card asking you to approve this version; its instructions reach the agent only if you approve.
 
 You can also skip the screen: ask an agent in chat to find and install a skill, or to write one for you. Installing asks for your approval, even under Auto-approve. Writing or changing skill files follows the permission above.
 
 Installing over a skill you already have replaces it. If you changed that skill since you installed it, Omnipus warns you that the install would replace your changes and asks you to confirm. Your changes stay in the version history. You cannot install a skill whose name is a built-in name.
 
-Each card under Installed Skills shows when the skill was last used. "Never used" on a skill you granted is the sign its description is not doing its job.
+Each skill row on the Skills tab has a **More actions** menu (the three dots):
+
+| Action | When it is offered | What it does |
+|---|---|---|
+| **Make a copy** | Always | Copies the skill under a new name you choose. A built-in skill is read-only, so a copy is how you get a version you can change. |
+| **Remove** | Skills that are not built-in | Asks first, then removes the skill. Agents that use it can no longer load it. |
+| **Choose category** | While the skill is under Uncategorised | Moves it to the category you pick. You can do this once; after that the category is fixed, and a second try says "The category is set at install and cannot be changed." |
+| **Approve this version** | Unverified skills while **Unverified skills** is Ask | Approves exactly this version, so agents stop asking about trust for it. If the skill changed since the page loaded, nothing is approved and you are asked to review it again. |
+
+When Omnipus writes a skill for you with the write-a-skill workflow, its card asks which category the new skill or copy belongs to, and sets it once.
+
+## Allow, ask or deny a skill
+
+Each skill has its own permission on the **Skills** tab of **Skills & Tools**: **Allow**, **Ask** or **Deny**. It decides what happens when an agent loads the skill; ticking the skill on an agent decides whether that agent has it at all. An agent's own Tools tab can make a skill stricter for that agent, never looser.
+
+- **New skills start at Ask.** At every start, and whenever Omnipus reads its settings again, it gives Ask to each installed or project skill that has no permission yet. A built-in skill that arrives with a newer release gets the Allow it ships with. A value you already set is never changed.
+- **Ask** means the agent needs your yes, unless Auto-approve is on. The card offers **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, and **Deny**. A time choice lets that agent use the skill in all its chats, tasks and its own helpers until the time ends, Omnipus restarts or the skill's permission changes; other agents still ask. To make a skill work for every agent for good, set it to Allow here.
+- **Deny** means no agent can load it.
+- **Unverified skills ask about trust too.** While **Unverified skills** is Ask, an agent that loads an unverified skill whose current version you have not approved gets a card asking you to approve this version. When the permission is also Ask, it is one card with both questions. Auto-approve and a time choice never approve a version; you approve it on the card or with **Approve this version** in **More actions**. See [security](security.md#skill-cards) for every card.
+- **Each row says when the skill was last used**, or "Never used". A verified skill is marked **Verified**. A skill set to Full shows roughly what it costs each turn, for example "about 3,200 tokens".
+- **Too much at Full.** When the skills set to Full take more than half of an agent's model context, the Skills tab warns: "The skills set to Full take more than half of the model's context for Mia. Set some of them to Name and short description, or choose a model with a larger context." The figures are read again after each saved change and when you come back to the window.
+- **If the permissions cannot be read**, the rows still show but cannot be changed, and the page says "Permissions could not be loaded." with **Retry**.
+- **Task and plan runs never wait.** A skill that still needs an answer is refused there with "Not run: needs approval, and task and plan runs never ask." and the agent carries on with what it can do.
 
 ## What a skill folder contains
 
@@ -164,7 +185,7 @@ A skill you own lives in `~/.omnipus/skills/<name>/`. `SKILL.md` is required. Ev
 | `description` | Yes | One line saying when to use the skill. At most 1024 characters. |
 | Body | Yes | The instructions, in Markdown. Read only when the agent loads the skill. |
 | `name` | Yes | Must match the folder name. When Omnipus copies a skill it sets this for you. |
-| `author`, `version`, `license` | No | Shown on the skill's card in Installed Skills. |
+| `author`, `version`, `license` | No | Kept with the skill. The version shows in the install review. |
 | `compatibility` | No | Free text for the agent, up to 500 characters. |
 | `metadata` | No | Extra text values. `omnipus-requires` lists needed programs (see above). |
 | `argument-hint` | No | A hint shown next to the skill in the chat `/` menu, such as `<query>`. |
@@ -201,6 +222,8 @@ The explicit description wins over body text. If you rely on the fallback instea
 
 A skill that lives in a folder mounted into a workspace (`.omnipus/skills` or `.claude/skills`) is a project skill. Agents in that workspace can load it. Omnipus does not change project skills: `edit_skill` and the file-tool rules above apply to your own skills folder only. Edit a project skill in the repository itself. A project skill cannot replace a skill you granted under the same name; your grant wins.
 
+A project skill has its own permission in each workspace, separate from an installed skill with the same name. When a project skill is set to Deny, an agent's load is refused with a message that names the project skill and its workspace, for example: "The project skill `notes` in workspace "Docs" is set to Deny in Skills & Tools. Change its permission there to use it."
+
 `list_skills` with `scope=management` and a `workspace_id` shows a workspace's project skills; only Omnipus may name a workspace other than the current one. `list_skills` is now a plain list and no longer takes a skill name. To read one skill, an agent uses `get_skill` with its `id` and a `fields` list that names what it wants (`instructions`, `files`, `versions` and so on, or `all`).
 
 A skill installed from a GitHub link takes its folder name from the link. That name must be a valid skill name: letters, digits and single hyphens, at most 64 characters, not a reserved Windows device name such as `CON`. Otherwise the install is refused before anything is written. A link that hides a slash or backslash in percent-encoding (`%2F`, `%5C`, or a double-encoded form) is refused outright, before anything is downloaded.
@@ -209,8 +232,8 @@ A skill installed from a GitHub link takes its folder name from the link. That n
 
 - Installing is not granting. A new skill sits unused until you grant it to an agent, and a new agent starts with no skills at all.
 - If you delete a skill and later create a new one with the same name, the new skill starts with no grants. An agent that held the old skill does not get the new one. Grant it again. The agent's Skills tab marks such a skill **stale grant**; untick and tick it, then save, to grant the current skill.
-- A skill that never fires looks identical to a skill nobody needed. The "Last used" row on each card is the only signal.
-- Registry installs are checked against a published checksum; file installs cannot be. The unverified-skill trust control is temporarily unavailable in the web app until the Skills & Tools update lands. Its existing configured value still applies; there is no replacement control in the new Settings or in Skills & Tools yet. **Block unverified** refuses installs with no checksum to check, **Warn unverified** allows them with a warning (the default), and **Allow all** turns checking off.
+- A skill that never fires looks identical to a skill nobody needed. The "Last used" or "Never used" text on each row is the only signal.
+- Registry installs are checked against a published checksum; file installs cannot be. The **Unverified skills** block at the top of the Skills tab decides what happens to installs with no checksum to check: **Deny** refuses them, **Ask** shows the review and installs only after you confirm (the default), and **Allow** installs them without asking, with a warning shown while it is on. It saves on its own, like the permission rows. Any other stored trust value, the older words Block unverified, Warn unverified and Allow all included, reads as Deny; see [Settings stored by a release before Skills & Tools](security.md#settings-stored-by-a-release-before-skills--tools).
 - A `bash` command may read or run files of a skill the agent can load (for example `cat`, `sh <skill>/scripts/x.sh`, or `cd` into the folder followed only by `./` script runs and read-only commands such as `cat` or `ls` that stay inside it: an operand with a `..` segment is refused). A command that could change a skill file (an output redirect, `rm`, `cp`, `mv`, `chmod` and similar, also after a `cd` into the folder) is refused with a message that points to the file tools. A path with a wildcard (`*`, `?`, `[`) never counts as a skill path, and `rg --pre` is not treated as a read. Skills the agent cannot load, and Omnipus's own skill bookkeeping folders, stay closed to `bash`.
 - Skill scripts run under the agent's normal `bash` permission. With the sandbox on (macOS and Linux), a script can read and run skill folders but cannot change them. Where there is no sandbox, only Omnipus's own checks protect them. On Linux kernels older than 6.2 a script can still empty an existing skill file, because Landlock cannot block truncation there. Landlock does not restrict `chmod` either, so on Linux a script you approved can change a skill file's permissions (mode) even with the sandbox on. See [security](security.md#skill-folders-are-protected-by-mode).
 - Each skill in a session's menu adds its name and description to later requests. Omnipus captures the menu when it first builds a request for the session and reuses it. Changes made during a session may not show in that session's menu; start a new conversation to be sure. The menu is not an access grant: current permissions still govern loading a skill and running its tools.
@@ -221,4 +244,4 @@ A skill installed from a GitHub link takes its folder name from the link. That n
 - [agents](agents.md) — creating agents and choosing each one's skills.
 - [library](library.md) — mounting a folder into a workspace, which is how a repository's own skills arrive.
 - [memory](memory.md) — what your agents remember across conversations — different from a procedure you teach once.
-- [settings](settings.md) — the app's configuration, including the current absence of the installation-wide permission editor and skill-trust control.
+- [settings](settings.md) — the app's configuration. Tool permissions, skill trust and web search are set on Skills & Tools, not in Settings.

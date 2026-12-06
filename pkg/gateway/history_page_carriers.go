@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"time"
 
+	agent "github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -85,6 +86,12 @@ func historyWirePageInfo(info session.ChatHistoryPageInfo, sid string) (generate
 			f.SessionId = sid
 			f.HistoryOrigin = historyFactOrigin(span.Start)
 			f.SpanId = canonicalReplaySpanID(span.Start.Entry.ID, f.SpanId, f.ParentCallId)
+			// #2094 read-side self-heal, the same rune-safe bound the replay
+			// frames apply (agent.ClampSubagentTaskLabel): writers before the
+			// write-side clamp stored an explicit over-cap task_label verbatim,
+			// and this span context fails SessionHistoryPageInfo's frame schema
+			// (maxLength 100) — failing the WHOLE page, not just the row.
+			f.TaskLabel = agent.ClampSubagentTaskLabel(f.TaskLabel)
 			v.Start = &f
 		}
 		if span.State != nil && span.State.Entry.SubagentState != nil {

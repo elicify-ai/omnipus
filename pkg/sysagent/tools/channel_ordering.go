@@ -99,20 +99,62 @@ func (w *channelWrite) admit(ctx context.Context, id string, kind channels.Pairi
 	return attemptID, err
 }
 
+// withConfig runs a channel write: fn changes channel instances on the
+// view decoded from the document read inside the config.json lock, and only
+// the instances whose decoded value fn changed are rebuilt in the document,
+// member by member (Skills & Tools C-19: channel writes edit only the
+// channels.<instance> entries they name).
 func (w *channelWrite) withConfig(fn func(*config.Config) error) error {
-	before := w.deps.GetCfg()
-	var commit *channels.PairingConfigCommit
-	err := w.deps.WithConfig(func(candidate *config.Config) error {
-		if err := fn(candidate); err != nil {
+	return w.withOperation(func(m map[string]any) error {
+		view, err := config.DecodeDocument(m)
+		if err != nil {
 			return err
 		}
-		if w.store != nil {
-			var err error
-			commit, err = channels.PreparePairingConfig(before, candidate, w.orders, w.reservations)
+		next, err := view.Clone()
+		if err != nil {
 			return err
 		}
-		return nil
+		if err := fn(next); err != nil {
+			return err
+		}
+		return writeChangedChannels(m, view, next)
 	})
+}
+
+// withOperation runs op as one WithConfigOperation call with the channel
+// pairing check: the live channel order is copied here, before the
+// config.json lock (B14b); inside the change PreparePairingConfig compares
+// the typed views decoded from the document before and after op.
+func (w *channelWrite) withOperation(op func(m map[string]any) error) error {
+	orderSource := &config.Config{}
+	if w.store != nil {
+		orderSource.CopyChannelOrderFrom(w.deps.GetCfg())
+	}
+	var commit *channels.PairingConfigCommit
+	var written *config.Config
+	err := w.deps.withConfigOperationCarrying(func(m map[string]any) error {
+		before, err := config.DecodeDocument(m)
+		if err != nil {
+			return err
+		}
+		if err = op(m); err != nil {
+			return err
+		}
+		if w.store == nil {
+			return nil
+		}
+		candidate, err := config.DecodeDocument(m)
+		if err != nil {
+			return err
+		}
+		candidate.CopyChannelOrderFrom(orderSource)
+		w.store.CarrySavedConfigOrders(candidate)
+		commit, err = channels.PreparePairingConfig(before, candidate, w.orders, w.reservations)
+		if err == nil {
+			written = candidate
+		}
+		return err
+	}, func() *config.Config { return written })
 	if err == nil && commit != nil {
 		w.progress = append(w.progress, commit.Commit(true)...)
 	} else if err != nil && w.store != nil {
@@ -128,7 +170,7 @@ func (w *channelWrite) withConfig(fn func(*config.Config) error) error {
 // withGenericConfigWrite also covers set_config's whole-channel-section writes.
 // The section's prospective keys are known from its input before the mutator;
 // mutation runs once, with sorted guards already outside the agent-loop lock.
-func (d *Deps) withGenericConfigWrite(key string, value any, fn func(*config.Config) error) error {
+func (d *Deps) withGenericConfigWrite(key string, value any, op func(m map[string]any) error) error {
 	store := d.pairingStore()
 	unlock := func() {}
 	if d.LockConfigWrites != nil {
@@ -154,9 +196,65 @@ func (d *Deps) withGenericConfigWrite(key string, value any, fn func(*config.Con
 		}
 		w.orders = store.LockChannels(ids)
 	}
-	err := w.withConfig(fn)
+	err := w.withOperation(op)
 	w.release()
 	unlock()
 	w.publish()
 	return err
+}
+
+// writeChangedChannels rebuilds, in m, the channels.<instance> entries
+// whose decoded value differs between before and after, and removes the
+// ones after no longer has; every other instance stays as stored.
+func writeChangedChannels(m map[string]any, before, after *config.Config) error {
+	oldTree, err := channelTree(before)
+	if err != nil {
+		return err
+	}
+	nextTree, err := channelTree(after)
+	if err != nil {
+		return err
+	}
+	ids := map[string]struct{}{}
+	for id := range before.Channels {
+		ids[id] = struct{}{}
+	}
+	for id := range after.Channels {
+		ids[id] = struct{}{}
+	}
+	stored, err := docObject(m, "channels")
+	if err != nil {
+		return err
+	}
+	rawTree := map[string]any{"channels": map[string]any{}}
+	if stored != nil {
+		rawTree["channels"] = stored
+	}
+	for id := range ids {
+		path := []string{"channels", id}
+		o, n := memberAt(oldTree, path), memberAt(nextTree, path)
+		if o.ok == n.ok && jsonEqual(o.v, n.v) {
+			continue
+		}
+		got, err := rebuildMember("channels."+id, memberAt(rawTree, path), o, n, channelInstanceConfigType)
+		if err != nil {
+			return err
+		}
+		if err := placeMember(m, path, got); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func channelTree(cfg *config.Config) (map[string]any, error) {
+	v, err := toDocValue(cfg.Channels)
+	if err != nil {
+		return nil, err
+	}
+	channels, _ := v.(map[string]any)
+	if channels == nil {
+		channels = map[string]any{}
+	}
+	return map[string]any{"channels": channels}, nil
 }
