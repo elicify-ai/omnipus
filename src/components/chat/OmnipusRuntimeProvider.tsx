@@ -227,6 +227,10 @@ function WsLifecycle() {
         // Lifecycle recovery must not wait for replay publication: REST may
         // finish before a held catch_up_complete, and neither depends on the other.
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+        // Notifications §8.4.3 rule 4: every successful (re-)authentication
+        // refetches the centre list, so a delete or clear missed while
+        // offline is applied on reconnect (US-2 AC-4).
+        void queryClient.invalidateQueries({ queryKey: ['notifications'] });
         // Re-bind any in-flight session to the freshly-opened WS so the
         // gateway's per-connection sessionID is restored. Without this, a
         // browser-suspended WS that auto-reconnects on focus would cause the

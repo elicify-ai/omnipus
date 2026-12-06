@@ -4,16 +4,18 @@ import { useSessionStore } from '@/store/session'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
+import { NotificationPopups } from '@/components/notifications/NotificationPopups'
 
+// The bottom-right host for legacy toasts and, since notifications #1604, the
+// §10.1 notification pop-ups (NotificationPopups), which are always mounted so
+// a pop-up arriving while no toast shows is not missed.
 export function ToastContainer() {
   const { toasts, removeToast } = useUiStore()
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const visibleToasts = toasts.filter(toast => !toast.sessionId || toast.sessionId === activeSessionId)
 
-  if (visibleToasts.length === 0) return null
-
   return (
-    <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none">
+    <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none max-[479px]:left-4 max-[479px]:max-w-none max-[479px]:w-auto">
       {visibleToasts.map((toast) => {
         return (
         <div
@@ -81,6 +83,7 @@ export function ToastContainer() {
         </div>
         )
       })}
+      <NotificationPopups />
     </div>
   )
 }

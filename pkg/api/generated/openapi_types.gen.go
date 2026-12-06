@@ -4199,6 +4199,45 @@ func (e ExternalCliTool) Valid() bool {
 	}
 }
 
+// Defines values for FailureReason.
+const (
+	FailureReasonConnectionDropped  FailureReason = "connection_dropped"
+	FailureReasonConnectionRefused  FailureReason = "connection_refused"
+	FailureReasonDnsFailure         FailureReason = "dns_failure"
+	FailureReasonHttpStatus         FailureReason = "http_status"
+	FailureReasonInvalidResponse    FailureReason = "invalid_response"
+	FailureReasonNetworkUnreachable FailureReason = "network_unreachable"
+	FailureReasonTimedOut           FailureReason = "timed_out"
+	FailureReasonTlsFailure         FailureReason = "tls_failure"
+	FailureReasonUnknown            FailureReason = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the FailureReason enum.
+func (e FailureReason) Valid() bool {
+	switch e {
+	case FailureReasonConnectionDropped:
+		return true
+	case FailureReasonConnectionRefused:
+		return true
+	case FailureReasonDnsFailure:
+		return true
+	case FailureReasonHttpStatus:
+		return true
+	case FailureReasonInvalidResponse:
+		return true
+	case FailureReasonNetworkUnreachable:
+		return true
+	case FailureReasonTimedOut:
+		return true
+	case FailureReasonTlsFailure:
+		return true
+	case FailureReasonUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileSearchHitMatchKind.
 const (
 	FileSearchHitMatchKindContent FileSearchHitMatchKind = "content"
@@ -7616,90 +7655,444 @@ func (e ModelVisibility) Valid() bool {
 	}
 }
 
-// Defines values for NotificationSeverity.
+// Defines values for NotificationKind.
 const (
-	NotificationSeverityError   NotificationSeverity = "error"
-	NotificationSeverityInfo    NotificationSeverity = "info"
-	NotificationSeverityWarning NotificationSeverity = "warning"
+	NotificationKindApprovalRequested          NotificationKind = "approval_requested"
+	NotificationKindConcurrencyReduced         NotificationKind = "concurrency_reduced"
+	NotificationKindConnectionRestored         NotificationKind = "connection_restored"
+	NotificationKindGoalGivenUp                NotificationKind = "goal_given_up"
+	NotificationKindGoalPaused                 NotificationKind = "goal_paused"
+	NotificationKindGoalReached                NotificationKind = "goal_reached"
+	NotificationKindKnowledgeDrift             NotificationKind = "knowledge_drift"
+	NotificationKindProviderConnectionsFailing NotificationKind = "provider_connections_failing"
+	NotificationKindProviderError              NotificationKind = "provider_error"
+	NotificationKindProviderQuotaExhausted     NotificationKind = "provider_quota_exhausted"
+	NotificationKindProviderRateLimited        NotificationKind = "provider_rate_limited"
+	NotificationKindProviderUnreachable        NotificationKind = "provider_unreachable"
+	NotificationKindQuestionAsked              NotificationKind = "question_asked"
+	NotificationKindResourcesLow               NotificationKind = "resources_low"
+	NotificationKindScheduleFailed             NotificationKind = "schedule_failed"
+	NotificationKindScheduleFinished           NotificationKind = "schedule_finished"
+	NotificationKindStopNotice                 NotificationKind = "stop_notice"
+	NotificationKindTaskFailed                 NotificationKind = "task_failed"
+	NotificationKindTaskFinished               NotificationKind = "task_finished"
+	NotificationKindTaskStarted                NotificationKind = "task_started"
 )
 
-// Valid indicates whether the value is a known member of the NotificationSeverity enum.
-func (e NotificationSeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationKind enum.
+func (e NotificationKind) Valid() bool {
 	switch e {
-	case NotificationSeverityError:
+	case NotificationKindApprovalRequested:
 		return true
-	case NotificationSeverityInfo:
+	case NotificationKindConcurrencyReduced:
 		return true
-	case NotificationSeverityWarning:
+	case NotificationKindConnectionRestored:
+		return true
+	case NotificationKindGoalGivenUp:
+		return true
+	case NotificationKindGoalPaused:
+		return true
+	case NotificationKindGoalReached:
+		return true
+	case NotificationKindKnowledgeDrift:
+		return true
+	case NotificationKindProviderConnectionsFailing:
+		return true
+	case NotificationKindProviderError:
+		return true
+	case NotificationKindProviderQuotaExhausted:
+		return true
+	case NotificationKindProviderRateLimited:
+		return true
+	case NotificationKindProviderUnreachable:
+		return true
+	case NotificationKindQuestionAsked:
+		return true
+	case NotificationKindResourcesLow:
+		return true
+	case NotificationKindScheduleFailed:
+		return true
+	case NotificationKindScheduleFinished:
+		return true
+	case NotificationKindStopNotice:
+		return true
+	case NotificationKindTaskFailed:
+		return true
+	case NotificationKindTaskFinished:
+		return true
+	case NotificationKindTaskStarted:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationType.
+// Defines values for NotificationPreferencesCatalogueCategory.
 const (
-	NotificationTypeGoalPaused     NotificationType = "goal_paused"
-	NotificationTypeKnowledgeDrift NotificationType = "knowledge_drift"
-	NotificationTypeScheduleFailed NotificationType = "schedule_failed"
-	NotificationTypeStopNotice     NotificationType = "stop_notice"
+	NotificationPreferencesCatalogueCategoryNeedsYou   NotificationPreferencesCatalogueCategory = "needs_you"
+	NotificationPreferencesCatalogueCategorySystemWide NotificationPreferencesCatalogueCategory = "system_wide"
+	NotificationPreferencesCatalogueCategoryTasksPlans NotificationPreferencesCatalogueCategory = "tasks_plans"
 )
 
-// Valid indicates whether the value is a known member of the NotificationType enum.
-func (e NotificationType) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationPreferencesCatalogueCategory enum.
+func (e NotificationPreferencesCatalogueCategory) Valid() bool {
 	switch e {
-	case NotificationTypeGoalPaused:
+	case NotificationPreferencesCatalogueCategoryNeedsYou:
 		return true
-	case NotificationTypeKnowledgeDrift:
+	case NotificationPreferencesCatalogueCategorySystemWide:
 		return true
-	case NotificationTypeScheduleFailed:
-		return true
-	case NotificationTypeStopNotice:
+	case NotificationPreferencesCatalogueCategoryTasksPlans:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationListNotificationsSeverity.
+// Defines values for NotificationPreferencesCatalogueKind.
 const (
-	NotificationListNotificationsSeverityError   NotificationListNotificationsSeverity = "error"
-	NotificationListNotificationsSeverityInfo    NotificationListNotificationsSeverity = "info"
-	NotificationListNotificationsSeverityWarning NotificationListNotificationsSeverity = "warning"
+	NotificationPreferencesCatalogueKindApprovalRequested          NotificationPreferencesCatalogueKind = "approval_requested"
+	NotificationPreferencesCatalogueKindConcurrencyReduced         NotificationPreferencesCatalogueKind = "concurrency_reduced"
+	NotificationPreferencesCatalogueKindConnectionRestored         NotificationPreferencesCatalogueKind = "connection_restored"
+	NotificationPreferencesCatalogueKindGoalGivenUp                NotificationPreferencesCatalogueKind = "goal_given_up"
+	NotificationPreferencesCatalogueKindGoalPaused                 NotificationPreferencesCatalogueKind = "goal_paused"
+	NotificationPreferencesCatalogueKindGoalReached                NotificationPreferencesCatalogueKind = "goal_reached"
+	NotificationPreferencesCatalogueKindKnowledgeDrift             NotificationPreferencesCatalogueKind = "knowledge_drift"
+	NotificationPreferencesCatalogueKindProviderConnectionsFailing NotificationPreferencesCatalogueKind = "provider_connections_failing"
+	NotificationPreferencesCatalogueKindProviderError              NotificationPreferencesCatalogueKind = "provider_error"
+	NotificationPreferencesCatalogueKindProviderQuotaExhausted     NotificationPreferencesCatalogueKind = "provider_quota_exhausted"
+	NotificationPreferencesCatalogueKindProviderRateLimited        NotificationPreferencesCatalogueKind = "provider_rate_limited"
+	NotificationPreferencesCatalogueKindProviderUnreachable        NotificationPreferencesCatalogueKind = "provider_unreachable"
+	NotificationPreferencesCatalogueKindQuestionAsked              NotificationPreferencesCatalogueKind = "question_asked"
+	NotificationPreferencesCatalogueKindResourcesLow               NotificationPreferencesCatalogueKind = "resources_low"
+	NotificationPreferencesCatalogueKindScheduleFailed             NotificationPreferencesCatalogueKind = "schedule_failed"
+	NotificationPreferencesCatalogueKindScheduleFinished           NotificationPreferencesCatalogueKind = "schedule_finished"
+	NotificationPreferencesCatalogueKindStopNotice                 NotificationPreferencesCatalogueKind = "stop_notice"
+	NotificationPreferencesCatalogueKindTaskFailed                 NotificationPreferencesCatalogueKind = "task_failed"
+	NotificationPreferencesCatalogueKindTaskFinished               NotificationPreferencesCatalogueKind = "task_finished"
+	NotificationPreferencesCatalogueKindTaskStarted                NotificationPreferencesCatalogueKind = "task_started"
 )
 
-// Valid indicates whether the value is a known member of the NotificationListNotificationsSeverity enum.
-func (e NotificationListNotificationsSeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationPreferencesCatalogueKind enum.
+func (e NotificationPreferencesCatalogueKind) Valid() bool {
 	switch e {
-	case NotificationListNotificationsSeverityError:
+	case NotificationPreferencesCatalogueKindApprovalRequested:
 		return true
-	case NotificationListNotificationsSeverityInfo:
+	case NotificationPreferencesCatalogueKindConcurrencyReduced:
 		return true
-	case NotificationListNotificationsSeverityWarning:
+	case NotificationPreferencesCatalogueKindConnectionRestored:
+		return true
+	case NotificationPreferencesCatalogueKindGoalGivenUp:
+		return true
+	case NotificationPreferencesCatalogueKindGoalPaused:
+		return true
+	case NotificationPreferencesCatalogueKindGoalReached:
+		return true
+	case NotificationPreferencesCatalogueKindKnowledgeDrift:
+		return true
+	case NotificationPreferencesCatalogueKindProviderConnectionsFailing:
+		return true
+	case NotificationPreferencesCatalogueKindProviderError:
+		return true
+	case NotificationPreferencesCatalogueKindProviderQuotaExhausted:
+		return true
+	case NotificationPreferencesCatalogueKindProviderRateLimited:
+		return true
+	case NotificationPreferencesCatalogueKindProviderUnreachable:
+		return true
+	case NotificationPreferencesCatalogueKindQuestionAsked:
+		return true
+	case NotificationPreferencesCatalogueKindResourcesLow:
+		return true
+	case NotificationPreferencesCatalogueKindScheduleFailed:
+		return true
+	case NotificationPreferencesCatalogueKindScheduleFinished:
+		return true
+	case NotificationPreferencesCatalogueKindStopNotice:
+		return true
+	case NotificationPreferencesCatalogueKindTaskFailed:
+		return true
+	case NotificationPreferencesCatalogueKindTaskFinished:
+		return true
+	case NotificationPreferencesCatalogueKindTaskStarted:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationListNotificationsType.
+// Defines values for NotificationPreferencesLoadState.
 const (
-	NotificationListNotificationsTypeGoalPaused     NotificationListNotificationsType = "goal_paused"
-	NotificationListNotificationsTypeKnowledgeDrift NotificationListNotificationsType = "knowledge_drift"
-	NotificationListNotificationsTypeScheduleFailed NotificationListNotificationsType = "schedule_failed"
-	NotificationListNotificationsTypeStopNotice     NotificationListNotificationsType = "stop_notice"
+	NotificationPreferencesLoadStateDefaults   NotificationPreferencesLoadState = "defaults"
+	NotificationPreferencesLoadStateOk         NotificationPreferencesLoadState = "ok"
+	NotificationPreferencesLoadStateUnreadable NotificationPreferencesLoadState = "unreadable"
 )
 
-// Valid indicates whether the value is a known member of the NotificationListNotificationsType enum.
-func (e NotificationListNotificationsType) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationPreferencesLoadState enum.
+func (e NotificationPreferencesLoadState) Valid() bool {
 	switch e {
-	case NotificationListNotificationsTypeGoalPaused:
+	case NotificationPreferencesLoadStateDefaults:
 		return true
-	case NotificationListNotificationsTypeKnowledgeDrift:
+	case NotificationPreferencesLoadStateOk:
 		return true
-	case NotificationListNotificationsTypeScheduleFailed:
+	case NotificationPreferencesLoadStateUnreadable:
 		return true
-	case NotificationListNotificationsTypeStopNotice:
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesWorkspacesNotify.
+const (
+	NotificationPreferencesWorkspacesNotifyInherit NotificationPreferencesWorkspacesNotify = "inherit"
+	NotificationPreferencesWorkspacesNotifyOff     NotificationPreferencesWorkspacesNotify = "off"
+	NotificationPreferencesWorkspacesNotifyOn      NotificationPreferencesWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesWorkspacesNotify enum.
+func (e NotificationPreferencesWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesWorkspacesPopup.
+const (
+	NotificationPreferencesWorkspacesPopupInherit NotificationPreferencesWorkspacesPopup = "inherit"
+	NotificationPreferencesWorkspacesPopupOff     NotificationPreferencesWorkspacesPopup = "off"
+	NotificationPreferencesWorkspacesPopupOn      NotificationPreferencesWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesWorkspacesPopup enum.
+func (e NotificationPreferencesWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesWorkspacesPopupOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCode.
+const (
+	NotificationPreferencesConflictCodePreferencesChanged    NotificationPreferencesConflictCode = "preferences_changed"
+	NotificationPreferencesConflictCodePreferencesUnreadable NotificationPreferencesConflictCode = "preferences_unreadable"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCode enum.
+func (e NotificationPreferencesConflictCode) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCodePreferencesChanged:
+		return true
+	case NotificationPreferencesConflictCodePreferencesUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentCatalogueCategory.
+const (
+	NotificationPreferencesConflictCurrentCatalogueCategoryNeedsYou   NotificationPreferencesConflictCurrentCatalogueCategory = "needs_you"
+	NotificationPreferencesConflictCurrentCatalogueCategorySystemWide NotificationPreferencesConflictCurrentCatalogueCategory = "system_wide"
+	NotificationPreferencesConflictCurrentCatalogueCategoryTasksPlans NotificationPreferencesConflictCurrentCatalogueCategory = "tasks_plans"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentCatalogueCategory enum.
+func (e NotificationPreferencesConflictCurrentCatalogueCategory) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentCatalogueCategoryNeedsYou:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueCategorySystemWide:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueCategoryTasksPlans:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentCatalogueKind.
+const (
+	NotificationPreferencesConflictCurrentCatalogueKindApprovalRequested          NotificationPreferencesConflictCurrentCatalogueKind = "approval_requested"
+	NotificationPreferencesConflictCurrentCatalogueKindConcurrencyReduced         NotificationPreferencesConflictCurrentCatalogueKind = "concurrency_reduced"
+	NotificationPreferencesConflictCurrentCatalogueKindConnectionRestored         NotificationPreferencesConflictCurrentCatalogueKind = "connection_restored"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalGivenUp                NotificationPreferencesConflictCurrentCatalogueKind = "goal_given_up"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalPaused                 NotificationPreferencesConflictCurrentCatalogueKind = "goal_paused"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalReached                NotificationPreferencesConflictCurrentCatalogueKind = "goal_reached"
+	NotificationPreferencesConflictCurrentCatalogueKindKnowledgeDrift             NotificationPreferencesConflictCurrentCatalogueKind = "knowledge_drift"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderConnectionsFailing NotificationPreferencesConflictCurrentCatalogueKind = "provider_connections_failing"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderError              NotificationPreferencesConflictCurrentCatalogueKind = "provider_error"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderQuotaExhausted     NotificationPreferencesConflictCurrentCatalogueKind = "provider_quota_exhausted"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderRateLimited        NotificationPreferencesConflictCurrentCatalogueKind = "provider_rate_limited"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderUnreachable        NotificationPreferencesConflictCurrentCatalogueKind = "provider_unreachable"
+	NotificationPreferencesConflictCurrentCatalogueKindQuestionAsked              NotificationPreferencesConflictCurrentCatalogueKind = "question_asked"
+	NotificationPreferencesConflictCurrentCatalogueKindResourcesLow               NotificationPreferencesConflictCurrentCatalogueKind = "resources_low"
+	NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed             NotificationPreferencesConflictCurrentCatalogueKind = "schedule_failed"
+	NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished           NotificationPreferencesConflictCurrentCatalogueKind = "schedule_finished"
+	NotificationPreferencesConflictCurrentCatalogueKindStopNotice                 NotificationPreferencesConflictCurrentCatalogueKind = "stop_notice"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskFailed                 NotificationPreferencesConflictCurrentCatalogueKind = "task_failed"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskFinished               NotificationPreferencesConflictCurrentCatalogueKind = "task_finished"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskStarted                NotificationPreferencesConflictCurrentCatalogueKind = "task_started"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentCatalogueKind enum.
+func (e NotificationPreferencesConflictCurrentCatalogueKind) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentCatalogueKindApprovalRequested:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindConcurrencyReduced:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindConnectionRestored:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalGivenUp:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalPaused:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalReached:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindKnowledgeDrift:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderConnectionsFailing:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderError:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderQuotaExhausted:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderRateLimited:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderUnreachable:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindQuestionAsked:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindResourcesLow:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindStopNotice:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskFailed:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskFinished:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskStarted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentLoadState.
+const (
+	NotificationPreferencesConflictCurrentLoadStateDefaults   NotificationPreferencesConflictCurrentLoadState = "defaults"
+	NotificationPreferencesConflictCurrentLoadStateOk         NotificationPreferencesConflictCurrentLoadState = "ok"
+	NotificationPreferencesConflictCurrentLoadStateUnreadable NotificationPreferencesConflictCurrentLoadState = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentLoadState enum.
+func (e NotificationPreferencesConflictCurrentLoadState) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentLoadStateDefaults:
+		return true
+	case NotificationPreferencesConflictCurrentLoadStateOk:
+		return true
+	case NotificationPreferencesConflictCurrentLoadStateUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentWorkspacesNotify.
+const (
+	NotificationPreferencesConflictCurrentWorkspacesNotifyInherit NotificationPreferencesConflictCurrentWorkspacesNotify = "inherit"
+	NotificationPreferencesConflictCurrentWorkspacesNotifyOff     NotificationPreferencesConflictCurrentWorkspacesNotify = "off"
+	NotificationPreferencesConflictCurrentWorkspacesNotifyOn      NotificationPreferencesConflictCurrentWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentWorkspacesNotify enum.
+func (e NotificationPreferencesConflictCurrentWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentWorkspacesPopup.
+const (
+	NotificationPreferencesConflictCurrentWorkspacesPopupInherit NotificationPreferencesConflictCurrentWorkspacesPopup = "inherit"
+	NotificationPreferencesConflictCurrentWorkspacesPopupOff     NotificationPreferencesConflictCurrentWorkspacesPopup = "off"
+	NotificationPreferencesConflictCurrentWorkspacesPopupOn      NotificationPreferencesConflictCurrentWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentWorkspacesPopup enum.
+func (e NotificationPreferencesConflictCurrentWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesPopupOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesUpdateWorkspacesNotify.
+const (
+	NotificationPreferencesUpdateWorkspacesNotifyInherit NotificationPreferencesUpdateWorkspacesNotify = "inherit"
+	NotificationPreferencesUpdateWorkspacesNotifyOff     NotificationPreferencesUpdateWorkspacesNotify = "off"
+	NotificationPreferencesUpdateWorkspacesNotifyOn      NotificationPreferencesUpdateWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesUpdateWorkspacesNotify enum.
+func (e NotificationPreferencesUpdateWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesUpdateWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesUpdateWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesUpdateWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesUpdateWorkspacesPopup.
+const (
+	NotificationPreferencesUpdateWorkspacesPopupInherit NotificationPreferencesUpdateWorkspacesPopup = "inherit"
+	NotificationPreferencesUpdateWorkspacesPopupOff     NotificationPreferencesUpdateWorkspacesPopup = "off"
+	NotificationPreferencesUpdateWorkspacesPopupOn      NotificationPreferencesUpdateWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesUpdateWorkspacesPopup enum.
+func (e NotificationPreferencesUpdateWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesUpdateWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesUpdateWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesUpdateWorkspacesPopupOn:
 		return true
 	default:
 		return false
@@ -19154,6 +19547,11 @@ type ExecutorSmokeTestResponse struct {
 // ExternalCliTool The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
 type ExternalCliTool string
 
+// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+//
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+type FailureReason string
+
 // FallbackModel One entry in an agent's fallback model chain. Carries its own provider so the fallback can route through a different provider than the primary (FR-007 / Phase 1B).
 // Wire format: `{ "model": "<model-slug>", "provider": "<provider-key>", "reasoning_effort": "<effort>" }` (reasoning_effort optional).
 // Order matters — entries are tried in the order they appear in the parent's `fallback_models` array.
@@ -23205,91 +23603,173 @@ type ModelTokens struct {
 // ModelVisibility What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
 type ModelVisibility string
 
-// Notification A user-facing notification (#264) surfaced in the header notification center. Raised on scheduled-run failures, knowledge-base drift repair (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source where noted (e.g. one item per schedule, updated).
-type Notification struct {
-	// AgentId The agent the notification concerns.
-	AgentId *string `json:"agent_id,omitempty"`
-
-	// Body Optional detail (e.g. the failure reason).
-	Body        *string `json:"body,omitempty"`
-	CreatedAtMs int64   `json:"created_at_ms"`
-	Id          string  `json:"id"`
-
-	// Read Per-user read state.
-	Read bool `json:"read"`
-
-	// ScheduleId Click-through target when the notification concerns a schedule.
-	ScheduleId *string `json:"schedule_id,omitempty"`
-
-	// SessionId Click-through target when the notification concerns a run's session.
-	SessionId *string              `json:"session_id,omitempty"`
-	Severity  NotificationSeverity `json:"severity"`
-	Title     string               `json:"title"`
-
-	// Type The event class. Extensible; consumers must tolerate unknown values.
-	//
-	// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-	// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-	Type NotificationType `json:"type"`
-
-	// UpdatedAtMs Set when a coalesced notification is updated (e.g. repeated schedule failure).
-	UpdatedAtMs *int64 `json:"updated_at_ms,omitempty"`
-}
-
-// NotificationSeverity defines model for Notification.Severity.
-type NotificationSeverity string
-
-// NotificationType The event class. Extensible; consumers must tolerate unknown values.
+// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
-// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-type NotificationType string
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationKind string
 
-// NotificationList The authenticated user's notifications plus the unread count (#264).
+// NotificationList A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
 type NotificationList struct {
-	// Notifications Newest first.
-	Notifications []struct {
-		// AgentId The agent the notification concerns.
-		AgentId *string `json:"agent_id,omitempty"`
+	// Items Newest first.
+	Items []Notification `json:"items"`
 
-		// Body Optional detail (e.g. the failure reason).
-		Body        *string `json:"body,omitempty"`
-		CreatedAtMs int64   `json:"created_at_ms"`
-		Id          string  `json:"id"`
+	// Revision The store revision when the snapshot was read.
+	Revision int64 `json:"revision"`
 
-		// Read Per-user read state.
-		Read bool `json:"read"`
-
-		// ScheduleId Click-through target when the notification concerns a schedule.
-		ScheduleId *string `json:"schedule_id,omitempty"`
-
-		// SessionId Click-through target when the notification concerns a run's session.
-		SessionId *string                               `json:"session_id,omitempty"`
-		Severity  NotificationListNotificationsSeverity `json:"severity"`
-		Title     string                                `json:"title"`
-
-		// Type The event class. Extensible; consumers must tolerate unknown values.
-		//
-		// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-		// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-		Type NotificationListNotificationsType `json:"type"`
-
-		// UpdatedAtMs Set when a coalesced notification is updated (e.g. repeated schedule failure).
-		UpdatedAtMs *int64 `json:"updated_at_ms,omitempty"`
-	} `json:"notifications"`
-
-	// UnreadCount Number of unread notifications for the badge.
+	// UnreadCount Number of items with `read` false (a resolved item is read).
 	UnreadCount int `json:"unread_count"`
 }
 
-// NotificationListNotificationsSeverity defines model for NotificationList.Notifications.Severity.
-type NotificationListNotificationsSeverity string
+// NotificationPreferences The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+type NotificationPreferences struct {
+	// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
+	Catalogue []struct {
+		Category      NotificationPreferencesCatalogueCategory `json:"category"`
+		DefaultNotify bool                                     `json:"default_notify"`
+		DefaultPopup  bool                                     `json:"default_popup"`
 
-// NotificationListNotificationsType The event class. Extensible; consumers must tolerate unknown values.
+		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+		//
+		// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+		Kind NotificationPreferencesCatalogueKind `json:"kind"`
+
+		// NotifyLocked True for the three Needs-you kinds (D69, D67).
+		NotifyLocked bool `json:"notify_locked"`
+
+		// PopupLocked True for the three Needs-you kinds (D69, D67).
+		PopupLocked bool `json:"popup_locked"`
+
+		// WorkspaceOverridable False for System-wide kinds (global only, R-PREF-2).
+		WorkspaceOverridable bool `json:"workspace_overridable"`
+	} `json:"catalogue"`
+
+	// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
+	Global map[string]struct {
+		Notify bool `json:"notify"`
+		Popup  bool `json:"popup"`
+	} `json:"global"`
+	LoadState NotificationPreferencesLoadState `json:"load_state"`
+
+	// Revision +1 per accepted update; the `base_revision` the next update must send.
+	Revision int64 `json:"revision"`
+
+	// Workspaces Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`.
+	Workspaces map[string]map[string]struct {
+		Notify NotificationPreferencesWorkspacesNotify `json:"notify"`
+		Popup  NotificationPreferencesWorkspacesPopup  `json:"popup"`
+	} `json:"workspaces"`
+}
+
+// NotificationPreferencesCatalogueCategory defines model for NotificationPreferences.Catalogue.Category.
+type NotificationPreferencesCatalogueCategory string
+
+// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
-// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-type NotificationListNotificationsType string
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationPreferencesCatalogueKind string
+
+// NotificationPreferencesLoadState defines model for NotificationPreferences.LoadState.
+type NotificationPreferencesLoadState string
+
+// NotificationPreferencesWorkspacesNotify defines model for NotificationPreferences.Workspaces.Notify.
+type NotificationPreferencesWorkspacesNotify string
+
+// NotificationPreferencesWorkspacesPopup defines model for NotificationPreferences.Workspaces.Popup.
+type NotificationPreferencesWorkspacesPopup string
+
+// NotificationPreferencesConflict Typed 409 body for a refused notification-preferences update (notifications spec §7.3, §9.2). `preferences_changed`: the request's `base_revision` is not the stored revision (another tab saved first); `current` carries the current preferences and nothing was written. `preferences_unreadable`: the stored file could not be read and the request did not set `replace_unreadable: true`; nothing was written. Shares the `error` and `code` fields of the standard ErrorResponse envelope, so a generic error handler still works on it unchanged.
+type NotificationPreferencesConflict struct {
+	Code NotificationPreferencesConflictCode `json:"code"`
+
+	// Current The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+	Current *struct {
+		// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
+		Catalogue []struct {
+			Category      NotificationPreferencesConflictCurrentCatalogueCategory `json:"category"`
+			DefaultNotify bool                                                    `json:"default_notify"`
+			DefaultPopup  bool                                                    `json:"default_popup"`
+
+			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+			//
+			// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+			Kind NotificationPreferencesConflictCurrentCatalogueKind `json:"kind"`
+
+			// NotifyLocked True for the three Needs-you kinds (D69, D67).
+			NotifyLocked bool `json:"notify_locked"`
+
+			// PopupLocked True for the three Needs-you kinds (D69, D67).
+			PopupLocked bool `json:"popup_locked"`
+
+			// WorkspaceOverridable False for System-wide kinds (global only, R-PREF-2).
+			WorkspaceOverridable bool `json:"workspace_overridable"`
+		} `json:"catalogue"`
+
+		// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
+		Global map[string]struct {
+			Notify bool `json:"notify"`
+			Popup  bool `json:"popup"`
+		} `json:"global"`
+		LoadState NotificationPreferencesConflictCurrentLoadState `json:"load_state"`
+
+		// Revision +1 per accepted update; the `base_revision` the next update must send.
+		Revision int64 `json:"revision"`
+
+		// Workspaces Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`.
+		Workspaces map[string]map[string]struct {
+			Notify NotificationPreferencesConflictCurrentWorkspacesNotify `json:"notify"`
+			Popup  NotificationPreferencesConflictCurrentWorkspacesPopup  `json:"popup"`
+		} `json:"workspaces"`
+	} `json:"current,omitempty"`
+
+	// Error Human-readable message, safe to display.
+	Error string `json:"error"`
+}
+
+// NotificationPreferencesConflictCode defines model for NotificationPreferencesConflict.Code.
+type NotificationPreferencesConflictCode string
+
+// NotificationPreferencesConflictCurrentCatalogueCategory defines model for NotificationPreferencesConflict.Current.Catalogue.Category.
+type NotificationPreferencesConflictCurrentCatalogueCategory string
+
+// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+//
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationPreferencesConflictCurrentCatalogueKind string
+
+// NotificationPreferencesConflictCurrentLoadState defines model for NotificationPreferencesConflict.Current.LoadState.
+type NotificationPreferencesConflictCurrentLoadState string
+
+// NotificationPreferencesConflictCurrentWorkspacesNotify defines model for NotificationPreferencesConflict.Current.Workspaces.Notify.
+type NotificationPreferencesConflictCurrentWorkspacesNotify string
+
+// NotificationPreferencesConflictCurrentWorkspacesPopup defines model for NotificationPreferencesConflict.Current.Workspaces.Popup.
+type NotificationPreferencesConflictCurrentWorkspacesPopup string
+
+// NotificationPreferencesUpdate Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+type NotificationPreferencesUpdate struct {
+	BaseRevision int64 `json:"base_revision"`
+
+	// Global Map of NotificationKind → the switches to change.
+	Global *map[string]struct {
+		Notify *bool `json:"notify,omitempty"`
+		Popup  *bool `json:"popup,omitempty"`
+	} `json:"global,omitempty"`
+
+	// ReplaceUnreadable Must be true to save over a preferences file that could not be read (`load_state: unreadable`); otherwise 409 `preferences_unreadable`.
+	ReplaceUnreadable *bool `json:"replace_unreadable,omitempty"`
+
+	// Workspaces Map of workspace id → map of NotificationKind → the field overrides to change.
+	Workspaces *map[string]map[string]struct {
+		Notify *NotificationPreferencesUpdateWorkspacesNotify `json:"notify,omitempty"`
+		Popup  *NotificationPreferencesUpdateWorkspacesPopup  `json:"popup,omitempty"`
+	} `json:"workspaces,omitempty"`
+}
+
+// NotificationPreferencesUpdateWorkspacesNotify defines model for NotificationPreferencesUpdate.Workspaces.Notify.
+type NotificationPreferencesUpdateWorkspacesNotify string
+
+// NotificationPreferencesUpdateWorkspacesPopup defines model for NotificationPreferencesUpdate.Workspaces.Popup.
+type NotificationPreferencesUpdateWorkspacesPopup string
 
 // OnboardingCompleteRequest Body for POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: in local mode (open-source edition) the route runs BEFORE any session exists and mints the instance's first account — `admin` is REQUIRED, upstream's behaviour restored. In platform mode (hosted/desktop) the caller is ALREADY signed in (ADR-0008 rulings 1 and 2: the omnipus.ai account is the login) — `admin` is REFUSED (400) because no local credential is ever minted on that edition. `provider` is discriminated by `auth_method`: `api_key` requires `api_key`; `sign_in` forbids it (ADR-068 MAJ-014). `preferences` is optional in both modes.
 type OnboardingCompleteRequest struct {
@@ -32109,6 +32589,9 @@ type AddMcpServerJSONRequestBody = McpServerCreate
 
 // PatchMcpServerJSONRequestBody defines body for PatchMcpServer for application/json ContentType.
 type PatchMcpServerJSONRequestBody = McpServerUpdate
+
+// UpdateNotificationPreferencesJSONRequestBody defines body for UpdateNotificationPreferences for application/json ContentType.
+type UpdateNotificationPreferencesJSONRequestBody = NotificationPreferencesUpdate
 
 // CompleteOnboardingJSONRequestBody defines body for CompleteOnboarding for application/json ContentType.
 type CompleteOnboardingJSONRequestBody = OnboardingCompleteRequest

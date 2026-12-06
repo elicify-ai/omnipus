@@ -203,6 +203,7 @@ func (r *scheduledRunner) RunScheduled(ctx context.Context, job *cron.CronJob) (
 		r.onFailure(job, sessionID, runErr)
 		return sessionID, runErr
 	}
+	r.onSuccess(job, sessionID)
 	return sessionID, nil
 }
 
@@ -684,116 +685,66 @@ func (r *scheduledRunner) stampScheduledSessionWorkspace(store *session.UnifiedS
 	}
 }
 
-// onFailure raises the FR-013 side-effects for a failed run: (a) a coalesced
-// notification for the schedule's creator AND the owning agent's owner (dedup;
-// all admins if neither resolvable), (b) a channel alert to the owning agent's
-// default channel (skipped if none resolves), and (c) a live WS push of the
-// notification (via EmitNotification). On success this is never called.
+// onFailure raises a failed gateway job's side-effects: (a) one
+// schedule_failed centre entry through the router (notifications spec §8.1,
+// §13.6), coalesced per job, and (b) the legacy channel alert to the owning
+// agent's default channel, unchanged in Part 1 (FR-090; its raw body is AF-6).
+// On success onSuccess runs instead.
 func (r *scheduledRunner) onFailure(job *cron.CronJob, sessionID string, runErr error) {
 	cfg := r.getConfig()
-
-	recipients := r.resolveRecipients(job, cfg)
-	body := runErr.Error()
-	title := fmt.Sprintf("Schedule %q failed", scheduleDisplayName(job))
-
-	for _, recipient := range recipients {
-		n := notifications.Notification{
-			Recipient:  recipient,
-			Type:       notifications.TypeScheduleFailed,
-			Title:      title,
-			Body:       body,
-			Severity:   notifications.SeverityError,
-			ScheduleID: job.ID,
-			// One live item per schedule, updated — the behaviour Create used
-			// to give this path implicitly by keying on ScheduleID. It is
-			// stated explicitly now that the key is its own field.
-			CoalesceKey: "schedule:" + job.ID,
-			SessionID:   sessionID,
-			AgentID:     job.AgentID,
-		}
-		stored := n
-		// M4: the admin-broadcast sentinel is NOT a real username — persisting it
-		// writes _admin_.json which no ListForUser(username) ever reads. Only
-		// resolved usernames are persisted; the sentinel is a live-push-only
-		// broadcast (used when there are no users at all to enumerate).
-		if r.notifs != nil && recipient != agent.NotificationAdminBroadcast {
-			persisted, err := r.notifs.Create(n)
-			if err != nil {
-				// H3: persistence failed, but the recipient must STILL see the alert
-				// live. Dropping the push too would lose the failure alert entirely —
-				// operator-visible data loss, so log at Error (not Warn) and fall
-				// through to push the in-memory notification. The bell will be stale
-				// after a restart, but the live WS push still fires now.
-				logger.ErrorCF("gateway", "failed to persist schedule-failure notification; pushing live anyway",
-					map[string]any{"schedule_id": job.ID, "recipient": recipient, "error": err.Error()})
-			} else {
-				stored = persisted
-			}
-		}
-		// Live push to the recipient's connections (filtered by userID in the WS
-		// forwarder). The admin-broadcast recipient maps to the sentinel.
-		r.pushNotification(stored, recipient)
-	}
-
-	// Channel alert to the owning agent's default channel (FR-013b). Skip if the
-	// agent has no resolvable channel — the notification still went out.
-	r.publishChannelAlert(job, cfg, body)
+	body := agent.NotificationCauseSentence(runErr)
+	r.notifySchedule(job, sessionID, notifications.TypeScheduleFailed,
+		fmt.Sprintf("Scheduled task %q failed", scheduleDisplayName(job)), body)
+	r.publishChannelAlert(job, cfg, runErr.Error())
 }
 
-// pushNotification emits a live WS notification frame for the recipient. The
-// special all-admins recipient is translated to the broadcast sentinel.
-func (r *scheduledRunner) pushNotification(n notifications.Notification, recipient string) {
-	if r.exec == nil {
+// onSuccess raises schedule_finished for a gateway job run that ended without
+// error and resolves the job's open schedule_failed entry (§6: resolved by the
+// next successful run of the same job).
+func (r *scheduledRunner) onSuccess(job *cron.CronJob, sessionID string) {
+	if r.notifs != nil {
+		deliverNotifications(r.emitter(), r.notifs.Resolve(notifications.TypeScheduleFailed, scheduleCoalesceKey(job)))
+	}
+	r.notifySchedule(job, sessionID, notifications.TypeScheduleFinished,
+		fmt.Sprintf("Scheduled task %q finished", scheduleDisplayName(job)), "")
+}
+
+func scheduleCoalesceKey(job *cron.CronJob) string { return "schedule:" + job.ID }
+
+// notifySchedule sends one gateway-job event through the router. A run with a
+// session targets that chat and follows R1 (its root owner); a failure before
+// any session existed targets the owning agent and follows R2 (§7.6, §8.1).
+func (r *scheduledRunner) notifySchedule(job *cron.CronJob, sessionID, kind, title, body string) {
+	if r.notifs == nil {
+		logger.ErrorCF("gateway", "schedule notification store unavailable; no centre entry",
+			map[string]any{"schedule_id": job.ID, "kind": kind})
 		return
 	}
-	r.exec.EmitNotification(agent.NotificationPayload{
-		Recipient:        recipient,
-		ID:               n.ID,
-		NotificationType: n.Type,
-		Title:            n.Title,
-		Body:             n.Body,
-		Severity:         n.Severity,
-		Read:             n.Read,
-		CreatedAtMs:      n.CreatedAtMs,
-		ScheduleID:       n.ScheduleID,
-		SessionID:        n.SessionID,
-		AgentID:          n.AgentID,
-	})
+	accounts := configuredAccounts(r.getConfig)
+	ev := notifications.Event{
+		Kind: kind, Title: title, Body: body,
+		CoalesceKey: scheduleCoalesceKey(job), AgentID: job.AgentID,
+	}
+	if sessionID != "" {
+		ev.Target = notifications.Target{Screen: notifications.ScreenChat, SessionID: sessionID}
+		var store *session.UnifiedStore
+		if r.exec != nil {
+			store = r.exec.GetSessionStore()
+		}
+		ev.Audience = sessionAudience(singleStore(store), sessionID, accounts)
+	} else {
+		ev.Target = notifications.Target{Screen: notifications.ScreenAgent, AgentID: job.AgentID}
+		ev.Audience = notifications.Audience{Scope: notifications.AudienceEveryone, Accounts: accounts}
+	}
+	deliverNotifications(r.emitter(), r.notifs.Notify(ev))
 }
 
-// resolveRecipients returns the deduped set of usernames to notify (W-7): the
-// schedule's CreatedBy user. Single-user product: ownership/role are no longer
-// access-control concepts, so when CreatedBy is not resolvable (e.g. a
-// pre-existing job with no creator recorded), it falls back to the sole
-// account. Only if there are no users at all does it return the
-// admin-broadcast sentinel, which is a live-push-only target (never
-// persisted; see onFailure) — WS delivery is unconditional now, so it
-// correctly reaches whoever is connected.
-func (r *scheduledRunner) resolveRecipients(job *cron.CronJob, cfg *config.Config) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(u string) {
-		if u == "" || seen[u] {
-			return
-		}
-		seen[u] = true
-		out = append(out, u)
+// emitter returns the runner's live-push target, or nil.
+func (r *scheduledRunner) emitter() notificationEmitter {
+	if r.exec == nil {
+		return nil
 	}
-
-	add(job.CreatedBy)
-	if len(out) == 0 && cfg != nil && len(cfg.Gateway.Users) > 0 {
-		add(cfg.Gateway.Users[0].Username) // the sole account
-	}
-	if len(out) == 0 {
-		// No persistable recipient (zero users at all). The failure can only be
-		// live-broadcast to any connected WS — if none is open, the alert
-		// would otherwise vanish. Log at WARN so the failure is still recorded in
-		// gateway.log for after-the-fact diagnosis (finding M4).
-		logger.WarnCF("gateway", "schedule-failure notification has no persistable recipient; live-broadcast only",
-			map[string]any{"schedule_id": job.ID, "owner": job.AgentID})
-		out = append(out, agent.NotificationAdminBroadcast)
-	}
-	return out
+	return r.exec
 }
 
 // publishChannelAlert sends an alert to the owning agent's default channel
@@ -1278,107 +1229,6 @@ func derefStr(p *string) string {
 		return ""
 	}
 	return *p
-}
-
-// ---------------------------------------------------------------------------
-// Notifications REST (#264).
-// ---------------------------------------------------------------------------
-
-// HandleNotifications dispatches /api/v1/notifications and
-// /api/v1/notifications/{id}/read and /api/v1/notifications/read-all.
-func (a *restAPI) HandleNotifications(w http.ResponseWriter, r *http.Request) {
-	if a.notifStore == nil {
-		jsonErr(w, http.StatusServiceUnavailable, "notifications unavailable")
-		return
-	}
-	user, ok := r.Context().Value(UserContextKey{}).(*config.UserConfig)
-	if !ok || user == nil {
-		jsonErr(w, http.StatusUnauthorized, "invalid token")
-		return
-	}
-
-	rest := strings.TrimPrefix(r.URL.Path, "/api/v1/notifications")
-	rest = strings.Trim(rest, "/")
-
-	switch rest {
-	case "":
-		if r.Method != http.MethodGet {
-			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		a.handleListNotifications(w, user)
-	case "read-all":
-		if r.Method != http.MethodPost {
-			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		if err := a.notifStore.MarkAllRead(user.Username); err != nil {
-			jsonErr(w, http.StatusInternalServerError, "failed to mark all read")
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	default:
-		parts := strings.Split(rest, "/")
-		if len(parts) == 2 && parts[1] == "read" && r.Method == http.MethodPost {
-			if err := a.notifStore.MarkRead(user.Username, parts[0]); err != nil {
-				jsonErr(w, http.StatusInternalServerError, "failed to mark read")
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		jsonErr(w, http.StatusNotFound, "endpoint not found")
-	}
-}
-
-// toNotification projects an internal notification onto the generated wire type.
-func toNotification(n notifications.Notification) gen.Notification {
-	g := gen.Notification{
-		Id:          n.ID,
-		Type:        gen.NotificationType(n.Type),
-		Title:       n.Title,
-		Body:        strPtr(n.Body),
-		Severity:    gen.NotificationSeverity(n.Severity),
-		Read:        n.Read,
-		CreatedAtMs: n.CreatedAtMs,
-		ScheduleId:  strPtr(n.ScheduleID),
-		SessionId:   strPtr(n.SessionID),
-		AgentId:     strPtr(n.AgentID),
-	}
-	if n.UpdatedAtMs != 0 {
-		g.UpdatedAtMs = i64Ptr(n.UpdatedAtMs)
-	}
-	return g
-}
-
-func (a *restAPI) handleListNotifications(w http.ResponseWriter, user *config.UserConfig) {
-	list, err := a.notifStore.ListForUser(user.Username)
-	if err != nil {
-		jsonErr(w, http.StatusInternalServerError, "failed to list notifications")
-		return
-	}
-	unread := 0
-	items := make([]gen.Notification, 0, len(list))
-	for _, n := range list {
-		if !n.Read {
-			unread++
-		}
-		items = append(items, toNotification(n))
-	}
-	// Round-trip the generated Notification slice into NotificationList. The
-	// NotificationList element is structurally identical to gen.Notification, so
-	// this maps cleanly with no hand-written wire-format struct (#8).
-	buf, mErr := json.Marshal(map[string]any{"notifications": items, "unread_count": unread})
-	if mErr != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-	var out gen.NotificationList
-	if uErr := json.Unmarshal(buf, &out); uErr != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-	jsonOK(w, out)
 }
 
 func boolPtrIfTrue(b bool) *bool {

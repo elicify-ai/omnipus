@@ -11,7 +11,10 @@ import { queryClient } from '@/lib/queryClient'
 import type {
   WhatsAppPairingFrame,
   KnowledgeIndexProgressFrame,
-  NotificationFrame,
+  NotificationCreatedFrame,
+  NotificationChangedFrame,
+  NotificationDeletedFrame,
+  NotificationClearedFrame,
   GoalStatusFrame,
   LoopStatusFrame,
   JudgeVerdictFrame,
@@ -1386,12 +1389,27 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
           break
         }
 
-        case 'notification': {
+        case 'notification_created':
+        case 'notification_changed': {
           // #264: global (not session-tied) — push into the dedicated
           // Notifications store backing the header notification center. Mirrors
           // the #283 whatsapp_pairing case: accessed via getState() at frame
           // time so chatStore stays decoupled from the notifications store.
-          useNotificationsStore.getState().apply(frame as NotificationFrame)
+          // The store applies the §8.4.3 revision rule.
+          useNotificationsStore
+            .getState()
+            .apply(frame as NotificationCreatedFrame | NotificationChangedFrame)
+          break
+        }
+
+        case 'notification_deleted':
+        case 'notification_cleared': {
+          // §7.2 removals: one item, or every id of one Clear all / sweep.
+          // The store removes an id only when the frame is newer than the
+          // item (§8.4.3 rule 2); a replayed frame changes nothing.
+          useNotificationsStore
+            .getState()
+            .applyRemoval(frame as NotificationDeletedFrame | NotificationClearedFrame)
           break
         }
 

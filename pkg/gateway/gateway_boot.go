@@ -975,6 +975,7 @@ func (stg *setupAndStartServicesState) setupPlans() (*services, bool, error) {
 	// choke point that emits a plan_status WS frame for every plan mutation,
 	// regardless of whether the engine or a REST handler made it.
 	stg.planStore = plan.New(filepath.Join(stg.homePath, "plans"))
+	stg.planStore.OnStateChange = planStateNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig)
 	stg.planStore.OnChange = func(p *plan.Plan) {
 		progress := p.Progress
 		if stg.tStore != nil {
@@ -1505,6 +1506,13 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	// there is no config key for it yet, and KnowledgeLifecycleOptions.DriftInterval
 	// is where one would be passed in.
 	stg.agentLoop.SetGoalPausedHook(goalPausedNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
+	// Notification centre producers (notifications spec §8.1) and the §8.5
+	// retention sweep: once now, then every 6 h until shutdown.
+	stg.agentLoop.SetGoalOutcomeHook(goalOutcomeNotifier(stg.runningServices.notifStore, stg.agentLoop,
+		stg.agentLoop.GetConfig, stg.agentLoop.ResolveSessionStore))
+	stg.agentLoop.SetGoalResumedHook(goalResumedNotifier(stg.runningServices.notifStore, stg.agentLoop))
+	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
+	startNotificationRetention(stg.runningServices.notifStore, stg.agentLoop, stg.ctx.Done())
 
 	startKnowledgeLifecycle(stg.homePath, stg.wsHandler, 0,
 		knowledgeDriftNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))

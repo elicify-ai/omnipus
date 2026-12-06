@@ -99,7 +99,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
     ...actual,
     // App shell reads (the settingsSearch.test.tsx set).
     fetchAppState: vi.fn(async () => ({ onboarding_complete: true })),
-    validateToken: vi.fn(async () => ({})),
+    // #1604 per-tab sign-in check: authenticatedBeforeLoad (src/routes/-authenticatedBeforeLoad.ts) reads .username off the validate answer — an empty {} answers nothing and throws IdentityCheckError.
+    validateToken: vi.fn(async () => ({ username: 'synthetic-owner' })),
     fetchNotifications: vi.fn(async () => ({ notifications: [], unread_count: 0 })),
     fetchTasks: vi.fn(async () => []),
     fetchAgents: vi.fn(async () => []),

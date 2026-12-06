@@ -19,6 +19,7 @@ import type { Plan, Task } from '@/lib/api'
 import { filterByTags, distinctTags, PLAN_FILTER_UNTAGGED } from '@/lib/planFilter'
 import { filterTasks } from '@/lib/taskFilters'
 import { useUiStore } from '@/store/ui'
+import { useNotificationTaskFocus } from './useNotificationTaskFocus'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 
 interface WorkspaceTasksTabProps { workspaceId: string }
@@ -82,17 +83,24 @@ export function WorkspaceTasksTab({ workspaceId }: WorkspaceTasksTabProps) {
     clearPlanMutation.isPending && clearPlanMutation.variables
       ? { planId: clearPlanMutation.variables, action: 'clear' } : null
 
-  const { data: plans = [], isError: plansError } = useQuery({
+  const { data: plans = [], isError: plansError, isSuccess: plansLoaded } = useQuery({
     queryKey: plansQueryKeys.list(workspaceId), queryFn: () => fetchPlans(workspaceId),
     refetchInterval: 15_000, staleTime: 10_000, enabled: !!workspaceId,
   })
-  const { data: tasks = [], isLoading: tasksLoading, isError: tasksError, refetch: refetchTasks } = useQuery({
+  const { data: tasks = [], isLoading: tasksLoading, isError: tasksError, isSuccess: tasksLoaded, refetch: refetchTasks } = useQuery({
     queryKey: tasksQueryKeys.list({ workspace_id: workspaceId, surface: 'user' }),
     queryFn: () => fetchTasks({ workspace_id: workspaceId, surface: 'user' }),
     refetchInterval: 15_000, staleTime: 10_000, enabled: !!workspaceId,
   })
   const { data: agents = [], isError: agentsError } = useQuery({
     queryKey: ['agents'], queryFn: fetchAgents, staleTime: 60_000,
+  })
+  // A notification's §7.6 task / plan target opens its object here.
+  const focusTaskIds = useMemo(() => (tasksLoaded ? tasks.map((t) => t.id) : null), [tasksLoaded, tasks])
+  const focusPlanIds = useMemo(() => (plansLoaded ? plans.map((p) => p.id) : null), [plansLoaded, plans])
+  useNotificationTaskFocus({
+    workspaceId, taskIds: focusTaskIds, planIds: focusPlanIds,
+    onSelectTask: setSelectedTaskId, onSelectPlan: handleSelectPlan,
   })
   const selectedPlan = useMemo(() => activePlanId != null ? plans.find((p) => p.id === activePlanId) ?? null : null, [activePlanId, plans])
   const ownerAgent = useMemo(() => ownerAgentId != null ? agents.find((a) => a.id === ownerAgentId) ?? null : null, [ownerAgentId, agents])

@@ -78,6 +78,8 @@ export function completeOnboarding(): Promise<void> {
 // this against a desktop/hosted instance 404s.
 
 export async function login(username: string, password: string): Promise<LoginResponse> {
+  // #1604 S1-R7-2: call this only through src/lib/signIn.ts::signIn, which
+  // signs out first, allows one sign-in per tab and reloads when it ends.
   return request<LoginResponse>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
