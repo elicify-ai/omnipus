@@ -441,7 +441,16 @@ func backgroundCompletionResult(sessionID string, status SessionStatus, exitCode
 	case StatusTimeout:
 		summary = fmt.Sprintf("Background session %s timed out.\n\n%s", sessionID, output)
 	case StatusKilled:
+		// An intentional cancellation, not an error (DV-R4, hands-on U-04):
+		// IsError is what the transcript writer saves as status "error" and
+		// renders as the centred red notice, and every producer of this
+		// status is the agent's own explicit action=kill (executeKill here
+		// and EnvironmentSetupTool.executeKill). A crash or an outside kill
+		// never reaches this case — the child's own death lands in the
+		// natural-exit branch (StatusDone with a non-zero exit), and a
+		// RequestCancel cascade relabels StatusCanceled.
 		summary = fmt.Sprintf("Background session %s was killed.\n\n%s", sessionID, output)
+		isError = false
 	case StatusCanceled:
 		summary = fmt.Sprintf("Background session %s was canceled.\n\n%s", sessionID, output)
 		isError = false
