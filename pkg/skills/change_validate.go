@@ -173,10 +173,34 @@ func entryBytes(e treeEntry) ([]byte, error) {
 	return b, nil
 }
 
-// validateInstruction checks a SKILL.md for §7.2: frontmatter present, name
-// equal to the slug, a valid description, compatibility at most 500
-// characters, metadata values all strings.
+// metadataRule selects §7.2's metadata check for one operation row.
+type metadataRule int
+
+const (
+	// authoredMetadata is the file write / create row: every metadata
+	// value is a string.
+	authoredMetadata metadataRule = iota
+	// stagedMetadata is the install / copy (staged folder) row: metadata is
+	// a map; the keys Omnipus reads (display_name, category) are strings
+	// when present; any other value is allowed (Chief Architect ruling,
+	// 6 Dec 2026 08:58Z, call 2 option A: catalog packages carry nested
+	// metadata such as {"openclaw": {...}}).
+	stagedMetadata
+)
+
+// stagedStringMetadataKeys are the metadata keys Omnipus reads as strings.
+var stagedStringMetadataKeys = []string{"category", "display_name"}
+
+// validateInstruction checks a SKILL.md for §7.2's file write / create row:
+// frontmatter present, name equal to the slug, a valid description,
+// compatibility at most 500 characters, metadata values all strings.
 func validateInstruction(slug string, content []byte) string {
+	return validateInstructionFor(slug, content, authoredMetadata)
+}
+
+// validateInstructionFor is validateInstruction with the metadata rule of the
+// operation's §7.2 row.
+func validateInstructionFor(slug string, content []byte, rule metadataRule) string {
 	if int64(len(content)) > MaxSkillMarkdownBytes {
 		return fmt.Sprintf("SKILL.md exceeds the instruction limit of %s bytes (%d bytes)", formatCount(MaxSkillMarkdownBytes), len(content))
 	}
@@ -207,6 +231,19 @@ func validateInstruction(slug string, content []byte) string {
 	}
 	if raw, ok := fm["metadata"]; ok && raw != nil {
 		m, isMap := raw.(map[string]any)
+		if rule == stagedMetadata {
+			if !isMap {
+				return "metadata must be a map"
+			}
+			for _, k := range stagedStringMetadataKeys {
+				if v, present := m[k]; present && v != nil {
+					if _, isStr := v.(string); !isStr {
+						return fmt.Sprintf("metadata.%s must be a string", k)
+					}
+				}
+			}
+			return ""
+		}
 		if !isMap {
 			return "metadata must be a map of strings"
 		}
@@ -248,8 +285,9 @@ func yamlErrorSummary(err error) string {
 }
 
 // validateState runs §7.2's content checks over a whole would-be state:
-// a valid instruction file, sizes and file count.
-func validateState(slug string, entries map[string]treeEntry) *refusal {
+// a valid instruction file (under the operation's metadata rule), sizes and
+// file count.
+func validateState(slug string, entries map[string]treeEntry, rule metadataRule) *refusal {
 	content, ref, err := instructionBytes(entries)
 	if err != nil {
 		var lim *instructionLimitError
@@ -265,7 +303,7 @@ func validateState(slug string, entries map[string]treeEntry) *refusal {
 		// The link target text is skill content (§7.4 scans it): never echoed.
 		return saveCheck("SKILL.md is a symlink that does not point to a regular file of the skill")
 	}
-	if reason := validateInstruction(slug, content); reason != "" {
+	if reason := validateInstructionFor(slug, content, rule); reason != "" {
 		return saveCheck(reason)
 	}
 	return validateSizes(entries)

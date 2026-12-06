@@ -357,7 +357,10 @@ func (c *ClawHubRegistry) downloadAndInstall(
 
 	tmpPath, err := utils.DownloadToFileWithRetry(ctx, c.client, req, int64(c.maxZipSize))
 	if err != nil {
-		return nil, fmt.Errorf("download failed: %w", err)
+		// A catalog-side failure (an error answer, an ambiguous slug, no
+		// answer at all, an oversized package) becomes a *CatalogError so
+		// callers can tell it from a local staging failure.
+		return nil, classifyDownloadError(fmt.Errorf("download failed: %w", err))
 	}
 	defer os.Remove(tmpPath)
 
@@ -368,10 +371,10 @@ func (c *ClawHubRegistry) downloadAndInstall(
 			return nil, fmt.Errorf("hash computation failed: %w", hashErr)
 		}
 		if actual != meta.ExpectedHash {
-			return nil, fmt.Errorf(
+			return nil, &CatalogError{Kind: ErrCatalogChecksum, Answered: true, cause: fmt.Errorf(
 				"hash verification failed: expected %s got %s — skill may have been tampered with",
 				meta.ExpectedHash, actual,
-			)
+			)}
 		}
 		result.Verified = true
 	}

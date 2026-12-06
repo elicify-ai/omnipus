@@ -437,10 +437,10 @@ func (p *pipeline) loadSecretsOnce() (*secretSet, *refusal) {
 	return p.secrets, p.secErr
 }
 
-// saveCheckState runs §7.2's content checks and §7.4's secret check over a
-// would-be state.
-func (p *pipeline) saveCheckState(st *state, slug string, entries map[string]treeEntry) error {
-	if r := validateState(slug, entries); r != nil {
+// saveCheckState runs §7.2's content checks (with the operation row's
+// metadata rule) and §7.4's secret check over a would-be state.
+func (p *pipeline) saveCheckState(st *state, slug string, entries map[string]treeEntry, rule metadataRule) error {
+	if r := validateState(slug, entries, rule); r != nil {
 		return p.refuse(st, r)
 	}
 	secrets, r := p.loadSecretsOnce()

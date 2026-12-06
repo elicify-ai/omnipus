@@ -50,7 +50,7 @@ func (p *pipeline) runEdit() (PublishOutcome, error) {
 	}
 	next := st.liveMap()
 	next[rel] = treeEntry{Path: rel, Type: entryTypeFile, Exec: exec, Size: int64(len(p.req.Content)), SHA256: sum, blob: blob}
-	if err := p.saveCheckState(st, st.slug, next); err != nil {
+	if err := p.saveCheckState(st, st.slug, next, authoredMetadata); err != nil {
 		return refusedOutcome(), withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	if err := writeLiveFile(filepath.Join(st.dir, filepath.FromSlash(rel)), p.req.Content, exec); err != nil {
@@ -81,7 +81,7 @@ func (p *pipeline) runCreate() (PublishOutcome, error) {
 		return refusedOutcome(), p.storageErrorText(st.slug, err, abortSuffix(attempt.abort()))
 	}
 	next := map[string]treeEntry{"SKILL.md": {Path: "SKILL.md", Type: entryTypeFile, Size: int64(len(p.req.Content)), SHA256: sum, blob: blob}}
-	if err := p.saveCheckState(st, st.slug, next); err != nil {
+	if err := p.saveCheckState(st, st.slug, next, authoredMetadata); err != nil {
 		return refusedOutcome(), withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	if err := os.MkdirAll(p.root, 0o755); err != nil {
@@ -484,7 +484,7 @@ func (p *pipeline) captureStaged(st *state, staged string) (*captureAttempt, []t
 			return nil, nil, p.refuseText(st, r, abortSuffix(attempt.abort()))
 		}
 	}
-	if err := p.saveCheckState(st, st.slug, res.entryMap()); err != nil {
+	if err := p.saveCheckState(st, st.slug, res.entryMap(), stagedMetadata); err != nil {
 		return nil, nil, withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	return attempt, res.entries, nil
