@@ -631,12 +631,15 @@ test.describe('UAT Group C — the live browser panel', () => {
     // 243.8). Wait on the real, already-available signal
     // (HTMLVideoElement.getVideoPlaybackQuality — see decodedFrames() below)
     // instead of sampling blind the instant the handoff text disappears.
+    // CA 2026-12-06 09:56Z: require a new decoded frame after navigation,
+    // not a cumulative count that may contain only the preceding page.
+    const framesAfterNavigation = await decodedFrames(video);
     await expect
       .poll(() => decodedFrames(video), {
-        message: 'no frame was ever decoded before the luminance sample — see decodedFrames()',
+        message: 'no new frame decoded after navigation before the luminance sample — see decodedFrames()',
         timeout: 15_000,
       })
-      .toBeGreaterThan(0);
+      .toBeGreaterThan(framesAfterNavigation);
     const loaded = await sampleFrame(video);
     await saveFrame(testInfo, 'frame-loaded.png', loaded);
     const lum = meanLuminance(loaded);
@@ -701,10 +704,10 @@ test.describe('UAT Group C — the live browser panel', () => {
     expect(
       scrollFps,
       `the decoder produced ${scrollFps.toFixed(2)} fps while the page was scrolling continuously. ` +
-        'The input-pressure policy deliberately limits capture to 15 fps; below that boundary the panel is ' +
-        'recognisably a sequence of stills rather than video — the P0 ' +
-        'silent failure this case exists to catch (ADR-061).',
-    ).toBeGreaterThanOrEqual(15);
+        'The fixed scrolling minimum is 13.5 fps (90% of the product\'s designed lowest cap, 15 fps). ' +
+        'The 10% margin allows for frames lost at the end of the window plus runner jitter; ' +
+        'below this fixed minimum the panel fails the CA 2026-12-06 scrolling acceptance line.',
+    ).toBeGreaterThanOrEqual(13.5);
   });
 
 });
