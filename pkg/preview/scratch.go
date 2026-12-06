@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sync"
 	"time"
 
@@ -33,13 +32,6 @@ const (
 	workName  = "work"
 )
 
-// socketDirPattern only guards against a damaged record: the record is out of
-// the converter's reach (spec §3.4 D1), and its socket_dir is published
-// straight after call.makeSocketDir created that folder. A path of any other
-// shape — one that climbs out through "..", for one — is never removed. A link
-// at a matching name is safe too: RemoveAll removes the link, never its target.
-var socketDirPattern = regexp.MustCompile(`^/private/tmp/o-[0-9a-f]{8}$`)
-
 // procIdentity is what recovery must match before it kills anything.
 type procIdentity struct {
 	PID        int    `json:"pid"`
@@ -48,7 +40,7 @@ type procIdentity struct {
 }
 
 // ownerRecord is $OMNIPUS_HOME/tmp/preview-calls/<id>/owner.json, beside the
-// scratch folder and out of the converter's reach (spec §3.4 D1). It names no
+// scratch folder and out of the program's reach (spec §3.4 D1). It names no
 // process group: recovery stops the launcher's own group, whose number is the
 // launcher's PID (D4).
 type ownerRecord struct {
@@ -58,34 +50,29 @@ type ownerRecord struct {
 	// Launcher is set once run-limited is started, before its go-byte.
 	Launcher *procIdentity `json:"launcher,omitempty"`
 	// Executables the launcher PID may legitimately show: the launcher
-	// itself before execve, the target after it, and a LibreOffice helper.
+	// itself before execve and the target after it.
 	Executables []string `json:"executables,omitempty"`
-	SocketDir   string   `json:"socket_dir,omitempty"`
 }
 
 // scratchRoot is $OMNIPUS_HOME/tmp/preview-calls, the folder holding one call
-// folder per call (spec §3.4 D1). The name is new on purpose: a converter
-// could write the old tmp/preview/<id>/owner.json, so that root is never read.
+// folder per call (spec §3.4 D1). The name is new on purpose: a preview
+// program could write the old tmp/preview/<id>/owner.json, so that root is
+// never read.
 func scratchRoot(home string) string { return filepath.Join(home, "tmp", "preview-calls") }
 
 // call is one preview call: its call folder <id> (gateway only) holding the
 // owner record and its scratch folder <id>/work (spec §3.4 D1).
 type call struct {
-	// dir is the scratch folder <id>/work, all the converter can write.
+	// dir is the scratch folder <id>/work, the program's working folder.
 	dir string
-	// realDir is dir with its links resolved, recorded before the first start.
-	realDir string
 	// root is the handle on dir, opened before the first start; it stays open
-	// until finish. After any LibreOffice start the output read, the retry
-	// cleanup, the profile reseed and the emptying of scratch go through it
-	// (spec §3.1 D3.7).
+	// until finish. The emptying of scratch goes through it (spec §3.1 D3.7).
 	root *os.Root
 	// callDir is the call folder <id>; callRoot is its handle, opened before
 	// the first start. The final removal of work goes through callRoot (§3.4
-	// D5); publish writes the record by path, outside the converter's reach.
+	// D5); publish writes the record by path, outside the program's reach.
 	callDir    string
 	callRoot   *os.Root
-	socketDir  string
 	mu         sync.Mutex
 	rec        ownerRecord
 	unconfined string
@@ -121,7 +108,7 @@ func randomID(n int) (string, error) {
 
 // newCall creates the call folder, publishes the preparing record, creates
 // the scratch folder and opens both handles (AD-8 step 1, spec §3.4 D2). No
-// program has started yet, so nothing here can be raced by the converter.
+// program has started yet, so nothing here can be raced by a preview program.
 func newCall(home string, gatewayPID int, gatewayStart string) (*call, error) {
 	id, err := randomID(8)
 	if err != nil {
@@ -152,10 +139,6 @@ func (c *call) open() error {
 	if err := os.Mkdir(c.dir, 0o700); err != nil {
 		return fmt.Errorf("create preview scratch: %w", err)
 	}
-	realDir, err := filepath.EvalSymlinks(c.dir)
-	if err != nil {
-		return fmt.Errorf("resolve preview scratch: %w", err)
-	}
 	callRoot, err := os.OpenRoot(c.callDir)
 	if err != nil {
 		return fmt.Errorf("open preview scratch: %w", err)
@@ -165,12 +148,12 @@ func (c *call) open() error {
 		_ = callRoot.Close()
 		return fmt.Errorf("open preview scratch: %w", err)
 	}
-	c.realDir, c.callRoot, c.root = realDir, callRoot, root
+	c.callRoot, c.root = callRoot, root
 	return nil
 }
 
-// publish writes the owner record to <id>/owner.json, a folder the converter
-// cannot write (spec §3.4 D5).
+// publish writes the owner record to <id>/owner.json, a folder no preview
+// program can write (spec §3.4 D5).
 func (c *call) publish() error {
 	data, err := json.Marshal(c.rec)
 	if err != nil {
@@ -201,7 +184,7 @@ func (c *call) idle() error {
 }
 
 // finish marks the call done and removes its folders (AD-8 step 5, spec §3.4
-// D2): the socket folder, scratch, the record and the call folder. A removal
+// D2): scratch, the record and the call folder. A removal
 // failure is logged and keeps the record, so startup recovery retries it. Only
 // the first call acts: both handles are closed after it.
 func (c *call) finish() {
@@ -215,38 +198,9 @@ func (c *call) finish() {
 	c.rec.Launcher = nil
 	_ = c.publish()
 	c.mu.Unlock()
-	if c.socketDir != "" {
-		if err := os.RemoveAll(c.socketDir); err != nil {
-			logger.WarnCF("preview", "removing preview socket folder failed", map[string]any{"error": err.Error()})
-		}
-	}
 	if err := c.removeScratch(); err != nil {
 		logger.WarnCF("preview", "removing preview scratch failed", map[string]any{"error": err.Error()})
 	}
-}
-
-// makeSocketDir creates the macOS LibreOffice socket folder: a per-call 0700
-// /private/tmp/o-<8 random> (shorter than the 104-byte socket path limit).
-// The record names it at once (spec §3.4 D2), so a crash from here on still
-// lets recovery remove it; if that publish fails the folder is removed again.
-func (c *call) makeSocketDir() (string, error) {
-	id, err := randomID(4)
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join("/private/tmp", "o-"+id)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return "", err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.rec.SocketDir = dir
-	if err := c.publish(); err != nil {
-		c.rec.SocketDir = ""
-		return "", errors.Join(err, os.Remove(dir))
-	}
-	c.socketDir = dir
-	return dir, nil
 }
 
 // identify captures a started process's identity.
@@ -340,7 +294,6 @@ func recoverOne(dir string, selfPID int, selfStart string, rep *RecoveryReport) 
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("preview folder %s kept: unknown state %q", name, rec.State))
 		return
 	}
-	removeRecordedSocketDir(rec.SocketDir, name, rep)
 	if err := removeCallFolder(dir); err != nil {
 		rep.Warnings = append(rep.Warnings, fmt.Sprintf("preview folder %s could not be removed: %v", name, err))
 		return
@@ -371,22 +324,6 @@ func removeCallFolder(dir string) error {
 		return err
 	}
 	return os.Remove(dir)
-}
-
-// removeRecordedSocketDir removes a dead call's socket folder. A recorded path
-// of any other shape is left alone and reported, without repeating it: the
-// converter may have written it.
-func removeRecordedSocketDir(socketDir, name string, rep *RecoveryReport) {
-	if socketDir == "" {
-		return
-	}
-	if !socketDirPattern.MatchString(socketDir) {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("preview folder %s: its recorded socket folder was not removed: that is not a path Omnipus creates", name))
-		return
-	}
-	if err := os.RemoveAll(socketDir); err != nil {
-		rep.Warnings = append(rep.Warnings, fmt.Sprintf("preview folder %s: socket folder could not be removed: %v", name, err))
-	}
 }
 
 func gatewayAlive(pid int, start string) bool {
