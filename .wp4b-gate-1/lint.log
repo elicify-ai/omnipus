@@ -1,0 +1,115 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/gateway/packages_b8_harness_test.go:67:15: use "X-Csrf-Token" instead of "X-CSRF-Token" (canonicalheader)
+	r.Header.Set("X-CSRF-Token", "b8-csrf")
+	             ^
+pkg/agentstore/b8_raw_publication_test.go:114:2: type assertion must be checked (forcetypeassert)
+	result := out[0].Interface().(MutationResult)
+	^
+pkg/agentstore/b8_raw_publication_test.go:116:18: type assertion must be checked (forcetypeassert)
+		return result, out[1].Interface().(error)
+		               ^
+pkg/agentstore/b8_raw_publication_test.go:178:2: type assertion must be checked (forcetypeassert)
+	result := out[0].Interface().(MutationResult)
+	^
+pkg/agentstore/b8_raw_publication_test.go:180:18: type assertion must be checked (forcetypeassert)
+		return result, out[1].Interface().(error)
+		               ^
+pkg/agentstore/raw_restore_test.go:120:2: type assertion must be checked (forcetypeassert)
+	result := out[0].Interface().(agentstore.MutationResult)
+	^
+pkg/agentstore/raw_restore_test.go:122:18: type assertion must be checked (forcetypeassert)
+		return result, out[1].Interface().(error)
+		               ^
+pkg/agentstore/raw_restore_test.go:361:2: type assertion must be checked (forcetypeassert)
+	result := out[0].Interface().(agentstore.MutationResult)
+	^
+pkg/agentstore/raw_restore_test.go:363:18: type assertion must be checked (forcetypeassert)
+		return result, out[1].Interface().(error)
+		               ^
+pkg/agentstore/raw_restore_test.go:328:8: shadow: declaration of "err" shadows declaration at line 298 (govet)
+				if err := omnpkg.CheckUndoParts(guard.Approved, guard.Marks, b8Parts(current), nil); err != nil {
+				   ^
+pkg/omnpkg/agent_replace.go:23:6: type agentFieldRule is unused (unused)
+type agentFieldRule int
+     ^
+pkg/omnpkg/agent_replace.go:28:2: const agentFieldPreserve is unused (unused)
+	agentFieldPreserve agentFieldRule = iota + 1
+	^
+pkg/omnpkg/agent_replace.go:31:2: const agentFieldOverwrite is unused (unused)
+	agentFieldOverwrite
+	^
+pkg/omnpkg/agent_replace.go:34:2: const agentFieldUnion is unused (unused)
+	agentFieldUnion
+	^
+pkg/omnpkg/agent_replace.go:37:2: const agentFieldTighten is unused (unused)
+	agentFieldTighten
+	^
+pkg/omnpkg/agent_replace.go:44:5: var agentFieldRules is unused (unused)
+var agentFieldRules = map[string]agentFieldRule{
+    ^
+pkg/omnpkg/agent_replace.go:81:2: const agentNotTargetBuiltIn is unused (unused)
+	agentNotTargetBuiltIn          = "built_in"
+	^
+pkg/omnpkg/agent_replace.go:82:2: const agentNotTargetTypeMismatch is unused (unused)
+	agentNotTargetTypeMismatch     = "type_mismatch"
+	^
+pkg/omnpkg/agent_replace.go:83:2: const agentNotTargetExecutorMismatch is unused (unused)
+	agentNotTargetExecutorMismatch = "executor_mismatch"
+	^
+pkg/omnpkg/agent_replace.go:88:6: func agentExecutorKind is unused (unused)
+func agentExecutorKind(a config.AgentConfig) config.ExecutorKind {
+     ^
+pkg/omnpkg/agent_replace.go:96:6: func isBuiltInAgent is unused (unused)
+func isBuiltInAgent(a config.AgentConfig) bool {
+     ^
+pkg/omnpkg/agent_replace.go:112:6: func matchAgentTargets is unused (unused)
+func matchAgentTargets(bundle config.AgentConfig, live []config.AgentConfig) (targets []config.AgentConfig, notTarget map[string]string) {
+     ^
+pkg/omnpkg/agent_replace.go:151:6: func replaceAgentRecord is unused (unused)
+func replaceAgentRecord(target, bundle config.AgentConfig, present map[string]any,
+     ^
+pkg/omnpkg/agent_replace.go:205:6: func mergeAgentAdds is unused (unused)
+func mergeAgentAdds(target, bundle config.AgentConfig) (skillNames, mcp []string) {
+     ^
+pkg/omnpkg/agent_replace.go:235:6: func agentMCPServerIDs is unused (unused)
+func agentMCPServerIDs(a config.AgentConfig) []string {
+     ^
+pkg/omnpkg/agent_replace.go:247:6: func agentRecordMap is unused (unused)
+func agentRecordMap(a config.AgentConfig) (map[string]any, error) {
+     ^
+pkg/omnpkg/agent_replace.go:262:6: func checkAgentFieldRules is unused (unused)
+func checkAgentFieldRules(m map[string]any, prefix string) error {
+     ^
+pkg/omnpkg/agent_replace.go:283:6: func hasRuleBelow is unused (unused)
+func hasRuleBelow(path string) bool {
+     ^
+pkg/omnpkg/agent_replace.go:292:6: func lookupPath is unused (unused)
+func lookupPath(m map[string]any, path string) (any, bool) {
+     ^
+pkg/omnpkg/agent_replace.go:307:6: func setPath is unused (unused)
+func setPath(m map[string]any, path string, v any) {
+     ^
+pkg/omnpkg/agent_replace.go:321:6: func deletePath is unused (unused)
+func deletePath(m map[string]any, path string) {
+     ^
+pkg/omnpkg/agent_replace.go:336:6: func emptyFieldValue is unused (unused)
+func emptyFieldValue(v any) bool {
+     ^
+pkg/omnpkg/agent_replace.go:352:6: func unionField is unused (unused)
+func unionField(out, present map[string]any, path string) error {
+     ^
+pkg/omnpkg/agent_replace.go:410:6: func policyRank is unused (unused)
+func policyRank(p string) (rank int, ok bool) {
+     ^
+pkg/omnpkg/agent_replace.go:430:6: func tightenPolicies is unused (unused)
+func tightenPolicies(target, bundle config.AgentConfig,
+     ^
+pkg/omnpkg/agent_replace.go:494:6: func policyLoosens is unused (unused)
+func policyLoosens(current, candidate map[string]config.ToolPolicy, names []string,
+     ^
+36 issues:
+* canonicalheader: 1
+* forcetypeassert: 8
+* govet: 1
+* unused: 26

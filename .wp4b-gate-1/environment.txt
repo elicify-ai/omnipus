@@ -1,0 +1,6 @@
+HEAVY_SLOT=remote
+CGO_ENABLED=0
+PWD=/workspace/wt/a-1094-wp4b
+start=2026-12-06T10:21:06Z
+end=2026-12-06T10:37:54Z
+failed=3

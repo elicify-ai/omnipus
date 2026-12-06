@@ -1,0 +1,196 @@
+=== RUN   TestB8RestoreExact_PartialFailureNamesSavedFiles
+    b8_raw_publication_test.go:186: synthetic raw fixture: /tmp/1094-b8-raw-4074628425
+--- PASS: TestB8RestoreExact_PartialFailureNamesSavedFiles (0.00s)
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op
+    b8_raw_publication_test.go:216: synthetic raw fixture: /tmp/1094-b8-raw-1165682146
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision
+    b8_raw_publication_test.go:216: synthetic raw fixture: /tmp/1094-b8-raw-3738253442
+--- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish (0.00s)
+    --- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op (0.00s)
+    --- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision (0.00s)
+=== RUN   TestLegacyEntityWithTimeoutSecondsSavesWithoutIt
+--- PASS: TestLegacyEntityWithTimeoutSecondsSavesWithoutIt (0.00s)
+=== RUN   TestCreatePendingState_WritesPendingRecord
+--- PASS: TestCreatePendingState_WritesPendingRecord (0.00s)
+=== RUN   TestCreatePendingState_InvisibleToReaders
+--- PASS: TestCreatePendingState_InvisibleToReaders (0.00s)
+=== RUN   TestCreatePendingState_PartialWrites
+=== RUN   TestCreatePendingState_PartialWrites/a_stage_failure_persists_nothing
+=== RUN   TestCreatePendingState_PartialWrites/a_first_replace_failure_is_PersistenceNone_with_its_stage
+=== RUN   TestCreatePendingState_PartialWrites/a_later_SOUL_replace_failure_is_PersistencePartial_with_its_stage
+=== RUN   TestCreatePendingState_PartialWrites/a_third_AGENT.md_replace_failure_is_PersistencePartial
+--- PASS: TestCreatePendingState_PartialWrites (0.00s)
+    --- PASS: TestCreatePendingState_PartialWrites/a_stage_failure_persists_nothing (0.00s)
+    --- PASS: TestCreatePendingState_PartialWrites/a_first_replace_failure_is_PersistenceNone_with_its_stage (0.00s)
+    --- PASS: TestCreatePendingState_PartialWrites/a_later_SOUL_replace_failure_is_PersistencePartial_with_its_stage (0.00s)
+    --- PASS: TestCreatePendingState_PartialWrites/a_third_AGENT.md_replace_failure_is_PersistencePartial (0.00s)
+=== RUN   TestPublishPending_IsTheCommitRename
+=== RUN   TestPublishPending_IsTheCommitRename/the_commit_is_one_rename_then_one_directory_sync
+=== RUN   TestPublishPending_IsTheCommitRename/a_failed_rename_commits_nothing_and_syncs_nothing
+=== RUN   TestPublishPending_IsTheCommitRename/a_published_record_is_never_clobbered
+=== RUN   TestPublishPending_IsTheCommitRename/a_directory_sync_failure_after_the_real_rename_stays_committed
+=== RUN   TestPublishPending_IsTheCommitRename/publishing_with_no_pending_record_fails
+--- PASS: TestPublishPending_IsTheCommitRename (0.00s)
+    --- PASS: TestPublishPending_IsTheCommitRename/the_commit_is_one_rename_then_one_directory_sync (0.00s)
+    --- PASS: TestPublishPending_IsTheCommitRename/a_failed_rename_commits_nothing_and_syncs_nothing (0.00s)
+    --- PASS: TestPublishPending_IsTheCommitRename/a_published_record_is_never_clobbered (0.00s)
+    --- PASS: TestPublishPending_IsTheCommitRename/a_directory_sync_failure_after_the_real_rename_stays_committed (0.00s)
+    --- PASS: TestPublishPending_IsTheCommitRename/publishing_with_no_pending_record_fails (0.00s)
+=== RUN   TestDiscardPending_RemovesRecordAndFolder
+=== RUN   TestDiscardPending_RemovesRecordAndFolder/a_pending_record_and_its_folder_are_removed
+=== RUN   TestDiscardPending_RemovesRecordAndFolder/a_published_record_and_its_folder_are_never_touched
+=== RUN   TestDiscardPending_RemovesRecordAndFolder/an_orphan_pending_record_with_no_folder_is_cleaned_up
+--- PASS: TestDiscardPending_RemovesRecordAndFolder (0.00s)
+    --- PASS: TestDiscardPending_RemovesRecordAndFolder/a_pending_record_and_its_folder_are_removed (0.00s)
+    --- PASS: TestDiscardPending_RemovesRecordAndFolder/a_published_record_and_its_folder_are_never_touched (0.00s)
+    --- PASS: TestDiscardPending_RemovesRecordAndFolder/an_orphan_pending_record_with_no_folder_is_cleaned_up (0.00s)
+=== RUN   TestSD30_BindAtPersist_CreatePaths
+=== RUN   TestSD30_BindAtPersist_CreatePaths/Create
+=== RUN   TestSD30_BindAtPersist_CreatePaths/Create/live-G1
+=== RUN   TestSD30_BindAtPersist_CreatePaths/Create/absent
+=== RUN   TestSD30_BindAtPersist_CreatePaths/Create/unstamped
+=== RUN   TestSD30_BindAtPersist_CreatePaths/Create/recreated-G2
+=== RUN   TestSD30_BindAtPersist_CreatePaths/CreateState
+=== RUN   TestSD30_BindAtPersist_CreatePaths/CreateState/live-G1
+=== RUN   TestSD30_BindAtPersist_CreatePaths/CreateState/absent
+=== RUN   TestSD30_BindAtPersist_CreatePaths/CreateState/unstamped
+=== RUN   TestSD30_BindAtPersist_CreatePaths/CreateState/recreated-G2
+--- PASS: TestSD30_BindAtPersist_CreatePaths (0.00s)
+    --- PASS: TestSD30_BindAtPersist_CreatePaths/Create (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/Create/live-G1 (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/Create/absent (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/Create/unstamped (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/Create/recreated-G2 (0.00s)
+    --- PASS: TestSD30_BindAtPersist_CreatePaths/CreateState (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/CreateState/live-G1 (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/CreateState/absent (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/CreateState/unstamped (0.00s)
+        --- PASS: TestSD30_BindAtPersist_CreatePaths/CreateState/recreated-G2 (0.00s)
+=== RUN   TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap
+=== RUN   TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap/Update
+=== RUN   TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap/MutateState
+--- PASS: TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap (0.00s)
+    --- PASS: TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap/Update (0.00s)
+    --- PASS: TestSD30_BindAtPersist_UpdatePathsReplaceWholeMap/MutateState (0.00s)
+=== RUN   TestDeleteState_SoulRemovalFailureReportsNoReadableRevision
+--- PASS: TestDeleteState_SoulRemovalFailureReportsNoReadableRevision (0.00s)
+=== RUN   TestDeleteState_EntityRemovalFailureLeavesBothFilesUnchanged
+--- PASS: TestDeleteState_EntityRemovalFailureLeavesBothFilesUnchanged (0.00s)
+=== RUN   TestReadStateRevisionChangesWithEntityOrSoul
+--- PASS: TestReadStateRevisionChangesWithEntityOrSoul (0.00s)
+=== RUN   TestMutateStateRejectsMalformedAndStaleRevisionWithoutWrites
+--- PASS: TestMutateStateRejectsMalformedAndStaleRevisionWithoutWrites (0.00s)
+=== RUN   TestMutateStateStagesBothAndReportsSoulReplacementPartial
+--- PASS: TestMutateStateStagesBothAndReportsSoulReplacementPartial (0.00s)
+=== RUN   TestMutateStateCompletesEntityAndSoulBeforeNotifying
+--- PASS: TestMutateStateCompletesEntityAndSoulBeforeNotifying (0.00s)
+=== RUN   TestDeleteStateRejectsStaleRevisionWithoutDeleting
+--- PASS: TestDeleteStateRejectsStaleRevisionWithoutDeleting (0.00s)
+=== RUN   TestDeleteStateRemovesEntityAndSoulButPreservesAgentHomeFiles
+--- PASS: TestDeleteStateRemovesEntityAndSoulButPreservesAgentHomeFiles (0.00s)
+=== RUN   TestDeleteStateMissingSoulCompletesWithoutRemovingOtherHomeFiles
+--- PASS: TestDeleteStateMissingSoulCompletesWithoutRemovingOtherHomeFiles (0.00s)
+=== RUN   TestDeleteStateReportsNoneWhenEntityRemovalFails
+--- PASS: TestDeleteStateReportsNoneWhenEntityRemovalFails (0.00s)
+=== RUN   TestDeleteStateReportsActualPartialStateWhenSoulRemovalFails
+--- PASS: TestDeleteStateReportsActualPartialStateWhenSoulRemovalFails (0.00s)
+=== RUN   TestDeleteStateRejectsMalformedRevisionWithoutWrites
+--- PASS: TestDeleteStateRejectsMalformedRevisionWithoutWrites (0.00s)
+=== RUN   TestCreateStateStagesEntityAndSoulBeforePublishing
+--- PASS: TestCreateStateStagesEntityAndSoulBeforePublishing (0.00s)
+=== RUN   TestCreateStatePersistsReadableCompositeState
+--- PASS: TestCreateStatePersistsReadableCompositeState (0.00s)
+=== RUN   TestCreate_WriteThenVerify_RoundTrip
+--- PASS: TestCreate_WriteThenVerify_RoundTrip (0.00s)
+=== RUN   TestCreate_DuplicateID_Rejected
+--- PASS: TestCreate_DuplicateID_Rejected (0.00s)
+=== RUN   TestCreate_IDMismatch_Rejected
+--- PASS: TestCreate_IDMismatch_Rejected (0.00s)
+=== RUN   TestCreate_ConcurrentDifferentAgents_AllPersist
+--- PASS: TestCreate_ConcurrentDifferentAgents_AllPersist (0.00s)
+=== RUN   TestNotifier_CalledOnCreateUpdateDelete
+--- PASS: TestNotifier_CalledOnCreateUpdateDelete (0.00s)
+=== RUN   TestSetNotifier_NilIsSafe
+--- PASS: TestSetNotifier_NilIsSafe (0.00s)
+=== RUN   TestList_SkippedDistinguishesLoadFailureFromNeverExisted
+2026/12/06 10:37:53 WARN entity: skip unreadable entity file dir=/tmp/TestList_SkippedDistinguishesLoadFailureFromNeverExisted667357217/001/entities/agents id=broken error="entity: parse \"broken\": invalid character 'n' looking for beginning of object key string"
+--- PASS: TestList_SkippedDistinguishesLoadFailureFromNeverExisted (0.00s)
+=== RUN   TestDelete_NotFound
+--- PASS: TestDelete_NotFound (0.00s)
+=== RUN   TestAgentWrite_NilMutateNoDrift_CompactEntityKept
+=== RUN   TestAgentWrite_NilMutateNoDrift_CompactEntityKept/AGENT.md_only
+=== RUN   TestAgentWrite_NilMutateNoDrift_CompactEntityKept/SOUL.md_only
+--- PASS: TestAgentWrite_NilMutateNoDrift_CompactEntityKept (0.00s)
+    --- PASS: TestAgentWrite_NilMutateNoDrift_CompactEntityKept/AGENT.md_only (0.00s)
+    --- PASS: TestAgentWrite_NilMutateNoDrift_CompactEntityKept/SOUL.md_only (0.00s)
+=== RUN   TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound
+=== RUN   TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound/AGENT.md_only
+=== RUN   TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound/SOUL.md_only
+--- PASS: TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound (0.00s)
+    --- PASS: TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound/AGENT.md_only (0.00s)
+    --- PASS: TestAgentWrite_NilMutateWithDrift_EntityRewrittenAndGrantsRebound/SOUL.md_only (0.00s)
+=== RUN   TestAgentWrite_AgentMdChangesRevision
+--- PASS: TestAgentWrite_AgentMdChangesRevision (0.00s)
+=== RUN   TestAgentStore_StrayRateLimitsIgnoredThenDropped
+--- PASS: TestAgentStore_StrayRateLimitsIgnoredThenDropped (0.00s)
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/stage_entity
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/stage_soul
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/stage_agent_md
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/replace_entity
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/replace_soul
+=== RUN   TestAgentWrite_D12_FaultInjectionPrerequisites/replace_agent_md
+--- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/stage_entity (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/stage_soul (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/stage_agent_md (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/replace_entity (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/replace_soul (0.00s)
+    --- PASS: TestAgentWrite_D12_FaultInjectionPrerequisites/replace_agent_md (0.00s)
+=== RUN   TestWU3ExactAgentID_StoredIDMustMatch
+--- PASS: TestWU3ExactAgentID_StoredIDMustMatch (0.00s)
+=== RUN   TestWU3GetRefusesCaseAliasOfIDlessRecord
+    wu3_fix_idless_alias_test.go:34: volume aliases letter case: false
+--- PASS: TestWU3GetRefusesCaseAliasOfIDlessRecord (0.00s)
+=== RUN   TestWU3GetRefusesCaseAliasOnAnyFilesystem
+--- PASS: TestWU3GetRefusesCaseAliasOnAnyFilesystem (0.00s)
+=== RUN   TestLJCaptureForExport_HoldsEntityLock
+--- PASS: TestLJCaptureForExport_HoldsEntityLock (0.20s)
+=== RUN   TestLJCaptureForExport_PassesRecordPathAndError
+--- PASS: TestLJCaptureForExport_PassesRecordPathAndError (0.00s)
+=== RUN   TestLJCaptureForExport_Refusals
+--- PASS: TestLJCaptureForExport_Refusals (0.00s)
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/absent
+    raw_restore_test.go:183: synthetic raw fixture: /tmp/1094-b8-raw-2627206068
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_empty
+    raw_restore_test.go:183: synthetic raw fixture: /tmp/1094-b8-raw-876849492
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_bytes
+    raw_restore_test.go:183: synthetic raw fixture: /tmp/1094-b8-raw-2279811847
+--- PASS: TestB8ReadRaw_ExactBytesAndPresence (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/absent (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/present_empty (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/present_bytes (0.00s)
+=== RUN   TestB8RestoreExact_AutomaticRestoresRawAndAbsence
+    raw_restore_test.go:208: synthetic raw fixture: /tmp/1094-b8-raw-472940424
+--- PASS: TestB8RestoreExact_AutomaticRestoresRawAndAbsence (0.00s)
+=== RUN   TestB8RestoreExact_RejectsStaleRevisionNoWrites
+    raw_restore_test.go:223: synthetic raw fixture: /tmp/1094-b8-raw-2273914959
+--- PASS: TestB8RestoreExact_RejectsStaleRevisionNoWrites (0.00s)
+=== RUN   TestB8RestoreExact_GuardRefusalWritesNothing
+    raw_restore_test.go:239: synthetic raw fixture: /tmp/1094-b8-raw-1529322452
+--- PASS: TestB8RestoreExact_GuardRefusalWritesNothing (0.00s)
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes
+    raw_restore_test.go:279: synthetic raw fixture: /tmp/1094-b8-raw-3601366554
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives
+    raw_restore_test.go:279: synthetic raw fixture: /tmp/1094-b8-raw-1069304088
+--- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit (0.00s)
+    --- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes (0.00s)
+    --- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives (0.00s)
+=== RUN   TestB8AgentMerge_AddAssignmentsPreservesRetainedGrants
+    raw_restore_test.go:369: synthetic raw fixture: /tmp/1094-b8-raw-971082865
+--- PASS: TestB8AgentMerge_AddAssignmentsPreservesRetainedGrants (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/agentstore	0.257s

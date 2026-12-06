@@ -1,0 +1,1 @@
+COMMAND: go version

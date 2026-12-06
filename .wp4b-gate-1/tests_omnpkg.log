@@ -1,0 +1,857 @@
+=== RUN   TestB6T04OneWorkFilesElementPerWorkspace
+    b6_workspace_files_test.go:232: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-3
+--- PASS: TestB6T04OneWorkFilesElementPerWorkspace (0.00s)
+=== RUN   TestB6T04VersionHistoryLeftOutByName
+    b6_workspace_files_test.go:265: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / DB6-3 / B6-S-04
+--- PASS: TestB6T04VersionHistoryLeftOutByName (0.00s)
+=== RUN   TestB6T04LinksIncludingMountLinkLeftOutByName
+=== RUN   TestB6T04LinksIncludingMountLinkLeftOutByName/file_link
+    b6_workspace_files_test.go:288: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / B6-S-04
+=== RUN   TestB6T04LinksIncludingMountLinkLeftOutByName/mount_link
+    b6_workspace_files_test.go:288: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / B6-S-04
+--- PASS: TestB6T04LinksIncludingMountLinkLeftOutByName (0.00s)
+    --- PASS: TestB6T04LinksIncludingMountLinkLeftOutByName/file_link (0.00s)
+    --- PASS: TestB6T04LinksIncludingMountLinkLeftOutByName/mount_link (0.00s)
+=== RUN   TestB6T04SpecialFileLeftOutByName
+    b6_workspace_files_test.go:316: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / DB6-3
+--- PASS: TestB6T04SpecialFileLeftOutByName (0.01s)
+=== RUN   TestB6T04RefusedWorkFileName
+=== RUN   TestB6T04RefusedWorkFileName/CON.txt
+    b6_workspace_files_test.go:338: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / DB6-3 / ErrorResponse(file_name)
+=== RUN   TestB6T04RefusedWorkFileName/a:b.txt
+    b6_workspace_files_test.go:338: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / DB6-3 / ErrorResponse(file_name)
+--- PASS: TestB6T04RefusedWorkFileName (0.00s)
+    --- PASS: TestB6T04RefusedWorkFileName/CON.txt (0.00s)
+    --- PASS: TestB6T04RefusedWorkFileName/a:b.txt (0.00s)
+=== RUN   TestB6T04WorkFileChangingTwiceRefused
+    b6_workspace_files_test.go:393: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-4 / DB6-3 / ErrorResponse(file_changed)
+--- PASS: TestB6T04WorkFileChangingTwiceRefused (0.01s)
+=== RUN   TestB6T04KnowledgeAndWorkFilesIncludeCombinations
+=== RUN   TestB6T04KnowledgeAndWorkFilesIncludeCombinations/knowledge_only
+    b6_workspace_files_test.go:527: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / B6W-05 / D6-1 / D6-3 / DB6-3 / B6-S-13
+=== RUN   TestB6T04KnowledgeAndWorkFilesIncludeCombinations/work_files_only
+    b6_workspace_files_test.go:527: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / B6W-05 / D6-1 / D6-3 / DB6-3 / B6-S-13
+=== RUN   TestB6T04KnowledgeAndWorkFilesIncludeCombinations/both
+    b6_workspace_files_test.go:527: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / B6W-05 / D6-1 / D6-3 / DB6-3 / B6-S-13
+--- PASS: TestB6T04KnowledgeAndWorkFilesIncludeCombinations (0.01s)
+    --- PASS: TestB6T04KnowledgeAndWorkFilesIncludeCombinations/knowledge_only (0.00s)
+    --- PASS: TestB6T04KnowledgeAndWorkFilesIncludeCombinations/work_files_only (0.00s)
+    --- PASS: TestB6T04KnowledgeAndWorkFilesIncludeCombinations/both (0.00s)
+=== RUN   TestB6T04EmptyKnowledgeMarkerHasDescriptor
+=== RUN   TestB6T04EmptyKnowledgeMarkerHasDescriptor/.obsidian
+    b6_workspace_files_test.go:601: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-05 / DB6-3 / B6-S-13
+=== RUN   TestB6T04EmptyKnowledgeMarkerHasDescriptor/.omnipus-vault
+    b6_workspace_files_test.go:601: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-05 / DB6-3 / B6-S-13
+--- PASS: TestB6T04EmptyKnowledgeMarkerHasDescriptor (0.00s)
+    --- PASS: TestB6T04EmptyKnowledgeMarkerHasDescriptor/.obsidian (0.00s)
+    --- PASS: TestB6T04EmptyKnowledgeMarkerHasDescriptor/.omnipus-vault (0.00s)
+=== RUN   TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut
+=== RUN   TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/leaf_outside_home
+    b6_workspace_files_test.go:640: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec 2026) / B6-S-04; /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md :: addendum 23 (09:58Z)
+=== RUN   TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/ancestor_outside_home
+    b6_workspace_files_test.go:640: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec 2026) / B6-S-04; /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md :: addendum 23 (09:58Z)
+=== RUN   TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/leaf_inside_home
+    b6_workspace_files_test.go:640: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec 2026) / B6-S-04; /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md :: addendum 23 (09:58Z)
+=== RUN   TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/ancestor_inside_home
+    b6_workspace_files_test.go:640: Oracle: /workspace/logs/1094/spec-b6-workspace.md :: B6T-04 / B6W-04 / D6-1 / D6-4 / B6-S-03b (amended 5 Dec 2026) / B6-S-04; /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md :: addendum 23 (09:58Z)
+--- PASS: TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut (0.00s)
+    --- PASS: TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/leaf_outside_home (0.00s)
+    --- PASS: TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/ancestor_outside_home (0.00s)
+    --- PASS: TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/leaf_inside_home (0.00s)
+    --- PASS: TestB6T04WorkPathLinksInsideAndOutsideHomeLeftOut/ancestor_inside_home (0.00s)
+=== RUN   TestB8AgentReplace_FieldMatrix
+=== RUN   TestB8AgentReplace_FieldMatrix/id
+    b8_agent_replace_test.go:47: B8R-08a target="w1" bundle="source" expected="w1"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/name
+    b8_agent_replace_test.go:47: B8R-08a target="Writer" bundle="writer" expected="Writer"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/type
+    b8_agent_replace_test.go:47: B8R-08a target="custom" bundle="custom" expected="custom"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/created_at
+    b8_agent_replace_test.go:47: B8R-08a target="2026-01-01T00:00:00Z" bundle="2026-02-01T00:00:00Z" expected="2026-01-01T00:00:00Z"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.kind
+    b8_agent_replace_test.go:47: B8R-08a target="native" bundle="external" expected="native"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.cli_path
+    b8_agent_replace_test.go:47: B8R-08a target="/local/worker" bundle="/bundle/worker" expected="/local/worker"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.cli_args
+    b8_agent_replace_test.go:47: B8R-08a target="--local" bundle="--bundle" expected="--local"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.env_overrides
+    b8_agent_replace_test.go:47: B8R-08a target={"LOCAL":"credential-ref"} bundle={"BUNDLE":"other-ref"} expected={"LOCAL":"credential-ref"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/workspace
+    b8_agent_replace_test.go:47: B8R-08a target="studio" bundle="other" expected="studio"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle="bundle description" expected="bundle description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle={"provider":"p2","model":"m2"} expected={"provider":"p2","model":"m2"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/fallback_models
+    b8_agent_replace_test.go:47: B8R-08a target=["old"] bundle=["new"] expected=["new"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/max_tool_iterations
+    b8_agent_replace_test.go:47: B8R-08a target=7 bundle=9 expected=9
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/reasoning_effort
+    b8_agent_replace_test.go:47: B8R-08a target="low" bundle="high" expected="high"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/context_window_override
+    b8_agent_replace_test.go:47: B8R-08a target=4096 bundle=8192 expected=8192
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/memory_enabled
+    b8_agent_replace_test.go:47: B8R-08a target=true bundle=true expected=true
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/voice
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/figure
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/role
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/color
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/skills
+    b8_agent_replace_test.go:47: B8R-08a target=["old","shared"] bundle=["shared","new"] expected=["old","shared","new"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/tools.mcp.servers
+    b8_agent_replace_test.go:47: B8R-08a target=["retained","shared"] bundle=["shared","added"] expected=["retained","shared","added"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_omitted
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle=<absent> expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_null
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle=null expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_empty
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle="" expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_omitted
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle=<absent> expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_null
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle=null expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_empty
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle={} expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/fallback_models_empty
+    b8_agent_replace_test.go:47: B8R-08a target=["old"] bundle=[] expected=["old"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/max_tool_iterations_zero
+    b8_agent_replace_test.go:47: B8R-08a target=7 bundle=0 expected=7
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/reasoning_effort_empty
+    b8_agent_replace_test.go:47: B8R-08a target="low" bundle="" expected="low"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_FieldMatrix (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/id (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/name (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/type (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/created_at (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.kind (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.cli_path (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.cli_args (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.env_overrides (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/workspace (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/fallback_models (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/max_tool_iterations (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/reasoning_effort (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/context_window_override (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/memory_enabled (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/voice (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/figure (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/role (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/color (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/skills (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/tools.mcp.servers (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_omitted (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_null (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_omitted (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_null (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/fallback_models_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/max_tool_iterations_zero (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/reasoning_effort_empty (0.00s)
+=== RUN   TestB8AgentReplace_FieldRuleCoverage
+=== RUN   TestB8AgentReplace_FieldRuleCoverage/every_carried_field_has_one_rule
+    b8_agent_replace_test.go:56: BLOCKED: agentFieldRules and agentFieldRule not implemented - required by B8R-08a / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldRuleCoverage/fake_new_carried_field_is_rejected
+    b8_agent_replace_test.go:56: BLOCKED: agentFieldRules and agentFieldRule not implemented - required by B8R-08a / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_FieldRuleCoverage (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldRuleCoverage/every_carried_field_has_one_rule (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldRuleCoverage/fake_new_carried_field_is_rejected (0.00s)
+=== RUN   TestB8AgentReplace_PolicyMatrix
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=ask expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=ask expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=allow expected=allow
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/target_absent_ceiling_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=absent (ceiling ask) bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/bundle_absent
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=absent expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/both_absent_ceiling_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=absent (ceiling ask) bundle=absent expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/unknown_carried_tool
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* deny bundle=mcp_new_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/always_ask_tool
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow (always-ask) bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/renamed_mcp
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_local_* deny bundle=mcp_source_read ask -> mcp_local_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/wildcard_deny_exact_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* deny bundle=mcp_local_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/wildcard_ask_exact_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* ask bundle=mcp_local_read allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/exact_deny_bundle_wildcard
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_local_read deny bundle=mcp_* allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/global_ceiling_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow (ceiling deny) bundle=allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_PolicyMatrix (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/target_absent_ceiling_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/bundle_absent (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/both_absent_ceiling_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/unknown_carried_tool (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/always_ask_tool (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/renamed_mcp (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/wildcard_deny_exact_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/wildcard_ask_exact_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/exact_deny_bundle_wildcard (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/global_ceiling_deny (0.00s)
+=== RUN   TestB8AgentReplace_Matching
+=== RUN   TestB8AgentReplace_Matching/nameKey_case_and_space_native_custom
+    b8_agent_replace_test.go:105: B8R-08b expected=targets [w1], notTarget empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/different_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/two_same_kind_same_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets [w1 w2], never choose first silently
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/executor_mismatch
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty, notTarget names mismatched agent
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/type_mismatch
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty, notTarget names mismatched agent
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/builtin_same_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+--- FAIL: TestB8AgentReplace_Matching (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/nameKey_case_and_space_native_custom (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/different_name (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/two_same_kind_same_name (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/executor_mismatch (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/type_mismatch (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/builtin_same_name (0.00s)
+=== RUN   TestB8AgentMerge_AssignmentDelta
+=== RUN   TestB8AgentMerge_AssignmentDelta/nothing_added
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=[] MCP=[]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+=== RUN   TestB8AgentMerge_AssignmentDelta/only_missing_names
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=["new"] MCP=["added"]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+=== RUN   TestB8AgentMerge_AssignmentDelta/duplicates_not_rebound
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=[] MCP=[]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+--- FAIL: TestB8AgentMerge_AssignmentDelta (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/nothing_added (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/only_missing_names (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/duplicates_not_rebound (0.00s)
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/golden_all_five_fields_including_empty
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/identical_inputs
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/reversed_row_arrival_order
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/unrelated_install_state
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/mode_merge
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/decision_action_add
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/target_id_w2
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/target_revision_r2
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/proposed_name_changed
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/package_sha256_changed
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+--- FAIL: TestB8PlanDigest_GoldenAndSensitivity (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/golden_all_five_fields_including_empty (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/identical_inputs (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/reversed_row_arrival_order (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/unrelated_install_state (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/mode_merge (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/decision_action_add (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/target_id_w2 (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/target_revision_r2 (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/proposed_name_changed (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/package_sha256_changed (0.00s)
+=== RUN   TestB6WorkFilesCatalog_BrokenWorkspaceMarkedOnly
+--- PASS: TestB6WorkFilesCatalog_BrokenWorkspaceMarkedOnly (0.00s)
+=== RUN   TestB6KnowledgeCatalog_BrokenWorkspaceMarkedOnly
+--- PASS: TestB6KnowledgeCatalog_BrokenWorkspaceMarkedOnly (0.00s)
+=== RUN   TestB6WorkspaceCatalog_PlainReasonForTooLargeInstructions
+--- PASS: TestB6WorkspaceCatalog_PlainReasonForTooLargeInstructions (0.00s)
+=== RUN   TestB6KnowledgeCatalog_RootBaseLabel
+--- PASS: TestB6KnowledgeCatalog_RootBaseLabel (0.00s)
+=== RUN   TestB6ListDirInPreservesOwnerExecutableBit
+=== RUN   TestB6ListDirInPreservesOwnerExecutableBit/executable_0755
+=== RUN   TestB6ListDirInPreservesOwnerExecutableBit/ordinary_0644
+--- PASS: TestB6ListDirInPreservesOwnerExecutableBit (0.00s)
+    --- PASS: TestB6ListDirInPreservesOwnerExecutableBit/executable_0755 (0.00s)
+    --- PASS: TestB6ListDirInPreservesOwnerExecutableBit/ordinary_0644 (0.00s)
+=== RUN   TestB6OverwritePathLimit512AllowedAndListed
+=== RUN   TestB6OverwritePathLimit512AllowedAndListed/work_files
+=== RUN   TestB6OverwritePathLimit512AllowedAndListed/knowledge
+--- PASS: TestB6OverwritePathLimit512AllowedAndListed (0.00s)
+    --- PASS: TestB6OverwritePathLimit512AllowedAndListed/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit512AllowedAndListed/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimit513PreviewRefusesWithoutWrites
+=== RUN   TestB6OverwritePathLimit513PreviewRefusesWithoutWrites/work_files
+=== RUN   TestB6OverwritePathLimit513PreviewRefusesWithoutWrites/knowledge
+--- PASS: TestB6OverwritePathLimit513PreviewRefusesWithoutWrites (0.00s)
+    --- PASS: TestB6OverwritePathLimit513PreviewRefusesWithoutWrites/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit513PreviewRefusesWithoutWrites/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites
+=== RUN   TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites/work_files
+=== RUN   TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites/knowledge
+--- PASS: TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites (0.00s)
+    --- PASS: TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit513ApplyPlanRefusesWithoutWrites/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite
+=== RUN   TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite/work_files
+=== RUN   TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite/knowledge
+--- PASS: TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite (0.00s)
+    --- PASS: TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit513WriteRechecksBeforeAnyWrite/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimit513NoncollidingReplaceAdds
+=== RUN   TestB6OverwritePathLimit513NoncollidingReplaceAdds/work_files
+=== RUN   TestB6OverwritePathLimit513NoncollidingReplaceAdds/knowledge
+--- PASS: TestB6OverwritePathLimit513NoncollidingReplaceAdds (0.00s)
+    --- PASS: TestB6OverwritePathLimit513NoncollidingReplaceAdds/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit513NoncollidingReplaceAdds/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimit513MergeRemainsAddOnly
+=== RUN   TestB6OverwritePathLimit513MergeRemainsAddOnly/work_files
+=== RUN   TestB6OverwritePathLimit513MergeRemainsAddOnly/knowledge
+--- PASS: TestB6OverwritePathLimit513MergeRemainsAddOnly (0.00s)
+    --- PASS: TestB6OverwritePathLimit513MergeRemainsAddOnly/work_files (0.00s)
+    --- PASS: TestB6OverwritePathLimit513MergeRemainsAddOnly/knowledge (0.00s)
+=== RUN   TestB6OverwritePathLimitKnowledgeKBJSONNoteIsOrdinaryNote
+--- PASS: TestB6OverwritePathLimitKnowledgeKBJSONNoteIsOrdinaryNote (0.00s)
+=== RUN   TestB6OverwritePathLimitKnowledgeDescriptorNeverSavedOrListed
+--- PASS: TestB6OverwritePathLimitKnowledgeDescriptorNeverSavedOrListed (0.00s)
+=== RUN   TestB6OverwriteRecordMergeUndoKeepsPersonsFile
+=== RUN   TestB6OverwriteRecordMergeUndoKeepsPersonsFile/work_files
+=== RUN   TestB6OverwriteRecordMergeUndoKeepsPersonsFile/knowledge
+--- PASS: TestB6OverwriteRecordMergeUndoKeepsPersonsFile (0.00s)
+    --- PASS: TestB6OverwriteRecordMergeUndoKeepsPersonsFile/work_files (0.00s)
+    --- PASS: TestB6OverwriteRecordMergeUndoKeepsPersonsFile/knowledge (0.00s)
+=== RUN   TestB6OverwriteRecordResultRetainsWriteTitleAfterRename
+=== RUN   TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/work_files_merge
+=== RUN   TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/work_files_replace
+=== RUN   TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/knowledge_merge
+=== RUN   TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/knowledge_replace
+--- PASS: TestB6OverwriteRecordResultRetainsWriteTitleAfterRename (0.01s)
+    --- PASS: TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/work_files_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/work_files_replace (0.00s)
+    --- PASS: TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/knowledge_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordResultRetainsWriteTitleAfterRename/knowledge_replace (0.00s)
+=== RUN   TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges
+=== RUN   TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/work_files_merge
+=== RUN   TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/work_files_replace
+=== RUN   TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/knowledge_merge
+=== RUN   TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/knowledge_replace
+--- PASS: TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges (0.01s)
+    --- PASS: TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/work_files_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/work_files_replace (0.00s)
+    --- PASS: TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/knowledge_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordResultCountsIgnoreLiveFileChanges/knowledge_replace (0.00s)
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_planned
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_applying
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_partial_copy
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_planned
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_applying
+=== RUN   TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_partial_copy
+--- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo (0.01s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_planned (0.00s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_applying (0.00s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/work_files_partial_copy (0.00s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_planned (0.00s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_applying (0.00s)
+    --- PASS: TestB6OverwriteRecordMissingRecordErrorsWithoutUndo/knowledge_partial_copy (0.00s)
+=== RUN   TestB6OverwriteRecordDoneContainsOnlyOwnedPaths
+=== RUN   TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/work_files_merge
+=== RUN   TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/work_files_replace
+=== RUN   TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/knowledge_merge
+=== RUN   TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/knowledge_replace
+--- PASS: TestB6OverwriteRecordDoneContainsOnlyOwnedPaths (0.00s)
+    --- PASS: TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/work_files_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/work_files_replace (0.00s)
+    --- PASS: TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/knowledge_merge (0.00s)
+    --- PASS: TestB6OverwriteRecordDoneContainsOnlyOwnedPaths/knowledge_replace (0.00s)
+=== RUN   TestB6OverwritePreviewExactSortedCapped
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_0
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_1
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_2
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_49
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_50
+=== RUN   TestB6OverwritePreviewExactSortedCapped/work_files/collisions_51
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_0
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_1
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_2
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_49
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_50
+=== RUN   TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_51
+--- PASS: TestB6OverwritePreviewExactSortedCapped (0.04s)
+    --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files (0.02s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_0 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_1 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_2 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_49 (0.01s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_50 (0.01s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/work_files/collisions_51 (0.00s)
+    --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge (0.02s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_0 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_1 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_2 (0.00s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_49 (0.01s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_50 (0.01s)
+        --- PASS: TestB6OverwritePreviewExactSortedCapped/knowledge/collisions_51 (0.01s)
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/work_files
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_1
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_2
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_511
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_512
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/knowledge
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_1
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_2
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_511
+=== RUN   TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_512
+--- PASS: TestB6OverwritePreviewRelativePathBoundaries (0.00s)
+    --- PASS: TestB6OverwritePreviewRelativePathBoundaries/work_files (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_1 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_2 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_511 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/work_files/characters_512 (0.00s)
+    --- PASS: TestB6OverwritePreviewRelativePathBoundaries/knowledge (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_1 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_2 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_511 (0.00s)
+        --- PASS: TestB6OverwritePreviewRelativePathBoundaries/knowledge/characters_512 (0.00s)
+=== RUN   TestB6OverwriteKeptNonRegular
+=== RUN   TestB6OverwriteKeptNonRegular/work_files
+=== RUN   TestB6OverwriteKeptNonRegular/knowledge
+--- PASS: TestB6OverwriteKeptNonRegular (0.00s)
+    --- PASS: TestB6OverwriteKeptNonRegular/work_files (0.00s)
+    --- PASS: TestB6OverwriteKeptNonRegular/knowledge (0.00s)
+=== RUN   TestB6OverwriteMergeAddsOnlyAndDisclosesNone
+=== RUN   TestB6OverwriteMergeAddsOnlyAndDisclosesNone/work_files
+=== RUN   TestB6OverwriteMergeAddsOnlyAndDisclosesNone/knowledge
+--- PASS: TestB6OverwriteMergeAddsOnlyAndDisclosesNone (0.00s)
+    --- PASS: TestB6OverwriteMergeAddsOnlyAndDisclosesNone/work_files (0.00s)
+    --- PASS: TestB6OverwriteMergeAddsOnlyAndDisclosesNone/knowledge (0.00s)
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files/listed_content
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files/new_collision
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge/listed_content
+=== RUN   TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge/new_collision
+--- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites (0.00s)
+    --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files (0.00s)
+        --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files/listed_content (0.00s)
+        --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/work_files/new_collision (0.00s)
+    --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge (0.00s)
+        --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge/listed_content (0.00s)
+        --- PASS: TestB6OverwriteChangedTargetRefusesWithoutWrites/knowledge/new_collision (0.00s)
+=== RUN   TestB6OverwriteFingerprintCoversChangedList
+=== RUN   TestB6OverwriteFingerprintCoversChangedList/work_files
+=== RUN   TestB6OverwriteFingerprintCoversChangedList/knowledge
+--- PASS: TestB6OverwriteFingerprintCoversChangedList (0.00s)
+    --- PASS: TestB6OverwriteFingerprintCoversChangedList/work_files (0.00s)
+    --- PASS: TestB6OverwriteFingerprintCoversChangedList/knowledge (0.00s)
+=== RUN   TestB6OverwritePlanDigestApplyBoundary
+    b6_overwrite_red_test.go:424: BLOCKED: generic import plan_digest/apply entry point not implemented at this head — required by O-66: a changed overwrite list must refuse with plan_digest_mismatch or target_changed before any write
+--- FAIL: TestB6OverwritePlanDigestApplyBoundary (0.00s)
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files/executable_false
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files/executable_true
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge/executable_false
+=== RUN   TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge/executable_true
+--- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes (0.00s)
+    --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files (0.00s)
+        --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files/executable_false (0.00s)
+        --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/work_files/executable_true (0.00s)
+    --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge (0.00s)
+        --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge/executable_false (0.00s)
+        --- PASS: TestB6OverwriteSavesBeforeAtomicReplacementAndModes/knowledge/executable_true (0.00s)
+=== RUN   TestB6OverwriteBeforeImageSyncFailureLeavesOriginals
+=== RUN   TestB6OverwriteBeforeImageSyncFailureLeavesOriginals/work_files
+=== RUN   TestB6OverwriteBeforeImageSyncFailureLeavesOriginals/knowledge
+--- PASS: TestB6OverwriteBeforeImageSyncFailureLeavesOriginals (0.00s)
+    --- PASS: TestB6OverwriteBeforeImageSyncFailureLeavesOriginals/work_files (0.00s)
+    --- PASS: TestB6OverwriteBeforeImageSyncFailureLeavesOriginals/knowledge (0.00s)
+=== RUN   TestB6OverwriteResultReportsActualFiles
+=== RUN   TestB6OverwriteResultReportsActualFiles/work_files
+=== RUN   TestB6OverwriteResultReportsActualFiles/knowledge
+--- PASS: TestB6OverwriteResultReportsActualFiles (0.00s)
+    --- PASS: TestB6OverwriteResultReportsActualFiles/work_files (0.00s)
+    --- PASS: TestB6OverwriteResultReportsActualFiles/knowledge (0.00s)
+=== RUN   TestB6OverwriteAutomaticUndoRestoresSavedBytes
+=== RUN   TestB6OverwriteAutomaticUndoRestoresSavedBytes/work_files
+=== RUN   TestB6OverwriteAutomaticUndoRestoresSavedBytes/knowledge
+--- PASS: TestB6OverwriteAutomaticUndoRestoresSavedBytes (0.00s)
+    --- PASS: TestB6OverwriteAutomaticUndoRestoresSavedBytes/work_files (0.00s)
+    --- PASS: TestB6OverwriteAutomaticUndoRestoresSavedBytes/knowledge (0.00s)
+=== RUN   TestB6OverwriteUnreadableBeforeImageFailsUndo
+=== RUN   TestB6OverwriteUnreadableBeforeImageFailsUndo/work_files
+=== RUN   TestB6OverwriteUnreadableBeforeImageFailsUndo/knowledge
+--- PASS: TestB6OverwriteUnreadableBeforeImageFailsUndo (0.00s)
+    --- PASS: TestB6OverwriteUnreadableBeforeImageFailsUndo/work_files (0.00s)
+    --- PASS: TestB6OverwriteUnreadableBeforeImageFailsUndo/knowledge (0.00s)
+=== RUN   TestB6OverwriteUnreadableCopyRollbackIncompleteOutcome
+    b6_overwrite_red_test.go:659: BLOCKED: generic automatic file-kind rollback outcome runner not implemented at this head — required by O-PLAN: unreadable saved content ends rollback_incomplete, never silently
+--- FAIL: TestB6OverwriteUnreadableCopyRollbackIncompleteOutcome (0.00s)
+=== RUN   TestB6OverwriteCrashBeforeDoneKeepsRenamedFile
+=== RUN   TestB6OverwriteCrashBeforeDoneKeepsRenamedFile/work_files
+=== RUN   TestB6OverwriteCrashBeforeDoneKeepsRenamedFile/knowledge
+--- PASS: TestB6OverwriteCrashBeforeDoneKeepsRenamedFile (0.00s)
+    --- PASS: TestB6OverwriteCrashBeforeDoneKeepsRenamedFile/work_files (0.00s)
+    --- PASS: TestB6OverwriteCrashBeforeDoneKeepsRenamedFile/knowledge (0.00s)
+=== RUN   TestB6OverwriteCrashLeftoverReportsUnverifiedItemRef
+    b6_overwrite_red_test.go:717: BLOCKED: generic file-kind recovery leftover reporter not implemented at this head — required by O-107: renamed-but-unrecorded overwrite is reported as unverified_item:<ref>, never a new unverified_overwrite value
+--- FAIL: TestB6OverwriteCrashLeftoverReportsUnverifiedItemRef (0.00s)
+=== RUN   TestB6WorkFilesPlan_NewWorkspace
+--- PASS: TestB6WorkFilesPlan_NewWorkspace (0.00s)
+=== RUN   TestB6WorkFilesPlan_ExistingWorkspaceCountsKeptYours
+--- PASS: TestB6WorkFilesPlan_ExistingWorkspaceCountsKeptYours (0.00s)
+=== RUN   TestB6WorkFilesPlan_OwnerNotPlannedIsAnError
+--- PASS: TestB6WorkFilesPlan_OwnerNotPlannedIsAnError (0.00s)
+=== RUN   TestB6WorkFilesWrite_MergeAddsOnlyMissing
+--- PASS: TestB6WorkFilesWrite_MergeAddsOnlyMissing (0.00s)
+=== RUN   TestB6WorkFilesWrite_DoneChunksOfTwenty
+--- PASS: TestB6WorkFilesWrite_DoneChunksOfTwenty (0.00s)
+=== RUN   TestB6WorkFilesWrite_NothingToAddIsUnchanged
+--- PASS: TestB6WorkFilesWrite_NothingToAddIsUnchanged (0.00s)
+=== RUN   TestB6WorkFilesWrite_LinkInTargetNeverFollowed
+--- PASS: TestB6WorkFilesWrite_LinkInTargetNeverFollowed (0.00s)
+=== RUN   TestB6WorkFilesWrite_PayloadFailureLeavesNoPartialFile
+--- PASS: TestB6WorkFilesWrite_PayloadFailureLeavesNoPartialFile (0.00s)
+=== RUN   TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged
+=== RUN   TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged/folder_left_false
+=== RUN   TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged/folder_left_true
+--- PASS: TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged (0.00s)
+    --- PASS: TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged/folder_left_false (0.00s)
+    --- PASS: TestB6WorkFilesWrite_ExistingTargetGoneIsTargetChanged/folder_left_true (0.00s)
+=== RUN   TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs
+=== RUN   TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs/their_bytes
+=== RUN   TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs/bundle_B
+--- PASS: TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs (0.00s)
+    --- PASS: TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs/their_bytes (0.00s)
+    --- PASS: TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs/bundle_B (0.00s)
+=== RUN   TestB6WorkFilesWrite_PayloadNotThePlannedOneRefused
+--- PASS: TestB6WorkFilesWrite_PayloadNotThePlannedOneRefused (0.00s)
+=== RUN   TestB6WorkFilesUndo_RemovesOnlyDoneEntries
+=== RUN   TestB6WorkFilesUndo_RemovesOnlyDoneEntries/someone_else
+=== RUN   TestB6WorkFilesUndo_RemovesOnlyDoneEntries/bundle_B
+--- PASS: TestB6WorkFilesUndo_RemovesOnlyDoneEntries (0.00s)
+    --- PASS: TestB6WorkFilesUndo_RemovesOnlyDoneEntries/someone_else (0.00s)
+    --- PASS: TestB6WorkFilesUndo_RemovesOnlyDoneEntries/bundle_B (0.00s)
+=== RUN   TestB6WorkFilesUndo_UnrecordedBatchKeptAndReported
+--- PASS: TestB6WorkFilesUndo_UnrecordedBatchKeptAndReported (0.00s)
+=== RUN   TestB6WorkFilesPresent_ItemStateOnly
+--- PASS: TestB6WorkFilesPresent_ItemStateOnly (0.00s)
+=== RUN   TestB6WorkFilesChanged_DonePathsAndHashes
+--- PASS: TestB6WorkFilesChanged_DonePathsAndHashes (0.00s)
+=== RUN   TestB6WorkFilesUndo_PersonGuard
+=== RUN   TestB6WorkFilesUndo_PersonGuard/changed_after_approval
+=== RUN   TestB6WorkFilesUndo_PersonGuard/unchanged_control
+--- PASS: TestB6WorkFilesUndo_PersonGuard (0.00s)
+    --- PASS: TestB6WorkFilesUndo_PersonGuard/changed_after_approval (0.00s)
+    --- PASS: TestB6WorkFilesUndo_PersonGuard/unchanged_control (0.00s)
+=== RUN   TestB6WorkFilesUndo_FolderAlreadyGone
+--- PASS: TestB6WorkFilesUndo_FolderAlreadyGone (0.00s)
+=== RUN   TestB6WorkFilesWrite_ExecutableStaysExecutable
+--- PASS: TestB6WorkFilesWrite_ExecutableStaysExecutable (0.00s)
+=== RUN   TestB6WorkFilesCheck_RefusesHistoryAndRuntimes
+--- PASS: TestB6WorkFilesCheck_RefusesHistoryAndRuntimes (0.00s)
+=== RUN   TestB6KnowledgeWrite_FolderMarkersAndNotes
+--- PASS: TestB6KnowledgeWrite_FolderMarkersAndNotes (0.00s)
+=== RUN   TestB6KnowledgeWrite_NotesCarriedByWorkFilesAreNotWrittenTwice
+--- PASS: TestB6KnowledgeWrite_NotesCarriedByWorkFilesAreNotWrittenTwice (0.00s)
+=== RUN   TestB6KnowledgeUndo_MarkersOnlyWhenEmpty
+--- PASS: TestB6KnowledgeUndo_MarkersOnlyWhenEmpty (0.00s)
+=== RUN   TestB6KnowledgeWrite_LinkedFolderNeverFollowed
+--- PASS: TestB6KnowledgeWrite_LinkedFolderNeverFollowed (0.00s)
+=== RUN   TestB6KnowledgeWrite_RootBase
+--- PASS: TestB6KnowledgeWrite_RootBase (0.00s)
+=== RUN   TestB6WorkspaceKind_Registered
+--- PASS: TestB6WorkspaceKind_Registered (0.00s)
+=== RUN   TestB6WorkspaceCollect_ExcludedMemberAndBuiltin
+--- PASS: TestB6WorkspaceCollect_ExcludedMemberAndBuiltin (0.00s)
+=== RUN   TestB6WorkspaceCollect_EmptyInstructionsNoFile
+--- PASS: TestB6WorkspaceCollect_EmptyInstructionsNoFile (0.00s)
+=== RUN   TestB6WorkspaceCollect_LinkedInstructionsRefused
+--- PASS: TestB6WorkspaceCollect_LinkedInstructionsRefused (0.00s)
+=== RUN   TestB6WorkspaceDependencies_CustomMembersOnce
+--- PASS: TestB6WorkspaceDependencies_CustomMembersOnce (0.00s)
+=== RUN   TestB6WorkspaceCatalog_ListsAllAndUnreadable
+--- PASS: TestB6WorkspaceCatalog_ListsAllAndUnreadable (0.00s)
+=== RUN   TestB6WorkspaceCheck
+=== RUN   TestB6WorkspaceCheck/owner_key
+=== RUN   TestB6WorkspaceCheck/unknown_key
+=== RUN   TestB6WorkspaceCheck/builtin_not_in_team
+=== RUN   TestB6WorkspaceCheck/builtin_unsorted
+=== RUN   TestB6WorkspaceCheck/empty_name
+=== RUN   TestB6WorkspaceCheck/name_201_bytes
+=== RUN   TestB6WorkspaceCheck/description_2001_bytes
+=== RUN   TestB6WorkspaceCheck/line_mode_boss
+=== RUN   TestB6WorkspaceCheck/cycle
+=== RUN   TestB6WorkspaceCheck/instructions_262145_bytes
+=== RUN   TestB6WorkspaceCheck/instructions_exactly_262144_bytes_accepted
+=== RUN   TestB6WorkspaceCheck/member_neither_bundled_nor_claimed_is_not_a_refusal_(left_out_at_Plan)
+=== RUN   TestB6WorkspaceCheck/schema_2
+=== RUN   TestB6WorkspaceCheck/file_outside_its_layout
+--- PASS: TestB6WorkspaceCheck (0.00s)
+    --- PASS: TestB6WorkspaceCheck/owner_key (0.00s)
+    --- PASS: TestB6WorkspaceCheck/unknown_key (0.00s)
+    --- PASS: TestB6WorkspaceCheck/builtin_not_in_team (0.00s)
+    --- PASS: TestB6WorkspaceCheck/builtin_unsorted (0.00s)
+    --- PASS: TestB6WorkspaceCheck/empty_name (0.00s)
+    --- PASS: TestB6WorkspaceCheck/name_201_bytes (0.00s)
+    --- PASS: TestB6WorkspaceCheck/description_2001_bytes (0.00s)
+    --- PASS: TestB6WorkspaceCheck/line_mode_boss (0.00s)
+    --- PASS: TestB6WorkspaceCheck/cycle (0.00s)
+    --- PASS: TestB6WorkspaceCheck/instructions_262145_bytes (0.00s)
+    --- PASS: TestB6WorkspaceCheck/instructions_exactly_262144_bytes_accepted (0.00s)
+    --- PASS: TestB6WorkspaceCheck/member_neither_bundled_nor_claimed_is_not_a_refusal_(left_out_at_Plan) (0.00s)
+    --- PASS: TestB6WorkspaceCheck/schema_2 (0.00s)
+    --- PASS: TestB6WorkspaceCheck/file_outside_its_layout (0.00s)
+=== RUN   TestB6OwnedByIncludeOptions
+--- PASS: TestB6OwnedByIncludeOptions (0.00s)
+=== RUN   TestB6KnowledgeCollect_DescriptorAndNotes
+--- PASS: TestB6KnowledgeCollect_DescriptorAndNotes (0.00s)
+=== RUN   TestB6KnowledgeRootBase_DotIsNeverAPathStep
+--- PASS: TestB6KnowledgeRootBase_DotIsNeverAPathStep (0.00s)
+=== RUN   TestB6WorkFilesCollect_InstalledRuntimesLeftOut
+--- PASS: TestB6WorkFilesCollect_InstalledRuntimesLeftOut (0.00s)
+=== RUN   TestB6WorkspaceName_Allocator
+--- PASS: TestB6WorkspaceName_Allocator (0.00s)
+=== RUN   TestB6WorkspacePlan_NewWorkspace
+--- PASS: TestB6WorkspacePlan_NewWorkspace (0.00s)
+=== RUN   TestB6WorkspacePlan_NameTakenIsRenamed
+--- PASS: TestB6WorkspacePlan_NameTakenIsRenamed (0.00s)
+=== RUN   TestB6WorkspacePlan_BuiltinClaimRefused
+--- PASS: TestB6WorkspacePlan_BuiltinClaimRefused (0.00s)
+=== RUN   TestB6WorkspacePlan_BuiltinNotAvailableOrNotAllowed
+--- PASS: TestB6WorkspacePlan_BuiltinNotAvailableOrNotAllowed (0.00s)
+=== RUN   TestB6WorkspacePlan_HeartbeatsOffAndDepthLowered
+--- PASS: TestB6WorkspacePlan_HeartbeatsOffAndDepthLowered (0.00s)
+=== RUN   TestB6WorkspacePlan_ReplaceMatchesExisting
+--- PASS: TestB6WorkspacePlan_ReplaceMatchesExisting (0.00s)
+=== RUN   TestB6WorkspacePlan_DefaultNeverTarget
+--- PASS: TestB6WorkspacePlan_DefaultNeverTarget (0.00s)
+=== RUN   TestB6WorkspacePlan_SeveralMatchesNeedAPick
+--- PASS: TestB6WorkspacePlan_SeveralMatchesNeedAPick (0.00s)
+=== RUN   TestB6WorkspacePlan_SharedAgentJoinsFirstWorkspace
+--- PASS: TestB6WorkspacePlan_SharedAgentJoinsFirstWorkspace (0.00s)
+=== RUN   TestB6WorkspaceWrite_NewWorkspace
+--- PASS: TestB6WorkspaceWrite_NewWorkspace (0.00s)
+=== RUN   TestB6WorkspaceWrite_Phase60ChecksTheChain
+--- PASS: TestB6WorkspaceWrite_Phase60ChecksTheChain (0.00s)
+=== RUN   TestB6WorkspaceWrite_NameTakenSincePlan
+--- PASS: TestB6WorkspaceWrite_NameTakenSincePlan (0.00s)
+=== RUN   TestB6WorkspaceWrite_ReplacePhase30
+--- PASS: TestB6WorkspaceWrite_ReplacePhase30 (0.00s)
+=== RUN   TestB6WorkspaceWrite_ReplacePhase60AddsMissingOnly
+--- PASS: TestB6WorkspaceWrite_ReplacePhase60AddsMissingOnly (0.00s)
+=== RUN   TestB6WorkspaceWrite_MergePhase30WritesNothing
+--- PASS: TestB6WorkspaceWrite_MergePhase30WritesNothing (0.00s)
+=== RUN   TestB6WorkspaceWrite_Phase60NothingToAdd
+--- PASS: TestB6WorkspaceWrite_Phase60NothingToAdd (0.00s)
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed
+--- PASS: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported (0.00s)
+    --- PASS: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes (0.00s)
+    --- PASS: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit (0.00s)
+    --- PASS: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed (0.00s)
+=== RUN   TestImportUnverified_OwnedItemOwnerForm
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/owned_work_files
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/missing_owner
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/ambiguous_owner
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/empty_local_folder
+--- PASS: TestImportUnverified_OwnedItemOwnerForm (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/owned_work_files (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/missing_owner (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/ambiguous_owner (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/empty_local_folder (0.00s)
+=== RUN   TestAgentElement_S1aRefusals
+=== RUN   TestAgentElement_S1aRefusals/D1-30/31_external_worker_with_SOUL.md_is_invalid,_with_and_without_runtime_values
+=== RUN   TestAgentElement_S1aRefusals/D1-22_type_core_refused_as_invalid_element
+=== RUN   TestAgentElement_S1aRefusals/D1-22b_type_system_refused_as_invalid_element
+=== RUN   TestAgentElement_S1aRefusals/D1-20_record_not_JSON_refused_as_invalid_element
+=== RUN   TestAgentElement_S1aRefusals/valid_custom_record_accepted
+--- PASS: TestAgentElement_S1aRefusals (0.01s)
+    --- PASS: TestAgentElement_S1aRefusals/D1-30/31_external_worker_with_SOUL.md_is_invalid,_with_and_without_runtime_values (0.00s)
+    --- PASS: TestAgentElement_S1aRefusals/D1-22_type_core_refused_as_invalid_element (0.00s)
+    --- PASS: TestAgentElement_S1aRefusals/D1-22b_type_system_refused_as_invalid_element (0.00s)
+    --- PASS: TestAgentElement_S1aRefusals/D1-20_record_not_JSON_refused_as_invalid_element (0.00s)
+    --- PASS: TestAgentElement_S1aRefusals/valid_custom_record_accepted (0.00s)
+=== RUN   TestImportLoop_PlanKinds
+--- PASS: TestImportLoop_PlanKinds (0.00s)
+=== RUN   TestImportLoop_PlanKindsIntoSeesSeededAndEarlierTargets
+--- PASS: TestImportLoop_PlanKindsIntoSeesSeededAndEarlierTargets (0.00s)
+=== RUN   TestImportLoop_PlanKindsConflictingRename
+--- PASS: TestImportLoop_PlanKindsConflictingRename (0.00s)
+=== RUN   TestImportLoop_PhasesWriteAheadAndPublish
+--- PASS: TestImportLoop_PhasesWriteAheadAndPublish (0.00s)
+=== RUN   TestImportLoop_FirstItemRefusedWritesNothing
+--- PASS: TestImportLoop_FirstItemRefusedWritesNothing (0.00s)
+=== RUN   TestImportLoop_LaterFailureUndoesNewestFirst
+--- PASS: TestImportLoop_LaterFailureUndoesNewestFirst (0.00s)
+=== RUN   TestImportLoop_UndoContinuesPastFailure
+--- PASS: TestImportLoop_UndoContinuesPastFailure (0.00s)
+=== RUN   TestImportLoop_UndoSelectsPhases
+--- PASS: TestImportLoop_UndoSelectsPhases (0.00s)
+=== RUN   TestImportLoop_OwnerTargetFilled
+--- PASS: TestImportLoop_OwnerTargetFilled (0.00s)
+=== RUN   TestImportLoop_CheckpointFailureStopsBeforeSideEffect
+--- PASS: TestImportLoop_CheckpointFailureStopsBeforeSideEffect (0.00s)
+=== RUN   TestImportLoop_WriteKeepsTheKindsOwnState
+--- PASS: TestImportLoop_WriteKeepsTheKindsOwnState (0.00s)
+=== RUN   TestImportLoop_AfterCommitOncePerItemErrorIsAWarning
+--- PASS: TestImportLoop_AfterCommitOncePerItemErrorIsAWarning (0.00s)
+=== RUN   TestImportLoop_ResultsReporterAndPreviewRows
+--- PASS: TestImportLoop_ResultsReporterAndPreviewRows (0.00s)
+=== RUN   TestImportLoop_ResultRow
+--- PASS: TestImportLoop_ResultRow (0.00s)
+=== RUN   TestImportUndoPerson_BaselineOnTheOwnersLastItem
+--- PASS: TestImportUndoPerson_BaselineOnTheOwnersLastItem (0.00s)
+=== RUN   TestImportUndoPerson_BaselineNotWrittenLeavesNone
+=== RUN   TestImportUndoPerson_BaselineNotWrittenLeavesNone/checkpoint_fails
+=== RUN   TestImportUndoPerson_BaselineNotWrittenLeavesNone/parts_cannot_be_read
+--- PASS: TestImportUndoPerson_BaselineNotWrittenLeavesNone (0.00s)
+    --- PASS: TestImportUndoPerson_BaselineNotWrittenLeavesNone/checkpoint_fails (0.00s)
+    --- PASS: TestImportUndoPerson_BaselineNotWrittenLeavesNone/parts_cannot_be_read (0.00s)
+=== RUN   TestImportUndoPerson_DecideUndoAndApproved
+--- PASS: TestImportUndoPerson_DecideUndoAndApproved (0.00s)
+=== RUN   TestImportUndoPerson_DecideKeepsAndContains
+--- PASS: TestImportUndoPerson_DecideKeepsAndContains (0.00s)
+=== RUN   TestImportUndoPerson_DecideOwnerWithoutBaselineIsKept
+--- PASS: TestImportUndoPerson_DecideOwnerWithoutBaselineIsKept (0.00s)
+=== RUN   TestImportUndoPerson_DecidePartCaps
+=== RUN   TestImportUndoPerson_DecidePartCaps/per_item
+=== RUN   TestImportUndoPerson_DecidePartCaps/per_import
+--- PASS: TestImportUndoPerson_DecidePartCaps (0.03s)
+    --- PASS: TestImportUndoPerson_DecidePartCaps/per_item (0.00s)
+    --- PASS: TestImportUndoPerson_DecidePartCaps/per_import (0.02s)
+=== RUN   TestImportUndoPerson_ActOrderGuardAndMarks
+--- PASS: TestImportUndoPerson_ActOrderGuardAndMarks (0.00s)
+=== RUN   TestImportUndoPerson_LateChangeKeepsAndCheckpointsFirst
+--- PASS: TestImportUndoPerson_LateChangeKeepsAndCheckpointsFirst (0.00s)
+=== RUN   TestImportUndoPerson_HalfRemovedItemIsRemovalInterrupted
+--- PASS: TestImportUndoPerson_HalfRemovedItemIsRemovalInterrupted (0.00s)
+=== RUN   TestImportUndoPerson_CleanerRefusalKeepsOwner
+--- PASS: TestImportUndoPerson_CleanerRefusalKeepsOwner (0.00s)
+=== RUN   TestImportUndoPerson_CleanerFailureLeavesOwner
+--- PASS: TestImportUndoPerson_CleanerFailureLeavesOwner (0.00s)
+=== RUN   TestImportUndoPerson_MarkWriteFailureStops
+--- PASS: TestImportUndoPerson_MarkWriteFailureStops (0.00s)
+=== RUN   TestImportUndoPerson_CleanOwnerRunsEveryCleanerOfTheType
+--- PASS: TestImportUndoPerson_CleanOwnerRunsEveryCleanerOfTheType (0.00s)
+=== RUN   TestImportUndoPerson_OwnedItemsOfOwnerWithoutBaselineAreKept
+--- PASS: TestImportUndoPerson_OwnedItemsOfOwnerWithoutBaselineAreKept (0.00s)
+=== RUN   TestImportUnverified_PathLimits
+--- PASS: TestImportUnverified_PathLimits (0.00s)
+=== RUN   TestImportUnverified_ListedKeptAndPersisted
+--- PASS: TestImportUnverified_ListedKeptAndPersisted (0.00s)
+=== RUN   TestImportUnverified_CheckpointedBeforeUndoReturns
+--- PASS: TestImportUnverified_CheckpointedBeforeUndoReturns (0.00s)
+=== RUN   TestImportUnverified_SurvivesTwoStarts
+--- PASS: TestImportUnverified_SurvivesTwoStarts (0.00s)
+=== RUN   TestImportUnverified_RefusedOutsideUndoAndUnsafePaths
+--- PASS: TestImportUnverified_RefusedOutsideUndoAndUnsafePaths (0.00s)
+=== RUN   TestImportUnverified_SaveFailureIsReported
+--- PASS: TestImportUnverified_SaveFailureIsReported (0.00s)
+=== RUN   TestImportUnverified_RefWithSlashIsRefused
+--- PASS: TestImportUnverified_RefWithSlashIsRefused (0.00s)
+=== RUN   TestImportUnverified_PersonUndoCollectsToo
+--- PASS: TestImportUnverified_PersonUndoCollectsToo (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.247s
+FAIL
