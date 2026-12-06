@@ -625,8 +625,11 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 		slog.Error("packages: write the rollback_incomplete journal", "staging_id", u.id, "error", err)
 	}
 	u.audit("rollback_incomplete", removed, kept, nil)
-	leftovers := append([]string{}, u.leftovers...)
-	details := gen.PackageImportUndoneDetails{StagingId: u.id, Leftovers: &leftovers}
+	// CA ruling 133: what could not be removed first, then the unverified
+	// entries (which never made this incomplete); capped at 50 with the full
+	// number of both (ruling 80).
+	leftovers, count := omnpkg.ListLeftovers(append(append([]string{}, u.leftovers...), u.loop.UnverifiedAdditions()...))
+	details := gen.PackageImportUndoneDetails{StagingId: u.id, Leftovers: &leftovers, LeftoverCount: &count}
 	if u.failedStep != "" {
 		details.FailedStep = &u.failedStep
 	}

@@ -991,8 +991,12 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	if err := reg.NeedsCleanup(p.stagingID); err != nil {
 		slog.Warn("packages: mark staging needs-cleanup", "staging_id", p.stagingID, "error", err)
 	}
-	leftovers, step, agentID := u.leftovers, u.failedStep, u.agentID
-	details.Leftovers, details.FailedStep = &leftovers, &step
+	// CA ruling 133: what could not be removed first, then the unverified
+	// entries (which never made this incomplete); capped at 50 with the full
+	// number of both (ruling 80).
+	leftovers, count := omnpkg.ListLeftovers(append(append([]string{}, u.leftovers...), p.kinds.unverified()...))
+	step, agentID := u.failedStep, u.agentID
+	details.Leftovers, details.LeftoverCount, details.FailedStep = &leftovers, &count, &step
 	if agentID != "" {
 		details.AgentId = &agentID
 	}
