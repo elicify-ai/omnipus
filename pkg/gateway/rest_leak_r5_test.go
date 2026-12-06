@@ -6,6 +6,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,6 +26,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -342,11 +344,14 @@ func TestR5_F1_MCPConnectionTestMessageIsFixedText(t *testing.T) {
 	wPost := httptest.NewRecorder()
 	rPost := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rPost.Header.Set("Content-Type", "application/json")
+	rPost = rPost.WithContext(context.WithValue(rPost.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wPost, rPost)
 	require.Equal(t, http.StatusCreated, wPost.Code)
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/r5-srv/test", nil))
+	rWithConfig := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/r5-srv/test", nil)
+	rWithConfig = rWithConfig.WithContext(context.WithValue(rWithConfig.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
+	api.HandleMCPServers(w, rWithConfig)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp gen.McpServerTestResponse

@@ -24,6 +24,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 )
 
 // TestMCPServerTest_HeaderRefs_NilStore_ReportsFailClosed pins testMCPServer's
@@ -64,7 +66,9 @@ func TestMCPServerTest_HeaderRefs_NilStore_ReportsFailClosed(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-srv/test", nil))
+	rWithConfig := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-srv/test", nil)
+	rWithConfig = rWithConfig.WithContext(context.WithValue(rWithConfig.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
+	api.HandleMCPServers(w, rWithConfig)
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	var resp gen.McpServerTestResponse
@@ -93,7 +97,9 @@ func TestMCPServerTest_HeaderRefs_StoredSecret_ResolvesToConnectAttempt(t *testi
 	}
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-ok/test", nil))
+	rWithConfig := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-ok/test", nil)
+	rWithConfig = rWithConfig.WithContext(context.WithValue(rWithConfig.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
+	api.HandleMCPServers(w, rWithConfig)
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	var resp gen.McpServerTestResponse
@@ -156,6 +162,7 @@ func TestDeleteMCPServer_HeaderRefSecrets_RemovedFromStore(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "seed POST must create the server; body=%s", w.Body.String())
 
@@ -165,7 +172,9 @@ func TestDeleteMCPServer_HeaderRefSecrets_RemovedFromStore(t *testing.T) {
 	}
 
 	wd := httptest.NewRecorder()
-	api.HandleMCPServers(wd, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/delete-dst", nil))
+	rWithConfig := httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/delete-dst", nil)
+	rWithConfig = rWithConfig.WithContext(context.WithValue(rWithConfig.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
+	api.HandleMCPServers(wd, rWithConfig)
 	require.Equal(t, http.StatusOK, wd.Code, "body=%s", wd.Body.String())
 
 	for _, secret := range append([]string{"delete-env-secret-sentinel"}, mcpSecretValues()...) {
@@ -228,6 +237,7 @@ func TestAddMCPServer_NameCollisionRace_RollsBackHeaderSecrets(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	require.Equal(t, http.StatusConflict, w.Code,

@@ -43,6 +43,7 @@ package gateway
 // directly (the admin middleware is orthogonal), like blocked_paths_test.go.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/stretchr/testify/require"
 )
 
@@ -61,6 +63,7 @@ func rtlPut(api *restAPI, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.updateConfig(w, r)
 	return w
 }

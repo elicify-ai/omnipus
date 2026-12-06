@@ -6835,7 +6835,11 @@ paths:
         scalars and arrays replace). Refusals, in order, before anything is
         written: 403 for a credential-like field (providers, or a key whose
         folded name contains api_key, secret or password — a raw GET /config
-        echo is refused here); 403 for a blocked path (sandbox, security,
+        echo is refused here); then 503 only when the body writes
+        any part of tools.mcp and gateway.dev_mode_bypass is on (or the
+        request's config snapshot is missing), the same refusal as the
+        /mcp-servers write operations — a body without tools.mcp never gets
+        this 503; 403 for a blocked path (sandbox, security,
         credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …);
         400 for a merged result that changes any effective retention value —
         "retention settings can only be changed through
@@ -6892,6 +6896,8 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
         '500':
           description: >
             Failed before the write (no code), or written and then the live
@@ -9981,6 +9987,8 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}:
     delete:
       operationId: deleteMcpServer
@@ -10006,6 +10014,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
     patch:
       operationId: patchMcpServer
       summary: Update an MCP server
@@ -10042,6 +10052,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}/test:
     post:
       operationId: testMcpServer
@@ -10072,6 +10084,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}/tools:
     get:
       operationId: listMcpServerTools

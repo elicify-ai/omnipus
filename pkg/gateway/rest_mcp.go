@@ -49,20 +49,31 @@ func (a *restAPI) HandleMCPServers(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && sub == "":
 		a.listMCPServers(w, r)
 
+	// The write verbs below add, change, remove or connect to a server that may
+	// start a local process, so they are gated by the dev-mode-bypass guard. The
+	// /mcp-servers route is already registered under withAuth, so apply only the
+	// authorization layer (RequireNotBypass), as the channels dispatcher does.
+	// The two GET reads stay ungated.
 	case r.Method == http.MethodPost && sub == "":
-		a.addMCPServer(w, r)
+		a.requireAdminAuthz(a.addMCPServer)(w, r)
 
 	case r.Method == http.MethodDelete && sub != "" && subSuffix == "":
-		a.deleteMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.deleteMCPServer(w, r, serverID)
+		})(w, r)
 
 	case r.Method == http.MethodGet && serverID != "" && subSuffix == "tools":
 		a.listMCPServerTools(w, serverID)
 
 	case r.Method == http.MethodPost && serverID != "" && subSuffix == "test":
-		a.testMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.testMCPServer(w, r, serverID)
+		})(w, r)
 
 	case r.Method == http.MethodPatch && serverID != "" && subSuffix == "":
-		a.patchMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.patchMCPServer(w, r, serverID)
+		})(w, r)
 
 	default:
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")

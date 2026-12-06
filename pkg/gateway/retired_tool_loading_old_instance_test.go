@@ -8,6 +8,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/stretchr/testify/require"
 )
 
@@ -152,6 +154,7 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 			put := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(putBody))
 			put.Header.Set("Content-Type", "application/json")
 			pw := httptest.NewRecorder()
+			put = put.WithContext(context.WithValue(put.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.updateConfig(pw, put)
 			require.Equal(t, http.StatusOK, pw.Code, "PUT of the GET body of an old-instance config (minus the always-refused sections) must succeed: %s", rtlShort(pw.Body.String()))
 		})

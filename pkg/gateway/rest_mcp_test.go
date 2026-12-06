@@ -15,6 +15,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,7 @@ func TestAddMCPServer_SSE_ValidHTTPS(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	require.Equal(t, http.StatusCreated, w.Code,
@@ -123,6 +125,7 @@ func TestAddMCPServer_SSE_NoURL(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code,
@@ -155,6 +158,7 @@ func TestAddMCPServer_SSE_NonHTTPS_NonLoopback(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code,
@@ -187,6 +191,7 @@ func TestAddMCPServer_SSE_HTTP_Loopback(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusCreated, w.Code,
@@ -216,6 +221,7 @@ func TestAddMCPServer_Stdio_NoCommand(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code,
@@ -243,6 +249,7 @@ func TestAddMCPServer_EnvRoutedThroughCredentialStore(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "POST must return 201: %s", w.Body.String())
 
@@ -293,6 +300,7 @@ func TestPatchMCPServer_EnvRoutedThroughCredentialStore(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(addBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "seed POST must return 201: %s", wAdd.Body.String())
 
@@ -310,6 +318,7 @@ func TestPatchMCPServer_EnvRoutedThroughCredentialStore(t *testing.T) {
 	wPatch := httptest.NewRecorder()
 	rPatch := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/patch-env-srv", bytes.NewReader(patchBytes))
 	rPatch.Header.Set("Content-Type", "application/json")
+	rPatch = rPatch.WithContext(context.WithValue(rPatch.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wPatch, rPatch)
 	require.Equal(t, http.StatusOK, wPatch.Code, "PATCH must return 200: %s", wPatch.Body.String())
 
@@ -347,6 +356,7 @@ func TestPatchMCPServer_EnvRoutedThroughCredentialStore(t *testing.T) {
 	wCollide := httptest.NewRecorder()
 	rCollide := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/patch-env-srv", bytes.NewReader(collideBytes))
 	rCollide.Header.Set("Content-Type", "application/json")
+	rCollide = rCollide.WithContext(context.WithValue(rCollide.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wCollide, rCollide)
 	require.Equal(t, http.StatusOK, wCollide.Code, "collision PATCH must return 200: %s", wCollide.Body.String())
 
@@ -379,11 +389,13 @@ func TestListMCPServers_ReportsEnvKeysForRefBackedServer(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
 	wList := httptest.NewRecorder()
 	rList := httptest.NewRequest(http.MethodGet, "/api/v1/mcp-servers", nil)
+	rList = rList.WithContext(context.WithValue(rList.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wList, rList)
 	require.Equal(t, http.StatusOK, wList.Code)
 
@@ -416,6 +428,7 @@ func TestDeleteMCPServer_CleansUpCredentialStoreEntries(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
@@ -430,6 +443,7 @@ func TestDeleteMCPServer_CleansUpCredentialStoreEntries(t *testing.T) {
 
 	wDel := httptest.NewRecorder()
 	rDel := httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/to-delete", nil)
+	rDel = rDel.WithContext(context.WithValue(rDel.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wDel, rDel)
 	require.Equal(t, http.StatusOK, wDel.Code, "DELETE must return 200: %s", wDel.Body.String())
 
@@ -459,6 +473,7 @@ func TestAddMCPServer_NameCollisionDoesNotHijackExistingCredentials(t *testing.T
 	wSeed := httptest.NewRecorder()
 	rSeed := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(seedBytes))
 	rSeed.Header.Set("Content-Type", "application/json")
+	rSeed = rSeed.WithContext(context.WithValue(rSeed.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wSeed, rSeed)
 	require.Equal(t, http.StatusCreated, wSeed.Code)
 
@@ -479,6 +494,7 @@ func TestAddMCPServer_NameCollisionDoesNotHijackExistingCredentials(t *testing.T
 	wCollide := httptest.NewRecorder()
 	rCollide := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(collideBytes))
 	rCollide.Header.Set("Content-Type", "application/json")
+	rCollide = rCollide.WithContext(context.WithValue(rCollide.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wCollide, rCollide)
 	require.Equal(t, http.StatusConflict, wCollide.Code,
 		"colliding POST must return 409: %s", wCollide.Body.String())
@@ -581,12 +597,14 @@ func TestTestMCPServer_BogusServer(t *testing.T) {
 	wPost := httptest.NewRecorder()
 	rPost := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rPost.Header.Set("Content-Type", "application/json")
+	rPost = rPost.WithContext(context.WithValue(rPost.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wPost, rPost)
 	require.Equal(t, http.StatusCreated, wPost.Code)
 
 	// Now call /test.
 	wTest := httptest.NewRecorder()
 	rTest := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/bogus-srv/test", nil)
+	rTest = rTest.WithContext(context.WithValue(rTest.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wTest, rTest)
 
 	// Must be HTTP 200 — success=false is a valid business result, not an HTTP error.
@@ -612,6 +630,7 @@ func TestTestMCPServer_NotFound(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/nonexistent/test", nil)
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusNotFound, w.Code,
@@ -648,6 +667,7 @@ func TestPatchMCPServer_MergePreservesOmittedFields(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(addBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
@@ -662,6 +682,7 @@ func TestPatchMCPServer_MergePreservesOmittedFields(t *testing.T) {
 	wPatch := httptest.NewRecorder()
 	rPatch := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/patch-srv", bytes.NewReader(patchBytes))
 	rPatch.Header.Set("Content-Type", "application/json")
+	rPatch = rPatch.WithContext(context.WithValue(rPatch.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wPatch, rPatch)
 	require.Equal(t, http.StatusOK, wPatch.Code, "PATCH must return 200: %s", wPatch.Body.String())
 
@@ -705,6 +726,7 @@ func TestPatchMCPServer_NotFound(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/ghost", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 
 	assert.Equal(t, http.StatusNotFound, w.Code,
@@ -765,6 +787,7 @@ func TestPatchMCPServer_EnabledTruePatchFlipsGlobalKillSwitch(t *testing.T) {
 	wOther := httptest.NewRecorder()
 	rOther := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/srv-b", bytes.NewReader(otherBytes))
 	rOther.Header.Set("Content-Type", "application/json")
+	rOther = rOther.WithContext(context.WithValue(rOther.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wOther, rOther)
 	require.Equal(t, http.StatusOK, wOther.Code, "PATCH must return 200: %s", wOther.Body.String())
 	assert.False(t, readGlobalEnabled(t), "a patch that doesn't set enabled must not touch the global flag")
@@ -777,6 +800,7 @@ func TestPatchMCPServer_EnabledTruePatchFlipsGlobalKillSwitch(t *testing.T) {
 	wOff := httptest.NewRecorder()
 	rOff := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/srv-b", bytes.NewReader(offBytes))
 	rOff.Header.Set("Content-Type", "application/json")
+	rOff = rOff.WithContext(context.WithValue(rOff.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wOff, rOff)
 	require.Equal(t, http.StatusOK, wOff.Code, "PATCH must return 200: %s", wOff.Body.String())
 	assert.False(t, readGlobalEnabled(t), "PATCH {enabled:false} must not flip the global flag on")
@@ -789,6 +813,7 @@ func TestPatchMCPServer_EnabledTruePatchFlipsGlobalKillSwitch(t *testing.T) {
 	wOn := httptest.NewRecorder()
 	rOn := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/srv-a", bytes.NewReader(onBytes))
 	rOn.Header.Set("Content-Type", "application/json")
+	rOn = rOn.WithContext(context.WithValue(rOn.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wOn, rOn)
 	require.Equal(t, http.StatusOK, wOn.Code, "PATCH must return 200: %s", wOn.Body.String())
 	assert.True(t, readGlobalEnabled(t), "PATCH {enabled:true} must flip the global kill-switch on")
@@ -829,6 +854,7 @@ func TestAddMCPServer_PersistsHeaders(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "POST must return 201: %s", w.Body.String())
 
@@ -1001,6 +1027,7 @@ func TestPatchMCPServer_RejectsTransportMismatch(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/srv", body)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code,
 		"setting a url on a stdio server must be 422; body=%s", w.Body.String())
@@ -1038,6 +1065,7 @@ func TestPatchMCPServer_RejectsCommandOnRemote(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/remote", body)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code,
 		"setting a command on an sse server must be 422; body=%s", w.Body.String())
@@ -1071,6 +1099,7 @@ func TestAddMCPServer_LiveReconcileReportsErrorStatus(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
@@ -1088,6 +1117,7 @@ func TestAddMCPServer_LiveReconcileReportsErrorStatus(t *testing.T) {
 	// addMCPServer must not disagree (both go through mcpLiveStatus).
 	wList := httptest.NewRecorder()
 	rList := httptest.NewRequest(http.MethodGet, "/api/v1/mcp-servers", nil)
+	rList = rList.WithContext(context.WithValue(rList.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wList, rList)
 	require.Equal(t, http.StatusOK, wList.Code)
 
@@ -1132,6 +1162,7 @@ func TestPatchMCPServer_LiveReconcileReportsErrorStatus(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(addBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
@@ -1147,6 +1178,7 @@ func TestPatchMCPServer_LiveReconcileReportsErrorStatus(t *testing.T) {
 		bytes.NewReader(patchBytes),
 	)
 	rPatch.Header.Set("Content-Type", "application/json")
+	rPatch = rPatch.WithContext(context.WithValue(rPatch.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wPatch, rPatch)
 	require.Equal(t, http.StatusOK, wPatch.Code, "PATCH must return 200: %s", wPatch.Body.String())
 
@@ -1190,17 +1222,20 @@ func TestDeleteMCPServer_ReconcilesLiveManager(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(addBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
 	wDelete := httptest.NewRecorder()
 	rDelete := httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/delete-reconcile-srv", nil)
+	rDelete = rDelete.WithContext(context.WithValue(rDelete.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wDelete, rDelete)
 	require.Equal(t, http.StatusOK, wDelete.Code,
 		"DELETE must return 200 even though live reconcile runs post-write: %s", wDelete.Body.String())
 
 	wList := httptest.NewRecorder()
 	rList := httptest.NewRequest(http.MethodGet, "/api/v1/mcp-servers", nil)
+	rList = rList.WithContext(context.WithValue(rList.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wList, rList)
 	require.Equal(t, http.StatusOK, wList.Code)
 
@@ -1271,6 +1306,7 @@ func TestTestMCPServer_SuccessHealsDisconnectedEnabledServer(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/heal-srv/test", nil)
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusOK, w.Code, "POST /test must return 200: %s", w.Body.String())
 
@@ -1356,6 +1392,7 @@ func TestTestMCPServer_FailureDoesNotHeal(t *testing.T) {
 	wAdd := httptest.NewRecorder()
 	rAdd := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(addBytes))
 	rAdd.Header.Set("Content-Type", "application/json")
+	rAdd = rAdd.WithContext(context.WithValue(rAdd.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wAdd, rAdd)
 	require.Equal(t, http.StatusCreated, wAdd.Code, "POST must return 201: %s", wAdd.Body.String())
 
@@ -1384,6 +1421,7 @@ func TestTestMCPServer_FailureDoesNotHeal(t *testing.T) {
 
 	wTest := httptest.NewRecorder()
 	rTest := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/heal-fail-srv/test", nil)
+	rTest = rTest.WithContext(context.WithValue(rTest.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wTest, rTest)
 	require.Equal(t, http.StatusOK, wTest.Code)
 

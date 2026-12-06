@@ -16,6 +16,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
@@ -162,7 +163,9 @@ func TestWU3MCPSettingsEditInvalidatesConfirmedToolRevision(t *testing.T) {
 	encoded, err := json.Marshal(change)
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/notion", bytes.NewReader(encoded)))
+	rWithConfig := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/notion", bytes.NewReader(encoded))
+	rWithConfig = rWithConfig.WithContext(context.WithValue(rWithConfig.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
+	api.HandleMCPServers(w, rWithConfig)
 	require.Equal(t, http.StatusOK, w.Code, "real Settings PATCH must commit: %s", w.Body.String())
 	winner := api.agentLoop.GetConfig().Tools.MCP.Servers["notion"]
 	result := wu3RegisteredTool(t, api, "remove_mcp_server").Execute(context.Background(), map[string]any{"name": "notion", "confirm": true, "expected_revision": old})

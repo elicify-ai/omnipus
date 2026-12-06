@@ -38,6 +38,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
@@ -164,13 +165,16 @@ func nsGuardProcess(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(oldLogger) })
 }
 
-func nsCall(handler func(http.ResponseWriter, *http.Request), method, target, body string) *httptest.ResponseRecorder {
+func nsCall(handler func(http.ResponseWriter, *http.Request), method, target, body string, snapshots ...*config.Config) *httptest.ResponseRecorder {
 	var r *http.Request
 	if body == "" {
 		r = httptest.NewRequest(method, target, nil)
 	} else {
 		r = httptest.NewRequest(method, target, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
+	}
+	if len(snapshots) > 0 {
+		r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, snapshots[0]))
 	}
 	w := httptest.NewRecorder()
 	handler(w, withAdminRole(r))

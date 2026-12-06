@@ -25,12 +25,14 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 
 	"github.com/stretchr/testify/require"
 )
@@ -48,6 +50,7 @@ func postMcpServer(t *testing.T, api *restAPI, name string) *httptest.ResponseRe
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	return w
 }

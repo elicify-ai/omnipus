@@ -14,11 +14,13 @@
 package gateway
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +62,7 @@ func TestConfigPUT_MCPLiteralHeader_RejectedInEveryBodyShape(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
+			r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.updateConfig(w, r)
 
 			require.Equal(t, http.StatusForbidden, w.Code,
@@ -117,6 +120,7 @@ func TestConfigPUT_MCPLiteralHeader_RejectedForCornerServerNames(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
+			r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.updateConfig(w, r)
 
 			require.Equal(t, http.StatusForbidden, w.Code,

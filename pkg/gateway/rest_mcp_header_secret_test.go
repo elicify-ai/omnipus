@@ -11,6 +11,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 )
 
 const (
@@ -100,6 +102,7 @@ func TestAddMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(rawBody))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "POST must still create the server; body=%s", w.Body.String())
 
@@ -131,6 +134,7 @@ func TestPatchMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(createdRaw))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "seed POST must return 201; body=%s", w.Body.String())
 
@@ -141,6 +145,7 @@ func TestPatchMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	wp := httptest.NewRecorder()
 	rp := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/remote-sec", bytes.NewReader(patchRaw))
 	rp.Header.Set("Content-Type", "application/json")
+	rp = rp.WithContext(context.WithValue(rp.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(wp, rp)
 	require.Equal(t, http.StatusOK, wp.Code, "PATCH must still succeed; body=%s", wp.Body.String())
 

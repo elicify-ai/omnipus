@@ -472,7 +472,7 @@ func slvRunServerStarts(t *testing.T, h *upgradefix.Home, model *slvModel) slvSe
 	var out slvServerStarts
 	st := nsBootWith(t, h.Dir, model)
 	body := `{"name":"` + nsServer + `","transport":"stdio","command":"` + nsServerCommand + `"}`
-	w := nsCall(st.api.HandleMCPServers, http.MethodPost, "/api/v1/mcp-servers", body)
+	w := nsCall(st.api.HandleMCPServers, http.MethodPost, "/api/v1/mcp-servers", body, st.api.agentLoop.GetConfig())
 	require.Equal(t, http.StatusCreated, w.Code, "instrument: add the service %s later: %s\nstart log:\n%s", nsServer, w.Body.String(), st.logs)
 	out.immediate = uwPermissions(t, st.api)
 	st.stop()

@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/require"
 )
@@ -330,6 +332,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 			r.Header.Set("Content-Type", "application/json")
+			r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.HandleMCPServers(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
@@ -345,6 +348,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/"+created, nil)
+			r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.HandleMCPServers(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
@@ -364,6 +368,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/patch-env-srv", bytes.NewReader(bodyBytes))
 			r.Header.Set("Content-Type", "application/json")
+			r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 			api.HandleMCPServers(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
@@ -546,6 +551,7 @@ func createMCPServerForD9(t *testing.T, api *restAPI, name string) string {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 	api.HandleMCPServers(w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "instrument: the seed server must create cleanly; body=%s", w.Body.String())
 	var created struct {

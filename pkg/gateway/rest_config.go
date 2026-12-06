@@ -1061,6 +1061,15 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	// MCP write gate (F1): tools.mcp can define a server that starts a local
+	// process, so under dev_mode_bypass this generic writer refuses an MCP
+	// patch exactly like the gated /api/v1/mcp-servers write verbs (same 503,
+	// same fixed text, same fail-closed on a missing config snapshot). It is
+	// not in blockedPaths: with bypass off a real admin may still write it
+	// here. Refused requests persist NOTHING (we return before any write).
+	if configPatchTouchesMCP(typedBody) && !a.passesBypassGate(w, r) {
+		return
+	}
 	if path, blocked := matchBlockedPath(typedBody, blockedPaths); blocked {
 		jsonErr(
 			w,
@@ -1204,6 +1213,45 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.getConfig(w)
+}
+
+// mcpConfigPath is the config subtree the MCP write gate protects on the
+// generic config writer (see updateConfig).
+const mcpConfigPath = "tools.mcp"
+
+// configPatchTouchesMCP reports whether a PUT /api/v1/config body would write
+// any part of tools.mcp, in every shape updateConfig's merge accepts: nested
+// objects, fully or partly dotted literal keys, keys folded the way
+// encoding/json binds them (collectPaths folds with jsonFoldKey), and null or
+// empty values (a present key counts, whatever its value). A non-object
+// "tools" value also counts: the one-level merge would replace the whole tools
+// section, MCP servers included.
+func configPatchTouchesMCP(body map[string]any) bool {
+	want := jsonFoldKey(mcpConfigPath)
+	for p := range collectPaths(body) {
+		if p == want || strings.HasPrefix(p, want+".") {
+			return true
+		}
+	}
+	for k, v := range body {
+		if jsonFoldKey(k) == jsonFoldKey("tools") {
+			if _, isMap := v.(map[string]any); !isMap {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// passesBypassGate runs the dev-mode-bypass guard used by the gated
+// /api/v1/mcp-servers write verbs (requireAdminAuthz, i.e.
+// middleware.RequireNotBypass) without wrapping the rest of the handler. It
+// reports true when the request may continue; on false the guard has already
+// written its 503 response and logged the refusal.
+func (a *restAPI) passesBypassGate(w http.ResponseWriter, r *http.Request) bool {
+	passed := false
+	a.requireAdminAuthz(func(http.ResponseWriter, *http.Request) { passed = true })(w, r)
+	return passed
 }
 
 // rotateGatewayToken generates a new random bearer token, persists it to config, and returns it.
