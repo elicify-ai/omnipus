@@ -307,6 +307,19 @@ func TestOfficeChromeProgramCheck_ParentStartObserver(t *testing.T) {
 		}
 	}
 
+	t.Run("cache_hit_starts_no_program", func(t *testing.T) {
+		// CA ruling T, new row: the same bytes again are answered from the
+		// AD-9 page cache, and the parent observes ZERO further starts.
+		f := ad4ParentNewFixture(t, double)
+		res, err := ad4ParentPreview(t, f, nil)
+		ad4ParentRequireRendered(t, res, err)
+		require.Equal(t, []string{"probe", "launch"}, f.starts.snapshot(), "instrument: the first preview really starts Chrome")
+		res, err = ad4ParentPreview(t, f, nil)
+		ad4ParentRequireRendered(t, res, err)
+		assert.Equal(t, []string{"probe", "launch"}, f.starts.snapshot(),
+			"AD-9 / ruling T: a page-cache hit must start no program at all (no probe, no launch)")
+	})
+
 	t.Run("silent_killed_child_cannot_hide_a_late_check", func(t *testing.T) {
 		f := ad4ParentNewFixture(t, double)
 		// Neither branch prints ANY output. The probe succeeds silently;
