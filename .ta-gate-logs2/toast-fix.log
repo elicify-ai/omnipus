@@ -1,0 +1,44 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss (1.6m)
+
+
+  1) tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss 
+
+    Test timeout of 90000ms exceeded.
+
+    Error: locator.click: Test timeout of 90000ms exceeded.
+    Call log:
+      - waiting for getByTestId('configure-btn-localtest')
+
+
+      123 |
+      124 |     await page.goto(`${origin}/#/settings`)
+    > 125 |     await page.getByTestId(`configure-btn-${CUSTOM_ID}`).click()
+          |                                                          ^
+      126 |     const sheet = page.getByTestId('provider-config-sheet')
+      127 |     await expect(sheet).toHaveAttribute('data-state', 'open')
+      128 |     await page.getByTestId(`add-model-input-${CUSTOM_ID}`).fill(MODEL_SLUG)
+        at /workspace/scratch/ta1604-fixtree/tests/e2e/providers-toast.spec.ts:125:58
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss 

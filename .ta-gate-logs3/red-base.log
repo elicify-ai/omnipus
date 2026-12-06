@@ -1,0 +1,132 @@
+
+Running 3 tests using 1 worker
+
+  ✘  1 tests/notifications-1604/popup-dialog-cover.spec.ts:270:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create (16.5s)
+  ✘  2 tests/notifications-1604/popup-dialog-cover.spec.ts:312:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes (16.3s)
+  ✘  3 tests/notifications-1604/popup-dialog-cover.spec.ts:347:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right (16.4s)
+
+
+  1) tests/notifications-1604/popup-dialog-cover.spec.ts:270:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('calendar-grid')
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByTestId('calendar-grid')
+
+
+      173 | async function openCalendarPanel(page: Page, origin: string): Promise<void> {
+      174 |   await page.goto(`${origin}/#/workspaces/${WORKSPACE}/chat?panel=calendar`)
+    > 175 |   await expect(page.getByTestId('calendar-grid')).toBeVisible()
+          |                                                   ^
+      176 | }
+      177 |
+      178 | /** Open the real event editor (CREATE mode) by clicking a time-grid slot —
+        at openCalendarPanel (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:175:51)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:273:5
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:250:5)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:271:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) tests/notifications-1604/popup-dialog-cover.spec.ts:312:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('calendar-grid')
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByTestId('calendar-grid')
+
+
+      173 | async function openCalendarPanel(page: Page, origin: string): Promise<void> {
+      174 |   await page.goto(`${origin}/#/workspaces/${WORKSPACE}/chat?panel=calendar`)
+    > 175 |   await expect(page.getByTestId('calendar-grid')).toBeVisible()
+          |                                                   ^
+      176 | }
+      177 |
+      178 | /** Open the real event editor (CREATE mode) by clicking a time-grid slot —
+        at openCalendarPanel (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:175:51)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:316:5
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:250:5)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:313:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) tests/notifications-1604/popup-dialog-cover.spec.ts:347:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('calendar-grid')
+    Expected: visible
+    Timeout: 15000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 15000ms
+      - waiting for getByTestId('calendar-grid')
+
+
+      173 | async function openCalendarPanel(page: Page, origin: string): Promise<void> {
+      174 |   await page.goto(`${origin}/#/workspaces/${WORKSPACE}/chat?panel=calendar`)
+    > 175 |   await expect(page.getByTestId('calendar-grid')).toBeVisible()
+          |                                                   ^
+      176 | }
+      177 |
+      178 | /** Open the real event editor (CREATE mode) by clicking a time-grid slot —
+        at openCalendarPanel (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:175:51)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:350:5
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:250:5)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:348:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3 failed
+    tests/notifications-1604/popup-dialog-cover.spec.ts:270:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create 
+    tests/notifications-1604/popup-dialog-cover.spec.ts:312:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes 
+    tests/notifications-1604/popup-dialog-cover.spec.ts:347:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right 

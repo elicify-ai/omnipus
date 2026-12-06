@@ -1,0 +1,111 @@
+
+Running 3 tests using 1 worker
+
+  ✘  1 tests/notifications-1604/popup-dialog-cover.spec.ts:264:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create (206ms)
+  ✘  2 tests/notifications-1604/popup-dialog-cover.spec.ts:306:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes (198ms)
+  ✘  3 tests/notifications-1604/popup-dialog-cover.spec.ts:341:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right (209ms)
+
+
+  1) tests/notifications-1604/popup-dialog-cover.spec.ts:264:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create 
+
+    Error: BLOCKED: Gateway binary not found at /tmp/omnipus-ci-ta1604-base.
+    Build it with:
+      CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/
+
+       at ../e2e/setup.ts:100
+
+       98 |   // Verify binary exists.
+       99 |   if (!fs.existsSync(binary)) {
+    > 100 |     throw new Error(
+          |           ^
+      101 |       `BLOCKED: Gateway binary not found at ${binary}.\n` +
+      102 |         'Build it with:\n' +
+      103 |         '  CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/',
+        at startGateway (/workspace/scratch/1604-popups-ta/tests/e2e/setup.ts:100:11)
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:239:21)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:265:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-1280x90-bf9bf--editor’s-Cancel-and-Create/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) tests/notifications-1604/popup-dialog-cover.spec.ts:306:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes 
+
+    Error: BLOCKED: Gateway binary not found at /tmp/omnipus-ci-ta1604-base.
+    Build it with:
+      CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/
+
+       at ../e2e/setup.ts:100
+
+       98 |   // Verify binary exists.
+       99 |   if (!fs.existsSync(binary)) {
+    > 100 |     throw new Error(
+          |           ^
+      101 |       `BLOCKED: Gateway binary not found at ${binary}.\n` +
+      102 |         'Build it with:\n' +
+      103 |         '  CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/',
+        at startGateway (/workspace/scratch/1604-popups-ta/tests/e2e/setup.ts:100:11)
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:239:21)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:307:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-390px-w-58105--ups-return-after-it-closes/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) tests/notifications-1604/popup-dialog-cover.spec.ts:341:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right 
+
+    Error: BLOCKED: Gateway binary not found at /tmp/omnipus-ci-ta1604-base.
+    Build it with:
+      CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/
+
+       at ../e2e/setup.ts:100
+
+       98 |   // Verify binary exists.
+       99 |   if (!fs.existsSync(binary)) {
+    > 100 |     throw new Error(
+          |           ^
+      101 |       `BLOCKED: Gateway binary not found at ${binary}.\n` +
+      102 |         'Build it with:\n' +
+      103 |         '  CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/',
+        at startGateway (/workspace/scratch/1604-popups-ta/tests/e2e/setup.ts:100:11)
+        at withFixtureGateway (/workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:239:21)
+        at /workspace/scratch/1604-popups-ta/tests/notifications-1604/popup-dialog-cover.spec.ts:342:3
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/popup-dialog-cover-1280x90-6b374-stays-anchored-bottom-right/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3 failed
+    tests/notifications-1604/popup-dialog-cover.spec.ts:264:1 › 1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create 
+    tests/notifications-1604/popup-dialog-cover.spec.ts:306:1 › 390px: with the editor open Cancel stays reachable; pop-ups return after it closes 
+    tests/notifications-1604/popup-dialog-cover.spec.ts:341:1 › 1280x900, no dialog: the pop-up stack stays anchored bottom-right 

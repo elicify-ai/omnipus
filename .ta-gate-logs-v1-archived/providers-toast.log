@@ -1,0 +1,40 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss (208ms)
+
+
+  1) tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss 
+
+    Error: BLOCKED: Gateway binary not found at /tmp/omnipus-ci-ta1604-base.
+    Build it with:
+      CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/
+
+       at setup.ts:100
+
+       98 |   // Verify binary exists.
+       99 |   if (!fs.existsSync(binary)) {
+    > 100 |     throw new Error(
+          |           ^
+      101 |       `BLOCKED: Gateway binary not found at ${binary}.\n` +
+      102 |         'Build it with:\n' +
+      103 |         '  CGO_ENABLED=0 go build -o /tmp/omnipus-ci ./cmd/omnipus/',
+        at startGateway (/workspace/scratch/1604-popups-ta/tests/e2e/setup.ts:100:11)
+        at /workspace/scratch/1604-popups-ta/tests/e2e/providers-toast.spec.ts:44:21
+
+    attachment #1: video (video/webm) ──────────────────────────────────────────────────────────────
+    test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/video.webm
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/providers-toast-a-refused--780a0-serves-the-draft-on-Dismiss/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    tests/e2e/providers-toast.spec.ts:34:1 › a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss 

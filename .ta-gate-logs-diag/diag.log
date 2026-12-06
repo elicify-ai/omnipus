@@ -1,0 +1,111 @@
+
+Running 1 test using 1 worker
+
+
+════ root #/ ════
+{
+ "url": "http://localhost:40887/#/login",
+ "title": "omnipus.ai — Elite Simplicity. Sovereign Control.",
+ "testids": [
+  "logout-notice"
+ ],
+ "fcNodeCount": 0,
+ "dialogCount": 0,
+ "bodyText": "Sign in to omnipus.ai Enter your username and password You've been signed out — this session ended, possibly because you signed in elsewhere. Username Password Sign in",
+ "unexpected": [
+  "GET /api/v1/providers",
+  "GET /api/v1/activity",
+  "GET /api/v1/skills"
+ ]
+}
+console tail: [
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":1}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":2}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":3}",
+ "[error] [apiSchemaError] GET /api/v1/providers API response schema mismatch for GET /api/v1/providers: Expected array, received object ApiSchemaError: API response schema mismatch for GET /api/v1/providers: E",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":4}",
+ "[error] [apiSchemaError] GET /api/v1/activity API response schema mismatch for GET /api/v1/activity: Required ApiSchemaError: API response schema mismatch for GET /api/v1/activity: Required\n    at K (http://l"
+]
+pageerrors: []
+
+════ chat no-panel ════
+{
+ "url": "http://localhost:40887/#/workspaces/ws-1604/chat",
+ "title": "omnipus.ai — Elite Simplicity. Sovereign Control.",
+ "testids": [
+  "panel-shell-row",
+  "chat-column",
+  "app-main-content",
+  "workspace-not-found",
+  "workspace-not-found-back-btn"
+ ],
+ "fcNodeCount": 0,
+ "dialogCount": 0,
+ "bodyText": "Skip to content Workspace not found. This workspace may have been deleted or the link may be outdated. Back to my workspace Could not restore your last conversation. Retry to try again. Retry The server sent data this page could not read (GET /api/v1/gateway/god-mode: enabled — Required).",
+ "unexpected": [
+  "GET /api/v1/providers",
+  "GET /api/v1/activity",
+  "GET /api/v1/skills",
+  "GET /api/v1/workspaces/ws-1604",
+  "GET /api/v1/gateway/god-mode"
+ ]
+}
+console tail: [
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":1}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":2}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":3}",
+ "[error] [apiSchemaError] GET /api/v1/providers API response schema mismatch for GET /api/v1/providers: Expected array, received object ApiSchemaError: API response schema mismatch for GET /api/v1/providers: E",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":4}",
+ "[error] [apiSchemaError] GET /api/v1/activity API response schema mismatch for GET /api/v1/activity: Required ApiSchemaError: API response schema mismatch for GET /api/v1/activity: Required\n    at K (http://l",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":5}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":6}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/workspaces/ws-1604\",\"issueCount\":9,\"totalErrors\":7}",
+ "[warning] [session] workspace entry input failed {workspaceId: ws-1604, resource: workspace, errorName: ApiSchemaError}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"sessionWorkspaceEntryLoadFailed\",\"workspaceId\":\"ws-1604\",\"resource\":\"workspace\",\"errorName\":\"ApiSchemaError\"}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/gateway/god-mode\",\"issueCount\":4,\"totalErrors\":8}",
+ "[error] [apiSchemaError] GET /api/v1/gateway/god-mode API response schema mismatch for GET /api/v1/gateway/god-mode: Required ApiSchemaError: API response schema mismatch for GET /api/v1/gateway/god-mode: Req"
+]
+pageerrors: []
+
+════ chat ?panel=calendar ════
+{
+ "url": "http://localhost:40887/#/workspaces/ws-1604/chat?panel=calendar",
+ "title": "omnipus.ai — Elite Simplicity. Sovereign Control.",
+ "testids": [
+  "panel-shell-row",
+  "chat-column",
+  "app-main-content",
+  "workspace-not-found",
+  "workspace-not-found-back-btn"
+ ],
+ "fcNodeCount": 0,
+ "dialogCount": 0,
+ "bodyText": "Skip to content Workspace not found. This workspace may have been deleted or the link may be outdated. Back to my workspace",
+ "unexpected": [
+  "GET /api/v1/providers",
+  "GET /api/v1/activity",
+  "GET /api/v1/skills",
+  "GET /api/v1/workspaces/ws-1604",
+  "GET /api/v1/gateway/god-mode"
+ ]
+}
+console tail: [
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":1}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":2}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":3}",
+ "[error] [apiSchemaError] GET /api/v1/providers API response schema mismatch for GET /api/v1/providers: Expected array, received object ApiSchemaError: API response schema mismatch for GET /api/v1/providers: E",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":4}",
+ "[error] [apiSchemaError] GET /api/v1/activity API response schema mismatch for GET /api/v1/activity: Required ApiSchemaError: API response schema mismatch for GET /api/v1/activity: Required\n    at K (http://l",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/providers\",\"issueCount\":1,\"totalErrors\":5}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/activity\",\"issueCount\":1,\"totalErrors\":6}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/workspaces/ws-1604\",\"issueCount\":9,\"totalErrors\":7}",
+ "[warning] [session] workspace entry input failed {workspaceId: ws-1604, resource: workspace, errorName: ApiSchemaError}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"sessionWorkspaceEntryLoadFailed\",\"workspaceId\":\"ws-1604\",\"resource\":\"workspace\",\"errorName\":\"ApiSchemaError\"}",
+ "[error] {\"telemetry\":\"error\",\"event\":\"apiSchemaError\",\"endpoint\":\"GET /api/v1/gateway/god-mode\",\"issueCount\":4,\"totalErrors\":8}",
+ "[error] [apiSchemaError] GET /api/v1/gateway/god-mode API response schema mismatch for GET /api/v1/gateway/god-mode: Required ApiSchemaError: API response schema mismatch for GET /api/v1/gateway/god-mode: Req"
+]
+pageerrors: []
+calendar-grid count: 0
+  ✓  1 tests/notifications-1604/debug-calendar.spec.ts:83:1 › diagnose what renders on the calendar deep link (10.1s)
+
+  1 passed (11.0s)

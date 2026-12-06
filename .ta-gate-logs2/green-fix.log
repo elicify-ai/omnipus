@@ -1,0 +1,7 @@
+Error: /workspace/scratch/ta1604-fixtree/tests/notifications-1604/playwright.config.ts does not exist
+    at resolveConfigFile2 (/workspace/scratch/ta1604-fixtree/node_modules/playwright/lib/common/index.js:1543:11)
+    at resolveConfigLocation (/workspace/scratch/ta1604-fixtree/node_modules/playwright/lib/common/index.js:1524:30)
+    at Object.loadConfigFromFile (/workspace/scratch/ta1604-fixtree/node_modules/playwright/lib/common/index.js:1553:27)
+    at runTests (/workspace/scratch/ta1604-fixtree/node_modules/playwright/lib/cli/testActions.js:46:51)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async _Command.<anonymous> (/workspace/scratch/ta1604-fixtree/node_modules/playwright/lib/program.js:53:7)

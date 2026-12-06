@@ -1,0 +1,7 @@
+npm-ci exit=0
+spa-build exit=0
+embed-input index.html OK
+go-build exit=0
+pw-install exit=0
+diag exit=0
+probe complete; verdict comes from reading diag.log, not from an exit code

@@ -1,0 +1,15 @@
+npm-ci exit=0
+typecheck exit=2
+eslint exit=0
+ds-locks exit=0
+pw-install exit=0
+spa-build-base exit=2
+go-build-base exit=0
+providers-toast-on-base exit=1
+my-tests-on-base exit=1 (RED expected here)
+npm-ci-fix exit=0
+spa-build-fix exit=0
+go-build-fix exit=0
+my-tests-on-fix exit=1 (GREEN expected here)
+providers-toast-on-fix exit=1
+verdict: FAIL build-gate step typecheck exit=2
