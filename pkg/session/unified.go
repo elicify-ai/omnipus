@@ -434,6 +434,12 @@ func validateSessionID(id string) error {
 	return nil
 }
 
+// oneLineLogText writes line breaks in a log value as the two-character
+// escapes \n and \r, so a value can never start a new log record.
+func oneLineLogText(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\n", `\n`), "\r", `\r`)
+}
+
 // NewUnifiedStore creates a UnifiedStore rooted at baseDir. It performs no
 // saved-chat conversion: that runs only in the explicit boot step
 // (CutoverSavedChatsAtBoot / CutoverSavedChatsAtBootWithAgentStores).
@@ -715,6 +721,15 @@ func newSessionMeta(sessionID string, sessionType UnifiedSessionType, channel, c
 // window in which a main exists without its workspace tag. Caller must hold
 // sessionID's shard.
 func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedMeta) (*UnifiedMeta, error) {
+	// Same rule as validateSessionID, written out here so the id is checked
+	// right where it becomes a directory and file path: nothing is created
+	// for an id that could leave baseDir, even if a future caller forgets to
+	// validate first.
+	if sessionID == "" || sessionID == "." || sessionID == ".context" ||
+		strings.Contains(sessionID, "/") || strings.Contains(sessionID, "\\") ||
+		strings.Contains(sessionID, "..") {
+		return nil, fmt.Errorf("unified_store: invalid session ID %q", sessionID)
+	}
 	sessionDir := filepath.Join(us.baseDir, sessionID)
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return nil, fmt.Errorf("unified_store: create session dir: %w", err)
@@ -741,7 +756,8 @@ func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedM
 	transcriptPath := filepath.Join(sessionDir, "transcript.jsonl")
 	if _, statErr := os.Stat(transcriptPath); errors.Is(statErr, os.ErrNotExist) {
 		if wErr := fileutil.WriteFileAtomic(transcriptPath, []byte{}, 0o600); wErr != nil {
-			slog.Warn("unified_store: could not create empty transcript", "path", transcriptPath, "error", wErr)
+			slog.Warn("unified_store: could not create empty transcript",
+				"path", oneLineLogText(transcriptPath), "error", oneLineLogText(wErr.Error()))
 		}
 	}
 

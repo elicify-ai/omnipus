@@ -891,7 +891,7 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
-		slog.Error("auth: login failed", "error", err)
+		logsafeError("auth: login failed", "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -1085,7 +1085,7 @@ func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		return fmt.Errorf("user not found in config")
 	}); err != nil {
-		slog.Error("auth: logout failed", "error", err, "username", user.Username)
+		logsafeError("auth: logout failed", "error", err, "username", user.Username)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -1223,7 +1223,7 @@ func (a *restAPI) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusNotFound, "user not found")
 			return
 		}
-		slog.Error("auth: change-password failed", "error", err, "username", user.Username)
+		logsafeError("auth: change-password failed", "error", err, "username", user.Username)
 		if writeRequestRefusal(w, err) {
 			return
 		}

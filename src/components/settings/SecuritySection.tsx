@@ -582,7 +582,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
             <CalloutTitle>Tool permissions and skill trust are set in Skills &amp; Tools</CalloutTitle>
             <CalloutDescription>
               Allow, Ask or Deny for each tool and skill, and whether unverified skills may load, are set on{' '}
-              <a href="/skills" tabIndex={0} data-inline-touch="" className="relative text-[var(--color-accent)] underline underline-offset-2">Skills &amp; Tools</a>.
+              <a href="/#/skills" tabIndex={0} data-inline-touch="" className="relative text-[var(--color-accent)] underline underline-offset-2">Skills &amp; Tools</a>.
               An agent can still be stricter on its own profile.
             </CalloutDescription>
           </Callout>
@@ -594,27 +594,29 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
       {showKeys && (
       <>
       {/* ── Credential Vault (US-B4) — always visible with reassurance line ─── */}
+      {/* F56: below md the buttons go under the text instead of squeezing
+          it into a narrow column beside them. */}
       <section {...settingsRow('Stored keys')}>
-        <div className="flex items-center justify-between mb-[var(--space-2-5)]">
-          <div>
+        <div className="flex flex-col md:flex-row items-center max-md:items-start justify-between gap-[var(--space-2)] mb-[var(--space-2-5)]">
+          <div className="min-w-0">
             <div className="flex items-center gap-[var(--space-2)]">
               <h3 className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">Credential Vault</h3>
             </div>
-            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)] flex items-center gap-[var(--space-1)]">
-              <Lock size={11} />
+            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)] flex items-start gap-[var(--space-1)]">
+              {/* F56: the lock sits on the first line of the text, not in the middle of a wrapped block. */}
+              <Lock size={12} aria-hidden="true" className="mt-[var(--space-0-5)] shrink-0" />
               Your keys are encrypted and stored only on this server — never sent anywhere.
             </p>
           </div>
-          <div className="flex items-center gap-[var(--space-2)]">
+          <div className="flex flex-wrap items-center gap-[var(--space-2)]">
             <Button
               size="sm"
               variant="outline"
-              className="h-7 px-[var(--space-2)] gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)]"
               onClick={() => setRotateModalOpen(true)}
               data-testid="rotate-master-key"
               {...settingsRow('Master key')}
             >
-              <Key size={11} weight="bold" />
+              <Key size={12} aria-hidden="true" />
               Rotate master key
             </Button>
             <Button

@@ -119,6 +119,13 @@ export class PermissionSaveQueue {
   private waiting = new Map<string, SettingValue>()
   private sending = new Map<string, SettingValue>()
   private statuses = new Map<string, SaveStatus>()
+  /**
+   * Keys whose "Saving…"/"Saved" is not announced: every key of a click but
+   * the first. One click is one announcement, however many rows it changed
+   * (CA ruling decisions/2026-12-04-ca-2051-s03-s68-readings.md, S-03 and the
+   * 13:36Z addendum).
+   */
+  private quiet = new Set<string>()
   private retryBatches = new Map<string, Map<string, SettingValue>>()
   private inFlight = false
   private checking = false
@@ -165,6 +172,11 @@ export class PermissionSaveQueue {
     return this.statuses.get(settingKey(section, name))
   }
 
+  /** False for a key whose progress another key of the same click announces. */
+  announces(section: PermissionSection, name = ''): boolean {
+    return !this.quiet.has(settingKey(section, name))
+  }
+
   /** True while a change of this key waits or is on its way. */
   isPending(section: PermissionSection, name = ''): boolean {
     const key = settingKey(section, name)
@@ -191,12 +203,15 @@ export class PermissionSaveQueue {
 
   /** Queues one or more changes; they are sent together within 1000 ms. */
   change(values: Array<{ section: PermissionSection; name?: string; value: SettingValue }>) {
-    for (const { section, name, value } of values) {
+    values.forEach(({ section, name, value }, index) => {
       const key = settingKey(section, name)
       this.waiting.set(key, value)
       this.statuses.set(key, { kind: 'saving' })
       this.retryBatches.delete(key)
-    }
+      // The first key of the click announces it; the others only show it.
+      if (index === 0) this.quiet.delete(key)
+      else this.quiet.add(key)
+    })
     this.emit()
     this.schedule()
   }
@@ -211,7 +226,9 @@ export class PermissionSaveQueue {
     }
     const batch = this.retryBatches.get(key)
     if (!batch) return
-    this.change([...batch].map(([batchKey, value]) => {
+    // The row whose Retry was clicked announces the retry.
+    const ordered = [...batch].sort(([a], [b]) => Number(b === key) - Number(a === key))
+    this.change(ordered.map(([batchKey, value]) => {
       const [batchSection, batchName] = splitKey(batchKey)
       return { section: batchSection, name: batchName, value }
     }))

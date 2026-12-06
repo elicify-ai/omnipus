@@ -55,7 +55,28 @@ func b2BootHome(t *testing.T, mutate func(*config.Config)) string {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	t.Fatal("BLOCKED: config.SaveConfig was removed by #1963 (d784d1a26); B2A-16 real-boot fixture needs a supported saved-config setup; OPEN, no compatibility shim")
+	// SaveConfig was retired from pkg/config on this line (its references
+	// survive only in comments); the one config.json writer is now
+	// UpdateConfigFile (pkg/config/config_file_write.go::UpdateConfigFile),
+	// which treats a missing file as an empty document — so the typed
+	// default (possibly mutated) is handed over through the change exactly
+	// the way release's SaveConfig serialized it (MarshalIndent of *Config
+	// via its MarshalJSON; the release extras — the CurrentVersion bump and
+	// the virtual-model filter — are no-ops for DefaultConfig), and the
+	// writer's own conventions (atomic write, the registered C-2 heal) apply.
+	// Same fixture semantics: a saved default config, then the settling
+	// start-up normalizes it. Assertion untouched.
+	// UpdateConfigFile returns (ConfigWrite, error): the write result is
+	// discarded (the settling start-up re-reads the file), the error keeps
+	// the same require.NoError assertion the SaveConfig call had.
+	_, err := config.UpdateConfigFile(filepath.Join(home, "config.json"), func(m map[string]any) error {
+		raw, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &m)
+	})
+	require.NoError(t, err)
 	b2FirstStartSettled(t, home)
 	return home
 }

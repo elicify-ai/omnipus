@@ -355,9 +355,9 @@ func (b *agentCreateBuild) buildExecutor() *agentCreateRefusalError {
 // configuration.
 func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 	if b.toolsCfgIn != nil {
-		configured := b.a.agentLoop.GetConfig().Tools.MCP.Servers
+		assignable := assignableServerIDs(b.a.agentLoop.MCPServersSnapshot())
 		for _, server := range b.toolsCfgIn.MCPServers {
-			if _, ok := configured[server.ID]; !ok || server.ID == "" {
+			if _, ok := assignable[server.ID]; !ok || server.ID == "" {
 				return createRefusal(http.StatusUnprocessableEntity, fmt.Sprintf("MCP server %q is not configured", server.ID))
 			}
 			if err := config.ValidateAgentMCPServerBinding(config.AgentMCPServerBinding{ID: server.ID, Tools: server.Tools, ToolsSpecified: server.ToolsSpecified}); err != nil {

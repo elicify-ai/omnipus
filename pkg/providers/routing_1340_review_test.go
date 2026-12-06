@@ -39,10 +39,13 @@ func TestRouting1340_ReviewClassificationEvidence(t *testing.T) {
 				t.Fatalf("classification=%+v, want %s/status400", got, tc.want)
 			}
 			// Spec change (founder Q70, 2026-10-24): bad_model is now
-			// retriable (falls back to the backup, rule 1); format stays
-			// terminal (rule 4). Evidence classification itself is unchanged.
-			if wantRetriable := tc.want != FailoverFormat; got.IsRetriable() != wantRetriable {
-				t.Fatalf("retriability=%t, want %t for %s", got.IsRetriable(), wantRetriable, tc.want)
+			// retriable (falls back to the backup, rule 1). Spec change
+			// (founder ruling 2026-12-04): OLD — format stayed terminal (rule
+			// 4); NEW — a capability rejection moves to the configured
+			// fallback too, which may accept the input. Evidence
+			// classification itself is unchanged.
+			if !got.IsRetriable() {
+				t.Fatalf("retriability=false, want true for %s", tc.want)
 			}
 		})
 	}

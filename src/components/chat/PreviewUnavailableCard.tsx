@@ -10,7 +10,9 @@
 // (generated route). 202 only means "started": the result arrives later as a
 // new media frame with the same tool_call_id, which replaces this card (the
 // store drops the old marker). Retry is hidden for `renderer_missing`, which
-// shows how to install the renderer instead.
+// shows how to install the renderer instead, and for `browser_missing` (no
+// built-in Chrome for Office page pictures): a Retry cannot succeed until a
+// browser is available.
 
 import { useState } from 'react'
 import { ArrowsClockwise, FileX } from '@phosphor-icons/react'
@@ -69,6 +71,7 @@ export function PreviewUnavailableCard({ sessionId, toolCallId, sourceName, reas
   const headline = unavailableHeadline(reason)
   const retryable =
     reason !== 'renderer_missing' &&
+    reason !== 'browser_missing' &&
     !!toolCallId &&
     !!sessionId &&
     state.kind !== 'source_changed' &&

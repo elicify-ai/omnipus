@@ -66,6 +66,14 @@ interface PermissionCatalogProps {
   loadingText?: string
   /** The tab's empty state, shown when the list loaded with nothing in it. */
   empty?: ReactNode
+  /**
+   * FR-023/ST-07: the row a "Change the global setting" link names. Its group
+   * opens and the row's current choice takes keyboard focus once the row can
+   * be used. A key with no row here changes nothing.
+   */
+  focusKey?: string
+  /** S-15: selects the Skills tab, for the `Skill` row's link (Omnipus tools tab). */
+  onShowSkillsTab?: () => void
 }
 
 function emptyFilters(): CatalogFilters {
@@ -74,7 +82,7 @@ function emptyFilters(): CatalogFilters {
 
 export function PermissionCatalog({
   items, queue, noun, testIdPrefix, loading, disabled, announce, groupActions, groupControls, groupNotice,
-  extraGroups, rowActions, toolbarAction, children, loadingText, empty,
+  extraGroups, rowActions, toolbarAction, children, loadingText, empty, focusKey, onShowSkillsTab,
 }: PermissionCatalogProps) {
   const [filters, setFilters] = useState<CatalogFilters>(emptyFilters)
   /** The note a Set all leaves on its group: what it skipped and why (C-20). */
@@ -108,6 +116,27 @@ export function PermissionCatalog({
 
   const baseId = useId()
   const focusRef = useFocusKeeper({ visibleGroups, signature, queue, announce, shown, testIdPrefix, policyFiltered: filters.policy !== null })
+  const listRoot = useRef<HTMLDivElement | null>(null)
+  const focusedKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusKey || focusedKey.current === focusKey) return
+    const group = groups.find((candidate) => candidate.items.some((item) => item.key === focusKey))
+    if (!group) return
+    if (!expanded.has(group.id)) {
+      setExpanded((current) => new Set(current).add(group.id))
+      return
+    }
+    // The choices are disabled until the page has what it needs (S-66);
+    // a disabled button cannot take focus, so wait for the row to be usable.
+    if (disabled) return
+    const row = listRoot.current?.querySelector<HTMLElement>(`[data-testid="${testIdPrefix}-row-${CSS.escape(focusKey)}"]`)
+    const target = row?.querySelector<HTMLElement>('button[aria-pressed="true"]:not(:disabled)') ??
+      row?.querySelector<HTMLElement>('button:not(:disabled)')
+    if (!row || !target) return
+    focusedKey.current = focusKey
+    target.focus()
+    row.scrollIntoView?.({ block: 'center' })
+  }, [focusKey, groups, expanded, disabled, testIdPrefix])
 
   const change = (changes: PolicyChange[]) => {
     if (changes.length === 0) return
@@ -200,7 +229,7 @@ export function PermissionCatalog({
           <Button variant="outline" size="sm" className="pointer-coarse:min-h-[var(--target-touch-minimum)]" onClick={clearAll}>Clear search and filters</Button>
         </div>
       ) : (
-        <div ref={focusRef} className="flex flex-col gap-[var(--space-1)]">
+        <div ref={(node) => { focusRef(node); listRoot.current = node }} className="flex flex-col gap-[var(--space-1)]">
           {visibleGroups.map((group, index) => {
             const open = active || expanded.has(group.id)
             const bodyId = `${baseId}-group-${index}`
@@ -240,6 +269,7 @@ export function PermissionCatalog({
                       onLevel={changeLevel}
                       onRowFocus={(key, choice) => { focusRef.lastFocus.current = { key, choice } }}
                       actions={rowActions?.(item)}
+                      onShowSkillsTab={onShowSkillsTab}
                     />
                   ))}
                 </div>

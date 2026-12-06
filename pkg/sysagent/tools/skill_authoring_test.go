@@ -168,7 +168,7 @@ func TestSkillEditTool_BuiltinReadOnlyRequiresExplicitCopy(t *testing.T) {
 	body := wu3Error(t, result, "BUILTIN_READ_ONLY")
 	assert.Equal(t, "'plan' is a built-in skill. Built-in skills are read-only and are replaced with the shipped version on every Omnipus update, so this change was not saved. Copy it first: edit_skill action=copy skill=plan to=<new-name>, then edit the copy and grant it to the agents that should use it.", body["message"])
 	wu3Success(t, systools.NewSkillEditTool(deps).Execute(ctx, map[string]any{"action": "copy", "skill": "plan", "to": "my-plan"}))
-	assert.Equal(t, strings.Replace(string(original), "name: plan", "name: my-plan", 1), string(wu3ReadFile(t, filepath.Join(root, "my-plan", "SKILL.md"))))
+	assert.Equal(t, strings.Replace(strings.Replace(string(original), "name: plan", "name: my-plan", 1), "display_name: Plan", "display_name: my-plan", 1), string(wu3ReadFile(t, filepath.Join(root, "my-plan", "SKILL.md"))))
 	assert.Equal(t, original, wu3ReadFile(t, filepath.Join(root, "plan", "SKILL.md")))
 	assert.NoDirExists(t, filepath.Join(skills.SkillHistoryRoot(root), "plan"))
 }

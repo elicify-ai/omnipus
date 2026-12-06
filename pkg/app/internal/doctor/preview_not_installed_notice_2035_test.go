@@ -32,8 +32,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Spec §4 item 3, "New" column, verbatim.
-const specItem3OfficeSentence = `Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
+// Spec §4 item 3, "New" column, without "(without --without-office)": the
+// installer has no --without-office any more (founder, 5 Dec 2026, Q3).
+const specItem3OfficeSentence = `Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
 
 // Spec §4 item 3's renderer shape elements (the spec spells the Office
 // sentence and says the renderer gets the same shape with this command).
@@ -223,8 +224,8 @@ func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 			// Round 3 (review F2), the reverse pin, explicit so a future
 			// loosening of the exact-equality oracle cannot silently let the
 			// notices swap flags:
-			require.Contains(t, w.message, specItem3OfficeFlag,
-				"the Office notice names the Office installer opt-out flag (spec §4 item 3, F2)")
+			require.NotContains(t, w.message, specItem3OfficeFlag,
+				"the Office notice must not name --without-office: the installer no longer has it (founder, 5 Dec 2026, Q3)")
 			require.NotContains(t, w.message, specItem3RendererFlag,
 				"the Office notice must not carry the renderer's flag — a person who opted out of Office would be told to change the wrong component (F2)")
 			continue

@@ -283,7 +283,8 @@ func TestEnvImport_UnsetNoWrite(t *testing.T) {
 		t.Fatalf("read settled seed: %v", err)
 	}
 	t.Setenv(mtiEnvVar, "")
-	if err := os.Unsetenv(mtiEnvVar); err != nil {
+	err = os.Unsetenv(mtiEnvVar)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadConfig(p)

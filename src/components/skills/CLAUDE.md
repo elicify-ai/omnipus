@@ -1,7 +1,7 @@
 # Skills (UI)
 
 Skill browse/install surface (`SkillBrowser.tsx`, opened from
-`SkillsScreen.tsx` in `src/components/screens/`) and MCP server management
+`SkillsToolsPage.tsx` in `src/components/skills/`) and MCP server management
 (`McpServerModal.tsx`).
 
 ## Design system

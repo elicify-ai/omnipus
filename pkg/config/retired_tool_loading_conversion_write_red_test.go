@@ -4,24 +4,38 @@
 
 package config
 
-// qa-lead RED, Skills & Tools #1963 round 26 item 3 (spec Dataset D7 row 17,
-// C-19 step 3). Spec line 206: `tools.manifest.compressed`,
-// `preview_all_lazy` and `MCPServerConfig.deferred` are old-shape values the
-// C-19 config.json conversion "removes ... in the same write that stores the
-// levels". Spec line 209: "The old keys are removed from `config.json` in
-// the same write". Spec line 471 (C-19 step B): inside `UpdateConfigFile`,
-// "`tools.manifest.compressed`, `tools.manifest.preview_all_lazy`, every
-// `deferred` and the old trust word removed".
+// qa-lead RED, Skills & Tools #1963 round 26 item 3; re-aimed round 32 item 1
+// (developer round 6, Chief Architect ruling 2026-12-03 "retired tool-loading
+// keys: A" narrowing spec line 413; founder Q39 A / spec line 228 stands).
 //
-// The existing pins covered only the REFUSAL surface (C-22: a PUT or
-// set_config body naming a retired key is refused —
-// retired_tool_loading_put_config_red_test.go, retired_tool_loading_by_name_
-// test.go, the pkg/sysagent/tools SetConfig reds). No test pinned the file
-// bytes: this one does, through the one writer the spec names as the
-// conversion's site. RED in round 26 (nothing removed the keys from the
-// written file, so the written config.json still held them); green since the
-// writer strips the stored document at the start of every write — the writer
-// removes the keys in the same write, spec lines 206 and 209.
+// Round 26 pinned the C-19 startup conversion's same-write removal (spec
+// lines 206/209/471 as they stood then): one write through the shared
+// config.json writer removed the retired tool-loading keys. That site is
+// GONE by ruling A: the shared writer (`UpdateConfigFile`, the load
+// included) and the in-memory heal never remove a stored retired key — a
+// stored one stays in the file with no effect, and "no start removes it"
+// (spec line 228). The removal moved into the user-initiated saves only —
+// `PUT /config`, `PUT /performance` and `PATCH /security/permissions` —
+// which call the allow-listed helper `StripRetiredToolLoadingKeys` (the one
+// identifier ADR-067 §8d exempts, in the one file its allow-list row names).
+//
+// So this file now pins the narrowed scope at the pkg/config level:
+//   - TestUpdateConfigFile_LevelsWriteKeepsRetiredToolLoadingKeys — a bare
+//     levels write through the shared writer commits its own change and
+//     LEAVES the stored retired keys in the file (spec line 228; the r31
+//     gateway pair pins the same scope end to end: a start keeps them, a
+//     Settings save removes them);
+//   - TestStripRetiredToolLoadingKeys_RemovesRetiredLeaves — the exempt
+//     helper itself removes exactly the three retired leaf kinds, from the
+//     lower-case tools section and from a case variant, returning their
+//     sorted dotted paths; an emptied manifest object is removed and an
+//     emptied case-variant section is removed, while the lower-case tools
+//     section and every innocent key survive.
+//
+// RED in round 26 (the writer then removed nothing); green once the writer
+// stripped; red again on the round-6 head (the removal left the writer, and
+// the keys stay — ta/r32/config-item1-red.log, exit=1, both subtests at the
+// leaves assertion); green with the re-aimed oracle from round 32 on.
 
 import (
 	"encoding/json"
@@ -31,6 +45,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,9 +54,7 @@ import (
 // case-insensitively, the way encoding/json binds them: a "Tools" case
 // variant section is kept by detectUnknownConfigFields and re-served by
 // Config.MarshalJSON, so its retired leaves count exactly like the
-// lower-case ones; the writer strips the retired leaves from every such
-// section in the same write (spec lines 206 and 209), and removes a
-// case-variant section the strip leaves empty.
+// lower-case ones.
 func retiredToolLoadingLeafPaths(t *testing.T, raw []byte) []string {
 	t.Helper()
 	var doc map[string]any
@@ -92,11 +105,11 @@ func retiredToolLoadingLeafPaths(t *testing.T, raw []byte) []string {
 	return paths
 }
 
-func TestUpdateConfigFile_LevelsWriteDropsRetiredToolLoadingKeys(t *testing.T) {
+func TestUpdateConfigFile_LevelsWriteKeepsRetiredToolLoadingKeys(t *testing.T) {
 	// The change every subtest makes: it stores one tool level
 	// (sandbox.tool_visibility — the persisted levels store, C-6), so the
-	// write under test is exactly "the write that stores the levels" of spec
-	// line 206.
+	// write under test is a real, committed levels write through the shared
+	// writer — the write a start's self-heal or an ordinary save makes.
 	storeToolLevel := func(m map[string]any) error {
 		sandbox, ok := m["sandbox"].(map[string]any)
 		if !ok {
@@ -107,9 +120,9 @@ func TestUpdateConfigFile_LevelsWriteDropsRetiredToolLoadingKeys(t *testing.T) {
 		return nil
 	}
 
-	// assertLevelsStored is the guard: the removal below is only meaningful
-	// against a write that committed and actually stored a level — never a
-	// write that silently did nothing.
+	// assertLevelsStored is the guard: the keeps-assertion below is only
+	// meaningful against a write that committed and actually stored a level —
+	// never a write that silently did nothing.
 	assertLevelsStored := func(t *testing.T, path string) {
 		t.Helper()
 		onDisk, err := os.ReadFile(path)
@@ -124,16 +137,6 @@ func TestUpdateConfigFile_LevelsWriteDropsRetiredToolLoadingKeys(t *testing.T) {
 			"the levels write must store the level it was given, got: %s", onDisk)
 	}
 
-	assertNoRetiredLeaves := func(t *testing.T, path string) {
-		t.Helper()
-		onDisk, err := os.ReadFile(path)
-		require.NoError(t, err)
-		paths := retiredToolLoadingLeafPaths(t, onDisk)
-		require.Empty(t, paths,
-			"the write that stores the levels must also remove the retired tool-loading keys from config.json in that same write (spec lines 206 and 209, Dataset D7 row 17, C-19 step B at line 471); still present in the written file: %v",
-			paths)
-	}
-
 	t.Run("lower-case keys", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.json")
 		oldShape := `{"version":1,` +
@@ -146,15 +149,23 @@ func TestUpdateConfigFile_LevelsWriteDropsRetiredToolLoadingKeys(t *testing.T) {
 		require.True(t, res.Committed, "the levels write must commit")
 
 		assertLevelsStored(t, path)
-		assertNoRetiredLeaves(t, path)
+		// The shared writer never removes a stored retired key (spec line 228:
+		// "not removed by any start"; line 413 narrowed: the shared
+		// config.json writer, the load included, never removes them). The
+		// leaves survive under their stored spelling.
+		paths := retiredToolLoadingLeafPaths(t, mustRead(t, path))
+		assert.ElementsMatch(t,
+			[]string{
+				"tools.manifest.compressed",
+				"tools.manifest.preview_all_lazy",
+				"tools.mcp.servers.fs.deferred",
+			},
+			paths,
+			"a bare levels write through the shared writer must leave the stored retired tool-loading keys in config.json (founder Q39 A, spec line 228); found: %v", paths)
 	})
 
 	t.Run("Tools case variant", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.json")
-		// The case variant binds to Config.Tools like the lower-case section
-		// (encoding/json) and rides UnknownFields back into every marshal;
-		// the same-write removal must cover it too, or the retired keys
-		// survive in the file bytes of an old install forever.
 		oldShape := `{"version":1,` +
 			`"Tools":{"manifest":{"compressed":true,"preview_all_lazy":false},` +
 			`"mcp":{"servers":{"fs":{"deferred":true}}}}}`
@@ -165,6 +176,79 @@ func TestUpdateConfigFile_LevelsWriteDropsRetiredToolLoadingKeys(t *testing.T) {
 		require.True(t, res.Committed, "the levels write must commit")
 
 		assertLevelsStored(t, path)
-		assertNoRetiredLeaves(t, path)
+		// The case variant rides detectUnknownConfigFields/MarshalJSON; the
+		// keeps-rule covers its spelling identically.
+		paths := retiredToolLoadingLeafPaths(t, mustRead(t, path))
+		assert.ElementsMatch(t,
+			[]string{
+				"Tools.manifest.compressed",
+				"Tools.manifest.preview_all_lazy",
+				"Tools.mcp.servers.fs.deferred",
+			},
+			paths,
+			"a bare levels write must leave a case-variant tools section's retired keys in config.json (spec line 228); found: %v", paths)
 	})
+}
+
+// TestStripRetiredToolLoadingKeys_RemovesRetiredLeaves pins the exempt
+// helper's own contract (ADR-067 §8d allow-list row: this exact identifier in
+// this exact file — spec line 413 narrowed). This is the removal a person's
+// save performs, inside PUT /config, PUT /performance and PATCH
+// /security/permissions (pkg/gateway's callers); at this level the pin is the
+// helper itself.
+func TestStripRetiredToolLoadingKeys_RemovesRetiredLeaves(t *testing.T) {
+	t.Run("lower-case section", func(t *testing.T) {
+		doc := map[string]any{
+			"version": 1,
+			"sandbox": map[string]any{"tool_visibility": map[string]any{"write_file": "hidden"}},
+			"tools": map[string]any{
+				"manifest": map[string]any{"compressed": true, "preview_all_lazy": false},
+				"mcp":      map[string]any{"servers": map[string]any{"fs": map[string]any{"deferred": true}}},
+			},
+		}
+		removed := StripRetiredToolLoadingKeys(doc)
+		assert.Equal(t,
+			[]string{"tools.manifest.compressed", "tools.manifest.preview_all_lazy", "tools.mcp.servers.fs.deferred"},
+			removed,
+			"the helper returns the removed leaves as sorted dotted paths")
+		tools, ok := doc["tools"].(map[string]any)
+		require.True(t, ok, "the lower-case tools section survives the strip")
+		_, hasManifest := tools["manifest"]
+		assert.False(t, hasManifest, "the manifest object, left empty by the strip, is removed")
+		mcp, ok := tools["mcp"].(map[string]any)
+		require.True(t, ok, "the tools.mcp section survives the strip")
+		srvs, ok := mcp["servers"].(map[string]any)
+		require.True(t, ok, "tools.mcp.servers survives the strip")
+		servers, ok := srvs["fs"].(map[string]any)
+		require.True(t, ok, "the mcp server entry survives (only its deferred leaf is removed)")
+		require.NotNil(t, servers, "the mcp server entry survives (only its deferred leaf is removed)")
+		assert.Empty(t, servers, "the fs server object holds nothing after its deferred leaf is removed")
+		sb, ok := doc["sandbox"].(map[string]any)
+		require.True(t, ok, "the sandbox section survives the strip")
+		sandbox, ok := sb["tool_visibility"].(map[string]any)
+		require.True(t, ok, "sandbox.tool_visibility survives the strip")
+		assert.Equal(t, "hidden", sandbox["write_file"], "innocent keys are untouched by the strip")
+	})
+
+	t.Run("case variant emptied by the strip is removed whole", func(t *testing.T) {
+		doc := map[string]any{
+			"Tools": map[string]any{"manifest": map[string]any{"compressed": true}},
+			"tools": map[string]any{"manifest": map[string]any{"compressed": false}},
+		}
+		removed := StripRetiredToolLoadingKeys(doc)
+		assert.Equal(t, []string{"Tools.manifest.compressed", "tools.manifest.compressed"}, removed,
+			"both spellings' leaves are removed and returned sorted")
+		_, hasVariant := doc["Tools"]
+		assert.False(t, hasVariant, "a case-variant tools section the strip empties is removed whole")
+		_, hasLower := doc["tools"]
+		assert.True(t, hasLower, "the lower-case tools section always survives the strip, even emptied")
+	})
+}
+
+// mustRead is the file-bytes accessor both keeps-subtests share.
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return raw
 }

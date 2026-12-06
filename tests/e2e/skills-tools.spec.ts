@@ -25,6 +25,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
+import { measureFr070TouchTargets } from './helpers/fr070-touch-targets'
 import * as wire from '../../src/lib/api/generated/schemas'
 import type { McpServerUpdate, PermissionSettingsPatch, SessionCreateRequest, SkillInstallRequest } from '../../src/lib/api/generated/openapi-types'
 import {
@@ -43,6 +44,12 @@ test.describe.configure({ retries: 0 }) // No paid-model variance to retry away.
 const TEN_SKILLS = ['plan', 'deep-research', 'f24-one', 'f24-two', 'f24-three', 'f24-four', 'f24-five', 'f24-six', 'f24-seven', 'f24-eight'] as const
 function toolRow(page: Page, key: string) { return page.getByTestId(`tool-row-${key}`) }
 function skillRow(page: Page, key: string) { return page.getByTestId(`skill-row-${key}`) }
+// S-20: the AGENT Tools tab draws its skill rows as agent-skill-row-<key>
+// (src/components/agents/AgentSkillsGroup.tsx::AgentSkillsGroup); the
+// agent-profile-sheet scope keeps them apart from the Skills tab's own
+// skill-row-<key> rows. Spec S-20 names no test id — this one is
+// code-sourced (see the r32 report's code-sourced table).
+function agentSkillRow(page: Page, key: string) { return page.getByTestId('agent-profile-sheet').getByTestId(`agent-skill-row-${key}`) }
 // A group header reads its name and then its count ("Tools 12"). The words are matched ignoring case, followed by a
 // space, a digit or the end, so neither the capitals the page draws by style nor the way the count joins the name in
 // the accessible name decides a result.
@@ -119,11 +126,11 @@ test('S-20 Mia Tools shows exactly her two real grants out of ten installed', as
   await editAgent(page, native, ws.id, mia.id, mia.name)
   await page.getByTestId('tab-tools').click()
   await disclose(page, /^Skills(?:\s|$)/)
-  const rows = page.getByTestId('agent-profile-sheet').getByTestId(/^skill-row-/)
+  const rows = page.getByTestId('agent-profile-sheet').getByTestId(/^agent-skill-row-/)
   await expect(rows).toHaveCount(2)
-  expect((await rows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')))).sort()).toEqual(['skill-row-deep-research', 'skill-row-plan'])
+  expect((await rows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')))).sort()).toEqual(['agent-skill-row-deep-research', 'agent-skill-row-plan'])
   for (const key of ['plan', 'deep-research']) {
-    const row = skillRow(page, key)
+    const row = agentSkillRow(page, key)
     for (const name of ['Allow', 'Ask', 'Deny']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
   }
   const actual = await nativeGet(native, '/api/v1/agents/mia/tools', wire.AgentToolsResponse)
@@ -197,8 +204,11 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   const group = await external(page, native, 'context7')
   // US-8 AS3, S-61: an error notice shows the server's reason with Retry and Edit. The notice is the only alert in
   // the group; its two buttons are named exactly "Retry" and "Edit" (the header's icon buttons read "Edit context7").
+  // The reason text is the FULL string the server forms (spec S-61 "Reason text", commit 23d9ed6fc:
+  // `server <name>: missing secret reference <KEY>`), so the assertion pins the whole
+  // `server context7: missing secret reference CONTEXT7_KEY`; the screen never cuts text out of it.
   const notice = group.getByRole('alert')
-  await expect(notice).toContainText('missing secret reference CONTEXT7_KEY')
+  await expect(notice).toContainText(/server context7: missing secret reference CONTEXT7_KEY\s*Retry\s*Edit$/)
   await expect(notice.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(notice.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
   // Retry is that service's Test (architect ruling F6): the native gateway is asked again, and the service still
@@ -210,7 +220,7 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   const retry = wire.McpServerTestResponse.parse(await retried.json())
   expect(retry.success).toBe(false)
   expect(retry.message).toContain('CONTEXT7_KEY')
-  await expect(notice).toContainText('missing secret reference CONTEXT7_KEY')
+  await expect(notice).toContainText(/server context7: missing secret reference CONTEXT7_KEY\s*Retry\s*Edit$/)
   // Edit opens the same Edit window as the header's Edit (architect ruling F6).
   await notice.getByRole('button', { name: 'Edit', exact: true }).click()
   const panel = page.getByTestId('mcp-sheet')
@@ -262,7 +272,7 @@ test('S-62 exact Remove confirmation then Cancel sends no DELETE and preserves n
 test('S-63 local program warning focuses the safe main action and returns to network without spawning', async ({ page, native }) => {
   await openPage(page, native, 'External tools')
   await page.getByRole('button', { name: 'Add service', exact: true }).click()
-  await page.getByRole('radio', { name: 'A local program', exact: true }).click()
+  await page.getByRole('button', { name: 'A local program', exact: true }).click()
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText('This runs a program on your server')
   const safe = dialog.getByRole('button', { name: 'Use a network address instead', exact: true })
@@ -283,7 +293,8 @@ test('S-63 local program warning focuses the safe main action and returns to net
   })).toEqual(['Use a network address instead'])
   await safe.click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByTestId('mode-network')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: 'A network address', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'A local program', exact: true })).toHaveAttribute('aria-pressed', 'false')
   expect(await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())).toEqual([])
 })
 
@@ -327,28 +338,41 @@ test('S-65 exact Protection and Shell links navigate to current Settings tabs, n
   expect(settings.filter((href) => href && /tool.?permissions|tab=tools|tab=security/.test(href))).toEqual([])
 })
 
-test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no sideways scrolling', async ({ page, native }) => {
+test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no sideways scrolling', async ({ browser, native }, info) => {
   await inventory(native, [['f24-phone', 'tools']])
   await github(native)
-  await page.setViewportSize({ width: 390, height: 844 })
-  for (const tab of ['Skills', 'Omnipus tools', 'External tools'] as const) {
-    await openPage(page, native, tab)
-    const group = tab === 'Skills' ? header('TOOLS') : tab === 'Omnipus tools' ? header('Shell') : header('github')
-    await disclose(page, group)
-    const rows = page.locator('[data-testid^="tool-row-"], [data-testid^="skill-row-"]').filter({ visible: true })
-    expect(await rows.count(), `${tab} actually has visible cards`).toBeGreaterThan(0)
-    for (const row of await rows.all()) {
-      await expect(row.getByText('Permission', { exact: true })).toBeVisible()
-      await expect(row.getByText('What the model sees', { exact: true })).toBeVisible()
+  // FR-051 and the CA 2026-12-04 s03-s68 reading require a touch phone,
+  // not a narrow desktop. The native page fixture owns a desktop context.
+  // Reuse its authenticated storage state without performing a second login.
+  const context = await browser.newContext({
+    storageState: await native.gateway.browserStorageState(),
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+  })
+  const page = await context.newPage()
+  try {
+    expect(page.viewportSize(), 'S-68 phone viewport is exactly 390x844').toEqual({ width: 390, height: 844 })
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'S-68 actually uses a coarse pointer').toBe(true)
+    expect(await page.evaluate(() => navigator.maxTouchPoints), 'S-68 touch input is enabled').toBeGreaterThan(0)
+    for (const tab of ['Skills', 'Omnipus tools', 'External tools'] as const) {
+      await openPage(page, native, tab)
+      const group = tab === 'Skills' ? header('TOOLS') : tab === 'Omnipus tools' ? header('Shell') : header('github')
+      await disclose(page, group)
+      const rows = page.locator('[data-testid^="tool-row-"], [data-testid^="skill-row-"]').filter({ visible: true })
+      expect(await rows.count(), `${tab} actually has visible cards`).toBeGreaterThan(0)
+      for (const row of await rows.all()) {
+        await expect(row.getByText('Permission', { exact: true })).toBeVisible()
+        await expect(row.getByText('What the model sees', { exact: true })).toBeVisible()
+      }
+      const measurements = await page.locator('main').evaluate(measureFr070TouchTargets)
+      expect(measurements.length, 'touch-target scanner sees real controls').toBeGreaterThan(0)
+      expect(measurements.filter((item) => item.width < 44 || item.height < 44), `${tab}: every target, not a selected sample`).toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
     }
-    const measurements = await page.locator('main').evaluate((main) => {
-      const controls = Array.from(main.querySelectorAll<HTMLElement>('button, input:not([type=hidden]), select, textarea, a[href], [role=tab], [role=switch], [role=radio], [role=combobox]'))
-        .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
-      return controls.map((el) => ({ label: el.getAttribute('aria-label') ?? el.textContent, width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
-    })
-    expect(measurements.length, 'touch-target scanner sees real controls').toBeGreaterThan(0)
-    expect(measurements.filter((item) => item.width < 44 || item.height < 44), `${tab}: every target, not a selected sample`).toEqual([])
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  } catch (error) {
+    await info.attach('F24-native-browser-failure', { contentType: 'image/png', body: await page.screenshot({ fullPage: true }) })
+    throw error
+  } finally {
+    await context.close()
   }
 })
 

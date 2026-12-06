@@ -570,9 +570,15 @@ func parseStreamResponse(
 			// Error is OpenRouter's mid-stream error (issue #1278): the 200 is
 			// already committed, so a provider failure arrives as a top-level
 			// error object on a chunk whose finish_reason is "error".
+			// Metadata carries OpenRouter's typed classification
+			// (metadata.error_type, https://openrouter.ai/docs/api-reference/errors);
+			// a typed refusal must reach the classifier whatever the message
+			// says. Kept raw so an unexpected metadata shape never turns the
+			// error chunk itself into a malformed one.
 			Error *struct {
-				Code    json.RawMessage `json:"code"`
-				Message string          `json:"message"`
+				Code     json.RawMessage `json:"code"`
+				Message  string          `json:"message"`
+				Metadata json.RawMessage `json:"metadata"`
 			} `json:"error"`
 		}
 
@@ -590,8 +596,9 @@ func parseStreamResponse(
 		}
 		if chunk.Error != nil && streamErr == nil {
 			streamErr = &common.StreamProviderError{
-				Code:    streamErrorCode(chunk.Error.Code),
-				Message: chunk.Error.Message,
+				Code:      streamErrorCode(chunk.Error.Code),
+				Message:   chunk.Error.Message,
+				ErrorType: streamErrorType(chunk.Error.Metadata),
 			}
 		}
 
@@ -912,6 +919,18 @@ func completionTokens(u *UsageInfo) int {
 // streamErrorCode is the provider's error code as text. A JSON null (OpenRouter
 // sends one for an upstream failure with no code) is an ABSENT code, not the
 // word "null": the latter classifies as an unknown code and loses the retry.
+// streamErrorType reads metadata.error_type from a stream error's metadata;
+// any other shape is "".
+func streamErrorType(metadata json.RawMessage) string {
+	var m struct {
+		ErrorType string `json:"error_type"`
+	}
+	if json.Unmarshal(metadata, &m) != nil {
+		return ""
+	}
+	return m.ErrorType
+}
+
 func streamErrorCode(raw json.RawMessage) string {
 	if strings.TrimSpace(string(raw)) == "null" {
 		return ""

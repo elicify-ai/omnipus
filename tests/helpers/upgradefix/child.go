@@ -145,12 +145,20 @@ func appendWriteRecord(t *testing.T, path string, rec WriteRecord) {
 	if err != nil {
 		t.Fatalf("child start: open the write log: %v", err)
 	}
-	defer file.Close()
+	// The Close error is no longer dropped. The file is closed on every
+	// branch, and a Close
+	// error after the successful Sync fails the child test loudly instead of
+	// being ignored.
 	if _, err := file.Write(append(line, '\n')); err != nil {
+		file.Close()
 		t.Fatalf("child start: append to the write log: %v", err)
 	}
 	if err := file.Sync(); err != nil {
+		file.Close()
 		t.Fatalf("child start: sync the write log: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("child start: close the write log: %v", err)
 	}
 }
 

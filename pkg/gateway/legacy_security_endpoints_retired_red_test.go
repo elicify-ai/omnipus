@@ -1,5 +1,3 @@
-//go:build goolm && stdjson
-
 package gateway
 
 // Order 46 — TestLegacySecurityEndpoints_Retired (S-101; C-22 row 6;
@@ -29,7 +27,9 @@ package gateway
 // retires at the contract source) and the embedded SPA build output
 // (pkg/gateway/spa). This test file itself is the one excluded source: it
 // drives the retired routes through the mux to prove the 404, so it
-// necessarily carries the path strings. The planted-positive control proves
+// necessarily carries the path strings — both constants live here, and the
+// file is deliberately untagged so the untagged consumer sees them (see the
+// const block). The planted-positive control proves
 // the instrument (the F11 convention): a caller planted AFTER an excluded
 // subtree is caught, comment-only and excluded-subtree copies are not, and a
 // clean tree passes.
@@ -61,9 +61,17 @@ import (
 )
 
 const (
-	// legacySkillTrustPath moved to the untagged skills_tools_shared_helpers_test.go
-	// (the untagged security_permissions_red_test.go asserts the 404 against the
-	// same string; both build modes must compile).
+	// legacySkillTrustPath and legacyToolPoliciesPath live here, in the one
+	// file the guard excludes: this file drives the retired routes through
+	// the mux to prove the 404, so it is the designed carrier of the path
+	// strings. The file is deliberately untagged (no //go:build line) so the
+	// untagged security_permissions_red_test.go can assert the 404 against
+	// the same string with one definition in both build modes; every symbol
+	// this file's closure uses is itself defined in untagged files
+	// (newTestRestAPIWithHome: rest_extra_test.go, packageTestBearer /
+	// packageAuthRequest: packages_t5_harness_test.go, testMuxRegistrar:
+	// routes_admin_test.go).
+	legacySkillTrustPath   = "/api/v1/security/skill-trust"
 	legacyToolPoliciesPath = "/api/v1/security/tool-policies"
 
 	// This file drives the retired routes through the mux to prove the 404,

@@ -114,13 +114,20 @@ dockers_v2:
     dockerfile: docker/Dockerfile.goreleaser
     extra_files:
       - docker/entrypoint.sh
-      # LibreOffice's host libraries (the list install.sh and the deb/rpm
-      # dependencies below share; scripts/check-office-host-libs-sync.sh).
+      # The System Library list: Chrome's host libraries and fonts (the list
+      # install.sh and the deb/rpm dependencies below share;
+      # scripts/check-office-host-libs-sync.sh).
       - scripts/office-pack/libreoffice-host-libs.env
       # Office preview components per image platform (Dockerfile.goreleaser
       # copies build/components/<os>_<arch>/{office,pdfium}).
       - build/components/linux_amd64
       - build/components/linux_arm64
+      # The release's own Chrome-for-Testing, staged once per platform by
+      # the cft-bundle.sh build hook above (Dockerfile.goreleaser copies
+      # build/chromium/<os>_<arch>/chromium; linux_arm64 is an empty folder).
+      # One Chrome per release, no second download (founder, 5 Dec 2026).
+      - build/chromium/linux_amd64
+      - build/chromium/linux_arm64
     ids:
       - omnipus
     images:
@@ -199,39 +206,60 @@ nfpms:
       - src: build/components/linux_{{ .Arch }}/pdfium/
         dst: /usr/share/omnipus/pdfium
         type: tree
-    # The system libraries LibreOffice links against (the set pr.yml's
-    # "Office preview real programs" job installs). The renderer needs none.
+    # The System Library list (scripts/office-pack/libreoffice-host-libs.env):
+    # the libraries Chrome-for-Testing links against, plus fonts. Not
+    # LibreOffice (founder, 5 Dec 2026). The renderer needs none.
     overrides:
       deb:
         dependencies:
-          - libx11-6
-          - libx11-xcb1
-          - libxext6
-          - libxinerama1
+          - libasound2t64 | libasound2
+          - libatk1.0-0t64 | libatk1.0-0
+          - libatk-bridge2.0-0t64 | libatk-bridge2.0-0
+          - libatspi2.0-0t64 | libatspi2.0-0
           - libcairo2
           - libcups2t64 | libcups2
           - libdbus-1-3
-          - libfontconfig1
-          - libfreetype6
+          - libexpat1
+          - libgbm1
           - libglib2.0-0t64 | libglib2.0-0
-          - libnss3
           - libnspr4
+          - libnss3
+          - libpango-1.0-0
+          - libudev1
+          - libx11-6
+          - libxcb1
+          - libxcomposite1
+          - libxdamage1
+          - libxext6
+          - libxfixes3
+          - libxkbcommon0
+          - libxrandr2
         recommends:
           - fonts-liberation
       rpm:
         dependencies:
-          - libX11
-          - libX11-xcb
-          - libXext
-          - libXinerama
+          - alsa-lib
+          - atk
+          - at-spi2-atk
+          - at-spi2-core
           - cairo
           - cups-libs
           - dbus-libs
-          - fontconfig
-          - freetype
+          - expat
+          - mesa-libgbm
           - glib2
-          - nss
           - nspr
+          - nss
+          - pango
+          - systemd-libs
+          - libX11
+          - libxcb
+          - libXcomposite
+          - libXdamage
+          - libXext
+          - libXfixes
+          - libxkbcommon
+          - libXrandr
         recommends:
           - liberation-fonts
 

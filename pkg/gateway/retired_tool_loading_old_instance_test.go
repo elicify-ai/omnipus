@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 // Omnipus - Ultra-lightweight personal AI agent
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
@@ -47,12 +49,13 @@ var alwaysRefusedConfigSections = []string{
 func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 	manifestSection := `{"manifest":{"compressed":false}}`
 	cases := []struct {
-		name      string
-		toolsSeed string
+		name       string
+		toolsSeed  string
+		wantLeaves []string
 	}{
-		{"lower-case tools", `"tools":` + manifestSection},
-		{"Tools case variant", `"Tools":` + manifestSection},
-		{"tools and TOOLS both", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection},
+		{"lower-case tools", `"tools":` + manifestSection, []string{"tools.manifest.compressed"}},
+		{"Tools case variant", `"Tools":` + manifestSection, []string{"Tools.manifest.compressed"}},
+		{"tools and TOOLS both", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection, []string{"tools.manifest.compressed", "TOOLS.manifest.compressed"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,16 +65,19 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 				tc.toolsSeed + `}`
 			require.NoError(t, os.WriteFile(path, []byte(minimal), 0o600))
 
-			// The old instance's file loads: the retired key is dropped on
-			// load (the writer strips the stored document — spec lines 206
-			// and 209 — and every load passes through that writer), never
-			// into the running config.
+			// Founder Q39 A and CA addenda 5 Dec: a start preserves each retired
+			// key/value on disk, while the loaded in-memory config and GET omit it.
+			// These are separate assertions; checking stored leaves cannot replace
+			// checking the marshaled running config (CA03:00 and03:30).
 			loaded, loadErr := config.LoadConfig(path)
 			require.NoError(t, loadErr)
 			raw, err := json.Marshal(loaded)
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), "manifest",
 				"the load of an old instance must drop tools.manifest.compressed, not carry it into the running config")
+			leaves := q41RetiredLeaves(t, path)
+			require.ElementsMatch(t, tc.wantLeaves, leaves,
+				"no start removes a stored retired tool-loading key from config.json (founder Q39 A, spec line 228); found: %v", leaves)
 
 			// The API serves that loaded config, with its home at the same dir.
 			msgBus := bus.NewMessageBus()

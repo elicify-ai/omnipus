@@ -206,25 +206,10 @@ func (p *Provider) Chat(
 	model string,
 	options map[string]any,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
-	if p.tokenSource != nil {
-		tok, err := p.tokenSource()
-		if err != nil {
-			return nil, fmt.Errorf("refreshing token: %w", err)
-		}
-		opts = append(opts,
-			option.WithAuthToken(tok),
-			option.WithAPIKey(""),
-			option.WithHeader("anthropic-beta", anthropicBetaHeader),
-		)
-	}
-
-	params, err := buildParams(messages, tools, model, options)
+	params, opts, err := p.prepareRequest(messages, tools, model, options)
 	if err != nil {
 		return nil, err
 	}
-	effortdialect.ReportProvider(options, p.effortProviderID())
-	p.markCache(&params, messages, model)
 
 	// OAuth/setup-tokens require streaming; API keys use non-streaming.
 	if p.tokenSource != nil {
@@ -263,27 +248,58 @@ func (p *Provider) ChatStream(
 	onChunk func(accumulated string),
 	onProgress protocoltypes.OnToolCallProgress,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
-	if p.tokenSource != nil {
-		tok, err := p.tokenSource()
-		if err != nil {
-			return nil, fmt.Errorf("refreshing token: %w", err)
-		}
-		opts = append(opts,
-			option.WithAuthToken(tok),
-			option.WithAPIKey(""),
-			option.WithHeader("anthropic-beta", anthropicBetaHeader),
-		)
-	}
-
-	params, err := buildParams(messages, tools, model, options)
+	params, opts, err := p.prepareRequest(messages, tools, model, options)
 	if err != nil {
 		return nil, err
 	}
-	effortdialect.ReportProvider(options, p.effortProviderID())
-	p.markCache(&params, messages, model)
 
 	return p.streamWithCallbacks(ctx, params, opts, onChunk, onProgress)
+}
+
+// prepareRequest builds the request body and its options: OAuth auth when a
+// token source is set, the native thinking-replay rule (thinking_binding.go)
+// and one anthropic-beta header carrying every beta the request needs.
+func (p *Provider) prepareRequest(
+	messages []Message,
+	tools []ToolDefinition,
+	model string,
+	options map[string]any,
+) (anthropic.MessageNewParams, []option.RequestOption, error) {
+	var opts []option.RequestOption
+	var betas []string
+	if p.tokenSource != nil {
+		tok, err := p.tokenSource()
+		if err != nil {
+			return anthropic.MessageNewParams{}, nil, fmt.Errorf("refreshing token: %w", err)
+		}
+		opts = append(opts, option.WithAuthToken(tok), option.WithAPIKey(""))
+		betas = append(betas, anthropicBetaHeader)
+	}
+
+	bind := p.bindsThinking(model)
+	source, earlier := messages, 0
+	if bind {
+		source, earlier = withoutEarlierTurnThinking(messages)
+	}
+	params, err := buildParams(source, tools, model, options)
+	if err != nil {
+		return anthropic.MessageNewParams{}, nil, err
+	}
+	if bind {
+		beta, withheld, reason := bindReplayedThinking(&params, options)
+		betas = append(betas, beta)
+		logLeftOutThinking(model, earlier, withheld, reason)
+	}
+	effortdialect.ReportProvider(options, p.effortProviderID())
+	p.markCache(&params, source, model)
+	// Added, never set: a client built with its own anthropic-beta values
+	// (NewProviderWithClient) keeps them; the API accepts repeated headers.
+	for _, b := range betas {
+		if b != "" {
+			opts = append(opts, option.WithHeaderAdd("anthropic-beta", b))
+		}
+	}
+	return params, opts, nil
 }
 
 func (p *Provider) chatStreaming(
@@ -465,7 +481,7 @@ func (p *Provider) streamWithCallbacks(
 		if watch.Fired() {
 			return nil, common.NewStallError(stall)
 		}
-		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", err))
+		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", streamEventError(err)))
 	}
 	if err := boundary.wrap(nil); err != nil {
 		return nil, err
@@ -638,14 +654,20 @@ func buildParams(
 //   - a level: thinking {type: adaptive} + output_config {effort: level};
 //   - On: thinking {type: adaptive} with no output_config (the provider
 //     picks the depth); Off: thinking {type: disabled};
-//   - enabling effort clears a set temperature; no display is sent;
-//   - Provider default ("") sends neither and keeps the temperature.
+//   - enabling effort clears a set temperature, including on a follow-up
+//     where the continuation guard withholds thinking; no display is sent;
+//   - Provider default ("") sends neither. A model that rejects temperature
+//     (samplingRejectedModel) never receives it, whatever the effort setting.
 //
 // Continuation guard (FR-014): when the value would ENABLE reasoning and the
 // current tool loop holds an assistant tool call without its own thinking
-// blocks, nothing is sent (reason continuation). An explicit disable is kept
-// on every request of the loop.
+// blocks, nothing is sent (reason continuation). The temperature clear happens
+// before that return, so a temperature cleared for the turn stays cleared.
+// An explicit disable is kept on every request of the loop.
 func applyEffort(params *anthropic.MessageNewParams, messages []Message, v string) effortdialect.Sent {
+	if samplingRejectedModel(params.Model) {
+		omitTemperature(params, "model_rejects_temperature")
+	}
 	if v == "" {
 		return effortdialect.Sent{}
 	}
@@ -653,18 +675,29 @@ func applyEffort(params *anthropic.MessageNewParams, messages []Message, v strin
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
 		return effortdialect.Sent{Value: v}
 	}
+	omitTemperature(params, "thinking_enabled")
 	if currentLoopLacksThinkingBlocks(messages) {
 		return effortdialect.Sent{Reason: effortdialect.ReasonContinuation}
 	}
-	if params.Temperature.Valid() {
-		logger.DebugCF("anthropic", "temperature cleared because thinking is enabled", map[string]any{"effort": v})
-	}
-	params.Temperature = anthropic.MessageNewParams{}.Temperature
 	params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 	if v != effortdialect.ValueOn {
 		params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffort(v)}
 	}
 	return effortdialect.Sent{Value: v}
+}
+
+// omitTemperature drops a configured temperature and logs that once, at debug,
+// naming the model. A later call in the same request finds the field already
+// clear and does not log again.
+func omitTemperature(params *anthropic.MessageNewParams, reason string) {
+	if !params.Temperature.Valid() {
+		return
+	}
+	logger.DebugCF("anthropic", "configured temperature omitted from the request", map[string]any{
+		"model":  params.Model,
+		"reason": reason,
+	})
+	params.Temperature = anthropic.MessageNewParams{}.Temperature
 }
 
 // currentLoopLacksThinkingBlocks reports whether the current tool loop (the
@@ -801,6 +834,7 @@ func parseResponse(resp *anthropic.Message) (*LLMResponse, error) {
 		}
 	}
 
+	logDroppedThinking(resp)
 	for _, block := range resp.Content {
 		switch block.Type {
 		case "thinking":

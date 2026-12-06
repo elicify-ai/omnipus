@@ -66,8 +66,8 @@ func HealSkillMaps(home string, m map[string]any) (changed bool, err error) {
 // one writer (a write with no change of its own) and returns the stored
 // skill maps afterwards, for the caller's in-memory config.
 func HealConfigFile(configPath string) (policies, visibility map[string]string, err error) {
-	if _, err := config.UpdateConfigFile(configPath, nil); err != nil {
-		return nil, nil, fmt.Errorf("skillperm: self-heal: %w", err)
+	if _, updateErr := config.UpdateConfigFile(configPath, nil); updateErr != nil {
+		return nil, nil, fmt.Errorf("skillperm: self-heal: %w", updateErr)
 	}
 	view, err := config.ReadConfigView(configPath)
 	if err != nil {
@@ -289,7 +289,10 @@ var knownBuiltinsLocks sync.Map // cleaned path -> *sync.Mutex
 // nothing when that adds nothing and never a smaller set.
 func growKnownBuiltins(path string, seed, installedBuiltins map[string]struct{}) error {
 	muAny, _ := knownBuiltinsLocks.LoadOrStore(filepath.Clean(path), &sync.Mutex{})
-	mu := muAny.(*sync.Mutex)
+	mu, ok := muAny.(*sync.Mutex)
+	if !ok {
+		return fmt.Errorf("skillperm: lock table holds %T for %s, not a mutex", muAny, path)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

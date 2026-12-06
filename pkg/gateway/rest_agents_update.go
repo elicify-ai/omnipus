@@ -1040,13 +1040,17 @@ func (rp *restAPIUpdateAgentPersistAgent) updateRecord(agentRec *config.AgentCon
 	storedModelBefore, storedFallbacksBefore := agentModelIdentity(agentRec)
 	providerBefore, modelBefore := agentPrimaryPair(agentRec)
 	effortBefore := agentRec.ReasoningEffort
+	var storedMCP []config.AgentMCPServerBinding
+	if agentRec.Tools != nil {
+		storedMCP = append(storedMCP, agentRec.Tools.MCP.Servers...)
+	}
 	rp.updateIdentityAndModel(agentRec)
 	if err := rp.updateEffort(agentRec, providerBefore, modelBefore); err != nil {
 		return err
 	}
 	rp.updatePresentationAndFallbacks(agentRec)
 	rp.updateToolsConfig(agentRec)
-	if err := rp.updateMCPServers(agentRec); err != nil {
+	if err := rp.updateMCPServers(agentRec, storedMCP); err != nil {
 		return err
 	}
 	if err := rp.updateToolPolicies(agentRec); err != nil {
@@ -1216,7 +1220,7 @@ func (rp *restAPIUpdateAgentPersistAgent) updateToolsConfig(agentRec *config.Age
 		if rp.ru.req.ToolsCfg.Mcp != nil && rp.ru.req.ToolsCfg.Mcp.Servers != nil {
 			servers := make([]config.AgentMCPServerBinding, 0, len(*rp.ru.req.ToolsCfg.Mcp.Servers))
 			for _, s := range *rp.ru.req.ToolsCfg.Mcp.Servers {
-				binding := config.AgentMCPServerBinding{ID: s.Id}
+				binding := config.AgentMCPServerBinding{ID: s.Id, ToolsSpecified: s.Tools != nil}
 				if s.Tools != nil {
 					binding.Tools = *s.Tools
 				}
@@ -1241,13 +1245,17 @@ func (rp *restAPIUpdateAgentPersistAgent) updateToolsConfig(agentRec *config.Age
 	}
 }
 
-func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.AgentConfig) error {
+// updateMCPServers applies mcp_servers. stored is the agent's bindings before
+// this request changed anything (tools_cfg.mcp may already have replaced
+// them), which is what an existing binding is checked against.
+func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.AgentConfig, stored []config.AgentMCPServerBinding) error {
 	if rp.ru.req.McpServers == nil {
 		return nil
 	}
 	if agentRec.Tools == nil {
 		agentRec.Tools = &config.AgentToolsCfg{}
 	}
+	assignable := assignableServerIDs(rp.ru.a.agentLoop.MCPServersSnapshot())
 	servers := make([]config.AgentMCPServerBinding, 0, len(*rp.ru.req.McpServers))
 	for _, s := range *rp.ru.req.McpServers {
 		binding := config.AgentMCPServerBinding{ID: s.Id, ToolsSpecified: s.Tools != nil}
@@ -1257,7 +1265,7 @@ func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.Agen
 		if err := config.ValidateAgentMCPServerBinding(binding); err != nil {
 			return err
 		}
-		if _, ok := rp.ru.a.agentLoop.GetConfig().Tools.MCP.Servers[s.Id]; !ok {
+		if !mcpBindingIDAllowed(s.Id, assignable, stored) {
 			return fmt.Errorf("MCP server %q is not configured", s.Id)
 		}
 		servers = append(servers, binding)

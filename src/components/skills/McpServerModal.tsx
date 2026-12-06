@@ -418,11 +418,16 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
             {editMode
               ? 'Update the configuration for this MCP server.'
               : <>Connect a Model Context Protocol server to extend agent capabilities.{' '}
+                {/* data-inline-touch + relative: under a coarse pointer the
+                    shared inline-link hit region (globals.css, FR-070) grows the
+                    tap area to the touch minimum without reflowing the sentence;
+                    the mouse layout is unchanged. */}
                 <a tabIndex={0}
                   href="https://modelcontextprotocol.io/docs"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline text-[var(--color-accent)] hover:opacity-80"
+                  data-inline-touch=""
+                  className="relative underline text-[var(--color-accent)] hover:opacity-80"
                 >
                   Learn more
                 </a></>
@@ -705,6 +710,9 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
         cancelLabel="Use a network address instead"
         confirmLabel="I understand, continue"
         emphasis="cancel"
+        // V-7: the two long button labels clip inside the kit's 448px box at
+        // sm+; a wider box keeps both labels whole.
+        size="wide"
         onConfirm={handleConfirmStdio}
       />
     </>

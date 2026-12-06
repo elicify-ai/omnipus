@@ -36,13 +36,26 @@ expect() { # <want exit> <case name>
   fi
 }
 
+# add_dependency <deb|rpm> <package>: first entry of that nfpm dependencies list.
+add_dependency() {
+  python3 - "$WORK/c/goreleaser.yaml" "$1" "$2" <<'PY' || { echo "test setup: cannot add $2 to the $1 dependencies" >&2; exit 1; }
+import sys
+path, fmt, pkg = sys.argv[1:]
+lines = open(path, encoding="utf-8").read().split("\n")
+i = lines.index(f"      {fmt}:")
+assert lines[i + 1] == "        dependencies:", lines[i + 1]
+lines.insert(i + 2, f"          - {pkg}")
+open(path, "w", encoding="utf-8").write("\n".join(lines))
+PY
+}
+
 fresh
 expect 0 "real files"
 
 # A library dropped from install.sh's copy of the list.
 fresh
-sed -i.bak 's/ libx11-xcb1 / /' "$WORK/c/install.sh"
-cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: libx11-xcb1 not found in install.sh" >&2; exit 1; }
+sed -i.bak 's/ libgbm1 / /' "$WORK/c/install.sh"
+cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: libgbm1 not found in install.sh" >&2; exit 1; }
 expect 1 "install.sh lost a library"
 
 # A library added only to the env file (install.sh, deb and Docker lag).
@@ -52,9 +65,27 @@ expect 1 "env file gained a library"
 
 # A deb dependency dropped from .goreleaser.yaml.
 fresh
-grep -q '^          - libx11-xcb1$' "$WORK/c/goreleaser.yaml" || { echo "test setup: libx11-xcb1 not a deb dependency" >&2; exit 1; }
-sed -i.bak '/^          - libx11-xcb1$/d' "$WORK/c/goreleaser.yaml"
+grep -q '^          - libgbm1$' "$WORK/c/goreleaser.yaml" || { echo "test setup: libgbm1 not a deb dependency" >&2; exit 1; }
+sed -i.bak '/^          - libgbm1$/d' "$WORK/c/goreleaser.yaml"
 expect 1 "deb dependency dropped"
+
+# A library only LibreOffice needs, added consistently to every consumer, is
+# refused: the list carries what Chrome-for-Testing links against plus fonts
+# (founder, 5 Dec 2026, Q1). In sync is not enough.
+fresh
+sed -i.bak 's/^OFFICE_DEB_LIBS="/OFFICE_DEB_LIBS="libxinerama1 /' "$WORK/c/env" "$WORK/c/install.sh"
+cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: OFFICE_DEB_LIBS not found in install.sh" >&2; exit 1; }
+add_dependency deb libxinerama1
+expect 1 "LibreOffice-only deb library in every consumer"
+grep -q 'libxinerama1' "$WORK/out.log" || { echo "check-office-host-libs-sync.test: the refusal does not name libxinerama1" >&2; cat "$WORK/out.log" >&2; fail=1; }
+
+# The same for the rpm names.
+fresh
+sed -i.bak 's/^OFFICE_RPM_LIBS="/OFFICE_RPM_LIBS="libX11-xcb /' "$WORK/c/env" "$WORK/c/install.sh"
+cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: OFFICE_RPM_LIBS not found in install.sh" >&2; exit 1; }
+add_dependency rpm libX11-xcb
+expect 1 "LibreOffice-only rpm library in every consumer"
+grep -q 'libX11-xcb' "$WORK/out.log" || { echo "check-office-host-libs-sync.test: the refusal does not name libX11-xcb" >&2; cat "$WORK/out.log" >&2; fail=1; }
 
 # The Docker image going back to its own list.
 fresh
