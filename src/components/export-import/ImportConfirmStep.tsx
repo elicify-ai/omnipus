@@ -17,8 +17,11 @@
 //   - anything else → the Outcome-unknown screen; the record stays
 //     `apply_sent` and the apply is never sent again. When that answer
 //     carried an `error` text, it is shown above the screen as an alert
-//     (FR-029 unknown code → the server's text; FR-028 role="alert"). A
-//     403 reauth_required is such an unknown code (CA ruling 81 addendum).
+//     (FR-029 unknown code → the server's text; FR-028 role="alert"). An
+//     answer with a code this client does not know (CA rulings 128, 132)
+//     shows the server's text, else the status sentence, then "The import
+//     may have finished…"; an answer with no code adds neither. A 403
+//     reauth_required is such an unknown code (CA ruling 81 addendum).
 //
 // Landing 1 (#1094): the mode choice (Add as new, Replace, Merge) on the
 // RadioGroup. Replace and Merge re-plan the upload (POST …/preview) and show
@@ -34,6 +37,7 @@ import { isApiError } from '@/lib/api-error'
 import {
   applyPackageImport,
   classifyApplyOutcome,
+  hasUnknownPackageCode,
   isSessionRefusal,
   packageErrorMessage,
   packageErrorText,
@@ -134,7 +138,7 @@ type Outcome =
   | { kind: 'refused'; text: string; tryAgain?: boolean }
   | { kind: 'rolled_back' }
   | { kind: 'rollback_incomplete' }
-  | { kind: 'unknown'; serverText?: string }
+  | { kind: 'unknown'; serverText?: string; unknownCode?: boolean }
 
 export function ImportConfirmStep({
   stagingId,
@@ -240,7 +244,11 @@ export function ImportConfirmStep({
         return
       }
       if (kind === 'unknown') {
-        setOutcome({ kind: 'unknown', serverText: packageServerErrorText(err, 'import') })
+        setOutcome({
+          kind: 'unknown',
+          serverText: packageServerErrorText(err, 'import'),
+          unknownCode: hasUnknownPackageCode(err),
+        })
         return
       }
       const code = isApiError(err) ? err.code : undefined
@@ -318,6 +326,11 @@ export function ImportConfirmStep({
       <section className="flex flex-col gap-[var(--space-3)]">
         <StepHeading>Confirm</StepHeading>
         <InlineError text={outcome.serverText} />
+        {outcome.unknownCode && outcome.serverText && (
+          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+            {PACKAGE_TEXT.importMayHaveFinished}
+          </p>
+        )}
         <UnknownOutcome
           stagingId={stagingId}
           record={readImportRecord()}
