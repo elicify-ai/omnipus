@@ -219,6 +219,25 @@ describe('R4-1: a replay_error is never adopted by a row already loaded from sav
     expectDrawn(2)
   })
 
+  it('REST loads ONLY A; a replay of a DISTINCT saved entry B (same text, same owner, 3 s later) is its own second row, A is untouched', async () => {
+    activate(SID)
+    const a = savedRefusal(1, A, A_AT)
+    await loadRest(SID, [a])
+    await mountList()
+    expect(rows(SID).map((r) => r.id), 'instrument: only A is loaded from saved history').toEqual([A])
+    frame(replay(SID, B, B_AT))
+    await flushList()
+    const after = rows(SID)
+    expect(after, 'R4-1: two rows, B is not folded into the saved row A').toHaveLength(2)
+    expect(after[0].id, 'R4-1: A keeps its own row id').toBe(A)
+    expect(after[0].position, 'R4-1: A keeps its own history position').toBe(a.history_position)
+    expect([undefined, A], 'R4-1: A never takes record B\'s identity').toContain(after[0].entryId)
+    expect(after[1].id, 'R4-1: B is a different row from A').not.toBe(A)
+    expect(after[1].entryId, 'R4-1: B\'s row carries B\'s own saved identity').toBe(B)
+    expect(after.filter((r) => r.entryId === B), 'R4-1: exactly one row claims record B').toHaveLength(1)
+    expectDrawn(2)
+  })
+
   it('guard: replay of the SAME entry over its own REST row stays one row', async () => {
     activate(SID)
     await loadRest(SID, [savedRefusal(1, B, B_AT)])
