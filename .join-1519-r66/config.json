@@ -1,0 +1,12 @@
+{
+  "head": "fda3061fe2e6c5387ec163666dfccddd43c64dbc",
+  "base": "cedaf7df1778dd6d047b7dc9b064cec1601a863f",
+  "root": "/workspace/scratch/1519-join3",
+  "out_base": "/workspace/logs/settings-1519/r66/out-20261206-fda3061f",
+  "assets": "/workspace/scratch/1519-join3/.join-1519-r66",
+  "test_file": "pkg/gateway/browser_sessions_writers_test.go",
+  "head_test_sha256": "8392931d29b32c1ca23119e1cfd1ca168b627da65a3c837b2001adbae1930ab9",
+  "mutant_test_sha256": "ea216f4ae25467bab645335a1a37602a0bcaa9f57e88771e45f60726839d01ca",
+  "gated_by": "Team B lead exact GO 1519-r66; disk <=81%",
+  "copy_back": "logs/receipts only; root node_modules/ dist/ excluded; test source restored"
+}
