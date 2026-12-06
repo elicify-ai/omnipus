@@ -67,9 +67,21 @@ def check_node(named, prefix):
     except Exception as e: return str(e)
     return ""
 
+def installed_manifest_path():
+    """The manifest of the prefix this probe is installed in (P8 H1 ruling D):
+    <prefix>/lib/python/omnipus_document_probe/__main__.py -> <prefix>/manifest.json.
+    No caller selects a manifest; a copy outside that layout has none."""
+    here=pathlib.Path(__file__).resolve()
+    package,python_dir,lib=here.parents[0],here.parents[1],here.parents[2]
+    if (package.name,python_dir.name,lib.name)!=("omnipus_document_probe","python","lib"):
+        return None,f"probe is not installed under <prefix>/lib/python/omnipus_document_probe: {package}"
+    return here.parents[3]/"manifest.json",""
+
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument("--manifest",required=True); ap.add_argument("--format",choices=("all",)+FORMATS,default="all"); ns=ap.parse_args()
-    manifest_path=pathlib.Path(ns.manifest).resolve(); prefix=manifest_path.parent
+    ap=argparse.ArgumentParser(); ap.add_argument("--format",choices=("all",)+FORMATS,default="all"); ns=ap.parse_args()
+    manifest_path,problem=installed_manifest_path()
+    if problem: return fail("manifest",problem)
+    prefix=manifest_path.parent
     try: manifest=json.loads(manifest_path.read_text())
     except Exception as e: return fail("manifest",str(e))
     if manifest.get("revision") != prefix.name: return fail("manifest","revision/prefix mismatch")

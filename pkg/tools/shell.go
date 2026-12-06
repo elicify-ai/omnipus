@@ -521,8 +521,10 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 		return ErrorResult(cwdErr.Error())
 	}
 
-	// The document probe is an immutable first-party command whose manifest
-	// lives outside the agent work directory by design. Its filesystem access
+	// The document probe is an immutable first-party command; it names no
+	// path and finds its manifest from its own install location (P8 H1).
+	// The exemption matches only the exact published argv (founder Q28 A);
+	// any retyped variant takes the ordinary path. Its filesystem access
 	// is still confined by the per-turn kernel policy augmented below, and it
 	// is exempt from the ADR-092 D1/D3/D7/D8 machinery for the same reason it
 	// is exempt from guardCommand below: it is a fixed, non-attacker-

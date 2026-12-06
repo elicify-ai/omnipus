@@ -239,6 +239,12 @@ func VerifyAssets(prefix string, assets []Asset) error {
 	return nil
 }
 
-func ProbeArgv(layout Layout) []string {
-	return []string{"python", "-m", "omnipus_document_probe", "--manifest", layout.Manifest, "--format", "all"}
+// ProbeArgv is the published readiness command (P8 H1 ruling D, founder
+// Q28 A). It names no path: the probe finds the manifest from its own
+// install location, so a retyped or piped variant carries nothing the shell
+// guard refuses. -P keeps the working folder off the import path and -s
+// skips the user site folder, so neither can shadow the installed probe.
+// The bash tool's exact-string exemption matches only this argv.
+func ProbeArgv(Layout) []string {
+	return []string{"python", "-P", "-s", "-m", "omnipus_document_probe", "--format", "all"}
 }
