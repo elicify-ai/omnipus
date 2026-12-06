@@ -1,0 +1,5 @@
+HO3 SCOPE: all pre-existing assertions retained; exactly three pre-execution Round snapshots and ending-helper calls; all other content byte-identical
+TABLE-L SCOPE: all four case names and exact constants retained; other three case bodies byte-identical; exact multiset, route and no-extra assertions present
+pkg/agent/ho3_task_redirect_red_test.go: 509 lines, below file ceiling
+pkg/agent/stop_redirect_table_l_lines_test.go: 188 lines, below file ceiling
+SCOPE OK: exactly two tests, no production changes; static preservation only, runtime results remain OPEN

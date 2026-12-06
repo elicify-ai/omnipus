@@ -1,0 +1,3 @@
+RENAME ONLY: old -> new; entire test body and all other HO-3 content byte-identical
+TABLE-L SCOPE: same four subtest names, helper/constants/other subtests unchanged; L-6 placeholder now uses existing exact-line helper
+SCOPE OK: exactly two test files; no production changes

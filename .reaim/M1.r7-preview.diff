@@ -1,0 +1,10 @@
+--- unmodified/pkg/agent/stop_redirect_root.go
++++ PLANNED-ONLY/pkg/agent/stop_redirect_root.go
+@@ -194,7 +194,6 @@
+ 	if !pending.beginHandoff() {
+ 		logger.InfoCF("agent", "redirect: a Stop arrived before the new instruction started; it is not run",
+ 			map[string]any{"session_id": msg.SessionID})
+-		al.tellRedirectChat(msg, redirectStoppedBeforeRunLine)
+ 		return
+ 	}
+ 	if stopRedirectHandoffTestHook != nil {

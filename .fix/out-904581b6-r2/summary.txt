@@ -1,0 +1,41 @@
+# 904581b6b13afdf347085065c530fcff4d92656d - fix proof (redirect ends the task goal, CA ruling Q1 A)
+runner 2026-12-06T07:13:52Z slot=remote
+redirect-end-count3 exit=0
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.46s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.34s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.33s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.34s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.34s)
+ok  	github.com/elicify-ai/omnipus/pkg/agent	21.288s
+redirect-end-race-count3 exit=0
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (3.66s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.57s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.11s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.49s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.56s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.56s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.10s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.49s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.56s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.57s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.12s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.49s)
+ok  	github.com/elicify-ai/omnipus/pkg/agent	25.485s
+wider exit=1 pattern='Redirect|TaskRun|HO3|Steer|ReviveStopped|L4ExactWindow'
+wider PASS=315 FAIL=5
+--- FAIL: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt (20.23s)
+--- FAIL: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble (20.23s)
+--- FAIL: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive (20.23s)
+--- FAIL: TestRedirect1931_MainChatTypedInConnectorIsAnsweredThroughItsCapturedRequest (1.98s)
+--- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL (0.94s)
+FAIL	github.com/elicify-ai/omnipus/pkg/agent	145.948s
+vet exit=0
+SHA 904581b6b13afdf347085065c530fcff4d92656d
+end 2026-12-06T07:27:20Z

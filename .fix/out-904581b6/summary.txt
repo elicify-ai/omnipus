@@ -1,0 +1,16 @@
+# 904581b6b13afdf347085065c530fcff4d92656d - fix proof (redirect ends the task goal, CA ruling Q1 A)
+runner 2026-12-06T07:06:44Z slot=remote
+redirect-end-count3 exit=0
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.44s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.34s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.34s)
+--- PASS: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (2.35s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.34s)
+ok  	github.com/elicify-ai/omnipus/pkg/agent	21.322s

@@ -1,0 +1,19 @@
+old-red-count1: raw exit=1; top-level results={'FAIL': 3}
+OLD RED TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt: old-red-count1.log:768: --- FAIL: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt (0.45s)
+OLD RED TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble: old-red-count1.log:1536: --- FAIL: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble (0.34s)
+OLD RED TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive: old-red-count1.log:2304: --- FAIL: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive (0.35s)
+green-count3: raw exit=0; top-level results={'PASS': 9}
+GREEN green-count3.log:646: --- PASS: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt (0.44s)
+GREEN green-count3.log:1292: --- PASS: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble (0.34s)
+GREEN green-count3.log:1938: --- PASS: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive (0.35s)
+GREEN green-count3.log:2584: --- PASS: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt (0.34s)
+GREEN green-count3.log:3230: --- PASS: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble (0.34s)
+GREEN green-count3.log:3876: --- PASS: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive (0.35s)
+GREEN green-count3.log:4522: --- PASS: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt (0.34s)
+GREEN green-count3.log:5168: --- PASS: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble (0.35s)
+GREEN green-count3.log:5814: --- PASS: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive (0.35s)
+wider-count1: raw exit=1; top-level results={'PASS': 318, 'FAIL': 2}
+WIDER OPEN wider-count1.log:35910: --- FAIL: TestRedirect1931_MainChatTypedInConnectorIsAnsweredThroughItsCapturedRequest (1.98s)
+WIDER OPEN wider-count1.log:73426: --- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL (0.95s)
+vet: raw exit=0
+Receipt shape matches the requested proof; wider remains RED (two OPEN failures), not a product PASS.

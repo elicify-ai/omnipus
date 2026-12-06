@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.red/out-*/
+.fix/out-*/
+.reaim/out-*/

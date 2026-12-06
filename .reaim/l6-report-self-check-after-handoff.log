@@ -1,0 +1,13 @@
+Report format: 11 lines before evidence table; required model/head header and final Self-check rows present
+Saved result M-L6: exit 1 (recorded evidence, not a new test execution)
+Saved result restore-file: exit 0 (recorded evidence, not a new test execution)
+Saved result restored-l6: exit 1 (recorded evidence, not a new test execution)
+Saved result green-count3: exit 1 (recorded evidence, not a new test execution)
+Saved result wider-count1: exit 1 (recorded evidence, not a new test execution)
+Saved result vet: exit 0 (recorded evidence, not a new test execution)
+Saved result heavy: exit 1 (recorded evidence, not a new test execution)
+Named receipts: renamed PASS x3; actual L-6 RUN x3 and FAIL x3 at the no-extra L-1 assertion
+Wider receipts: {'PASS': 318, 'FAIL': 2}; exact two failing names match OPEN report
+Clean failure: one admitted request 3a800175-09be-4d48-9a44-e0101559b77a later withdrawn; exact L-6 comparison precedes failing no-extra assertion
+Mutant intended exact-text assertion observed; baseline still RED, so full mutation proof remains OPEN
+Static consistency checks complete: reports correctly say OPEN; this exit code is not a product PASS or an independent CHECK

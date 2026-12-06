@@ -1,0 +1,10 @@
+--- unmodified/pkg/agent/stop_redirect_turn_end.go
++++ PLANNED-ONLY/pkg/agent/stop_redirect_turn_end.go
+@@ -161,6 +161,7 @@
+ 		// then ended normally or with text.
+ 		logger.InfoCF("agent", "redirect: a person stopped the instruction's turn; its request is withdrawn", fields)
+ 		al.endMainRedirect(msg, mainID, requestID, mainRedirectStoppedLine, "")
++		al.tellRedirectChat(msg, mainRedirectStoppedLine)
+ 		return true
+ 	case read == redirectNotStopped && cause != nil && al.inboundRunContext().Err() != nil:
+ 		// Case 2: not stopped, shutting down. A pending request does not

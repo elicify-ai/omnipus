@@ -1,0 +1,135 @@
+=== RUN   TestStopRedirect2043_NoticeLinesMatchSpecTableL
+=== RUN   TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestStopRedirect2043_NoticeLinesMatchSpecTableLL-6_a_second_St874028010/001/home
+2026/12/06 08:24:13 INFO task: planning-status migration: completed tasks_remapped=0
+2026/12/06 08:24:13 INFO Landlock sandbox available backend=landlock-v6 abi_version=6
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSandbox backend selected[0m [36mbackend=[0mlandlock-v6 [36mcomponent=[0magent
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mPrompt guard initialized[0m [36mcomponent=[0magent [36mstrictness=[0mmedium
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRate limiter initialized[0m [36mcomponent=[0magent [36mmax_agent_llm_calls_per_hour=[0m0 [36mmax_agent_tool_calls_per_minute=[0m0
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mMemory write rate limiter initialized[0m [36mcomponent=[0magent [36mper_agent_per_minute=[0m60 [36mper_caller_per_minute=[0m600
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/06 08:24:13 INFO email tools: registered for agent agent_id=mia workspaces="" mailboxes=0
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=set_todos
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mbrowser pool ready — one Chrome per workspace, bounded by live memory[0m [36mcomponent=[0mbrowser [36midle_close_ttl=[0m15m0s [36mlaunch_floor=[0m"182 MB (assumed, macOS idle non-capturing — see PerBrowserCostBytes)" [36mprofile_root=[0m/tmp/omnipus-agent-pkg-test-home-1295162881/.omnipus/browser/profiles
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSession-messaging stores installed + tool surface re-wired[0m [36mcomponent=[0magent [36minbox_nil=[0mfalse [36mlifecycle_nil=[0mfalse
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mgoal: Stop paused the goal keeper for this session until the user sends a new message (the goal stays active)[0m [36mcanceller_channel=[0mtelegram.a [36mcomponent=[0mgoal [36msession_id=[0mmain-session-ws-1+mia
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRouted to explicit agent (dropdown)[0m [36magent_id=[0mmia [36mcomponent=[0magent [36msession_id=[0mmain-session-ws-1+mia [36mworkspace=[0m/tmp/TestStopRedirect2043_NoticeLinesMatchSpecTableLL-6_a_second_St874028010/001/home
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mProcessing message from telegram.a:telegram:42: Request 3a800175-09be-4d48-9a44-e0101559b77a from a sender on telegram.a. To ...[0m [36mchannel=[0mtelegram.a [36mchat_id=[0mtg-chat-42 [36mcomponent=[0magent [36msender_id=[0mtelegram:42 [36msession_key=[0m
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRouted to explicit agent (dropdown)[0m [36magent_id=[0mmia [36mcomponent=[0magent [36msession_id=[0mmain-session-ws-1+mia [36mworkspace=[0m/tmp/TestStopRedirect2043_NoticeLinesMatchSpecTableLL-6_a_second_St874028010/001/home
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRouted message[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mmatched_by=[0m [36mroute_agent=[0mmia [36mroute_channel=[0m [36mscope_key=[0magent:mia:session:main-session-ws-1+mia [36msession_key=[0magent:mia:session:main-session-ws-1+mia
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0mmia [36mchannel=[0mtelegram.a [36mchat_id=[0mtg-chat-42 [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0magent:mia:session:main-session-ws-1+mia [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0mmia-turn-1 [36muser_len=[0m291
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mauto-initialized hidden evidence repo[0m [36mcomponent=[0mgitevidence [36mdir=[0m/tmp/omnipus-agent-pkg-test-home-1295162881/.omnipus/workspaces/test-harness-default/work
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0mmia [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+2026/12/06 08:24:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestStopRedirect2043_NoticeLinesMatchSpecTableLL-6_a_second_St874028010/001/home/.omnipus/memories document_count=0
+2026/12/06 08:24:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestStopRedirect2043_NoticeLinesMatchSpecTableLL-6_a_second_St874028010/001/home/.omnipus/memories document_count=0
+2026/12/06 08:24:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/omnipus-agent-pkg-test-home-1295162881/.omnipus/workspaces/ws-1/.omnipus/memories document_count=0
+2026/12/06 08:24:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/omnipus-agent-pkg-test-home-1295162881/.omnipus/workspaces/ws-1/.omnipus/memories document_count=0
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mwireDelegationInjectors: workspace delegation graph unreadable — rendering fail-closed delegation block[0m [36merror=[0m[31m[1m"workspace: read delegation \"ws-1\": open /tmp/omnipus-agent-pkg-test-home-1295162881/.omnipus/workspaces/ws-1.json: no such file or directory"[0m[0m [36magent_id=[0mmia [36mcomponent=[0magent.env [36mworkspace_id=[0mws-1
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0mmia [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=AskUserQuestion
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=Skill
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=ToolSearch
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=append_file
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=bash
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_click
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_close_tab
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_evaluate
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_get_text
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_handle_dialog
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_handover
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_hover
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_list_tabs
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_navigate
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_open_tab
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_press_key
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_screenshot
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_select_option
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_snapshot
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_switch_tab
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_type
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=browser_wait
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=create_email_draft
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=create_plan
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=create_task
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=delegate
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=delete_task
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=download_email_attachment
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=edit_file
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=environment_setup
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=execute_plan
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=fetch_url
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=find_skills
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=get_goal
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=get_plan
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=get_task
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=goal_claim
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=grep
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=inspect_session
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=install_skill
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_base_create
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_configure
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_describe
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_edit
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_find
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_list
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_read
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=knowledge_restructure
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=library_list
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=library_read
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_agents
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_directory
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_email_attachments
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_jobs
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_mounts
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_secrets
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=list_tasks
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=message_parent
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=plan_correct
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=preview_document
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=read_email_attachment
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=read_file
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=read_inbox
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=read_message
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=recall_conversation
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=recall_memory
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=remember
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=reply
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=request_mount
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=request_secret
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=run_retrospective
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=run_task
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=search_email
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=search_web
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=send_email
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=send_file
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=set_goal
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=set_todos
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=show_to_user
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=stop_plan
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=update_plan
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=update_task
+2026/12/06 08:24:13 ERROR tools: no policy entry (global or agent) for tool; failing closed to deny tool=write_file
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0mmain-session-ws-1+mia [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m901
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0mmia [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m3 [36mmodel=[0mtest-model [36msession_key=[0magent:mia:session:main-session-ws-1+mia [36msource=[0mrunTurn [36mtools=[0m2 [36mtrace=[0mturn.llm.request [36mturn_id=[0mmia-turn-1
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0mmia [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m08:24:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0mmia [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mgoal: Stop paused the goal keeper for this session until the user sends a new message (the goal stays active)[0m [36mcanceller_channel=[0mtelegram.a [36mcomponent=[0mgoal [36msession_id=[0mmain-session-ws-1+mia
+[90m08:24:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: interrupt_received[0m [36magent_id=[0mmia [36mcomponent=[0meventbus [36mcontent_len=[0m0 [36mevent_kind=[0minterrupt_received [36mhint_len=[0m38 [36minterrupt_kind=[0mgraceful [36miteration=[0m1 [36mqueue_depth=[0m0 [36mrole=[0m [36msession_key=[0magent:mia:session:main-session-ws-1+mia [36msource=[0mInterrupt [36mtrace=[0mturn.interrupt.received [36mturn_id=[0mmia-turn-1
+    stop_redirect_window_r3t1_test.go:196: r3 diag: StopSession returned at +1.022574148s err=<nil>
+[90m08:24:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mredirect: a Stop arrived before the new instruction started; it is not run[0m [36mcomponent=[0magent [36msession_id=[0mmain-session-ws-1+mia
+    stop_redirect_window_r3t1_test.go:220: r3 diag: ending turn 1's call at +1.522107545s
+[90m08:24:15[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0mmia [36mcomponent=[0meventbus [36mduration_ms=[0m1520 [36mevent_kind=[0mturn_end [36mfinal_len=[0m0 [36miteration=[0m1 [36miterations_total=[0m1 [36msession_key=[0magent:mia:session:main-session-ws-1+mia [36msource=[0mrunTurn [36mstatus=[0maborted [36mtrace=[0mturn.end [36mturn_id=[0mmia-turn-1
+[90m08:24:15[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mredirect: a person stopped the instruction's turn; its request is withdrawn[0m [36mcomponent=[0magent [36mrequest_id=[0m3a800175-09be-4d48-9a44-e0101559b77a [36msession_id=[0mmain-session-ws-1+mia [36mstopped_by=[0mhuman:telegram:42
+    stop_redirect_table_l_lines_test.go:171: 
+        	Error Trace:	/workspace/scratch/l6-mutant-681876638-r2/pkg/agent/stop_redirect_table_l_lines_test.go:77
+        	            				/workspace/scratch/l6-mutant-681876638-r2/pkg/agent/stop_redirect_table_l_lines_test.go:171
+        	Error:      	Should be false
+        	Test:       	TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started
+        	Messages:   	exactly one line-message reaches the chat: {Channel:telegram.a ChatID:tg-chat-42 SessionID:main-session-ws-1+mia AgentID: WorkspaceID: Content:Your instruction was stopped. ReplyToMessageID: ProgressNotice:false SystemEntry:<nil> Operation: Return:<nil>}
+[90m08:24:15[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mBrowser manager connection shut down[0m [36magent_id=[0mws:test-harness-default [36mcomponent=[0mbrowser [36mcoordinator=[0mfalse
+--- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL (1.64s)
+    --- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started (1.63s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agent	1.669s
+FAIL

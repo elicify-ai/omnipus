@@ -1,0 +1,4 @@
+PRESERVED byte-identical pre-ending statements/assertions: TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt
+PRESERVED byte-identical pre-ending statements/assertions: TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble
+PRESERVED byte-identical pre-ending statements/assertions: TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive
+SCOPE OK: one test file, same six discovered tests, existing helpers and other tests byte-identical

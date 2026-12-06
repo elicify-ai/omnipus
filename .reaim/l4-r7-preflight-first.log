@@ -1,0 +1,9 @@
+Preparation guards: exact head/header/trap; output absent; no-GO refusal 64, non-remote refusal 75; no heavy client submitted
+/workspace/scratch/l4-redirect-end: all 15280 tracked hashes match 7788c035b702de29d1e24d23ed5ae65ce1449c22; harness=True
+Receipt instrument self-test: valid green and all three mutant shapes accepted; empty, failing-green and compile-only samples rejected. No Go command executed.
+M1: unique anchor, in-memory Go syntax valid, target=pkg/agent/stop_redirect_root.go, intended assertion=['table L: every owed notice must arrive as one message']; preview only, not applied
+M2: unique anchor, in-memory Go syntax valid, target=pkg/agent/stop_redirect_turn_end.go, intended assertion=['table L: exact owed notices, byte-exact and one each', 'table L: no notices beyond the exact owed set']; preview only, not applied
+M-ATTEMPT: unique anchor, in-memory Go syntax valid, target=pkg/agent/task_run_loop.go, intended assertion=["CA ruling Q1 A: no try used — the goal's Round is unchanged after the answering turn"]; preview only, not applied
+Saved pre-change RED confirmed: raw exit 1, three L-6 failures at the old one-notice assertion
+Report contract: final-head models header, both independent spec quotes, old/new/ruling mapping, OPEN results and final Self-check present
+READY ONLY: no l4-r7 Go test, vet, mutation or runner launched; no product PASS or independent AUDIT claimed

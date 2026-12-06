@@ -1,0 +1,27 @@
+M-L6: raw exit=1; top-level={'FAIL': 1}; L-6 RUN count=1
+MUTANT RED M-L6.log:136:         	Messages:   	table L: the line is sent as one message, byte-exact
+MUTANT RED M-L6.log:140: --- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL (1.64s)
+MUTANT RED M-L6.log:141:     --- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started (1.64s)
+Product restore cmp exit=0
+restored-l6: raw exit=1; top-level={'FAIL': 1}; L-6 RUN count=1
+green-count3: raw exit=1; top-level={'PASS': 3, 'FAIL': 3}; L-6 RUN count=3
+GREEN green-count3.log:646: --- PASS: TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped (0.45s)
+GREEN green-count3.log:1011: === RUN   TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started
+GREEN green-count3.log:1789: --- PASS: TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped (0.34s)
+GREEN green-count3.log:2153: === RUN   TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started
+GREEN green-count3.log:2931: --- PASS: TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped (0.35s)
+GREEN green-count3.log:3295: === RUN   TestStopRedirect2043_NoticeLinesMatchSpecTableL/L-6:_a_second_Stop_before_the_instruction_started
+wider-count1: raw exit=1; top-level={'PASS': 318, 'FAIL': 2}; L-6 RUN count=1
+WIDER OPEN wider-count1.log:35911: --- FAIL: TestRedirect1931_MainChatTypedInConnectorIsAnsweredThroughItsCapturedRequest (1.97s)
+WIDER OPEN wider-count1.log:73557: --- FAIL: TestStopRedirect2043_NoticeLinesMatchSpecTableL (2.47s)
+vet raw exit=0
+PROOF MISMATCH: Restored L-6 must return raw exit 0
+PROOF MISMATCH: Restored L-6 not green
+PROOF MISMATCH: green-count3 must return raw exit 0
+PROOF MISMATCH: Named tests did not each pass all three executions
+PROOF MISMATCH: L-6 did not PASS all three repetitions
+PROOF MISMATCH: green-count3 has a failure or skip
+PROOF MISMATCH: Wider has an unexpected failure set: ['TestRedirect1931_MainChatTypedInConnectorIsAnsweredThroughItsCapturedRequest', 'TestStopRedirect2043_NoticeLinesMatchSpecTableL']
+PROOF MISMATCH: Renamed/table-L tests not green in wider run
+PROOF MISMATCH: L-6 not green in wider run
+Receipt mismatch: investigate without weakening the spec oracle.

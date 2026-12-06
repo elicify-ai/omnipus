@@ -1,0 +1,15 @@
+l6-current: all 15280 tracked-file hashes match 6818766383499bc3b3704df3daaf8c95ad9d3b50
+Traceback (most recent call last):
+  File "/workspace/scratch/l4-redirect-end/.reaim/l6-bind-trees.py", line 28, in <module>
+    actual = digest(root / rel)
+             ^^^^^^^^^^^^^^^^^^
+  File "/workspace/scratch/l4-redirect-end/.reaim/l6-bind-trees.py", line 13, in digest
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+                          ^^^^^^^^^^^^^^^^^
+  File "/home/dev/.local/share/mise/installs/python/3.12.7/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/home/dev/.local/share/mise/installs/python/3.12.7/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/l6-mutant-681876638/.claude/AGENTS.md'

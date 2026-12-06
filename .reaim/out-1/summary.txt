@@ -1,0 +1,9 @@
+current commit 099995d80561a659a8a3aa4a4d2aba4a144523b1; old product d161f5626966615a64442a36b88e6a5ce3b6f7e1 plus identical re-aimed test file
+binding-before exit=0
+old-red-count1 exit=1
+green-count3 exit=0
+wider-count1 exit=1
+vet exit=0
+binding-after exit=0
+proof-shape exit=0 (not a product-suite verdict)
+runner finished 2026-12-06T07:51:59Z

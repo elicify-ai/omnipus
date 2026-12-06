@@ -1,0 +1,13 @@
+commit 6818766383499bc3b3704df3daaf8c95ad9d3b50
+Author:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+AuthorDate: Sun Dec 6 08:06:59 2026 +0000
+Commit:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+CommitDate: Sun Dec 6 08:06:59 2026 +0000
+
+    test(l4): name the one-turn HO-3 case and drive the real L-6 wait
+    
+    CA-approved test rename only, not a removed case. Replace the stale L-6 BLOCKED placeholder using the existing R3T1 redirectOrdinarySession arrangement; require table L exact wording through the unchanged notice helper, no new turn and no transcript write. Oracle: spec 00a3b7086 table L row L-6 and FR-036. No production changes.
+
+ pkg/agent/ho3_task_redirect_red_test.go       |  2 +-
+ pkg/agent/stop_redirect_table_l_lines_test.go | 40 +++++++++++++++++++++------
+ 2 files changed, 33 insertions(+), 9 deletions(-)

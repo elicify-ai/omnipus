@@ -1,0 +1,2 @@
+commit 6818766383499bc3b3704df3daaf8c95ad9d3b50; isolated M-L6 copy /tmp/l6-mutant-681876638; no committed product mutation
+binding-before exit=1

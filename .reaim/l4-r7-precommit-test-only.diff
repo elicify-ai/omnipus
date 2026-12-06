@@ -1,0 +1,138 @@
+diff --git a/pkg/agent/ho3_task_redirect_red_test.go b/pkg/agent/ho3_task_redirect_red_test.go
+index e4db1787b..f62436837 100644
+--- a/pkg/agent/ho3_task_redirect_red_test.go
++++ b/pkg/agent/ho3_task_redirect_red_test.go
+@@ -217,7 +217,7 @@ func ho3PlainStopEndingControl(t *testing.T) *task.Task {
+ // ho3RequirePlainStopEnding replaces only the stale Done-through-Judge ending
+ // of T1/T5/T6. CA ruling Q1 A (2026-12-06, line 11): after the one answering
+ // turn the task ends as a plain Stop, with the held reason, no try or Judge.
+-func ho3RequirePlainStopEnding(t *testing.T, al *AgentLoop, tk, control *task.Task, judge *b6ScriptedJudge) {
++func ho3RequirePlainStopEnding(t *testing.T, al *AgentLoop, tk, control *task.Task, judge *b6ScriptedJudge, roundBefore int) {
+ 	t.Helper()
+ 	require.Eventually(t, func() bool {
+ 		cur, err := al.taskStore.Get(tk.ID)
+@@ -233,6 +233,10 @@ func ho3RequirePlainStopEnding(t *testing.T, al *AgentLoop, tk, control *task.Ta
+ 		"CA ruling Q1 A: after the one answering turn, same stop reason as the plain-Stop control")
+ 	require.Equal(t, control.AttemptCount, ended.AttemptCount,
+ 		"CA ruling Q1 A: the answering turn uses no attempt, as with the plain-Stop control")
++	// Inner goal tries have their own counter; unchanged AttemptCount alone
++	// cannot catch spendInnerTry. The baseline precedes the run and redirect.
++	require.Equal(t, roundBefore, taskGoalRecordOf(t, tk.ID).Round,
++		"CA ruling Q1 A: no try used — the goal's Round is unchanged after the answering turn")
+ 	require.Zero(t, judge.callCount(), "CA ruling Q1 A: no Judge round after the answering turn")
+ }
+ 
+@@ -249,6 +253,7 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t
+ 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
+ 	judgeInst.Provider = judge
+ 	tk := newRunLoopTask(t, al, nil)
++	roundBefore := taskGoalRecordOf(t, tk.ID).Round // snapshot before the run or redirect can spend a try
+ 
+ 	sid := ho3StartRedirectedTask(t, al, worker, tk)
+ 	_ = sid
+@@ -275,7 +280,7 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t
+ 
+ 	// Q1 A: once the instruction has its one answering turn, the task ends
+ 	// exactly as the plain-Stop control; the old goal is not judged.
+-	ho3RequirePlainStopEnding(t, al, tk, control, judge)
++	ho3RequirePlainStopEnding(t, al, tk, control, judge, roundBefore)
+ }
+ 
+ // T5, task half — HO-3/HO-14: the saved redirect instruction shows live as
+@@ -297,6 +302,7 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
+ 	}}
+ 	al.SetAddressDeps(pub)
+ 	tk := newRunLoopTask(t, al, nil)
++	roundBefore := taskGoalRecordOf(t, tk.ID).Round // snapshot before the run or redirect can spend a try
+ 
+ 	sid := ho3StartRedirectedTask(t, al, worker, tk)
+ 	worker.awaitCall(t, 2, 20*time.Second) // the revive dispatched: the save (and the live show) precede it
+@@ -326,7 +332,7 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
+ 
+ 	// Q1 A: the answering turn ends at the plain Stop's ending, not Done
+ 	// through a Judge round on the old goal.
+-	ho3RequirePlainStopEnding(t, al, tk, control, judge)
++	ho3RequirePlainStopEnding(t, al, tk, control, judge, roundBefore)
+ }
+ 
+ // T6 — HO-3, scheduled half: WHILE the answering turn runs, a redirected
+@@ -348,6 +354,7 @@ func TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsS
+ 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
+ 	judgeInst.Provider = judge
+ 	tk := newRunLoopTask(t, al, nil)
++	roundBefore := taskGoalRecordOf(t, tk.ID).Round // snapshot before the run or redirect can spend a try
+ 
+ 	sid := ho3StartRedirectedTask(t, al, worker, tk)
+ 	before := taskGoalRecordOf(t, tk.ID)
+@@ -373,7 +380,7 @@ func TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsS
+ 	worker.letContinueRun() // only the ending step may finish the answering turn
+ 	// Q1 A: the answering turn ends at the plain Stop's ending, not Done
+ 	// through a Judge round on the old goal.
+-	ho3RequirePlainStopEnding(t, al, tk, control, judge)
++	ho3RequirePlainStopEnding(t, al, tk, control, judge, roundBefore)
+ }
+ 
+ // T7 — GUARD (passes on both heads): a plain Stop with no redirect still
+diff --git a/pkg/agent/stop_redirect_table_l_lines_test.go b/pkg/agent/stop_redirect_table_l_lines_test.go
+index 4d14b4d9c..8b682f06a 100644
+--- a/pkg/agent/stop_redirect_table_l_lines_test.go
++++ b/pkg/agent/stop_redirect_table_l_lines_test.go
+@@ -57,24 +57,28 @@ const (
+ 	lineL6  = "Stopped. Your instruction was not run."
+ )
+ 
+-// stopRedirectTableLNotice requires the one notice the chat receives for the
+-// redirected instruction to be EXACTLY the given line, on the redirect's own
+-// route. Byte-exact: the spec sends each line as one message, sentences
+-// joined by single spaces — any prefix, suffix or different assembly is a
+-// defect against table L, not a tolerance question.
+-func stopRedirectTableLNotice(t *testing.T, f *addrFixture, mID string, want string) {
++// stopRedirectTableLNotice requires exactly the owed notices, each byte-exact
++// and on the redirect's own route. CA ruling 2026-12-06 10:20Z (message
++// 1579078698722926593): two instructions owe one L-1 (FR-033) plus one L-6
++// (FR-036), no extras. Their relative order is not specified; neither notice
++// may be missing, duplicated, prefixed, suffixed or split across messages.
++func stopRedirectTableLNotice(t *testing.T, f *addrFixture, mID string, want ...string) {
+ 	t.Helper()
+-	var out bus.OutboundMessage
+-	require.Eventually(t, func() bool {
+-		var got bool
+-		out, got = addrDrainOutbound(f.bus)
+-		return got
+-	}, 10*time.Second, 20*time.Millisecond, "the chat must be told the turn's end with the table-L line")
+-	require.Equal(t, [3]string{connInst, chat1931, mID}, [3]string{out.Channel, out.ChatID, out.SessionID},
+-		"the table-L notice goes to the chat that typed the redirect, on the redirect's session")
+-	require.Equal(t, want, out.Content, "table L: the line is sent as one message, byte-exact")
++	gotLines := make([]string, 0, len(want))
++	for range want {
++		var out bus.OutboundMessage
++		require.Eventually(t, func() bool {
++			var got bool
++			out, got = addrDrainOutbound(f.bus)
++			return got
++		}, 10*time.Second, 20*time.Millisecond, "table L: every owed notice must arrive as one message")
++		require.Equal(t, [3]string{connInst, chat1931, mID}, [3]string{out.Channel, out.ChatID, out.SessionID},
++			"the table-L notice goes to the chat that typed the redirect, on the redirect's session")
++		gotLines = append(gotLines, out.Content)
++	}
++	require.ElementsMatch(t, want, gotLines, "table L: exact owed notices, byte-exact and one each")
+ 	extra, more := addrDrainOutbound(f.bus)
+-	require.False(t, more, "exactly one line-message reaches the chat: %+v", extra)
++	require.False(t, more, "table L: no notices beyond the exact owed set: %+v", extra)
+ }
+ 
+ func TestStopRedirect2043_NoticeLinesMatchSpecTableL(t *testing.T) {
+@@ -166,9 +170,11 @@ func TestStopRedirect2043_NoticeLinesMatchSpecTableL(t *testing.T) {
+ 		require.NoError(t, r3StopWithLingeringTurn(t, f, p, m, "person-2043", zero),
+ 			"FR-036: the second Stop is accepted while the redirect waits")
+ 		r3AwaitRedirectOutcome(t, errCh)
++		await1931Requests(t, f.al) // join both instructions' notice publishers before counting extras
+ 
+-		// Oracle: spec 00a3b7086, table L row L-6 (not the product constant).
+-		stopRedirectTableLNotice(t, f, m.ID, lineL6)
++		// Independent oracles: FR-033 owes L-1 for the started instruction;
++		// FR-036/table L owes L-6 for the waiting one. CA 10:20Z: one each.
++		stopRedirectTableLNotice(t, f, m.ID, lineL1, lineL6)
+ 		require.Never(t, func() bool { return p.count() > 1 },
+ 			500*time.Millisecond, 50*time.Millisecond,
+ 			"FR-036: the dropped instruction starts no new provider turn")

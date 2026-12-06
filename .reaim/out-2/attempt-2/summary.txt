@@ -1,0 +1,11 @@
+commit 6818766383499bc3b3704df3daaf8c95ad9d3b50; isolated M-L6 copy /workspace/scratch/l6-mutant-681876638-r2; no committed product mutation
+binding-before exit=0
+M-L6 exit=1
+restore-file cmp exit=0
+restored-l6 exit=1
+green-count3 exit=1
+wider-count1 exit=1
+vet exit=0
+binding-after exit=0
+proof-shape exit=1 (not a product-suite verdict)
+runner finished 2026-12-06T08:27:52Z

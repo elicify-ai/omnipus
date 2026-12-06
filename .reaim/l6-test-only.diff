@@ -1,0 +1,70 @@
+diff --git a/pkg/agent/ho3_task_redirect_red_test.go b/pkg/agent/ho3_task_redirect_red_test.go
+index 8f848b53d..e4db1787b 100644
+--- a/pkg/agent/ho3_task_redirect_red_test.go
++++ b/pkg/agent/ho3_task_redirect_red_test.go
+@@ -339,7 +339,7 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
+ // Scope note: this test drives the run-level redirect decision
+ // (task_run_loop.go::finishRunTurn) that the task-chat and scheduled-run
+ // halves share; the calendar trigger itself stays HO-3's hands-on row.
+-func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *testing.T) {
++func TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped(t *testing.T) {
+ 	control := ho3PlainStopEndingControl(t)
+ 	worker := newHO3Worker().holdContinuationFrom(2) // original assertions observe the answering turn still running
+ 	defer worker.letContinueRun()
+diff --git a/pkg/agent/stop_redirect_table_l_lines_test.go b/pkg/agent/stop_redirect_table_l_lines_test.go
+index 343b0ae2d..4d14b4d9c 100644
+--- a/pkg/agent/stop_redirect_table_l_lines_test.go
++++ b/pkg/agent/stop_redirect_table_l_lines_test.go
+@@ -28,10 +28,10 @@ package agent
+ //   - L-2: the loop shuts down while the redirected turn is inside the model
+ //     call (FR-034 case 2). A safety timer opens the provider gate after 2s so
+ //     the arrange can never hang the suite on a Close that waits.
+-//   - L-6: a second Stop in the window between claim and turn registration —
+-//     see the BLOCKED subtest: the release head has no seam that holds the
+-//     redirect inside that window, so the subtest refuses loudly instead of
+-//     pretending to pin it (FR-036).
++//   - L-6: a second Stop during the registered redirect wait (FR-036), driven
++//     through redirectOrdinarySession using the R3T1 lingering-call fixture.
++//     The instruction is dropped before its capture/write/turn; table L fixes
++//     the exact notice independently of the product's message constant.
+ //
+ // On the release head every notice for these cases is the L-0 text
+ // ("Redirect was not applied: …"), so each drivable subtest is red below for
+@@ -150,9 +150,33 @@ func TestStopRedirect2043_NoticeLinesMatchSpecTableL(t *testing.T) {
+ 	})
+ 
+ 	t.Run("L-6: a second Stop before the instruction started", func(t *testing.T) {
+-		t.Fatal("BLOCKED: the release head has no seam that holds the redirect between " +
+-			"claim and turn registration (the window FR-036/L-6 rule about), so the L-6 line " +
+-			"cannot be arranged deterministically here — required by spec 00a3b7086 table L. " +
+-			"The fix round must expose the window (or land its own hook) for this pin to drive.")
++		f, _ := bound1931Fixture(t)
++		m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
++		require.NoError(t, err)
++		p := newR3StopAwareProvider(t, f.al)
++		t.Cleanup(p.open) // release a lingering provider call even if an arrange assertion fails
++		zero := time.Now()
++		const droppedInstruction = "L6 table pin: this waiting instruction must never run"
++
++		// Use the real redirect entry for both instructions: it registers the
++		// pending wait before its own Stop. Turn 1's uncancellable provider call
++		// keeps that wait open until the person's second Stop has reached it.
++		r3StartFirstRedirect(t, f, p, m.ID, "L6 table pin: first instruction")
++		errCh := r3StartSecondRedirect(t, f, m.ID, droppedInstruction)
++		require.NoError(t, r3StopWithLingeringTurn(t, f, p, m, "person-2043", zero),
++			"FR-036: the second Stop is accepted while the redirect waits")
++		r3AwaitRedirectOutcome(t, errCh)
++
++		// Oracle: spec 00a3b7086, table L row L-6 (not the product constant).
++		stopRedirectTableLNotice(t, f, m.ID, lineL6)
++		require.Never(t, func() bool { return p.count() > 1 },
++			500*time.Millisecond, 50*time.Millisecond,
++			"FR-036: the dropped instruction starts no new provider turn")
++		entries, err := f.al.GetSessionStore().ReadTranscript(m.ID)
++		require.NoError(t, err)
++		for _, entry := range entries {
++			require.NotContains(t, entry.Content, droppedInstruction,
++				"FR-036: the waiting instruction is dropped before any transcript write")
++		}
+ 	})
+ }

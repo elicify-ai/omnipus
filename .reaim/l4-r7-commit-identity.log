@@ -1,0 +1,9 @@
+commit 7788c035b702de29d1e24d23ed5ae65ce1449c22
+Author:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+AuthorDate: Sun Dec 6 10:33:07 2026 +0000
+Commit:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+CommitDate: Sun Dec 6 10:33:07 2026 +0000
+
+    test(l4): count both redirect notices and pin unchanged goal rounds
+    
+    Follow CA ruling 1579078698722926593: the started instruction owes exact L-1 and the waiting instruction exact L-6, one each and no extras. Preserve all prior HO-3 checks and assert the goal Round against its pre-execution snapshot in T1, T5 and T6. Runtime proof awaits GO l4-r7; no production edits.

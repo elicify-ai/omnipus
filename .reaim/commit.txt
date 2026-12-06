@@ -1,0 +1,12 @@
+commit 099995d80561a659a8a3aa4a4d2aba4a144523b1
+Author:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+AuthorDate: Sun Dec 6 07:41:50 2026 +0000
+Commit:     Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com>
+CommitDate: Sun Dec 6 07:41:50 2026 +0000
+
+    test(l4): re-aim three HO-3 endings to the one-turn Stop ruling
+    
+    Lead-authorized reconciliation with CA ruling Q1 A: preserve the first-prompt, live-bubble, and running-goal assertions; after the answering turn require the real plain-Stop control ending and no Judge round. Hold the scheduled answering call until its original in-progress assertions complete. No production changes.
+
+ pkg/agent/ho3_task_redirect_red_test.go | 76 +++++++++++++++++++++++----------
+ 1 file changed, 53 insertions(+), 23 deletions(-)

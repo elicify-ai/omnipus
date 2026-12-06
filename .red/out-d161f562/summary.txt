@@ -1,0 +1,25 @@
+# d161f5626966615a64442a36b88e6a5ce3b6f7e1 - RED proof at the redirect-end RED commit: cases 1-2 (task chat / scheduled run chat redirect) expected FAIL for the goal-loop + Judge-round reason, cases 3-4 (plain-Stop control / refused answering turn) expected PASS; -count=3
+red-count3 exit=1
+--- FAIL: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.40s)
+--- FAIL: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.34s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.01s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.33s)
+--- FAIL: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.34s)
+--- FAIL: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.34s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.02s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.33s)
+--- FAIL: TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.34s)
+--- FAIL: TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid (0.34s)
+--- PASS: TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound (0.01s)
+--- PASS: TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid (2.33s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agent	9.140s
+FAIL
+    redirect_end_task_goal_red_test.go:346: 
+    redirect_end_task_goal_red_test.go:356: 
+    redirect_end_task_goal_red_test.go:346: 
+    redirect_end_task_goal_red_test.go:356: 
+    redirect_end_task_goal_red_test.go:346: 
+    redirect_end_task_goal_red_test.go:356: 
+vet exit=0
+done

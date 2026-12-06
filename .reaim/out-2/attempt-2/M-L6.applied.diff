@@ -1,0 +1,11 @@
+--- /workspace/scratch/l4-redirect-end/.reaim/out-2/attempt-2/M-L6.original.go	2026-12-06 08:19:51.816187758 +0000
++++ /workspace/scratch/l6-mutant-681876638-r2/pkg/agent/stop_redirect_turn_end.go	2026-12-06 08:19:51.852187757 +0000
+@@ -30,7 +30,7 @@
+ 	mainRedirectNotFinishedLine   = "Your instruction did not finish."
+ 	mainRedirectSendAgainLine     = "Send it again."
+ 	mainRedirectNotWithdrawnLine  = "It could not be withdrawn, so an answer may still arrive here."
+-	redirectStoppedBeforeRunLine  = "Stopped. Your instruction was not run."
++	redirectStoppedBeforeRunLine  = "Stopped. Your instruction was run."
+ 	mainRedirectStoppedByAgent    = "An agent stopped it."
+ 	mainRedirectStoppedByOmnipus  = "It was stopped automatically."
+ 	mainRedirectNoReasonGivenLine = "No reason was given."

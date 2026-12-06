@@ -1,0 +1,128 @@
+diff --git a/pkg/agent/ho3_task_redirect_red_test.go b/pkg/agent/ho3_task_redirect_red_test.go
+index d10fd366d..8f848b53d 100644
+--- a/pkg/agent/ho3_task_redirect_red_test.go
++++ b/pkg/agent/ho3_task_redirect_red_test.go
+@@ -204,12 +204,45 @@ func ho3StartRedirectedTask(t *testing.T, al *AgentLoop, worker *ho3Worker, tk *
+ 	return running.SessionID
+ }
+ 
++// ho3PlainStopEndingControl uses the same ExecuteTask entry as the three
++// HO-3 runs below. Ruling Q1 A derives their ending from a real plain Stop,
++// not from copied status/reason constants (redirect_end_task_goal_red_test.go).
++func ho3PlainStopEndingControl(t *testing.T) *task.Task {
++	t.Helper()
++	return rePlainStopControl(t, func(al *AgentLoop, tk *task.Task) error {
++		return al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil)
++	})
++}
++
++// ho3RequirePlainStopEnding replaces only the stale Done-through-Judge ending
++// of T1/T5/T6. CA ruling Q1 A (2026-12-06, line 11): after the one answering
++// turn the task ends as a plain Stop, with the held reason, no try or Judge.
++func ho3RequirePlainStopEnding(t *testing.T, al *AgentLoop, tk, control *task.Task, judge *b6ScriptedJudge) {
++	t.Helper()
++	require.Eventually(t, func() bool {
++		cur, err := al.taskStore.Get(tk.ID)
++		return err == nil && task.IsTerminal(cur.Status)
++	}, 20*time.Second, 100*time.Millisecond,
++		"CA ruling Q1 A: the task ends after the one answering turn")
++	waitExecutorRunsDone(t, al.taskExecutor)
++	ended, err := al.taskStore.Get(tk.ID)
++	require.NoError(t, err, "read the task after the answering turn ended")
++	require.Equal(t, control.Status, ended.Status,
++		"CA ruling Q1 A: after the one answering turn, same status as the plain-Stop control")
++	require.Equal(t, control.Result, ended.Result,
++		"CA ruling Q1 A: after the one answering turn, same stop reason as the plain-Stop control")
++	require.Equal(t, control.AttemptCount, ended.AttemptCount,
++		"CA ruling Q1 A: the answering turn uses no attempt, as with the plain-Stop control")
++	require.Zero(t, judge.callCount(), "CA ruling Q1 A: no Judge round after the answering turn")
++}
++
+ // T1 — HO-3, task chat: stop a task-origin session, then redirect it with an
+ // instruction. The revived run's FIRST provider call has the instruction as
+ // its LAST user message, with no task text after it. RED on the broken head:
+ // the revived run's first turn sends the whole task text again, so the
+ // instruction never reaches the model.
+ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t *testing.T) {
++	control := ho3PlainStopEndingControl(t)
+ 	worker := newHO3Worker()
+ 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+ 	ho3WireTaskRedirectDeps(t, al)
+@@ -240,12 +273,9 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t
+ 			"HO-3: nothing may follow the person's instruction carrying the task text again (message %d after the instruction)", i)
+ 	}
+ 
+-	// Fixture guard: the continuation finishes cleanly through the real Judge,
+-	// so the test never ends mid-run.
+-	require.Eventually(t, func() bool {
+-		cur, err := al.taskStore.Get(tk.ID)
+-		return err == nil && cur.Status == task.StatusDone
+-	}, 20*time.Second, 100*time.Millisecond, "arrange: the continuation claims met and the Judge confirms")
++	// Q1 A: once the instruction has its one answering turn, the task ends
++	// exactly as the plain-Stop control; the old goal is not judged.
++	ho3RequirePlainStopEnding(t, al, tk, control, judge)
+ }
+ 
+ // T5, task half — HO-3/HO-14: the saved redirect instruction shows live as
+@@ -256,6 +286,7 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t
+ // path (reviveStoppedSession → appendSteeredInstruction), so this test pins
+ // both halves' shared code.
+ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *testing.T) {
++	control := ho3PlainStopEndingControl(t)
+ 	worker := newHO3Worker()
+ 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+ 	ho3WireTaskRedirectDeps(t, al)
+@@ -293,25 +324,25 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
+ 	require.Len(t, hits, 1,
+ 		"HO-3: the saved instruction must show live in the task chat as the person's bubble, exactly once — not only after a reload")
+ 
+-	// Fixture guard: the continuation finishes cleanly.
+-	require.Eventually(t, func() bool {
+-		cur, err := al.taskStore.Get(tk.ID)
+-		return err == nil && cur.Status == task.StatusDone
+-	}, 20*time.Second, 100*time.Millisecond, "arrange: the continuation claims met and the Judge confirms")
++	// Q1 A: the answering turn ends at the plain Stop's ending, not Done
++	// through a Judge round on the old goal.
++	ho3RequirePlainStopEnding(t, al, tk, control, judge)
+ }
+ 
+-// T6 — HO-3, scheduled half: a scheduled task chat that gets a redirect
+-// stays in progress with its goal active. It does not end Failed, shows no
+-// "Goal not met … 0 of 20 tries" line (the goal_outcome entry is that
+-// card's only data source), and its try count is unchanged. RED on the
+-// broken head: the redirect's own Stop ends the run's task Failed and its
+-// goal with it (finishRunTurn read every stopped turn as final).
++// T6 — HO-3, scheduled half: WHILE the answering turn runs, a redirected
++// scheduled task chat stays in progress with its goal active. It shows no
++// "Goal not met … 0 of 20 tries" line and uses no try. AFTER that turn, Q1 A
++// ends it as a plain Stop. The original broken head ended the task and goal
++// before the answering turn; that must still fail the unchanged running-turn
++// assertions below.
+ //
+ // Scope note: this test drives the run-level redirect decision
+ // (task_run_loop.go::finishRunTurn) that the task-chat and scheduled-run
+ // halves share; the calendar trigger itself stays HO-3's hands-on row.
+ func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *testing.T) {
+-	worker := newHO3Worker()
++	control := ho3PlainStopEndingControl(t)
++	worker := newHO3Worker().holdContinuationFrom(2) // original assertions observe the answering turn still running
++	defer worker.letContinueRun()
+ 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
+ 	ho3WireTaskRedirectDeps(t, al)
+ 	judge := &b6ScriptedJudge{metFromCall: 1, reason: "HO3 judge"}
+@@ -339,11 +370,10 @@ func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *test
+ 	require.Equal(t, before.Round, after.Round,
+ 		"HO-3 scheduled: the redirect uses no try — the goal's try count is unchanged")
+ 
+-	// Fixture guard: the continuation finishes cleanly.
+-	require.Eventually(t, func() bool {
+-		cur, err := al.taskStore.Get(tk.ID)
+-		return err == nil && cur.Status == task.StatusDone
+-	}, 20*time.Second, 100*time.Millisecond, "arrange: the continuation claims met and the Judge confirms")
++	worker.letContinueRun() // only the ending step may finish the answering turn
++	// Q1 A: the answering turn ends at the plain Stop's ending, not Done
++	// through a Judge round on the old goal.
++	ho3RequirePlainStopEnding(t, al, tk, control, judge)
+ }
+ 
+ // T7 — GUARD (passes on both heads): a plain Stop with no redirect still

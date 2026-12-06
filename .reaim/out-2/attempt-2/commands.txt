@@ -1,0 +1,5 @@
+MUTANT: CGO_ENABLED=0 go test -tags goolm,stdjson -p 1 -timeout 60m -run ^TestStopRedirect2043_NoticeLinesMatchSpecTableL$/^L-6: -count=1 -v ./pkg/agent/ (in /workspace/scratch/l6-mutant-681876638-r2)
+RESTORED: CGO_ENABLED=0 go test -tags goolm,stdjson -p 1 -timeout 60m -run ^TestStopRedirect2043_NoticeLinesMatchSpecTableL$/^L-6: -count=1 -v ./pkg/agent/ (in /workspace/scratch/l6-mutant-681876638-r2)
+GREEN: CGO_ENABLED=0 go test -tags goolm,stdjson -p 1 -timeout 60m -run ^(TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped|TestStopRedirect2043_NoticeLinesMatchSpecTableL)$ -count=3 -v ./pkg/agent/ (in /workspace/scratch/l4-redirect-end)
+WIDER: CGO_ENABLED=0 go test -tags goolm,stdjson -p 1 -timeout 60m -run Redirect|TaskRun|HO3|Steer|ReviveStopped|L4ExactWindow -count=1 -v ./pkg/agent/ (in /workspace/scratch/l4-redirect-end)
+VET: CGO_ENABLED=0 go vet -tags goolm,stdjson -p 1 ./pkg/agent/ (in /workspace/scratch/l4-redirect-end)
