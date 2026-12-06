@@ -1427,6 +1427,9 @@ func (te *TaskExecutor) dispatchLaunchedTask(rec *session.LifecycleRecord, execu
 	// this run's first turn (task_revived_instruction.go).
 	runCtx := withRevivedTaskInstruction(withTaskExecution(context.Background(), execution),
 		te.takeRevivedInstruction(rec.SessionID, rec.Generation))
+	// A redirect's revive marks this run as its one answering turn
+	// (task_redirect_stop.go).
+	runCtx = withRedirectAnswer(runCtx, te.takeRedirectAnswer(rec.SessionID, rec.Generation))
 	taskCtx, cancel := context.WithCancel(runCtx)
 	te.running[t.ID] = &taskSlot{cancel: cancel}
 	te.mu.Unlock()

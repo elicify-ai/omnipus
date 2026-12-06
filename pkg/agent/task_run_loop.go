@@ -167,9 +167,18 @@ func (te *TaskExecutor) executeTaskRun(
 	if instruction := revivedTaskInstructionFrom(ctx); instruction != "" && !externalCLI {
 		prompt = instruction
 	}
+	redirect := redirectAnswerFrom(ctx)
 	for {
 		state.turns++
 		resp, err := turn(prompt)
+		// CA ruling Q1 A: a redirect's one answering turn is the whole
+		// continuation; the task then ends as the redirect's Stop would have.
+		// A stopped answering turn is a Stop (or a new redirect) of its own
+		// and goes through finishRunTurn's stopped-turn decision.
+		if redirect != nil && (err == nil || TranslateTurnError(err).Code != CodeTurnCanceled) {
+			te.endAfterRedirectAnswer(t, taskSessionID, resp, err, logSuffix, run, state, redirect)
+			return ""
+		}
 		step, next, redispatch := te.finishRunTurn(ctx, t, taskSessionID, resp, err, logSuffix, run, state)
 		switch step {
 		case runStepContinue:
@@ -349,21 +358,7 @@ func (te *TaskExecutor) finishRunTurn(
 		return te.failedRunStep(ctx, t, taskSessionID, "execution error: "+plain, run)
 	}
 
-	// #1999 (ruling C): an external-CLI turn already saved its answer, one row
-	// per output segment (external_dispatch.go::drainExternalRun); saving it
-	// again here showed it twice after a reload. Native runs are unchanged.
-	if taskSessionID != "" && resp != "" && sessStore != nil && !state.externalCLI {
-		if appendErr := sessStore.AppendTranscriptStrict(taskSessionID, session.TranscriptEntry{
-			ID:        fmt.Sprintf("%s-response-%d", t.ID, state.turns),
-			Role:      "assistant",
-			Content:   resp,
-			Timestamp: time.Now().UTC(),
-		}); appendErr != nil {
-			taskGoalTranscriptWriteFailures.Add(1)
-			logger.WarnCF("task_executor", "Transcript write failed",
-				map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": appendErr.Error()})
-		}
-	}
+	te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
 
 	current, lerr := te.store.Get(t.ID)
 	if lerr != nil {
@@ -865,6 +860,56 @@ func (te *TaskExecutor) recordRunClaim(
 		return fmt.Errorf("task %s: persist the worker's goal claim: %w", t.ID, cerr)
 	}
 	return nil
+}
+
+// saveRunTurnAnswer saves a native worker turn's answer in the run session.
+// #1999 (ruling C): an external-CLI turn already saved its answer, one row
+// per output segment (external_dispatch.go::drainExternalRun); saving it
+// again here showed it twice after a reload. Native runs are unchanged.
+func (te *TaskExecutor) saveRunTurnAnswer(t *task.Task, taskSessionID, resp string, sessStore *session.UnifiedStore, state *taskRunState) {
+	if taskSessionID == "" || resp == "" || sessStore == nil || state.externalCLI {
+		return
+	}
+	if appendErr := sessStore.AppendTranscriptStrict(taskSessionID, session.TranscriptEntry{
+		ID:        fmt.Sprintf("%s-response-%d", t.ID, state.turns),
+		Role:      "assistant",
+		Content:   resp,
+		Timestamp: time.Now().UTC(),
+	}); appendErr != nil {
+		taskGoalTranscriptWriteFailures.Add(1)
+		logger.WarnCF("task_executor", "Transcript write failed",
+			map[string]any{"task_id": t.ID, "session_id": taskSessionID, "error": appendErr.Error()})
+	}
+}
+
+// endAfterRedirectAnswer ends a task run after its redirect's one answering
+// turn exactly as the redirect's Stop would have ended it: Failed with the
+// Stop's reason, no try used, no Judge round, no restart (CA ruling Q1 A,
+// task_redirect_stop.go). The answer is saved like any turn's answer; a claim
+// the answering turn made is not adjudicated. An answering turn that failed
+// is shown in the run chat in the contract's plain words, then the task ends
+// the same way. The reason is the one the held Stop recorded; when the
+// stopped turn was not held (yet), it is the reason that Stop writes.
+func (te *TaskExecutor) endAfterRedirectAnswer(
+	t *task.Task, taskSessionID, resp string, turnErr error, logSuffix string,
+	run *activeRun, state *taskRunState, redirect *redirectStopMark,
+) {
+	sessStore := te.agentLoop.GetSessionStore()
+	if turnErr != nil {
+		logger.ErrorCF("task_executor", "redirect: the answering turn failed"+logSuffix+"; ending the task as the redirect's Stop would have",
+			map[string]any{"task_id": t.ID, "agent_id": t.AgentID, "session_id": taskSessionID, "error": turnErr.Error(),
+				"code": string(TranslateTurnError(turnErr).Code)})
+		te.appendRunErrorTranscript(t, taskSessionID, sessStore, "Task execution failed: "+turnErrorUserText(turnErr))
+	} else {
+		te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
+	}
+	reason := redirect.stopReason()
+	if reason == "" {
+		reason = te.stoppedTurnReason(t.ID, taskSessionID, context.Canceled)
+	}
+	logger.InfoCF("task_executor", "task run: the redirect's answering turn is done; ending the task as the Stop would have, no attempt used, no Judge round",
+		map[string]any{"task_id": t.ID, "agent_id": t.AgentID, "session_id": taskSessionID})
+	te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
 }
 
 // endTaskWithoutAttempt ends a running task Failed with reason, consuming no

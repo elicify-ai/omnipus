@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"context"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -117,4 +118,92 @@ func (te *TaskExecutor) openRunFor(taskID, sessionID string) *activeRun {
 		return nil
 	}
 	return &activeRun{runID: existing.RunID, occurrenceMs: existing.OccurrenceMs, recipients: existing.RecipientSessionIDs}
+}
+
+// A redirect of a task chat gets exactly ONE answering turn, and then the task
+// ends exactly as the redirect's Stop would have ended it: same status, same
+// reason, no try used, no Judge round, no restart (CA ruling Q1 A, decisions/
+// 2026-12-06-ca-l4-redirect-ends-task-goal.md; #1931 US-1 scenario 2). Without
+// this the continuation was an ordinary goal loop and the Judge made the agent
+// finish the OLD goal (#2043 item 1).
+//
+// The revive hands the redirect's mark to the dispatch of the generation it
+// revives, keyed like the revived instruction (task_revived_instruction.go), so
+// a dispatch that waits in the admission queue still gets it. The run then
+// takes the mark into its context and ends after its first turn
+// (task_run_loop.go::executeTaskRun).
+
+type redirectAnswerKey struct {
+	te         *TaskExecutor
+	sessionID  string
+	generation int
+}
+
+var redirectAnswers sync.Map // redirectAnswerKey -> *redirectStopMark
+
+// holdRedirectAnswer marks the dispatch of sessionID at generation as a
+// redirect's one answering turn when a redirect owns sessionID's Stop. Called
+// by the revive before it dispatches.
+func (te *TaskExecutor) holdRedirectAnswer(sessionID string, generation int) {
+	if te == nil || sessionID == "" {
+		return
+	}
+	redirectStopsMu.Lock()
+	mark, ok := redirectStops[redirectStopKey{te: te, sessionID: sessionID}]
+	redirectStopsMu.Unlock()
+	if !ok {
+		return
+	}
+	redirectAnswers.Store(redirectAnswerKey{te: te, sessionID: sessionID, generation: generation}, mark)
+}
+
+// dropRedirectAnswer forgets a hold whose dispatch did not happen.
+func (te *TaskExecutor) dropRedirectAnswer(sessionID string, generation int) {
+	if te == nil {
+		return
+	}
+	redirectAnswers.Delete(redirectAnswerKey{te: te, sessionID: sessionID, generation: generation})
+}
+
+// takeRedirectAnswer returns and forgets the redirect mark held for the
+// dispatch of sessionID at generation; nil for an ordinary dispatch.
+func (te *TaskExecutor) takeRedirectAnswer(sessionID string, generation int) *redirectStopMark {
+	if te == nil {
+		return nil
+	}
+	v, ok := redirectAnswers.LoadAndDelete(redirectAnswerKey{te: te, sessionID: sessionID, generation: generation})
+	if !ok {
+		return nil
+	}
+	mark, _ := v.(*redirectStopMark)
+	return mark
+}
+
+// stopReason is the reason the redirect's Stop would have written on the held
+// task; "" when the stopped turn has not been held (yet).
+func (m *redirectStopMark) stopReason() string {
+	redirectStopsMu.Lock()
+	defer redirectStopsMu.Unlock()
+	return m.reason
+}
+
+type redirectAnswerContextKey struct{}
+
+// withRedirectAnswer carries the redirect's mark into the answering run's
+// context; a nil mark leaves ctx unchanged.
+func withRedirectAnswer(ctx context.Context, mark *redirectStopMark) context.Context {
+	if mark == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, redirectAnswerContextKey{}, mark)
+}
+
+// redirectAnswerFrom is the redirect mark of a run that is a redirect's one
+// answering turn; nil for an ordinary run.
+func redirectAnswerFrom(ctx context.Context) *redirectStopMark {
+	if ctx == nil {
+		return nil
+	}
+	mark, _ := ctx.Value(redirectAnswerContextKey{}).(*redirectStopMark)
+	return mark
 }

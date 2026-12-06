@@ -838,9 +838,13 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	if instr := strings.TrimSpace(instruction); instr != "" && rec.Origin != nil &&
 		rec.Origin.Kind == session.OriginKindTask && al.taskExecutor != nil {
 		al.taskExecutor.holdRevivedInstruction(sessionID, newGeneration, instr)
+		// A redirect's revive is its one answering turn: the run ends after
+		// it as the redirect's Stop would have (task_redirect_stop.go).
+		al.taskExecutor.holdRedirectAnswer(sessionID, newGeneration)
 		defer func() {
 			if !dispatched {
 				al.taskExecutor.dropRevivedInstruction(sessionID, newGeneration)
+				al.taskExecutor.dropRedirectAnswer(sessionID, newGeneration)
 			}
 		}()
 	}
