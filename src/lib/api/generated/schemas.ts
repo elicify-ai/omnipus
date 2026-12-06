@@ -17606,7 +17606,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 409,
-        description: `Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller&#x27;s expected revision and the skill changed since it was read). Skills &amp; Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder&#x27;s revision differs from the reviewed one (&quot;The skill changed after review. Review it again.&quot;); the review already failed or was cancelled (the same terminal answer again).
+        description: `Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller&#x27;s expected revision and the skill changed since it was read). Skills &amp; Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder&#x27;s revision differs from the reviewed one (&quot;The skill changed after review. Review it again.&quot;); the review already failed or was cancelled (the same terminal answer again); the request names a different slug or owner_handle than the review staged (the same &quot;The skill changed after review. Review it again.&quot;). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog; the screen sends the owner_handle of the picked search result.
 `,
         schema: ErrorResponse,
       },
@@ -17624,7 +17624,8 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 502,
-        description: `Bad gateway — an upstream dependency (e.g. a skill registry) is unreachable or returned an error.`,
+        description: `SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text.
+`,
         schema: ErrorResponse,
       },
     ],
@@ -17633,7 +17634,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "post",
     path: "/skills/install/review",
     alias: "reviewSkillInstall",
-    description: `Skills &amp; Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400.
+    description: `Skills &amp; Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400. Before answering 200 the review runs the same checks Install runs on the staged folder (path rules, a valid SKILL.md, sizes, secret check), so Install is never offered for a package it would refuse.
 `,
     requestFormat: "json",
     parameters: [
@@ -17647,7 +17648,8 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     errors: [
       {
         status: 400,
-        description: `Bad request — missing or invalid field.`,
+        description: `Bad request, or the staged package fails the install checks: code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no review is recorded.
+`,
         schema: ErrorResponse,
       },
       {
@@ -17667,6 +17669,12 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
         schema: ErrorResponse,
       },
       {
+        status: 409,
+        description: `SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog. Nothing was staged.
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 422,
         description: `The download does not match the catalog checksum: &quot;The downloaded skill does not match the catalog&#x27;s checksum. Nothing was installed.&quot;
 `,
@@ -17674,7 +17682,8 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 502,
-        description: `Bad gateway — an upstream dependency (e.g. a skill registry) is unreachable or returned an error.`,
+        description: `SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text.
+`,
         schema: ErrorResponse,
       },
     ],
