@@ -175,6 +175,9 @@ export interface FormulaSummary {
   stoppedAt: { sheet: string; row: number } | null
   /** Function names the parser does not implement, as found (gate list, X-18). */
   unsupportedFunctions: string[]
+  /** Piece 1 calculated a formula using NOW, TODAY, RAND or RANDBETWEEN: the
+   *  drawn values are of this moment (VOLATILE_FUNCTIONS). */
+  volatileCalculated: boolean
 }
 
 export interface PreparedWorkbook {
@@ -184,6 +187,9 @@ export interface PreparedWorkbook {
   /** Lines for the "not shown in this preview" notice (X-9). */
   notShown: string[]
   formulas: FormulaSummary
+  /** The shared time budget stopped piece 2 (colour rules) early, so how
+   *  much is coloured depends on the machine's speed at that moment. */
+  coloursStopped: boolean
 }
 
 export interface PrepareOptions {
@@ -407,7 +413,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     clock: options.clock ?? (() => performance.now()),
   })
   const out = cowWriter(workbook)
-  const summary: FormulaSummary = { calculated: 0, formulaText: {}, stoppedAt: null, unsupportedFunctions: [] }
+  const summary: FormulaSummary = { calculated: 0, formulaText: {}, stoppedAt: null, unsupportedFunctions: [], volatileCalculated: false }
   const unsupported = new Set<string>()
   const formulaTextBySheet: Array<Set<string>> = []
   workbook.sheets.forEach((sheet, si) => {
@@ -429,6 +435,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     }
     if (filled.stoppedAtRow !== undefined && summary.stoppedAt === null) summary.stoppedAt = { sheet: sheet.name, row: filled.stoppedAtRow }
     filled.unsupportedFunctions.forEach((fn) => unsupported.add(fn))
+    if (filled.volatileCalculated) summary.volatileCalculated = true
     formulaTextBySheet[si] = new Set(filled.formulaTextRefs)
   })
   summary.unsupportedFunctions = [...unsupported].sort()
@@ -462,6 +469,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
 
   // Piece 2, sheet by sheet, on piece 1's values.
   let charts: ChartPlacement[] = []
+  let coloursStopped = false
   try {
     const parts = await readPackageParts(bytes)
     options.signal?.throwIfAborted()
@@ -512,6 +520,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     })
     if (undrawn.size > 0) notShown.push(`Some conditional formatting is not shown: ${[...undrawn].join(', ')}.`)
     for (const why of skipped) notShown.push(SKIP_TEXT[why])
+    coloursStopped = skipped.has('budget')
   } catch (err) {
     // A closed preview is not a file problem.
     if (options.signal?.aborted) throw err
@@ -524,5 +533,5 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     if (drawings && !notShown.includes(PICTURES_LINE)) notShown.push(PICTURES_LINE)
   }
 
-  return { workbook: out.result(), charts, notShown, formulas: summary }
+  return { workbook: out.result(), charts, notShown, formulas: summary, coloursStopped }
 }

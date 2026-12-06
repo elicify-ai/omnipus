@@ -63,6 +63,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/hkdf"
@@ -97,6 +98,14 @@ const (
 // ErrStoreLocked is returned when the credential store is not unlocked.
 var ErrStoreLocked = errors.New(
 	"credentials: store is locked — provide master key via OMNIPUS_MASTER_KEY, OMNIPUS_KEY_FILE, or interactive passphrase",
+)
+
+// ErrInvalidName is returned by Set when a credential name is not valid
+// UTF-8 text. The check runs before anything is written, so the store file
+// stays byte-identical (CA ruling 2026-12-04 on #2051 credential names,
+// Addendum 16:42Z).
+var ErrInvalidName = errors.New(
+	"credentials: the credential name contains bytes that are not UTF-8 text; choose a name made of readable characters",
 )
 
 // ErrWrongKey is returned when AES-GCM authentication fails (wrong key).
@@ -377,8 +386,13 @@ func (s *Store) DeriveSubkey(info string) ([]byte, error) {
 }
 
 // Set encrypts value and stores it under name in credentials.json.
+// A name that is not valid UTF-8 is refused with ErrInvalidName before any
+// write.
 // Implements US-3 AC1, US-12 AC1.
 func (s *Store) Set(name, value string) error {
+	if !utf8.ValidString(name) {
+		return ErrInvalidName
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.key == nil {

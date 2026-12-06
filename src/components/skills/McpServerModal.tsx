@@ -418,11 +418,16 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
             {editMode
               ? 'Update the configuration for this MCP server.'
               : <>Connect a Model Context Protocol server to extend agent capabilities.{' '}
+                {/* data-inline-touch + relative: under a coarse pointer the
+                    shared inline-link hit region (globals.css, FR-070) grows the
+                    tap area to the touch minimum without reflowing the sentence;
+                    the mouse layout is unchanged. */}
                 <a tabIndex={0}
                   href="https://modelcontextprotocol.io/docs"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline text-[var(--color-accent)] hover:opacity-80"
+                  data-inline-touch=""
+                  className="relative underline text-[var(--color-accent)] hover:opacity-80"
                 >
                   Learn more
                 </a></>

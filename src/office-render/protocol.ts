@@ -30,11 +30,15 @@ export interface OfficeRenderRequest {
 
 /** What the host page reports. `notShown` counts the objects the viewer could
  *  not draw; each of them carries a visible "not shown in preview" mark in
- *  the frame. A failure carries no reason text on purpose: the parent shows
+ *  the frame. `noCache` is true when the drawing shows values of this moment
+ *  (an Excel workbook that calculated NOW, TODAY, RAND or RANDBETWEEN, or
+ *  whose time budget stopped calculation or colouring early): the gateway
+ *  then never keeps its page pictures for a later preview (#2054 AD-9). The
+ *  Library frame ignores it. A failure carries no reason text on purpose: the parent shows
  *  its own fixed sentence, never text produced from the file. */
 export type OfficeRenderHostMessage =
   | { source: typeof OFFICE_RENDER_SOURCE; type: 'ready' }
-  | { source: typeof OFFICE_RENDER_SOURCE; type: 'rendered'; notShown: number }
+  | { source: typeof OFFICE_RENDER_SOURCE; type: 'rendered'; notShown: number; noCache?: boolean }
   | { source: typeof OFFICE_RENDER_SOURCE; type: 'failed' }
 
 /** The visible mark on an object the viewer could not draw (ruling 8). */

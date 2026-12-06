@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 package gateway
 
 // #2051 section 2 log-line rows owned by the developer (backend-lead) —
