@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/fstest"
 
@@ -272,6 +273,9 @@ func TestOfficeChromeProgramCheck_SurvivorM10NoFallbackAfterRefusal(t *testing.T
 }
 
 func TestOfficeChromeProgramCheck_SurvivorM11RefusalNotCached(t *testing.T) {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		t.Skip("does not apply on linux/arm64: the version check runs only for a downloaded Chrome and there is no downloadable Chrome build for linux/arm64; #2131, review by 20 Dec 2026 (founder 6 Dec 2026)")
+	}
 	double := ad4ParentBuildDouble(t)
 	f, r := ad4SurvivorFixture(t, double)
 	caller, grant := ad4ParentGrantWriter(t, f, "configured_writer")
