@@ -99,7 +99,7 @@ func planIDGapSessionPost(t *testing.T, chain http.Handler, cookie, path, body s
 	req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: cookie})
 	req.AddCookie(&http.Cookie{Name: "csrf", Value: "plan-id-gaps-csrf"})
 	req.Header.Set("X-Csrf-Token", "plan-id-gaps-csrf")
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	chain.ServeHTTP(w, req)
 	return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 }

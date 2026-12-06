@@ -82,6 +82,10 @@ func longOpRouteSend(t *testing.T, srv *httptest.Server, method, path string, bo
 	if path == "/api/v1/packages/import" || path == "/__longop-upload-control" {
 		req.Header.Set("Content-Type", "application/octet-stream")
 	}
+	if upload, ok := body.(*longOpRouteUpload); ok {
+		// CA ruling 144a: pacing does not make this fixture's archive size unknown.
+		req.ContentLength = int64(upload.body.Len())
+	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		return packageHTTP{}, err

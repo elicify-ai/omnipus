@@ -202,7 +202,10 @@ func TestPackageExportDownload(t *testing.T) {
 		path := "/api/v1/packages/export/plan/" + planID + "/file"
 		req := packageAuthRequest(t, http.MethodGet, path, nil)
 		req.URL.Path = path
-		got := serveRegisteredPackage(t, api, req) // a recorder: no deadlines
+		req = req.WithContext(putConfigSnapshot(req.Context(), api.agentLoop.GetConfig()))
+		w := httptest.NewRecorder() // deliberately no deadline support (CA ruling 144a)
+		packageRouteMux(t, api).ServeHTTP(w, req)
+		got := packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 		require.Equal(t, http.StatusInternalServerError, got.Code, "body=%s", got.Body)
 		require.Contains(t, string(got.Body), longOpUnsupportedMsg)
 		require.Empty(t, dlAuditExports(t, api.homePath, before))

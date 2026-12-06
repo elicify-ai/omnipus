@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ func undoAddonHTTP(t *testing.T, f *undoRouteFixture, method, path, body string)
 	if body != "" {
 		r = f.request(t, method, path, strings.NewReader(body), f.headers())
 	}
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	f.chain.ServeHTTP(w, r)
 	got := packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	undoRouteNoSecrets(t, got)

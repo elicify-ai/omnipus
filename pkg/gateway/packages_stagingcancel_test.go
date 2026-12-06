@@ -534,7 +534,7 @@ func TestPackageApply_SessionRefusalsBeforeHandler(t *testing.T) {
 		for k, v := range hdr {
 			req.Header.Set(k, v)
 		}
-		w := httptest.NewRecorder()
+		w := newPackageDeadlineRecorder()
 		chain.ServeHTTP(w, req)
 		return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	}

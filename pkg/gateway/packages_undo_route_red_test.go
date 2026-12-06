@@ -121,7 +121,7 @@ func (f *undoRouteFixture) send(t *testing.T, id string, headers map[string]stri
 	t.Helper()
 	r := f.request(t, http.MethodPost, "/api/v1/packages/import/"+id+"/undo", nil, headers)
 	require.True(t, r.Body == nil || r.Body == http.NoBody, "B8R-22: Undo is bodyless, not a password request")
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	f.chain.ServeHTTP(w, r)
 	got := packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	undoRouteNoSecrets(t, got)
@@ -296,7 +296,7 @@ func undoRouteAsync(t *testing.T, f *undoRouteFixture, req *http.Request, releas
 	resume := func() { once.Do(func() { close(release) }) }
 	go func() {
 		defer close(done)
-		w := httptest.NewRecorder()
+		w := newPackageDeadlineRecorder()
 		f.chain.ServeHTTP(w, req)
 		result <- packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	}()

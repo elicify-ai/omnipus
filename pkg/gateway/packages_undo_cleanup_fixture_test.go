@@ -8,7 +8,6 @@ package gateway
 import (
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -79,7 +78,7 @@ func undoAddonRealRunningCleanup(t *testing.T, f *undoRouteFixture) (releaseAndJ
 	t.Cleanup(releaseAndJoin)
 	go func() {
 		defer close(done)
-		w := httptest.NewRecorder()
+		w := newPackageDeadlineRecorder()
 		f.chain.ServeHTTP(w, req)
 		got = packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	}()
