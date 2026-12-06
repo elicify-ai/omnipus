@@ -377,7 +377,7 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	}
 	p.src, p.manifest = src, m
 	els := omnpkg.AgentElements(m)
-	decided, err := omnpkg.CheckDecisions(p.mode, packageDecisionElements(m.Elements), decisions)
+	decided, err := omnpkg.CheckDecisions(p.mode, m.Elements, decisions)
 	if err != nil {
 		return err
 	}
