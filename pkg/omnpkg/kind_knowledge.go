@@ -404,7 +404,29 @@ func (knowledgeKind) Publish(context.Context, Host, *JournalItem) error { return
 // B, kind_work_overwrite.go), then removes only what the item's done
 // receipts name; marker folders only when empty (D6-12, B6R table). The
 // descriptor kb/<n>.json is never a target file (CA ruling 118).
+//
+// The shared file undo names an unproven note relative to work/; the
+// unverified-addition entry wants it relative to the item's own folder
+// (CA ruling 123: owner, the item's local folder, the relative note, so
+// knowledge:ws/kb gives unverified_addition:workspace:ws/kb/u1.md). The
+// collector of this call is wrapped to drop the "<folder>/" prefix; a note
+// outside the folder is an error, never a silently wrong entry. A base
+// that is the work tree itself has nothing to drop.
 func (knowledgeKind) Undo(_ context.Context, h Host, it JournalItem) error {
+	run := h.Run()
+	_, folder, ok := splitOwned(strings.TrimPrefix(it.Ref, ElementTypeKnowledge+":"))
+	if !ok || folder == knowledgeRootFolder || run == nil || run.unverified == nil {
+		return undoFileItem(h, it)
+	}
+	outer := run.unverified
+	run.unverified = func(p string) error {
+		rel, inside := strings.CutPrefix(p, folder+"/")
+		if !inside || rel == "" {
+			return fmt.Errorf("omnpkg: %s: unverified note %q is outside the folder %q", it.Ref, p, folder)
+		}
+		return outer(rel)
+	}
+	defer func() { run.unverified = outer }()
 	return undoFileItem(h, it)
 }
 

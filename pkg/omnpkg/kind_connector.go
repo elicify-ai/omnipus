@@ -511,7 +511,7 @@ func matchExisting(run *RunContext, ref string, candidates []ItemTargetChoice) (
 		m.Choices = candidates
 	}
 	mode := run.Mode
-	if mode != ItemActionReplace && mode != ItemActionMerge || len(candidates) == 0 {
+	if mode != ItemActionReplace && mode != ItemActionMerge {
 		return m, nil
 	}
 	d, decided := run.Decisions[ref]
@@ -521,6 +521,8 @@ func matchExisting(run *RunContext, ref string, candidates []ItemTargetChoice) (
 	if decided && d.Action != "" && d.Action != mode {
 		return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "action_not_in_mode")
 	}
+	// CA ruling 147: a target_id that is not a candidate is refused, also
+	// when there are no candidates; only a row without one adds.
 	pick := ""
 	switch {
 	case decided && d.TargetID != "":
@@ -532,6 +534,8 @@ func matchExisting(run *RunContext, ref string, candidates []ItemTargetChoice) (
 		if pick == "" {
 			return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "not_a_candidate")
 		}
+	case len(candidates) == 0:
+		return m, nil
 	case len(candidates) == 1:
 		pick = candidates[0].ID
 	default:

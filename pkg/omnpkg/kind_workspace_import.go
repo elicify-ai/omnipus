@@ -6,8 +6,7 @@ package omnpkg
 // and Merge, never the default workspace), the name allocator, the members,
 // settings and lines as they will be written here, and the items of phases
 // 10, 30 and 60; Write of the three phases with the Replace and Merge
-// before-images, and Present. Undo follows in the next commit of the lane;
-// until then it answers not_built.
+// before-images, and Present. Undo is in kind_workspace_import_undo.go.
 
 import (
 	"context"
@@ -325,7 +324,7 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 		m.choices = cands
 	}
 	mode := run.Mode
-	if (mode != ItemActionReplace && mode != ItemActionMerge) || len(cands) == 0 {
+	if mode != ItemActionReplace && mode != ItemActionMerge {
 		return m, nil
 	}
 	d, decided := run.Decisions[ref]
@@ -335,6 +334,8 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 	if decided && d.Action != "" && d.Action != mode {
 		return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "action_not_in_mode")
 	}
+	// CA ruling 147: a target_id that is not a candidate is refused, also
+	// when there are no candidates; only a row without one adds.
 	var pick *ItemTargetChoice
 	switch {
 	case decided && d.TargetID != "":
@@ -346,6 +347,8 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 		if pick == nil {
 			return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "not_a_candidate")
 		}
+	case len(cands) == 0:
+		return m, nil
 	case len(cands) == 1:
 		pick = &cands[0]
 	default:
@@ -849,5 +852,3 @@ func (workspaceKind) Present(_ context.Context, h Host, it JournalItem) (bool, e
 
 // Publish is a no-op: Write publishes (B6 kind table).
 func (workspaceKind) Publish(context.Context, Host, *JournalItem) error { return nil }
-
-func (workspaceKind) Undo(context.Context, Host, JournalItem) error { return newErr(CodeNotBuilt) }
