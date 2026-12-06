@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -198,6 +199,42 @@ func b5WarningOf(t *testing.T, warns []Warning, code string) Warning {
 	}
 	t.Fatalf("no warning with code %q in %+v", code, warns)
 	return Warning{}
+}
+
+// b5MemoryLoop uses the real ImportLoop collector and persists every checkpoint
+// through JSON, so a fresh loop reads the same evidence as a restarted process.
+func b5MemoryLoop(t *testing.T, h *b5Host, items []JournalItem) *ImportLoop {
+	t.Helper()
+	return NewImportLoop(h, []ItemKind{memoryKind{}}, nil, items, func(saved []JournalItem) error {
+		raw, err := json.Marshal(saved)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(h.home, "authorM-undo-items.json"), raw, 0o600)
+	})
+}
+
+// Ruling 123 also covers slash-form owned child refs. The ordinary B5 Plan
+// currently emits agent_memory:agent:w (no slash); this explicit journal fixture
+// exercises the ruling's child form without changing that canonical coverage.
+func TestB5MemoryChildUnverifiedUsesOwnerForm(t *testing.T) {
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"},
+		map[string]string{"memories/n1.md": b5Note("n1", "One", "w", "", "one")}, nil)
+	h := b5ImportHost(t, "new", map[string]Decision{"agent:w": {Action: ItemActionAdd}}, b5Targets{"agent:w": "new-w"}, UndoAutomatic)
+	_, it, _ := b5PlanMemory(t, h, el, p, false)
+	it.Ref, it.State = "agent_memory:w/memory", ItemStateApplying
+	room := b5TargetRoom(h, "new-w")
+	require.NoError(t, os.MkdirAll(filepath.Join(room, "memories"), 0o700))
+	tmp, final := b5CrashState(t, h, it, 1, room, "unproven temporary", false)
+	loop := b5MemoryLoop(t, h, []JournalItem{it})
+	require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }))
+	require.Equal(t, []string{"unverified_addition:agent:w/memory/memories/" + b5TmpName(it, 1)}, loop.UnverifiedAdditions(),
+		"ruling 123: the ref before the first slash is the owner, followed by the child's local folder")
+	raw, err := os.ReadFile(tmp)
+	require.NoError(t, err)
+	require.Equal(t, "unproven temporary", string(raw))
+	_, err = os.Stat(final)
+	require.True(t, os.IsNotExist(err), "the final name never existed")
 }
 
 // ---------------------------------------------------------------------------
@@ -689,10 +726,14 @@ func TestB5WriteRefusedCreateIsDurableAndNeverRemoved(t *testing.T) {
 		// The undo removes nothing (nothing is owned) and never removes the
 		// refused name; three runs change nothing (DB5-5 row 8).
 		for i := 0; i < 3; i++ {
-			require.NoError(t, k.Undo(context.Background(), h, it), "undo of a refused step is not an error (run %d)", i+1)
+			loop := b5MemoryLoop(t, h, []JournalItem{it})
+			require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }), "undo of a refused step is not an error (run %d)", i+1)
 			raw, rerr = os.ReadFile(competitor)
 			require.NoError(t, rerr)
 			require.Equal(t, competitorBytes, string(raw), "run %d: the competing file survives every start", i+1)
+			require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 1)}, loop.UnverifiedAdditions(),
+				"B5-14: even a refused item lists the occupied name through the real loop")
+			it = loop.Items()[0]
 		}
 	})
 
@@ -730,7 +771,10 @@ func TestB5WriteRefusedCreateIsDurableAndNeverRemoved(t *testing.T) {
 
 		// The undo removes the receipted additions and never the competitor
 		// (its name is excluded by the refused entry, DB5-5 row 8).
-		require.NoError(t, k.Undo(context.Background(), h, it))
+		loop := b5MemoryLoop(t, h, []JournalItem{it})
+		require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }))
+		require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 3)}, loop.UnverifiedAdditions(),
+			"B5-RM-03: the refused name is listed, not an incomplete undo")
 		for _, gone := range []string{"memories/n1.md", "memories/n2.md"} {
 			_, gerr := os.Stat(filepath.Join(room, filepath.FromSlash(gone)))
 			require.True(t, os.IsNotExist(gerr), "%s removed by the undo", gone)
@@ -804,8 +848,12 @@ func TestB5UndoByEvidence(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(room, "memories"), 0o700))
 		tmp, final := b5CrashState(t, h, it, 1, room, "half-written temporary", false)
 
-		require.NoError(t, k.Undo(context.Background(), h, it),
+		it.State = ItemStateApplying // crash during Write, after its applying checkpoint (W2)
+		loop := b5MemoryLoop(t, h, []JournalItem{it})
+		require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }),
 			"B5-RM-03: nothing proves this import created the temporary, so it is kept (L-W), not an incomplete undo")
+		require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 1)}, loop.UnverifiedAdditions(),
+			"B5-RM-03: the uncertain temporary is listed by its exact path")
 		raw, err := os.ReadFile(tmp)
 		require.NoError(t, err, "the temporary file is kept and listed unverified_addition")
 		require.Equal(t, "half-written temporary", string(raw))
@@ -823,8 +871,12 @@ func TestB5UndoByEvidence(t *testing.T) {
 		competitorBytes := "ANOTHER WRITER'S BYTES"
 		require.NoError(t, os.WriteFile(final, []byte(competitorBytes), 0o644))
 
-		require.NoError(t, k.Undo(context.Background(), h, it),
+		it.State = ItemStateApplying // crash before the done chunk (W2)
+		loop := b5MemoryLoop(t, h, []JournalItem{it})
+		require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }),
 			"B5-RM-03: the temporary is not the same file as the final name")
+		require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 1)}, loop.UnverifiedAdditions(),
+			"B5-RM-03: only the uncertain temporary is listed; the competitor final stays")
 		rawTmp, err := os.ReadFile(tmp)
 		require.NoError(t, err)
 		require.Equal(t, "our temporary", string(rawTmp), "the temporary is kept and listed")
@@ -1425,20 +1477,133 @@ func TestB5GuardMarkFailureRemovesNothing(t *testing.T) {
 	}
 }
 
-// Missing seams are explicit RED obligations handed to team-lead. Do not
-// replace them with fake loops, source scans claimed as behaviour, or skips.
-func TestB5PersonUndoMissingBaselineKeepsOwner_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: item-aware person-undo decide/act loop not implemented in this checkout — required by inherited U2/U2g and B5-28: missing Baseline keeps memory and owner, reason final_state_not_recorded; never synthesize baseline at undo")
+// U2/U2g and B5-28: the real decide/act loop must not invent a missing
+// owner baseline from the live memory it is about to remove.
+func TestB5PersonUndoMissingBaselineKeepsOwner(t *testing.T) {
+	h := b5ImportHost(t, "new", nil, b5Targets{"workspace:studio": "new-studio"}, UndoPerson)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeWorkspace, ID: "studio"},
+		map[string]string{"memories/n1.md": b5Note("n1", "One", "writer", "", "keep this note")}, nil)
+	_, it, _ := b5PlanMemory(t, h, el, p, false)
+	require.NoError(t, memoryKind{}.Write(context.Background(), h, &it, p))
+	owner := JournalItem{Ref: "workspace:studio", Kind: ElementTypeWorkspace, Target: "new-studio",
+		Action: ItemActionAdd, State: ItemStateWritten, Phase: PhaseWorkspace}
+	loop := NewImportLoop(h, []ItemKind{workspaceKind{}, memoryKind{}}, p, []JournalItem{owner, it}, func(items []JournalItem) error {
+		return WriteJournal(h.home, JournalFile{State: JournalRollingBack, Version: JournalVersionItems, UndoPolicy: UndoPerson, Items: items})
+	})
+	note := filepath.Join(h.home, "workspaces", "new-studio", ".omnipus", "memories", "n1.md")
+	before, err := os.ReadFile(note)
+	require.NoError(t, err)
+	require.Empty(t, loop.DecidePerson(context.Background()))
+	for _, kept := range loop.Items() {
+		require.Equal(t, ItemStateKept, kept.State, "B5-28: missing owner baseline keeps both owner and memory")
+		require.Equal(t, UndoKeptFinalStateMissing, kept.KeptReason, "U2g: final_state_not_recorded")
+		require.Nil(t, kept.Baseline, "never synthesize a baseline at undo time")
+		require.Nil(t, kept.Approved, "no destructive call is approved")
+	}
+	require.Empty(t, loop.UndoPerson(context.Background()))
+	after, err := os.ReadFile(note)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "the shared note and its owner folder survive")
 }
 
-func TestB5RollbackListsUnverifiedAdditionAndRestarts_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: item-aware rollback result/restart seam not implemented; memory Undo returns error only, RunContext exposes no leftover collector — required by B5-RM-03 and DB5-5 rows 1/9: uncertain tmp listed path-only as unverified_addition and survives two starts")
+// B5-RM-03 / DB5-5 1,9: the real collector persists the uncertain name,
+// and two new loops read it from disk rather than sharing the old loop state.
+func TestB5RollbackListsUnverifiedAdditionAndRestarts(t *testing.T) {
+	h := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoAutomatic)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"},
+		map[string]string{"memories/n1.md": b5Note("n1", "One", "w", "", "one")}, nil)
+	_, it, _ := b5PlanMemory(t, h, el, p, false)
+	it.State = ItemStateApplying
+	room := b5TargetRoom(h, "new-w")
+	require.NoError(t, os.MkdirAll(filepath.Join(room, "memories"), 0o700))
+	tmp, final := b5CrashState(t, h, it, 1, room, "uncertain temporary bytes", false)
+	items := []JournalItem{it}
+	want := []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 1)}
+	for start := 0; start < 3; start++ {
+		loop := b5MemoryLoop(t, h, items)
+		require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }), "pass %d: not incomplete", start)
+		require.Equal(t, want, loop.UnverifiedAdditions(), "pass %d: exact path-only listing", start)
+		raw, err := os.ReadFile(tmp)
+		require.NoError(t, err)
+		require.Equal(t, "uncertain temporary bytes", string(raw), "pass %d: kept, never deleted", start)
+		_, err = os.Stat(final)
+		require.True(t, os.IsNotExist(err))
+		journal, err := os.ReadFile(filepath.Join(h.home, "authorM-undo-items.json"))
+		require.NoError(t, err)
+		require.NotContains(t, string(journal), "uncertain temporary bytes", "B5-19: no payload in the journal")
+		require.NoError(t, json.Unmarshal(journal, &items))
+		require.Len(t, items, 1)
+		require.Equal(t, ItemStateUndone, items[0].State)
+		require.Equal(t, []string{"memories/" + b5TmpName(it, 1)}, items[0].Unverified)
+	}
 }
 
-func TestB5ReplaceWireRowNeverAdvertisesOverwrites_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: ruling-66 overwrites/overwrite_count wire fields and their engine-to-generated row mapping are not implemented in this checkout — required by ruling 67: memory preview/result/Undo rows never advertise overwrites, also under owner Replace")
+// Rulings 66/67: Replace is add-only for memory, never an overwrite. The
+// generated wire conversion and real Undo row are covered in the gateway test
+// TestB5MemoryRowsNeverAdvertiseOverwritesOnWire, not a copied converter here.
+func TestB5ReplaceWireRowNeverAdvertisesOverwrites(t *testing.T) {
+	h := b5ImportHost(t, "replace", map[string]Decision{"agent:w": {Action: ItemActionReplace, TargetID: "here-w"}},
+		b5Targets{"agent:w": "here-w"}, UndoAutomatic)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"},
+		map[string]string{"memories/n1.md": b5Note("n1", "One", "w", "", "bundle one"),
+			"memories/n2.md": b5Note("n2", "Two", "w", "", "bundle two")}, nil)
+	room := b5AgentRoom(t, b5AgentHome(h, "here-w"))
+	b5WriteFile(t, room, "memories/n1.md", "person's existing bytes")
+	kp, it, _ := b5PlanMemory(t, h, el, p, false)
+	require.NoError(t, memoryKind{}.Write(context.Background(), h, &it, p))
+	row, _ := b5ResultOf(t, memoryKind{}, h, it)
+	for _, r := range []ItemRow{kp.Rows[0], row} {
+		require.Equal(t, ItemActionMerge, r.Action)
+		require.Empty(t, r.Overwrites)
+		require.Zero(t, r.OverwriteCount, "ruling 67: memory never advertises overwritten files")
+	}
+	raw, err := os.ReadFile(filepath.Join(room, "memories", "n1.md"))
+	require.NoError(t, err)
+	require.Equal(t, "person's existing bytes", string(raw))
 }
 
-func TestB5ResultPostCommitFailureIsWarning_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: item-aware post-commit ResultReporter loop not implemented in this checkout — required by ruling 67: call once per item after commit, report errors as warning, never rollback")
+// b5CountReceiptReads observes only the private-storage I/O edge. It neither
+// replaces the kind's Result nor the loop's warning/rollback decision.
+type b5CountReceiptReads struct {
+	PrivateStore
+	plans map[string]int
+}
+
+func (s *b5CountReceiptReads) Open(name string) (io.ReadCloser, error) {
+	if strings.HasSuffix(name, ".plan") {
+		s.plans[name]++
+	}
+	return s.PrivateStore.Open(name)
+}
+
+// Ruling 67: the real memory Result fails on damaged evidence after the
+// durable commit; ImportLoop reports a safe warning once and never undoes it.
+func TestB5ResultPostCommitFailureIsWarning(t *testing.T) {
+	h := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoAutomatic)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"},
+		map[string]string{"memories/n1.md": b5Note("n1", "One", "w", "", "one")}, nil)
+	kp, it, _ := b5PlanMemory(t, h, el, p, false)
+	require.NoError(t, memoryKind{}.Write(context.Background(), h, &it, p))
+	require.NoError(t, WriteJournal(h.home, JournalFile{State: JournalDone, Version: JournalVersionItems, Items: []JournalItem{it}}))
+	committed, err := ReadJournal(h.home)
+	require.NoError(t, err)
+	require.Equal(t, JournalDone, committed.State, "real durable commit precedes result reporting")
+	require.NoError(t, os.WriteFile(filepath.Join(h.privateDir, it.Receipts+".plan"), []byte("CANARY_DAMAGED_RESULT"), 0o600))
+	reads := &b5CountReceiptReads{PrivateStore: h.run.Private, plans: map[string]int{}}
+	h.run.Private = reads
+	loop := b5MemoryLoop(t, h, committed.Items)
+	rows, warnings, causes := loop.Results(context.Background(), kp.Rows)
+	require.Equal(t, map[string]int{it.Receipts + ".plan": 1}, reads.plans, "one real Result read per journal item")
+	require.Len(t, causes, 1, "the read error is not silently discarded")
+	require.Equal(t, []Warning{{Code: WarnResultUnavailable, Ref: it.Ref, Items: []string{it.Target},
+		Message: "The import is complete, but this item's result could not be read; the list shows the plan."}}, warnings)
+	require.Equal(t, []ItemRow{ResultRow(kp.Rows[0], it)}, rows, "the fallback is the preview in result form")
+	require.NotContains(t, warnings[0].Message, "CANARY_DAMAGED_RESULT", "no raw storage error in the result; full warning shape pinned above")
+	require.Equal(t, committed.Items, loop.Items(), "a result failure never changes item states")
+	stillCommitted, err := ReadJournal(h.home)
+	require.NoError(t, err)
+	require.Equal(t, committed, stillCommitted, "no rollback or journal mutation")
+	raw, err := os.ReadFile(filepath.Join(b5TargetRoom(h, "new-w"), "memories", "n1.md"))
+	require.NoError(t, err)
+	require.Equal(t, b5ImportedNote("n1", "One", "new-w", "one"), string(raw), "the committed addition survives")
 }

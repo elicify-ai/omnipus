@@ -13,11 +13,13 @@ package omnpkg
 // its injection hook exist only there.
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/memrooms"
 )
 
 // ---------------------------------------------------------------------------
@@ -951,8 +954,68 @@ func b5LogCapture(t *testing.T) string {
 	return capture
 }
 
-func TestB5QuietParserContract_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: memrooms.ParseMemoryFileQuiet(raw []byte) (MemoryFile, []ParseIssue, error) and ParseIssue{Key, Reason} are absent — required by B5-11/B5-19; add parser tests for malformed confidence and scanner errors with positive-control log capture, never values/error text")
+// B5-19 specifies an in-process issue, not a wire format. Pin its entire
+// field set and values without adding serialization tags to production code.
+func b5RequireIssueShape(t *testing.T, issues []memrooms.ParseIssue) {
+	t.Helper()
+	typ := reflect.TypeOf(memrooms.ParseIssue{})
+	names := make([]string, 0, typ.NumField())
+	for i := 0; i < typ.NumField(); i++ {
+		names = append(names, typ.Field(i).Name+" "+typ.Field(i).Type.String())
+	}
+	require.Equal(t, []string{"Key string", "Reason string"}, names, "no field can carry a value or raw error")
+	require.Equal(t, []memrooms.ParseIssue{{Key: "confidence", Reason: "not_a_number"}}, issues)
+}
+
+// B5-11/B5-19/B5-T11: parser failures expose only keys and fixed reasons;
+// a working positive-control sink must stay silent on every quiet-parser path.
+func TestB5QuietParserContract(t *testing.T) {
+	t.Run("malformed confidence is accepted with value-free issue", func(t *testing.T) {
+		logPath := b5LogCapture(t)
+		raw := strings.Replace(b5Note("n1", "One", "w", "s1", "CANARY_NOTE_BODY"),
+			"confidence: 0.900000", "confidence: CANARY_CONF", 1)
+		got, issues, err := memrooms.ParseMemoryFileQuiet([]byte(raw))
+		require.NoError(t, err, "B5-04: malformed confidence still travels")
+		require.Equal(t, memrooms.MemoryFile{Frontmatter: memrooms.MemoryFrontmatter{
+			ID: "n1", Title: "One", Type: memrooms.MemoryTypeFact, Tags: []string{},
+			Confidence: 0, Status: memrooms.MemoryStatusActive, Author: "w", BornIn: "s1",
+		}, Body: "CANARY_NOTE_BODY"}, got)
+		require.Equal(t, []memrooms.ParseIssue{{Key: "confidence", Reason: "not_a_number"}}, issues)
+		b5RequireIssueShape(t, issues)
+		logged, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		require.Empty(t, logged, "the quiet parser emits no log, not even a sanitized warning")
+	})
+
+	t.Run("scanner error is value-free and quiet", func(t *testing.T) {
+		logPath := b5LogCapture(t)
+		// The pinned bufio.Scanner documentation sets MaxScanTokenSize to
+		// 64 KiB; the unbounded line below is one byte over that limit.
+		raw := "---\nid: n1\nconfidence: CANARY_CONF\n" + strings.Repeat("x", bufio.MaxScanTokenSize+1) + "\n---\nCANARY_NOTE_BODY"
+		got, issues, err := memrooms.ParseMemoryFileQuiet([]byte(raw))
+		require.ErrorIs(t, err, memrooms.ErrMemoryLineTooLong)
+		require.EqualError(t, err, "memrooms: memory file front matter line too long")
+		require.Equal(t, memrooms.MemoryFile{}, got, "failed parse returns no partial memory")
+		b5RequireIssueShape(t, issues)
+		require.NotContains(t, err.Error(), "CANARY_CONF")
+		require.NotContains(t, err.Error(), "bufio.Scanner", "no scanner error text leaks out")
+		logged, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		require.Empty(t, logged, "scanner failure must not log either content or raw error")
+	})
+
+	for _, raw := range []string{"CANARY_CONF", "---\nid: CANARY_CONF\n"} {
+		t.Run("missing delimiter "+strconv.Itoa(len(raw)), func(t *testing.T) {
+			logPath := b5LogCapture(t)
+			got, issues, err := memrooms.ParseMemoryFileQuiet([]byte(raw))
+			require.ErrorIs(t, err, memrooms.ErrMemoryNoFrontMatter)
+			require.Equal(t, memrooms.MemoryFile{}, got)
+			require.Empty(t, issues)
+			logged, readErr := os.ReadFile(logPath)
+			require.NoError(t, readErr)
+			require.Empty(t, logged)
+		})
+	}
 }
 
 func TestB5CompleteSideChannelAndOpenWatcher_BLOCKED(t *testing.T) {

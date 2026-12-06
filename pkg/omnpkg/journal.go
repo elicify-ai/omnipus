@@ -133,8 +133,9 @@ type JournalItem struct {
 	// It is never recomputed at undo time.
 	Baseline UndoParts `json:"baseline,omitempty"`
 	// Unverified (CA ruling 78) is the sorted paths, relative to the item's
-	// folder, that an undo of this item listed through
-	// RunContext.KeepUnverified: possibly created by the import, never
+	// folder, listed through RunContext.KeepUnverified during an undo, or by
+	// a refused memory create that added nothing (B5-14, ruling 131):
+	// possibly created by the import, never
 	// proven, kept and never removed. Saved when listed, so every later
 	// start still reports them (unverified_addition:<ref>/<path>).
 	Unverified []string `json:"unverified,omitempty"`

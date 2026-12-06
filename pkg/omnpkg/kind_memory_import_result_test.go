@@ -246,7 +246,10 @@ func TestMemoryImportUndoKeepsNamesAboveRefusal(t *testing.T) {
 	require.NoError(t, os.WriteFile(tmp3, []byte("theirs 3"), 0o600))
 	require.NoError(t, os.Link(tmp3, filepath.Join(mem, "n3.md")))
 
-	require.NoError(t, k.Undo(context.Background(), h, it))
+	loop := b5MemoryLoop(t, h, []JournalItem{it})
+	require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }))
+	require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 2)}, loop.UnverifiedAdditions(),
+		"B5-RM-03: the refused name is listed; higher names were never attempted")
 	_, err := os.Stat(filepath.Join(mem, "n1.md"))
 	require.True(t, os.IsNotExist(err), "the receipted n1 is removed")
 	for _, keep := range []string{b5TmpName(it, 2), b5TmpName(it, 3), "n3.md"} {
