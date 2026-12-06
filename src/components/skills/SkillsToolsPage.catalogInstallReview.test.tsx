@@ -122,6 +122,59 @@ function reviewFixture(suggested: SkillInstallReview['suggested_category']): Ski
   }
 }
 
+// The replacement review (finding 1a): the review itself says the install
+// would replace an installed skill whose folder has local changes
+// (SkillInstallReview.replaces_existing / has_local_changes_to_replace).
+function replacedReviewFixture(suggested: SkillInstallReview['suggested_category']): SkillInstallReview {
+  return {
+    ...reviewFixture(suggested),
+    replaces_existing: true,
+    has_local_changes_to_replace: true,
+  }
+}
+
+// The installed PomoClaw whose folder has local changes (Skill C-1 fields),
+// with the revision the replacement must carry (SkillInstallRequest.yaml:
+// "Replacing an installed skill requires its revision").
+const INSTALLED_REVISION = 'a'.repeat(64)
+const INSTALLED_POMO_WITH_LOCAL_CHANGES = {
+  id: 'pomoclaw',
+  name: 'pomoclaw',
+  version: '1.9.0',
+  status: 'active' as const,
+  verified: false,
+  revision: INSTALLED_REVISION,
+  has_local_changes: true,
+  category: 'tools' as const,
+  trust_approved: false,
+}
+
+// The reserved-name catalog hit (finding 1b): `plan` is a built-in skill's
+// name, so the publish is refused with BUILTIN_NAME_RESERVED.
+const PLAN: SkillSearchResult = {
+  slug: 'plan',
+  display_name: 'Plan',
+  summary: 'Name-collision fixture.',
+  version: '2.0.0',
+  score: 0.9,
+  registry_name: 'clawhub',
+  owner_handle: 'acme',
+}
+
+function planReviewFixture(suggested: SkillInstallReview['suggested_category']): SkillInstallReview {
+  return {
+    ...reviewFixture(suggested),
+    review_id: 'rvw-plan-1',
+    name: 'plan',
+    version: '2.0.0',
+  }
+}
+
+// The exact refusal sentence is the spec's wording (skills-spec r15 §5.10,
+// designs-20261029/skills-spec-r15.md:431), with the fixture slug — not a
+// value read off the implementation.
+const RESERVED_SENTENCE = "'plan' is the name of a built-in skill and cannot be used for another skill. Choose a different name."
+
 // The pre-fix server's own answer to a direct POST /skills/install for an
 // unverified skill at trust Ask (pkg/gateway/rest_skills_install_trust.go::
 // installTrustAskText) — correct C-3 behaviour the client must surface, not
@@ -163,7 +216,7 @@ beforeEach(async () => {
   )
 })
 
-async function installPomoclawFromCatalog() {
+async function installFromCatalog(slug = 'pomoclaw', display = 'PomoClaw') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <SkillsToolsPage />
@@ -172,15 +225,15 @@ async function installPomoclawFromCatalog() {
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: /New skill/ }))
   await user.click(screen.getByRole('menuitem', { name: 'Browse the catalog' }))
-  await user.type(await screen.findByTestId('skill-search-input'), 'pomoclaw')
-  await screen.findByText('PomoClaw')
-  await user.click(screen.getByTestId('skill-install-pomoclaw'))
+  await user.type(await screen.findByTestId('skill-search-input'), slug)
+  await screen.findByText(display)
+  await user.click(screen.getByTestId(`skill-install-${slug}`))
   return user
 }
 
 describe('ST-16 — a catalog install of a not-installed skill', () => {
   it('never answers "already installed" (row ST-16; ST16-09)', async () => {
-    await installPomoclawFromCatalog()
+    await installFromCatalog()
     // Settle whatever answer the flow produces before reading the toasts.
     await waitFor(() => {
       expect(
@@ -195,7 +248,7 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
   })
 
   it('shows the install review with a required, preselected category before it completes (FR-042, S-56; US-7 AS4/AS5)', async () => {
-    await installPomoclawFromCatalog()
+    await installFromCatalog()
     const review = await screen.findByLabelText('Review pomoclaw')
     expect(
       api.installSkillBySlug,
@@ -216,7 +269,7 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
 
   it('without a valid category nothing installs and the review says so (S-55)', async () => {
     vi.mocked(api.stageSkillInstallReview).mockResolvedValue(reviewFixture(null))
-    await installPomoclawFromCatalog()
+    await installFromCatalog()
     const review = await screen.findByLabelText(
       'Review pomoclaw',
       {},
@@ -228,5 +281,61 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
       'S-55: no category chosen → "Choose a category.", nothing installed',
     ).toBeInTheDocument()
     expect(api.installReviewedSkill).not.toHaveBeenCalled()
+  })
+
+  // CHECK gap (CHECK-REPORT-23d492e24 finding 1a): the exact publish body
+  // for a replacement of an installed skill with local changes. Oracle
+  // (contract, never the code): contracts/components/schemas/
+  // SkillInstallRequest.yaml — replace_local_changes: "Required true to
+  // replace an installed skill whose has_local_changes is true. Absent
+  // means false."; revision: "Replacing an installed skill requires its
+  // revision"; oneOf requires slug; version optional (the catalog flow
+  // stages by slug, so it is legitimately absent); SkillInstallReview.yaml
+  // :85 — has_local_changes_to_replace: "installing needs
+  // replace_local_changes"; contracts/openapi.yaml /skills/install 409 —
+  // LOCAL_CHANGES_CONFIRMATION_REQUIRED: "the installed skill has local
+  // changes; resend with replace_local_changes: true". The exact equality
+  // (every contract field, nothing extra — additionalProperties: false).
+  it('publishes a replacement of a local-changes skill with the exact contract body, replace_local_changes:true (C-13)', async () => {
+    vi.mocked(api.fetchSkills).mockResolvedValue([INSTALLED_POMO_WITH_LOCAL_CHANGES])
+    vi.mocked(api.stageSkillInstallReview).mockResolvedValue(replacedReviewFixture('research'))
+    await installFromCatalog()
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    within(review).getByRole('button', { name: 'Install skill' }).click()
+    await waitFor(() => {
+      expect(api.installReviewedSkill).toHaveBeenCalledWith({
+        slug: 'pomoclaw',
+        review_id: 'rvw-pomoclaw-1',
+        category: 'research',
+        revision: INSTALLED_REVISION,
+        replace_local_changes: true,
+      })
+    }, { timeout: 4000 })
+  })
+
+  // CHECK gap (CHECK-REPORT-23d492e24 finding 1b): the reserved-name
+  // refusal keeps its exact server text on the review. Oracle (spec, never
+  // the code): skills-spec r15 §5.10 (designs-20261029/skills-spec-r15.md
+  // :431) — BUILTIN_NAME_RESERVED refuses with exactly "'<slug>' is the
+  // name of a built-in skill and cannot be used for another skill. Choose
+  // a different name."; contracts/openapi.yaml /skills/install 409 names
+  // the code. The generic "changed after review" text must NOT appear.
+  it('shows the exact reserved-name refusal text on the review (r15 §5.10)', async () => {
+    vi.mocked(api.searchSkills).mockResolvedValue([PLAN])
+    vi.mocked(api.stageSkillInstallReview).mockResolvedValue(planReviewFixture('research'))
+    vi.mocked(api.installReviewedSkill).mockRejectedValue(
+      new ApiError(409, RESERVED_SENTENCE, { body: JSON.stringify({ code: 'BUILTIN_NAME_RESERVED', error: RESERVED_SENTENCE }) }),
+    )
+    await installFromCatalog('plan', 'Plan')
+    const review = await screen.findByLabelText('Review plan', {}, { timeout: 4000 })
+    within(review).getByRole('button', { name: 'Install skill' }).click()
+    expect(
+      await screen.findByText(`Not installed: ${RESERVED_SENTENCE}`, { exact: true }),
+      "r15 §5.10: the reserved-name refusal shows the server's exact text on the review",
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/changed after review/i),
+      'the reserved-name refusal must not be mislabelled as a changed-after-review conflict',
+    ).not.toBeInTheDocument()
   })
 })
