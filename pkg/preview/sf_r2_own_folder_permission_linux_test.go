@@ -39,6 +39,10 @@ import (
 )
 
 func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: SF-R2-1 runs as a non-root user — required by the gate round-2 dispatch; as root a mode-000 ancestor is still traversable and the permission failure cannot be produced")
 	}

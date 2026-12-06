@@ -93,7 +93,7 @@ func codeQL1618ToolResultFailureCases(t *testing.T, overCap bool) {
 			logs := captureRedactionSlog(t)
 			api := &restAPI{homePath: t.TempDir()}
 			sessionID, ref := "session-1618", "result-1618"
-			guarded := ref
+			var guarded string
 			if field == "session_id" {
 				sessionID += "\n-item"
 				guarded = sessionID

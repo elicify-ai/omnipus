@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +55,31 @@ func officeSecurityBoot(t *testing.T, api *restAPI) *preview.Service {
 	return svc
 }
 
+// officeSecurityChromeInRoot aims the Office preview's Chrome start at a
+// harmless executable inside root, the same agent-writable folder as the
+// LibreOffice fixture (#2054 AD-4, CA re-aim (a)): .docx pictures now come
+// from the built-in Chrome, so the start-time writer check that must refuse
+// is the one before the Chrome start. The exec path goes in through the real
+// reload seam, and the renderer is installed exactly as startDocumentPreview
+// does it (same constructor, configuration source and SPA handler); boot
+// skips that install when the embedded web app is CI's one-line placeholder
+// without the render page. The fixture returns 73 if wrongly executed.
+func officeSecurityChromeInRoot(t *testing.T, api *restAPI, root string) {
+	t.Helper()
+	chrome := filepath.Join(root, "chrome")
+	require.NoError(t, os.WriteFile(chrome, []byte("#!/bin/sh\nexit 73\n"), 0o700))
+	next, err := api.agentLoop.GetConfig().Clone()
+	require.NoError(t, err)
+	next.Tools.Browser.ExecPath = chrome
+	api.agentLoop.SwapConfig(next)
+	host := newSPAHandler(nil)
+	require.NotNil(t, host, "the SPA handler the boot passes to the Office renderer")
+	preview.SetOfficeRenderer(browser.NewOfficeRenderer(func() (browser.BrowserConfig, error) {
+		return browser.OfficeRenderBrowserConfig(api.agentLoop.GetConfig())
+	}, host))
+	t.Cleanup(func() { preview.SetOfficeRenderer(nil) })
+}
+
 func TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant(t *testing.T) {
 	api, cleanup := newTestRestAPI(t)
 	t.Cleanup(cleanup)
@@ -61,6 +87,7 @@ func TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant(t *testing.T) {
 	root := officepreview.OwnRoot(t)
 	target := officepreview.TrustedOffice(t, api.homePath, root)
 	svc := officeSecurityBoot(t, api)
+	officeSecurityChromeInRoot(t, api, root)
 	require.Equal(t, "ready", svc.ComponentStatus().Office)
 	grants := api.agentLoop.ApprovalGrants()
 	require.NotNil(t, grants)
@@ -109,6 +136,7 @@ func TestOfficeWriterExclusion_GatewaySeesConfigAddedAfterBoot(t *testing.T) {
 	root := officepreview.OwnRoot(t)
 	target := officepreview.TrustedOffice(t, api.homePath, root)
 	svc := officeSecurityBoot(t, api)
+	officeSecurityChromeInRoot(t, api, root)
 	require.Equal(t, "ready", svc.ComponentStatus().Office)
 	before := api.agentLoop.GetConfig()
 	next, err := before.Clone()

@@ -90,6 +90,9 @@ type hostPageState struct {
 const (
 	fdRead  = 3 // parent -> browser
 	fdWrite = 4 // browser -> parent
+
+	// hostPageRequestID is the paused request for the host page document.
+	hostPageRequestID = "fake-request-hostpage"
 )
 
 var (
@@ -199,8 +202,18 @@ func handle(payload []byte) {
 		"Network.enable", "Emulation.setDeviceMetricsOverride",
 		"Emulation.setTouchEmulationEnabled", "Page.setLifecycleEventsEnabled",
 		"Runtime.runIfWaitingForDebugger", "Page.addScriptToEvaluateOnNewDocument",
-		"Fetch.enable", "Fetch.fulfillRequest", "Fetch.failRequest":
+		"Fetch.enable", "Fetch.failRequest":
 		replyOn(msg.SessionID, msg.ID, map[string]any{})
+	case "Fetch.fulfillRequest":
+		replyOn(msg.SessionID, msg.ID, map[string]any{})
+		// The host page's script can run (and post "ready") only once its
+		// document has been served. A real Chrome cannot report the page
+		// ready before the renderer answered the paused request, so neither
+		// does the double: without this answer the page never becomes ready
+		// and the render times out. (Same rule as testdata/fakechrome.)
+		if id, _ := msg.Params["requestId"].(string); scr.HostPage && id == hostPageRequestID {
+			page.ready = true
+		}
 	case "Page.navigate":
 		url, _ := msg.Params["url"].(string)
 		replyOn(msg.SessionID, msg.ID, map[string]any{"frameId": "fake-frame", "loaderId": "fake-loader"})
@@ -225,13 +238,14 @@ func handle(payload []byte) {
 				"request": map[string]any{"url": url, "method": "GET"},
 			})
 			emitOn(msg.SessionID, "Page.loadEventFired", map[string]any{"timestamp": float64(time.Now().UnixMilli())})
-			page.ready = true
 			// The real page fetches the host document over the network; the
 			// renderer intercepts every request in process (fetch domain) and
 			// answers it from the SPA handler. Surface the same paused request
-			// so the real interception code runs against the double too.
+			// so the real interception code runs against the double too. The
+			// page turns ready only when that request is answered (see the
+			// Fetch.fulfillRequest case), as in a real Chrome.
 			emitOn(msg.SessionID, "Fetch.requestPaused", map[string]any{
-				"requestId": "fake-request-hostpage",
+				"requestId": hostPageRequestID,
 				"request":   map[string]any{"url": url, "method": "GET"},
 				"frameId":   "fake-frame",
 				"resourceType": func() string {

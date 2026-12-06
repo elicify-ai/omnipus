@@ -31,6 +31,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 )
 
 // OfficeRenderer draws Office files for preview_document (#2054 stage 2): it
@@ -46,6 +47,9 @@ import (
 //     policy), so nothing reaches the network; any other origin is refused.
 //   - Messages: the page posts {source: "omnipus-office-render", type:
 //     "ready"} to its parent once it listens, then "rendered" or "failed".
+//     "rendered" carries noCache: true when the pictures show values of that
+//     moment (Excel volatile functions or a stopped time budget); the result
+//     is then marked NoCache and never kept in the page cache (AD-9).
 //     Opened as a top-level tab its parent is itself, so a recorder installed
 //     before the page's own scripts sees every message.
 //   - Input: {source: "omnipus-office-render", type: "render", format:
@@ -100,13 +104,13 @@ const officeRenderViewportW, officeRenderViewportH = 1600, 1200
 // officeRenderRecorder runs before the page's own scripts and records the
 // protocol messages the page posts to its parent (itself, in a tab).
 const officeRenderRecorder = `(() => {
-  const st = { ready: false, outcome: "" };
+  const st = { ready: false, outcome: "", noCache: false };
   Object.defineProperty(window, "__omnipusOfficeRender", { value: st });
   window.addEventListener("message", (e) => {
     const d = e.data;
     if (!d || typeof d !== "object" || d.source !== "omnipus-office-render") return;
     if (d.type === "ready") st.ready = true;
-    else if (d.type === "rendered" || d.type === "failed") st.outcome = d.type;
+    else if (d.type === "rendered" || d.type === "failed") { st.outcome = d.type; st.noCache = d.noCache === true; }
   });
 })()`
 
@@ -181,12 +185,29 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	}
 	bc.Headless = true
 	bc.ExtensionID, bc.ExtensionDir = "", ""
-	execPath, err := r.execPath.resolve(ctx, bc)
+	// AD-4 (#2054 shape 1): every Chrome start of this call, the resolver's
+	// version probe included, first passes the preview's start-time writer
+	// check; a refusal is returned unchanged and nothing is started.
+	execPath, err := r.execPath.resolveChecked(ctx, bc, func(path string) error {
+		return officeChromeStartCheck(req, path)
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var refused *startCheckError
+		if errors.As(err, &refused) {
+			return nil, refused.err
+		}
 		return nil, &preview.BrowserMissingError{Detail: err.Error()}
+	}
+	// Pin one absolute program: a bare exec_path such as "chrome" was checked
+	// as the file in the working folder, but launched as-is the system would
+	// search PATH and could run a different, unchecked file. The absolute path
+	// is what the check below covers and exactly what is launched.
+	execPath, err = filepath.Abs(execPath)
+	if err != nil {
+		return nil, &preview.BrowserMissingError{Detail: fmt.Sprintf("browser path: %v", err)}
 	}
 
 	profile, err := officeRenderProfileDir(bc.ProfileDir)
@@ -206,6 +227,12 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	if launch == nil {
 		launch = launchManagedPipe
 	}
+	// The resolver hands back a configured, cached or packaged path without
+	// running it, and an authority may have appeared while a probe ran:
+	// check the binary about to be launched, with the authorities read now.
+	if refusal := officeChromeStartCheck(req, execPath); refusal != nil {
+		return nil, refusal
+	}
 	started, err := launch(ctx, execPath, pipeLaunchConfig{args: args, env: cmdline.Env, userDataDir: profile})
 	if err != nil {
 		return nil, fmt.Errorf("the browser did not start: %w", err)
@@ -218,6 +245,62 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	defer stopOnCall()
 
 	return r.render(ctx, tab, req, format)
+}
+
+// officeChromeProgram names the built-in Chrome in the AD-4 refusal text.
+const officeChromeProgram = "The built-in browser for Office previews"
+
+// officeChromeStartCheck is the preview's one start-time writer check
+// (preview.CheckProgramStart) for a Chrome binary about to be started for
+// an Office preview, with the write authorities read now (req.WriteRoots).
+// A request without WriteRoots comes from outside the preview service and
+// has no agent authorities to check against.
+func officeChromeStartCheck(req preview.OfficeRenderRequest, execPath string) error {
+	var roots []component.WriteRoot
+	if req.WriteRoots != nil {
+		roots = req.WriteRoots()
+	}
+	for _, root := range chromeProgramRoots(execPath) {
+		if err := preview.CheckProgramStart(officeChromeProgram, root, roots); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chromeProgramRoots are the folders the writer check covers for a Chrome
+// binary: the folder it is run from and, when the binary is a symlink (a
+// Chrome on PATH), the folder of the file it resolves to. On macOS the folder
+// is the enclosing .app bundle, whose frameworks the binary loads. A binary
+// that cannot be resolved keeps the first only; its start then fails on its
+// own.
+func chromeProgramRoots(execPath string) []string {
+	roots := []string{chromeBundleRoot(execPath)}
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		if root := chromeBundleRoot(resolved); root != roots[0] {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// chromeBundleRoot is the nearest enclosing ".app" folder of execPath, else
+// the folder execPath is in. The suffix is matched in any letter case: macOS
+// volumes are usually case-insensitive, so "Google Chrome.APP" names the same
+// bundle as "Google Chrome.app", and matching only the lowercase spelling
+// would check the MacOS folder alone and miss its sibling resources.
+func chromeBundleRoot(execPath string) string {
+	dir := filepath.Dir(execPath)
+	for d := dir; ; {
+		if strings.EqualFold(filepath.Ext(d), ".app") {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir
+		}
+		d = parent
+	}
 }
 
 // officeRenderProfileDir makes a fresh, private Chrome profile next to the
@@ -283,7 +366,8 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	if err := postOfficeBytes(tab, req, format); err != nil {
 		return nil, fmt.Errorf("the file could not be handed to the render page: %w", err)
 	}
-	if err := waitOfficeState(waitCtx, true); err != nil {
+	noCache, err := waitOfficeOutcome(waitCtx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -304,7 +388,7 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	if err != nil {
 		return nil, err
 	}
-	out := &preview.OfficeRenderResult{PageCount: len(shots), Approximate: approximate}
+	out := &preview.OfficeRenderResult{PageCount: len(shots), Approximate: approximate, NoCache: noCache}
 	for n := first; n <= last; n++ {
 		shot := shots[n-1]
 		clip := shot.clip
@@ -393,20 +477,35 @@ func (w *officeResponse) Write(p []byte) (int, error) {
 // "failed" report carries no reason by design (the page never sends text
 // from the file).
 func waitOfficeState(ctx context.Context, outcome bool) error {
-	const expr = `(() => { const s = window.__omnipusOfficeRender; return s ? [String(s.ready), s.outcome] : ["false", ""]; })()`
+	_, err := pollOfficeState(ctx, outcome)
+	return err
+}
+
+// waitOfficeOutcome waits for the page's "rendered" report and returns its
+// noCache flag (true: never keep these pictures, AD-9).
+func waitOfficeOutcome(ctx context.Context) (noCache bool, err error) {
+	return pollOfficeState(ctx, true)
+}
+
+func pollOfficeState(ctx context.Context, outcome bool) (noCache bool, err error) {
+	const expr = `(() => { const s = window.__omnipusOfficeRender; return s ? [String(s.ready), s.outcome, String(s.noCache === true)] : ["false", "", "false"]; })()`
 	for {
 		var state []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) == 2 {
+		// A third field is the "rendered" report's noCache flag; a state
+		// without it reports no flag, which is the page's own default.
+		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) >= 2 {
 			switch {
 			case state[1] == "failed":
-				return errors.New("the render page could not draw the file")
-			case outcome && state[1] == "rendered", !outcome && state[0] == "true":
-				return nil
+				return false, errors.New("the render page could not draw the file")
+			case outcome && state[1] == "rendered":
+				return len(state) >= 3 && state[2] == "true", nil
+			case !outcome && state[0] == "true":
+				return false, nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
+			return false, fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
