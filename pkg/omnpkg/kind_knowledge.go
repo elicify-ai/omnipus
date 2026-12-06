@@ -19,6 +19,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 )
 
+// knowledgeKindLabel is the one group heading of knowledge-base rows: the
+// export review and the import preview read it, so one element has one name
+// on both screens (CA ruling 134).
+const knowledgeKindLabel = "Knowledge"
+
 // knowledgeRootFolder is the folder value of a knowledge base that is the
 // work tree itself (its id is "<ws>/.").
 const knowledgeRootFolder = "."
@@ -45,7 +50,7 @@ func (knowledgeKind) Info() KindInfo {
 		WritePhase:    PhaseBeforeAgents,
 		PublishPhase:  PhaseBeforeAgents,
 		LabelOne:      "knowledge base",
-		LabelMany:     "Knowledge",
+		LabelMany:     knowledgeKindLabel,
 		IncludeOption: IncludeKnowledge,
 		FreeTextNoun:  "knowledge notes",
 	}
@@ -222,7 +227,7 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		}
 		capt.Elements = append(capt.Elements, BundleElement{Element: el, Files: files})
 		capt.Rows = append(capt.Rows, ItemRow{
-			Ref: el.Ref, Kind: ElementTypeKnowledge, KindLabel: "Knowledge", SourceID: ref.ID,
+			Ref: el.Ref, Kind: ElementTypeKnowledge, KindLabel: knowledgeKindLabel, SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
 			FileCount: len(files), Counts: map[string]int{"notes": notes},
 		})
@@ -344,7 +349,7 @@ func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payl
 		prefix, relBase := kbNotesPrefix(ws, folder)
 		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase), base: relBase}
 		it, row, err := planWorkItem(h, el, set, ItemRow{
-			KindLabel: "knowledge base", Name: el.Name, FileCount: len(set.files),
+			KindLabel: knowledgeKindLabel, Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"notes": len(set.files)},
 		})
 		if err != nil {
