@@ -8,7 +8,10 @@
  * browser_webrtc_answer / browser_webrtc_state / error — NOT
  * browser_screencast, the JPEG-fallback wire frame this socket no longer
  * handles at all, see ADR-047), sendInput/sendControl/detach wire shapes,
- * close-code 1008 (no reconnect), and bounded reconnect on unexpected close.
+ * close-code 1008 (FR-084: forceLogout — the sign-in screen; no error is
+ * painted, not even a held ErrorFrame — and no reconnect), the R2-MAJ-002
+ * one-second hold on server ErrorFrames, and bounded reconnect on unexpected
+ * close.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -18,6 +21,18 @@ import {
   getBrowserFrameDropCount,
   translateBrowserErrorMessage,
 } from './browserLiveWs'
+
+// ── Mock the forced-logout helper (FR-084: close 1008 → forceLogout) ──────────
+// Partial mock: the real module's other exports stay real — queryClient and
+// the sign-in recheck import them through this same module (FR-097 window (b)).
+const mockForceLogout = vi.fn()
+vi.mock('@/lib/authLogout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/authLogout')>()
+  return {
+    ...actual,
+    forceLogout: (...args: unknown[]) => mockForceLogout(...args),
+  }
+})
 
 // ── Mock WebSocket ─────────────────────────────────────────────────────────────
 
@@ -168,7 +183,7 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
     expect(callbacks.onStatus).toHaveBeenCalledWith(frame)
   })
 
-  it('routes a server error frame to onError with its message', () => {
+  it('holds a server error frame for one second, then routes it to onError with its message (R2-MAJ-002: an ended sign-in paints its ErrorFrame right before its 1008 close)', () => {
     const callbacks = makeCallbacks()
     const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
     conn.connect()
@@ -177,6 +192,10 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
 
     lastWsInstance.onmessage?.({ data: JSON.stringify({ type: 'error', message: 'session not found' }) })
 
+    // The hold: not shown at once — the 1008 close that may follow within the
+    // second must find the message still held, and drop it.
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1_000) // HELD_ERROR_MS
     expect(callbacks.onError).toHaveBeenCalledWith('session not found')
   })
 
@@ -196,6 +215,9 @@ describe('BrowserLiveWsConnection — inbound frame dispatch', () => {
       data: JSON.stringify({ type: 'error', message: 'browser_control: attach before requesting control' }),
     })
 
+    // Held for the one-second window first (R2-MAJ-002), translated when shown.
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1_000) // HELD_ERROR_MS
     expect(callbacks.onError).toHaveBeenCalledWith('Reconnect to the live browser before taking control.')
     expect(callbacks.onError).not.toHaveBeenCalledWith(
       expect.stringContaining('browser_control:'),
@@ -430,7 +452,7 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
     expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
   })
 
-  it('code 1008 (auth rejected) surfaces an error and does not reconnect', () => {
+  it('code 1008 (sign-in ended) calls forceLogout once and paints no error — a held ErrorFrame sent right before the close is dropped (FR-084, R2-MAJ-002)', () => {
     const callbacks = makeCallbacks()
     const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
     conn.connect()
@@ -438,10 +460,16 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
     callbacks.onError.mockClear()
 
     const wsInstanceCountBefore = MockWebSocket.mock.calls.length
-    lastWsInstance.onclose?.({ code: 1008, reason: 'unauthorized' })
+    // The ended sign-in's ErrorFrame arrives right before the close; the
+    // close wins and the held message must be dropped, never painted.
+    lastWsInstance.onmessage?.({
+      data: JSON.stringify({ type: 'error', message: "This browser's sign-in has ended." }),
+    })
+    lastWsInstance.onclose?.({ code: 1008, reason: 'sign-in ended' })
 
-    expect(callbacks.onError).toHaveBeenCalledWith(expect.stringContaining('Authentication failed'))
-    vi.advanceTimersByTime(30_000)
+    expect(mockForceLogout).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(30_000) // past the hold and any reconnect backoff
+    expect(callbacks.onError).not.toHaveBeenCalled()
     expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
   })
 

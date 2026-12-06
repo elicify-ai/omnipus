@@ -1,12 +1,14 @@
 /**
  * settingsRoute.legacyTabs.test.tsx — Settings redesign #1519, RED.
  *
- * Test Implementation Order row 18 (FR-003, Dataset D-3, SC-001): every old
- * `tab=` value opens the section D-3 lists; an unknown or differently cased
- * value, and the hidden `signin`/`devices`, open Providers without an
- * error; `backup`/`backups`/`restore` show "Backup and restore were
- * removed." in Data & retention; `chat` opens Profile at Chat display; the
- * legacy God Mode focus link lands on Protection.
+ * Test Implementation Order row 18 (FR-003, Dataset D-3, SC-001) as amended
+ * by FR-103 (signed-in-browsers-spec.md, "Changes to the Settings package"):
+ * every old `tab=` value opens the section D-3 lists; `signin` and `devices`
+ * now open Sign-in without an error (FR-003/D-3 rows 9 and 17 amended: both
+ * used to open Providers); an unknown OR DIFFERENTLY CASED value still opens
+ * Providers without an error; `backup`/`backups`/`restore` show "Backup and
+ * restore were removed." in Data & retention; `chat` opens Profile at Chat
+ * display; the legacy God Mode focus link lands on Protection.
  *
  * Harness: the REAL routeTree in a REAL router (memory history) — the
  * same pattern as -library.deep-link.test.tsx — so the route's own
@@ -17,8 +19,10 @@
  * renders from the resolved tab, not from section data.
  *
  * RED today: the current route opens the OLD sections — ?tab=models shows
- * Models, ?tab=chat shows Chat, ?tab=devices shows Devices — so every
- * D-3 legacy mapping fails its "opens <new section>" assertion.
+ * Models, ?tab=chat shows Chat, ?tab=devices shows Devices, and
+ * ?tab=signin/?tab=devices are unknown values falling through to Providers —
+ * so every D-3 legacy mapping (and the FR-103 amendment) fails its
+ * "opens <new section>" assertion.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -138,8 +142,20 @@ describe('D-3 — old and new section links land in the right place', () => {
     await expectSection('Protection')
   })
 
-  it('D3 rows 9: hidden devices and an unknown value open Providers without an error', async () => {
-    for (const tab of ['devices', 'signin', 'bogus-value']) {
+  it('D3 rows 9 and 17 as amended by FR-103: ?tab=signin and ?tab=devices open Sign-in without an error', async () => {
+    for (const tab of ['signin', 'devices']) {
+      await openSettings(`?tab=${tab}`)
+      await expectSection('Sign-in')
+      // The `devices` alias maps to `signin` (FR-103): the section opens
+      // with no error, and the retired Devices section never renders.
+      expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'Devices', level: 2 })).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('D3 rows 9: an unknown or differently cased value opens Providers without an error', async () => {
+    for (const tab of ['bogus-value', 'Signin', 'DEVICES']) {
       await openSettings(`?tab=${tab}`)
       await expectSection('Providers')
       expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()

@@ -147,8 +147,8 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 — 12 sections in three groups; no section named opens Providers', () => {
-  it('D-3 row 1: the list shows the three groups and the 12 sections, Providers open; no old tab, no Sign-in', async () => {
+describe('FR-001 as amended by FR-103 — 13 sections in three groups; no section named opens Providers', () => {
+  it('D-3 row 1: the list shows the three groups and the 13 sections, Providers open; no old tab', async () => {
     // The about read is still in flight: the UI table's Settings-shell row
     // says the list shows at once (and FR-067's Callout is error-gated — the
     // old "no error while loading" assertion, now resting on FR-067 itself).
@@ -160,31 +160,31 @@ describe('FR-001 — 12 sections in three groups; no section named opens Provide
       'BLOCKED RED (FR-001/D-3 row 1): with no section named, Providers must be open',
     ).toBeInTheDocument()
     expect(screen.getByTestId('settings-nav-providers')).toHaveAttribute('aria-current', 'page')
-    // FR-001/C-6: three groups, twelve sections in this exact order.
+    // FR-001/C-6 as amended by FR-103: three groups, thirteen sections in
+    // this exact order — Sign-in joins Security after Programs.
     for (const group of ['AI & agents', 'Security', 'System']) {
       expect(screen.getByText(group), `group ${group} must be listed`).toBeInTheDocument()
     }
     const expectedIds = [
       'providers', 'memory', 'system-agents', 'third-party-agents', 'limits',
-      'protection', 'sandbox', 'keys', 'programs', 'gateway', 'data', 'about',
+      'protection', 'sandbox', 'keys', 'programs', 'signin', 'gateway', 'data', 'about',
     ] as const
     for (const id of expectedIds) {
       expect(screen.getByTestId(`settings-nav-${id}`), `section link ${id} must exist`).toBeInTheDocument()
     }
     const sections = within(screen.getByRole('navigation', { name: 'Settings sections' }))
     const links = sections.getAllByRole('link')
-    expect(links).toHaveLength(12)
+    expect(links).toHaveLength(13)
     expect(links.map((link) => link.getAttribute('data-testid'))).toEqual(expectedIds.map((id) => `settings-nav-${id}`))
     expect(sections.getAllByRole('group').map((group) =>
       within(group).getByText(/^(AI & agents|Security|System)$/).textContent))
       .toEqual(['AI & agents', 'Security', 'System'])
     expect(within(sections.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
-      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
-    // FR-001: the old tabs and Sign-in MUST NOT appear.
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
+    // FR-001: the old tabs stay retired; FR-103 adds Sign-in instead.
     for (const retired of ['models', 'performance', 'integrations', 'security', 'chat', 'devices']) {
       expect(screen.queryByTestId(`settings-nav-${retired}`), `retired tab ${retired} must not appear`).not.toBeInTheDocument()
     }
-    expect(screen.queryByText('Sign-in')).not.toBeInTheDocument()
   })
 })
 
@@ -299,10 +299,12 @@ describe('FR-067 — when the gateway does not answer', () => {
     ).toBeTruthy()
   })
 
-  it('the gateway answers: no offline Callout; with pairing switched on, still no device-pairing or Sign-in control (FR-055)', async () => {
+  it('the gateway answers: no offline Callout; with pairing switched on, still no device-pairing control (FR-055 as amended by FR-103)', async () => {
     // The spec's edge case: device pairing switched on in the config file is
     // still hidden (FR-055, #1916; D-9 row 11). The old shell showed the
     // Devices tab whenever the flag was on — that is the replaced behaviour.
+    // FR-103 amended FR-055: the Sign-in SECTION exists now; what stays
+    // hidden is every device-pairing control, even with the flag on.
     vi.mocked(fetchAboutInfo).mockResolvedValue({
       version: '0.1.1',
       go_version: 'go1.24',
@@ -316,10 +318,13 @@ describe('FR-067 — when the gateway does not answer', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('settings-gateway-offline')).not.toBeInTheDocument()
     })
-    // FR-055: no device pairing control and no Sign-in section anywhere.
+    // FR-055 (amended): no device pairing control anywhere; the retired
+    // Devices tab stays gone.
     expect(screen.queryByText(/device pairing/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('tab', { name: /devices/i })).not.toBeInTheDocument()
-    expect(screen.queryByText('Sign-in')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('settings-nav-devices')).not.toBeInTheDocument()
+    // FR-103: the Sign-in section is in the list instead.
+    expect(screen.getByTestId('settings-nav-signin')).toBeInTheDocument()
   })
 })
 

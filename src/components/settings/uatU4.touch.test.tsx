@@ -18,6 +18,8 @@ const SECTIONS: { section: SettingsSectionId; path: string }[] = [
   { section: 'limits', path: '/settings/context' }, { section: 'protection', path: '/security/sandbox-config' },
   { section: 'sandbox', path: '/security/sandbox-config' }, { section: 'keys', path: '/credentials' },
   { section: 'programs', path: '/programs' },
+  // FR-103's thirteenth section: the sweep's request spy records the list
+  // fetch at /auth/browser-sessions (browserSessions.ts::fetchBrowserSessions).
   { section: 'signin', path: '/auth/browser-sessions' },
   { section: 'gateway', path: '/config' }, { section: 'data', path: '/settings/retention' }, { section: 'about', path: '/about' },
 ]

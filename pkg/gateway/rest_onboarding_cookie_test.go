@@ -91,18 +91,33 @@ func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	assert.Equal(t, "/", sessionCookie.Path)
 	assert.NotEmpty(t, sessionCookie.Value)
 
-	// Disk state: SessionTokenHash must be set on the admin user and must
-	// bcrypt-validate against the issued cookie's plaintext value.
+	// Disk state (#1096 regression row "Onboarding issues a session cookie";
+	// the oracle changes by design — platform-mode onboarding keeps its
+	// existing sign-in and adds none): the issued sign-in is ONE ENTRY in
+	// browser_sessions.json whose hash bcrypt-validates against the issued
+	// cookie value, and config.json's user carries NO session_token_hash —
+	// the sign-in no longer lives in config.json (T8: GET /config must not
+	// serve sign-ins).
 	users := loadDiskUsers(t, tmpDir)
 	require.Len(t, users, 1)
 	assert.Equal(t, "admin", users[0]["username"])
-	sessionHash, _ := users[0]["session_token_hash"].(string)
-	require.NotEmpty(t, sessionHash, "SessionTokenHash must be persisted on disk after onboarding")
+	assert.Empty(t, users[0]["session_token_hash"],
+		"the sign-in is not stored in config.json any more")
+
+	disk := bsSessionsDiskJSON(t, tmpDir)
+	diskUsers, _ := disk["users"].(map[string]any)
+	rows, _ := diskUsers["admin"].([]any)
+	require.Len(t, rows, 1, "the onboarding sign-in is exactly one entry in browser_sessions.json")
+	entry, _ := rows[0].(map[string]any)
+	entryHash, _ := entry["hash"].(string)
+	require.NotEmpty(t, entryHash, "the entry carries the bcrypt hash of the issued secret")
 	require.NoError(
 		t,
-		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(sessionCookie.Value)),
-		"disk SessionTokenHash must bcrypt-validate against the cookie value",
+		bcrypt.CompareHashAndPassword([]byte(entryHash), []byte(sessionCookie.Value)),
+		"the entry's hash must bcrypt-validate against the issued cookie value",
 	)
+	require.NotContains(t, entry, "last_used_at",
+		"last use is memory only and is never written to browser_sessions.json (Q113 B)")
 
 	// --- (b) the cookie subsequently authenticates a real /api/v1/* request ---
 	// al.GetConfig() reflects the just-persisted user because safeUpdateConfigJSON
