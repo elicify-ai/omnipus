@@ -123,6 +123,9 @@ export const PACKAGE_TEXT = {
   sessionUpload: 'Your session needed refreshing. Choose the file again.',
   sessionCancel: 'Your session needed refreshing. Select Cancel again.',
   readFailed: 'Omnipus could not be reached. Check the connection and try again.',
+  // CA ruling 128: the Outcome-unknown text after an Import answer with an
+  // unknown code; it follows the first sentence (packageServerErrorText).
+  importMayHaveFinished: 'The import may have finished: check the workspace Team before importing again.',
   // B2 (several agents per bundle): shown only when more than one agent is imported.
   addedOneAfterAnother:
     'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
@@ -228,6 +231,48 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export'): st
 }
 
 /**
+ * The first sentence for an answer with an unknown code and no text of its own
+ * (CA ruling 128): the status number is always shown, never an empty message.
+ * The one place this wording lives; the voice check changes it here.
+ */
+export function unexplainedAnswerText(status: number): string {
+  return `Omnipus answered with an error it did not explain (status ${status}).`
+}
+
+// Codes packageErrorTextFor answers with its own text (the table plus the
+// three codes whose text it builds).
+const BUILT_TEXT_CODES: readonly string[] = ['element_not_creatable', 'agent_file_unreadable', 'export_too_large']
+
+/**
+ * True when the answer's body carried a code this client does not know
+ * (CA rulings 128 and 132): the code, not the status, decides. An answer with
+ * no code (a proxy 502/503/504, the uncoded 503) is false and stays in the
+ * Unknown class.
+ */
+export function hasUnknownPackageCode(err: unknown): boolean {
+  if (!isApiError(err) || err.status === 0 || !err.code) return false
+  if (BUILT_TEXT_CODES.includes(err.code)) return false
+  return !Object.prototype.hasOwnProperty.call(packageErrorText, err.code)
+}
+
+/**
+ * The text for an error answer the server actually sent, by the client map
+ * (FR-029: a code in the UI text table gets its text, an unknown code gets the
+ * server's `error` text). An answer with an unknown code and no `error` text
+ * gets unexplainedAnswerText (CA ruling 128): it proves nothing, so the
+ * sentence claims no outcome. Undefined when the answer carried no `error`
+ * text and no unknown code (network failure, abort, an uncoded or unreadable
+ * body; CA ruling 132), so a screen never shows a guessed reason.
+ */
+export function packageServerErrorText(err: unknown, side: 'import' | 'export'): string | undefined {
+  if (!isApiError(err) || err.status === 0) return undefined
+  const serverText = errorBodyParts(err).error
+  if (serverText) return packageErrorMessage(err, side)
+  if (!hasUnknownPackageCode(err)) return undefined
+  return unexplainedAnswerText(err.status)
+}
+
+/**
  * The `details` of an undone apply (500 import_rolled_back), parsed with the
  * generated schema. Undefined when the body carries no details of that shape
  * (for example an answer without staging_id): the code alone still proves
@@ -287,9 +332,6 @@ export async function refreshSession(): Promise<void> {
 export type ApplyOutcomeClass = 'known_refusal' | 'cleanup_pending' | 'unknown'
 
 const APPLY_KNOWN_CODES: Record<number, readonly string[]> = {
-  // Landing 1 (base 2.4, GBR2-09): the password refusal is coded, so an
-  // uncoded 403 (a proxy answer) stays unknown.
-  403: ['reauth_required'],
   404: ['staging_not_found', 'workspace_not_found'],
   409: [
     'import_in_progress',
@@ -446,8 +488,6 @@ export function exportPlanFileUrl(planId: string): string {
 
 /**
  * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
- * - reauth: the password was refused before any write; back to Confirm with
- *   "Enter your password again." (BASE-S-34)
  * - plan_changed: plan_digest_mismatch; back to Mode with a fresh replan and
  *   the notice
  * - replan: plan_digest_required, target_ambiguous, target_not_allowed; back
@@ -458,15 +498,10 @@ export function exportPlanFileUrl(planId: string): string {
  * - refused: any other known refusal before a write (B1 rules)
  * - unknown: classifyApplyOutcome found no known answer; never resent
  */
-export type ApplyAnswerKind = 'reauth' | 'replan' | 'plan_changed' | 'undone' | 'cleanup_pending' | 'refused' | 'unknown'
+export type ApplyAnswerKind = 'replan' | 'plan_changed' | 'undone' | 'cleanup_pending' | 'refused' | 'unknown'
 
 /** The undo answers (B8R-22). `unknown` is read back with GET, never resent. */
-export type UndoAnswerKind = 'reauth' | 'refused' | 'cleanup_pending' | 'unknown'
-
-/** True only for the coded 403 `reauth_required` (base I27). */
-export function isReauthRequired(err: unknown): boolean {
-  return isApiError(err) && err.status === 403 && err.code === 'reauth_required'
-}
+export type UndoAnswerKind = 'refused' | 'cleanup_pending' | 'unknown'
 
 const REPLAN_CODES: readonly string[] = ['plan_digest_required', 'target_ambiguous', 'target_not_allowed']
 const UNDONE_CODES: readonly string[] = ['target_changed', 'import_rolled_back']
@@ -476,7 +511,6 @@ export function applyAnswerKind(err: unknown): ApplyAnswerKind {
   if (cls === 'unknown') return 'unknown'
   if (cls === 'cleanup_pending') return 'cleanup_pending'
   const code = isApiError(err) ? err.code : undefined
-  if (isReauthRequired(err)) return 'reauth'
   if (code === 'plan_digest_mismatch') return 'plan_changed'
   if (code !== undefined && REPLAN_CODES.includes(code)) return 'replan'
   if (code !== undefined && UNDONE_CODES.includes(code)) return 'undone'
@@ -490,7 +524,6 @@ const UNDO_REFUSED: Record<number, readonly string[]> = {
 
 export function undoAnswerKind(err: unknown): UndoAnswerKind {
   if (!isApiError(err)) return 'unknown'
-  if (isReauthRequired(err)) return 'reauth'
   if (err.status === 500 && err.code === 'import_rollback_incomplete') return 'cleanup_pending'
   if (isSessionRefusal(err)) return 'refused'
   const codes = UNDO_REFUSED[err.status]

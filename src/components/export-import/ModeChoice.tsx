@@ -10,7 +10,7 @@ export const MODE_TEXT = {
   new: { label: 'Add as new', help: "Keep what you have and add the bundle's items next to it, with new names." },
   replace: {
     label: 'Replace',
-    help: "Update your items with the bundle's settings and instructions. Notes, files, team members and lists are added to. A skill's files and an MCP server's settings are replaced as a whole.",
+    help: "Update your items with the bundle's settings and instructions. Notes, team members and lists are added to. Work files are added; one at the same place as yours is overwritten, after a warning. A skill's files and an MCP server's settings are replaced as a whole.",
   },
   merge: { label: 'Merge', help: 'Only add what is missing. Nothing you have is changed or removed.' },
 } as const

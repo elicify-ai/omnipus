@@ -19,8 +19,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
-import { ApiError } from '@/lib/api'
-import { isReauthRequired, packageBaseErrorText, packageErrorText } from '@/lib/api/packages'
+import { packageBaseErrorText, packageErrorText } from '@/lib/api/packages'
 import { importErrorText, importErrorTextFor, REFUSED_BEFORE_WRITE_CODES } from '../importErrors'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -31,7 +30,6 @@ const MiB = 1024 * 1024
 
 describe('importErrorText (static texts FE1 adds to packageErrorText)', () => {
   it.each([
-    ['reauth_required', 'The password was not accepted. Nothing was changed. Type it again to continue.'],
     ['plan_digest_mismatch', 'Something changed since your preview. Check it again.'],
     ['plan_digest_required', 'Something changed since your preview. Check it again.'],
     [
@@ -76,7 +74,6 @@ describe('importErrorText (static texts FE1 adds to packageErrorText)', () => {
       'payload_changed',
       'import_not_found',
       'import_already_undone',
-      'reauth_required',
       'insufficient_disk',
       'not_built',
     ]
@@ -129,7 +126,7 @@ describe('importErrorTextFor (texts that use details)', () => {
   })
 
   it('a static code without details gives its static text', () => {
-    expect(importErrorTextFor('reauth_required')).toBe(importErrorText.reauth_required)
+    expect(importErrorTextFor('plan_digest_mismatch')).toBe(importErrorText.plan_digest_mismatch)
   })
 
   it('a code this file does not own gives undefined', () => {
@@ -139,10 +136,15 @@ describe('importErrorTextFor (texts that use details)', () => {
 })
 
 describe('refused before any write (spec-base GBR2-09, Part 3)', () => {
-  it('is exactly the five codes', () => {
+  // CA ruling 81: reauth_required is gone (no password since ruling 55).
+  it('is exactly the four codes', () => {
     expect([...REFUSED_BEFORE_WRITE_CODES].sort()).toEqual(
-      ['plan_digest_mismatch', 'plan_digest_required', 'reauth_required', 'target_ambiguous', 'target_not_allowed'].sort(),
+      ['plan_digest_mismatch', 'plan_digest_required', 'target_ambiguous', 'target_not_allowed'].sort(),
     )
+  })
+
+  it('there is no text for reauth_required (CA ruling 81)', () => {
+    expect(Object.prototype.hasOwnProperty.call(importErrorText, 'reauth_required')).toBe(false)
   })
 })
 
@@ -154,19 +156,8 @@ describe('one-way dependency (lead A, 3 Dec 2026)', () => {
     expect(IMPORT_ERRORS_SOURCE).not.toMatch(/import\(\s*['"][^'"]*\/packages['"]/)
   })
 
-  it('importErrors.ts no longer exports its own reauth check (one check: packages.ts isReauthRequired)', async () => {
+  it('importErrors.ts exports no reauth check (CA rulings 55 and 81)', async () => {
     const mod: Record<string, unknown> = await import('../importErrors')
     expect(mod.isReauthRefusal).toBeUndefined()
-  })
-})
-
-describe('isReauthRequired (the one reauth check, used by the password step)', () => {
-  it('is true only for a 403 with the code reauth_required', () => {
-    expect(isReauthRequired(new ApiError(403, 'refused', { code: 'reauth_required' }))).toBe(true)
-    expect(isReauthRequired(new ApiError(403, 'Forbidden'))).toBe(false)
-    expect(isReauthRequired(new ApiError(403, 'csrf', { code: 'csrf_missing' }))).toBe(false)
-    expect(isReauthRequired(new ApiError(401, 'refused', { code: 'reauth_required' }))).toBe(false)
-    expect(isReauthRequired(new Error('reauth_required'))).toBe(false)
-    expect(isReauthRequired(undefined)).toBe(false)
   })
 })
