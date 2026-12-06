@@ -2370,7 +2370,7 @@ func TestSessionUsableWithoutRestart(t *testing.T) {
 	issueReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", nil)
 	issueW := httptest.NewRecorder()
 	_, issueErr := middleware.IssueSessionCookie(
-		issueW, issueReq, "operator@example.com", api.safeUpdateConfigJSON)
+		issueW, issueReq, "operator@example.com")
 	require.NoError(t, issueErr, "issuing the session cookie must succeed")
 
 	var sessionCookie *http.Cookie

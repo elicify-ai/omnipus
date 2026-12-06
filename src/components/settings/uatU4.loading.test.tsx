@@ -1,8 +1,9 @@
 // T4-6 / U4-3 — FR-075: every rendered animation is inspected, not two named icons.
 // Match compiled shipped CSS at reduce. No matchMedia echo and no jsdom frame measurements.
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { BrowserSessionList } from '@/lib/api/generated/openapi-types'
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './settingsSections'
 import { programsR63 } from '../../../tests/helpers/settings-programs-r63'
 import { heldG1, jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
@@ -19,10 +20,22 @@ const SECTIONS: { section: SettingsSectionId; label: string; path: string }[] = 
   { section: 'sandbox', label: 'Sandbox & network', path: '/security/sandbox-config' },
   { section: 'keys', label: 'Keys & secrets', path: '/credentials' },
   { section: 'programs', label: 'Programs', path: '/programs' },
+  { section: 'signin', label: 'Sign-in', path: '/auth/browser-sessions' },
   { section: 'gateway', label: 'Gateway', path: '/config' },
   { section: 'data', label: 'Data & retention', path: '/settings/retention' },
   { section: 'about', label: 'About', path: '/about' },
 ]
+// Signed-in browsers spec S2 / contract BrowserSessionList: current first,
+// with one other browser, both inside the specified 24-hour sign-in lifetime.
+const browserSessionsMotion: BrowserSessionList = {
+  max_sessions: 10,
+  sessions: [
+    { id: 'aaaaaaaaaaaaaaaa', label: 'Chrome on macOS', device_kind: 'desktop', current: true,
+      signed_in_at: '2026-12-06T00:00:00Z', last_used_at: '2026-12-06T04:00:00Z', expires_at: '2026-12-07T00:00:00Z' },
+    { id: 'bbbbbbbbbbbbbbbb', label: 'Firefox on Linux', device_kind: 'desktop', current: false,
+      signed_in_at: '2026-12-06T00:00:00Z', last_used_at: '2026-12-06T03:00:00Z', expires_at: '2026-12-07T00:00:00Z' },
+  ],
+}
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 it('FR-075: the motion sweep covers exactly every Settings section, including future additions', () => {
@@ -42,6 +55,7 @@ async function assertMotion(state: string, requireMoving = false) {
 it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label loads, then after it settles', async ({ section, label, path }) => {
   const t = transportG1()
   t.defaults['/programs'] = programsR63
+  t.defaults['/auth/browser-sessions'] = browserSessionsMotion
   // FR-065: hold every read that owns this section-wide loading frame.
   // Limits has two independent reads; letting Performance answer immediately
   // would leave only a closed group's pending read, not a visible loading frame.
@@ -77,6 +91,18 @@ it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label 
     for (const read of pendingReads) read.held.resolve(jsonG1(t.defaults[read.path]))
   }
   await waitFor(() => expect(client.isFetching()).toBe(0))
+  if (section === 'signin') {
+    // S2: this section owns its state outside QueryClient. An idle client is
+    // not proof of settling; reach the real list before inspecting its motion.
+    const list = await screen.findByRole('list', { name: 'Signed-in browsers' })
+    expect(list).toBeVisible()
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Chrome on macOS')).toBeVisible()
+    expect(within(rows[0]).getByText('This browser')).toBeVisible()
+    expect(within(rows[1]).getByText('Firefox on Linux')).toBeVisible()
+    expect(screen.queryByText('Loading Sign-in…')).not.toBeInTheDocument()
+  }
   await assertMotion(`loaded:${section}`)
   expect(t.writes()).toEqual([])
 })

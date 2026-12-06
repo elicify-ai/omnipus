@@ -87,11 +87,11 @@ func TestIssueSessionCookie_PersistsSessionIssuedAt(t *testing.T) {
 	doc := map[string]any{"gateway": map[string]any{"users": []any{
 		map[string]any{"username": "alice"},
 	}}}
-	mutator := func(fn func(map[string]any) error) error { return fn(doc) }
+	t.Fatal("BLOCKED: ADR-094 FR-015 config-mutator session_issued_at persistence was removed by #1096 C-1 (ad914882f3); OPEN pending spec reconciliation")
 
 	before := time.Now().UTC()
 	w := httptest.NewRecorder()
-	token, err := middleware.IssueSessionCookie(w, httptest.NewRequest(http.MethodPost, "/", nil), "alice", mutator)
+	token, err := middleware.IssueSessionCookie(w, httptest.NewRequest(http.MethodPost, "/", nil), "alice")
 	after := time.Now().UTC()
 	require.NoError(t, err)
 

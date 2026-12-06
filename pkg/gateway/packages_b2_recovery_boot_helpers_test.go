@@ -55,7 +55,7 @@ func b2BootHome(t *testing.T, mutate func(*config.Config)) string {
 	if mutate != nil {
 		mutate(cfg)
 	}
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	t.Fatal("BLOCKED: config.SaveConfig was removed by #1963 (d784d1a26); B2A-16 real-boot fixture needs a supported saved-config setup; OPEN, no compatibility shim")
 	b2FirstStartSettled(t, home)
 	return home
 }

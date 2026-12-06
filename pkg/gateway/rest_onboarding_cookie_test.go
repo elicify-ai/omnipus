@@ -136,7 +136,6 @@ func TestOnboardingCookieFailureReturns500(t *testing.T) {
 		_ http.ResponseWriter,
 		_ *http.Request,
 		_ string,
-		_ func(func(map[string]any) error) error,
 	) (string, error) {
 		return "", errors.New("simulated session cookie issuance failure")
 	}
