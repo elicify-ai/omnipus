@@ -20,14 +20,22 @@ func TestPackageExportLedger(t *testing.T) {
 	t.Run("DLJ-20 the review is 507 insufficient_disk when the capture reservation does not fit", func(t *testing.T) {
 		api := packageAPI(t)
 		b1SeedMainWriter(t, api, specSourceID, "Writer")
+		// Ruling 138: derive this selection's estimate before HTTP admission;
+		// needed_bytes must include those item bytes as well as the margin.
+		fixturePlan, err := omnpkg.BuildExportPlan(api.newPackageHost("", nil), &packageExportSource{a: api},
+			omnpkg.Selection{Scope: omnpkg.PlanScopeAgents, AgentIDs: []string{specSourceID}}, packageNow())
+		require.NoError(t, err, "fixture: build the seeded agent's estimate outside HTTP admission")
+		estimate := fixturePlan.SizeEstimateBytes()
+		require.Positive(t, estimate, "fixture: the seeded agent must reserve nonzero item bytes")
+		t.Logf("fixture items estimate=%d; margin=%d", estimate, omnpkg.LedgerMarginBytes)
 		t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) {
 			return omnpkg.LedgerMarginBytes - 1, nil
 		}))
 		got := callPackagePlanCreate(t, api, `{"scope":"agents","agent_ids":["`+specSourceID+`"]}`)
 		er := requirePackageStatus(t, got, http.StatusInsufficientStorage, omnpkg.CodeInsufficientDisk)
 		require.NotNil(t, er.Details, "body=%s", got.Body)
-		require.Equal(t, strconv.FormatInt(omnpkg.LedgerMarginBytes, 10), (*er.Details)["needed_bytes"],
-			"no size estimate: the run reservation needs the margin only")
+		require.Equal(t, strconv.FormatInt(estimate+omnpkg.LedgerMarginBytes, 10), (*er.Details)["needed_bytes"],
+			"CA ruling 138: the capture reservation needs the items estimate plus the margin")
 		require.Empty(t, dlRunFolders(t, api.homePath), "the refused review leaves no run folder")
 		require.Zero(t, api.packageLedger().Reserved(), "nothing stays reserved")
 	})
