@@ -339,7 +339,7 @@ func TestHO3_TaskChatRedirectShowsTheSavedInstructionLiveAsThePersonsBubble(t *t
 // Scope note: this test drives the run-level redirect decision
 // (task_run_loop.go::finishRunTurn) that the task-chat and scheduled-run
 // halves share; the calendar trigger itself stays HO-3's hands-on row.
-func TestHO3_ScheduledRunRedirectKeepsTheTaskInProgressWithItsGoalActive(t *testing.T) {
+func TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsStopped(t *testing.T) {
 	control := ho3PlainStopEndingControl(t)
 	worker := newHO3Worker().holdContinuationFrom(2) // original assertions observe the answering turn still running
 	defer worker.letContinueRun()
