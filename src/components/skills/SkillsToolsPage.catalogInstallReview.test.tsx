@@ -70,8 +70,17 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
   return { ...actual, useNavigate: () => vi.fn(), useParams: () => ({}) }
 })
+// Selector-aware: the real useUiStore applies its selector to the store state
+// (zustand). The previous mock returned { addToast } for every call, so a
+// component selecting (s) => s.addToast — useSkillInstall, SkillRowActions,
+// SkillCopyDialog, useExternalServices — received the STATE OBJECT and its
+// addToast(...) threw "addToast is not a function" (seen as an unhandled
+// rejection the first time the install success path ran). Callers without a
+// selector (SkillBrowser.tsx's useUiStore()) keep getting the state object.
+// The mock replaces no other store field.
 vi.mock('@/store/ui', () => ({
-  useUiStore: () => ({ addToast }),
+  useUiStore: (selector?: (state: { addToast: typeof addToast }) => unknown) =>
+    selector ? selector({ addToast }) : { addToast },
 }))
 
 import * as api from '@/lib/api'
@@ -432,10 +441,13 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
     // The status poll must answer installed with the reviewed revision, so
-    // the install completes (C-13) and the success path runs.
+    // the install completes (C-13) and the success path runs. Full
+    // SkillInstallReviewStatus wire shape (no cast): revision is the reviewed
+    // content revision; installed_revision is set only when installed.
     vi.mocked(api.fetchSkillInstallStatus).mockResolvedValue({
-      review_id: 'rvw-pomoclaw-1', state: 'installed', installed_revision: REVIEW_REVISION,
-    } as never)
+      review_id: 'rvw-pomoclaw-1', state: 'installed', revision: REVIEW_REVISION,
+      installed_revision: REVIEW_REVISION, replaced_revision: null,
+    })
     await installFromCatalog('pomoclaw', 'PomoClaw', client)
     const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
     within(review).getByRole('button', { name: 'Install skill' }).click()
