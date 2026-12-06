@@ -295,13 +295,16 @@ function expectedChecklistPage(sessionId: string, turnId: string, text: string, 
   // Independent oracle from generated Message/ToolCall and seam J: metadata
   // is unchanged; turn_id/parameters are normalized to turnId/params. This
   // constructs expected data, never calls an adapter or reads its output.
+  // Round-2 R4 (DECISION-arch-r2-contract, REPORT-arch-r3 N2): each saved tool
+  // call carries internal provenance, savedFromHistory: true and savedAt = its
+  // own record's timestamp (here the fixture record's '2026-10-21T12:00:00Z').
   return {
     ...workingHistoryPage(sessionId, [savedList(turnId, text, callId)]),
     entries: [{
       id: `saved-${callId}`, role: 'assistant', content: '', status: 'done',
       timestamp: '2026-10-21T12:00:00Z', agentId: 'mia', turnId,
       historyPosition: fixtureHistoryPosition(sessionId, `saved-${callId}`),
-      tool_calls: [{ id: callId, tool: 'set_todos', status: 'success', params: { outcome: 'Prepare the report', todos: activeItem(text) }, result: { message: 'Checklist saved' } }],
+      tool_calls: [{ id: callId, tool: 'set_todos', status: 'success', params: { outcome: 'Prepare the report', todos: activeItem(text) }, result: { message: 'Checklist saved' }, savedAt: '2026-10-21T12:00:00Z', savedFromHistory: true }],
     }],
   }
 }
