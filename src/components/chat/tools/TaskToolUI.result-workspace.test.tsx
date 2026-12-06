@@ -251,6 +251,17 @@ describe('task tool card links follow the result\'s workspace (CA ruling 2026-12
 
   it('a run_task success never offers "Open calendar" (start cards show no schedule)', async () => {
     await renderCard(ARGS_RUN, RESULT_WS9, { toolName: 'run_task' })
+    // finding.md:164 forbids only the calendar link; the result-workspace rule
+    // still requires a visible card and its "Open tasks" link, not an empty render.
+    const card = screen.getByTestId('task-tool-card')
+    expect(card, 'the successful start card is rendered before checking for no calendar link').toBeInTheDocument()
+    const open = within(card).getByTestId('task-tool-link-open')
+    expect(open, 'the start card keeps its visible "Open tasks" action').toBeVisible()
+    expect((open.textContent ?? '').trim(), 'the start card action is "Open tasks"').toBe('Open tasks')
+    expect(open, 'the start card links to the result workspace, never an args/default fallback').toHaveAttribute(
+      'href',
+      RESULT_TASKS_HREF,
+    )
     expect(
       screen.queryByTestId('task-tool-link-calendar'),
       'CA 3ff564f: the calendar link is not on start cards, even when the result carries a workspace',
@@ -259,6 +270,16 @@ describe('task tool card links follow the result\'s workspace (CA ruling 2026-12
 
   it('a delete_task success never offers "Open calendar" (delete cards show no schedule)', async () => {
     await renderCard(ARGS_DELETE, RESULT_WS9, { toolName: 'delete_task' })
+    // Same positive control as the start guard: no calendar must not mean no card.
+    const card = screen.getByTestId('task-tool-card')
+    expect(card, 'the successful delete card is rendered before checking for no calendar link').toBeInTheDocument()
+    const open = within(card).getByTestId('task-tool-link-open')
+    expect(open, 'the delete card keeps its visible "Open tasks" action').toBeVisible()
+    expect((open.textContent ?? '').trim(), 'the delete card action is "Open tasks"').toBe('Open tasks')
+    expect(open, 'the delete card links to the result workspace, never an args/default fallback').toHaveAttribute(
+      'href',
+      RESULT_TASKS_HREF,
+    )
     expect(
       screen.queryByTestId('task-tool-link-calendar'),
       'CA 3ff564f: the calendar link is not on delete cards, even when the result carries a workspace',
