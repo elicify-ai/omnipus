@@ -14,6 +14,14 @@ package tools
 // that names the reason"; the brief for this test pins it as short and FINAL:
 // it names the reason and does not invite a workaround.
 //
+// The refusal sentence itself is now settled by the CA ruling's 23:45Z
+// addendum (2026-12-05-ca-2084-task-autopickup.md, option B — drop the
+// who-may-schedule clause): "A task for another workspace can't have a
+// schedule. Nothing was created." (backend constant
+// foreignScheduledCreateRefusalText, a16da3385). The quote above stays as the
+// historical round-1 observation, not the expected text; the exact-text pins
+// live in t8_foreign_activation_test.go and the two TaskToolUI fixtures.
+//
 // ORACLES (never the implementation):
 //  - Row TL-02b, negative: "Pass when: a short refusal that names the reason
 //    (schedule plus other workspace) and no task is created."

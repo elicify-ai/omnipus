@@ -106,7 +106,7 @@ func TestTaskTrigger_ForeignCreateRefusalAndManualDelivery(t *testing.T) {
 			r := tool.Execute(parityCtx("agent-a"), args)
 			if scheduled {
 				require.True(t, r.IsError, "foreign create with trigger is refused: %s", r.ForLLM)
-				assert.Equal(t, "A task for another workspace can't have a schedule: only that workspace's team can schedule it, after they pick it up. Nothing was created.", r.ForLLM)
+				assert.Equal(t, "A task for another workspace can't have a schedule. Nothing was created.", r.ForLLM)
 				assert.Nil(t, parityFindTaskByTitle(t, store, "foreign task"))
 				return
 			}

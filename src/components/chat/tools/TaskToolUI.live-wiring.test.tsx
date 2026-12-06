@@ -206,7 +206,7 @@ const RESULT_DELETE = JSON.stringify({ deleted: 'task_1' })
 // r17 §7.10 refusal text for a foreign-trigger create — case (h) asserts the
 // distinctive tail so the assertion is specific, not "some text rendered".
 const FOREIGN_REFUSAL =
-  'A task for another workspace can\'t have a schedule: only that workspace\'s team can schedule it, after they pick it up. Nothing was created.'
+  'A task for another workspace can\'t have a schedule. Nothing was created.'
 
 const COMPLETE = { type: 'complete' } as const
 

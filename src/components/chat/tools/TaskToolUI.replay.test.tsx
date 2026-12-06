@@ -110,7 +110,7 @@ const RESULT_UPDATE_WARN = JSON.stringify({
 
 // r17 §7.10 foreign-trigger refusal tail.
 const FOREIGN_REFUSAL =
-  'A task for another workspace can\'t have a schedule: only that workspace\'s team can schedule it, after they pick it up. Nothing was created.'
+  'A task for another workspace can\'t have a schedule. Nothing was created.'
 
 type ToolCallWithId = ToolCall & { call_id: string }
 
