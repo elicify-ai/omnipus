@@ -107,12 +107,27 @@ function caption(lines: readonly string[]): HTMLElement {
   return list
 }
 
+/** What renderXlsxPages drew: the host's "rendered" count, and whether the
+ *  pictures show values of this moment (the host's `noCache`). */
+export interface XlsxPagesOutcome {
+  notShown: number
+  noCache: boolean
+}
+
+/** True when the same file could be drawn differently next time: a volatile
+ *  function was calculated, or the one time budget stopped the formulas or
+ *  the colours early (#2054 AD-9: such pictures are never cached). */
+export function drawnForThisMomentOnly(prepared: PreparedWorkbook): boolean {
+  return prepared.formulas.volatileCalculated || prepared.formulas.stoppedAt !== null || prepared.coloursStopped
+}
+
 /**
  * Draws one page per visible sheet into `target` and returns how many
- * not-shown notices the workbook has (the host's "rendered" count). Throws
- * when the workbook cannot be read; the host then reports "failed".
+ * not-shown notices the workbook has (the host's "rendered" count) and
+ * whether its pictures may be kept (drawnForThisMomentOnly). Throws when the
+ * workbook cannot be read; the host then reports "failed".
  */
-export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): Promise<number> {
+export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): Promise<XlsxPagesOutcome> {
   const prepared = await prepareXlsx(bytes)
   const locale = viewerLocale()
   const roots: Root[] = []
@@ -166,5 +181,8 @@ export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): 
   }
 
   const chartCount = prepared.charts.reduce((n, c) => n + (c.kind === 'chartsheet' ? 1 : c.count), 0)
-  return prepared.notShown.length + chartCount + (prepared.formulas.stoppedAt ? 1 : 0)
+  return {
+    notShown: prepared.notShown.length + chartCount + (prepared.formulas.stoppedAt ? 1 : 0),
+    noCache: drawnForThisMomentOnly(prepared),
+  }
 }
