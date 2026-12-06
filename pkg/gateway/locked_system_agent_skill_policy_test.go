@@ -7,7 +7,8 @@ package gateway
 // Tools tabs read-only; C-4 keeps their skill-permission writes at HTTP 403.
 // These are not a claim that either agent is unable to invoke an allowed skill.
 // Oracle: docs/internal/specs/skills-tools-redesign-spec.md, those clauses.
-// Independent CHECK owns the seed/guard mutant proofs; this author applies none.
+// Independent CHECK owns the seed/guard verdict. The later audit4 brief also
+// commissions author-side single/paired guard probes; those do not replace CHECK.
 
 import (
 	"encoding/json"

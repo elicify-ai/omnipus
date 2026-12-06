@@ -20,9 +20,10 @@
 // Harness: the r8 pack — the real panel + real approval store; the network
 // edge is the support double (setApprovalReply drives the 409).
 //
-// RED on d01796612: (1) the install-card frame (C-24 set: allow_once, deny —
-// no cancel) still renders Cancel; (2) a refused answer dequeues the card
-// before the POST (dismissFirst) and nothing restores it — the card vanishes.
+// Historical RED on d01796612: (1) an omitted-cancel frame still renders
+// Cancel; (2) a refused answer dequeues the card before the POST (dismissFirst)
+// and nothing restores it — the card vanishes. The omitted-cancel converse is
+// retained below as a synthetic protocol frame, not the synced real install card.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -38,13 +39,13 @@ const NAME = 'notes-helper'
 const R1 = '1'.repeat(64)
 const NOT_OFFERED = 'This choice is not available for this request.'
 
-// C-12 row 6 / C-24: the install card offers allow_once and deny — no
-// cancel, and no time choice.
+// Synced C-24 / C-12 row 6: the real install card offers allow_once, deny,
+// cancel, and no time choice. Cancel stores no allowance (Q1).
 const INSTALL_FRAME: ToolApprovalRequiredFrame = {
   type: 'tool_approval_required', approval_id: 'r8-offer-install', tool_call_id: 'r8-offer-call-1',
   tool_name: 'install_skill', args: { name: NAME }, agent_id: 'agent-main', acting_agent_name: 'Mia',
   session_id: SESSION, turn_id: 'r8-offer-turn-1', expires_in_ms: 300_000,
-  offered_actions: ['allow_once', 'deny'], allow_durations: [],
+  offered_actions: ['allow_once', 'deny', 'cancel'], allow_durations: [],
   skill: { key: NAME, name: NAME, display_name: NAME, revision: R1, unverified: true, open_checks: ['permission', 'trust'] },
 }
 
@@ -54,6 +55,13 @@ const BASH_FRAME: ToolApprovalRequiredFrame = {
   tool_name: 'bash', args: { command: 'ls' }, agent_id: 'agent-main', acting_agent_name: 'Mia',
   session_id: SESSION, turn_id: 'r8-offer-turn-2', expires_in_ms: 300_000,
   offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'], allow_durations: ['1h', '3h', '1d'],
+}
+
+// Synthetic protocol converse only: not a real install-card offer set. The UI
+// must not invent Cancel for a frame that omits it, whatever the tool name.
+const GENERIC_FRAME_WITHOUT_CANCEL: ToolApprovalRequiredFrame = {
+  ...BASH_FRAME, approval_id: 'r8-offer-generic-no-cancel', tool_call_id: 'r8-offer-call-4',
+  offered_actions: ['allow_once', 'deny'], allow_durations: [],
 }
 
 // The skill trust card as the fixed server raises it: the card shows Cancel,
@@ -86,12 +94,18 @@ afterEach(() => {
 })
 
 describe('F1 UI — the card renders only the server’s offered actions (C-24 frame contract; spec 3447)', () => {
-  it('shows no Cancel on a frame whose offered_actions do not list cancel', () => {
+  it('real install card: shows Cancel because synced C-24 lists it in offered_actions', () => {
     mount(INSTALL_FRAME)
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Cancel' }), 'synced install offer set includes Cancel').toBeEnabled()
+  })
+
+  it('shows no Cancel on a frame whose offered_actions do not list cancel', () => {
+    mount(GENERIC_FRAME_WITHOUT_CANCEL)
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     expect(
       screen.queryByRole('button', { name: 'Cancel' }),
-      'the frame contract: the card offers exactly what the server accepts — cancel is not offered on the install card (C-24)',
+      'the frame contract: this synthetic frame omits cancel, so the UI must not invent it (Q1); this is not the real install offer set',
     ).not.toBeInTheDocument()
   })
 
