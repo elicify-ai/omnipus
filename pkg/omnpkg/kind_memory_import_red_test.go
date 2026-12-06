@@ -151,12 +151,9 @@ func b5ImportedNote(id, title, newAuthor, body string) string {
 // b5ResultReporter is the optional result-reporter interface of CA ruling 67
 // (decisions/2026-12-03-ca-1094-b3-b5-rulings.md #67): Result is read-only,
 // reads only the item's own write evidence (receipts and journal fields), and
-// is called once per journal item after the commit point. Declared here
-// structurally until BE1 lands the interface in kinds.go — Go interfaces are
-// structural, so a kind whose Result has this shape satisfies it unchanged.
-type b5ResultReporter interface {
-	Result(ctx context.Context, h Host, it JournalItem) (ItemRow, []Warning, error)
-}
+// is called once per journal item after the commit point. Reuse the production
+// interface so the test helper checks its canonical method set.
+type b5ResultReporter = ResultReporter
 
 // b5ResultOf calls the memory kind's result reporter and returns the result
 // row and its warnings.
@@ -1225,8 +1222,8 @@ func TestB5GuardChecksMarksThenRemoves(t *testing.T) {
 					}
 				}
 				require.NotEmpty(t, rel, "Mark names one of the two expected files")
-				raw, err := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
-				require.NoError(t, err, "U2a: %s is still LIVE inside Mark, before its removal", part)
+				raw, readErr := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
+				require.NoError(t, readErr, "U2a: %s is still LIVE inside Mark, before its removal", part)
 				require.Equal(t, approved[part], b5SHA(string(raw)), "U2a: Mark observes the approved bytes")
 				require.NotContains(t, markedEnds, part, "each part marked once")
 				markedEnds[part] = end
@@ -1338,8 +1335,8 @@ func TestB5MergeUsesRegisteredCustomHome(t *testing.T) {
 	k := memoryKind{}
 	require.NoError(t, k.Write(context.Background(), h, &it, p), "B5-14: resolve the installed home, never a fixed default")
 	for rel, want := range map[string]string{"memories/n1.md": person, "memories/n2.md": b5ImportedNote("n2", "Two", "here-w", "new")} {
-		raw, err := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
-		require.NoError(t, err)
+		raw, readErr := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
+		require.NoError(t, readErr)
 		require.Equal(t, want, string(raw))
 	}
 	raw, err := os.ReadFile(filepath.Join(decoy, "memories", "n1.md"))
@@ -1352,8 +1349,8 @@ func TestB5MergeUsesRegisteredCustomHome(t *testing.T) {
 // B5-27/28: do not invent the unspecified sorted-line encoding. Require hex,
 // repeatability, input sensitivity, and independently verified per-file parts.
 func TestB5FingerprintsDeterministicAndSensitive(t *testing.T) {
-	var planned, written []string
-	for _, body := range []string{"aaaa", "aaaa", "bbbb"} { // same-size edit: size-only fingerprints fail.
+	planned, written := make([]string, 0, 3), make([]string, 0, 3) // three fixed body cases below.
+	for _, body := range []string{"aaaa", "aaaa", "bbbb"} {        // same-size edit: size-only fingerprints fail.
 		h := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoAutomatic)
 		el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, map[string]string{
 			"memories/n1.md": b5Note("n1", "One", "w", "s1", body),

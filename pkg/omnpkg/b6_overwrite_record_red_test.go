@@ -214,14 +214,17 @@ func TestB6OverwriteRecordDoneContainsOnlyOwnedPaths(t *testing.T) {
 		if mode == omnpkg.ItemActionReplace {
 			want = append(want, c.folder+"same-0.md")
 		}
-		var paths []string
+		paths := make([]string, 0, len(done))
+		if len(done) == 0 {
+			paths = nil
+		}
 		for _, entry := range done {
 			// Keep the exact tag/hash/path shape. The real Undo below checks
 			// the operation's meaning without prescribing a tag's spelling.
 			parts := strings.SplitN(entry, "\t", 3)
 			require.Len(t, parts, 3, "O-121: title/count metadata is not a done-path entry")
 			require.Contains(t, want, parts[2], "O-121: a kept path or title/count is never deletion authority")
-			assert.Equal(t, wiSHA([]byte(c.payload[wiPkg(parts[2])])), parts[1], "O-D6-12: hash of actual owned file bytes")
+			assert.Equal(t, wiSHA(c.payload[wiPkg(parts[2])]), parts[1], "O-D6-12: hash of actual owned file bytes")
 			paths = append(paths, parts[2])
 		}
 		assert.ElementsMatch(t, want, paths, "O-121: exact done paths, no extra title/count/kept entries")

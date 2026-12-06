@@ -468,7 +468,7 @@ func TestB5CollectNoteNameAndFormatRejections(t *testing.T) {
 	require.NoError(t, err, "B5-04: rejected notes never block the export")
 	require.Len(t, kc.Elements, 1)
 	require.Len(t, kc.Elements[0].Files, 3, "keep.md and the 1- and 128-character ids travel (DB5-1 row 6)")
-	paths := []string{}
+	paths := make([]string, 0, len(kc.Elements[0].Files))
 	for _, f := range kc.Elements[0].Files {
 		paths = append(paths, strings.TrimPrefix(f.Path, memoryOwnerDir(ElementRef{Type: ElementTypeAgent, ID: "w1"})))
 	}
@@ -506,7 +506,7 @@ func TestB5CollectRetroDateAndNameBoundaries(t *testing.T) {
 	kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 	require.NoError(t, err)
 	require.Len(t, kc.Elements, 1)
-	rel := []string{}
+	rel := make([]string, 0, len(kc.Elements[0].Files))
 	for _, f := range kc.Elements[0].Files {
 		rel = append(rel, strings.TrimPrefix(f.Path, memoryOwnerDir(ElementRef{Type: ElementTypeAgent, ID: "w1"})))
 	}
