@@ -466,6 +466,24 @@ describe('RE-AIMED — a replayed failed call whose result carries no workspace 
     expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
     expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    // RE-AIMED-36 fix (lead 06:20Z): the removed `actions toEqual(['Open tasks'])`
+    // was the only pin of the card's whole action list — restore it for the
+    // workspace-less failure card. Oracle (never the implementation): the ruling
+    // leaves this card NO action — "no task to open means no link"
+    // (decisions/2026-12-04-ca-chat-task-links-owner.md:26;
+    // chat-task-links/finding.md:162). "Open tasks" was the only action a failed
+    // call ever offered (the old pin), so the list must be exactly empty.
+    // Every workspace-less card on screen is pinned (nothing here may assume
+    // how many cards the screen holds).
+    const noWorkspaceCards = screen
+      .getAllByTestId('task-tool-card')
+      .filter((card) => card.querySelector('[data-testid="task-tool-link-open"]') === null)
+    expect(noWorkspaceCards.length, 'the workspace-less failure card this helper pins is on screen').toBeGreaterThan(0)
+    for (const card of noWorkspaceCards) {
+      const actions = Array.from(card.querySelectorAll('a, button')).map((el) => (el.textContent ?? '').trim())
+      expect(actions, 'a workspace-less failure card offers no action at all: any extra link or button on this card breaks the ruling').toEqual([])
+      expect(within(card).queryAllByText(/open tasks/i), 'no element with the text "Open tasks" anywhere in the card, not only the task-tool-link-open test id (RE-AIMED-36)').toHaveLength(0)
+    }
   }
 
   const NAMED_WORKSPACE_ROWS: Array<{ tool: string; verb: string; params: Record<string, unknown>; reason: string }> = [
