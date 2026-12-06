@@ -20,7 +20,8 @@
 //     after every read that moved bytes, so a stalled sender is cut off and
 //     a moving one never is;
 //   - download body (longOpBody): the heartbeat stops and every write gets
-//     the window, so a reader that stops reading is cut off.
+//     the window, never past the route ceiling, so a reader that stops
+//     reading is cut off, and one that reads slowly ends at the ceiling.
 //
 // A connection whose deadlines cannot be set (http.ErrNotSupported) is
 // answered 500 with a log line before the operation starts.
@@ -166,25 +167,36 @@ func withLongOp(o longOpOptions, next http.HandlerFunc) http.HandlerFunc {
 
 // longOpBody returns the writer for r's response body (DLJ-9 download
 // body): it stops the heartbeat of r's long operation, and every write
-// first sets the write deadline longOpWindow ahead. Outside withLongOp it
-// returns w.
+// first sets the write deadline longOpWindow ahead, never past the end of
+// r's context (the route ceiling), so a reader that keeps reading slowly
+// is still cut off at the ceiling and the operation's slot is freed. Outside
+// withLongOp it returns w.
 func longOpBody(w http.ResponseWriter, r *http.Request) io.Writer {
 	st, ok := r.Context().Value(longOpKey{}).(*longOpState)
 	if !ok {
 		return w
 	}
 	st.stopHeartbeat()
-	return &longOpWriter{w: w, rc: st.rc}
+	return &longOpWriter{w: w, rc: st.rc, ctx: r.Context()}
 }
 
-// longOpWriter gives every write the window.
+// longOpWriter gives every write the window, bounded by ctx's deadline; a
+// write after ctx ended fails with ctx's error.
 type longOpWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w   io.Writer
+	rc  *http.ResponseController
+	ctx context.Context
 }
 
 func (lw *longOpWriter) Write(p []byte) (int, error) {
-	if err := lw.rc.SetWriteDeadline(time.Now().Add(longOpWindow)); err != nil {
+	if err := lw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	deadline := time.Now().Add(longOpWindow)
+	if end, ok := lw.ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	if err := lw.rc.SetWriteDeadline(deadline); err != nil {
 		return 0, err
 	}
 	return lw.w.Write(p)
