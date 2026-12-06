@@ -110,7 +110,7 @@ Only the agent that created a task may change what it asks for — its instructi
 
 | `trigger` | What it means |
 |---|---|
-| `{"type": "manual", "config": {}}` | No schedule. The task runs when someone starts it |
+| `{"type": "manual", "config": {}}` | No schedule. In the agent's own workspace the task begins in **Next** and starts automatically once the tasks blocking it are done, its plan (if it has one) is running, and the assignee's `run_task` permission is not set to Ask. A task for another workspace begins in that workspace's **Inbox** and waits for its team to pick it up |
 | `{"type": "once", "config": {"at_ms": …}}` | One run at that time (milliseconds since 1970, UTC) |
 | `{"type": "recurring", "config": {"rrule": …, "dtstart_ms": …, "tz": …}}` | A repeating series, managed like any series on the [Calendar](calendar.md) |
 

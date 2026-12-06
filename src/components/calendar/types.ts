@@ -304,6 +304,8 @@ export interface FullCalendarViewProps {
   events: EventInput[]
   calendarRef: CalendarApiRef
   initialView?: CalendarViewName
+  /** Epoch milliseconds the calendar opens on (#2084). Absent: today. */
+  initialDate?: number
   /** While true, render the grid with a subtle loading affordance (I-1). */
   isLoading?: boolean
   /** When true and not loading, render the empty hint overlaid on the grid (I-1). */

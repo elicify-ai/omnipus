@@ -28,6 +28,7 @@ package doctor
 // machine without Chrome), design §3.1 stage 2–3 doctor row.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -115,7 +116,7 @@ func TestDoctor_ChromePicturesLine_SilentWhenAvailableWithoutLaunching(t *testin
 			"when missing, warnings-only doctor — an available line would exit 1 on a healthy machine); got %v", matched)
 
 	_, err := os.Stat(marker)
-	require.True(t, os.IsNotExist(err), "doctor classified Chrome WITHOUT launching it (R2.10: offline, read-only) — the seeded double was executed (marker %s exists)", marker)
+	require.True(t, errors.Is(err, os.ErrNotExist), "doctor classified Chrome WITHOUT launching it (R2.10: offline, read-only) — the seeded double was executed (marker %s exists)", marker)
 }
 
 func containsAny(s string, needles []string) bool {
