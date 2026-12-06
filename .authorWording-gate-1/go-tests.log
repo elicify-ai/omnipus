@@ -1,0 +1,76 @@
+=== RUN   TestRuling134WorkFilesKindLabelMatchesExportPlan
+--- PASS: TestRuling134WorkFilesKindLabelMatchesExportPlan (0.00s)
+=== RUN   TestRuling134KnowledgeKindLabelMatchesExportPlan
+--- PASS: TestRuling134KnowledgeKindLabelMatchesExportPlan (0.00s)
+=== RUN   TestRuling150WorkFilesResultKindLabelMatchesExportPlan
+=== RUN   TestRuling150WorkFilesResultKindLabelMatchesExportPlan/replace
+    kind_result_label_parity_red_test.go:93: 
+        	Error Trace:	/workspace/wt/a-1094-authorWording/pkg/omnpkg/kind_result_label_parity_red_test.go:93
+        	Error:      	Not equal: 
+        	            	expected: "Work files"
+        	            	actual  : "work files"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-Work files
+        	            	+work files
+        	Test:       	TestRuling150WorkFilesResultKindLabelMatchesExportPlan/replace
+        	Messages:   	ruling 150 Q-B3: result KindLabel equals the same element's real export-plan KindLabel
+=== RUN   TestRuling150WorkFilesResultKindLabelMatchesExportPlan/merge
+    kind_result_label_parity_red_test.go:93: 
+        	Error Trace:	/workspace/wt/a-1094-authorWording/pkg/omnpkg/kind_result_label_parity_red_test.go:93
+        	Error:      	Not equal: 
+        	            	expected: "Work files"
+        	            	actual  : "work files"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-Work files
+        	            	+work files
+        	Test:       	TestRuling150WorkFilesResultKindLabelMatchesExportPlan/merge
+        	Messages:   	ruling 150 Q-B3: result KindLabel equals the same element's real export-plan KindLabel
+--- FAIL: TestRuling150WorkFilesResultKindLabelMatchesExportPlan (0.00s)
+    --- FAIL: TestRuling150WorkFilesResultKindLabelMatchesExportPlan/replace (0.00s)
+    --- FAIL: TestRuling150WorkFilesResultKindLabelMatchesExportPlan/merge (0.00s)
+=== RUN   TestRuling150KnowledgeResultKindLabelMatchesExportPlan
+=== RUN   TestRuling150KnowledgeResultKindLabelMatchesExportPlan/replace
+    kind_result_label_parity_red_test.go:93: 
+        	Error Trace:	/workspace/wt/a-1094-authorWording/pkg/omnpkg/kind_result_label_parity_red_test.go:93
+        	Error:      	Not equal: 
+        	            	expected: "Knowledge"
+        	            	actual  : "knowledge base"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-Knowledge
+        	            	+knowledge base
+        	Test:       	TestRuling150KnowledgeResultKindLabelMatchesExportPlan/replace
+        	Messages:   	ruling 150 Q-B3: result KindLabel equals the same element's real export-plan KindLabel
+=== RUN   TestRuling150KnowledgeResultKindLabelMatchesExportPlan/merge
+    kind_result_label_parity_red_test.go:93: 
+        	Error Trace:	/workspace/wt/a-1094-authorWording/pkg/omnpkg/kind_result_label_parity_red_test.go:93
+        	Error:      	Not equal: 
+        	            	expected: "Knowledge"
+        	            	actual  : "knowledge base"
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1 +1 @@
+        	            	-Knowledge
+        	            	+knowledge base
+        	Test:       	TestRuling150KnowledgeResultKindLabelMatchesExportPlan/merge
+        	Messages:   	ruling 150 Q-B3: result KindLabel equals the same element's real export-plan KindLabel
+--- FAIL: TestRuling150KnowledgeResultKindLabelMatchesExportPlan (0.00s)
+    --- FAIL: TestRuling150KnowledgeResultKindLabelMatchesExportPlan/replace (0.00s)
+    --- FAIL: TestRuling150KnowledgeResultKindLabelMatchesExportPlan/merge (0.00s)
+FAIL
+coverage: 16.0% of statements
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.053s
+FAIL
