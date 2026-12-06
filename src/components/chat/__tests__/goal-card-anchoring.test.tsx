@@ -610,7 +610,8 @@ describe('SetGoalCardBlock — replay path (VirtualAssistantMessageRow parts loo
       fireEvent.click(within(raw).getByTestId('tool-call-toggle'))
       expect(Array.from(raw.querySelectorAll('pre'), (node) => node.textContent)).toEqual([
         JSON.stringify(params, null, 2),
-        JSON.stringify(persistedResult, null, 2),
+        // R8-C2: the saved {text} envelope renders unwrapped, matching live.
+        persistedResult.text,
       ])
     }
   })

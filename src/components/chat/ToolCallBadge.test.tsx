@@ -713,7 +713,8 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(Array.from(raw.querySelectorAll('pre'), (node) => node.textContent)).toEqual([
       JSON.stringify(params, null, 2),
-      shape === 'live JSON' ? payload : JSON.stringify({ text: payload }, null, 2),
+      // R8-C2: a saved {text} result renders unwrapped, the same text as live.
+      payload,
     ])
   })
 
