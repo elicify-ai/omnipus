@@ -111,9 +111,12 @@ func b8Restore(t *testing.T, s *Store, revision string, img reflect.Value, guard
 		})
 	}
 	out := m.Call([]reflect.Value{reflect.ValueOf("w1"), reflect.ValueOf(revision), img, callback})
-	result := out[0].Interface().(MutationResult)
+	result, ok := out[0].Interface().(MutationResult)
+	require.True(t, ok, "CA145 method result has exact MutationResult type")
 	if !out[1].IsNil() {
-		return result, out[1].Interface().(error)
+		callErr, isError := out[1].Interface().(error)
+		require.True(t, isError, "CA145 method error result implements error")
+		return result, callErr
 	}
 	return result, nil
 }
@@ -175,9 +178,12 @@ func b8AddAssignments(t *testing.T, s *Store, revision string, skills map[string
 		return MutationResult{}, nil
 	}), m.Type(), "CA145 exact signature")
 	out := m.Call([]reflect.Value{reflect.ValueOf("w1"), reflect.ValueOf(revision), reflect.ValueOf(skills), reflect.ValueOf(mcp)})
-	result := out[0].Interface().(MutationResult)
+	result, ok := out[0].Interface().(MutationResult)
+	require.True(t, ok, "CA145 method result has exact MutationResult type")
 	if !out[1].IsNil() {
-		return result, out[1].Interface().(error)
+		callErr, isError := out[1].Interface().(error)
+		require.True(t, isError, "CA145 method error result implements error")
+		return result, callErr
 	}
 	return result, nil
 }

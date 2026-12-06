@@ -117,9 +117,12 @@ func b8Restore(t *testing.T, s *agentstore.Store, revision string, img reflect.V
 		})
 	}
 	out := m.Call([]reflect.Value{reflect.ValueOf("w1"), reflect.ValueOf(revision), img, callback})
-	result := out[0].Interface().(agentstore.MutationResult)
+	result, ok := out[0].Interface().(agentstore.MutationResult)
+	require.True(t, ok, "CA145 method result has exact MutationResult type")
 	if !out[1].IsNil() {
-		return result, out[1].Interface().(error)
+		callErr, isError := out[1].Interface().(error)
+		require.True(t, isError, "CA145 method error result implements error")
+		return result, callErr
 	}
 	return result, nil
 }
@@ -325,12 +328,12 @@ func TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit(t *testing.
 			live, _ := b8ReadRaw(t, s)
 			var kept []string
 			result, err = b8Restore(t, s, live.Revision, image, func(file string, current b8RawImage) error {
-				if err := omnpkg.CheckUndoParts(guard.Approved, guard.Marks, b8Parts(current), nil); err != nil {
+				if checkErr := omnpkg.CheckUndoParts(guard.Approved, guard.Marks, b8Parts(current), nil); checkErr != nil {
 					var changed *omnpkg.PartChangedError
-					if errors.As(err, &changed) {
+					if errors.As(checkErr, &changed) {
 						kept = append(kept, changed.Part)
 					}
-					return err
+					return checkErr
 				}
 				return guard.Mark(map[string]string{"agent:w1/" + file: b8Parts(before)["agent:w1/"+file]})
 			})
@@ -358,9 +361,12 @@ func b8AddAssignments(t *testing.T, s *agentstore.Store, revision string, skills
 		return agentstore.MutationResult{}, nil
 	}), m.Type(), "CA145 exact signature")
 	out := m.Call([]reflect.Value{reflect.ValueOf("w1"), reflect.ValueOf(revision), reflect.ValueOf(skills), reflect.ValueOf(mcp)})
-	result := out[0].Interface().(agentstore.MutationResult)
+	result, ok := out[0].Interface().(agentstore.MutationResult)
+	require.True(t, ok, "CA145 method result has exact MutationResult type")
 	if !out[1].IsNil() {
-		return result, out[1].Interface().(error)
+		callErr, isError := out[1].Interface().(error)
+		require.True(t, isError, "CA145 method error result implements error")
+		return result, callErr
 	}
 	return result, nil
 }

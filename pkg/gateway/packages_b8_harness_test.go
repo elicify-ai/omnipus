@@ -64,7 +64,7 @@ func b8SessionCall(t *testing.T, chain http.Handler, cookie, method, path, conte
 	// Always valid CSRF, including unauthenticated controls: 401 must be
 	// reached behind CSRF, not confused with an earlier 403.
 	r.AddCookie(&http.Cookie{Name: "csrf", Value: "b8-csrf"})
-	r.Header.Set("X-CSRF-Token", "b8-csrf")
+	r.Header.Set("X-Csrf-Token", "b8-csrf")
 	w := newPackageDeadlineRecorder()
 	chain.ServeHTTP(w, r)
 	return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}

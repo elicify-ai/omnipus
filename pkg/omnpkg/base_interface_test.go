@@ -169,8 +169,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Create func(string) (io.WriteCloser, error)",
 			"Open func(string) (io.ReadCloser, error)",
 			"Remove func(string) error",
-			"List func(string) ([]string, error)", // I29
-		), methodSet(t, reflect.TypeOf((*omnpkg.PrivateStore)(nil)).Elem()), "I23, I29")
+			"List func(string) ([]string, error)",  // I29
+			"TempDir func(string) (string, error)", // CA154 option C
+		), methodSet(t, reflect.TypeOf((*omnpkg.PrivateStore)(nil)).Elem()), "I23, I29, CA154")
 		require.Equal(t, sorted(
 			"Plan func([]string) error",
 			"Done func([]string) error",

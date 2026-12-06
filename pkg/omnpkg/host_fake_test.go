@@ -5,8 +5,8 @@ package omnpkg_test
 // and test their kinds directly against it, without the real loops. BE1 owns
 // this file; a lane that needs another fake service asks BE1.
 //
-// It is a plain in-memory double: every field is set by the test, every call
-// is recorded, nothing touches the disk except Home (a t.TempDir()).
+// It is a recording double with in-memory private files. Home and the CA154
+// TempDir scratch root use real t.TempDir folders, so pipeline rename is real.
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -155,7 +156,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 		HomeDirs:     map[string]string{},
 		BuiltinSkill: map[string]bool{},
 		CoreAgents:   map[string]bool{},
-		RunCtx:       &omnpkg.RunContext{Targets: fakeTargets{}, Private: newFakePrivate()},
+		RunCtx:       &omnpkg.RunContext{Targets: fakeTargets{}, Private: newFakePrivate(t)},
 		WS:           &fakeWorkspaces{},
 
 		ConfigPersistence: omnpkg.PersistenceDone,
@@ -259,12 +260,25 @@ var errFakeConfigNotSaved = errors.New("fake: config not saved")
 // fails on an existing name, Remove of a missing name is no error, List is
 // sorted. CreateErr makes every Create fail (a full disk).
 type fakePrivate struct {
-	mu        sync.Mutex
-	files     map[string][]byte
-	CreateErr error
+	mu          sync.Mutex
+	files       map[string][]byte
+	CreateErr   error
+	scratchRoot string
 }
 
-func newFakePrivate() *fakePrivate { return &fakePrivate{files: map[string][]byte{}} }
+func newFakePrivate(t *testing.T) *fakePrivate {
+	t.Helper()
+	return &fakePrivate{files: map[string][]byte{}, scratchRoot: t.TempDir()}
+}
+
+// TempDir follows CA154: a real unique directory, never an in-memory path
+// or a fallback to backups/.staging. All wrappers embedding this double inherit it.
+func (p *fakePrivate) TempDir(prefix string) (string, error) {
+	if p.scratchRoot == "" {
+		return "", errors.New("test PrivateStore scratch root not initialized")
+	}
+	return os.MkdirTemp(p.scratchRoot, prefix)
+}
 
 var _ omnpkg.PrivateStore = (*fakePrivate)(nil)
 

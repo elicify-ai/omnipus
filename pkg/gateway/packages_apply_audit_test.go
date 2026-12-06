@@ -88,13 +88,15 @@ func auditAnswerCode(t *testing.T, got packageHTTP) string {
 func TestPackageApplyAuditEveryOutcome(t *testing.T) {
 	refusedKeys := []string{"outcome", "staging_id", "mode", "reason"}
 
-	t.Run("refused_mode_not_available", func(t *testing.T) {
+	// B8R-03/D8-4 replace the retired mode-unavailable refusal; the exact
+	// refused audit field set and no-agent invariant are unchanged.
+	t.Run("refused_plan_digest_required", func(t *testing.T) {
 		api := packageAPI(t)
 		usePackageSeams(t)
 		ws := createWorkspaceViaAPI(t, api, "Destination", "")
 		prev := b2Preview(t, api, "Agent 1")
 		got := callPackageApply(t, api, prev.StagingId, applyBody("replace", ws))
-		requirePackageStatus(t, got, http.StatusUnprocessableEntity, codeModeUnavailable)
+		requirePackageStatus(t, got, http.StatusBadRequest, "plan_digest_required")
 		e := requireOneApplyEntry(t, api.homePath, refusedKeys...)
 		require.Equal(t, "refused", e.Details["outcome"])
 		require.Equal(t, prev.StagingId, e.Details["staging_id"])
@@ -213,16 +215,23 @@ func TestPackageApplyAuditEveryOutcome(t *testing.T) {
 	})
 
 	t.Run("audit_off_refusal_answers_the_same_and_writes_nothing", func(t *testing.T) {
-		api := packageAPI(t)
+		// Use the same real gateway home/config fixture without first creating
+		// an audit logger. Off is an input, never a cleanup of evidence.
+		api := newTestRestAPIWithHome(t)
+		t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
+		t.Setenv("OMNIPUS_HOME", api.homePath)
+		require.Empty(t, repairAndValidateToolPolicyCoverage(api.agentLoop.GetConfig()))
 		usePackageSeams(t)
 		setPackageAuditLog(t, api, false)
 		api.auditor = nil
-		removePackageAuditFiles(t, api.homePath)
+		// Fresh synthetic home: never delete an audit file to manufacture the
+		// off state. Its absence is established before exercising the route.
+		require.NoFileExists(t, filepath.Join(api.homePath, "system", "audit.jsonl"))
 		require.Nil(t, api.packageAuditLogger(), "fixture: no audit logger")
 		ws := createWorkspaceViaAPI(t, api, "Destination", "")
 		prev := b2Preview(t, api, "Agent 1")
 		got := callPackageApply(t, api, prev.StagingId, applyBody("replace", ws))
-		requirePackageStatus(t, got, http.StatusUnprocessableEntity, codeModeUnavailable)
+		requirePackageStatus(t, got, http.StatusBadRequest, "plan_digest_required")
 		require.NoFileExists(t, filepath.Join(api.homePath, "system", "audit.jsonl"), "audit off writes no entry")
 		b2RequireStagingReady(t, api, prev.StagingId)
 	})
