@@ -21,7 +21,7 @@ import (
 
 func TestBaseReceiptLog(t *testing.T) {
 	newRun := func() (*omnpkg.RunContext, *fakePrivate) {
-		p := newFakePrivate()
+		p := newFakePrivate(t)
 		return &omnpkg.RunContext{Private: p}, p
 	}
 
