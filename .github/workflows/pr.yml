@@ -1921,7 +1921,7 @@ jobs:
     env:
       # See comment on the lint job above.
       CGO_ENABLED: "0"
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
@@ -2509,7 +2509,7 @@ jobs:
     needs: [changes, setup, go-test-plan]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
     env:
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
@@ -3100,8 +3100,8 @@ jobs:
             --exclude './src/routeTree.gen.ts'
   office-preview-real:
     name: Office preview real programs
-    # The tests in scripts/office-preview-real/real-tests.txt, on real programs:
-    # the pinned official LibreOffice and an omnipus-pdfium built from its pins.
+    # The tests in scripts/office-preview-real/real-tests.txt, on the real
+    # program: an omnipus-pdfium built from its pins.
     # Each test runs in its own process. The job fails if any test fails, is
     # skipped, reports BLOCKED or did not run at all; run-real-tests.test.sh
     # proves those checks can fail before the real tests start.
@@ -3127,30 +3127,15 @@ jobs:
       - name: Prove the pass checks can fail
         run: bash scripts/office-preview-real/run-real-tests.test.sh
 
-      - name: Install the system libraries LibreOffice links against
-        # From the ELF NEEDED entries of soffice.bin and libmergedlo.so that the
-        # LibreOffice archive does not ship itself, plus a known font set.
-        # fonts-lato and fonts-wqy-zenhei are system fonts LibreOffice does not
-        # bundle (a named Latin font and a CJK font): the Q1 B row
-        # TestPreviewOffice_Q1B_ForcedConfinedBootMatchesOpen refuses to run
-        # without them, because a font lost to the confined boot would
-        # otherwise be invisible. fontconfig provides the fc-list it uses to
-        # check that both fonts are present (libfontconfig1 is the library only).
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-6 libxext6 libxinerama1 libcairo2 libcups2t64 libdbus-1-3 \
-            libfontconfig1 libfreetype6 libglib2.0-0t64 libnss3 libnspr4 fonts-liberation \
-            fontconfig fonts-lato fonts-wqy-zenhei
-
       - name: Restore downloaded archives
-        # Saves re-downloading only. provision.sh and build.sh check the
-        # SHA-256 of every archive, restored or fresh.
+        # Saves re-downloading only. build.sh checks the SHA-256 of every
+        # archive, restored or fresh.
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/office-real-downloads
-          key: office-real-${{ hashFiles('scripts/office-preview-real/pins.env', 'native/omnipus-pdfium/pins.env') }}
+          key: office-real-${{ hashFiles('native/omnipus-pdfium/pins.env') }}
 
-      - name: Provision the pinned LibreOffice and PDF renderer
+      - name: Provision the PDF renderer
         run: bash scripts/office-preview-real/provision.sh "$RUNNER_TEMP/office-real" "$RUNNER_TEMP/office-real-downloads"
 
       - name: Run the real-program tests
