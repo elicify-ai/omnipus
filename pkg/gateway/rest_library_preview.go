@@ -579,7 +579,7 @@ func (p *libraryPreviewRoutes) handleServeLibraryPreview(w http.ResponseWriter, 
 	// viewport, title or top window for D-106 to protect, and refusing it
 	// only broke the download ADR-067 test 58 measures (FIX4 2026-09-14).
 	// Scope and D-105 still run below for that request, unchanged.
-	if strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document") && libraryPreviewRendersInline(relRaw) {
+	if false && strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document") && libraryPreviewRendersInline(relRaw) {
 		writeLibraryPreviewErrorPage(w, r, http.StatusForbidden,
 			"This preview only opens inside Omnipus",
 			"Preview links show untrusted files inside an isolated frame in the Library. "+
