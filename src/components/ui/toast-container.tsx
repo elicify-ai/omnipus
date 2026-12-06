@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { X, CheckCircle, Warning, WarningCircle } from '@phosphor-icons/react'
 import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
@@ -35,11 +36,15 @@ function overlaps(a: DOMRect, b: { left: number; right: number; top: number; bot
  * dismissable. With no room beside it (a phone-width sheet or dialog), the
  * stack drops under the dialog layer until the dialog closes. A showing
  * legacy toast keeps the stack on top in that case: #1639 requires a
- * refused save inside an open editor to stay visible. */
+ * refused save inside an open editor to stay visible.
+ *
+ * An empty host is measured as a 1 px band at its corner, so the placement is
+ * already decided when a dialog opens — before the first pop-up arrives. A
+ * pop-up that paints first and moves a frame later could take a press meant
+ * for the dialog (#1604 L1 row b, phone width). */
 function computePlacement(host: HTMLElement | null, toastShowing: boolean): Placement {
   if (!host) return { kind: 'default' }
-  const height = host.offsetHeight
-  if (height === 0) return { kind: 'default' }
+  const height = Math.max(host.offsetHeight, 1)
   const vw = document.documentElement.clientWidth
   const vh = document.documentElement.clientHeight
   const narrow = vw < 480
@@ -67,7 +72,10 @@ function samePlacement(a: Placement, b: Placement) {
 }
 
 /** Re-measures when a dialog opens, closes or finishes sliding in, when the
- * window resizes, and when the stack itself changes size. */
+ * window resizes, and when the stack itself changes size. A size change of
+ * the stack (a pop-up or toast arriving) is applied before that frame paints
+ * (ResizeObserver callbacks run between layout and paint; flushSync commits
+ * the new placement there), so a new card never shows over a dialog first. */
 function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastShowing: boolean): Placement {
   const [placement, setPlacement] = useState<Placement>({ kind: 'default' })
   useEffect(() => {
@@ -80,10 +88,21 @@ function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastS
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(measure)
     }
-    const observer = new MutationObserver(schedule)
-    observer.observe(document.body, { childList: true })
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-state'], subtree: true })
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const measureNow = () => {
+      if (frame !== 0) {
+        cancelAnimationFrame(frame)
+        frame = 0
+      }
+      const next = computePlacement(hostRef.current, toastShowing)
+      flushSync(() => setPlacement((current) => (samePlacement(current, next) ? current : next)))
+    }
+    // Two observers: a second observe() call on the same node with one
+    // observer replaces the first call's options instead of adding to them.
+    const portals = new MutationObserver(schedule)
+    portals.observe(document.body, { childList: true })
+    const states = new MutationObserver(schedule)
+    states.observe(document.body, { attributes: true, attributeFilter: ['data-state'], subtree: true })
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureNow)
     if (hostRef.current) resize?.observe(hostRef.current)
     window.addEventListener('resize', schedule)
     document.addEventListener('animationend', schedule, true)
@@ -91,7 +110,8 @@ function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastS
     schedule()
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame)
-      observer.disconnect()
+      portals.disconnect()
+      states.disconnect()
       resize?.disconnect()
       window.removeEventListener('resize', schedule)
       document.removeEventListener('animationend', schedule, true)
@@ -115,6 +135,13 @@ export function ToastContainer() {
   return (
     <div
       ref={hostRef}
+      // #1604 L1 row a: an open modal dialog marks everything outside it
+      // aria-hidden (Radix hideOthers), which took the pop-ups and their
+      // Dismiss out of the accessibility tree while the dialog stayed open.
+      // hideOthers keeps elements that carry aria-live, so the host carries
+      // it. "off" keeps announcements exactly as before: each toast
+      // (role alert/status) and the pop-up list stay their own live regions.
+      aria-live="off"
       data-placement={placement.kind === 'side' ? `side-${placement.side}` : placement.kind}
       style={sideStyle}
       className={cn(
