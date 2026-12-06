@@ -60,6 +60,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -149,7 +150,7 @@ func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer
 		return doc
 	}
 	if doc.layout.Packaged.IsZero() {
-		doc.notice = joinNotice(doc.notice, doc.layout.PackagedRefusal)
+		doc.notice = joinNotice(doc.notice, documentRefusalNotice(doc.layout.PackagedRefusal))
 		return doc
 	}
 	roots := packagedWriterSource(t.documentWriters)
@@ -161,9 +162,19 @@ func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer
 	}
 	if problem := preview.DocumentRuntimeUsable(doc.layout.Packaged, roots); problem != nil {
 		doc.layout.Packaged = documentruntime.PackagedRuntime{}
-		doc.notice = joinNotice(doc.notice, preview.DocumentRuntimeRefusalText(problem))
+		doc.notice = joinNotice(doc.notice, documentRefusalNotice(preview.DocumentRuntimeRefusalText(problem)))
 	}
 	return doc
+}
+
+// documentRefusalNotice is a document-runtime refusal as a tool result may
+// carry it (P8-GATE-SEC-04): passed through the registered-secret scrubber
+// the gateway log already applies (logger.ScrubSensitiveValues — every
+// registered credential and every program token), because a refusal reason
+// can quote input such as an invalid manifest value. It is applied at each
+// use, so a credential registered after start is masked too.
+func documentRefusalNotice(text string) string {
+	return logger.ScrubSensitiveValues(text)
 }
 
 // packagedWriterSource reads the wired write-authority source once, copying

@@ -71,7 +71,7 @@ func (t *EnvironmentSetupTool) setupDocumentView(area EnvironmentSetupTarget) se
 	}
 	if t.documentRuntime.Packaged.IsZero() {
 		// Rejected at start (P8 §3.2): the reason, or nothing when missing.
-		return setupDocumentView{notice: t.documentRuntime.PackagedRefusal}
+		return setupDocumentView{notice: documentRefusalNotice(t.documentRuntime.PackagedRefusal)}
 	}
 	roots := packagedWriterSource(t.documentWriters)
 	roots = append(roots, component.WriteRoot{Path: area.Prefix(), Grant: "this installation's own folder " + area.Prefix()})
@@ -81,7 +81,7 @@ func (t *EnvironmentSetupTool) setupDocumentView(area EnvironmentSetupTarget) se
 		}
 	}
 	if problem := preview.DocumentRuntimeUsable(t.documentRuntime.Packaged, roots); problem != nil {
-		return setupDocumentView{notice: preview.DocumentRuntimeRefusalText(problem)}
+		return setupDocumentView{notice: documentRefusalNotice(preview.DocumentRuntimeRefusalText(problem))}
 	}
 	return setupDocumentView{packaged: t.documentRuntime.Packaged}
 }
