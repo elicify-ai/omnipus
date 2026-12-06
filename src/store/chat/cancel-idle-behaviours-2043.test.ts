@@ -20,6 +20,7 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useDraftStore } from './drafts'
 import { isTokenAfterStop, settleAllCancelAcks } from './stop-checkpoint'
+import { emptyHistoryState } from './history-state'
 import type { ChatMessage } from '@/store/chat'
 
 // The socket double records what the real send path hands over; the frames
@@ -53,7 +54,12 @@ function seedStreamingChat(sid: string, turnId: string, withStreamingBubble: boo
             messagesById,
             messageOrder,
             isStreaming: true,
+            isReplaying: false,
             activeTurnId: turnId,
+            history: emptyHistoryState(),
+            toolCalls: {},
+            toolCallOrder: [],
+            textAtToolCallStart: {},
           },
         },
       }
@@ -154,7 +160,7 @@ describe('#2043 HO-14: the five cancel_idle behaviours the pack lacked (CHECK fi
     feed({ type: 'cancel_idle', session_id: sid })
     expect(nothingStopped(sid), 'arrange: the idle answer established the notice').toBe(true)
 
-    feed({ type: 'turn_started', session_id: sid, turn_id: 'turn-cif5' })
+    feed({ type: 'turn_started', session_id: sid, active_turn: { turn_id: 'turn-cif5', agent_id: 'mia' } })
 
     expect(nothingStopped(sid), 'a turn running now makes "nothing was stopped" stale — the notice must go').toBeUndefined()
   })
