@@ -221,15 +221,20 @@ func TestHO3_RedirectOfATaskChatRunsTheInstructionAsTheRevivedRunsFirstPrompt(t 
 	_ = sid
 
 	revived := worker.awaitCall(t, 2, 20*time.Second) // the revived run's first call
+	// The turn machinery always appends its "## Current Time" user preamble
+	// after the conversation (prompt_cache_tail.go; the Anthropic provider
+	// even keys its cache marks on that prefix), on every head. The
+	// instruction's position is therefore judged among the real prompt
+	// messages: the latest user message that is not the time tail.
 	lastUser := -1
 	for i, m := range revived {
-		if m.Role == "user" {
+		if m.Role == "user" && !strings.HasPrefix(strings.TrimSpace(m.Content), "## Current Time") {
 			lastUser = i
 		}
 	}
-	require.NotEqual(t, -1, lastUser, "the revived call carries a user message")
+	require.NotEqual(t, -1, lastUser, "the revived call carries a real user message")
 	require.Equal(t, ho3RedirectInstruction, strings.TrimSpace(revived[lastUser].Content),
-		"HO-3: the revived run's latest user message must be the person's instruction, not the task text")
+		"HO-3: the revived run's latest real user message must be the person's instruction, not the task text")
 	for i, m := range revived[lastUser+1:] {
 		require.NotContains(t, m.Content, ho3TaskPromptProbe,
 			"HO-3: nothing may follow the person's instruction carrying the task text again (message %d after the instruction)", i)
