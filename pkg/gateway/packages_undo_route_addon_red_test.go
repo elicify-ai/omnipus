@@ -340,11 +340,11 @@ func TestPackageUndoAddon_KeptTargetID(t *testing.T) {
 
 func undoAddonEmptyWarnings(t *testing.T, doc map[string]any) {
 	t.Helper()
-	warnings, ok := doc["warnings"].([]any)
-	if !ok {
-		t.Fatalf("BLOCKED: Undo warnings array absent/null or wrong-shaped (BE4 carrier) — required by ruling 70 and commissioned F6; got %#v", doc["warnings"])
+	if warnings, present := doc["warnings"]; present {
+		list, ok := warnings.([]any)
+		require.True(t, ok, "CA 99: optional warnings is an array when present, never null or another shape")
+		require.Len(t, list, 0, "CA 99: written audit has no warnings, including audit_off, audit_failed or unrelated codes")
 	}
-	require.Equal(t, []any{}, warnings, "successful audited Undo has no warnings; a missing carrier is not an empty array")
 }
 
 func TestPackageUndoAddon_AuditSuccessHasEmptyWarnings(t *testing.T) {
