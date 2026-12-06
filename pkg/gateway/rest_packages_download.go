@@ -27,16 +27,18 @@ import (
 
 // handlePackageExportDownload answers the file route for planID. The guards
 // (withAuth, RequireNotBypass) and the method check ran before it. An
-// unknown, expired or malformed plan_id is 409 plan_stale before any disk
-// access (LJ-33, base I34); a held review is exported under the
-// long-operation deadlines (DLJ-9, export ceiling).
+// unknown, expired or malformed plan_id, or a plan another session created
+// (spec-base downloadPackageExport: the plan belongs to the requesting
+// session), is 409 plan_stale before any disk access (LJ-33, base I34); a
+// held review is exported under the long-operation deadlines (DLJ-9, the
+// export row of longOpRoutes).
 func (a *restAPI) handlePackageExportDownload(w http.ResponseWriter, r *http.Request, planID string) {
 	held, ok := a.loadPackagePlan(planID)
-	if !ok {
+	if !ok || held.actor != a.packageActor(r) {
 		writePackageError(w, packageErr(omnpkg.CodePlanStale), nil)
 		return
 	}
-	withLongOp(longOpOptions{Ceiling: longOpCeilingExport}, func(w http.ResponseWriter, r *http.Request) {
+	withLongOpRoute(longOpExport, func(w http.ResponseWriter, r *http.Request) {
 		a.streamPackageExport(w, r, held)
 	})(w, r)
 }

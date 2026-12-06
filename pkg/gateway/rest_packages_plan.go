@@ -46,11 +46,14 @@ type packagePlanStore struct {
 }
 
 // packageHeldPlan is one held review: what GET …/plan/{plan_id} answers, and
-// what GET …/plan/{plan_id}/file exports and compares.
+// what GET …/plan/{plan_id}/file exports and compares. actor is the session
+// that created it: only that session may export it (spec-base
+// downloadPackageExport, CA ruling 136); any other gets plan_stale.
 type packageHeldPlan struct {
 	wire   gen.PackageExportPlan
 	sel    omnpkg.Selection
 	digest string
+	actor  string
 }
 
 // put stores p, first making room when the store is full: expired reviews
@@ -148,12 +151,13 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	// review's capture is admitted through the disk ledger with it.
 	estimate := plan.SizeEstimateBytes()
 	wire.SizeEstimateBytes = &estimate
-	digest, err := a.packageReviewDigest(r.Context(), a.packageActor(r), sel, packageSizeEstimate(wire))
+	actor := a.packageActor(r)
+	digest, err := a.packageReviewDigest(r.Context(), actor, sel, packageSizeEstimate(wire))
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
 	}
-	a.storePackagePlan(packageHeldPlan{wire: wire, sel: sel, digest: digest})
+	a.storePackagePlan(packageHeldPlan{wire: wire, sel: sel, digest: digest, actor: actor})
 	writeJSON(w, http.StatusCreated, wire)
 }
 

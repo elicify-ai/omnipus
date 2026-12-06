@@ -4,8 +4,8 @@
 
 // rest_packages_longop.go: long-operation deadlines for the package routes
 // (epic #1094 large files, spec-large-files-jobs.md DLJ-9, LJ-37). Generic:
-// it names no kind and no route. The route owners wrap their long routes
-// with withLongOp (A5 hand-over lines).
+// it names no kind. Every long route is wrapped through withLongOpRoute,
+// which reads its options from the longOpRoutes table.
 //
 // The gateway server's ReadTimeout and WriteTimeout are 30 seconds
 // (pkg/channels/manager.go::SetupHTTPServer). An upload of a large bundle, a
@@ -59,6 +59,34 @@ type longOpOptions struct {
 	// RollingRead puts the request body under the rolling read deadline
 	// (the upload transfer).
 	RollingRead bool
+}
+
+// longOpRoute names one long package route (LJ-37).
+type longOpRoute int
+
+const (
+	longOpImportUpload longOpRoute = iota // POST /packages/import
+	longOpApply                           // POST /packages/import/{id}/apply
+	longOpUndo                            // POST /packages/import/{id}/undo
+	longOpReview                          // POST /packages/export/plan
+	longOpExport                          // POST /packages/export and GET /packages/export/plan/{id}/file
+)
+
+// longOpRoutes is the one table every long package route is wrapped from
+// (CA rulings 135 and 144): the route's ceiling and whether its body is an
+// upload under the rolling read deadline. Undo is as large as its apply.
+var longOpRoutes = map[longOpRoute]longOpOptions{
+	longOpImportUpload: {Ceiling: longOpCeilingUpload, RollingRead: true},
+	longOpApply:        {Ceiling: longOpCeilingApply},
+	longOpUndo:         {Ceiling: longOpCeilingApply},
+	longOpReview:       {Ceiling: longOpCeilingReview},
+	longOpExport:       {Ceiling: longOpCeilingExport},
+}
+
+// withLongOpRoute runs next as the long operation of route, as the table
+// says.
+func withLongOpRoute(route longOpRoute, next http.HandlerFunc) http.HandlerFunc {
+	return withLongOp(longOpRoutes[route], next)
 }
 
 // longOpUnsupportedMsg answers a connection whose deadlines cannot be set.

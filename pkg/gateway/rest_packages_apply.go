@@ -91,7 +91,7 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 	// Founder Q128: POST …/{id}/undo is "Undo this import" (undoPackageImport,
 	// rest_packages_undo.go, B8R-22).
 	if id, sub, _ := strings.Cut(rest, "/"); id != "" && sub == "undo" && r.Method == http.MethodPost {
-		a.handlePackageImportUndo(w, r)
+		withLongOpRoute(longOpUndo, a.handlePackageImportUndo)(w, r)
 		return
 	}
 	if id, sub, _ := strings.Cut(rest, "/"); id != "" && sub == "preview" && r.Method == http.MethodPost {
@@ -102,6 +102,12 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	withLongOpRoute(longOpApply, a.applyPackageImport)(w, r)
+}
+
+// applyPackageImport is POST /api/v1/packages/import/{id}/apply after the
+// dispatch, run as the apply long operation (LJ-37).
+func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 	stagingID, ok := packageApplyStagingID(r.URL.Path)
 	if !ok {
 		writePackageError(w, packageErr(omnpkg.CodeStagingNotFound), nil)

@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/elicify-ai/omnipus/pkg/agenthome"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -38,7 +40,7 @@ func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var req gen.PackageExportRequest
+	var req packageExportRequest
 	if tooLarge, err := decodePackageJSON(r, &req); err != nil {
 		if tooLarge {
 			jsonErr(w, http.StatusRequestEntityTooLarge, "request body too large")
@@ -47,22 +49,45 @@ func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	sel, field, ok := packageExportSelection(req)
+	// A plan_id that is not a UUID (empty included) names no review: 409
+	// plan_stale before any disk access (LJ-33, base I34), not a body error.
+	var planID uuid.UUID
+	if req.PlanID != nil {
+		var err error
+		if planID, err = uuid.Parse(*req.PlanID); err != nil {
+			writePackageError(w, packageErr(omnpkg.CodePlanStale), nil)
+			return
+		}
+	}
+	sel, field, ok := packageExportSelection(req.PackageExportRequest)
 	if !ok {
 		jsonErrField(w, http.StatusBadRequest, packagePlanFieldMsg[field], field)
 		return
 	}
 	var bind packageExportBinding
-	if req.PlanId != nil {
-		held, ok := a.loadPackagePlan(req.PlanId.String())
-		if !ok {
+	if req.PlanID != nil {
+		// An unknown or expired plan, or one another session created
+		// (CA ruling 136), is plan_stale before any byte or audit entry.
+		held, ok := a.loadPackagePlan(planID.String())
+		if !ok || held.actor != a.packageActor(r) {
 			writePackageError(w, packageErr(omnpkg.CodePlanStale), nil)
 			return
 		}
-		bind = packageExportBinding{planID: req.PlanId.String(), digest: held.digest,
+		bind = packageExportBinding{planID: planID.String(), digest: held.digest,
 			estimate: packageSizeEstimate(held.wire), fileName: held.wire.FileName}
 	}
-	a.writeSelectionExport(w, r, sel, bind)
+	withLongOpRoute(longOpExport, func(w http.ResponseWriter, r *http.Request) {
+		a.writeSelectionExport(w, r, sel, bind)
+	})(w, r)
+}
+
+// packageExportRequest is the generated export request with plan_id read as
+// text, so a malformed plan_id is the contract's 409 plan_stale rather than
+// a JSON decode 400. The outer PlanID shadows the embedded PlanId for the
+// same JSON name; every other member is the generated type's.
+type packageExportRequest struct { // not-wire-format: decode-only view of the generated PackageExportRequest, plan_id as text
+	gen.PackageExportRequest
+	PlanID *string `json:"plan_id,omitempty"`
 }
 
 // packageExportBinding is the review an export follows (plan_id; BASE-24):
@@ -169,7 +194,7 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 	applyPackageDownloadHeaders(w, name)
 	w.Header().Set("Content-Length", strconv.FormatInt(ef.Size, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(w, f); err != nil {
+	if _, err := io.Copy(longOpBody(w, r), f); err != nil {
 		slog.Debug("packages: write export body failed", "agent_ids", ef.AgentIDs, "error", err)
 	}
 }

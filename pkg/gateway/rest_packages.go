@@ -219,13 +219,17 @@ func (a *restAPI) forgetPreview(stagingID string) {
 // limit, export, review, apply and cancel with the 1 MiB JSON limit. The
 // /import/ subtree carries both apply (POST .../apply) and cancel (DELETE).
 func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
+	// Long routes (LJ-37) are wrapped from the longOpRoutes table; apply and
+	// undo are wrapped where the import subtree dispatches them
+	// (rest_packages_apply.go), POST export and the file download after their
+	// plan checks (rest_packages_export.go, rest_packages_download.go).
 	cm.RegisterHTTPHandler("/api/v1/packages/export", a.adminWrap(a.handlePackageExport))
 	// B1 review routes (spec Reachability): the exact create path plus the
 	// /{plan_id} read subtree, both under adminWrap and its 1 MiB JSON limit.
-	cm.RegisterHTTPHandler("/api/v1/packages/export/plan", a.adminWrap(a.handlePackageExportPlanCreate))
+	cm.RegisterHTTPHandler("/api/v1/packages/export/plan", a.adminWrap(withLongOpRoute(longOpReview, a.handlePackageExportPlanCreate)))
 	cm.RegisterHTTPHandler("/api/v1/packages/export/plan/", a.adminWrap(a.handlePackageExportPlanRead))
 	cm.RegisterHTTPHandler("/api/v1/packages/import",
-		a.withAuthAndBodyLimit(middleware.RequireNotBypass(a.handlePackageImport), packageUploadBodyLimit))
+		a.withAuthAndBodyLimit(middleware.RequireNotBypass(withLongOpRoute(longOpImportUpload, a.handlePackageImport)), packageUploadBodyLimit))
 	cm.RegisterHTTPHandler("/api/v1/packages/import/", a.adminWrap(a.handlePackageImportApply))
 	cm.RegisterHTTPHandler("/api/v1/packages/imports", a.adminWrap(a.handlePackageImportsList))
 	// Landing 1 base (BASE-19): the catalog, with B1's guards from the
