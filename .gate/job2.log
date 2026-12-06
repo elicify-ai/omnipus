@@ -1,0 +1,14 @@
+heavy-capped: 22:36:58Z 4 open clients (cap 4), waiting
+heavy-capped: 22:37:58Z 4 open clients (cap 4), waiting
+heavy-capped: 22:38:59Z 4 open clients (cap 4), waiting
+heavy-capped: 22:39:59Z 4 open clients (cap 4), waiting
+heavy-capped: 22:41:00Z 4 open clients (cap 4), waiting
+heavy-capped: 22:42:01Z 5 open clients (cap 4), waiting
+heavy-capped: 22:43:01Z 5 open clients (cap 4), waiting
+heavy-capped: 22:44:01Z 5 open clients (cap 4), waiting
+heavy-capped: 22:45:02Z 5 open clients (cap 4), waiting
+heavy-capped: 22:46:03Z 4 open clients (cap 4), waiting
+heavy-capped: 22:47:06Z 3 open clients (cap 4), waiting
+heavy-capped: 22:48:07Z 2 open clients (cap 4), waiting
+devpods: queued at position 5
+stopped while queued (position 5), superseded by gate3 on release-merged head 22:51:43Z

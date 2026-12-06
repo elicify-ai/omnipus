@@ -1,0 +1,5 @@
+
+> @omnipus/ui@0.1.0 lint:design-system-locks
+> node scripts/design-system-locks/lint.mjs
+
+design-system-locks audit: PASS (0 errors)

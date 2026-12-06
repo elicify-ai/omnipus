@@ -1,0 +1,21 @@
+heavy-capped: 01:58:57Z 4 open clients (cap 4), waiting
+heavy-capped: 01:59:58Z 4 open clients (cap 4), waiting
+heavy-capped: 02:00:58Z 4 open clients (cap 4), waiting
+heavy-capped: 02:01:59Z 4 open clients (cap 4), waiting
+heavy-capped: 02:03:01Z 3 open clients (cap 4), waiting
+heavy-capped: 02:04:04Z 3 open clients (cap 4), waiting
+heavy-capped: 02:05:11Z 3 open clients (cap 4), waiting
+heavy-capped: 02:06:16Z 3 open clients (cap 4), waiting
+heavy-capped: 02:07:21Z 3 open clients (cap 4), waiting
+devpods: queued at position 4
+devpods: queued at position 3
+devpods: queued at position 2
+devpods: queued at position 1
+devpods: dispatcher POST /v1/jobs/7e54e3a25df422f1480f26180005cdb6/finish answered 409
+devpods: no runner within 10 min; running locally on slot 1
+refusing: pod-slot fallback
+heavy-capped: 02:18:26Z exit 75, resubmit 1 of 5 in 60 s
+devpods: queued at position 2
+devpods: queued at position 1
+TMPDIR=/tmp
+devpods: runner-b (home) · waited 211.5s · start 3.3s · sent 15748 files/200.8 MB in 82.4s · ran 762.4s · copied back 15 files in 4.2s · exit 0

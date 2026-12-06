@@ -1,0 +1,10 @@
+# a794cb5fdb16ef0402731498dc6375c927dca91a
+govet=0
+gotest=0
+npmci=0
+typecheck=0
+dslocks=0
+eslint=0
+vitest=0
+devpods: runner-c · waited 0s · start 3.1s · sent 15733 files/200.6 MB in 249.7s · ran 876.2s · copied back 15 files in 4.2s · exit 0
+(corrected copy of summary.txt: line 1 there wrongly said bd6684c1a; run3.sh line 1 is a794cb5fd; original kept)

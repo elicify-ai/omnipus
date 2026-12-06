@@ -1,0 +1,8 @@
+# 85e5183d8a91ee87ef2fefdc56721ba9b3dea8e1
+govet=0
+gotest=0
+npmci=0
+typecheck=0
+dslocks=0
+eslint=0
+vitest=0

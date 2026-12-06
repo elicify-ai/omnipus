@@ -1,0 +1,1 @@
+NOTE gate3 summary.txt line1 says bd6684c1a (echo copied from gate1 script); run3.sh line1 a794cb5fd; proof: gotest=0 needs docs fix e85acf3fe + release guard
