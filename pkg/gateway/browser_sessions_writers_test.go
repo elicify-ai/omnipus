@@ -16,6 +16,7 @@ package gateway
 // outcomes come from the scenarios, never from the code.
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -32,9 +33,9 @@ import (
 // TestBrowserSessions_ConfigWritersCannotRestore proves that a config.json
 // writer running after an End cannot bring the ended sign-in back, in both
 // orders, across a restart. The struct-based save is driven for real (the
-// real loader, the real SaveConfig, a copy loaded before the End); the reload
-// and PUT /config rows need a barrier inside their handlers and are BLOCKED
-// on that seam.
+// real loader and UpdateConfigFile, carrying the copy loaded before the End);
+// the reload and PUT /config rows need a barrier inside their handlers and
+// are BLOCKED on that seam.
 func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 	// The writer's change marker: a field the stale copy sets so the test can
 	// see the writer really ran (the scenario's "the writer's own change is in
@@ -63,9 +64,16 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 		require.Equal(t, http.StatusNoContent,
 			f.do(http.MethodDelete, bsEndPath(bsSessionID(b.Session)), a, "", nil, true).Code,
 			"A ends B (204)")
-		// The writer then completes: the stale copy is saved over config.json.
-		require.NoError(t, config.SaveConfig(filepath.Join(f.home, "config.json"), stale),
-			"the struct-based save really writes")
+		// The writer then completes: write the already-read stale settings,
+		// not a fresh read or a no-op (CA #1519 re-aim, 2026-12-06).
+		_, err := config.UpdateConfigFile(filepath.Join(f.home, "config.json"), func(m map[string]any) error {
+			raw, err := json.MarshalIndent(stale, "", "  ")
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(raw, &m)
+		})
+		require.NoError(t, err, "the struct-based save really writes")
 		// The gateway restarts.
 		f.restartAPI()
 
@@ -83,8 +91,14 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 		a := f.login(bsChromeUA)
 		b := f.login(bsSafariUA)
 		stale := withMarker(t, f)
-		require.NoError(t, config.SaveConfig(filepath.Join(f.home, "config.json"), stale),
-			"the writer completes first")
+		_, err := config.UpdateConfigFile(filepath.Join(f.home, "config.json"), func(m map[string]any) error {
+			raw, err := json.MarshalIndent(stale, "", "  ")
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(raw, &m)
+		})
+		require.NoError(t, err, "the writer completes first")
 		// B is still signed in — a config write alone ends nobody.
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, b, "", nil, false),
 			"B survives the config write (it touched no sign-in)")
