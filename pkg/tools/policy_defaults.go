@@ -1,0 +1,122 @@
+package tools
+
+import (
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+
+	"github.com/elicify-ai/omnipus/pkg/config"
+)
+
+// PolicyDefaults answers a tool's policy when no stored entry matches it: ok
+// is false when it has no answer for toolName.
+type PolicyDefaults func(toolName string) (policy config.ToolPolicy, ok bool)
+
+var (
+	policyDefaults atomic.Pointer[PolicyDefaults]
+	// toolSourceNames holds the names the registered tool source currently
+	// has registered (pkg/agent's owned set). Nil until the first refresh.
+	toolSourceNames atomic.Pointer[map[string]struct{}]
+	// clampedDefaults records the names whose default was clamped to deny,
+	// so each is logged once.
+	clampedDefaults sync.Map
+)
+
+// RegisterPolicyDefaults installs a default policy layer for the registered
+// tool source's tools. Call it once, from a build's main package before the
+// agent loop starts. A nil layer or a second call panics. The open build
+// registers none, and then policy resolution is exactly the two stored layers
+// (CLAUDE.md hard constraint 6, and its dated exception for this layer).
+//
+// The compositor consults the layer only when all of these hold:
+//   - neither the global nor the agent policy has an exact or wildcard entry
+//     for the tool, so every stored entry wins, a deny included; under God Mode
+//     the global layer always has an answer, so the layer is never reached;
+//   - the tool's name is one the registered tool source currently has
+//     registered (see SetToolSourceNames): never a builtin, an MCP server's
+//     tool or an unknown name.
+//
+// The layer may answer only ask or deny. Any other answer, allow included, and
+// a panic resolve to deny, logged once per name. No answer (ok false) leaves
+// the tool with no coverage, which resolves to deny as before.
+func RegisterPolicyDefaults(layer PolicyDefaults) {
+	if layer == nil {
+		panic("tools: RegisterPolicyDefaults called with a nil layer")
+	}
+	if !policyDefaults.CompareAndSwap(nil, &layer) {
+		panic("tools: RegisterPolicyDefaults called twice")
+	}
+}
+
+// SetToolSourceNames is engine plumbing, not an edition API: pkg/agent calls it
+// after each tool-source refresh with the names that source registered and
+// nothing else holds under the same name. The name set is cleared under
+// al.mcp.initMu before any MCP tool registration when the live registry is not
+// the one the names were computed from, so a stale name set never covers a tool
+// another MCP server registered first. Only those names can reach the layer
+// RegisterPolicyDefaults installs. A process with two agent loops keeps the
+// set the latest call published.
+func SetToolSourceNames(names []string) {
+	set := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		set[n] = struct{}{}
+	}
+	toolSourceNames.Store(&set)
+}
+
+// SetPolicyDefaultsForTest installs layer (nil for none) and an empty name set,
+// bypassing RegisterPolicyDefaults' once-only check, and returns a function
+// that restores both. Tests only.
+func SetPolicyDefaultsForTest(layer PolicyDefaults) (restore func()) {
+	oldLayer, oldNames := policyDefaults.Load(), toolSourceNames.Load()
+	if layer == nil {
+		policyDefaults.Store(nil)
+	} else {
+		policyDefaults.Store(&layer)
+	}
+	toolSourceNames.Store(nil)
+	return func() {
+		policyDefaults.Store(oldLayer)
+		toolSourceNames.Store(oldNames)
+	}
+}
+
+// policyDefault returns the registered layer's answer for a tool no stored
+// entry covers, or "" when the layer does not apply or has no answer.
+func policyDefault(toolName string) config.ToolPolicy {
+	layer := policyDefaults.Load()
+	names := toolSourceNames.Load()
+	if layer == nil || names == nil {
+		return ""
+	}
+	if _, sourced := (*names)[toolName]; !sourced {
+		return ""
+	}
+	policy, ok, panicked := askPolicyDefaults(*layer, toolName)
+	switch {
+	case panicked != nil:
+		logClampedDefault(toolName, fmt.Sprintf("panic: %v", panicked))
+		return config.ToolPolicyDeny
+	case !ok:
+		return ""
+	case policy == config.ToolPolicyAsk || policy == config.ToolPolicyDeny:
+		return policy
+	default:
+		logClampedDefault(toolName, fmt.Sprintf("answer %q", policy))
+		return config.ToolPolicyDeny
+	}
+}
+
+func askPolicyDefaults(layer PolicyDefaults, toolName string) (policy config.ToolPolicy, ok bool, panicked any) {
+	defer func() { panicked = recover() }()
+	policy, ok = layer(toolName)
+	return policy, ok, nil
+}
+
+func logClampedDefault(toolName, why string) {
+	if _, logged := clampedDefaults.LoadOrStore(toolName, struct{}{}); !logged {
+		slog.Error("tools: the policy default layer may answer only ask or deny; resolving to deny",
+			"tool", toolName, "got", why)
+	}
+}

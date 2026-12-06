@@ -423,6 +423,9 @@ func (al *AgentLoop) ReconcileMCP(ctx context.Context) error {
 // al.mcp.initMu (see ReconcileMCP / ensureMCPInitialized) and MUST have
 // already checked al.mcp.isClosed() and ctx.Err().
 func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
+	// Clear stale tool-source names before any MCP tool registration so a
+	// user's MCP tool cannot take a source name during the gap.
+	al.clearStaleToolSourceNames()
 	// Snapshot the MCP config under al.mu.RLock with a deep copy of the
 	// Servers map: al.cfg is the LIVE *config.Config pointer, and the
 	// sysagent config-mutation path (MutateConfig/WithConfig, see
@@ -642,6 +645,8 @@ func (al *AgentLoop) registerLiveMCPTools() {
 	if al.mcp.isClosed() {
 		return
 	}
+	// Clear stale tool-source names before any MCP tool registration.
+	al.clearStaleToolSourceNames()
 	mgr := al.mcp.getManager()
 	if mgr == nil {
 		return

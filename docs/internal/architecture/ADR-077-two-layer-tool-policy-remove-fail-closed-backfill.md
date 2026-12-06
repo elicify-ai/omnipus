@@ -37,7 +37,7 @@ Tool policy has exactly two layers and no implicit third:
 - **Layer 1 — the GLOBAL ceiling** (`cfg.Sandbox.ToolPolicies`). Kept COMPLETE for the whole static catalog by `ReconcileToolPolicyCeiling` on every load (ADR-076). This layer **is the default** for every tool: a tool an operator never mentions per-agent resolves to its ceiling value.
 - **Layer 2 — PER-AGENT overrides** (`AgentConfig.Tools.Builtin.Policies`). Deliberately sparse. Under strictest-wins these only ever *tighten* below the ceiling; a per-agent value looser than the ceiling has no effect. An agent with no entry for a tool rides the ceiling — that is the intended, normal state, not a defect.
 
-There is no code-branch default and no fail-closed backfill between these two layers. The seed (`pkg/config/defaults.go` + `pkg/coreagent/core.go`) chooses every default value; Reconcile carries that seed forward on upgrade; the operator edits either layer freely afterward.
+There is no code-branch default and no fail-closed backfill between these two layers. (One dated exception, 2026-12-03, is recorded under CLAUDE.md hard constraint 6: a build may register an in-memory default layer, `tools.RegisterPolicyDefaults`, that answers only ask or deny, only for its tool source's tools, and only where neither layer has an entry. The open build registers none.) The seed (`pkg/config/defaults.go` + `pkg/coreagent/core.go`) chooses every default value; Reconcile carries that seed forward on upgrade; the operator edits either layer freely afterward.
 
 ### D2 — Reconcile-to-shipped-default is intended, including `bash = allow`
 
