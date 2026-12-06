@@ -243,6 +243,15 @@ func (k *packageKinds) undo(ctx context.Context, sel func(phase int) bool) []err
 	return k.loop.Undo(ctx, sel)
 }
 
+// unverified is every unverified_addition entry the undo listed (CA rulings
+// 78, 123); nil without kind items.
+func (k *packageKinds) unverified() []string {
+	if k.empty() || k.loop == nil {
+		return nil
+	}
+	return k.loop.UnverifiedAdditions()
+}
+
 // joinTarget is the workspace agent sourceID joins in phase 40: the kind
 // plans' join target (a workspace of the bundle), otherwise def.
 func (k *packageKinds) joinTarget(sourceID, def string) string {

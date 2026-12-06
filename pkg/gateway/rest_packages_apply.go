@@ -966,6 +966,13 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	}
 	reg := p.a.packageRegistry()
 	if complete {
+		// CA rulings 78, 80: a complete rollback names the files it kept
+		// because it cannot prove the import made them; they never make it
+		// incomplete.
+		if all := p.kinds.unverified(); len(all) > 0 {
+			listed, count := omnpkg.ListLeftovers(all)
+			details.Leftovers, details.LeftoverCount = &listed, &count
+		}
 		if err := p.journal(omnpkg.JournalRolledBack); err != nil {
 			slog.Warn("packages: write rolled_back journal", "staging_id", p.stagingID, "error", err)
 		}
@@ -1002,6 +1009,9 @@ func packageUndoneDetails(d gen.PackageImportUndoneDetails) map[string]any {
 	}
 	if d.Leftovers != nil {
 		out["leftovers"] = *d.Leftovers
+	}
+	if d.LeftoverCount != nil {
+		out["leftover_count"] = *d.LeftoverCount
 	}
 	if d.FailedStep != nil {
 		out["failed_step"] = *d.FailedStep

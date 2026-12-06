@@ -603,6 +603,12 @@ func (u *packageUndoRun) answer(w http.ResponseWriter) {
 		}
 		res.Warnings = &list
 	}
+	// CA rulings 78, 80: the files the undo kept because it cannot prove the
+	// import made them, capped at 50, with their full number.
+	if all := u.loop.UnverifiedAdditions(); len(all) > 0 {
+		listed, count := omnpkg.ListLeftovers(all)
+		res.Leftovers, res.LeftoverCount = &listed, &count
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
