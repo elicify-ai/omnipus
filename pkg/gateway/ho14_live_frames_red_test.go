@@ -42,6 +42,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -118,10 +119,11 @@ func (p *ho14GateProvider) openAll() {
 // ho14ServeAndBind builds the production wiring (newIdleCancelServer), dials
 // one browser connection, mints the fixture chat (turn A runs inside the
 // model call) and binds the connection so it receives the session's hub
-// frames. Returns the pieces the tests read.
-func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, string) {
+// frames. Returns the pieces the tests read, including the loop for
+// transcript reads in failure messages.
+func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, string, *agent.AgentLoop) {
 	t.Helper()
-	srv, cookie, _, _ := newIdleCancelServer(t, p)
+	srv, cookie, al, _ := newIdleCancelServer(t, p)
 	_ = srv
 	conn := dialIdleCancelBrowser(t, srv, cookie)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -130,7 +132,7 @@ func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, strin
 	bindIdleCancelFixture(t, conn, sid)
 	require.Eventually(t, func() bool { return p.count() > 0 },
 		10*time.Second, 20*time.Millisecond, "arrange: turn A is inside the model call")
-	return conn, sid
+	return conn, sid, al
 }
 
 // ho14SendRedirect issues the /stop-redirect frame and settles so the
@@ -185,6 +187,32 @@ type ho14FramePeek struct {
 	Role    string `json:"role"`
 }
 
+// ho14SavedLineState reads the chat's transcript and names whether the not-run
+// line was saved there — for a T3 failure that distinguishes "saved and told,
+// but no replay_message reached the attached connection" (a transport gap:
+// the fixture's hub binding or the live delivery) from "never saved" (the
+// pre-fix behaviour T2 pins at the agent level). Diagnostic evidence only;
+// it changes no assertion.
+func ho14SavedLineState(t *testing.T, al *agent.AgentLoop, sid string) string {
+	t.Helper()
+	entries, err := al.GetSessionStore().ReadTranscript(sid)
+	if err != nil {
+		return fmt.Sprintf("transcript unreadable: %v", err)
+	}
+	saved := 0
+	for _, e := range entries {
+		if e.Type == session.EntryTypeSystem && strings.Contains(e.Content, ho14LineL6) {
+			saved++
+		}
+	}
+	switch saved {
+	case 0:
+		return "the line was NOT saved in the chat's transcript"
+	default:
+		return fmt.Sprintf("the line IS saved in the chat's transcript (%d system entries with it)", saved)
+	}
+}
+
 // ho14Summarize names the frames a window held, for a failure that shows
 // what arrived instead of what was required.
 func ho14Summarize(frames [][]byte) string {
@@ -211,7 +239,7 @@ func ho14Summarize(frames [][]byte) string {
 // token frames the SPA discards after a Stop — never as its own entry.
 func TestHO14_NotRunLineReachesTheOpenChatLiveAsItsOwnEntry(t *testing.T) {
 	p := newHO14GateProvider()
-	conn, sid := ho14ServeAndBind(t, p)
+	conn, sid, al := ho14ServeAndBind(t, p)
 
 	ho14SendRedirect(t, conn, sid, ho14DropInstruction, "ho14-t3-redirect")
 
@@ -243,8 +271,9 @@ func TestHO14_NotRunLineReachesTheOpenChatLiveAsItsOwnEntry(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, replays,
-		"HO-14: the not-run line must reach the open chat live as its own system entry (one replay_message); frames in the window: %s",
-		ho14Summarize(frames))
+		"HO-14: the not-run line must reach the open chat live as its own system entry (one replay_message); frames in the window: %s; "+
+			"save state: %s",
+		ho14Summarize(frames), ho14SavedLineState(t, al, sid))
 	require.Equal(t, 0, tokensWithLine,
 		"HO-14: the line must never be delivered as a turn's tokens — the SPA drops those on the interrupted bubble")
 }
