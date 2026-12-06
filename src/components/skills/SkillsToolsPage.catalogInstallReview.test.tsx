@@ -258,12 +258,29 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     // S-56/FR-042: the registry's suggested category is preselected.
     const category = within(review).getByLabelText('Category')
     expect(within(category).getByText('Research'), 'S-56: the suggested category is preselected').toBeInTheDocument()
-    // The reviewed install completes with exactly that category.
+    // The reviewed install completes with exactly that category — and with
+    // the EXACT contract body: every key the request may carry is pinned, so
+    // no extra key (above all replace_local_changes) can slip through on a
+    // flag-false review. Oracle (contract + ruling, never the code):
+    // contracts/components/schemas/SkillInstallRequest.yaml — oneOf requires
+    // exactly one of slug/upload_id; review_id ties the publish to the
+    // staged review; category required; version optional; revision only
+    // "when replacing"; replace_local_changes "Required true to replace an
+    // installed skill whose has_local_changes is true. Absent means false."
+    // This review is not a replacement (replaces_existing false → no
+    // revision) and has_local_changes_to_replace is false → the body is
+    // exactly {slug, review_id, category}. SkillInstallReview.yaml:83-86
+    // ("installing needs replace_local_changes"), openapi.yaml:8636-8638
+    // (409 LOCAL_CHANGES_CONFIRMATION_REQUIRED) and ruling 03:28Z line 29
+    // (the flag goes only with the true flag) name the guard an always-true
+    // flag would skip.
     within(review).getByRole('button', { name: 'Install skill' }).click()
     await waitFor(() => {
-      expect(api.installReviewedSkill).toHaveBeenCalledWith(
-        expect.objectContaining({ slug: 'pomoclaw', category: 'research', review_id: 'rvw-pomoclaw-1' }),
-      )
+      expect(api.installReviewedSkill).toHaveBeenCalledWith({
+        slug: 'pomoclaw',
+        review_id: 'rvw-pomoclaw-1',
+        category: 'research',
+      })
     }, { timeout: 4000 })
   })
 
@@ -348,7 +365,8 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
   // SkillInstallReview.yaml has_local_changes_to_replace ("True when the
   // installed skill this would replace has local changes (installing needs
   // replace_local_changes)"). Pinned here: the line's presence ONLY under
-  // the true flag, the skill name in it, and the ruling's meaning words
+  // the true flag, EXACTLY ONE such line (the ruling says "one line"), the
+  // skill name in it, and the ruling's meaning words
   // ("local changes", "replace"). The exact sentence is Team B's house
   // voice (the ruling explicitly leaves the wording to Team B), NOT a spec
   // text — so it is deliberately NOT pinned byte-exact.
@@ -360,13 +378,27 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     await installFromCatalog()
     const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
     const candidates = within(review).queryAllByText(/local changes/i)
-    const line = candidates.find(
-      (el) => (el.textContent ?? '').includes('pomoclaw') && /replace/i.test(el.textContent ?? ''),
+    // A "line" is the innermost matching element: one no child of which
+    // matches again (the review container also matches /local changes/i,
+    // because the line's text is part of its textContent — the container is
+    // not a line). The ruling says ONE line; a second rendered line fails
+    // this count.
+    const lines = candidates.filter(
+      (el) => !Array.from(el.children).some((child) => /local changes/i.test(child.textContent ?? '')),
     )
     expect(
-      line,
+      lines,
+      'ruling 03:28Z: exactly ONE line names the local changes being replaced',
+    ).toHaveLength(1)
+    const line = lines[0]
+    expect(
+      line?.textContent,
       'ruling 03:28Z: when has_local_changes_to_replace is true the review shows one line naming the skill and saying its local changes are replaced',
-    ).toBeTruthy()
+    ).toMatch(/pomoclaw/)
+    expect(
+      line?.textContent,
+      'ruling 03:28Z: the line says the local changes are replaced',
+    ).toMatch(/replace/i)
 
     // Leg 2 (ruling: the line exists ONLY when the flag is true) — the plain
     // review (has_local_changes_to_replace: false) shows no such line.
