@@ -1,6 +1,6 @@
 # ADR-077 — Two-layer tool-policy model: the reconciled global ceiling IS the default; remove the fail-closed per-agent backfill
 
-- **Status:** Accepted (2026-09-06)
+- **Status:** Accepted (2026-09-06); amended 2026-12-03 (the tool-source default layer, see *Amendment, 2026-12-03* at the end)
 - **Deciders:** Daniel Piatkowski (operator, ratifying decision); architect (design)
 - **Supersedes-in-part:** [[ADR-076]]. ADR-076's `ReconcileToolPolicyCeiling` stands unchanged and becomes load-bearing. What ADR-076 framed as still-valid — `RepairIncompleteToolPolicyCoverage` as a "true backstop… fires only for a genuine drift" (ADR-076 Consequences; D1 step 3) — is retired here. ADR-076 D3/D5 (additive-only, in-memory-only) still hold for Reconcile.
 - **Extends:** [[ADR-071]] §5.3.5 (legacy key migration, unchanged and still runs first).
@@ -127,11 +127,11 @@ Because a directive alone cannot block a merge, backend MUST land two concrete g
 
 ## Amendment, 2026-12-03 — the tool-source default layer
 
-An architecture decision with binding conditions, recorded under CLAUDE.md hard constraint 6, makes one exception to D1. A build may register one in-memory default layer with `tools.RegisterPolicyDefaults` for the tools its registered tool source (`agent.RegisterToolSource`) supplies. The conditions, all binding:
+An architecture decision with binding conditions, recorded under CLAUDE.md hard constraint 6, makes one exception to D1. Deciders: the Chief Architect, who set the binding conditions on 2026-12-03 after Team C's review. The alternative considered, writing an `mcp_<name id>_*: ask` entry per connected account into `config.json`, was rejected: it would leave stale lines after a disconnect and rewrite the operator's file on every refresh. A build may register one in-memory default layer with `tools.RegisterPolicyDefaults` for the tools its registered tool source (`agent.RegisterToolSource`) supplies. The conditions, all binding:
 
 1. The compositor consults the layer only when neither the global nor the agent layer has an exact or wildcard entry for the tool, so every stored entry wins, a `deny` included.
 2. Only for a name the tool source currently has registered and no other tool holds (`tools.SetToolSourceNames`, engine plumbing that `pkg/agent` calls after each refresh).
-3. Never under God Mode, whose global floor answers first.
+3. Never under God Mode, whose global floor answers first, except for an always-ask tool, which never receives the floor. The only always-ask tool, `set_channel_outbound`, is a builtin, which a tool source may not register, so the layer is not reached for it in practice.
 4. The layer may answer only `ask` or `deny`. Any other answer, `allow` included, and a panic resolve to `deny`.
 5. The open build registers no layer: no Go code outside tests may call `RegisterPolicyDefaults` or its test hook `SetPolicyDefaultsForTest` (guard: `scripts/check-no-fail-closed-backfill.sh`).
 

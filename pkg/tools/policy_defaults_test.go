@@ -91,7 +91,7 @@ func TestPolicyDefaults_OpenBuildIsUnchanged(t *testing.T) {
 	}, sourcedName))
 }
 
-// Condition 1: the layer may answer only ask or deny.
+// ADR-077 amendment, condition 4: the layer may answer only ask or deny.
 func TestPolicyDefaults_OnlyAskOrDeny(t *testing.T) {
 	cases := []struct {
 		answer config.ToolPolicy
@@ -125,7 +125,7 @@ func TestPolicyDefaults_NilCfgDenies(t *testing.T) {
 	assert.Empty(t, r.askedAbout())
 }
 
-// Condition 2: the layer is asked only about the names the tool source
+// ADR-077 amendment, condition 2: the layer is asked only about the names the tool source
 // registered.
 func TestPolicyDefaults_AskedOnlyForSourceNames(t *testing.T) {
 	r := withDefaults(t, config.ToolPolicyAsk, sourcedName)
@@ -146,7 +146,7 @@ func TestPolicyDefaults_AskedOnlyForSourceNames(t *testing.T) {
 	assert.Equal(t, deny, verdicts(t, &ToolPolicyCfg{}, sourcedName))
 }
 
-// Condition 3: every stored entry wins, a deny included, and the layer is not
+// ADR-077 amendment, condition 1: every stored entry wins, a deny included, and the layer is not
 // asked.
 func TestPolicyDefaults_ExplicitEntriesWin(t *testing.T) {
 	p := func(kv ...string) map[string]config.ToolPolicy {

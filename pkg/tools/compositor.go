@@ -359,6 +359,8 @@ func effectiveToolPolicyWith(
 // registered default layer (RegisterPolicyDefaults) is not consulted either.
 func EffectiveToolPolicy(cfg *ToolPolicyCfg, scope ToolScope, agentType, toolName string) string {
 	if cfg == nil {
+		slog.Error("tools: EffectiveToolPolicy called with nil cfg; failing closed to deny",
+			"tool", toolName)
 		return string(config.ToolPolicyDeny)
 	}
 	agentWildcards := buildWildcardIndex(cfg.Policies)
@@ -485,7 +487,9 @@ func FilterToolsByPolicy(allTools []Tool, agentType string, cfg *ToolPolicyCfg) 
 	if cfg == nil {
 		// No policy data at all: every tool is denied, as EffectiveToolPolicy
 		// and ResolveEffectivePolicy answer for a nil cfg, and a registered
-		// default layer is not consulted.
+		// default layer is not consulted. Logged once per call.
+		slog.Error("tools: FilterToolsByPolicy called with nil cfg; failing closed to deny for every tool",
+			"agent_type", agentType, "tools", len(allTools))
 		for range allTools {
 			activeToolMetricsRecorder.IncFilterTotal(agentType, "deny")
 		}
