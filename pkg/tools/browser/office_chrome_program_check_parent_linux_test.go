@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,15 @@ func ad4ParentBuildDouble(t *testing.T) string {
 
 func ad4ParentQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
+// ad4ParentManagedLayoutIsRuntimeTier says whether the managed-download layout
+// is a place the runtime looks for Chrome on this machine. Chrome-for-testing
+// ships a Linux build for amd64 only (installer.go::cftPlatform refuses
+// linux/arm64). A fixed platform fact, independent of the product, so a break
+// of managed discovery on amd64 still fails these tests.
+func ad4ParentManagedLayoutIsRuntimeTier() bool {
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
+}
+
 func ad4ParentNewFixture(t *testing.T, double string) ad4ParentFixture {
 	t.Helper()
 	home := t.TempDir()
@@ -124,6 +134,13 @@ func ad4ParentNewFixture(t *testing.T, double string) ad4ParentFixture {
 
 	settings := &config.Config{}
 	settings.Tools.Browser.ProfileDir = profile
+	if !ad4ParentManagedLayoutIsRuntimeTier() {
+		// Chrome-for-testing has no linux/arm64 build, so the runtime never
+		// scans the managed layout there. Point the documented
+		// tools.browser.exec_path at the same wrapper in the same folder: the
+		// program folder under test (root) and every assertion stay the same.
+		settings.Tools.Browser.ExecPath = filepath.Join(root, "chrome")
+	}
 	previousShared := preview.Shared()
 	t.Cleanup(func() { preview.SetShared(previousShared) })
 	service, _, err := preview.StartGateway(home, preview.WriteAuthority{
@@ -273,6 +290,9 @@ func ad4ParentPublishMountOnProbe(t *testing.T, f ad4ParentFixture) (workspaceID
 }
 
 func TestOfficeChromeProgramCheck_ParentStartObserver(t *testing.T) {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		t.Skip("does not apply on linux/arm64: the version check runs only for a downloaded Chrome and there is no downloadable Chrome build for linux/arm64; #2131, review by 20 Dec 2026 (founder 6 Dec 2026)")
+	}
 	// Do NOT parallelise: this test owns the package observer and preview's
 	// process-global service/renderer. Each subtest restores the observer.
 	double := ad4ParentBuildDouble(t)

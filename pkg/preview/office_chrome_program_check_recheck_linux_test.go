@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,9 @@ func TestOfficeChromeProgramCheck_RechecksSameRendererAfterWriterAppears(t *test
 }
 
 func TestOfficeChromeProgramCheck_RechecksAfterVersionProbePublishesWriter(t *testing.T) {
+	if runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+		t.Skip("does not apply on linux/arm64: the version check runs only for a downloaded Chrome and there is no downloadable Chrome build for linux/arm64; #2131, review by 20 Dec 2026 (founder 6 Dec 2026)")
+	}
 	f := ad4NewChromeFixture(t, ad4BuildChromeDouble(t))
 	home := filepath.Dir(f.starts)
 	const workspaceID, mountName = "probe-grant", "chrome-program"

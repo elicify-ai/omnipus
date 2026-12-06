@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -45,6 +46,15 @@ type ad4ChromeFixture struct {
 	resource string
 	starts   string
 	cdpLog   string
+}
+
+// ad4ManagedLayoutIsRuntimeTier says whether the managed-download layout is a
+// place the runtime looks for Chrome on this machine. Chrome-for-testing ships
+// a Linux build for amd64 only (browser installer.go::cftPlatform refuses
+// linux/arm64). A fixed platform fact, independent of the product, so a break
+// of managed discovery on amd64 still fails these tests.
+func ad4ManagedLayoutIsRuntimeTier() bool {
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
 }
 
 func ad4BuildChromeDouble(t *testing.T) string {
@@ -99,6 +109,13 @@ func ad4NewChromeFixture(t *testing.T, double string) ad4ChromeFixture {
 
 	settings := &config.Config{}
 	settings.Tools.Browser.ProfileDir = profile
+	if !ad4ManagedLayoutIsRuntimeTier() {
+		// Chrome-for-testing has no linux/arm64 build, so the runtime never
+		// scans the managed layout there. Point the documented
+		// tools.browser.exec_path at the same wrapper in the same folder: the
+		// program folder under test (root) and every assertion stay the same.
+		settings.Tools.Browser.ExecPath = filepath.Join(root, "chrome")
+	}
 	previous := preview.Shared()
 	t.Cleanup(func() { preview.SetShared(previous) })
 	service, _, err := preview.StartGateway(home, preview.WriteAuthority{
