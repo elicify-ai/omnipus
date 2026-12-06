@@ -544,7 +544,7 @@ func TestExportPlanHandler_RequestValidation(t *testing.T) {
 	})
 
 	t.Run("review scopes accept everything and roots; invalid requests remain 400", func(t *testing.T) {
-		t.Run("unknown scope has selection code and reason", func(t *testing.T) {
+		t.Run("unknown scope names field scope without selection refusal code", func(t *testing.T) {
 			api := packageAPI(t)
 			b1SeedMainWriter(t, api, specSourceID, "Writer")
 			// CA ruling 129: unknown scope is a field shape error, not a selection refusal.
