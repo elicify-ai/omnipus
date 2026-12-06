@@ -153,6 +153,10 @@ func t131PreviewPDF(t *testing.T, svc *Service) (*Result, error) {
 // with no converter or renderer start, with and without an active startup
 // record (the check comes before CheckStartupGrant).
 func TestT131_ServiceRefusesRegisteredRootOutsideOwn(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	for _, record := range []string{"no-startup-record", "startup-record-grants-packaged"} {
 		t.Run(record, func(t *testing.T) {
 			base, bin, own := t131StageProgramWorld(t)
@@ -329,6 +333,10 @@ func t131DumpTree(t *testing.T, root string) string {
 // launches the stub, which marks the call's work folder and then fails to
 // convert — the call errors, and the marker is there.
 func TestT131_LaunchObserverPositiveControl(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	_, bin, own := t131StageProgramWorld(t)
 	home := t.TempDir()
 	t131PlantedOffice(t, home, own)

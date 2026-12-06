@@ -111,6 +111,10 @@ func t132ReasonWithPrefix(t *testing.T, message, wantPrefix string) string {
 // startup record granting the packaged slots, the refused manifest read
 // produces exactly the RS-1 texts and no converter or renderer start.
 func TestT132_RefusedReadUnderActiveRecordNamesTheRestart(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	base, bin, own := t131StageProgramWorld(t)
 	_ = base
 	officeSlot, pdfiumSlot := t132StageLockedPackagedSlots(t, own)
@@ -154,6 +158,10 @@ func TestT132_RefusedReadUnderActiveRecordNamesTheRestart(t *testing.T) {
 // files WITHOUT an active record keep today's damaged texts (a refused read
 // is an ordinary file-permission problem there), with no restart sentence.
 func TestT132_RefusedReadWithoutRecordKeepsDamagedText(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	base, bin, own := t131StageProgramWorld(t)
 	_ = base
 	_, _ = t132StageLockedPackagedSlots(t, own)
@@ -194,6 +202,10 @@ func TestT132_RefusedReadWithoutRecordKeepsDamagedText(t *testing.T) {
 // record, a refusal that is not a permission error (a fingerprint mismatch)
 // keeps today's damaged text (guard).
 func TestT132_NonPermissionRefusalKeepsDamagedText(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	base, bin, own := t131StageProgramWorld(t)
 	_ = base
 	officeSlot, _ := t132StageLockedPackagedSlots(t, own)
@@ -233,6 +245,10 @@ func TestT132_NonPermissionRefusalKeepsDamagedText(t *testing.T) {
 // stands, the cause names its own site with "permission denied", and no
 // converter or renderer starts (TA-06 marker + hooks).
 func TestT132_RefusedRegisteredReadsNameTheRestart(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: T-132 runs as a non-root user — required by office-preview spec §3.9 T-132; as root a mode-000 file is still readable and the refused read cannot be produced")
 	}
@@ -335,6 +351,10 @@ func TestT132_RefusedRegisteredReadsNameTheRestart(t *testing.T) {
 // made readable the slot resolves, the service really launches the marker
 // stub, and the call fails on the stub's exit — with the marker present.
 func TestT132_LaunchObserverPositiveControl(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	base, bin, own := t131StageProgramWorld(t)
 	_ = base
 	officeSlot, _ := t132StageLockedPackagedSlots(t, own)
