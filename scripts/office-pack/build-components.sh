@@ -297,8 +297,12 @@ build_documents() {
 
   # The libraries: exactly the lock, hashed, wheels only, from PyPI (the
   # isolated pip ignores any PIP_* setting or pip.conf on the runner).
+  # --no-compile: pip would byte-compile every .py it installs, including
+  # scripts it puts in bin/ (XlsxWriter's vba_extract.py), leaving
+  # bin/__pycache__ files that record this build folder. The compileall
+  # step below compiles lib/ once instead.
   "$py" -I -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-input \
-    --require-hashes --only-binary=:all: --no-warn-script-location \
+    --require-hashes --only-binary=:all: --no-warn-script-location --no-compile \
     -r "$here/documents-requirements.lock" \
     || die "pip could not install documents-requirements.lock"
   "$py" -I -m pip --isolated check || die "the installed document libraries have unmet dependencies"
@@ -329,8 +333,10 @@ build_documents() {
 
   # Compile once with hash-checked bytecode that is never rewritten: the
   # installed folder is read-only for agents, and the manifest below
-  # fingerprints the result.
-  "$py" -I -m compileall -q -j 0 -f --invalidation-mode unchecked-hash "$docs/lib/$versioned" \
+  # fingerprints the result. -f replaces the bytecode Python cached while
+  # pip ran; -s strips this build folder from the source path recorded in
+  # each file (Python substitutes the real path when it loads one).
+  "$py" -I -m compileall -q -j 0 -f --invalidation-mode unchecked-hash -s "$docs" "$docs/lib/$versioned" \
     || die "compileall failed in the document runtime"
 
   # One font family (regular, bold, italic) and its licence.
@@ -370,6 +376,16 @@ for dist in md.distributions():
 if missing:
     sys.exit(f"office-pack: no licence file shipped by: {', '.join(missing)}")
 PY
+
+  # Nothing that ships may name this build folder, which does not exist on
+  # a user's machine (the bin/ check above stays as the early stop).
+  rc=0
+  leftover="$(grep -rlF -- "$docs" "$docs")" || rc=$?
+  case "$rc" in
+    0) die "files in the document runtime name the build folder: $leftover" ;;
+    1) ;;
+    *) die "cannot scan the document runtime (grep exit $rc)" ;;
+  esac
 
   local version="${OMNIPUS_COMPONENT_VERSION:-}"
   if [ -z "$version" ]; then
