@@ -56,7 +56,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 	undoUntil := committedAt.Add(omnpkg.UndoWindow)
 	res := gen.PackageImportResult{
 		Activation: gen.PackageImportResultActivationActive,
-		Mode:       gen.PackageImportResultMode(gen.PackageImportApplyRequestModeNew),
+		Mode:       gen.PackageImportResultMode(p.mode), // the requested mode (new, replace or merge)
 		UndoUntil:  &undoUntil,
 	}
 	if p.publishLive() {

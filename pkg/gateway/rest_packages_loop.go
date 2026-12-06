@@ -76,11 +76,20 @@ func (a *restAPI) planPackageKinds(ctx context.Context, actor string, m *omnpkg.
 // folder (I23, never nil) is stagingDir's private/ for an apply, and a
 // temporary folder removed after planning when stagingDir is "" (preview).
 func (a *restAPI) planKindsWith(ctx context.Context, actor, op, mode, stagingDir string, agents map[string]string, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool) (*packageKinds, error) {
+	return a.planKindsDecided(ctx, actor, op, mode, stagingDir, agents, nil, m, src, preview)
+}
+
+// planKindsDecided is planKindsWith with the person's decisions by bundle
+// ref (RunContext.Decisions, after omnpkg.CheckDecisions): each kind applies
+// its per-row candidate rules to them during Plan (CA ruling 147).
+func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, stagingDir string, agents map[string]string,
+	decisions map[string]omnpkg.Decision, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool,
+) (*packageKinds, error) {
 	plan := &omnpkg.ImportPlan{}
 	for ref, id := range agents {
 		plan.SetTarget(ref, id)
 	}
-	run := &omnpkg.RunContext{Op: op, Mode: mode, Targets: plan, UndoPolicy: omnpkg.UndoAutomatic}
+	run := &omnpkg.RunContext{Op: op, Mode: mode, Decisions: decisions, Targets: plan, UndoPolicy: omnpkg.UndoAutomatic}
 	host := a.newPackageHost(actor, run)
 	k := &packageKinds{plan: plan, host: host}
 	if !hasKindElements(m) {

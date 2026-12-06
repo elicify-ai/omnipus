@@ -70,17 +70,21 @@ const (
 	longOpUndo                            // POST /packages/import/{id}/undo
 	longOpReview                          // POST /packages/export/plan
 	longOpExport                          // POST /packages/export and GET /packages/export/plan/{id}/file
+	longOpReplan                          // POST /packages/import/{id}/preview (the replan)
 )
 
 // longOpRoutes is the one table every long package route is wrapped from
 // (CA rulings 135 and 144): the route's ceiling and whether its body is an
 // upload under the rolling read deadline. Undo is as large as its apply.
+// The replan plans the staged bundle and writes nothing, as the export
+// review does, so it takes the review ceiling.
 var longOpRoutes = map[longOpRoute]longOpOptions{
 	longOpImportUpload: {Ceiling: longOpCeilingUpload, RollingRead: true},
 	longOpApply:        {Ceiling: longOpCeilingApply},
 	longOpUndo:         {Ceiling: longOpCeilingApply},
 	longOpReview:       {Ceiling: longOpCeilingReview},
 	longOpExport:       {Ceiling: longOpCeilingExport},
+	longOpReplan:       {Ceiling: longOpCeilingReview},
 }
 
 // withLongOpRoute runs next as the long operation of route, as the table

@@ -86,8 +86,8 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// Landing 1 base (BASE-19, r3 I15): POST …/{id}/preview is the replan
-	// (replanPackageImport, B8); the interface commit answers 501 not_built.
-	// Other methods keep the landed answers below.
+	// (replanPackageImport, B8R-01, rest_packages_replan.go). Other methods
+	// keep the landed answers below.
 	// Founder Q128: POST …/{id}/undo is "Undo this import" (undoPackageImport,
 	// rest_packages_undo.go, B8R-22).
 	if id, sub, _ := strings.Cut(rest, "/"); id != "" && sub == "undo" && r.Method == http.MethodPost {
@@ -95,7 +95,7 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if id, sub, _ := strings.Cut(rest, "/"); id != "" && sub == "preview" && r.Method == http.MethodPost {
-		writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+		withLongOpRoute(longOpReplan, a.handlePackageImportReplan)(w, r)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -126,6 +126,11 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		jsonErrField(w, http.StatusBadRequest, `mode is required and must be "new", "replace" or "merge"`, "mode")
 		return
 	}
+	decisions, ok := packageDecisions(req.Decisions)
+	if !ok {
+		jsonErrField(w, http.StatusBadRequest, packageDecisionActionMsg, "decisions")
+		return
+	}
 	reg := a.packageRegistry()
 	actor, mode := a.packageActor(r), string(req.Mode)
 	if err := reg.BeginApply(stagingID); err != nil {
@@ -133,19 +138,22 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 		writePackageErr(w, "apply", err)
 		return
 	}
-	if req.Mode != gen.PackageImportApplyRequestModeNew {
-		a.abortPackageApply(stagingID)
-		pe := packageErr(packageCodeModeNotAvailable, "mode", mode)
-		a.auditApplyRefused(actor, stagingID, mode, nil, pe)
-		writePackageError(w, pe, nil)
-		return
-	}
 	run := &packageApplyRun{a: a, stagingID: stagingID, actor: actor, mode: mode, ctx: r.Context(),
 		jstate: omnpkg.JournalStarted}
 	defer run.close()
-	if err := run.prepare(req.WorkspaceId); err != nil {
+	// The decisions check (D8-3) runs inside prepare before planning; the
+	// digest (D8-4, D8-5) is compared with the plan prepare made, before
+	// the first write. Every refusal here leaves the staging ready.
+	err := run.prepare(req.WorkspaceId, decisions)
+	items := []string(nil)
+	if err == nil {
+		items = run.items()
+		err = run.checkPlanDigest(req.PlanDigest)
+	}
+	if err != nil {
+		run.close()
 		a.abortPackageApply(stagingID)
-		a.auditApplyRefused(actor, stagingID, mode, nil, err)
+		a.auditApplyRefused(actor, stagingID, mode, items, err)
 		writePackageErr(w, "apply", err)
 		return
 	}
@@ -180,11 +188,17 @@ func packageAuditReason(err error) string {
 
 // packageApplyStagingID extracts and validates the staging ID of an apply path.
 func packageApplyStagingID(path string) (string, bool) {
+	return packageImportSubStagingID(path, packageApplySuffix)
+}
+
+// packageImportSubStagingID extracts and validates the staging ID of
+// /api/v1/packages/import/{staging_id}<suffix>.
+func packageImportSubStagingID(path, suffix string) (string, bool) {
 	rest, ok := strings.CutPrefix(path, packageApplyPrefix)
 	if !ok {
 		return "", false
 	}
-	id, ok := strings.CutSuffix(rest, packageApplySuffix)
+	id, ok := strings.CutSuffix(rest, suffix)
 	if !ok {
 		return "", false
 	}
@@ -231,6 +245,14 @@ type packageApplyRun struct {
 	// rows are the result rows (agents, then the kinds), set after the
 	// commit point by finishKinds.
 	rows []omnpkg.ItemRow
+	// replan marks a run that only plans (POST …/preview, B8R-01): prepare
+	// plans as a preview into a temporary private folder, resolves no
+	// workspace and the run never executes. manifest is the staged manifest
+	// prepare read; decisions the person's choices after the decisions check
+	// and the agent rows' candidate rule (RunContext.Decisions).
+	replan    bool
+	manifest  *omnpkg.Manifest
+	decisions map[string]omnpkg.Decision
 }
 
 // close releases the kinds' private folder and the staged payload. It runs
@@ -336,7 +358,11 @@ func (p *packageApplyRun) agentTargets() map[string]string {
 // name and create rules (B2A-11: names allocated against the live names and
 // the earlier names in the bundle, name_suffix_exhausted before any write)
 // and fresh new IDs. It writes nothing; any error leaves the staging ready.
-func (p *packageApplyRun) prepare(workspaceID *string) error {
+// decisions is the person's list (PackageImportDecision): the request-level
+// check (D8-3, CA ruling 147) runs on it before anything is planned. A
+// replan (p.replan) plans the same way as a preview and resolves no
+// workspace.
+func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decision) error {
 	dir, err := p.a.packageRegistry().Dir(p.stagingID)
 	if err != nil {
 		return err
@@ -349,13 +375,22 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	if err != nil {
 		return err
 	}
-	p.src = src
+	p.src, p.manifest = src, m
 	els := omnpkg.AgentElements(m)
+	decided, err := omnpkg.CheckDecisions(p.mode, packageDecisionElements(m.Elements), decisions)
+	if err != nil {
+		return err
+	}
+	if p.decisions, err = packageAgentDecisions(els, decided); err != nil {
+		return err
+	}
 	if p.packageSHA, err = fileSHA256(path); err != nil {
 		return err
 	}
-	if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
-		return err
+	if !p.replan {
+		if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
+			return err
+		}
 	}
 	// S9 step 1: a new ID is never a live ID, a source ID of the bundle or an
 	// ID given to an earlier agent of the same apply.
@@ -379,14 +414,21 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	}
 	// S9 steps 2, 3 and 5: every other kind plans with the agents' IDs in
 	// the target lookup; step 4 maps the agents with the merged renames.
+	// A replan plans like the upload preview (op preview, a temporary
+	// private folder, no receipt written) with the same minted IDs in the
+	// target lookup, so its rows are those the apply will plan.
 	var renames omnpkg.ImportRenames
 	if hasKindElements(m) {
-		if p.kinds, err = p.a.planKindsWith(p.ctx, p.actor, omnpkg.RunOpApply, p.mode, dir, agentTargets, m, src, false); err != nil {
+		op, kindsDir := omnpkg.RunOpApply, dir
+		if p.replan {
+			op, kindsDir = omnpkg.RunOpPreview, ""
+		}
+		if p.kinds, err = p.a.planKindsDecided(p.ctx, p.actor, op, p.mode, kindsDir, agentTargets, p.decisions, m, src, p.replan); err != nil {
 			return err
 		}
 		renames = p.kinds.plan.Renames
 	}
-	plans, err := p.a.planPackageAgents(els, payload, false, renames)
+	plans, err := p.a.planPackageAgents(els, payload, p.replan, renames)
 	if err != nil {
 		return err
 	}
@@ -403,7 +445,7 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 		if w, ok := p.a.importedProgramWarning(g.plan.Create.Agent, el.SourceID); ok {
 			p.warnings = append(p.warnings, w)
 		}
-		if snap, ok := p.a.previewSnapshot(p.stagingID, el.SourceID); ok {
+		if snap, ok := p.a.previewSnapshot(p.stagingID, el.SourceID); ok && !p.replan {
 			p.warnings = append(p.warnings, changedSincePreview(el.SourceID, snap, previewSnapshotOf(g.plan))...)
 		}
 		g.plan.Create.Agent.ID = ids[i]
@@ -751,6 +793,25 @@ type packageUndo struct {
 	// Both stay empty for a bundle of agents only (J6).
 	causeRef  string
 	failedRef string
+	// cause is the failure that started the undo. A kind step refused by its
+	// compare (target_changed, D8-6 E2, B8R-07) makes a complete undo answer
+	// 409 target_changed with the undone details.
+	cause error
+}
+
+// undoneReason is details.reason of an undo of an import with kinds
+// (PackageImportUndoneDetails): the reason of a target_changed cause
+// (changed_since_preview when the kind says so, else target_changed),
+// step_failed for any other cause.
+func (u *packageUndo) undoneReason() string {
+	var pe *omnpkg.PackageError
+	if !errors.As(u.cause, &pe) || pe.Code != omnpkg.CodeTargetChanged {
+		return omnpkg.UndoneReasonStepFailed
+	}
+	if pe.Detail["reason"] == omnpkg.UndoneReasonChangedSincePreview {
+		return omnpkg.UndoneReasonChangedSincePreview
+	}
+	return omnpkg.UndoneReasonTargetChanged
 }
 
 func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string) {
@@ -780,7 +841,7 @@ func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string)
 func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, leave *systools.LeaveResult) {
 	slog.Error("packages: import failed before the commit point; undoing it",
 		"staging_id", p.stagingID, "agent_ids", p.ids(), "error", cause)
-	u := &packageUndo{}
+	u := &packageUndo{cause: cause}
 	if !p.kinds.empty() {
 		u.causeRef = p.failedRef(failed)
 		p.jstate = omnpkg.JournalRollingBack
@@ -874,7 +935,7 @@ func (p *packageApplyRun) answerDeferred(w http.ResponseWriter, u *packageUndo, 
 	if nerr := p.a.packageRegistry().NeedsCleanup(p.stagingID); nerr != nil {
 		slog.Warn("packages: mark staging needs-cleanup", "staging_id", p.stagingID, "error", nerr)
 	}
-	deferred, reason := true, omnpkg.UndoneReasonStepFailed
+	deferred, reason := true, u.undoneReason()
 	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, Deferred: &deferred, Reason: &reason}
 	if u.causeRef != "" {
 		details.FailedRef = &u.causeRef
@@ -960,7 +1021,7 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 	}
 	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, RemovedWithWork: &removed}
 	if !p.kinds.empty() {
-		reason := omnpkg.UndoneReasonStepFailed
+		reason := u.undoneReason()
 		details.Reason = &reason
 		ref := u.causeRef
 		if !complete && u.failedRef != "" {
@@ -986,6 +1047,14 @@ func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
 			slog.Warn("packages: retire rolled-back staging", "staging_id", p.stagingID, "error", err)
 		}
 		p.a.forgetPreview(p.stagingID)
+		// B8R-07: a step refused by its compare wrote nothing and everything
+		// before it is undone: 409 target_changed with details.target and the
+		// undone details; any other cause is import_rolled_back.
+		var changed *omnpkg.PackageError
+		if errors.As(u.cause, &changed) && changed.Code == omnpkg.CodeTargetChanged {
+			writePackageError(w, changed, packageUndoneDetails(details))
+			return
+		}
 		writePackageError(w, packageErr(omnpkg.CodeImportRolledBack), packageUndoneDetails(details))
 		return
 	}
