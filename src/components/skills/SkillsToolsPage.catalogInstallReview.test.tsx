@@ -28,7 +28,7 @@
 // (no review), the review never opens, and the false "already installed"
 // toast fires for a skill that is not installed.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentType } from 'react'
@@ -336,6 +336,47 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     expect(
       screen.queryByText(/changed after review/i),
       'the reserved-name refusal must not be mislabelled as a changed-after-review conflict',
+    ).not.toBeInTheDocument()
+  })
+
+  // CA ruling addendum 03:28Z 6 Dec (omnipus-coordination/decisions/
+  // 2026-12-05-night-2051-sort-fix-before-landing.md, line 29): when
+  // review.has_local_changes_to_replace is true, the review screen shows ONE
+  // line that the local changes to <name> will be replaced, and Install
+  // sends replace_local_changes: true — the review is the confirmation. The
+  // other oracle is the contract: contracts/components/schemas/
+  // SkillInstallReview.yaml has_local_changes_to_replace ("True when the
+  // installed skill this would replace has local changes (installing needs
+  // replace_local_changes)"). Pinned here: the line's presence ONLY under
+  // the true flag, the skill name in it, and the ruling's meaning words
+  // ("local changes", "replace"). The exact sentence is Team B's house
+  // voice (the ruling explicitly leaves the wording to Team B), NOT a spec
+  // text — so it is deliberately NOT pinned byte-exact.
+  it('shows one line naming the local changes it will replace, only when it replaces local changes (ruling 03:28Z; C-13)', async () => {
+    // Leg 1 (ruling: the line exists when the flag is true) — the replacement
+    // review of installed PomoClaw (has_local_changes_to_replace: true).
+    vi.mocked(api.fetchSkills).mockResolvedValue([INSTALLED_POMO_WITH_LOCAL_CHANGES])
+    vi.mocked(api.stageSkillInstallReview).mockResolvedValue(replacedReviewFixture('research'))
+    await installFromCatalog()
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    const candidates = within(review).queryAllByText(/local changes/i)
+    const line = candidates.find(
+      (el) => (el.textContent ?? '').includes('pomoclaw') && /replace/i.test(el.textContent ?? ''),
+    )
+    expect(
+      line,
+      'ruling 03:28Z: when has_local_changes_to_replace is true the review shows one line naming the skill and saying its local changes are replaced',
+    ).toBeTruthy()
+
+    // Leg 2 (ruling: the line exists ONLY when the flag is true) — the plain
+    // review (has_local_changes_to_replace: false) shows no such line.
+    cleanup()
+    vi.mocked(api.stageSkillInstallReview).mockResolvedValue(reviewFixture('research'))
+    await installFromCatalog()
+    const plainReview = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    expect(
+      within(plainReview).queryByText(/local changes/i),
+      'ruling 03:28Z: the line exists only when has_local_changes_to_replace is true — the plain review shows no replacement line',
     ).not.toBeInTheDocument()
   })
 })
