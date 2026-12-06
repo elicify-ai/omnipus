@@ -123,11 +123,11 @@ fi
 DEFAULTS_HITS="$(printf '%s\n' "$GO_FILES" \
   | grep -v '_test\.go$' \
   | xargs grep -nHE 'RegisterPolicyDefaults|SetPolicyDefaultsForTest' 2>/dev/null \
-  | grep -vE '^pkg/tools/policy_defaults\.go:' \
+  | grep -vE '^pkg/tools/policy_defaults\.go:[0-9]+:(func (RegisterPolicyDefaults|SetPolicyDefaultsForTest)\(|[[:space:]]*panic\("tools: RegisterPolicyDefaults called )' \
   || true)"
-# The whole-file exclusion is intentional: policy_defaults.go contains only
-# the definitions of RegisterPolicyDefaults and SetPolicyDefaultsForTest (plus
-# panic strings naming them), never calls to them from engine code.
+# Only the two definitions, and RegisterPolicyDefaults' own panic messages, are
+# allowed in policy_defaults.go; a call planted anywhere else in that file is an
+# offender like any other.
 DEFAULTS_OFFENDERS="$(printf '%s\n' "$DEFAULTS_HITS" | drop_comments || true)"
 
 SOURCE_NAMES_HITS="$(printf '%s\n' "$GO_FILES" \

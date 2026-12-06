@@ -95,8 +95,8 @@ func TestToolSource_RebuildForgetsNamesUntilTheSourceRegistersAgain(t *testing.T
 }
 
 // blockingNameTool is a tool whose Name() blocks on a chosen call number
-// inside refreshToolSource's initMu section. toolSourceToolName (line 280)
-// makes the FIRST Name() call per refresh; registerToolLocked inside
+// inside refreshToolSource's initMu section. toolSourceToolName makes the
+// FIRST Name() call per refresh; registerToolLocked inside
 // RegisterMCP makes the SECOND.  Arming with targetCall=2 parks the tool
 // during registration (after GetRegistry), not during the names loop (before
 // GetRegistry).
@@ -137,8 +137,8 @@ func (bt *blockingNameTool) Execute(context.Context, map[string]any) *tools.Tool
 }
 func (bt *blockingNameTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
 
-// arm sets up blocking: the next Name() call with the given ordinal (1-based,
-// since the last reset) will park. reset=true zeroes the call counter.
+// arm zeroes the call counter and parks the Name() call with the given
+// ordinal (1-based) from then on.
 func (bt *blockingNameTool) arm(targetCall int32, entered chan struct{}, release <-chan struct{}) {
 	bt.mu.Lock()
 	defer bt.mu.Unlock()
@@ -159,10 +159,10 @@ func (bt *blockingNameTool) disarm() {
 // A foreign refresh that holds initMu with a snapshot of the OLD registry must
 // not re-publish its names after a rebuild swaps in a new registry.
 //
-// The fixed code clears under initMu (clearStaleToolSourceNames in
-// reconcileLocked and registerLiveMCPTools) before any MCP registration.  The
-// unfixed code clears with an unlocked SetToolSourceNames(nil) before
-// ReconcileMCP, which a concurrent refresh can overwrite.
+// The names are cleared under initMu (clearStaleToolSourceNames in
+// reconcileLocked and registerLiveMCPTools) before any MCP registration. A
+// clear taken outside initMu, before ReconcileMCP, could be overwritten by a
+// concurrent refresh, and this test fails if the clear moves there.
 //
 // Both rebuild paths are tested: a full reload (ReloadProviderAndConfig, whose
 // ReconcileMCP takes initMu) and a single-agent rebuild (UpsertAgentFast,
@@ -214,19 +214,17 @@ func (bt *blockingNameTool) disarm() {
 //     RegisterMCP → registerToolLocked → blocker.Name() on call 2 → parks.
 //     The foreign refresh now holds refreshMu, initMu AND r.mu (the old
 //     registry's ToolRegistry lock) — all on the old registry's objects.
-//  3. A rebuild publishes a new registry and (old code) calls the unlocked
-//     SetToolSourceNames(nil), then ReconcileMCP/registerLiveMCPTools which
-//     blocks on initMu.
+//  3. A rebuild publishes a new registry, then ReconcileMCP or
+//     registerLiveMCPTools blocks on initMu.
 //  4. We release the blocker.  The foreign refresh finishes: registers both
 //     tools on the old registry, publishes names {sourced, blocker} with
 //     namesRegistry = old registry.  Releases initMu, refreshMu.
-//  5. The rebuild's ReconcileMCP/registerLiveMCPTools gets initMu.  With the
-//     fix, clearStaleToolSourceNames fires (namesRegistry = old ≠
-//     GetRegistry() = new) and clears the names.  With the old code, the
-//     names from step 4 survive.  The rebuild's refreshToolSource parks in
-//     Tools().
+//  5. The rebuild's ReconcileMCP/registerLiveMCPTools gets initMu.
+//     clearStaleToolSourceNames fires (namesRegistry = old ≠ GetRegistry() =
+//     new) and clears the names; if it did not, the names from step 4 would
+//     survive.  The rebuild's refreshToolSource parks in Tools().
 //  6. We register a colliding MCP tool on the new registry.  resolve(sourced)
-//     must be deny: the fix cleared in step 5; the bug left {sourced} live.
+//     must be deny, because step 5 cleared {sourced}.
 func TestToolSource_ForeignRefreshDoesNotRepublishNamesForStaleRegistry(t *testing.T) {
 	type rebuildCase struct {
 		fn          func(*AgentLoop, providers.LLMProvider) error
@@ -307,8 +305,7 @@ func testForeignRefreshStaleRegistry(t *testing.T, rebuild func(*AgentLoop, prov
 	// GetRegistry() was already called and snapshotted the old registry.
 
 	// Step 3: start the rebuild.  It publishes a new registry, then
-	// (old code) calls the unlocked SetToolSourceNames(nil), then
-	// ReconcileMCP/registerLiveMCPTools which blocks on initMu.
+	// ReconcileMCP/registerLiveMCPTools blocks on initMu.
 	rebuildToolsEntered := make(chan struct{}, 1)
 	rebuildToolsRelease := make(chan struct{})
 

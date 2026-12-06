@@ -355,10 +355,11 @@ func effectiveToolPolicyWith(
 // included — CLAUDE.md hard constraint 6 forbids a language-level allow
 // fallback. ToolSearch's real "allow" comes from the seeded policy data every
 // agent carries (see effectiveToolPolicyWith's doc comment); a caller with no
-// cfg at all has no seeded data to resolve from, same as any other tool.
+// cfg at all has no seeded data to resolve from, same as any other tool. A
+// registered default layer (RegisterPolicyDefaults) is not consulted either.
 func EffectiveToolPolicy(cfg *ToolPolicyCfg, scope ToolScope, agentType, toolName string) string {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		return string(config.ToolPolicyDeny)
 	}
 	agentWildcards := buildWildcardIndex(cfg.Policies)
 	globalWildcards := buildWildcardIndex(cfg.GlobalPolicies)
@@ -482,7 +483,13 @@ type ToolPolicyCfg struct {
 // Metrics (FR-039): emits IncFilterTotal once per tool decision.
 func FilterToolsByPolicy(allTools []Tool, agentType string, cfg *ToolPolicyCfg) ([]Tool, map[string]string) {
 	if cfg == nil {
-		cfg = &ToolPolicyCfg{}
+		// No policy data at all: every tool is denied, as EffectiveToolPolicy
+		// and ResolveEffectivePolicy answer for a nil cfg, and a registered
+		// default layer is not consulted.
+		for range allTools {
+			activeToolMetricsRecorder.IncFilterTotal(agentType, "deny")
+		}
+		return []Tool{}, map[string]string{}
 	}
 
 	// Pre-build wildcard indexes for O(W) matching per tool rather than O(K).

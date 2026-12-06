@@ -55,8 +55,10 @@ func RegisterPolicyDefaults(layer PolicyDefaults) {
 // al.mcp.initMu before any MCP tool registration when the live registry is not
 // the one the names were computed from, so a stale name set never covers a tool
 // another MCP server registered first. Only those names can reach the layer
-// RegisterPolicyDefaults installs. A process with two agent loops keeps the
-// set the latest call published.
+// RegisterPolicyDefaults installs. The set is one value per process, which
+// assumes one agent loop, as production runs: a process with two agent loops
+// keeps the set the latest call published, and one loop's clear empties it for
+// both, which fails closed.
 func SetToolSourceNames(names []string) {
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {

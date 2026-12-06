@@ -117,6 +117,14 @@ func TestPolicyDefaults_OnlyAskOrDeny(t *testing.T) {
 	}
 }
 
+// A nil cfg has no policy data at all, so every resolver denies, a source
+// name included, and the layer is not asked.
+func TestPolicyDefaults_NilCfgDenies(t *testing.T) {
+	r := withDefaults(t, config.ToolPolicyAsk, sourcedName)
+	assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, nil, sourcedName))
+	assert.Empty(t, r.askedAbout())
+}
+
 // Condition 2: the layer is asked only about the names the tool source
 // registered.
 func TestPolicyDefaults_AskedOnlyForSourceNames(t *testing.T) {

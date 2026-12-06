@@ -32,12 +32,12 @@ The compositor's own `g == "" && a == ""` → Error-log-and-`deny` branch is a *
 
 ### D1 — Ratify the two-layer model
 
-Tool policy has exactly two layers and no implicit third:
+Tool policy has exactly two stored layers and, in the open build, no third (one dated exception for a build's tool source: *Amendment, 2026-12-03* below):
 
 - **Layer 1 — the GLOBAL ceiling** (`cfg.Sandbox.ToolPolicies`). Kept COMPLETE for the whole static catalog by `ReconcileToolPolicyCeiling` on every load (ADR-076). This layer **is the default** for every tool: a tool an operator never mentions per-agent resolves to its ceiling value.
 - **Layer 2 — PER-AGENT overrides** (`AgentConfig.Tools.Builtin.Policies`). Deliberately sparse. Under strictest-wins these only ever *tighten* below the ceiling; a per-agent value looser than the ceiling has no effect. An agent with no entry for a tool rides the ceiling — that is the intended, normal state, not a defect.
 
-There is no code-branch default and no fail-closed backfill between these two layers. (One dated exception, 2026-12-03, is recorded under CLAUDE.md hard constraint 6: a build may register an in-memory default layer, `tools.RegisterPolicyDefaults`, that answers only ask or deny, only for its tool source's tools, and only where neither layer has an entry. The open build registers none.) The seed (`pkg/config/defaults.go` + `pkg/coreagent/core.go`) chooses every default value; Reconcile carries that seed forward on upgrade; the operator edits either layer freely afterward.
+There is no code-branch default and no fail-closed backfill between these two layers. (One dated exception, 2026-12-03, is recorded under CLAUDE.md hard constraint 6: a build may register an in-memory default layer, `tools.RegisterPolicyDefaults`, that answers only ask or deny, only for its tool source's tools, and only where neither layer has an entry. The open build registers none. See *Amendment, 2026-12-03* below.) The seed (`pkg/config/defaults.go` + `pkg/coreagent/core.go`) chooses every default value; Reconcile carries that seed forward on upgrade; the operator edits either layer freely afterward.
 
 ### D2 — Reconcile-to-shipped-default is intended, including `bash = allow`
 
@@ -124,3 +124,19 @@ Because a directive alone cannot block a merge, backend MUST land two concrete g
 - Rewrite `TestRepairAndValidate_BothSidesGap_IsRepairedNotAborted` → assert the two-layer outcome: empty ceiling + empty agent → Reconcile fills the ceiling → zero gaps → `bash` resolves `allow` from the ceiling, the agent's own map stays empty (see test-impact table).
 - Seed tests that assert explicit per-agent `deny` (Judge `inspect_session`, verifier `bash`, PlanSupervisor) are unaffected — they assert `SeedConfig` output, never call Repair.
 - CI is authoritative for the full suite; run `-run '^TestReconcile|^TestValidateToolPolicyCoverage'` locally only, per the OOM-avoidance rule.
+
+## Amendment, 2026-12-03 — the tool-source default layer
+
+An architecture decision with binding conditions, recorded under CLAUDE.md hard constraint 6, makes one exception to D1. A build may register one in-memory default layer with `tools.RegisterPolicyDefaults` for the tools its registered tool source (`agent.RegisterToolSource`) supplies. The conditions, all binding:
+
+1. The compositor consults the layer only when neither the global nor the agent layer has an exact or wildcard entry for the tool, so every stored entry wins, a `deny` included.
+2. Only for a name the tool source currently has registered and no other tool holds (`tools.SetToolSourceNames`, engine plumbing that `pkg/agent` calls after each refresh).
+3. Never under God Mode, whose global floor answers first.
+4. The layer may answer only `ask` or `deny`. Any other answer, `allow` included, and a panic resolve to `deny`.
+5. The open build registers no layer: no Go code outside tests may call `RegisterPolicyDefaults` or its test hook `SetPolicyDefaultsForTest` (guard: `scripts/check-no-fail-closed-backfill.sh`).
+
+Consequences:
+
+- In the open build, policy resolution is exactly D1's two stored layers.
+- Nothing is written to `config.json`, so a tool-source tool's `ask` from the layer does not appear in the operator's file. That is the accepted cost.
+- The name set is one value per process, which assumes one agent loop, as production runs. With two loops, the latest published set wins and one loop's clear empties it for both, which fails closed.

@@ -55,9 +55,10 @@ import (
 // reconcile pass has finished, which can include MCP connect timeouts. Until
 // then the rebuilt registries do not hold them. A single-agent rebuild
 // (UpsertAgentFast) clears the tool-source names for every agent, so other
-// agents' source tools resolve to deny (fail closed) until the next refresh
-// completes. The deny is transient: the refresh runs immediately after the
-// rebuild publishes, and no stored policy entry is affected.
+// agents' source tools resolve to deny (fail closed) until the next successful
+// refresh completes. That refresh normally runs immediately after the rebuild
+// publishes; if Tools panics, the deny lasts until a later refresh succeeds.
+// No stored policy entry is affected.
 //
 // A panic in Start, Tools or AssignableIDs is recovered and logged. A panic in
 // Start ends the source's goroutine. A panic in Tools skips that refresh and

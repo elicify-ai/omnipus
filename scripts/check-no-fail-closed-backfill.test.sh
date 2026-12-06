@@ -8,8 +8,9 @@
 # tools.RegisterPolicyDefaults, or its test hook SetPolicyDefaultsForTest, outside
 # a _test.go file anywhere in the tree (cmd/, pkg/, internal/);
 # tools.SetToolSourceNames outside pkg/agent and pkg/tools; and what stays
-# allowed: those calls in tests, comments that name them, and their definitions in
-# pkg/tools/policy_defaults.go.
+# allowed: those calls in tests, comments that name them, and their definitions
+# and RegisterPolicyDefaults' panic messages in pkg/tools/policy_defaults.go, while
+# a call planted elsewhere in that file is still caught.
 
 set -uo pipefail
 
@@ -28,7 +29,12 @@ skeleton() {
 package tools
 
 // RegisterPolicyDefaults installs the layer.
-func RegisterPolicyDefaults(layer PolicyDefaults) {}
+func RegisterPolicyDefaults(layer PolicyDefaults) {
+	if layer == nil {
+		panic("tools: RegisterPolicyDefaults called with a nil layer")
+	}
+	panic("tools: RegisterPolicyDefaults called twice")
+}
 
 // SetPolicyDefaultsForTest installs a layer for tests.
 func SetPolicyDefaultsForTest(layer PolicyDefaults) (restore func()) { return func() {} }
@@ -71,19 +77,23 @@ skeleton; plant pkg/agent/boot.go 'defer tools.SetPolicyDefaultsForTest(layer)()
 skeleton; plant pkg/agent/boot_test.go 'defer tools.SetPolicyDefaultsForTest(layer)()'; expect "test hook in a test" 0
 skeleton; plant pkg/agent/boot_test.go 'tools.RegisterPolicyDefaults(layer)'; expect "register in a test" 0
 skeleton; plant pkg/agent/doc.go '// RegisterPolicyDefaults(layer) is for a build, not the engine.'; expect "comment naming it" 0
+skeleton
+printf '\nfunc init() {\n\tRegisterPolicyDefaults(nil)\n}\n' >> "$TMP_DIR/pkg/tools/policy_defaults.go"
+git -C "$TMP_DIR" add pkg/tools/policy_defaults.go
+expect "call inside policy_defaults.go itself" 1
 
-# --- Function-value alias (INC-12) ---
+# --- Function-value alias ---
 skeleton; plant cmd/omnipus/main.go 'reg := tools.RegisterPolicyDefaults'; expect "function-value alias in cmd/" 1
 skeleton; plant pkg/agent/boot.go 'fn := tools.SetPolicyDefaultsForTest'; expect "function-value alias of test hook" 1
 
-# --- SetToolSourceNames caller restriction (INC-12) ---
+# --- SetToolSourceNames caller restriction ---
 skeleton; plant pkg/agent/tool_source.go 'tools.SetToolSourceNames(names)'; expect "SetToolSourceNames in pkg/agent (allowed)" 0
 skeleton; plant pkg/tools/policy_defaults.go 'func SetToolSourceNames(names []string) {}'; expect "SetToolSourceNames definition in pkg/tools (allowed)" 0
 skeleton; plant cmd/omnipus/main.go 'tools.SetToolSourceNames(nil)'; expect "SetToolSourceNames in cmd/ (rejected)" 1
 skeleton; plant internal/tool/main.go 'tools.SetToolSourceNames(nil)'; expect "SetToolSourceNames in internal/ (rejected)" 1
 skeleton; plant pkg/gateway/boot.go 'tools.SetToolSourceNames(nil)'; expect "SetToolSourceNames in pkg/gateway (rejected)" 1
 
-# --- Worktree under .worktrees/ not scanned (FEA-03) ---
+# --- Worktree under .worktrees/ not scanned ---
 skeleton
 # Plant an offender only inside a linked worktree subdirectory. The guard
 # scans git ls-files, which lists only tracked files, so it does not see
