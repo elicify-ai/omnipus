@@ -1,0 +1,162 @@
+package gateway
+
+// CA F1 acceptance: a moving slow reader is bounded by the existing route
+// ceiling, and a subsequent real export can acquire the package-operation slot.
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A real deadline-enforcing, unbuffered transport edge. net.Pipe supplies
+// backpressure without depending on kernel TCP buffer sizes. Only the HTTP
+// header sink is a recorder; every body byte must be read by the client.
+type ceilingBodyWriter struct {
+	*httptest.ResponseRecorder
+	conn    net.Conn
+	entry   time.Time
+	entered sync.Once
+	headers chan struct{}
+}
+
+func (w *ceilingBodyWriter) SetWriteDeadline(d time.Time) error {
+	w.entered.Do(func() { w.entry = time.Now() })
+	return w.conn.SetWriteDeadline(d)
+}
+
+func (w *ceilingBodyWriter) SetReadDeadline(d time.Time) error {
+	return w.conn.SetReadDeadline(d)
+}
+
+func (w *ceilingBodyWriter) WriteHeader(status int) {
+	w.ResponseRecorder.WriteHeader(status)
+	close(w.headers)
+}
+
+func (w *ceilingBodyWriter) Write(p []byte) (int, error) {
+	return w.conn.Write(p)
+}
+
+func TestPackageLongOpBodyCeilingCutsSlowReaderAndFreesSlot(t *testing.T) {
+	api := packageAPI(t)
+	usePackageSeams(t)
+	b1SeedMainWriter(t, api, specSourceID, "Writer")
+	t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 1 << 40, nil }))
+	// Printable, deterministic high-entropy text remains a valid agent prompt.
+	// 1 MiB is the existing agent-file limit; enough compressed bytes require
+	// many writes, so this is not merely one stalled write hitting its window.
+	var prompt strings.Builder
+	for i := 0; prompt.Len() < 1<<20; i++ {
+		prompt.WriteString(sha256hex([]byte(strconv.Itoa(i))))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(api.homePath, "agents", specSourceID, "SOUL.md"), []byte(prompt.String()), 0o600))
+
+	// The CA explicitly permits shortening this existing table entry. No new
+	// production seam, changed ceiling constant or test-only getter is needed.
+	const ceiling = 2 * time.Second
+	old := longOpRoutes[longOpExport]
+	longOpRoutes[longOpExport] = longOpOptions{Ceiling: ceiling}
+	t.Cleanup(func() { longOpRoutes[longOpExport] = old })
+	shortLongOp(t, time.Second, 250*time.Millisecond)
+	mux := packageRouteMux(t, api)
+	server, client := net.Pipe()
+	w := &ceilingBodyWriter{ResponseRecorder: httptest.NewRecorder(), conn: server, headers: make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer server.Close()
+		mux.ServeHTTP(w, pinRouteRequest(api, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":["`+specSourceID+`"]}`)))
+	}()
+	var received atomic.Int64
+	clientDone := make(chan struct{})
+	go func() {
+		defer close(clientDone)
+		ticker := time.NewTicker(300 * time.Millisecond) // moving, below the 1 s write window
+		defer ticker.Stop()
+		buf := make([]byte, 32<<10)
+		for range ticker.C {
+			n, err := client.Read(buf)
+			received.Add(int64(n))
+			if err != nil {
+				return
+			}
+		}
+	}()
+	defer func() {
+		_ = client.Close() // unwind even on a failing cutoff assertion
+		_ = server.Close()
+		<-done
+		<-clientDone
+	}()
+	select {
+	case <-w.headers:
+	case <-time.After(packageCallTimeout):
+		t.Fatal("fixture: real export never reached its body")
+	}
+	require.Equal(t, http.StatusOK, w.Code, "fixture: collection and packing succeed before the slow reader; body=%s", w.Body.String())
+	total, err := strconv.ParseInt(w.Header().Get("Content-Length"), 10, 64)
+	require.NoError(t, err)
+	require.Greater(t, total, int64(8*(32<<10)), "fixture: the body needs more than eight paced client reads")
+	before := time.Until(w.entry.Add(ceiling - time.Millisecond))
+	require.Positive(t, before, "fixture: body began before the route ceiling")
+	time.Sleep(before)
+	select {
+	case <-done:
+		t.Error("moving slow reader was cut before the route ceiling; the stall window must not be the cutoff instrument")
+	default:
+	}
+	require.Positive(t, received.Load(), "fixture: client has genuinely read body bytes, not stalled")
+	// 100 ms is scheduling allowance, not an extra body lifetime. This is
+	// much shorter than the client's next 300 ms read or the 1 s window.
+	untilCutoff := time.Until(w.entry.Add(ceiling + 100*time.Millisecond))
+	if untilCutoff > 0 {
+		timer := time.NewTimer(untilCutoff)
+		select {
+		case <-done:
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
+		}
+	}
+	cut := false
+	select {
+	case <-done:
+		cut = true
+	default:
+	}
+	assert.True(t, cut, "CA F1: a continuously moving export body must stop at the route ceiling, not keep renewing its write window")
+	assert.Less(t, received.Load(), total, "ceiling cutoff truncates this deliberately slow transfer")
+
+	// Keep the first transport alive until AFTER this probe: closing it first
+	// would artificially free the slot and manufacture a passing slot check.
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	r := pinRouteRequest(api, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":["`+specSourceID+`"]}`)).WithContext(
+		putConfigSnapshot(ctx, api.agentLoop.GetConfig()))
+	next := newPackageDeadlineRecorder()
+	mux.ServeHTTP(next, r)
+	assert.Equal(t, http.StatusOK, next.Code, "CA F1: a second export takes the released package slot while the first client remains open; body=%s", next.Body.String())
+	if next.Code == http.StatusOK {
+		_, _, readErr := omnpkg.ReadPackage(bytesReader(next.Body.Bytes()))
+		assert.NoError(t, readErr, "the second export is complete, not only a successful header")
+	}
+}
+
+// Use only the Reader interface at the package decoder boundary.
+func bytesReader(b []byte) io.Reader { return strings.NewReader(string(b)) }
