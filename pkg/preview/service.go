@@ -23,6 +23,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -546,8 +547,10 @@ func (s *Service) rendererComponent(caller []component.WriteRoot) (*component.Co
 		}
 		return nil, ReasonRendererDamaged, "PDF renderer damaged (" + problem.Reason + ")"
 	}
-	if overlap := component.FirstOverlap(comp.Root, s.writeRoots(caller)); overlap != nil {
-		return nil, ReasonRendererDamaged, fmt.Sprintf("PDF renderer is in a folder an agent can write (%s); disabled until that access is removed", overlap.Grant)
+	if f := programStartFailure("PDF renderer", comp.Root, s.writeRoots(caller)); f != nil {
+		// The call falls back to extract-text; the detail keeps its old
+		// wording, without the full stop.
+		return nil, ReasonRendererDamaged, strings.TrimSuffix(f.Message, ".")
 	}
 	return comp, "", ""
 }
@@ -588,8 +591,8 @@ func (s *Service) officeComponent(caller []component.WriteRoot) (*component.Comp
 		}
 		s.office, s.officeSelection = comp, selection
 	}
-	if overlap := component.FirstOverlap(s.office.Root, s.writeRoots(caller)); overlap != nil {
-		return nil, docFailure(fmt.Sprintf("Office preview is in a folder an agent can write (%s); disabled until that access is removed.", overlap.Grant))
+	if f := programStartFailure("Office preview", s.office.Root, s.writeRoots(caller)); f != nil {
+		return nil, f
 	}
 	return s.office, nil
 }
