@@ -175,6 +175,14 @@ function planReviewFixture(suggested: SkillInstallReview['suggested_category']):
 // value read off the implementation.
 const RESERVED_SENTENCE = "'plan' is the name of a built-in skill and cannot be used for another skill. Choose a different name."
 
+// The exact success toast is the spec's own wording (skills-tools-redesign
+// spec, UI states table, Install review row, line 1008): "Installed <name>.
+// It is set to Ask: an agent needs your yes to use it unless Auto-approve is
+// on. No agent is granted it yet; grant it on an agent's Skills tab." —
+// written here from that line with <name> = the fixture slug, not read off
+// the implementation.
+const INSTALLED_TOAST_TEXT = "Installed pomoclaw. It is set to Ask: an agent needs your yes to use it unless Auto-approve is on. No agent is granted it yet; grant it on an agent's Skills tab."
+
 // The pre-fix server's own answer to a direct POST /skills/install for an
 // unverified skill at trust Ask (pkg/gateway/rest_skills_install_trust.go::
 // installTrustAskText) — correct C-3 behaviour the client must surface, not
@@ -216,9 +224,9 @@ beforeEach(async () => {
   )
 })
 
-async function installFromCatalog(slug = 'pomoclaw', display = 'PomoClaw') {
+async function installFromCatalog(slug = 'pomoclaw', display = 'PomoClaw', client?: QueryClient) {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <QueryClientProvider client={client ?? new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <SkillsToolsPage />
     </QueryClientProvider>,
   )
@@ -409,6 +417,60 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     expect(
       within(plainReview).queryByText(/local changes/i),
       'ruling 03:28Z: the line exists only when has_local_changes_to_replace is true — the plain review shows no replacement line',
+    ).not.toBeInTheDocument()
+  })
+
+  // R5-audit gaps A1+A2 (final-f6569a3bc AUDIT, O2): a catalog install that
+  // completes through the review invalidates the skills query and shows the
+  // spec's success toast. The old SkillBrowser direct-install pins
+  // (41f0fb127, SkillBrowser.test.tsx:211-215) had no successor after FR-042
+  // moved the catalog path behind the review. Oracle: spec :1008 (Install
+  // review row — the success toast's exact sentence) + FR-042 (:3143, the
+  // review completes the install); invalidateQueries({queryKey:['skills']})
+  // old pin shape kept exactly (41f0fb127 :211-213).
+  it('after the review completes, the skills query is invalidated and the spec success toast shows (audit A1+A2; FR-042/C-13)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    // The status poll must answer installed with the reviewed revision, so
+    // the install completes (C-13) and the success path runs.
+    vi.mocked(api.fetchSkillInstallStatus).mockResolvedValue({
+      review_id: 'rvw-pomoclaw-1', state: 'installed', installed_revision: REVIEW_REVISION,
+    } as never)
+    await installFromCatalog('pomoclaw', 'PomoClaw', client)
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    within(review).getByRole('button', { name: 'Install skill' }).click()
+    // A2: the skills query is invalidated (old pin shape, 41f0fb127 :211-213).
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['skills'] })
+    }, { timeout: 4000 })
+    // A1: the success toast carries the spec's exact text and success
+    // variant (spec :1008; old pin 41f0fb127 :214-215 pinned only
+    // variant success — the exact sentence is the stronger successor).
+    await waitFor(() => {
+      expect(addToast).toHaveBeenCalledWith({ message: INSTALLED_TOAST_TEXT, variant: 'success' })
+    }, { timeout: 4000 })
+  })
+
+  // R5-audit gap A3 (final-f6569a3bc AUDIT, O3): Cancel on the install
+  // review discards the staged copy and never publishes. The old pin
+  // (41f0fb127, SkillBrowser.local-changes.test.tsx:99-105: Cancel closes
+  // the question, no install request) had no successor on the review path.
+  // Oracle: spec :1008 ("Cancel usable, discards") + FR-042/C-13 (:3143,
+  // nothing installs without the review); SkillInstallReview.yaml
+  // review_id names what is discarded.
+  it('Cancel on the review discards the staged review with its id and never publishes (audit A3; C-13)', async () => {
+    await installFromCatalog()
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    within(review).getByRole('button', { name: 'Cancel' }).click()
+    // The staged copy is discarded by its review id (C-13).
+    expect(vi.mocked(api.discardSkillInstallReview)).toHaveBeenCalledWith('rvw-pomoclaw-1')
+    // Cancel never publishes.
+    expect(api.installReviewedSkill, 'Cancel on the review never publishes').not.toHaveBeenCalled()
+    // The review closes with the spec's nothing-installed notice.
+    expect(await screen.findByText('Nothing was installed.')).toBeInTheDocument()
+    expect(
+      screen.queryByLabelText('Review pomoclaw'),
+      'the review is closed after Cancel',
     ).not.toBeInTheDocument()
   })
 })
