@@ -167,17 +167,23 @@ func TestExportReview_InvalidSelectionHasCodeAndReason(t *testing.T) {
 		{"review_empty_agents", `{"scope":"agents","agent_ids":[]}`, "no_roots"},
 		{"review_empty_pick", `{"scope":"pick","roots":[]}`, "no_roots"},
 		{"review_unknown_ref", `{"scope":"pick","roots":[{"type":"not_a_registered_kind","id":"missing"}]}`, "root_type_not_exportable"},
-		{"review_unknown_scope", `{"scope":"not_a_scope"}`, ""},
+		{"review_unknown_scope", `{"scope":"not_a_scope","agent_ids":["` + specSourceID + `"]}`, ""},
 		{"review_scope_roots_mismatch", `{"scope":"everything","agent_ids":["review-alpha"]}`, "scope_roots_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := packageAPI(t)
-			er := requirePackageStatus(t, callPackagePlanCreate(t, api, tc.body), http.StatusBadRequest, "export_selection_invalid")
-			reason := packageDetail(er, "reason")
+			code := "export_selection_invalid"
+			if tc.name == "review_unknown_scope" {
+				b1SeedMainWriter(t, api, specSourceID, "Writer")
+				code = ""
+			}
+			er := requirePackageStatus(t, callPackagePlanCreate(t, api, tc.body), http.StatusBadRequest, code)
 			if tc.reason != "" {
-				require.Equal(t, tc.reason, reason, "S5 exact refusal reason")
+				require.Equal(t, tc.reason, packageDetail(er, "reason"), "S5 exact refusal reason")
 			} else {
-				require.NotEmpty(t, reason, "CA 126 requires details.reason even for an unknown scope")
+				// CA ruling 129: unknown scope is a field shape error, not a selection refusal.
+				require.Equal(t, "scope", packageErrField(er), "unknown scope names the exact invalid field")
+				require.NotEqual(t, "export_selection_invalid", packageErrCode(er), "shape errors must not carry the selection refusal code")
 			}
 		})
 	}
