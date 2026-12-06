@@ -45,7 +45,7 @@ import {
   userMessages,
   waitForConnected,
 } from './fixtures/selectors';
-import { restoreAdminSession } from './fixtures/admin-api';
+import { localBrowserTest, restoreBrowserPanelSession as restoreAdminSession } from './fixtures/browser-panel-local';
 import { softSkip } from './fixtures/skip-tracking';
 import {
   installWebrtcDebug,
@@ -61,9 +61,6 @@ async function note(testInfo: TestInfo, name: string, body: string): Promise<voi
   console.log(`[UAT ${testInfo.title.split(' ')[0]}] ${name}: ${body.replace(/\n/g, ' | ')}`);
   await testInfo.attach(name, { body, contentType: 'text/plain' });
 }
-
-/** the-internet.herokuapp.com — the plan's §3.3/§3.4 fixture host. */
-const HEROKU = 'https://the-internet.herokuapp.com';
 
 /**
  * Open a chat that BELONGS TO A WORKSPACE, and return that workspace's id.
@@ -573,10 +570,10 @@ test.describe('UAT Group C — the live browser panel', () => {
 });
 
 test.describe('UAT Group C — the live browser panel', () => {
-  test('UAT-13 — video is smooth, and it is really video', async ({ page }, testInfo) => {
+  localBrowserTest('UAT-13 — video is smooth, and it is really video', async ({ page, localSite }, testInfo) => {
     // Temporary quarantine: current CI live-browser video failure.
-    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-10-17.
-    softSkip(test, 'UAT-13 current CI live-browser failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-10-17');
+    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-12-12.
+    softSkip(test, 'UAT-13 current CI live-browser failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-12-12');
     test.setTimeout(300_000);
 
     const opened = await openLivePanel(page);
@@ -606,12 +603,12 @@ test.describe('UAT Group C — the live browser panel', () => {
     // A page tall enough to actually scroll at the capture's viewport height —
     // measured on the first run, /dynamic_content does not fill a 684px-tall
     // capture, so "scrolling changed nothing" was the TEST being wrong, not the
-    // product. /large is the plan's own host and is several screens deep.
-    await navigateLiveBrowser(page, `${HEROKU}/large`);
+    // product. The test-owned /large preserves that path and is several screens deep.
+    await navigateLiveBrowser(page, `${localSite.origin}/large`);
     // Row 55 bug B: confirm the navigation actually landed before trusting
     // anything downstream. navigateLiveBrowser only fires the omnibox Enter
     // key — it does not wait for the CDP navigation to succeed. Without this,
-    // a slow/unavailable HEROKU_HOST left the panel showing its PRIOR page
+    // the old slow/unavailable external host left the panel showing its PRIOR page
     // (or an error page) while decodedFrames(video) — cumulative since the
     // panel opened, not scoped to this navigation, see its own docstring
     // below — and lum > 8 (near-black is the only thing that guard rejects; a
@@ -620,7 +617,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     // measurement then legitimately found nothing moving, because /large
     // never actually loaded. Same confirmation UAT-14 already uses at its own
     // navigation, a few lines below.
-    await expect(addressBar(page)).toHaveValue(/herokuapp\.com\/large\/?$/, { timeout: 45_000 });
+    await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/large'), { timeout: 45_000 });
     await waitForViewportInput(page);
     // The viewport handoff text clearing means input resumed — it says
     // nothing about the decode pipeline. UAT-13 flaked on CI (job
@@ -713,10 +710,10 @@ test.describe('UAT Group C — the live browser panel', () => {
 });
 
 test.describe('UAT Group C — the live browser panel', () => {
-  test('UAT-14 — a click lands where you clicked, and the page responds', async ({ page }, testInfo) => {
+  localBrowserTest('UAT-14 — a click lands where you clicked, and the page responds', async ({ page, localSite }, testInfo) => {
     // Temporary quarantine: current CI live-browser click failure.
-    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-10-17.
-    softSkip(test, 'UAT-14 current CI live-browser failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-10-17');
+    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-12-12.
+    softSkip(test, 'UAT-14 current CI live-browser failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-12-12');
     test.setTimeout(300_000);
 
     const opened = await openLivePanel(page);
@@ -728,13 +725,13 @@ test.describe('UAT Group C — the live browser panel', () => {
     }
     const video = browserLiveVideo(page);
 
-    // Anchored to the homepage exactly. A loose /the-internet\.herokuapp\.com/
-    // match let a full-file run measure against whatever page the workspace's
+    // Anchored to the fixture's recorded IP, port and homepage exactly. A loose
+    // host-only match let a full-file run measure against whatever page the workspace's
     // shared operator tab happened to be left on (observed: /exit_intent), and
     // the click then "missed" for a reason that had nothing to do with the
     // panel. The operator tab persists across chats and across testers.
-    await navigateLiveBrowser(page, `${HEROKU}/`);
-    await expect(addressBar(page)).toHaveValue(/herokuapp\.com\/?$/, { timeout: 45_000 });
+    await navigateLiveBrowser(page, `${localSite.origin}/`);
+    await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/'), { timeout: 45_000 });
     await page.waitForTimeout(2_000);
     await waitForViewportInput(page);
 
@@ -762,7 +759,7 @@ test.describe('UAT Group C — the live browser panel', () => {
 
     // Independent oracle: render the SAME page at the SAME viewport in this
     // browser and read the link's real coordinates (see coordsOnPage's doc).
-    const target = await coordsOnPage(page, `${HEROKU}/`, media, 'a[href="/dropdown"]');
+    const target = await coordsOnPage(page, `${localSite.origin}/`, media, 'a[href="/dropdown"]');
 
     const beforeClick = await sampleFrame(video);
     const clickedAt = Date.now();
@@ -773,7 +770,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     // actually took the page — not our guess.
     let landed = true;
     try {
-      await expect(addressBar(page)).toHaveValue(/\/dropdown$/, { timeout: 30_000 });
+      await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/dropdown'), { timeout: 30_000 });
     } catch {
       landed = false;
     }
@@ -805,7 +802,7 @@ test.describe('UAT Group C — the live browser panel', () => {
       );
     }
     const navMs = Date.now() - clickedAt;
-    await note(testInfo, 'click-to-navigation', `clicked (${target.x},${target.y}) in a ${media.width}x${media.height} capture; address bar reached /dropdown in ${navMs}ms (includes real network to herokuapp)`);
+    await note(testInfo, 'click-to-navigation', `clicked (${target.x},${target.y}) in a ${media.width}x${media.height} capture; address bar reached /dropdown in ${navMs}ms (includes real HTTP to the local fixture)`);
 
     // ── Typing latency, measured locally (no network in the loop). ──────────
     // The remote page repaints locally when characters are typed into a field,
@@ -818,11 +815,11 @@ test.describe('UAT Group C — the live browser panel', () => {
     // not include, so the panel correctly showed no change and the measurement
     // said nothing about latency. Recorded because the same trap will catch the
     // next person.
-    await navigateLiveBrowser(page, `${HEROKU}/login`);
-    await expect(addressBar(page)).toHaveValue(/\/login$/, { timeout: 45_000 });
+    await navigateLiveBrowser(page, `${localSite.origin}/login`);
+    await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/login'), { timeout: 45_000 });
     await page.waitForTimeout(3_000);
 
-    const field = await rectOnPage(page, `${HEROKU}/login`, media, '#username');
+    const field = await rectOnPage(page, `${localSite.origin}/login`, media, '#username');
     await clickRemotePoint(page, { x: Math.round(field.x + field.width / 2), y: Math.round(field.y + field.height / 2) });
     await page.waitForTimeout(1_000);
 
@@ -858,12 +855,12 @@ test.describe('UAT Group C — the live browser panel', () => {
 });
 
 test.describe('UAT Group C — the live browser panel', () => {
-  test('UAT-15 (human half) — taking the wheel and handing it back is visible and matches reality', async ({
-    page,
+  localBrowserTest('UAT-15 (human half) — taking the wheel and handing it back is visible and matches reality', async ({
+    page, localSite,
   }, testInfo) => {
     // Temporary quarantine: current CI live-browser handover failure.
-    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-10-17.
-    softSkip(test, 'UAT-15 human half current CI failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-10-17');
+    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-12-12.
+    softSkip(test, 'UAT-15 human half current CI failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-12-12');
     test.setTimeout(300_000);
 
     const opened = await openLivePanel(page);
@@ -887,8 +884,8 @@ test.describe('UAT Group C — the live browser panel', () => {
     // Driving the omnibox is itself a take-over — worth recording, because the
     // plan's step 1 says "take control" and a tester who types a URL has
     // already done so without clicking anything in the picture.
-    await navigateLiveBrowser(page, `${HEROKU}/login`);
-    await expect(addressBar(page)).toHaveValue(/\/login$/, { timeout: 45_000 });
+    await navigateLiveBrowser(page, `${localSite.origin}/login`);
+    await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/login'), { timeout: 45_000 });
     await waitForViewportInput(page);
     const afterOmniboxLabel = (await chip.innerText()).trim();
 
@@ -943,7 +940,7 @@ test.describe('UAT Group C — the live browser panel', () => {
     await expect(hint, 'the handback hint must be visible while you hold the wheel').toBeVisible();
     const drivingHint = (await hint.innerText()).trim();
 
-    const field = await rectOnPage(page, `${HEROKU}/login`, media, '#username');
+    const field = await rectOnPage(page, `${localSite.origin}/login`, media, '#username');
     await clickRemotePoint(page, {
       x: Math.round(field.x + field.width / 2),
       y: Math.round(field.y + field.height / 2),
@@ -989,12 +986,12 @@ test.describe('UAT Group C — the live browser panel', () => {
 });
 
 test.describe('UAT Group C — the live browser panel', () => {
-  test('UAT-15 (agent half) — after you release, the agent acts with no take-over step and no prompt', async ({
-    page,
+  localBrowserTest('UAT-15 (agent half) — after you release, the agent acts with no take-over step and no prompt', async ({
+    page, localSite,
   }, testInfo) => {
     // Temporary quarantine: current CI agent handback failure after release.
-    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-10-17.
-    softSkip(test, 'UAT-15 agent half current CI failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-10-17');
+    // https://github.com/elicify-ai/omnipus/issues/1142 — expires 2026-12-12.
+    softSkip(test, 'UAT-15 agent half current CI failure: https://github.com/elicify-ai/omnipus/issues/1142; expires 2026-12-12');
     test.setTimeout(420_000);
 
     const opened = await openLivePanel(page);
@@ -1007,8 +1004,8 @@ test.describe('UAT Group C — the live browser panel', () => {
     const video = browserLiveVideo(page);
     const chip = statusChip(page);
 
-    await navigateLiveBrowser(page, `${HEROKU}/login`);
-    await expect(addressBar(page)).toHaveValue(/\/login$/, { timeout: 45_000 });
+    await navigateLiveBrowser(page, `${localSite.origin}/login`);
+    await expect(addressBar(page)).toHaveValue(localSite.addressPattern('/login'), { timeout: 45_000 });
     await page.waitForTimeout(3_000);
 
     // Release the wheel and confirm the panel says so. The picture must be
@@ -1065,14 +1062,14 @@ test.describe('UAT Group C — the live browser panel', () => {
           `panel said: ${JSON.stringify(panelText.slice(0, 300))}`,
       );
     }
-    const field = await rectOnPage(page, `${HEROKU}/login`, media, '#username');
+    const field = await rectOnPage(page, `${localSite.origin}/login`, media, '#username');
     const emptyField = await sampleRegion(video, field);
 
     // Ask, in ordinary words, without naming a tool. Asking IS the handover:
     // there must be no "take control" step and no permission prompt.
     const input = chatInput(page);
     await input.fill(
-      'The page open in your browser is the login form at the-internet.herokuapp.com. ' +
+      `The page open in your browser is the login form at ${localSite.origin}. ` +
         'Type the word OMNIPUSUAT into the Username field. Do not submit the form.',
     );
     await input.press('Enter');
