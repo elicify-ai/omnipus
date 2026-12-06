@@ -55,6 +55,14 @@ export interface HeldStreamEvidence {
   /** Matching streaming requests answered complete instead of held (e.g. the
    * "Generate again" retry after catchup scenario h's restart). */
   retried: number;
+  /** True while a scripted retry stream is held open after its first chunk
+   * (the holdRetry option). */
+  retryHeld: boolean;
+  /** Held retry streams finished by releaseRetry(). Deliberately separate
+   * from `released`: that counter keeps its #1661 meaning — release() of the
+   * HELD turn — and scenario h asserts it stayed 0 (no scripted release was
+   * involved) while ALSO asserting the retry finished by releaseRetry(). */
+  retryReleased: number;
   /** Unexpected or failed scripted-provider traffic. */
   errors: string[];
   /** Per-script state when `scripts` is used (empty otherwise): the
@@ -93,6 +101,12 @@ export interface HeldStreamProvider {
    * prompt, finish only that script; otherwise finish every held stream.
    * A no-op when nothing is held (already cancelled/crashed/released). */
   release(promptIncludes?: string): void;
+  /** Finish the held RETRY stream deterministically (the remaining scripted
+   * deltas + stop + [DONE] — exactly the content completePaced would have
+   * delivered). No-op when no retry stream is currently held or it is
+   * already finished. Only used with the holdRetry option; counts in
+   * evidence.retryReleased, never in released/streamsClosed. */
+  releaseRetry(): void;
   /** The exact answer the SPA must render for the held turn: the numbered
    * delta sequence plus the release text once released — whitespace-
    * normalized the same way fixtures/assistant-text.ts normalizes. Lets a
@@ -136,6 +150,18 @@ export interface HeldStreamOptions {
    * (the gateway sends the whole conversation). Single-hold behaviour
    * (promptIncludes) is unchanged and still used when scripts is omitted. */
   scripts?: HeldStreamScript[];
+  /** Hold the scripted RETRY — a later matching request (catchup h's
+   * "Generate again" after the gateway restart) — open after its FIRST chunk
+   * until releaseRetry(), instead of streaming it at cadence. Scenario h
+   * asserts the retry's running row and Stop button against a mid-stream
+   * state that cannot end early, then releases; the paced retry's ~450 ms
+   * running window is what the completion poll could miss entirely
+   * (CAUSE-groupD on 548bb79be). Finishing a held retry is deliberately NOT
+   * counted in `released`/`streamsClosed` — their meaning is unchanged (the
+   * crash-closed HELD turn and release() of a held turn) — it counts in
+   * `retryReleased`. The scripts branch is unchanged. Default false: the
+   * retry is streamed at cadence exactly as before (#1661 behaviour). */
+  holdRetry?: boolean;
 }
 
 interface HeldStream {
@@ -144,6 +170,15 @@ interface HeldStream {
   finished: boolean;
   /** The script record this stream is held for (scripts branch only). */
   record: HeldStreamPromptRecord | null;
+}
+
+/** A scripted retry stream held open after its first chunk (holdRetry). */
+interface RetryHold {
+  res: http.ServerResponse;
+  /** The paced parts still to write when releaseRetry() finishes the answer;
+   * the final one carries the stop finish. */
+  remaining: string[];
+  finished: boolean;
 }
 
 /**
@@ -179,6 +214,8 @@ interface HeldStreamRuntime {
   deltaText: (n: number) => string;
   /** One held stream per prompt; catch-up f keeps two real turns in flight. */
   held: Map<string, HeldStream>;
+  /** The currently held retry stream (holdRetry option), or null. */
+  retryHold: RetryHold | null;
 }
 
 function completeNow(res: http.ServerResponse, content: string): void {
@@ -190,7 +227,12 @@ function completeNow(res: http.ServerResponse, content: string): void {
 // tests pin the running row while a response renders (catchup h's
 // "Generate again" assertions observe the retry mid-stream), so a retry
 // must not arrive in one burst — that would make the running state
-// unobservable and the original assertion unsatisfiable.
+// unobservable and the original assertion unsatisfiable. Cadence alone
+// proved too weak for scenario h on CI (CAUSE-groupD on 548bb79be): a
+// 4-chunk paced answer is only ~450 ms of running window, shorter than the
+// gaps between a completion poll's later checks. holdRetryStream below is
+// the deterministic version of the same intent: the retry stays open after
+// its first chunk until the test releases it.
 function completePaced(rt: HeldStreamRuntime, res: http.ServerResponse, content: string): void {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const parts = content.match(/.{1,40}(\s|$)/g) ?? [content];
@@ -207,6 +249,35 @@ function completePaced(rt: HeldStreamRuntime, res: http.ServerResponse, content:
   res.once('close', () => clearInterval(timer));
 }
 
+// Hold a scripted RETRY open after its FIRST chunk (holdRetry option): the
+// running state then lasts until releaseRetry(), so the test can assert the
+// retry mid-stream without racing completion. The answer text is still
+// exactly rt.retryAnswer — the first paced part goes out now, releaseRetry()
+// writes the remaining parts and finishes (CAUSE-groupD's recommended fix A
+// for catchup h, mirroring the held turn's hold-open pattern above).
+function holdRetryStream(rt: HeldStreamRuntime, res: http.ServerResponse): void {
+  if (rt.retryHold) {
+    rt.evidence.errors.push('holdRetry: a second retry arrived while one is already held');
+  }
+  const parts = rt.retryAnswer.match(/.{1,40}(\s|$)/g) ?? [rt.retryAnswer];
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  const hold: RetryHold = { res, remaining: parts.slice(1), finished: false };
+  rt.retryHold = hold;
+  rt.evidence.retryHeld = true;
+  res.once('close', () => {
+    // Torn down unreleased (test-failure teardown, provider close): drop the
+    // hold so evidence does not claim a hold that is gone. Deliberately NOT
+    // streamsClosed — that counter keeps its #1661 meaning (see
+    // HeldStreamEvidence): only the HELD turn counts, and catchup h asserts
+    // it stayed 1 after the SIGKILL.
+    if (rt.retryHold === hold && !hold.finished) {
+      rt.retryHold = null;
+      rt.evidence.retryHeld = false;
+    }
+  });
+  res.write(chunk({ content: parts[0] }, null));
+}
+
 function createEvidence(opts: HeldStreamOptions): HeldStreamEvidence {
   return {
     streamRequests: 0,
@@ -215,6 +286,8 @@ function createEvidence(opts: HeldStreamOptions): HeldStreamEvidence {
     streamsClosed: 0,
     released: 0,
     retried: 0,
+    retryHeld: false,
+    retryReleased: 0,
     errors: [],
     promptRecords: (opts.scripts ?? []).map((script) => ({
       promptIncludes: script.promptIncludes,
@@ -379,8 +452,13 @@ function handleSinglePromptBranch(rt: HeldStreamRuntime, res: http.ServerRespons
   if (rt.held.size > 0 || rt.evidence.streamRequests > 1) {
     // A later scripted turn (retry/regenerate): answer complete, do not
     // hold — but stream it at cadence so the retry stays observable
-    // mid-flight.
+    // mid-flight. With holdRetry the retry instead STAYS open after its
+    // first chunk until releaseRetry() — see holdRetryStream.
     rt.evidence.retried += 1;
+    if (rt.opts.holdRetry) {
+      holdRetryStream(rt, res);
+      return;
+    }
     completePaced(rt, res, rt.retryAnswer);
     return;
   }
@@ -456,6 +534,11 @@ function expectedHeldAnswerText(rt: HeldStreamRuntime, promptIncludes?: string):
 
 function closeProvider(server: http.Server, rt: HeldStreamRuntime): Promise<void> {
   return new Promise<void>((resolve, reject) => {
+    if (rt.retryHold && !rt.retryHold.finished) {
+      // Teardown is neither a release nor a cancel: mark finished so the
+      // response's late close handler cannot touch evidence after close().
+      rt.retryHold.finished = true;
+    }
     for (const stream of rt.held.values()) {
       if (!stream.finished) {
         // Teardown stops timers but is neither a cancel nor a release.
@@ -488,6 +571,7 @@ export async function startHeldStreamProvider(opts: HeldStreamOptions): Promise<
       'The scripted retry answer completes without holding. The held turn was already finished before this request arrived.',
     deltaText: (n: number): string => `${chunkText} (part ${n})`,
     held: new Map(),
+    retryHold: null,
   };
 
   const server = http.createServer((req, res) => handleHttpRequest(rt, req, res));
@@ -506,6 +590,21 @@ export async function startHeldStreamProvider(opts: HeldStreamOptions): Promise<
     evidence: rt.evidence,
     release(promptIncludes?: string): void {
       releaseHeld(rt, promptIncludes);
+    },
+    releaseRetry(): void {
+      const hold = rt.retryHold;
+      if (!hold || hold.finished) return;
+      hold.finished = true;
+      rt.retryHold = null;
+      rt.evidence.retryHeld = false;
+      rt.evidence.retryReleased += 1;
+      // Finish deterministically: the remaining scripted deltas, the last
+      // one carrying the stop finish, then [DONE] — exactly the content
+      // completePaced would have delivered, all at once now that the test
+      // has asserted the mid-stream state.
+      const last = hold.remaining.pop();
+      for (const part of hold.remaining) hold.res.write(chunk({ content: part }, null));
+      hold.res.end(chunk({ content: last ?? '' }, 'stop') + 'data: [DONE]\n\n');
     },
     expectedHeldAnswer(promptIncludes?: string): string {
       return expectedHeldAnswerText(rt, promptIncludes);

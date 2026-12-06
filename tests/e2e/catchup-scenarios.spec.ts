@@ -729,7 +729,12 @@ test.describe('BE-DESIGN.md §8.3 real-browser catch-up scenarios', () => {
       // #1661: the held-stream provider replaces the pass-4 token-delay knob —
       // the interrupted turn stays mid-stream because the provider holds the
       // SSE stream open, not because the gateway paces a live model.
-      const provider = await startHeldStreamProvider({ promptIncludes: LONG_PROMPT })
+      // holdRetry extends the same determinism to the retry below: its answer
+      // stream stays open after the first chunk until releaseRetry(), so the
+      // running-row and Stop assertions cannot race completion (the paced
+      // retry's ~450 ms running window is what this test's completion poll
+      // missed on CI — CAUSE-groupD on 548bb79be).
+      const provider = await startHeldStreamProvider({ promptIncludes: LONG_PROMPT, holdRetry: true })
       const gw = await GatewayProcess.start({ apiBase: provider.url, model: E2E_FALLBACK.model })
       let crashed = false
       let releaseList!: () => void
@@ -857,9 +862,21 @@ test.describe('BE-DESIGN.md §8.3 real-browser catch-up scenarios', () => {
         }).toBe(true)
         expect(retryErrors, 'Generate again must start without a provider/turn error').toEqual([])
         expect(retryHasContent, 'Generate again must not finish without real answer content').toBe(true)
+        // The fixture holds the retry open after its FIRST chunk until
+        // releaseRetry() below, so the running row cannot complete before the
+        // test has seen it: the paced retry's ~450 ms running window is what
+        // this poll's 0/100/350/850/1850 ms checks could miss entirely
+        // (CAUSE-groupD on 548bb79be — the poll then passed on an already-
+        // received done frame and the running row was gone). Assert the hold
+        // engaged and no done frame arrived, then the running row and Stop
+        // while held, then release; every assertion after the release is
+        // unchanged.
+        expect(provider.evidence.retryHeld, 'the fixture must be holding the retry stream open after its first chunk').toBe(true)
+        expect(retryDone, 'no done frame may arrive while the fixture holds the retry open').toHaveLength(0)
         const retryAnswer = page.locator(`${ANY_STATUS_ASSISTANT_ROW}[data-status="running"]`)
         await expect(retryAnswer.locator('.prose-sm')).toContainText(/\S/)
         await expect(stopButton(page)).toBeVisible({ timeout: 30_000 })
+        provider.releaseRetry()
         await waitTurnDone(page)
         const answer = assistantMessages(page)
         await expect(answer).toHaveCount(1, { timeout: 30_000 })
@@ -884,6 +901,7 @@ test.describe('BE-DESIGN.md §8.3 real-browser catch-up scenarios', () => {
         expect(provider.evidence.streamsClosed, `catchup h (${ordering}): the crash closed the held stream`).toBe(1)
         expect(provider.evidence.released, `catchup h (${ordering}): no scripted release was involved`).toBe(0)
         expect(provider.evidence.retried, `catchup h (${ordering}): Generate again was answered complete`).toBe(1)
+        expect(provider.evidence.retryReleased, `catchup h (${ordering}): the retry finished by the scripted releaseRetry`).toBe(1)
         expect(provider.evidence.streamRequests, `catchup h (${ordering}): exactly the held turn and the retry reached the provider`).toBe(2)
         expect(provider.evidence.errors, `catchup h (${ordering}): no unexpected scripted-provider request`).toEqual([])
       } finally {

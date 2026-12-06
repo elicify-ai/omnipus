@@ -11,6 +11,22 @@ function streamRequestBody(): string {
   });
 }
 
+/** Concatenate every scripted delta content from an SSE body — the exact
+ * text the SPA must ultimately render, whitespace-normalized like the
+ * browser-side oracle normalizes. (Module scope: shared by the scripts-branch
+ * and holdRetry describes below.) */
+function streamedContent(sseBody: string): string {
+  let text = '';
+  for (const line of sseBody.split('\n')) {
+    if (!line.startsWith('data: ') || line.includes('[DONE]')) continue;
+    const parsed = JSON.parse(line.slice('data: '.length)) as {
+      choices: { delta: { content?: string } }[];
+    };
+    text += parsed.choices[0].delta.content ?? '';
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Unit tests for the #1661 held-stream provider fixture: hold-open on the
  * first matching streaming request, release() finishes it, a cancel (client
@@ -161,21 +177,6 @@ describe('held-stream provider scripts branch (per-prompt branch)', () => {
       model: 'fixture/model', stream: true,
       messages: userTexts.map((content) => ({ role: 'user', content })),
     });
-  }
-
-  /** Concatenate every scripted delta content from an SSE body — the exact
-   * text the SPA must ultimately render, whitespace-normalized like the
-   * browser-side oracle normalizes. */
-  function streamedContent(sseBody: string): string {
-    let text = '';
-    for (const line of sseBody.split('\n')) {
-      if (!line.startsWith('data: ') || line.includes('[DONE]')) continue;
-      const parsed = JSON.parse(line.slice('data: '.length)) as {
-        choices: { delta: { content?: string } }[];
-      };
-      text += parsed.choices[0].delta.content ?? '';
-    }
-    return text.replace(/\s+/g, ' ').trim();
   }
 
   function recordsOf(provider: Awaited<ReturnType<typeof startHeldStreamProvider>>, prompt: string) {
@@ -388,6 +389,130 @@ describe('held-stream provider scripts branch (per-prompt branch)', () => {
       expect(recordsOf(provider, TURN_TWO_PROMPT).answered).toBe(1);
       expect(recordsOf(provider, TURN_ONE_PROMPT).answered, 'turn 1’s script must not answer turn 2’s request').toBe(0);
       expect(recordsOf(provider, TURN_ONE_PROMPT).requests).toBe(0);
+    } finally {
+      await provider.close();
+    }
+  });
+});
+
+/**
+ * Unit tests for the holdRetry option (CAUSE-groupD's fix A for catchup h):
+ * a scripted RETRY — a later matching request once the first turn's stream is
+ * no longer open — stays open after its FIRST chunk until releaseRetry(),
+ * which finishes the exact scripted retry answer. The two contracts are
+ * pinned separately: the hold (nothing further arrives on its own) and the
+ * release (the full exact answer, stop + [DONE]). Both assert that finishing
+ * a held retry touches neither of the held turn's counters (released,
+ * streamsClosed) — scenario h asserts those stayed 1 and 0 in evidence while
+ * ALSO asserting the retry finished by releaseRetry().
+ */
+describe('held-stream provider holdRetry option', () => {
+  it('holds the retry open after its first chunk: nothing further arrives until the test releases it', async () => {
+    const provider = await startHeldStreamProvider({ promptIncludes: PROMPT, chunkIntervalMs: 20, holdRetry: true });
+    try {
+      const held = await fetch(`${provider.url}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
+      });
+      expect(held.status).toBe(200);
+      expect(provider.evidence.streamRequests).toBe(1);
+      expect(provider.evidence.retried, 'the first turn is still open, so this request is the retry').toBe(1);
+      expect(provider.evidence.retryHeld, 'the retry is held open after its first chunk').toBe(true);
+
+      // While held, the retry stream must emit NOTHING further: a next-chunk
+      // read has to lose against a 120 ms timer (a paced retry at this
+      // fixture's 20 ms cadence would have delivered every remaining part
+      // well inside that window — the ~450 ms running window that catchup h's
+      // completion poll missed is exactly what this hold removes).
+      const reader = held.body!.getReader();
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      const winner = await Promise.race([
+        reader.read().then(() => 'second chunk' as const),
+        new Promise<'held' >((resolve) => setTimeout(() => resolve('held'), 120)),
+      ]);
+      expect(winner, 'the held retry must not stream a second chunk on its own').toBe('held');
+      expect(provider.evidence.retryHeld).toBe(true);
+      expect(provider.evidence.released, 'releaseRetry must not touch the held-turn counter').toBe(0);
+      expect(provider.evidence.streamsClosed, 'the retry hold touches no held-turn counter').toBe(0);
+      expect(provider.evidence.retryReleased, 'no release happened').toBe(0);
+
+      // A client abort (test teardown) drops the hold without a release and
+      // without touching the held-turn counters.
+      reader.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(provider.evidence.retryHeld).toBe(false);
+      expect(provider.evidence.retryReleased).toBe(0);
+      expect(provider.evidence.released).toBe(0);
+      expect(provider.evidence.streamsClosed).toBe(0);
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('releaseRetry() finishes the exact retry answer with stop + [DONE], and is idempotent', async () => {
+    const provider = await startHeldStreamProvider({ promptIncludes: PROMPT, chunkIntervalMs: 20, holdRetry: true });
+    try {
+      const held = await fetch(`${provider.url}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
+      });
+      const reader = held.body!.getReader();
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+      expect(provider.evidence.retryHeld).toBe(true);
+
+      provider.releaseRetry();
+      expect(provider.evidence.retryHeld).toBe(false);
+      expect(provider.evidence.retryReleased).toBe(1);
+      expect(provider.evidence.released, 'the held turn was never released').toBe(0);
+      expect(provider.evidence.streamsClosed, 'the held turn was never closed').toBe(0);
+
+      // Drain the rest through the same reader and reassemble the SSE body:
+      // the remaining scripted deltas, the stop finish and [DONE] — exactly
+      // the content completePaced would have delivered.
+      const decoder = new TextDecoder();
+      let body = decoder.decode(first.value);
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        body += decoder.decode(value);
+      }
+      expect(body).toContain('data: [DONE]');
+      expect(body).toContain('"finish_reason":"stop"');
+      expect(streamedContent(body)).toBe(
+        'The scripted retry answer completes without holding. The held turn was already finished before this request arrived.',
+      );
+
+      // Idempotent: releasing again is a no-op, not a second finish.
+      provider.releaseRetry();
+      expect(provider.evidence.retryReleased).toBe(1);
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it('releaseRetry() with nothing held is a no-op, and holdRetry leaves the first turn a held turn', async () => {
+    const provider = await startHeldStreamProvider({ promptIncludes: PROMPT, chunkIntervalMs: 20, holdRetry: true });
+    try {
+      provider.releaseRetry();
+      expect(provider.evidence.retryHeld).toBe(false);
+      expect(provider.evidence.retryReleased).toBe(0);
+      expect(provider.evidence.errors).toEqual([]);
+
+      // holdRetry only changes the RETRY path: the FIRST matching request is
+      // still the held turn (deltas on a timer, no finish), so catchup h's
+      // original mid-turn signal is untouched.
+      const held = await fetch(`${provider.url}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
+      });
+      const reader = held.body!.getReader();
+      await reader.read();
+      expect(provider.evidence.retryHeld, 'the first request is the held turn, not a retry').toBe(false);
+      expect(provider.evidence.retried).toBe(0);
+      expect(provider.evidence.streamsClosed).toBe(0);
+      const before = provider.evidence.chunksSent;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(provider.evidence.chunksSent, 'the held turn still streams its own deltas').toBeGreaterThan(before);
+      reader.cancel();
     } finally {
       await provider.close();
     }
