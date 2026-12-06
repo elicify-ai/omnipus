@@ -292,6 +292,11 @@ const mcpRouteGateToken = wu15FixtureToken
 
 func newMCPRouteGateGateway(t *testing.T) *wu15RoomHarness {
 	t.Helper()
+	return newMCPRouteGateGatewayWithBypass(t, true)
+}
+
+func newMCPRouteGateGatewayWithBypass(t *testing.T, bypass bool) *wu15RoomHarness {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("OMNIPUS_HOME", home)
@@ -301,7 +306,7 @@ func newMCPRouteGateGateway(t *testing.T) *wu15RoomHarness {
 	require.NoError(t, err)
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
-			Host: "127.0.0.1", DevModeBypass: true,
+			Host: "127.0.0.1", DevModeBypass: bypass,
 			Users: []config.UserConfig{{Username: "route-gate-tester", Tokens: []config.TokenEntry{{Hash: config.BcryptHash(hash)}}}},
 		},
 		Agents: config.AgentsConfig{
@@ -444,4 +449,63 @@ func TestMCPBypassGate_RealRouteRegistrationRefusesWritesAndMCPConfigPatch(t *te
 			Enabled: false, Type: "stdio", Command: stdioCommand, Args: []string{"original"},
 		}}, h.api.agentLoop.MCPServersSnapshot(), "control: MCP servers stay exactly as seeded")
 	})
+}
+
+// CA addition (2026-12-06 08:47Z): the opposite direction through the same real
+// route registration. With dev_mode_bypass OFF and a valid login, an MCP server
+// add must succeed and really change the saved config, the live config and the
+// live MCP registry. Without this row, a gate that refused every MCP write for
+// everyone would still pass the refusal rows above.
+//
+// The http body is the one used above (mcpBypassGateHTTPCreate), with its URL
+// pointed at the existing in-process MCP test server (issue1296MCPServer, an
+// httptest listener on loopback, network edge only), so the real reconcile can
+// connect and the registry change is observable. An unreachable URL would
+// leave the registry unchanged even on a correct add.
+func TestMCPBypassGate_RealRouteBypassOffAddSucceedsAndChangesConfigAndRegistry(t *testing.T) {
+	connector := issue1296MCPServer(t)
+	h := newMCPRouteGateGatewayWithBypass(t, false)
+	require.False(t, h.api.agentLoop.GetConfig().Gateway.DevModeBypass, "SETUP: the booted gateway runs with dev_mode_bypass off")
+	// SETUP: production (gateway.go, the Run path) wires the central registries
+	// into the agent loop BEFORE it calls setupAndStartServices, with the same
+	// MCPRegistry it hands to that boot; wu15Boot calls setupAndStartServices
+	// alone, so the test does that one wiring step itself, with the very
+	// registries the booted REST API reads. No server is live yet, so wiring it
+	// after boot changes nothing that has already happened.
+	h.al.SetCentralMCPRegistries(h.api.mcpRegistry, h.api.builtinRegistry)
+
+	seeded := h.api.agentLoop.MCPServersSnapshot()
+	require.Equal(t, map[string]config.MCPServerConfig{mcpBypassGateExisting: {
+		Enabled: false, Type: "stdio", Command: filepath.Join(h.home, "mcp-executable-not-installed"), Args: []string{"original"},
+	}}, seeded, "SETUP: only the disabled seeded server exists")
+	require.Equal(t, seeded, mcpBypassGateStoredServers(t, h.api), "SETUP: saved config holds only the seeded server")
+	require.Empty(t, h.api.mcpRegistry.Describe(), "SETUP: the live MCP registry starts empty (seeded server is disabled)")
+	diskBefore, err := os.ReadFile(filepath.Join(h.api.homePath, "config.json"))
+	require.NoError(t, err)
+
+	body := mcpBypassGateHTTPCreate()
+	body.Url = &connector.URL
+	status, data := mcpRouteGateRequest(t, h, "bearer", "", http.MethodPost, mcpBypassGateRoot, body)
+	t.Logf("ROUTE_GATE_OFF bearer POST %s status=%d", mcpBypassGateRoot, status)
+	require.Equal(t, http.StatusCreated, status, "bypass off, valid login: the add must succeed through the real route; body=%s", data)
+	var created gen.McpServer
+	require.NoError(t, json.Unmarshal(data, &created))
+	assert.Equal(t, "added-http", created.Id, "created response identifies the submitted server")
+
+	want := map[string]config.MCPServerConfig{
+		mcpBypassGateExisting: seeded[mcpBypassGateExisting],
+		"added-http":          {Enabled: true, Type: "http", URL: connector.URL},
+	}
+	diskAfter, err := os.ReadFile(filepath.Join(h.api.homePath, "config.json"))
+	require.NoError(t, err)
+	assert.NotEqual(t, diskBefore, diskAfter, "the saved config file must change")
+	assert.Equal(t, want, mcpBypassGateStoredServers(t, h.api), "the saved config must hold the added server")
+	assert.Equal(t, want, h.api.agentLoop.MCPServersSnapshot(), "the live config must hold the added server")
+
+	registered := map[string]int{}
+	for _, entry := range h.api.mcpRegistry.Describe() {
+		registered[entry.ServerID]++
+	}
+	assert.Equal(t, map[string]int{"added-http": 2}, registered,
+		"the live MCP registry must gain exactly the two tools of the added server")
 }
