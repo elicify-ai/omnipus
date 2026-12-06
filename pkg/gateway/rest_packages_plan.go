@@ -251,6 +251,9 @@ func (r packageReviewSource) IsCoreAgent(id string) bool             { return r.
 
 // handlePackageExportPlanRead is GET /api/v1/packages/export/plan/{plan_id}
 // (FR-007): the stored review unchanged while held, else 404 plan_not_found.
+// A review another signed-in user created answers exactly like an unknown
+// one (CA ruling on the BE-G review, F2), the same owner check as the export
+// and the file download.
 func (a *restAPI) handlePackageExportPlanRead(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -265,7 +268,7 @@ func (a *restAPI) handlePackageExportPlanRead(w http.ResponseWriter, r *http.Req
 		return
 	}
 	held, ok := a.loadPackagePlan(id)
-	if !ok {
+	if !ok || held.actor != a.packageActor(r) {
 		writePackageError(w, packageErr(packageCodePlanNotFound), nil)
 		return
 	}
