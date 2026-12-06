@@ -55,10 +55,6 @@ properties:
       import_rollback_incomplete (details as PackageImportUndoneDetails:
       details.staging_id, details.removed_with_work, details.failed_step,
       details.leftovers, details.agent_id).
-      GET /library/{workspace_id}/office-pdf uses:
-      office_preview_not_set_up (503), office_preview_unsupported_type
-      (415), office_preview_too_large (413), office_preview_timed_out (504)
-      and office_preview_failed (422); no message carries a path.
     example: "csrf_missing"
   field:
     type: string
