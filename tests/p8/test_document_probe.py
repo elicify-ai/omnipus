@@ -135,6 +135,7 @@ class P8DocumentProbeIdentity(unittest.TestCase):
                 code, report = self.run_probe(module_root=module.parent, module_name=module.name)
                 self.assertEqual(1, code)
                 self.assertIs(report["ok"], False)
+                self.assertIn("component", report, "invalid installed layout must report a manifest refusal, not format results")
                 self.assertEqual("manifest", report["component"])
                 self.assertTrue(report["detail"], "invalid installed layout must explain the manifest refusal")
 
