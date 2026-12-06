@@ -89,7 +89,8 @@ func ResolveErrorKind(content string) string {
 //
 // The wire shape is the EXISTING replay frame pair (Hard Constraint #8: no
 // new frame or field): a normal entry goes out as the replay_message system
-// row; an entry saved with status "error" (non-zero exit, kill, timeout)
+// row (including an intentional kill, which is not an error); an entry
+// saved with status "error" (non-zero exit, timeout)
 // goes out as the replay_error frame the reload path sends for the same
 // entry (replay.go::buildReplayErrorFrame — same entry_id, message, kind and
 // timestamp), so the live and reloaded presentations cannot disagree. The
