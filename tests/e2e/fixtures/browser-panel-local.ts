@@ -131,7 +131,7 @@ export const localBrowserTest = base.extend<object, {
         if (!refused) throw new Error('BLOCKED: stopped #1142 fixture still accepts HTTP connections');
         console.log(`[UAT1142] stopped fixture probe=ECONNREFUSED port=${localSite.port}`);
         const health = await fetch(`${gateway.baseURL}/health`);
-        if (!health.ok()) throw new Error(`BLOCKED: negative-control gateway health ${health.status}`);
+        if (!health.ok) throw new Error(`BLOCKED: negative-control gateway health ${health.status}`);
         console.log(`[UAT1142] negative control: fixture stopped; gateway health=${health.status}`);
       }
       await use(gateway);
@@ -139,7 +139,7 @@ export const localBrowserTest = base.extend<object, {
       // with its own exception (run-1 no-unsafe-finally); keep cleanup unconditional.
       const health = await fetch(`${gateway.baseURL}/health`);
       console.log(`[UAT1142] gateway health before owned shutdown=${health.status}; preserved home=${gateway.homeDir}`);
-      if (!health.ok()) throw new Error(`BLOCKED: private gateway stopped before fixture control finished (${health.status})`);
+      if (!health.ok) throw new Error(`BLOCKED: private gateway stopped before fixture control finished (${health.status})`);
     } finally {
       if (gateway.process.exitCode === null) {
         const exited = once(gateway.process, 'exit');
