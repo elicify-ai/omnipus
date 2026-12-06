@@ -1,0 +1,7 @@
+{"level":"debug","component":"b5h-instrument","phase":"review","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"capture","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"upload-check","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"preview","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"partial-write-error","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"rollback-undo","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"final","time":"2026-12-06T09:59:02Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:504","message":"phase captured"}

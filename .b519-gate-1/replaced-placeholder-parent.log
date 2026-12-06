@@ -1,0 +1,93 @@
+=== RUN   TestB5HMemorySideChannels
+=== RUN   TestB5HMemorySideChannels/success_apply_result_and_undo
+    kind_memory_sidechannel_linux_test.go:274: retained B5-19 evidence: /workspace/wt/a-1094-authorH2/pkg/omnpkg/b5h-evidence-3507053688
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mreview
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mcapture
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mupload-check
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mpreview
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mapply-result
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mrollback-undo
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mfinal
+=== RUN   TestB5HMemorySideChannels/second_note_failure_drives_real_item_rollback
+    kind_memory_sidechannel_linux_test.go:304: retained B5-19 evidence: /workspace/wt/a-1094-authorH2/pkg/omnpkg/b5h-evidence-1898990362
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mreview
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mcapture
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mupload-check
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mpreview
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mpartial-write-error
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mrollback-undo
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mfinal
+=== RUN   TestB5HMemorySideChannels/invalid_upload_error_contains_only_identity
+    kind_memory_sidechannel_linux_test.go:333: retained B5-19 evidence: /workspace/wt/a-1094-authorH2/pkg/omnpkg/b5h-evidence-568421755
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_BODY
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_NOTE_TITLE
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CONF
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_RETRO
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_INDEX
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_COUNTERS
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_CRED_VAULT
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_STRUCTURED_CONFIG
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_SOUL_SIBLING
+[90m09:59:02[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mnative control[0m [36mcomponent=[0mb5h-instrument [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m [33mWRN[0m [1m../../../../../cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315[0m[36m >[0m [1mslog control[0m [36mvalue=[0mCANARY_OUTSIDE
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mreview
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mcapture
+[90m09:59:02[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mupload-refusal
+[90m09:59:03[0m DBG [1m../logger/logger.go:504[0m[36m >[0m phase captured [36mcomponent=[0mb5h-instrument [36mphase=[0mfinal
+--- PASS: TestB5HMemorySideChannels (1.15s)
+    --- PASS: TestB5HMemorySideChannels/success_apply_result_and_undo (0.41s)
+    --- PASS: TestB5HMemorySideChannels/second_note_failure_drives_real_item_rollback (0.37s)
+    --- PASS: TestB5HMemorySideChannels/invalid_upload_error_contains_only_identity (0.37s)
+=== RUN   TestB5HCanaryScannerPositiveControl
+--- PASS: TestB5HCanaryScannerPositiveControl (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	1.171s

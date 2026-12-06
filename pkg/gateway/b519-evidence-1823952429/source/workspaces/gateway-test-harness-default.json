@@ -1,0 +1,10 @@
+{
+  "id": "gateway-test-harness-default",
+  "name": "gateway-test-harness-default",
+  "status": "active",
+  "pinned": false,
+  "pin_order": 0,
+  "is_default": true,
+  "created_at": "",
+  "updated_at": ""
+}

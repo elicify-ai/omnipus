@@ -1,0 +1,11 @@
+{
+  "id": "01M95DPVTTD54WSX1QFS6SZ035",
+  "name": "Studio",
+  "description": "Shared memory fixture",
+  "status": "active",
+  "pinned": false,
+  "pin_order": 0,
+  "setup_pending": true,
+  "created_at": "2026-12-06T10:17:04Z",
+  "updated_at": "2026-12-06T10:17:04Z"
+}

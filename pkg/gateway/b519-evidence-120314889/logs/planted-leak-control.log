@@ -1,0 +1,14 @@
+{"level":"warn","component":"b519-instrument","value":"CANARY_NOTE_TITLE","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_NOTE_TITLE","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_NOTE_BODY","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_NOTE_BODY","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_CONF","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_CONF","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_RETRO","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_RETRO","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_SUMMARY","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_SUMMARY","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_EXTRA_FIELD","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_EXTRA_FIELD","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}
+{"level":"warn","component":"b519-instrument","value":"CANARY_INVALID_ID","time":"2026-12-06T10:35:52Z","caller":"/workspace/wt/a-1094-authorH2/pkg/logger/logger.go:540","message":"native planted leak"}
+{"level":"warn","value":"CANARY_INVALID_ID","time":"2026-12-06T10:35:52Z","caller":"/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/log/slog/logger.go:315","message":"slog planted leak"}

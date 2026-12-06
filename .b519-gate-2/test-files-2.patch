@@ -1,0 +1,669 @@
+diff --git a/pkg/gateway/packages_b519_channels_test.go b/pkg/gateway/packages_b519_channels_test.go
+new file mode 100644
+index 000000000..11df2e5c6
+--- /dev/null
++++ b/pkg/gateway/packages_b519_channels_test.go
+@@ -0,0 +1,227 @@
++package gateway
++
++import (
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/http"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++	"testing"
++
++	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
++	"github.com/elicify-ai/omnipus/pkg/omnpkg"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// Missing preview rows are nonfatal assertions: still drive Apply so a
++// preview implementation gap cannot hide a result/audit/journal leak.
++func b519Rows(t *testing.T, channel string, rows *[]gen.PackageItemRow, f *b519Flow, action string) {
++	t.Helper()
++	if !assert.NotNil(t, rows, "B5-06/13/17: %s has real memory rows, not an empty observation", channel) {
++		return
++	}
++	refs := make([]string, 0, len(f.refs()))
++	for _, row := range *rows {
++		if row.Kind != "agent_memory" {
++			continue
++		}
++		refs = append(refs, row.Ref)
++		owner := strings.TrimPrefix(row.Ref, "agent_memory:")
++		assert.Equal(t, &owner, row.Owner, "%s memory owner", channel)
++		assert.Equal(t, action, string(row.Action), "%s memory action", channel)
++		counts := map[string]int{"notes": 1, "retrospectives": 0, "summaries": 0}
++		prefix := "omnipus/memory/workspace/" + f.workspace + "/"
++		if owner == "agent:"+b519Writer {
++			counts["retrospectives"] = 1
++			prefix = "omnipus/memory/agent/" + b519Writer + "/"
++		} else {
++			counts["summaries"] = 1
++		}
++		if action != "export" {
++			// Fresh targets contain no same-path file: B5-RM-01/02's kept
++			// count is zero; B5-06/ruling 127 keeps zero part keys explicit.
++			counts["kept_yours"] = 0
++		}
++		assert.Equal(t, &counts, row.Counts, "%s exact fixture-derived part counts", channel)
++		files := 2 // each selected owner has one note and one retro/summary
++		assert.Equal(t, &files, row.FileCount, "%s memory file count", channel)
++		if action == "export" {
++			assert.Equal(t, "Memory", row.Name, "B5-06 review label is not a note title")
++			var size int64
++			for path, raw := range f.payload {
++				if strings.HasPrefix(path, prefix) {
++					size += int64(len(raw))
++				}
++			}
++			assert.Equal(t, &size, row.Bytes, "B5-06 byte size comes from the fixture, not observed output")
++		}
++	}
++	sort.Strings(refs)
++	assert.Equal(t, f.refs(), refs, "%s observes both real memory owners exactly once", channel)
++}
++
++func (f *b519Flow) export(t *testing.T) {
++	t.Helper()
++	roots := []gen.PackageElementRef{
++		{Type: "agent", Id: b519Writer},
++		{Type: "workspace", Id: f.workspace},
++	}
++	types := []gen.PackageExportPlanRequestTypes{"memory"}
++	body := b519JSON(t, gen.PackageExportPlanRequest{
++		Scope: "pick", AgentIds: []string{}, Roots: &roots, Types: &types,
++	})
++	got := b519Call(t, f.source, http.MethodPost, "/api/v1/packages/export/plan", body)
++	f.response(t, "review-create", got)
++	require.Equal(t, http.StatusCreated, got.Code, "B5-19 real review; body=%s", got.Body)
++	var review gen.PackageExportPlan
++	require.NoError(t, json.Unmarshal(got.Body, &review))
++	b519Rows(t, "review", review.Items, f, "export")
++	refs, notices := make([]string, 0, len(f.refs())), 0
++	for _, d := range review.Disclosures {
++		if d.Code == "memory_copied" {
++			notices++
++			require.NotNil(t, d.Refs, "B5-09 disclosure names memory refs")
++			refs = append(refs, (*d.Refs)...)
++		}
++	}
++	sort.Strings(refs)
++	require.Equal(t, 1, notices, "B5-09 payload is explicitly disclosed")
++	require.Equal(t, f.refs(), refs, "B5-09 both nonempty owners are disclosed")
++	path := "/api/v1/packages/export/plan/" + review.PlanId.String()
++	read := b519Call(t, f.source, http.MethodGet, path, nil)
++	f.response(t, "review-read", read)
++	require.Equal(t, http.StatusOK, read.Code)
++	require.Equal(t, b2JSON(t, got.Body), b2JSON(t, read.Body), "readback is the very same review")
++	download := b519Call(t, f.source, http.MethodGet, path+"/file", nil)
++	require.Equal(t, http.StatusOK, download.Code, "actual disclosed download; body=%s", download.Body)
++	f.sample(t, "download-headers.json", b519JSON(t, download.Hdr))
++	f.bundle = download.Body // This body is the one allowed, disclosed payload channel.
++	b519Put(t, filepath.Join(f.dir, "disclosed.omnpkg"), f.bundle)
++	tr := tarNew(t, decompressZstd(t, f.bundle))
++	decoded := map[string][]byte{}
++	for {
++		hdr, err := tr.Next()
++		if err == io.EOF {
++			break
++		}
++		require.NoError(t, err)
++		raw := readTar(t, tr, hdr)
++		require.NotContains(t, decoded, hdr.Name, "archive fixture decoder rejects duplicate entries")
++		decoded[hdr.Name] = raw
++		f.parts = append(f.parts, tarPart{name: hdr.Name, body: raw})
++	}
++	require.Contains(t, decoded, "manifest.json", "a real manifest was observed")
++	f.sample(t, "manifest-raw.json", decoded["manifest.json"])
++	f.manifest = b2JSON(t, decoded["manifest.json"])
++	f.sample(t, "manifest-decoded.json", b519JSON(t, f.manifest))
++	joined := make([]byte, 0, f.payloadSize())
++	for path, want := range f.payload {
++		require.Equal(t, want, decoded[path], "DB5-3 negative control: canaries must survive only in disclosed payload %s", path)
++		joined = append(joined, decoded[path]...)
++	}
++	require.Equal(t, b519Canaries[:6], b519Leaks(joined), "DB5-3 payload includes all valid-input canaries, not a redacted/no-op export")
++	f.audit(t, f.source, "export", "", "source-export")
++	f.logs("download")
++}
++
++func (f *b519Flow) audit(t *testing.T, api *restAPI, operation, outcome, label string) {
++	t.Helper()
++	// Scan the entire actual disk audit, not a test-written entry, filtered
++	// details, or the native logger mistaken for the audit logger.
++	raw := b519Read(t, filepath.Join(api.homePath, "system", "audit.jsonl"))
++	f.sample(t, label+"-audit.jsonl", raw)
++	matches := 0
++	for i, entry := range readPackageAuditEntries(t, api.homePath) {
++		f.sample(t, fmt.Sprintf("%s-entry-%03d.json", label, i), b519JSON(t, entry))
++		if entry.Details["operation"] == operation {
++			matches++
++			// B5-19 requires observing the actual export entry, not an
++			// invented export outcome field. Apply outcomes are specified.
++			if outcome != "" {
++				require.Equal(t, outcome, entry.Details["outcome"], "actual %s audit outcome", operation)
++			}
++			require.Equal(t, envTokenUser.Username, entry.User, "real authenticated audit actor")
++		}
++	}
++	require.Equal(t, 1, matches, "B5-19 audit scan actually includes the %s operation", operation)
++}
++
++func (f *b519Flow) journal(t *testing.T, label, state string) omnpkg.JournalFile {
++	t.Helper()
++	dir := filepath.Join(f.target.homePath, "backups", ".staging", f.preview.StagingId)
++	raw := b519Read(t, b2JournalPath(f.target.homePath, f.preview.StagingId))
++	f.sample(t, label+"-journal.json", raw)
++	j, err := omnpkg.ReadJournal(dir)
++	require.NoError(t, err, "reopen the real gateway journal")
++	require.Equal(t, state, string(j.State), "gateway journal %s state", label)
++	refs := make([]string, 0, len(f.refs()))
++	entries, err := os.ReadDir(filepath.Join(dir, "private"))
++	require.NoError(t, err, "real memory receipt metadata exists")
++	for _, it := range j.Items {
++		if it.Kind != "agent_memory" {
++			continue
++		}
++		refs = append(refs, it.Ref)
++		require.NotEmpty(t, it.Receipts, "B5-14 real per-file evidence, not an empty journal item")
++		seen := 0
++		for _, entry := range entries {
++			if strings.HasPrefix(entry.Name(), it.Receipts+".") {
++				seen++
++				data := b519Read(t, filepath.Join(dir, "private", entry.Name()))
++				f.sample(t, label+"-receipt-"+entry.Name()+".json", data)
++			}
++		}
++		require.GreaterOrEqual(t, seen, 2, "B5-14 one real plan and at least one done chunk for %s", it.Ref)
++	}
++	sort.Strings(refs)
++	require.Equal(t, f.refs(), refs, "gateway journal contains both real memory items")
++	return j
++}
++
++func (f *b519Flow) imported(t *testing.T, j omnpkg.JournalFile) []string {
++	t.Helper()
++	require.Len(t, j.AgentIDs, 1, "fixture imports exactly the selected agent")
++	id := j.AgentIDs[0]
++	require.NotEqual(t, b519Writer, id, "B5-15 source agent id is remapped")
++	require.Equal(t, b519Writer, j.AgentSources[id])
++	paths := make([]string, 0, len(f.payload))
++	joined := make([]byte, 0, f.payloadSize())
++	for _, it := range j.Items {
++		if it.Kind != "agent_memory" {
++			continue
++		}
++		require.NotEmpty(t, it.OwnerTarget, "real memory targets were allocated")
++		ownerType := "workspace"
++		sourceID := f.workspace
++		ownerFolder := "workspaces"
++		if it.Owner == "agent:"+b519Writer {
++			ownerType, sourceID, ownerFolder = "agent", b519Writer, "agents"
++			require.Equal(t, id, it.OwnerTarget)
++		}
++		prefix := "omnipus/memory/" + ownerType + "/" + sourceID + "/"
++		for path, original := range f.payload {
++			if !strings.HasPrefix(path, prefix) {
++				continue
++			}
++			rel, want := strings.TrimPrefix(path, prefix), original
++			if strings.HasPrefix(rel, "memories/") {
++				want = b519Note(strings.TrimSuffix(filepath.Base(rel), ".md"), id, `""`)
++			}
++			if strings.HasPrefix(rel, "carry-forward/") {
++				rel = "carry-forward/" + id + ".md"
++			}
++			target := filepath.Join(f.target.homePath, ownerFolder, it.OwnerTarget, ".omnipus", filepath.FromSlash(rel))
++			raw := b519Read(t, target)
++			require.Equal(t, want, raw, "B5-15/DB5-3: canaries survive real import with only specified identity rewrites: %s", rel)
++			paths = append(paths, target)
++			joined = append(joined, raw...)
++		}
++	}
++	require.Len(t, paths, 4, "two notes, one retrospective and one summary actually imported")
++	require.Equal(t, b519Canaries[:6], b519Leaks(joined), "DB5-3 imported-file positive control")
++	return paths
++}
+diff --git a/pkg/gateway/packages_b519_harness_test.go b/pkg/gateway/packages_b519_harness_test.go
+new file mode 100644
+index 000000000..2f607fd45
+--- /dev/null
++++ b/pkg/gateway/packages_b519_harness_test.go
+@@ -0,0 +1,220 @@
++package gateway
++
++// B5-19 gateway half. Oracles: spec-b5-memory.md B5-09, B5-11,
++// B5-19, B5-S-20 and DB5-3, plus spec-base.md BASE-20. The independent
++// CHECK owns production mutation probes; these fixtures never sanitize output.
++
++import (
++	"bytes"
++	"encoding/json"
++	"log"
++	"log/slog"
++	"net/http"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
++	"github.com/elicify-ai/omnipus/pkg/bus"
++	"github.com/elicify-ai/omnipus/pkg/config"
++	"github.com/elicify-ai/omnipus/pkg/logger"
++	"github.com/stretchr/testify/require"
++)
++
++const b519Writer = "b519-writer"
++
++var b519Canaries = []string{
++	"CANARY_NOTE_TITLE", "CANARY_NOTE_BODY", "CANARY_CONF", "CANARY_RETRO",
++	"CANARY_SUMMARY", "CANARY_EXTRA_FIELD", "CANARY_INVALID_ID",
++}
++
++func b519Leaks(raw []byte) []string {
++	out := make([]string, 0, len(b519Canaries))
++	for _, canary := range b519Canaries {
++		if bytes.Contains(raw, []byte(canary)) {
++			out = append(out, canary)
++		}
++	}
++	return out
++}
++
++func b519Clean(t *testing.T, channel string, raw []byte) {
++	t.Helper()
++	require.Equal(t, []string{}, b519Leaks(raw), "B5-19: free-text canary in %s", channel)
++}
++
++func b519JSON(t *testing.T, value any) []byte {
++	t.Helper()
++	raw, err := json.Marshal(value)
++	require.NoError(t, err)
++	return raw
++}
++
++func b519Put(t *testing.T, path string, raw []byte) {
++	t.Helper()
++	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
++	require.NoError(t, os.WriteFile(path, raw, 0o600))
++}
++
++func b519Read(t *testing.T, path string) []byte {
++	t.Helper()
++	raw, err := os.ReadFile(path)
++	require.NoError(t, err, "read retained evidence %s", path)
++	return raw
++}
++
++func b519Note(id, author, born string) []byte {
++	return []byte("---\nid: " + id + "\ntitle: CANARY_NOTE_TITLE\ntype: fact\n" +
++		"confidence: CANARY_CONF\nstatus: active\nopaque: CANARY_EXTRA_FIELD\n" +
++		"author: " + author + "\nborn_in: " + born + "\n---\nPrivate CANARY_NOTE_BODY")
++}
++
++// Retained-home version of packageAPI/newTestRestAPIWithHome: it reuses
++// mustAgentLoop, the reconciled ceiling and wirePackageAuditLogger, but does
++// not arrange TempDir/RemoveAll cleanup of the evidence (NO-DELETE brief).
++func b519API(t *testing.T, home string) *restAPI {
++	t.Helper()
++	t.Setenv("OMNIPUS_HOME", home)
++	t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
++	b519Put(t, filepath.Join(home, "config.json"), []byte(`{"version":1,"agents":{"defaults":{},"list":[]},"providers":[]}`))
++	cfg := &config.Config{
++		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
++		Agents: config.AgentsConfig{Defaults: config.AgentDefaults{
++			Home: filepath.Join(home, "workspace"), DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096,
++		}},
++	}
++	api := &restAPI{homePath: home, allowedOrigin: "http://localhost:3000",
++		agentLoop: mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{})}
++	require.Empty(t, repairAndValidateToolPolicyCoverage(cfg), "fixture uses the real reconciled ceiling")
++	wirePackageAuditLogger(t, api)
++	return api
++}
++
++// The exact native file sink and slog bridge used by the app. A separate
++// control sink receives deliberate leaks; no operation log is filtered.
++func b519Logs(t *testing.T, dir string) func(string) {
++	t.Helper()
++	oldLevel, oldSlog := logger.GetLevel(), slog.Default()
++	oldWriter, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
++	logger.SetLevel(logger.DEBUG)
++	slog.SetDefault(slog.New(logger.NewSlogHandler()))
++	t.Cleanup(func() {
++		logger.DisableFileLogging()
++		logger.SetLevel(oldLevel)
++		slog.SetDefault(oldSlog)
++		log.SetOutput(oldWriter)
++		log.SetFlags(oldFlags)
++		log.SetPrefix(oldPrefix)
++	})
++	control := filepath.Join(dir, "logs", "planted-leak-control.log")
++	require.NoError(t, logger.EnableFileLogging(control))
++	for _, canary := range b519Canaries {
++		logger.WarnCF("b519-instrument", "native planted leak", map[string]any{"value": canary})
++		slog.Warn("slog planted leak", "value", canary)
++	}
++	raw := b519Read(t, control)
++	require.Equal(t, b519Canaries, b519Leaks(raw), "same scanner detects every planted leak")
++	for _, canary := range b519Canaries {
++		require.Equal(t, 2, bytes.Count(raw, []byte(canary)), "both real log entry paths capture %s", canary)
++	}
++	path := filepath.Join(dir, "logs", "gateway.log")
++	require.NoError(t, logger.EnableFileLogging(path))
++	check := func(phase string) {
++		logger.DebugCF("b519-instrument", "capture alive", map[string]any{"phase": phase})
++		captured := b519Read(t, path)
++		require.Contains(t, string(captured), `"phase":"`+phase+`"`, "log sink alive at %s", phase)
++		b519Clean(t, phase+" complete gateway log", captured)
++	}
++	t.Cleanup(func() { check("final") })
++	return check
++}
++
++type b519Flow struct {
++	dir       string
++	source    *restAPI
++	target    *restAPI
++	workspace string
++	payload   map[string][]byte
++	parts     []tarPart
++	manifest  map[string]any
++	bundle    []byte
++	preview   gen.PackageImportPreview
++	logs      func(string)
++}
++
++func b519Fixture(t *testing.T) *b519Flow {
++	t.Helper()
++	dir, err := os.MkdirTemp(".", "b519-evidence-")
++	require.NoError(t, err)
++	dir, err = filepath.Abs(dir)
++	require.NoError(t, err)
++	t.Logf("B5-19 retained evidence: %s", dir)
++	f := &b519Flow{dir: dir, logs: b519Logs(t, dir)}
++	f.source = b519API(t, filepath.Join(dir, "source"))
++	seedListedAgent(t, f.source, config.AgentConfig{ID: b519Writer, Name: "Writer", Type: "custom"})
++	f.workspace = createWorkspaceViaAPI(t, f.source, "Studio", "Shared memory fixture")
++	agentPrefix := "omnipus/memory/agent/" + b519Writer + "/"
++	workspacePrefix := "omnipus/memory/workspace/" + f.workspace + "/"
++	f.payload = map[string][]byte{
++		agentPrefix + "memories/n1.md":                          b519Note("n1", b519Writer, "source-turn"),
++		agentPrefix + "retros/2026-12-01/session_retro.md":      []byte("Private retrospective CANARY_RETRO\n"),
++		workspacePrefix + "memories/s1.md":                      b519Note("s1", b519Writer, "source-turn"),
++		workspacePrefix + "carry-forward/" + b519Writer + ".md": []byte("Private wrap-up CANARY_SUMMARY\n"),
++	}
++	for path, raw := range f.payload {
++		var room, rel string
++		if strings.HasPrefix(path, agentPrefix) {
++			room, rel = filepath.Join(f.source.homePath, "agents", b519Writer, ".omnipus"), strings.TrimPrefix(path, agentPrefix)
++		} else {
++			room, rel = filepath.Join(f.source.homePath, "workspaces", f.workspace, ".omnipus"), strings.TrimPrefix(path, workspacePrefix)
++		}
++		b519Put(t, filepath.Join(room, filepath.FromSlash(rel)), raw)
++	}
++	return f
++}
++
++func (f *b519Flow) payloadSize() int {
++	size := 0
++	for _, raw := range f.payload {
++		size += len(raw)
++	}
++	return size
++}
++
++func (f *b519Flow) refs() []string {
++	return []string{"agent_memory:agent:" + b519Writer, "agent_memory:workspace:" + f.workspace}
++}
++
++func (f *b519Flow) sample(t *testing.T, name string, raw []byte) {
++	t.Helper()
++	b519Put(t, filepath.Join(f.dir, "channels", name), raw)
++	b519Clean(t, name, raw)
++}
++
++func (f *b519Flow) response(t *testing.T, name string, got packageHTTP) {
++	t.Helper()
++	f.sample(t, name+"-body.json", got.Body)
++	// Scan the parsed body as well: JSON escaping must not hide a canary.
++	f.sample(t, name+"-decoded.json", b519JSON(t, b2JSON(t, got.Body)))
++	f.sample(t, name+"-headers.json", b519JSON(t, got.Hdr))
++	f.logs(name)
++}
++
++func b519Call(t *testing.T, api *restAPI, method, path string, body []byte) packageHTTP {
++	t.Helper()
++	req := packageAuthRequest(t, method, path, bytes.NewReader(body))
++	req.Header.Set("Content-Type", "application/json")
++	return serveRegisteredPackage(t, api, req)
++}
++
++func (f *b519Flow) upload(t *testing.T) {
++	t.Helper()
++	f.target = b519API(t, filepath.Join(f.dir, "target"))
++	got := callPackageImport(t, f.target, f.bundle)
++	f.response(t, "upload", got)
++	require.Equal(t, http.StatusCreated, got.Code, "B5-11/DB5-2 row 9: malformed confidence still travels; body=%s", got.Body)
++	require.NoError(t, json.Unmarshal(got.Body, &f.preview))
++	require.NotEmpty(t, f.preview.StagingId, "real upload reserves a staging id")
++	b519Rows(t, "upload preview", f.preview.Items, f, "add")
++}
+diff --git a/pkg/gateway/packages_b519_routes_test.go b/pkg/gateway/packages_b519_routes_test.go
+new file mode 100644
+index 000000000..2f05b1c80
+--- /dev/null
++++ b/pkg/gateway/packages_b519_routes_test.go
+@@ -0,0 +1,204 @@
++package gateway
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"net/http"
++	"os"
++	"path/filepath"
++	"sort"
++	"strings"
++	"testing"
++	"time"
++
++	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
++	"github.com/elicify-ai/omnipus/pkg/omnpkg"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++func TestB519GatewayMemorySideChannels(t *testing.T) {
++	t.Run("disclosed_payload_survives_without_metadata_audit_or_log_leaks", func(t *testing.T) {
++		usePackageSeams(t)
++		f := b519Fixture(t)
++		f.export(t)
++		f.upload(t)
++		// Real replan route as well as the upload's provisional preview.
++		got := b519Call(t, f.target, http.MethodPost, "/api/v1/packages/import/"+f.preview.StagingId+"/preview",
++			[]byte(`{"mode":"new","decisions":[]}`))
++		f.response(t, "replan", got)
++		if assert.Equal(t, http.StatusOK, got.Code, "B5-13/base 2.3 real preview; body=%s", got.Body) {
++			var preview gen.PackageImportPreview
++			require.NoError(t, json.Unmarshal(got.Body, &preview))
++			b519Rows(t, "replan preview", preview.Items, f, "add")
++		}
++		applied, paths := b519Apply(t, f, false)
++		require.Equal(t, http.StatusOK, applied.Code, "B5-19 actual import; body=%s", applied.Body)
++		var result gen.PackageImportResult
++		require.NoError(t, json.Unmarshal(applied.Body, &result))
++		b519Rows(t, "apply result", result.Items, f, "add")
++		j := f.journal(t, "committed", "done")
++		after := f.imported(t, j)
++		sort.Strings(paths)
++		sort.Strings(after)
++		require.Equal(t, paths, after, "the same four canary-bearing files survive publication")
++		read := b519Call(t, f.target, http.MethodGet, "/api/v1/packages/import/"+f.preview.StagingId, nil)
++		f.response(t, "result-readback", read)
++		require.Equal(t, http.StatusOK, read.Code)
++		var state gen.PackageImportState
++		require.NoError(t, json.Unmarshal(read.Body, &state))
++		require.Equal(t, "committed", string(state.State))
++		require.NotNil(t, state.Result, "real committed result is served after a reload")
++		b519Rows(t, "result readback", state.Result.Items, f, "add")
++		f.audit(t, f.target, "import", "success", "committed")
++		f.logs("apply-result-complete")
++	})
++
++	t.Run("fault_after_real_memory_write_keeps_rollback_answers_and_audit_value_free", func(t *testing.T) {
++		usePackageSeams(t)
++		f := b519Fixture(t)
++		f.export(t)
++		f.upload(t)
++		// FinishApply retires an automatic rollback's journal. Observe its
++		// real durable rolled_back checkpoint at the existing clock seam,
++		// just before retention, returning the actual time unchanged.
++		captured := false
++		packageT5.Now = func() time.Time {
++			now := time.Now()
++			path := b2JournalPath(f.target.homePath, f.preview.StagingId)
++			raw, err := os.ReadFile(path)
++			if errors.Is(err, os.ErrNotExist) {
++				return now // Before the real gateway has written E1.
++			}
++			require.NoError(t, err)
++			var j omnpkg.JournalFile
++			require.NoError(t, json.Unmarshal(raw, &j))
++			if j.State == omnpkg.JournalRolledBack && !captured {
++				captured = true
++				f.journal(t, "rolled-back-before-retirement", "rolled_back")
++			}
++			return now
++		}
++		got, paths := b519Apply(t, f, true)
++		er := requirePackageStatus(t, got, http.StatusInternalServerError, "import_rolled_back")
++		require.NotNil(t, er.Details)
++		var details gen.PackageImportUndoneDetails
++		require.NoError(t, json.Unmarshal(b519JSON(t, *er.Details), &details))
++		reason, failed := "step_failed", "agent:"+b519Writer
++		require.Equal(t, &reason, details.Reason)
++		require.Equal(t, &failed, details.FailedRef, "the injected fault is publication, AFTER both owners' memory writes")
++		assert.NotNil(t, details.RemovedItems, "B5-S-20/base: real removed memory rows are part of the undone answer")
++		if details.RemovedItems != nil {
++			refs := make([]string, 0, len(f.refs()))
++			for _, row := range *details.RemovedItems {
++				if row.Kind == "agent_memory" {
++					refs = append(refs, row.Ref)
++					owner := strings.TrimPrefix(row.Ref, "agent_memory:")
++					assert.Equal(t, &owner, row.Owner, "undone memory row retains its owner")
++				}
++			}
++			sort.Strings(refs)
++			assert.Equal(t, f.refs(), refs, "the answer observes the memory that was actually undone")
++		}
++		for _, path := range paths {
++			_, err := os.Lstat(path)
++			require.ErrorIs(t, err, os.ErrNotExist, "real rollback removes its imported payload, not just its rows")
++		}
++		require.True(t, captured, "B5-19 rollback journal was scanned before real retention, not replaced by a synthetic journal")
++		f.audit(t, f.target, "import", "rolled_back", "rolled-back")
++		f.logs("rollback-complete")
++	})
++
++	t.Run("invalid_note_422_carries_identity_not_malformed_field_secrets", func(t *testing.T) {
++		usePackageSeams(t)
++		f := b519Fixture(t)
++		f.export(t)
++		f.target = b519API(t, filepath.Join(f.dir, "target"))
++		path := "omnipus/memory/agent/" + b519Writer + "/memories/n1.md"
++		bad := b519InvalidNote(t, f, path)
++		got := callPackageImport(t, f.target, bad)
++		f.response(t, "invalid-note", got)
++		er := requirePackageStatus(t, got, http.StatusUnprocessableEntity, "invalid_element")
++		require.NotNil(t, er.Details)
++		require.Equal(t, "agent_memory", (*er.Details)["element_type"], "B5-11 typed memory refusal")
++		require.Equal(t, "agent_memory:agent:"+b519Writer, (*er.Details)["element"])
++		require.Equal(t, path, (*er.Details)["file"])
++		f.audit(t, f.target, "upload", "", "invalid-note")
++		f.logs("invalid-note-complete")
++	})
++}
++
++// Observation/fault injection at the existing publication seam leaves real
++// memory Write/Undo and the file audit logger intact. Reload alone is stubbed
++// at the live-service boundary: this is not a recall/UAT claim.
++func b519Apply(t *testing.T, f *b519Flow, failPublish bool) (packageHTTP, []string) {
++	t.Helper()
++	require.Nil(t, packageT5.Kinds, "the registered production memory kind is real")
++	require.Nil(t, packageT5.AuditWrite, "actual audit writes must not be mocked")
++	packageT5.Reload = func() (bool, error) { return true, nil }
++	calls := 0
++	var paths []string
++	packageT5.PublishRename = func(_, _ string) error {
++		calls++
++		j := f.journal(t, "before-publication", "started")
++		paths = f.imported(t, j)
++		f.logs("after-memory-before-publication")
++		if failPublish {
++			return errors.New("b519 injected publication fault after memory write")
++		}
++		return nil
++	}
++	destination := createWorkspaceViaAPI(t, f.target, "Destination", "")
++	got := callPackageApply(t, f.target, f.preview.StagingId, b2ApplyBody(t, destination))
++	f.response(t, "apply", got)
++	require.Equal(t, 1, calls, "one real publication reaches the seam AFTER all four memory payload files exist")
++	return got, paths
++}
++
++func b519InvalidNote(t *testing.T, f *b519Flow, path string) []byte {
++	t.Helper()
++	// Independently rebuild the transport envelope. Deliberately change only
++	// the required id, preserving title/body/unknown-key/confidence canaries.
++	parts := append([]tarPart(nil), f.parts...)
++	bad := bytes.Replace(f.payload[path], []byte("id: n1\n"), []byte("id: CANARY_INVALID_ID\n"), 1)
++	require.NotEqual(t, f.payload[path], bad, "invalid-note fixture really changes the id")
++	require.Contains(t, b519Leaks(bad), "CANARY_INVALID_ID", "negative control: the malformed value is in the submitted payload")
++	files, ok := f.manifest["files"].(map[string]any)
++	require.True(t, ok)
++	files[path] = map[string]any{"sha256": sha256hex(bad), "size": len(bad)}
++	for i := range parts {
++		if parts[i].name == path {
++			parts[i].body = bad
++		}
++	}
++	elements, ok := f.manifest["elements"].([]any)
++	require.True(t, ok)
++	for _, value := range elements {
++		el, ok := value.(map[string]any)
++		require.True(t, ok)
++		if el["ref"] == "agent_memory:agent:"+b519Writer {
++			var size int
++			for name, raw := range f.payload {
++				if strings.HasPrefix(name, "omnipus/memory/agent/"+b519Writer+"/") {
++					if name == path {
++						raw = bad
++					}
++					size += len(raw)
++				}
++			}
++			el["bytes"] = size
++		}
++	}
++	body := b2GatewayRender(t, parts, f.manifest)
++	b519Put(t, filepath.Join(f.dir, "invalid-note.omnpkg"), body)
++	return body
++}
++
++func TestB519CanaryScannerPositiveControl(t *testing.T) {
++	for _, canary := range b519Canaries {
++		require.Equal(t, []string{canary}, b519Leaks(b519JSON(t, map[string]string{"accidental_free_text": canary})),
++			"same exact scanner used for real side channels must detect %s", canary)
++	}
++	require.Equal(t, []string{}, b519Leaks([]byte(`{"name":"Memory","notes":1,"file_count":2,"bytes":300}`)))
++}
