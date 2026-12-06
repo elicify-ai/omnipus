@@ -49,12 +49,15 @@ function actionsEscapeScroll(actions: HTMLElement, dialog: HTMLElement) {
     el = el.parentElement
   }
   if (scrollAncestors.length === 0) return true
-  // Sticky exemption: the actions (or their direct wrapper inside the
-  // scrolling region) pin to the bottom, so they stay visible while the form
-  // scrolls.
+  // audit2.txt F63, line 117: neither an inner nor an outer scroller may
+  // hide the actions. Each needs its own sticky-bottom actions/wrapper child.
   const sticky = (node: Element | null) =>
     node !== null && hasToken(node, 'sticky') && Array.from(node.classList).some((c) => /^bottom-/.test(c))
-  return scrollAncestors.some((scroller) => sticky(actions) || sticky(actions.parentElement))
+  return scrollAncestors.every((scroller) =>
+    [actions, actions.parentElement].some((node) =>
+      node !== null && node.parentElement === scroller && sticky(node),
+    ),
+  )
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })

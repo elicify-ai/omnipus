@@ -70,7 +70,6 @@ import { ProvidersSection } from './ProvidersSection'
 import { AgentProfile } from '@/components/agents/AgentProfile'
 import { useUiStore } from '@/store/ui'
 import { PROVIDERS_CATALOG } from '@/test/fixtures/providersCatalog'
-import { BRAND_DISCLAIMER_TEXT } from '@/components/ui/brand-disclaimer'
 
 // Platform mode pins useStepUp() to 'confirm' — no password dialog needed to
 // open and read the sheet (same mode ProvidersSection save suites use).
@@ -165,7 +164,10 @@ describe('F61 — the trademark note and its divider are padded', () => {
     await openConfigSheet()
     // The roster behind the sheet carries its own disclaimer — scope to the panel.
     const sheet = screen.getByTestId('provider-config-sheet')
-    const note = within(sheet).getByText(BRAND_DISCLAIMER_TEXT)
+    // audit2.txt F61 line 65; connectors-providers-redesign-spec.md US-2 AS3 (line 137).
+    const note = within(sheet).getByText(
+      'Logos are trademarks of their respective owners, used for identification only — no affiliation or endorsement implied.',
+    )
     const block = note.closest('div')
     expect(block, 'the disclaimer sits in a block with its divider').not.toBeNull()
     const padded = [note, block!].some((el) =>
