@@ -57,24 +57,28 @@ const (
 	lineL6  = "Stopped. Your instruction was not run."
 )
 
-// stopRedirectTableLNotice requires the one notice the chat receives for the
-// redirected instruction to be EXACTLY the given line, on the redirect's own
-// route. Byte-exact: the spec sends each line as one message, sentences
-// joined by single spaces — any prefix, suffix or different assembly is a
-// defect against table L, not a tolerance question.
-func stopRedirectTableLNotice(t *testing.T, f *addrFixture, mID string, want string) {
+// stopRedirectTableLNotice requires exactly the owed notices, each byte-exact
+// and on the redirect's own route. CA ruling 2026-12-06 10:20Z (message
+// 1579078698722926593): two instructions owe one L-1 (FR-033) plus one L-6
+// (FR-036), no extras. Their relative order is not specified; neither notice
+// may be missing, duplicated, prefixed, suffixed or split across messages.
+func stopRedirectTableLNotice(t *testing.T, f *addrFixture, mID string, want ...string) {
 	t.Helper()
-	var out bus.OutboundMessage
-	require.Eventually(t, func() bool {
-		var got bool
-		out, got = addrDrainOutbound(f.bus)
-		return got
-	}, 10*time.Second, 20*time.Millisecond, "the chat must be told the turn's end with the table-L line")
-	require.Equal(t, [3]string{connInst, chat1931, mID}, [3]string{out.Channel, out.ChatID, out.SessionID},
-		"the table-L notice goes to the chat that typed the redirect, on the redirect's session")
-	require.Equal(t, want, out.Content, "table L: the line is sent as one message, byte-exact")
+	gotLines := make([]string, 0, len(want))
+	for range want {
+		var out bus.OutboundMessage
+		require.Eventually(t, func() bool {
+			var got bool
+			out, got = addrDrainOutbound(f.bus)
+			return got
+		}, 10*time.Second, 20*time.Millisecond, "table L: every owed notice must arrive as one message")
+		require.Equal(t, [3]string{connInst, chat1931, mID}, [3]string{out.Channel, out.ChatID, out.SessionID},
+			"the table-L notice goes to the chat that typed the redirect, on the redirect's session")
+		gotLines = append(gotLines, out.Content)
+	}
+	require.ElementsMatch(t, want, gotLines, "table L: exact owed notices, byte-exact and one each")
 	extra, more := addrDrainOutbound(f.bus)
-	require.False(t, more, "exactly one line-message reaches the chat: %+v", extra)
+	require.False(t, more, "table L: no notices beyond the exact owed set: %+v", extra)
 }
 
 func TestStopRedirect2043_NoticeLinesMatchSpecTableL(t *testing.T) {
@@ -166,9 +170,11 @@ func TestStopRedirect2043_NoticeLinesMatchSpecTableL(t *testing.T) {
 		require.NoError(t, r3StopWithLingeringTurn(t, f, p, m, "person-2043", zero),
 			"FR-036: the second Stop is accepted while the redirect waits")
 		r3AwaitRedirectOutcome(t, errCh)
+		await1931Requests(t, f.al) // join both instructions' notice publishers before counting extras
 
-		// Oracle: spec 00a3b7086, table L row L-6 (not the product constant).
-		stopRedirectTableLNotice(t, f, m.ID, lineL6)
+		// Independent oracles: FR-033 owes L-1 for the started instruction;
+		// FR-036/table L owes L-6 for the waiting one. CA 10:20Z: one each.
+		stopRedirectTableLNotice(t, f, m.ID, lineL1, lineL6)
 		require.Never(t, func() bool { return p.count() > 1 },
 			500*time.Millisecond, 50*time.Millisecond,
 			"FR-036: the dropped instruction starts no new provider turn")
