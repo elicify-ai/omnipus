@@ -19,15 +19,19 @@ package preview_test
 // GREEN, mutation runs and the proof-of-failability checklist defer to CHECK.
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/preview"
@@ -111,6 +115,49 @@ func ad4RecordChrome(t *testing.T, executable, starts, afterVersion string) {
 	require.NoError(t, os.WriteFile(executable, []byte(wrapper), 0o700))
 }
 
+// ad4DistinctWorkbook is officepreview.StaleWorkbook with the same entries
+// and a different zip comment: other bytes (another source SHA-256, so a
+// page-cache miss), the same workbook content for the renderer and docextract.
+func ad4DistinctWorkbook(t *testing.T, comment string) []byte {
+	t.Helper()
+	original := officepreview.StaleWorkbook(t)
+	in, err := zip.NewReader(bytes.NewReader(original), int64(len(original)))
+	require.NoError(t, err)
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	for _, entry := range in.File {
+		r, openErr := entry.Open()
+		require.NoError(t, openErr)
+		data, readErr := io.ReadAll(r)
+		require.NoError(t, r.Close())
+		require.NoError(t, readErr)
+		dst, createErr := w.Create(entry.Name)
+		require.NoError(t, createErr)
+		_, writeErr := dst.Write(data)
+		require.NoError(t, writeErr)
+	}
+	require.NoError(t, w.SetComment(comment))
+	require.NoError(t, w.Close())
+	distinct := out.Bytes()
+	require.NotEqual(t, sha256.Sum256(original), sha256.Sum256(distinct),
+		"instrument: the miss workbook must have another source digest, or the page cache answers")
+	return distinct
+}
+
+// ad4PreviewWorkbookMiss is ad4PreviewWorkbook with ad4DistinctWorkbook bytes.
+func ad4PreviewWorkbookMiss(t *testing.T, f ad4ChromeFixture, caller []component.WriteRoot) (*preview.Result, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	adm, err := f.service.Admit(ctx, true)
+	require.NoError(t, err)
+	defer adm.Release()
+	return f.service.Preview(ctx, adm, preview.Request{
+		Name: "program-check-miss.xlsx", Ext: ".xlsx", Data: ad4DistinctWorkbook(t, "ad4 cache miss"), Default: true,
+		CallerWriteRoots: caller,
+	})
+}
+
 func TestOfficeChromeProgramCheck_RechecksSameRendererAfterWriterAppears(t *testing.T) {
 	double := ad4BuildChromeDouble(t)
 	for _, source := range []string{"configured_writer", "calling_turn_writer"} {
@@ -125,7 +172,10 @@ func TestOfficeChromeProgramCheck_RechecksSameRendererAfterWriterAppears(t *test
 				"control: the first render must really execute Chrome")
 
 			caller, grant := ad4RecheckGrantWriter(t, f, f.root, f.resource, source)
-			res, err = ad4PreviewWorkbook(t, f, caller)
+			// CA ruling T (6 Dec 2026): the second preview uses different file
+			// bytes, so the AD-9 page cache misses and the call really reaches
+			// the Chrome start; a cache hit starts no program (own row).
+			res, err = ad4PreviewWorkbookMiss(t, f, caller)
 			after := ad4ReadExecutions(t, f.starts)
 			assert.Equal(t, before, after,
 				"AD-4 row 1: a newly overlapping writer must prevent ALL additional executions, including version probes")

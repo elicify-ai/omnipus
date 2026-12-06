@@ -17,10 +17,13 @@ package browser
 // or full authority-input parity. Correctly supplied copied checks can pass.
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -145,6 +148,40 @@ func ad4ParentNewFixture(t *testing.T, double string) ad4ParentFixture {
 
 func ad4ParentPreview(t *testing.T, f ad4ParentFixture, caller []component.WriteRoot) (*preview.Result, error) {
 	t.Helper()
+	return ad4ParentPreviewData(t, f, caller, officepreview.StaleWorkbook(t))
+}
+
+// ad4ParentDistinctWorkbook is officepreview.StaleWorkbook with the same
+// entries and a different zip comment: other bytes (another source SHA-256,
+// so a page-cache miss), the same workbook content.
+func ad4ParentDistinctWorkbook(t *testing.T, comment string) []byte {
+	t.Helper()
+	original := officepreview.StaleWorkbook(t)
+	in, err := zip.NewReader(bytes.NewReader(original), int64(len(original)))
+	require.NoError(t, err)
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	for _, entry := range in.File {
+		r, openErr := entry.Open()
+		require.NoError(t, openErr)
+		data, readErr := io.ReadAll(r)
+		require.NoError(t, r.Close())
+		require.NoError(t, readErr)
+		dst, createErr := w.Create(entry.Name)
+		require.NoError(t, createErr)
+		_, writeErr := dst.Write(data)
+		require.NoError(t, writeErr)
+	}
+	require.NoError(t, w.SetComment(comment))
+	require.NoError(t, w.Close())
+	distinct := out.Bytes()
+	require.NotEqual(t, sha256.Sum256(original), sha256.Sum256(distinct),
+		"instrument: the miss workbook must have another source digest, or the page cache answers")
+	return distinct
+}
+
+func ad4ParentPreviewData(t *testing.T, f ad4ParentFixture, caller []component.WriteRoot, data []byte) (*preview.Result, error) {
+	t.Helper()
 	// A safety deadline, not a timing oracle; assertions count parent events.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -152,7 +189,7 @@ func ad4ParentPreview(t *testing.T, f ad4ParentFixture, caller []component.Write
 	require.NoError(t, err)
 	defer adm.Release()
 	return f.service.Preview(ctx, adm, preview.Request{
-		Name: "parent-start.xlsx", Ext: ".xlsx", Data: officepreview.StaleWorkbook(t), Default: true,
+		Name: "parent-start.xlsx", Ext: ".xlsx", Data: data, Default: true,
 		CallerWriteRoots: caller,
 	})
 }
@@ -260,7 +297,9 @@ func TestOfficeChromeProgramCheck_ParentStartObserver(t *testing.T) {
 					require.Equal(t, want, f.starts.snapshot(), "warm-up must execute both real start paths")
 				}
 				caller, grant := ad4ParentGrantWriter(t, f, source)
-				res, err := ad4ParentPreview(t, f, caller)
+				// CA ruling T (6 Dec 2026): other file bytes, so the AD-9 page
+				// cache misses and the warm call really reaches the Chrome start.
+				res, err := ad4ParentPreviewData(t, f, caller, ad4ParentDistinctWorkbook(t, "ad4 parent cache miss"))
 				assert.Equal(t, want, f.starts.snapshot(),
 					"AD-4 row 3: refusal must precede EVERY parent start; no new probe/launch even if the child dies silently")
 				ad4ParentRequireRefusal(t, res, err, grant)
