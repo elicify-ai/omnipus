@@ -1185,7 +1185,7 @@ type Status struct {
 	Mode Mode `json:"mode,omitempty"`
 	// DisabledBy is populated when Mode == ModeOff to explain why the
 	// sandbox was disabled: "cli_flag" (--sandbox=off), "config"
-	// (gateway.sandbox.mode = "off"), or "kernel_unsupported" (no fallback
+	// (sandbox.mode = "off"), or "kernel_unsupported" (no fallback
 	// path, kernel too old). Empty when the sandbox is active.
 	DisabledBy string `json:"disabled_by,omitempty"`
 	// LandlockEnforced and SeccompEnforced are distinct from PolicyApplied
@@ -1410,9 +1410,9 @@ func ProbeLandlockABI() int {
 func notAppliedNote(disabledBy string) string {
 	switch disabledBy {
 	case "cli_flag":
-		return "Sandbox disabled via --sandbox CLI flag (operator choice). Pass --sandbox=enforce or set gateway.sandbox.mode to re-enable."
+		return "Sandbox disabled via --sandbox CLI flag (operator choice): the gateway was started with --sandbox=off. This start option outranks the saved sandbox.mode, and a restart keeps it. To turn the sandbox on, start the gateway with --sandbox=enforce, or without the --sandbox option to use the saved mode."
 	case "config":
-		return "Sandbox disabled via gateway.sandbox.mode=off in config.json (operator choice)."
+		return "Sandbox disabled via sandbox.mode=off in config.json (operator choice)."
 	default:
 		return "sandbox backend is capable of kernel-level enforcement but Apply() has not been called on the Omnipus process; child processes are not currently restricted"
 	}

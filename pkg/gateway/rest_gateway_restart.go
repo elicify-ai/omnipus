@@ -53,13 +53,18 @@ func (a *restAPI) HandleGatewayRestart(w http.ResponseWriter, r *http.Request) {
 	// falls back to the real re-exec.
 	restart := a.restarter
 	if restart == nil {
-		// Resolve and validate the executable path BEFORE writing the 202. The
-		// documented run mode is a bare `./omnipus gateway &` with NO supervisor,
-		// so an executable-resolution failure after the ack would be a permanent
-		// down with the client already told "restarting" — a post-ack silent
-		// death. Surfacing it here returns a 500 (restart not attempted) instead.
-		// Only the actual syscall.Exec (which cannot return on success) runs after
-		// the ack.
+		// Check what the restart needs BEFORE writing the 202. The documented
+		// run mode is a bare `./omnipus gateway &` with NO supervisor, so a
+		// failure found after the ack would be a permanent down with the client
+		// already told "restarting". Refusing here answers 500 (restart not
+		// attempted) instead. Only the exec itself runs after the ack.
+		//
+		// The os.Executable() path resolved below is named in the logs. On
+		// Linux it is never executed: the restart runs the image this process
+		// started from (/proc/self/exe, restart_exec_thread.go). On other
+		// platforms the worker resolves os.Executable() again and execs that
+		// path. The early refusal on a resolution error is kept on every
+		// platform (CHECK round S, RS-N1).
 		// S-14: the restart runs on the thread parked at boot; without it
 		// there is nothing safe to run, so refuse before the ack.
 		if !restartThreadReady() {
