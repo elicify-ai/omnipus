@@ -135,6 +135,8 @@ export const localBrowserTest = base.extend<object, {
         console.log(`[UAT1142] negative control: fixture stopped; gateway health=${health.status}`);
       }
       await use(gateway);
+      // Assert health before finally: shutdown must not mask a test/setup failure
+      // with its own exception (run-1 no-unsafe-finally); keep cleanup unconditional.
       const health = await fetch(`${gateway.baseURL}/health`);
       console.log(`[UAT1142] gateway health before owned shutdown=${health.status}; preserved home=${gateway.homeDir}`);
       if (!health.ok()) throw new Error(`BLOCKED: private gateway stopped before fixture control finished (${health.status})`);
