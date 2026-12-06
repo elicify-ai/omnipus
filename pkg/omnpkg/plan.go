@@ -264,7 +264,7 @@ func planFromCapture(c *exportCapture, rs *ResolvedSelection, now time.Time) (*E
 		agentRows = append(agentRows, ItemRow{
 			Ref: ElementTypeAgent + ":" + el.SourceID, Kind: ElementTypeAgent, KindLabel: planAgentKindLabel,
 			SourceID: el.SourceID, Name: el.Name, Action: RowActionExport, AgentKind: el.Kind,
-			Bytes: el.Bytes, FileCount: len(el.Files), Requires: slices.Clone(be.Element.Requires),
+			Bytes: el.Bytes, FileCount: len(el.Files), Requires: slices.Clone(c.agentRequires[ElementTypeAgent+":"+el.SourceID]),
 		})
 	}
 	items := reviewItems(append(agentRows, c.rows...), rs.Items)

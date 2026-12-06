@@ -288,7 +288,7 @@ func (workFilesKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		capt.Elements = append(capt.Elements, BundleElement{Element: el, Files: files})
 		capt.LeftOut = append(capt.LeftOut, workLeftOutRows(el.Ref, tree.LeftOut)...)
 		capt.Rows = append(capt.Rows, ItemRow{
-			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: "work files", SourceID: ref.ID,
+			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: "Work files", SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
 			FileCount: len(files), Counts: map[string]int{"files": len(files)},
 		})

@@ -308,7 +308,7 @@ func workspaceExportRow(el ManifestElement, st workspace.ExportState, p workspac
 		}
 	}
 	row := ItemRow{
-		Ref: el.Ref, Kind: ElementTypeWorkspace, KindLabel: "workspace", SourceID: el.SourceID,
+		Ref: el.Ref, Kind: ElementTypeWorkspace, KindLabel: "Workspaces", SourceID: el.SourceID,
 		Name: el.Name, Action: RowActionExport, Bytes: el.Bytes, FileCount: len(el.Files),
 		Requires: el.Requires,
 		Counts: map[string]int{
