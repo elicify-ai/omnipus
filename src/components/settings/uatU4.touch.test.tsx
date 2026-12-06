@@ -18,6 +18,7 @@ const SECTIONS: { section: SettingsSectionId; path: string }[] = [
   { section: 'limits', path: '/settings/context' }, { section: 'protection', path: '/security/sandbox-config' },
   { section: 'sandbox', path: '/security/sandbox-config' }, { section: 'keys', path: '/credentials' },
   { section: 'programs', path: '/programs' },
+  { section: 'signin', path: '/auth/browser-sessions' },
   { section: 'gateway', path: '/config' }, { section: 'data', path: '/settings/retention' }, { section: 'about', path: '/about' },
 ]
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -37,6 +38,16 @@ async function assertSweep(state: string, nonempty = true) {
 it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including expanded groups)', async ({ section, path }) => {
   const t = transportG1()
   t.defaults['/programs'] = programsR63
+  if (section === 'signin') {
+    // Signed-in browsers (lane C #1096): one current session and one other,
+    // so the sweep reaches the section's real controls (End, sign out others).
+    t.defaults['/auth/browser-sessions'] = {
+      sessions: [
+        { id: 'g1browsersession01', label: 'Chrome on macOS', device_kind: 'desktop', signed_in_at: '2026-12-04T01:00:00Z', expires_at: '2026-12-04T13:00:00Z', current: true },
+        { id: 'g1browsersession02', label: 'Safari on iOS', device_kind: 'phone', signed_in_at: '2026-12-03T20:00:00Z', last_used_at: '2026-12-04T00:30:00Z', expires_at: '2026-12-04T08:00:00Z', current: false },
+      ],
+    }
+  }
   if (section === 'sandbox') {
     t.on('GET', '/security/sandbox-config', () => jsonG1({
       ...t.defaults['/security/sandbox-config'] as object, workspace_path_guard: true,
@@ -68,16 +79,19 @@ it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including 
   }
   const inventory = await assertSweep(`loaded:${section}`)
   if (section === 'sandbox') {
+    // F60 radios B / U8-A: the option card IS the radio (kit RadioGroupItem),
+    // so the sweep must find each card as its own coarse touch target — there
+    // is no separate input/label pair to credit any more (U4-C4).
     const ids = ['sandbox-workspace-limit-on', 'sandbox-workspace-limit-off']
     for (const id of ids) {
-      const radio = screen.getByTestId(id) as HTMLInputElement
+      const radio = screen.getByTestId(id)
       expect(radio).toBeVisible()
-      expect(radio).toHaveAttribute('type', 'radio')
-      expect(radio.labels, 'U4-C4: the real radio must have its clickable label').toHaveLength(1)
-      expect(radio.labels![0]).toBeVisible()
+      expect(radio, 'F60 radios B / U8-A: the option card itself is the radio').toHaveAttribute('role', 'radio')
     }
-    expect(inventory.filter((row) => ids.includes(row.id)).map(({ id, labelTarget }) => ({ id, labelPass: labelTarget?.pass })),
-      'U4-C4: both Shell workspace limit labels must actually be swept and have their own touch contract').toEqual(ids.map((id) => ({ id, labelPass: true })))
+    expect(inventory.filter((row) => ids.includes(row.id)).map(({ id, pass, height, width, labelTarget }) => ({
+      id, ownBox: pass && height && width, labelTarget,
+    })),
+      'U4-C4: each option card passes the coarse sweep on its OWN touch contract, not a label credit').toEqual(ids.map((id) => ({ id, ownBox: true, labelTarget: null })))
   }
   expect(t.writes()).toEqual([])
 })

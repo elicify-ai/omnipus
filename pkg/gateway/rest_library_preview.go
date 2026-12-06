@@ -275,6 +275,7 @@ func newLibraryPreviewRoutes(a *restAPI) *libraryPreviewRoutes {
 
 	routes := &libraryPreviewRoutes{api: a, tokens: NewPreviewTokenStore()}
 	a.previewTokens.Store(routes.tokens)
+	a.browserSessions()
 	return routes
 }
 
@@ -452,6 +453,10 @@ func (p *libraryPreviewRoutes) handleMintPreviewToken(w http.ResponseWriter, r *
 	token, grant, mintErr := p.tokens.MintWithEntry(sessionKey, req.WorkspaceId, scopeRoot, scope, entryRel)
 	if mintErr != nil {
 		writeMintError(w, req.WorkspaceId, mintErr)
+		return
+	}
+	// FR-095: refuse a grant whose browser sign-in ended while it was minted.
+	if p.api.refuseMintOfEndedBrowser(w, r) {
 		return
 	}
 

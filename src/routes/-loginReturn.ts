@@ -1,5 +1,10 @@
 const LOGIN_RETURN_KEY = 'omnipus_login_return'
 
+// FR-104 (#1096): the place also lives in memory, so it survives the hash
+// redirect when session storage is unavailable (private mode). Only a reload
+// by hand before signing in then loses it.
+let memoryReturn: string | null = null
+
 function validatedAppPath(value: unknown): string | null {
   if (
     typeof value !== 'string' ||
@@ -27,6 +32,7 @@ function currentHashPath(): string | null {
 export function captureLoginReturn(path: unknown): void {
   const target = validatedAppPath(path)
   if (target === null || typeof window === 'undefined') return
+  memoryReturn = target
   try {
     window.sessionStorage.setItem(LOGIN_RETURN_KEY, target)
   } catch {
@@ -38,11 +44,13 @@ export function captureLoginReturn(path: unknown): void {
 export function consumeLoginReturn(): string | null {
   if (typeof window === 'undefined') return null
   let stored: string | null = null
+  const remembered = memoryReturn
+  memoryReturn = null
   try {
     stored = window.sessionStorage.getItem(LOGIN_RETURN_KEY)
     window.sessionStorage.removeItem(LOGIN_RETURN_KEY)
   } catch {
     // The hash fallback still covers a login form mounted over the target.
   }
-  return validatedAppPath(stored) ?? currentHashPath()
+  return validatedAppPath(stored) ?? validatedAppPath(remembered) ?? currentHashPath()
 }

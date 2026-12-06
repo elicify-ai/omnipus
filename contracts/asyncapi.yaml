@@ -3,13 +3,19 @@ info:
   title: Omnipus WebSocket API
   version: 0.1.0
   description: "Bidirectional WebSocket protocol for the Omnipus gateway.\nThe SPA (browser client) connects to /api/v1/chat/ws,\
-    \ authenticates with an auth frame, then exchanges structured JSON frames for chat streaming, tool call tracking, session\
+    \ authenticates, then exchanges structured JSON frames for chat streaming, tool call tracking, session\
     \ replay, tool approvals, rate limiting, and cancel progress.\nAll frames are JSON objects with a \"type\" discriminator\
     \ field.\nFrame naming convention:\n  Client → server (\"send\" from SPA perspective)\n  Server → client (\"receive\"\
     \ from SPA perspective)\n\nNil-safety contract (Ava-chat bug lesson):\n  Fields that the SPA reads via Object.keys(),\
     \ .map(), .length, or spread\n  MUST be required and typed as object/array in this spec so the contract\n  test (Phase\
     \ 4) catches any backend regression where Go emits null.\n  Specifically: args in ToolApprovalRequiredFrame, pending_approvals\
-    \ in\n  SessionStateFrame, parts in MediaFrame, params in ToolCallStartFrame.\n"
+    \ in\n  SessionStateFrame, parts in MediaFrame, params in ToolCallStartFrame.\n\nAuthentication\
+    \ (#1096): a browser authenticates both sockets (/api/v1/chat/ws and the live-browser socket) with its\
+    \ omnipus-session cookie on the upgrade request; the auth frame is the fallback for clients without the\
+    \ cookie. A sign-in refused at upgrade gets an error frame followed by close code 1008 (policy violation).\
+    \ When the sign-in of an open socket ends, the server closes the socket within 15 s, sending the error\
+    \ frame and close code 1008 when the connection still carries data (a broken connection may only drop).\
+    \ The SPA goes to the sign-in screen on 1008. No frame is added for this.\n"
   contact:
     name: Omnipus contributors
     url: https://omnipus.ai
@@ -192,7 +198,11 @@ channels:
     description: 'Live interactive browser channel (ADR-038). A dedicated WebSocket, separate from the chat channel, carrying
       session/control/tab-strip lifecycle frames (server → client), viewer input / control frames (client → server), and
       WebRTC signaling (ADR-047/ADR-061) for the live browser panel. Video is carried exclusively by WebRTC — there is no
-      screencast frame stream on this channel. Authenticated with the same first-message auth frame as the chat channel.
+      screencast frame stream on this channel. Authenticated like the chat channel (#1096): the browser omnipus-session
+      cookie on the upgrade request, with the auth frame as the fallback for clients without the cookie. A sign-in refused
+      at upgrade gets an error frame followed by close code 1008 (policy violation); when the sign-in of an open socket
+      ends, the server closes the socket within 15 s, sending the error frame and 1008 when the connection still carries
+      data (a broken connection may only drop).
 
       '
     servers:

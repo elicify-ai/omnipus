@@ -25,8 +25,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { SettingsSectionId } from './settingsSections'
-import { jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { catalogG1, jsonG1, providersG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -148,6 +149,63 @@ describe('F60 — selects are one shared control with the catalogued look (main 
       ).toEqual(first)
     }
   })
+  it('the AWS region drop-down in the provider key-entry flow wears the same SettingsSelect look (PM 6a — plain pin)', async () => {
+    // PLAIN PIN, not a fix pin: this mount already renders the shared
+    // SettingsSelect (the selects A release shipped it), so there is no
+    // fixing commit and no red proof — this test travels green from birth.
+    // Own fixture (round-2 scope note, PM condition 6a): a catalog provider
+    // carrying `regions`, opened key-entry flow.
+    const t = transportG1()
+    t.on('GET', '/providers', () => jsonG1([{ ...providersG1[0], id: 'amazon-bedrock', name: 'amazon-bedrock', display_name: 'Amazon Bedrock' }]))
+    t.on('GET', '/providers/catalog', () => jsonG1({ ...catalogG1, providers: [{ ...catalogG1.providers[0],
+      id: 'amazon-bedrock', name: 'Amazon Bedrock', company: 'Amazon Bedrock', region: 'us-east-1',
+      regions: [{ id: 'us-east-1', group: 'us' }, { id: 'eu-central-1', group: 'eu' }],
+    }] }))
+    sectionG1('providers')
+    await userEvent.click(await screen.findByTestId('configure-btn-amazon-bedrock'))
+    const awsRegion = await screen.findByTestId('aws-region-input-amazon-bedrock')
+    assertSettingsSelectLook(awsRegion, 'AWS region (Providers key entry)')
+    // The AWS region options are the catalog rows themselves (exact strings).
+    const options = Array.from(awsRegion.querySelectorAll('option'))
+    expect(options.map((option) => option.textContent)).toEqual(['us-east-1', 'eu-central-1'])
+  })
+})
+
+describe('F60 — SettingRow puts its switch at the right edge of the row (steer-3 PM decision)', () => {
+  it('the Preview server and Keep forever rows show the label left and the switch on the right edge', async () => {
+    // Oracle: audit2.txt F60 — "Switch position … under the label on the left
+    // in Gateway and Data"; SettingRow (SaveBar) is fixed in one place, and
+    // the same SettingRow backs Gateway's Preview server and Data & retention's
+    // Keep forever rows. Security Auto-approve is a hand-built Card that
+    // already sits right — not part of this test.
+    for (const [section, label] of [
+      ['gateway', 'Preview server'],
+      ['data', 'Keep forever'],
+    ] as const) {
+      await mountSection(section)
+      const labelEl = await screen.findByText(label)
+      // The SettingField row: one flex justify-between line whose first child
+      // is the label block and whose last child is the control slot — the
+      // switch sits on the row's right edge. A stacked (under-the-label)
+      // layout has no such row at all.
+      const rowDiv = labelEl.closest('div.flex.items-start.justify-between') as Element | null
+      expect(
+        rowDiv,
+        `F60: audit — the ${label} switch hung under its label on the left; SettingRow must show the label left and the switch on the right edge of one row`,
+      ).not.toBeNull()
+      const switchEl = rowDiv!.querySelector('[role="switch"]')
+      expect(switchEl, `instrument: the ${section} ${label} row must render a kit Switch`).not.toBeNull()
+      expect(
+        rowDiv!.firstElementChild!.textContent ?? '',
+        `F60: the ${label} row must lead with its label`,
+      ).toContain(label)
+      expect(
+        rowDiv!.lastElementChild!.contains(switchEl!),
+        `F60: the ${label} switch must sit in the row's right slot`,
+      ).toBe(true)
+      cleanup()
+    }
+  })
 })
 
 describe('F60 — "Add key" is one control with one look', () => {
@@ -187,14 +245,32 @@ describe('F60 — "Add key" is one control with one look', () => {
 })
 
 describe('F60 — "Advanced (custom list)" is a real control, not plain bold text', () => {
-  it('the disclosure trigger carries aria-expanded and the kit Button sizing (no link flattening)', async () => {
+  it('the disclosure trigger carries aria-expanded and the kit ghost-sm Button look (no link flattening)', async () => {
+    // W2 (FE second look, round 3b): the old p-0 AND h-auto check passed a
+    // plain variant="link" Button — tailwind-merge drops h-auto when the
+    // size's h-8 wins, so only p-0 stayed and the AND was false. The link
+    // flattening is therefore caught by OR (p-0, h-auto, or the link
+    // variant's underline-offset-4), and the real shipped look is pinned:
+    // the kit ghost variant at size sm (the 5e582e6d2d fix).
     await mountSection('sandbox')
     const trigger = await screen.findByRole('button', { name: 'Advanced (custom list)' })
     expect(trigger).toHaveAttribute('aria-expanded')
-    const flattened = hasToken(trigger, 'p-0') && hasToken(trigger, 'h-auto')
+    const flattened =
+      hasToken(trigger, 'p-0') || hasToken(trigger, 'h-auto') || hasToken(trigger, 'underline-offset-4')
     expect(
       flattened,
-      'F60: audit — "Advanced (custom list)" reads as plain bold text; the disclosure trigger must keep the kit Button look (padding and height), not a p-0/h-auto link flattening',
+      'F60: audit — "Advanced (custom list)" reads as plain bold text; the disclosure trigger must keep the kit Button look (padding and height), never the link flattening (p-0, h-auto, or the link variant’s underline-offset-4 — tailwind-merge drops h-auto against the size’s h-8, so a variant="link" Button shows exactly p-0 + underline-offset-4)',
     ).toBe(false)
+    // The real ghost-sm look (ui/button.tsx size sm + variant ghost): the sm
+    // height and type tokens, and the ghost hover — not the link style.
+    expect(hasToken(trigger, 'h-8'), 'F60 (W2): the trigger keeps the kit sm size height (h-8)').toBe(true)
+    expect(
+      hasToken(trigger, 'text-[length:var(--type-utility-xs-size)]'),
+      'F60 (W2): the trigger keeps the kit sm size type token',
+    ).toBe(true)
+    expect(
+      hasToken(trigger, 'hover:bg-[var(--color-surface-2)]'),
+      'F60 (W2): the trigger wears the kit ghost variant hover (hover:bg-[var(--color-surface-2)]), not the link variant',
+    ).toBe(true)
   })
 })

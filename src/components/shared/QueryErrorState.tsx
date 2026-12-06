@@ -9,10 +9,12 @@
 // it appears: same icon, same copy style, same optional Retry affordance.
 //
 // Once forceLogout() begins, its synchronous flag suppresses actionable
-// error UI during the redirect. The global 401 handler first awaits a fresh
-// session-validity check, so this adapter does not suppress query errors
-// during that preceding validation window.
-import { isForceLoggingOut } from '@/lib/authLogout'
+// error UI during the redirect. While the global 401 handler awaits its
+// fresh session-validity check (#1096 FR-097), the state shows a loading
+// spinner instead; the error paints only if the check finds the sign-in valid
+// or cannot tell.
+import { isForceLoggingOut, useSignInCheckPending } from '@/lib/authLogout'
+import { Spinner } from '@/components/ui/spinner'
 import {
   QueryErrorState as QueryErrorStatePresentation,
   type QueryErrorStateProps,
@@ -27,8 +29,16 @@ export function QueryErrorState({
   testId,
   className,
 }: QueryErrorStateProps) {
+  const checkingSignIn = useSignInCheckPending()
   // Skip painting while a confirmed forced logout is in flight.
   if (isForceLoggingOut()) return null
+  if (checkingSignIn) {
+    return (
+      <div className="flex h-full w-full items-center justify-center p-[var(--space-4)]" data-testid={testId ? `${testId}-checking` : undefined}>
+        <Spinner label="Loading" />
+      </div>
+    )
+  }
 
   return <QueryErrorStatePresentation message={message} onRetry={onRetry} layout={layout} testId={testId} className={className} />
 }
