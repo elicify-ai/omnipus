@@ -37,6 +37,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +47,9 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/gorilla/websocket"
@@ -116,15 +122,94 @@ func (p *ho14GateProvider) openAll() {
 	p.gate = make(chan struct{})
 }
 
-// ho14ServeAndBind builds the production wiring (newIdleCancelServer), dials
-// one browser connection, mints the fixture chat (turn A runs inside the
-// model call) and binds the connection so it receives the session's hub
-// frames. Returns the pieces the tests read, including the loop for
-// transcript reads in failure messages.
+// ho14ServeAndBind is T3's server variant (its only caller): the production
+// wiring of the shared landed fixture newIdleCancelServer — which stays
+// untouched — PLUS the two pieces that fixture lacks and production wires at
+// boot (gateway_boot.go:818-825): a webchatChannel on handler.webchatCh, and
+// a consumer of msgBus.OutboundChan() that calls its Send for Channel
+// "webchat" — the role channels.Manager.dispatchOutbound plays in production
+// (pkg/channels/manager.go::dispatchOutbound). Without it the redirect's
+// not-run line sits in the bus buffer and no replay_message ever reaches the
+// attached tab (the lead's T3 ruling, 00:45Z; backend-lead diagnostic
+// zz_t3diag_test.go, log l4-t3-diag-1: pump=true ⇒ replays=1). The Manager
+// itself is not "simple" here (NewManager wants a secret bundle and a media
+// store), so the pump is the minimal faithful reader.
+// Returns the pieces the tests read, including the loop for transcript reads
+// in failure messages.
 func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, string, *agent.AgentLoop) {
 	t.Helper()
-	srv, cookie, al, _ := newIdleCancelServer(t, p)
-	_ = srv
+	home := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", home)
+	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
+	cookie, hash, err := middleware.MintSessionToken()
+	require.NoError(t, err, "SETUP: mint cookie + hash pair")
+	workspaceDir := filepath.Join(home, "workspace")
+	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
+	cfg := &config.Config{
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1", Port: 0,
+			Users: []config.UserConfig{{Username: sv22User, SessionTokenHash: config.BcryptHash(hash)}},
+		},
+		Agents: config.AgentsConfig{
+			Defaults: config.AgentDefaults{Home: workspaceDir, DefaultModel: config.DefaultModel{Model: "idle-cancel"}, MaxTokens: 4096},
+			List:     []config.AgentConfig{{ID: "mia", Home: workspaceDir}},
+		},
+		Sandbox: config.OmnipusSandboxConfig{Mode: config.SandboxModeOff},
+	}
+	msgBus := bus.NewMessageBus()
+	t.Cleanup(msgBus.Close)
+	al := mustAgentLoop(t, cfg, msgBus, p)
+	boot := session.NewBootEpochStore(home)
+	_, err = boot.Mint()
+	require.NoError(t, err, "SETUP: mint the boot epoch")
+	al.SetBootEpochStore(boot)
+	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))
+	al.SetSessionMessagingStores(session.NewMessageInboxStore(filepath.Join(home, "session_messages")), lifecycle)
+	setGatewaySteerCanceller(al, agent.NewSteerCanceller(lifecycle, al.SteerGenerationCancel).
+		SetRevivalStateWriter(al.WriteSteerRevivalState))
+	t.Cleanup(func() { gatewaySteerCancellers.Delete(al) })
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = al.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		cancelRun()
+		select {
+		case <-runDone:
+		case <-time.After(30 * time.Second):
+		}
+	})
+	time.Sleep(20 * time.Millisecond)
+	handler := newWSHandler(msgBus, al, "")
+	msgBus.SetStreamDelegate(handler)
+
+	// The production outbound wiring (gateway_boot.go:818-825) the shared
+	// fixture lacks, and its bus reader (manager.go::dispatchOutbound's role).
+	wch := newWebchatChannel(handler)
+	handler.webchatCh = wch
+	pumpCtx, stopPump := context.WithCancel(context.Background())
+	t.Cleanup(stopPump)
+	go func() {
+		for {
+			select {
+			case <-pumpCtx.Done():
+				return
+			case msg, ok := <-msgBus.OutboundChan():
+				if !ok {
+					return
+				}
+				if msg.Channel == "webchat" {
+					_ = wch.Send(context.Background(), msg)
+				}
+			}
+		}
+	}()
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	t.Cleanup(handler.Wait)
 	conn := dialIdleCancelBrowser(t, srv, cookie)
 	t.Cleanup(func() { _ = conn.Close() })
 	drainAdmissionOneShot(t, conn)
