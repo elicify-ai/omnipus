@@ -174,7 +174,16 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
   const install = useCallback(async (category: SkillCategory) => {
     if (!review || !source) return
     const revision = review.replaces_existing ? currentRevision(review.name) : undefined
-    const body: SkillInstallRequest = { ...source, review_id: review.review_id, category, ...(revision ? { revision } : {}) }
+    // The review said this replaces local changes, so pressing Install is the
+    // person's confirmation (SkillInstallReview.has_local_changes_to_replace:
+    // "installing needs replace_local_changes"; #2051 ruling 2026-12-06 03:28Z).
+    const body: SkillInstallRequest = {
+      ...source,
+      review_id: review.review_id,
+      category,
+      ...(revision ? { revision } : {}),
+      ...(review.has_local_changes_to_replace ? { replace_local_changes: true } : {}),
+    }
     setBusy(true)
     deadline.current = Date.now() + CONFIRM_WINDOW_MS
     try {

@@ -194,6 +194,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             category: install.review.suggested_category ?? null,
             verified: install.review.verified,
             verification: install.review.verification,
+            replacesLocalChanges: install.review.has_local_changes_to_replace,
             trust: trust === 'allow' || trust === 'deny' ? trust : 'ask',
           }}
           outcome={install.outcome}

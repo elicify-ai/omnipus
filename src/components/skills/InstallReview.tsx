@@ -30,6 +30,8 @@ export interface InstallReviewView {
   verified: boolean
   /** How the catalog lookup went (C-13); `unavailable` means it got no answer. */
   verification?: SkillInstallReview['verification']
+  /** The installed skill this replaces has local changes; Install replaces them (C-13). */
+  replacesLocalChanges?: boolean
   trust: TrustWord
 }
 
@@ -120,6 +122,11 @@ export function InstallReview({
       </div>
       {review.verification === 'unavailable' && (
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Not verified: the catalog did not answer.</p>
+      )}
+      {review.replacesLocalChanges && (
+        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          {`The installed ${review.skillName} has local changes. Installing replaces them; they stay in the version history.`}
+        </p>
       )}
       {missingCategory && (
         <p id={errorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">Choose a category.</p>
