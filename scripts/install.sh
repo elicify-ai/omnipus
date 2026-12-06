@@ -533,19 +533,18 @@ fi
 
 # ── The System Library list: Chrome's host libraries and fonts ────────────
 # The system packages Chrome-for-Testing needs to start, plus fonts (the
-# deb/rpm packages depend on the same list; LibreOffice is not on it,
-# founder 5 Dec 2026). The block below is a verbatim copy of
-# scripts/office-pack/libreoffice-host-libs.env — this script is fetched
-# on its own, so it cannot read that file; CI's
-# scripts/check-office-host-libs-sync.sh fails when the two differ. Entries
+# deb/rpm packages depend on the same list, founder 5 Dec 2026). The block
+# below is a verbatim copy of scripts/office-pack/chrome-host-libs.env —
+# this script is fetched on its own, so it cannot read that file; CI's
+# scripts/check-chrome-host-libs-sync.sh fails when the two differ. Entries
 # with "|" are package-name alternatives across distribution releases (e.g.
 # Ubuntu 24.04's t64 names): the first one apt knows is installed.
-# BEGIN libreoffice-host-libs
-OFFICE_DEB_LIBS="libasound2t64|libasound2 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libcairo2 libcups2t64|libcups2 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
-OFFICE_DEB_RECOMMENDS="fonts-liberation"
-OFFICE_RPM_LIBS="alsa-lib atk at-spi2-atk at-spi2-core cairo cups-libs dbus-libs expat mesa-libgbm glib2 nspr nss pango systemd-libs libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr"
-OFFICE_RPM_RECOMMENDS="liberation-fonts"
-# END libreoffice-host-libs
+# BEGIN chrome-host-libs
+CHROME_DEB_LIBS="libasound2t64|libasound2 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libcairo2 libcups2t64|libcups2 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
+CHROME_DEB_RECOMMENDS="fonts-liberation"
+CHROME_RPM_LIBS="alsa-lib atk at-spi2-atk at-spi2-core cairo cups-libs dbus-libs expat mesa-libgbm glib2 nspr nss pango systemd-libs libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr"
+CHROME_RPM_RECOMMENDS="liberation-fonts"
+# END chrome-host-libs
 if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
   run_root() {
     if [ "$(id -u)" -ne 0 ]; then sudo "$@"; else "$@"; fi
@@ -553,7 +552,7 @@ if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
   if command -v apt-get >/dev/null 2>&1; then
     # Entries none of whose alternatives is installed yet.
     MISSING=""
-    for entry in $OFFICE_DEB_LIBS $OFFICE_DEB_RECOMMENDS; do
+    for entry in $CHROME_DEB_LIBS $CHROME_DEB_RECOMMENDS; do
       have=0
       for alt in $(printf '%s' "$entry" | tr '|' ' '); do
         if dpkg -s "$alt" >/dev/null 2>&1; then have=1; break; fi
@@ -579,7 +578,7 @@ if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
     fi
   elif command -v dnf >/dev/null 2>&1; then
     set --
-    for lib in $OFFICE_RPM_LIBS $OFFICE_RPM_RECOMMENDS; do
+    for lib in $CHROME_RPM_LIBS $CHROME_RPM_RECOMMENDS; do
       rpm -q "$lib" >/dev/null 2>&1 || set -- "$@" "$lib"
     done
     if [ "$#" -gt 0 ]; then
