@@ -162,6 +162,14 @@ func assertSelfServeGuidance(t *testing.T, text string) {
 		t.Fatalf("missing Omnipus document runtime section: %s", text)
 	}
 	runtimeLower := strings.ToLower(text[idx:])
+	// H1 ruling, cause 2(a), and PE-H1: assert the loaded runtime guidance,
+	// not the portable skill body or the production source file.
+	if !strings.Contains(text[idx:], "script file in your workspace") {
+		t.Fatalf("H1 guidance must teach the workspace script-file alternative: %s", text[idx:])
+	}
+	if !strings.Contains(text[idx:], "python3 <file>") {
+		t.Fatalf("H1 guidance must show how to run that script file: %s", text[idx:])
+	}
 	for _, banned := range []string{"ecosystem", "structured dependencies"} {
 		if strings.Contains(runtimeLower, banned) {
 			t.Fatalf("appended guidance must not carry the retired %q request wording: %s", banned, text)

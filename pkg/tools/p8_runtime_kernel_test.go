@@ -2,12 +2,13 @@
 
 package tools
 
-// P8 §8.3 T-RT-11/12. Boot confinement is isolated in a self-exec process.
+// P8 §8.3 T-RT-11/12 and H1 ruling T-RT-13. Boot confinement is isolated in a self-exec process.
 // The dedicated p8native lane must install the native component first.
 // No skip or host-interpreter fallback when the native component is missing.
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +23,10 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/stretchr/testify/require"
 )
+
+// H1 ruling amended by founder Q28 A, 2026-12-06 10:28Z. This literal is
+// independent of ProbeArgv; keep the exact command in one constant per file.
+const p8KernelExpectedProbeCommand = "python -P -s -m omnipus_document_probe --format all"
 
 func p8IsolateKernel(t *testing.T, row string, body func()) {
 	t.Helper()
@@ -72,7 +77,81 @@ func p8KernelLimits(t *testing.T, tool *ExecTool, ctx context.Context, layout do
 	return sandbox.Limits{WorkspaceDir: tool.workingDir, TimeoutSeconds: 30, KernelPolicy: policy}
 }
 
+// Prepare before installing the boot sandbox (Linux confines this process).
+// Parent permissions permit the write; the child must be denied by the kernel.
+func p8PrepareH1KernelControl(t *testing.T, tool *ExecTool, layout documentruntime.Layout) string {
+	t.Helper()
+	marker := filepath.Join(layout.Prefix, "h1-kernel-write-control.txt")
+	require.NoError(t, os.WriteFile(marker, []byte("parent-write-control"), 0600))
+	script := fmt.Sprintf(`from pathlib import Path
+try:
+    Path(%q).write_text("child-mutated", encoding="utf-8")
+except PermissionError:
+    print("P8-H1-KERNEL-WRITE-DENIED")
+else:
+    raise SystemExit("BLOCKED: document prefix was writable; kernel did not confine")
+`, marker)
+	require.NoError(t, os.WriteFile(filepath.Join(tool.workingDir, "h1_kernel_control.py"), []byte(script), 0600))
+	return marker
+}
+
+func p8H1ProbeViaAutoExec(t *testing.T, suffix string) {
+	t.Helper()
+	packaged := p8NativeDocuments(t)
+	tool, ctx, human := p8BlindFixture(t, 0)
+	// An accidental approval must not turn this into an approved success.
+	human.approve = false
+	require.False(t, tool.godMode, "T-RT-13 requires the ordinary sandbox path")
+	require.Equal(t, ShellModeAuto, tool.shellMode.ResolveShellMode(ctx, "agent-1", "session-1"))
+	home := os.Getenv("OMNIPUS_HOME")
+	layout, err := documentruntime.ResolveLayout(home, documentruntime.ManifestRevision, "mia")
+	require.NoError(t, err)
+	layout.Packaged = packaged
+	_, err = documentruntime.ProvisionFirstParty(layout)
+	require.NoError(t, err)
+	tool.SetDocumentRuntime(layout)
+	tool.SetDocumentWriters(func() []component.WriteRoot { return nil })
+	marker := p8PrepareH1KernelControl(t, tool, layout)
+	p8InstallKernel(t, home)
+
+	// Drive this instrument through Execute too: a permissive/fake sandbox
+	// must not be mistaken for a successful native-kernel test.
+	control := tool.Execute(ctx, map[string]any{"command": "python3 h1_kernel_control.py"})
+	require.Empty(t, human.requests, "BLOCKED: kernel instrument unexpectedly requested approval")
+	require.False(t, control.IsError, "BLOCKED: real-kernel instrument failed: %s", control.ForLLM)
+	require.NotNil(t, control.ExitCode)
+	require.Equal(t, 0, *control.ExitCode)
+	require.Equal(t, "P8-H1-KERNEL-WRITE-DENIED", strings.TrimSpace(control.ForLLM))
+	data, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, "parent-write-control", string(data))
+	t.Log("T-RT-13 instrument: real ExecTool child denied a parent-permitted prefix write")
+
+	// The input is what the product actually publishes. On the unfixed
+	// candidate the pipe must expose the old protected-manifest operand;
+	// using the final literal here would only exercise its old argparse error.
+	command := strings.Join(documentruntime.ProbeArgv(layout), " ") + suffix
+	result := tool.Execute(ctx, map[string]any{"command": command, "timeout_seconds": float64(60)})
+	t.Logf("T-RT-13 command=%q result=%s", command, result.ForLLM)
+	require.Empty(t, human.requests, "T-RT-13: published probe variant must not request approval")
+	require.False(t, result.IsError, "T-RT-13: no guard/pre-flight refusal or probe error: %s", result.ForLLM)
+	require.NotNil(t, result.ExitCode, "a guard refusal is not a completed probe")
+	require.Equal(t, 0, *result.ExitCode)
+	var report map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.ForLLM), &report))
+	require.Equal(t, true, report["ok"], "T-RT-13: successful shell/pipe exit alone is not document readiness")
+	require.Empty(t, tool.approvalGrants.AllPathGrants(), "probe must not acquire a filesystem widening")
+}
+
 func TestP8DocumentRuntimeKernel(t *testing.T) {
+	for _, tc := range []struct{ row, suffix string }{
+		{"T-RT-13_published_probe_Auto_ExecTool_no_approval", ""},
+		{"T-RT-13_piped_probe_Auto_ExecTool_no_approval", " 2>&1 | head -60"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			p8IsolateKernel(t, tc.row, func() { p8H1ProbeViaAutoExec(t, tc.suffix) })
+		})
+	}
 	t.Run("T-RT-11_packaged_probe_and_unrelated_PATH_identity", func(t *testing.T) {
 		p8IsolateKernel(t, "T-RT-11_packaged_probe_and_unrelated_PATH_identity", func() {
 			packaged := p8NativeDocuments(t)
@@ -86,7 +165,7 @@ func TestP8DocumentRuntimeKernel(t *testing.T) {
 			lim := p8KernelLimits(t, tool, ctx, layout)
 			env := documentruntime.ChildEnvironment(sandbox.ScrubGatewayEnv(), layout)
 			argv := documentruntime.ProbeArgv(layout)
-			require.Equal(t, []string{"python", "-m", "omnipus_document_probe", "--manifest", layout.Manifest, "--format", "all"}, argv)
+			require.Equal(t, strings.Fields(p8KernelExpectedProbeCommand), argv, "H1/Q28 A exact published probe")
 			// ExecTool/sandbox.Run's shell path resolves PATH in the child, not
 			// Go exec.LookPath in the uncomposed parent environment.
 			quoted := make([]string, len(argv))
