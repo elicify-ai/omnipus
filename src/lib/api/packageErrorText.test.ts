@@ -5,7 +5,7 @@
 // file name from details.
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api-error'
-import { packageErrorTextFor, packageServerErrorText } from './packages'
+import { packageErrorTextFor, packageServerErrorText, unexplainedAnswerText } from './packages'
 
 // The exact spec texts (the client map's expected content, asserted row by
 // row — RED: the stub map is empty and the function throws).
@@ -90,15 +90,22 @@ describe('packageErrorTextFor — the UI text for codes', () => {
   })
 })
 
-// Oracle: CA rulings 128/132 and spec-b1-page-one-agent.md UI text row / test 18.
-// Only an unrecognised code selects CA128; no-code answers remain Unknown.
+// Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 582–587, 634–639, 701–703.
+// Founder Q1 A: /workspace/omnipus-coordination/decisions/2026-12-06-founder-1094-wording-q1-q2.md line 6.
+// R2 oracle repair: retain exact equality; the approved two lines replace the old sentence.
 describe('packageServerErrorText — unknown-code answers (CA128)', () => {
-  // CA132: the code, not the 403/503 status class, selects the status sentence.
-  it.each([403, 503])('an unknown code with empty error text at status %i gives the exact status sentence', (status) => {
+  // BDD: Given an unknown code and empty text, When the helper reads the answer,
+  // Then both approved lines carry the actual status, never a fixed 503 or an empty message.
+  it.each([
+    [403, 'The answer did not say what went wrong.\nStatus 403.'],
+    [503, 'The answer did not say what went wrong.\nStatus 503.'],
+    [418, 'The answer did not say what went wrong.\nStatus 418.'],
+  ] as const)('an unknown code with empty error text at status %i gives the exact two lines', (status, expected) => {
     const error = new ApiError(status, undefined, { code: 'some_future_code', body: JSON.stringify({ code: 'some_future_code', error: '' }) })
-    const expected = `Omnipus answered with an error it did not explain (status ${status}).`
 
-    expect(packageServerErrorText(error, 'import'), 'CA128: an HTTP answer without server text is never empty or a connection failure').toBe(expected)
+    expect(packageServerErrorText(error, 'import'), 'CA150 Q-B1: the decoder returns both lines from the one helper').toBe(expected)
+    expect(unexplainedAnswerText(status), 'CA150 Q-B1: the shared helper owns both exact lines').toBe(expected)
+    expect(packageServerErrorText(error, 'export'), 'CA141(c): Review uses the same two-line fallback').toBe(expected)
   })
 
   it('an unknown code with server text preserves that exact text instead of the status fallback', () => {
@@ -115,7 +122,8 @@ describe('packageServerErrorText — unknown-code answers (CA128)', () => {
 // Oracle: CA132(2), B1 "Apply outcome classes" / "unknown upload answer":
 // no code means no evidence Omnipus answered, so leave the caller's Unknown text.
 describe('packageServerErrorText — no-code answers stay Unknown (CA132)', () => {
-  it.each([403, 503])('no code and an empty body at status %i leave the Unknown text to the caller', (status) => {
+  // Traces to: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 582–587, 637, 703.
+  it.each([403, 502, 503, 504])('no code and an empty body at status %i leave the Unknown text to the caller', (status) => {
     const error = new ApiError(status, undefined, { body: '' })
 
     expect(packageServerErrorText(error, 'import'), 'CA132(2): do not invent an Omnipus answer from an uncoded status').toBe(undefined)
