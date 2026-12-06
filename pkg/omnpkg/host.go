@@ -207,7 +207,10 @@ type ReceiptLog interface {
 }
 
 // Decision is the person's choice for one bundle item (PackageImportDecision).
+// Ref is the bundle ref the choice is for (CA ruling 147 Q2): the gateway
+// copies the wire list into []Decision and CheckDecisions keys it by Ref.
 type Decision struct {
+	Ref      string
 	Action   string // add, replace, merge
 	TargetID string
 }
