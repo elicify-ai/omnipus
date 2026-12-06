@@ -66,6 +66,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/docextract"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/preview"
@@ -214,6 +215,28 @@ func managedChromePath(home string) string {
 	return filepath.Join(home, "browser", "chromium", "131.0.6778.108", "chrome-linux64", "chrome")
 }
 
+// managedLayoutIsRuntimeTier says whether the managed-download layout is a
+// place the runtime looks for Chrome on this machine. Chrome-for-testing
+// ships a Linux build for amd64 only, so on linux/arm64 the runtime never
+// scans the managed layout (browser installer.go::cftPlatform refuses that
+// platform). Written here as a fixed platform fact, independent of the
+// product, so a product break of managed discovery on amd64 still fails.
+func managedLayoutIsRuntimeTier() bool {
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
+}
+
+// chromeDoublePath is where a test plants its Chrome double: the managed
+// layout where that is a runtime tier, otherwise the operator's documented
+// tools.browser.exec_path (installOfficeRenderer configures it to this same
+// path). Both are real resolution tiers; the render pipeline after
+// resolution is the same.
+func chromeDoublePath(home string) string {
+	if managedLayoutIsRuntimeTier() {
+		return managedChromePath(home)
+	}
+	return filepath.Join(home, "configured-chrome", "chrome")
+}
+
 // renderContext carries a transcript session id like the turn engine's, so
 // the stored thumbnails take the session uploads path (testContext's shape in
 // the internal package).
@@ -230,13 +253,20 @@ func renderContext(t *testing.T) context.Context {
 // gateway's full SPA handler with its per-path policies is covered by the
 // gateway's own embed tests. The install is process-global: uninstalled at
 // cleanup so the package's no-renderer rows keep the world they assume.
-func installOfficeRenderer(t *testing.T) {
+// Where the managed layout is not a runtime tier, the renderer's config
+// carries tools.browser.exec_path = chromeDoublePath(home).
+func installOfficeRenderer(t *testing.T, home string) {
 	t.Helper()
 	host := http.FileServer(http.FS(fstest.MapFS{
 		"office-render.html": &fstest.MapFile{Data: []byte("<!doctype html><html><body>office render host page</body></html>")},
 	}))
+	var cfg *config.Config
+	if !managedLayoutIsRuntimeTier() {
+		cfg = &config.Config{}
+		cfg.Tools.Browser.ExecPath = chromeDoublePath(home)
+	}
 	preview.SetOfficeRenderer(browser.NewOfficeRenderer(
-		func() (browser.BrowserConfig, error) { return browser.OfficeRenderBrowserConfig(nil) },
+		func() (browser.BrowserConfig, error) { return browser.OfficeRenderBrowserConfig(cfg) },
 		host,
 	))
 	t.Cleanup(func() { preview.SetOfficeRenderer(nil) })
@@ -292,19 +322,20 @@ func buildFakeChrome(t *testing.T) string {
 
 // installFakeChromeDouble places the compiled double at the ADR-052 managed
 // layout under the service home — exactly where a real managed Chromium
-// lives — with its script file beside it, and returns the CDP log path. A
-// non-Linux pod has no managed-layout double shape to stand in (posix paths,
+// lives — with its script file beside it, and returns the CDP log path. On
+// Linux where the managed layout is no runtime tier (arm64) it goes to the
+// configured exec path instead (chromeDoublePath). A non-Linux pod has no managed-layout double shape to stand in (posix paths,
 // chrome-linux64 layout), so the caller says so rather than pretending.
 func installFakeChromeDouble(t *testing.T, home, bin, format string, pages int) string {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("linux managed-layout browser double (chrome-linux64 layout)")
 	}
-	target := managedChromePath(home)
+	target := chromeDoublePath(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
 	data, err := os.ReadFile(bin)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(target, data, 0o755), "the double installs at the managed layout")
+	require.NoError(t, os.WriteFile(target, data, 0o755), "the double installs at the managed layout (or the configured exec path where the managed layout is no runtime tier)")
 	cdpLog := filepath.Join(t.TempDir(), "fake-cdp.log")
 	script, err := json.Marshal(fakeChromeScript{Log: cdpLog, HostPage: true, Format: format, Pages: pages})
 	require.NoError(t, err)
@@ -364,7 +395,7 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
-			installOfficeRenderer(t)
+			installOfficeRenderer(t, home)
 			bin := buildFakeChrome(t)
 			cdpLog := installFakeChromeDouble(t, home, bin, tc.doubleFormat, tc.doublePages)
 
@@ -474,13 +505,13 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 func TestPreviewDocument_OfficeXlsx_RendererFailedWhenHostPageReportsFailed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	installOfficeRenderer(t)
+	installOfficeRenderer(t, home)
 	bin := buildFakeChrome(t)
 	cdpLog := installFakeChromeDouble(t, home, bin, "xlsx", 1)
 	// Re-script the double: the page reports "failed" for the render input.
 	failScript, err := json.Marshal(fakeChromeScript{Log: cdpLog, HostPage: true, Format: "xlsx", Pages: 1, PageFails: true})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(managedChromePath(home)), "fakechrome.script.json"), failScript, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(chromeDoublePath(home)), "fakechrome.script.json"), failScript, 0o600))
 	svc := newStage2TestService(t, home)
 	ws := t.TempDir()
 	data := makeStage2Xlsx(t, "Revenue", "Total")
@@ -550,14 +581,14 @@ func TestPreviewDocument_OfficeXlsx_RendererFailedWhenHostPageReportsFailed(t *t
 func TestPreviewDocument_OfficeChromeCrash_LaunchFailureIsHonestRendererFailed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	installOfficeRenderer(t)
+	installOfficeRenderer(t, home)
 
 	// A double that survives the resolver's --version probe (so resolution
 	// succeeds and the branch proceeds to a real launch) and then dies before
 	// speaking CDP. If it failed the probe too, the answer would be
 	// browser_missing — the missing-renderer cause this row must stay
 	// distinct from.
-	target := managedChromePath(home)
+	target := chromeDoublePath(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
 	crashDouble := "#!/bin/sh\n" +
 		"if [ \"$1\" = \"--version\" ]; then echo \"FakeChrome/131.0.6778.108\"; exit 0; fi\n" +
@@ -611,7 +642,7 @@ func TestPreviewDocument_OfficeChromeCrash_LaunchFailureIsHonestRendererFailed(t
 func TestPreviewDocument_OfficeXlsx_AgentPictureCarriesCellSheetAndPageMetadata(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
-	installOfficeRenderer(t)
+	installOfficeRenderer(t, home)
 	bin := buildFakeChrome(t)
 	cdpLog := installFakeChromeDouble(t, home, bin, "xlsx", 2)
 	// Re-script the double with the two sheets' facts (same file the
@@ -624,7 +655,7 @@ func TestPreviewDocument_OfficeXlsx_AgentPictureCarriesCellSheetAndPageMetadata(
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(managedChromePath(home)), "fakechrome.script.json"), script, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(chromeDoublePath(home)), "fakechrome.script.json"), script, 0o600))
 
 	svc := newStage2TestService(t, home)
 	store := media.NewFileMediaStoreWithCleanup(media.MediaCleanerConfig{Enabled: true, MaxAge: time.Nanosecond, Interval: time.Hour})
