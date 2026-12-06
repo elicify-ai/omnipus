@@ -197,7 +197,7 @@ Once stage 2's gates pass, every piece of LibreOffice leaves the product: the co
 | T3.2 | Contract tests: generated types regenerated; `verify-contracts` green; no office-pdf operation or codes | contract | R3.4 |
 | T3.3 | Existing PDF preview suites unchanged and green (the renderer, extract-text, cache, clamp, encryption tests) | unit/integration | R3.14 |
 | T3.4 | Stage-2 Office picture suites green without LibreOffice installed on the test machine | integration | R3.15 |
-| T3.5 | Installer test (`scripts/install_test.bats`): office download/flag/host-libs assertions removed; pdfium assertions keep passing | integration | R3.7 |
+| T3.5 | Installer test (`scripts/install_test.bats`): office download and flag assertions removed; host-libs assertions renamed and kept (they prove Chrome's packages are installed); pdfium assertions keep passing | integration | R3.7 |
 | T3.6 | Release contents check green on a build with no office artifacts (`check-release-contents_test.bats` updated) | integration | R3.9 |
 | T3.7 | Packaging dry run green on all platforms (the stage-3 gate; Docker smoke becomes renderer-only) | e2e/packaging | R3.7, R3.8, R3.9 |
 | T3.8 | Docs audit by `docs-verifier` against the landed code | review | R3.11, R3.12 |
@@ -305,7 +305,7 @@ Method: case-insensitive sweep for `soffice|libreoffice` over the tree at `f5fa9
 | `pkg/api/generated/office_pdf_route_contract_test.go` | Generated-contract test for the route | Regenerated away with the operation |
 | `src/components/library/preview/LibraryPdfPreview.test.tsx`, `src/components/library/preview/LibraryPdfPreview.office-wording-2035.test.tsx`, `src/components/library/preview/libraryPreviewKind.test.ts` | SPA preview tests incl. office wording | Stage 1 rewrites the office branch; stage 3 removes any remaining office-pdf wording |
 | `src/lib/api/library.office-pdf.test.ts` | SPA office-pdf client tests | Deleted with the client (stage 3, after stage 1 stops using it) |
-| `scripts/check-office-host-libs-sync.test.sh`, `scripts/release/check-release-contents_test.bats`, `scripts/install_test.bats` | The scripts' own test packs | Updated/deleted with their scripts (R3.7–R3.9) |
+| `scripts/check-office-host-libs-sync.test.sh`, `scripts/release/check-release-contents_test.bats`, `scripts/install_test.bats` | The scripts' own test packs | Updated with their scripts (R3.7–R3.9); the host-libs sync script and its test are renamed and kept |
 
 ### C.5 Docs and records
 
