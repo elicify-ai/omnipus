@@ -246,6 +246,9 @@ func TestOfficeChromeProgramCheck_SurvivorM10NoFallbackAfterRefusal(t *testing.T
 			name = "unsafe_PATH_refusal_is_final"
 		}
 		t.Run(name, func(t *testing.T) {
+			if !candidate && runtime.GOOS == "linux" && runtime.GOARCH == "arm64" {
+				t.Skip("does not apply on linux/arm64: the version check runs only for a downloaded Chrome and there is no downloadable Chrome build for linux/arm64; #2131, review by 20 Dec 2026 (founder 6 Dec 2026)")
+			}
 			f, _ := ad4SurvivorFixture(t, double)
 			_, fallbackMarker := ad4SurvivorChrome(t, f, f.root, "chrome")
 			path := t.TempDir()
