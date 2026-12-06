@@ -137,9 +137,17 @@ func parseManifest(raw []byte) (*Manifest, error) {
 	if m.FormatVersion == 1 && m.Scope == ScopeCustom {
 		m.Scope = ScopeAgents
 	}
-	for _, el := range m.Elements {
+	for i := range m.Elements {
+		el := &m.Elements[i]
 		if el.Type != ElementTypeAgent {
 			continue
+		}
+		// CA ruling 151 Q1: an agent element written without a ref (formats 1
+		// and 2) gets "<type>:<source_id>", the rule checkManifestRefs applies
+		// to format 3 (elementRef), so every reader (CheckDecisions, the plan
+		// digest, the kinds) sees one value. The package file is not changed.
+		if el.Ref == "" {
+			el.Ref = elementRef(*el)
 		}
 		if el.Schema > AgentSchemaVersion {
 			return nil, newErr(CodeElementSchemaTooNew, "element", el.SourceID, "schema", fmt.Sprint(el.Schema))

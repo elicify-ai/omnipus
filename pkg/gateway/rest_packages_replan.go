@@ -215,37 +215,11 @@ func packageDigestAction(action string) bool {
 
 // needsPlanDigest is the contract's apply rule ("Required by the server for
 // replace and merge (400 plan_digest_required when absent); checked when sent
-// with new") and D8-4's consent per row: a resolved row, one the person can
-// decide (no owner), that is replace or merge also needs it. An owned part
-// follows its owner and is not resolved on its own: an owned work-files row
-// merges into an existing owner workspace even in mode new
-// (omnpkg planWorkItem), and counting it would refuse plain mode-new
-// imports (open CA question on D8-4).
+// with new"), CA ruling 151 Q2: modes replace and merge always need the
+// preview's plan_digest, mode new never does (in mode new every owner is
+// added, so no row changes data that already existed, D8-4).
 func (p *packageApplyRun) needsPlanDigest() bool {
-	if p.mode != string(gen.PackageImportApplyRequestModeNew) {
-		return true
-	}
-	for _, r := range p.planRows() {
-		if r.Owner == "" && (r.Action == omnpkg.ItemActionReplace || r.Action == omnpkg.ItemActionMerge) {
-			return true
-		}
-	}
-	return false
-}
-
-// packageDecisionElements gives omnpkg.CheckDecisions every manifest element
-// with its row Ref: an element written without a Ref (an agent element) gets
-// type + ":" + source_id, the rule the kinds use for their rows
-// (omnpkg readWorkspaceBundle, packageAgentRef).
-func packageDecisionElements(els []omnpkg.ManifestElement) []omnpkg.ManifestElement {
-	out := make([]omnpkg.ManifestElement, len(els))
-	copy(out, els)
-	for i := range out {
-		if out[i].Ref == "" {
-			out[i].Ref = out[i].Type + ":" + out[i].SourceID
-		}
-	}
-	return out
+	return p.mode != string(gen.PackageImportApplyRequestModeNew)
 }
 
 // checkPlanDigest compares the plan_digest an apply sent with the plan
