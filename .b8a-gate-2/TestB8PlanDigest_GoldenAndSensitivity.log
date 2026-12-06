@@ -1,0 +1,45 @@
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/golden_all_five_fields_including_empty
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/identical_inputs
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/reversed_row_arrival_order
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/unrelated_install_state
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=edbd8228f8fc6987abb45d9d58c97a882f544dc4503856794a3fb95abd112832
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/mode_merge
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/decision_action_add
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/target_id_w2
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/target_revision_r2
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/proposed_name_changed
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+=== RUN   TestB8PlanDigest_GoldenAndSensitivity/package_sha256_changed
+    b8_digest_test.go:30: CA145 canonical input={"package_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"replace","rows":[["agent:writer","replace","w1","r1",""],["workspace:studio","add","","","Studio (imported)"]]}; spec expected=different from golden
+    b8_digest_test.go:31: BLOCKED: PlanDigest and PlanDigestRow not implemented - required by B8T-02 / DB8-3 / CA145
+--- FAIL: TestB8PlanDigest_GoldenAndSensitivity (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/golden_all_five_fields_including_empty (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/identical_inputs (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/reversed_row_arrival_order (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/unrelated_install_state (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/mode_merge (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/decision_action_add (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/target_id_w2 (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/target_revision_r2 (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/proposed_name_changed (0.00s)
+    --- FAIL: TestB8PlanDigest_GoldenAndSensitivity/package_sha256_changed (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.025s
+FAIL

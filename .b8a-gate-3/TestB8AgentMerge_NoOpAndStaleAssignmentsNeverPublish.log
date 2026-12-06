@@ -1,0 +1,11 @@
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op
+    b8_raw_publication_test.go:216: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision
+    b8_raw_publication_test.go:216: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+--- FAIL: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish (0.00s)
+    --- FAIL: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op (0.00s)
+    --- FAIL: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agentstore	0.020s
+FAIL

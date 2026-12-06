@@ -1,0 +1,11 @@
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes
+    raw_restore_test.go:279: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives
+    raw_restore_test.go:279: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+--- FAIL: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit (0.00s)
+    --- FAIL: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes (0.00s)
+    --- FAIL: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agentstore	0.022s
+FAIL

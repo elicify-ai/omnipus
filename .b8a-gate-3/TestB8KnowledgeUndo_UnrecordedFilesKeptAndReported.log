@@ -1,0 +1,41 @@
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes
+    b8_knowledge_unverified_test.go:72: 
+        	Error Trace:	/workspace/wt/a-1094-b8a/pkg/omnpkg/b8_knowledge_unverified_test.go:72
+        	Error:      	Not equal: 
+        	            	expected: []string{"unverified_addition:workspace:src1/kb/u1.md"}
+        	            	actual  : []string{"unverified_addition:workspace:src1/kb/kb/u1.md"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,3 +1,3 @@
+        	            	 ([]string) (len=1) {
+        	            	- (string) (len=43) "unverified_addition:workspace:src1/kb/u1.md"
+        	            	+ (string) (len=46) "unverified_addition:workspace:src1/kb/kb/u1.md"
+        	            	 }
+        	Test:       	TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit
+    b8_knowledge_unverified_test.go:72: 
+        	Error Trace:	/workspace/wt/a-1094-b8a/pkg/omnpkg/b8_knowledge_unverified_test.go:72
+        	Error:      	Not equal: 
+        	            	expected: []string{"unverified_addition:workspace:src1/kb/u1.md"}
+        	            	actual  : []string{"unverified_addition:workspace:src1/kb/kb/u1.md"}
+        	            	
+        	            	Diff:
+        	            	--- Expected
+        	            	+++ Actual
+        	            	@@ -1,3 +1,3 @@
+        	            	 ([]string) (len=1) {
+        	            	- (string) (len=43) "unverified_addition:workspace:src1/kb/u1.md"
+        	            	+ (string) (len=46) "unverified_addition:workspace:src1/kb/kb/u1.md"
+        	            	 }
+        	Test:       	TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed
+--- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported (0.00s)
+    --- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes (0.00s)
+    --- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit (0.00s)
+    --- PASS: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.030s
+FAIL

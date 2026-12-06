@@ -1,0 +1,9 @@
+# Go functions over 240 code lines (blank and comment-only lines excluded)
+# scanned: 59 production funcs, 88 test funcs
+# reported: 0 production, 0 test (over the limit, or carrying an exception directive)
+
+## Production
+lines	file:line	name	kind	exception
+
+## Tests
+lines	file:line	name	kind	exception

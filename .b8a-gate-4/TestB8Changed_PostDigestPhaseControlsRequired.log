@@ -1,0 +1,25 @@
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired/phase_10
+    packages_b8_changed_test.go:20: Spec oracle: outside skill-file edit and unchanged-target control: 409 target_changed; refused step writes nothing; outside edit survives; earlier owned work rolls back. Proposed mutant: skip-phase-10-compare or recapture-live-expectation.
+    packages_b8_changed_test.go:21: BLOCKED: post-digest/pre-phase deterministic control not implemented - required by B8T-07 / DB8-4 / B8-S-07
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired/phase_20
+    packages_b8_changed_test.go:20: Spec oracle: agent AGENT.md-only edit and unchanged-target control: 409 target_changed; refused step writes nothing; outside edit survives; earlier owned work rolls back. Proposed mutant: skip-phase-20-compare or recapture-live-expectation.
+    packages_b8_changed_test.go:21: BLOCKED: post-digest/pre-phase deterministic control not implemented - required by B8T-07 / DB8-4 / B8-S-07
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired/phase_30
+    packages_b8_changed_test.go:20: Spec oracle: workspace instructions-only edit and unchanged-target control: 409 target_changed; refused step writes nothing; outside edit survives; earlier owned work rolls back. Proposed mutant: skip-phase-30-compare or recapture-live-expectation.
+    packages_b8_changed_test.go:21: BLOCKED: post-digest/pre-phase deterministic control not implemented - required by B8T-07 / DB8-4 / B8-S-07
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired/phase_40
+    packages_b8_changed_test.go:20: Spec oracle: workspace instructions edit before join/self-edge and unchanged control: 409 target_changed; refused step writes nothing; outside edit survives; earlier owned work rolls back. Proposed mutant: skip-phase-40-compare or recapture-live-expectation.
+    packages_b8_changed_test.go:21: BLOCKED: post-digest/pre-phase deterministic control not implemented - required by B8T-07 / DB8-4 / B8-S-07
+=== RUN   TestB8Changed_PostDigestPhaseControlsRequired/phase_60
+    packages_b8_changed_test.go:20: Spec oracle: workspace combined-state edit before member/line additions and unchanged control: 409 target_changed; refused step writes nothing; outside edit survives; earlier owned work rolls back. Proposed mutant: skip-phase-60-compare or recapture-live-expectation.
+    packages_b8_changed_test.go:21: BLOCKED: post-digest/pre-phase deterministic control not implemented - required by B8T-07 / DB8-4 / B8-S-07
+--- FAIL: TestB8Changed_PostDigestPhaseControlsRequired (0.00s)
+    --- FAIL: TestB8Changed_PostDigestPhaseControlsRequired/phase_10 (0.00s)
+    --- FAIL: TestB8Changed_PostDigestPhaseControlsRequired/phase_20 (0.00s)
+    --- FAIL: TestB8Changed_PostDigestPhaseControlsRequired/phase_30 (0.00s)
+    --- FAIL: TestB8Changed_PostDigestPhaseControlsRequired/phase_40 (0.00s)
+    --- FAIL: TestB8Changed_PostDigestPhaseControlsRequired/phase_60 (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/gateway	0.031s
+FAIL

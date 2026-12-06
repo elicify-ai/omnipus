@@ -1,0 +1,12 @@
+=== RUN   TestImportUnverified_OwnedItemOwnerForm
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/owned_work_files
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/missing_owner
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/ambiguous_owner
+=== RUN   TestImportUnverified_OwnedItemOwnerForm/empty_local_folder
+--- PASS: TestImportUnverified_OwnedItemOwnerForm (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/owned_work_files (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/missing_owner (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/ambiguous_owner (0.00s)
+    --- PASS: TestImportUnverified_OwnedItemOwnerForm/empty_local_folder (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	0.025s

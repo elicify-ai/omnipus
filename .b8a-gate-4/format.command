@@ -1,0 +1,1 @@
+COMMAND: gofmt -w pkg/gateway/packages_b8_harness_test.go pkg/gateway/packages_b8_matrix_test.go pkg/gateway/packages_b8_consent_test.go pkg/gateway/packages_b8_auth_test.go pkg/gateway/packages_b8_retention_test.go pkg/gateway/packages_b8_changed_test.go pkg/gateway/packages_b8_skill_outside_test.go pkg/gateway/packages_b8_autoundo_test.go

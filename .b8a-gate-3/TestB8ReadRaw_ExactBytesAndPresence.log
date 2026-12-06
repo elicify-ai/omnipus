@@ -1,0 +1,14 @@
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/absent
+    raw_restore_test.go:183: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_empty
+    raw_restore_test.go:183: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_bytes
+    raw_restore_test.go:183: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+--- FAIL: TestB8ReadRaw_ExactBytesAndPresence (0.00s)
+    --- FAIL: TestB8ReadRaw_ExactBytesAndPresence/absent (0.00s)
+    --- FAIL: TestB8ReadRaw_ExactBytesAndPresence/present_empty (0.00s)
+    --- FAIL: TestB8ReadRaw_ExactBytesAndPresence/present_bytes (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agentstore	0.025s
+FAIL

@@ -1,0 +1,11 @@
+=== RUN   TestB8AgentReplace_FieldRuleCoverage
+=== RUN   TestB8AgentReplace_FieldRuleCoverage/every_carried_field_has_one_rule
+    b8_agent_replace_test.go:56: BLOCKED: agentFieldRules and agentFieldRule not implemented - required by B8R-08a / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldRuleCoverage/fake_new_carried_field_is_rejected
+    b8_agent_replace_test.go:56: BLOCKED: agentFieldRules and agentFieldRule not implemented - required by B8R-08a / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_FieldRuleCoverage (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldRuleCoverage/every_carried_field_has_one_rule (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldRuleCoverage/fake_new_carried_field_is_rejected (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.026s
+FAIL

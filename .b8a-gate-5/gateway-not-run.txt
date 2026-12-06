@@ -1,0 +1,1 @@
+Gateway named tests NOT RUN: vet/compile failed; no runtime RED established.

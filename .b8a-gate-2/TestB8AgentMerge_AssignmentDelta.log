@@ -1,0 +1,17 @@
+=== RUN   TestB8AgentMerge_AssignmentDelta
+=== RUN   TestB8AgentMerge_AssignmentDelta/nothing_added
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=[] MCP=[]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+=== RUN   TestB8AgentMerge_AssignmentDelta/only_missing_names
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=["new"] MCP=["added"]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+=== RUN   TestB8AgentMerge_AssignmentDelta/duplicates_not_rebound
+    b8_agent_replace_test.go:119: S-03a/b target skills=[old shared], MCP=[retained shared]; expected delta skills=[] MCP=[]
+    b8_agent_replace_test.go:120: BLOCKED: mergeAgentAdds not implemented - required by B8T-03 / B8R-08c / CA145
+--- FAIL: TestB8AgentMerge_AssignmentDelta (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/nothing_added (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/only_missing_names (0.00s)
+    --- FAIL: TestB8AgentMerge_AssignmentDelta/duplicates_not_rebound (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.025s
+FAIL

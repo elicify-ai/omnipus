@@ -1,0 +1,6 @@
+=== RUN   TestB8RestoreExact_GuardRefusalWritesNothing
+    raw_restore_test.go:239: BLOCKED: ReadRaw / RawState / RawFile not implemented - required by B8T-04 / DB8-5 / CA145
+--- FAIL: TestB8RestoreExact_GuardRefusalWritesNothing (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/agentstore	0.026s
+FAIL

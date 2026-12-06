@@ -1,0 +1,12 @@
+# Go functions over 240 code lines (blank and comment-only lines excluded)
+# scanned: 3350 production funcs, 10760 test funcs
+# reported: 0 production, 3 test (over the limit, or carrying an exception directive)
+
+## Production
+lines	file:line	name	kind	exception
+
+## Tests
+lines	file:line	name	kind	exception
+329	task_occurrences_test.go:40	TestOccurrences_BucketingAndCaps	function	0
+322	task_occurrences_overlay_test.go:35	TestOccurrenceOverlay	function	0
+304	rest_tasks_occurrences_test.go:391	TestRestTasks_OccurrencesEndpoint	function	0

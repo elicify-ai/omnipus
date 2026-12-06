@@ -1,0 +1,8 @@
+# github.com/elicify-ai/omnipus/pkg/agentstore
+package github.com/elicify-ai/omnipus/pkg/agentstore
+	imports github.com/elicify-ai/omnipus/pkg/omnpkg from raw_restore_test.go
+	imports github.com/elicify-ai/omnipus/pkg/knowledge from kind_knowledge.go
+	imports github.com/elicify-ai/omnipus/pkg/tools from authoring_tools.go
+	imports github.com/elicify-ai/omnipus/pkg/agentstore from skill_turn_authority.go: import cycle not allowed in test
+FAIL	github.com/elicify-ai/omnipus/pkg/agentstore [setup failed]
+FAIL

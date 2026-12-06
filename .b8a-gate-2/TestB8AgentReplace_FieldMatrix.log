@@ -1,0 +1,129 @@
+=== RUN   TestB8AgentReplace_FieldMatrix
+=== RUN   TestB8AgentReplace_FieldMatrix/id
+    b8_agent_replace_test.go:47: B8R-08a target="w1" bundle="source" expected="w1"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/name
+    b8_agent_replace_test.go:47: B8R-08a target="Writer" bundle="writer" expected="Writer"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/type
+    b8_agent_replace_test.go:47: B8R-08a target="custom" bundle="custom" expected="custom"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/created_at
+    b8_agent_replace_test.go:47: B8R-08a target="2026-01-01T00:00:00Z" bundle="2026-02-01T00:00:00Z" expected="2026-01-01T00:00:00Z"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.kind
+    b8_agent_replace_test.go:47: B8R-08a target="native" bundle="external" expected="native"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.cli_path
+    b8_agent_replace_test.go:47: B8R-08a target="/local/worker" bundle="/bundle/worker" expected="/local/worker"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.cli_args
+    b8_agent_replace_test.go:47: B8R-08a target="--local" bundle="--bundle" expected="--local"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/subagents.executor.env_overrides
+    b8_agent_replace_test.go:47: B8R-08a target={"LOCAL":"credential-ref"} bundle={"BUNDLE":"other-ref"} expected={"LOCAL":"credential-ref"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/workspace
+    b8_agent_replace_test.go:47: B8R-08a target="studio" bundle="other" expected="studio"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle="bundle description" expected="bundle description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle={"provider":"p2","model":"m2"} expected={"provider":"p2","model":"m2"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/fallback_models
+    b8_agent_replace_test.go:47: B8R-08a target=["old"] bundle=["new"] expected=["new"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/max_tool_iterations
+    b8_agent_replace_test.go:47: B8R-08a target=7 bundle=9 expected=9
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/reasoning_effort
+    b8_agent_replace_test.go:47: B8R-08a target="low" bundle="high" expected="high"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/context_window_override
+    b8_agent_replace_test.go:47: B8R-08a target=4096 bundle=8192 expected=8192
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/memory_enabled
+    b8_agent_replace_test.go:47: B8R-08a target=true bundle=true expected=true
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/voice
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/figure
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/role
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/color
+    b8_agent_replace_test.go:47: B8R-08a target="local" bundle="bundle" expected="bundle"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/skills
+    b8_agent_replace_test.go:47: B8R-08a target=["old","shared"] bundle=["shared","new"] expected=["old","shared","new"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/tools.mcp.servers
+    b8_agent_replace_test.go:47: B8R-08a target=["retained","shared"] bundle=["shared","added"] expected=["retained","shared","added"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_omitted
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle=<absent> expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_null
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle=null expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/description_empty
+    b8_agent_replace_test.go:47: B8R-08a target="local description" bundle="" expected="local description"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_omitted
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle=<absent> expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_null
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle=null expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/model_empty
+    b8_agent_replace_test.go:47: B8R-08a target={"provider":"p1","model":"m1"} bundle={} expected={"provider":"p1","model":"m1"}
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/fallback_models_empty
+    b8_agent_replace_test.go:47: B8R-08a target=["old"] bundle=[] expected=["old"]
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/max_tool_iterations_zero
+    b8_agent_replace_test.go:47: B8R-08a target=7 bundle=0 expected=7
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_FieldMatrix/reasoning_effort_empty
+    b8_agent_replace_test.go:47: B8R-08a target="low" bundle="" expected="low"
+    b8_agent_replace_test.go:48: BLOCKED: replaceAgentRecord not implemented - required by B8T-03 / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_FieldMatrix (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/id (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/name (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/type (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/created_at (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.kind (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.cli_path (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.cli_args (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/subagents.executor.env_overrides (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/workspace (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/fallback_models (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/max_tool_iterations (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/reasoning_effort (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/context_window_override (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/memory_enabled (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/voice (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/figure (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/role (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/color (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/skills (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/tools.mcp.servers (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_omitted (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_null (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/description_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_omitted (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_null (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/model_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/fallback_models_empty (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/max_tool_iterations_zero (0.00s)
+    --- FAIL: TestB8AgentReplace_FieldMatrix/reasoning_effort_empty (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.024s
+FAIL

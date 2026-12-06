@@ -1,0 +1,81 @@
+=== RUN   TestB8AgentReplace_PolicyMatrix
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/deny_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=ask expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/ask_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=ask bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=deny expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=ask expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/allow_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow bundle=allow expected=allow
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/target_absent_ceiling_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=absent (ceiling ask) bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/bundle_absent
+    b8_agent_replace_test.go:88: B8R-08a effective target=deny bundle=absent expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/both_absent_ceiling_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=absent (ceiling ask) bundle=absent expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/unknown_carried_tool
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* deny bundle=mcp_new_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/always_ask_tool
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow (always-ask) bundle=allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/renamed_mcp
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_local_* deny bundle=mcp_source_read ask -> mcp_local_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/wildcard_deny_exact_ask
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* deny bundle=mcp_local_read ask expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/wildcard_ask_exact_allow
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_* ask bundle=mcp_local_read allow expected=ask
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/exact_deny_bundle_wildcard
+    b8_agent_replace_test.go:88: B8R-08a effective target=mcp_local_read deny bundle=mcp_* allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+=== RUN   TestB8AgentReplace_PolicyMatrix/global_ceiling_deny
+    b8_agent_replace_test.go:88: B8R-08a effective target=allow (ceiling deny) bundle=allow expected=deny
+    b8_agent_replace_test.go:89: BLOCKED: replaceAgentRecord real-resolver tightening not implemented - required by B8T-03 / DB8-2 / CA145
+--- FAIL: TestB8AgentReplace_PolicyMatrix (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/deny_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/ask_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_deny (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/allow_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/target_absent_ceiling_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/bundle_absent (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/both_absent_ceiling_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/unknown_carried_tool (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/always_ask_tool (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/renamed_mcp (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/wildcard_deny_exact_ask (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/wildcard_ask_exact_allow (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/exact_deny_bundle_wildcard (0.00s)
+    --- FAIL: TestB8AgentReplace_PolicyMatrix/global_ceiling_deny (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.028s
+FAIL

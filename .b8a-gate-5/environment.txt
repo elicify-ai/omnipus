@@ -1,0 +1,6 @@
+HEAVY_SLOT=remote
+CGO_ENABLED=0
+GOOS=linux
+PWD=/workspace/wt/a-1094-b8a
+start=2026-12-06T10:45:33Z
+input_head=a402ae71555a35ecfd9b41de13bf241e7ebc6dfd

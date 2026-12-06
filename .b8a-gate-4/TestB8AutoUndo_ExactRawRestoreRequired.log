@@ -1,0 +1,21 @@
+=== RUN   TestB8AutoUndo_ExactRawRestoreRequired
+=== RUN   TestB8AutoUndo_ExactRawRestoreRequired/noncanonical_entity
+    packages_b8_autoundo_test.go:18: Spec oracle: owned Replace then outside edit then later failure restores original entity/SOUL bytes exactly. Proposed mutant: canonicalize-automatic-restore.
+    packages_b8_autoundo_test.go:19: BLOCKED: agentstore.ReadRaw and agentstore.RestoreExact not implemented - required by B8T-08 / B8R-12a / B8-S-09; real gateway rollback fixture remains OPEN
+=== RUN   TestB8AutoUndo_ExactRawRestoreRequired/absent_agent_md
+    packages_b8_autoundo_test.go:18: Spec oracle: AGENT.md absent before Replace is absent after automatic rollback, even over an outside edit. Proposed mutant: leave-agent-md-present.
+    packages_b8_autoundo_test.go:19: BLOCKED: agentstore.ReadRaw and agentstore.RestoreExact not implemented - required by B8T-08 / B8R-12a / B8-S-09; real gateway rollback fixture remains OPEN
+=== RUN   TestB8AutoUndo_ExactRawRestoreRequired/empty_agent_md
+    packages_b8_autoundo_test.go:18: Spec oracle: present-empty AGENT.md remains present-empty, distinct from absence. Proposed mutant: collapse-empty-and-absent.
+    packages_b8_autoundo_test.go:19: BLOCKED: agentstore.ReadRaw and agentstore.RestoreExact not implemented - required by B8T-08 / B8R-12a / B8-S-09; real gateway rollback fixture remains OPEN
+=== RUN   TestB8AutoUndo_ExactRawRestoreRequired/incomplete
+    packages_b8_autoundo_test.go:18: Spec oracle: a saved-copy restore failure is 500 import_rollback_incomplete with unresolved names, never a complete outcome. Proposed mutant: report-complete-on-partial-restore.
+    packages_b8_autoundo_test.go:19: BLOCKED: agentstore.ReadRaw and agentstore.RestoreExact not implemented - required by B8T-08 / B8R-12a / B8-S-09; real gateway rollback fixture remains OPEN
+--- FAIL: TestB8AutoUndo_ExactRawRestoreRequired (0.00s)
+    --- FAIL: TestB8AutoUndo_ExactRawRestoreRequired/noncanonical_entity (0.00s)
+    --- FAIL: TestB8AutoUndo_ExactRawRestoreRequired/absent_agent_md (0.00s)
+    --- FAIL: TestB8AutoUndo_ExactRawRestoreRequired/empty_agent_md (0.00s)
+    --- FAIL: TestB8AutoUndo_ExactRawRestoreRequired/incomplete (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/gateway	0.032s
+FAIL

@@ -1,0 +1,8 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/gateway/address_deps.go:1: : # github.com/elicify-ai/omnipus/pkg/gateway [github.com/elicify-ai/omnipus/pkg/gateway.test]
+pkg/gateway/packages_b8_skill_routes_test.go:25:26: undefined: skills.PersistenceDone
+pkg/gateway/packages_b8_skill_routes_test.go:88:30: undefined: skills.PersistenceDone (typecheck)
+// Omnipus - Ultra-lightweight personal AI agent
+1 issues:
+* typecheck: 1

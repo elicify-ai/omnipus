@@ -1,0 +1,44 @@
+=== RUN   TestB8RestoreExact_PartialFailureNamesSavedFiles
+    b8_raw_publication_test.go:192: synthetic raw fixture: /tmp/1094-b8-raw-3161780135
+--- PASS: TestB8RestoreExact_PartialFailureNamesSavedFiles (0.00s)
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op
+    b8_raw_publication_test.go:222: synthetic raw fixture: /tmp/1094-b8-raw-146927997
+=== RUN   TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision
+    b8_raw_publication_test.go:222: synthetic raw fixture: /tmp/1094-b8-raw-1765392987
+--- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish (0.00s)
+    --- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/no_op (0.00s)
+    --- PASS: TestB8AgentMerge_NoOpAndStaleAssignmentsNeverPublish/stale_revision (0.00s)
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/absent
+    raw_restore_test.go:186: synthetic raw fixture: /tmp/1094-b8-raw-3289574884
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_empty
+    raw_restore_test.go:186: synthetic raw fixture: /tmp/1094-b8-raw-1376573886
+=== RUN   TestB8ReadRaw_ExactBytesAndPresence/present_bytes
+    raw_restore_test.go:186: synthetic raw fixture: /tmp/1094-b8-raw-802826855
+--- PASS: TestB8ReadRaw_ExactBytesAndPresence (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/absent (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/present_empty (0.00s)
+    --- PASS: TestB8ReadRaw_ExactBytesAndPresence/present_bytes (0.00s)
+=== RUN   TestB8RestoreExact_AutomaticRestoresRawAndAbsence
+    raw_restore_test.go:211: synthetic raw fixture: /tmp/1094-b8-raw-3769972739
+--- PASS: TestB8RestoreExact_AutomaticRestoresRawAndAbsence (0.00s)
+=== RUN   TestB8RestoreExact_RejectsStaleRevisionNoWrites
+    raw_restore_test.go:226: synthetic raw fixture: /tmp/1094-b8-raw-757434718
+--- PASS: TestB8RestoreExact_RejectsStaleRevisionNoWrites (0.00s)
+=== RUN   TestB8RestoreExact_GuardRefusalWritesNothing
+    raw_restore_test.go:242: synthetic raw fixture: /tmp/1094-b8-raw-3323313889
+--- PASS: TestB8RestoreExact_GuardRefusalWritesNothing (0.00s)
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes
+    raw_restore_test.go:282: synthetic raw fixture: /tmp/1094-b8-raw-742460451
+=== RUN   TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives
+    raw_restore_test.go:282: synthetic raw fixture: /tmp/1094-b8-raw-3849492207
+--- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit (0.00s)
+    --- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/own_progress_finishes (0.00s)
+    --- PASS: TestB8RestoreExact_RestartAcceptsOwnProgressAndKeepsOutsideEdit/unmarked_soul_edit_survives (0.00s)
+=== RUN   TestB8AgentMerge_AddAssignmentsPreservesRetainedGrants
+    raw_restore_test.go:375: synthetic raw fixture: /tmp/1094-b8-raw-1465381690
+--- PASS: TestB8AgentMerge_AddAssignmentsPreservesRetainedGrants (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/agentstore	0.037s

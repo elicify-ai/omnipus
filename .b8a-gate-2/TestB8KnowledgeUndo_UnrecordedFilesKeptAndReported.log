@@ -1,0 +1,29 @@
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes
+    b8_knowledge_unverified_test.go:36: 
+        	Error Trace:	/workspace/wt/a-1094-b8a/pkg/omnpkg/b6_work_import_test.go:112
+        	            				/workspace/wt/a-1094-b8a/pkg/omnpkg/b8_knowledge_unverified_test.go:36
+        	Error:      	Received unexpected error:
+        	            	omnpkg: invalid_element element=src1/kb reason=marker type=knowledge
+        	Test:       	TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit
+    b8_knowledge_unverified_test.go:36: 
+        	Error Trace:	/workspace/wt/a-1094-b8a/pkg/omnpkg/b6_work_import_test.go:112
+        	            				/workspace/wt/a-1094-b8a/pkg/omnpkg/b8_knowledge_unverified_test.go:36
+        	Error:      	Received unexpected error:
+        	            	omnpkg: invalid_element element=src1/kb reason=marker type=knowledge
+        	Test:       	TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit
+=== RUN   TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed
+    b8_knowledge_unverified_test.go:36: 
+        	Error Trace:	/workspace/wt/a-1094-b8a/pkg/omnpkg/b6_work_import_test.go:112
+        	            				/workspace/wt/a-1094-b8a/pkg/omnpkg/b8_knowledge_unverified_test.go:36
+        	Error:      	Received unexpected error:
+        	            	omnpkg: invalid_element element=src1/kb reason=marker type=knowledge
+        	Test:       	TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed
+--- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported (0.00s)
+    --- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_identical_bytes (0.00s)
+    --- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/unrecorded_outside_edit (0.00s)
+    --- FAIL: TestB8KnowledgeUndo_UnrecordedFilesKeptAndReported/recorded_addition_removed (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.024s
+FAIL

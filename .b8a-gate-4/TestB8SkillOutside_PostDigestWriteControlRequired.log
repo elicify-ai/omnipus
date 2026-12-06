@@ -1,0 +1,13 @@
+=== RUN   TestB8SkillOutside_PostDigestWriteControlRequired
+=== RUN   TestB8SkillOutside_PostDigestWriteControlRequired/content
+    packages_b8_skill_outside_test.go:15: Spec oracle B8-S-07: a real direct skill-file write without the pipeline lock after digest and before Replace gives 409 target_changed; outside state stays; an untouched target replaces successfully. Proposed mutant: ignore-outside-skill-content.
+    packages_b8_skill_outside_test.go:16: BLOCKED: post-digest/pre-skill-write deterministic control not implemented - required by B8T-10b / B8-S-07 / DB8-4
+=== RUN   TestB8SkillOutside_PostDigestWriteControlRequired/generation
+    packages_b8_skill_outside_test.go:15: Spec oracle B8-S-07: reinstall with identical bytes but a new generation after digest and before Replace gives 409 target_changed; outside state stays; an untouched target replaces successfully. Proposed mutant: ignore-skill-generation.
+    packages_b8_skill_outside_test.go:16: BLOCKED: post-digest/pre-skill-write deterministic control not implemented - required by B8T-10b / B8-S-07 / DB8-4
+--- FAIL: TestB8SkillOutside_PostDigestWriteControlRequired (0.00s)
+    --- FAIL: TestB8SkillOutside_PostDigestWriteControlRequired/content (0.00s)
+    --- FAIL: TestB8SkillOutside_PostDigestWriteControlRequired/generation (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/gateway	0.033s
+FAIL

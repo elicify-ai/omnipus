@@ -1,0 +1,29 @@
+=== RUN   TestB8AgentReplace_Matching
+=== RUN   TestB8AgentReplace_Matching/nameKey_case_and_space_native_custom
+    b8_agent_replace_test.go:105: B8R-08b expected=targets [w1], notTarget empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/different_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/two_same_kind_same_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets [w1 w2], never choose first silently
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/executor_mismatch
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty, notTarget names mismatched agent
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/type_mismatch
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty, notTarget names mismatched agent
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+=== RUN   TestB8AgentReplace_Matching/builtin_same_name
+    b8_agent_replace_test.go:105: B8R-08b expected=targets empty
+    b8_agent_replace_test.go:106: BLOCKED: matchAgentTargets not implemented - required by B8T-03 / B8R-08b / CA145
+--- FAIL: TestB8AgentReplace_Matching (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/nameKey_case_and_space_native_custom (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/different_name (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/two_same_kind_same_name (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/executor_mismatch (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/type_mismatch (0.00s)
+    --- FAIL: TestB8AgentReplace_Matching/builtin_same_name (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.028s
+FAIL
