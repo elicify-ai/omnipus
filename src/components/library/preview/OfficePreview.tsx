@@ -14,7 +14,7 @@ import type { LibraryEntry } from '@/lib/api'
 import { MarkAsk } from '@/components/library/mark-ask/MarkAsk'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
 import { libraryEntryExt } from './libraryPreviewKind'
-import { OFFICE_PREVIEW_MAX_BYTES, OFFICE_TOO_LARGE_MESSAGE } from './OfficeRenderFrame'
+import { OFFICE_VIEW_MAX_BYTES, OFFICE_TOO_LARGE_MESSAGE } from './OfficeRenderFrame'
 import { WordPreview } from './WordPreview'
 import { PptxPreview } from './PptxPreview'
 
@@ -40,7 +40,7 @@ export function OfficePreview({ workspaceId, entry, onDownload }: OfficePreviewP
   if (format === null) {
     return <LibraryDownloadCard entry={entry} reason="unsupported" onDownload={onDownload} />
   }
-  if (entry.size > OFFICE_PREVIEW_MAX_BYTES) {
+  if (entry.size > OFFICE_VIEW_MAX_BYTES) {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-testid="library-office-too-large">
         <p
