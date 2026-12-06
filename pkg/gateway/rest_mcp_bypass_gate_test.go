@@ -4,16 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -262,4 +267,181 @@ func TestMCPBypassGate_StdioBodyBypassOnReturns503WithoutConfigOrRegistryChanges
 		Name: "added-stdio", Transport: gen.McpServerCreateTransportStdio, Command: &command,
 	}
 	mcpBypassGateAssertRejected(t, api, http.MethodPost, mcpBypassGateRoot, body)
+}
+
+// CA condition (a), 2026-12-06 07:31Z: the gate tests above call the
+// dispatcher (HandleMCPServers / HandleConfig) directly. This test goes
+// through the PRODUCTION route registration instead: setupAndStartServices
+// (gateway_boot.go) registers /api/v1/mcp-servers (rest.go
+// registerAdditionalEndpoints, under withAuth) and /api/v1/config
+// (buildRESTAPI, under withAuth and the config rate limiter), wraps the mux in
+// the CSRF and config-snapshot middleware and serves it on a real listener.
+// Every request below is a real HTTP request to that listener (wu15Boot, the
+// existing real-boot harness). Nothing is called directly, and nothing in the
+// chain is doubled.
+//
+// Two callers per write: "bearer" (a valid account token) and "no_auth" (no
+// Authorization header at all: dev_mode_bypass lets that request through
+// withAuth as the synthetic bypass user, carrying only the CSRF double-submit
+// pair a browser would hold). Both must meet the bypass gate's fixed 503, and
+// config.json, the live config and the MCP registry must stay unchanged.
+//
+// The account token is wu15FixtureToken because the wu15Boot SETUP control
+// authenticates with it (a deliberately public fixture, never a real token).
+const mcpRouteGateToken = wu15FixtureToken
+
+func newMCPRouteGateGateway(t *testing.T) *wu15RoomHarness {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OMNIPUS_HOME", home)
+	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
+	// Deliberately public fixture credential in a disposable home, never a real token.
+	hash, err := bcrypt.GenerateFromPassword([]byte(mcpRouteGateToken), bcrypt.MinCost)
+	require.NoError(t, err)
+	cfg := &config.Config{
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1", DevModeBypass: true,
+			Users: []config.UserConfig{{Username: "route-gate-tester", Tokens: []config.TokenEntry{{Hash: config.BcryptHash(hash)}}}},
+		},
+		Agents: config.AgentsConfig{
+			Defaults: config.AgentDefaults{Home: filepath.Join(home, "workspace"), DefaultModel: config.DefaultModel{Model: "wu15-unpriced"}, MaxTokens: 4096},
+			List: []config.AgentConfig{
+				{ID: "mia", Name: "Mia", Type: config.AgentTypeCustom},
+				{ID: "omnipus", Name: "Omnipus", Type: config.AgentTypeCore},
+			},
+		},
+	}
+	cfg.Performance.MaxParallelAgents = 8
+	// Disabled, and its executable does not exist: no fixture step can start a process.
+	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{
+		mcpBypassGateExisting: {
+			Enabled: false, Type: "stdio", Command: filepath.Join(home, "mcp-executable-not-installed"),
+			Args: []string{"original"},
+		},
+	}
+	require.NoError(t, os.MkdirAll(cfg.Agents.Defaults.Home, 0o700))
+	seedBindingWorkspace(t, home, wu15Workspace, "mia")
+	// wu15Boot's SETUP control (GET /api/v1/workspaces/sales with the
+	// bearer token, want 200) proves transport and authentication work.
+	return wu15Boot(t, home, cfg)
+}
+
+// mcpRouteGateRequest sends one real HTTP request. auth "bearer" sends the
+// account token; auth "no_auth" sends no Authorization header, only the CSRF
+// cookie and matching header.
+func mcpRouteGateRequest(t *testing.T, h *wu15RoomHarness, auth, csrf, method, path string, body any) (int, []byte) {
+	t.Helper()
+	var encoded []byte
+	if body != nil {
+		var err error
+		encoded, err = json.Marshal(body)
+		require.NoError(t, err, "request must encode")
+	}
+	req, err := http.NewRequestWithContext(context.Background(), method, h.baseURL+path, bytes.NewReader(encoded))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	switch auth {
+	case "bearer":
+		req.Header.Set("Authorization", "Bearer "+mcpRouteGateToken)
+	case "no_auth":
+		require.NotEmpty(t, csrf, "SETUP: the no_auth caller needs the CSRF pair")
+		req.AddCookie(&http.Cookie{Name: middleware.CSRFCookieNameHTTP, Value: csrf})
+		req.Header.Set(middleware.CSRFHeaderName, csrf)
+	default:
+		t.Fatalf("SETUP: unknown caller %q", auth)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	require.NoError(t, err, "real HTTP request %s %s", method, path)
+	defer func() { require.NoError(t, resp.Body.Close()) }()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, data
+}
+
+func TestMCPBypassGate_RealRouteRegistrationRefusesWritesAndMCPConfigPatch(t *testing.T) {
+	h := newMCPRouteGateGateway(t)
+	require.True(t, h.api.agentLoop.GetConfig().Gateway.DevModeBypass, "SETUP: the booted gateway runs with dev_mode_bypass on")
+
+	// Positive control through the same route, and the source of the CSRF
+	// cookie: an unauthenticated GET is admitted under bypass (so the write
+	// refusals below are the gate, not a missing route or a 401) and a safe
+	// request without a CSRF cookie is issued one.
+	listReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, h.baseURL+mcpBypassGateRoot, nil)
+	require.NoError(t, err)
+	listResp, err := (&http.Client{Timeout: 30 * time.Second}).Do(listReq)
+	require.NoError(t, err)
+	listBody, err := io.ReadAll(listResp.Body)
+	require.NoError(t, err)
+	require.NoError(t, listResp.Body.Close())
+	require.Equal(t, http.StatusOK, listResp.StatusCode, "control: unauthenticated GET under bypass reaches the list: %s", listBody)
+	var listed []gen.McpServer
+	require.NoError(t, json.Unmarshal(listBody, &listed))
+	require.Len(t, listed, 1, "control: the real route serves the seeded server")
+	require.Equal(t, mcpBypassGateExisting, listed[0].Id)
+	csrf := ""
+	for _, c := range listResp.Cookies() {
+		if c.Name == middleware.CSRFCookieNameHTTP || c.Name == middleware.CSRFCookieName {
+			csrf = c.Value
+		}
+	}
+	require.NotEmpty(t, csrf, "SETUP: the safe GET must issue a CSRF cookie")
+
+	stdioCommand := filepath.Join(h.home, "mcp-executable-not-installed")
+	writes := []struct {
+		name   string
+		method string
+		path   string
+		body   any
+	}{
+		{"post_add", http.MethodPost, mcpBypassGateRoot, mcpBypassGateHTTPCreate()},
+		{"post_add_stdio", http.MethodPost, mcpBypassGateRoot, gen.McpServerCreate{
+			Name: "added-stdio", Transport: gen.McpServerCreateTransportStdio, Command: &stdioCommand,
+		}},
+		{"patch", http.MethodPatch, mcpBypassGateRoot + "/" + mcpBypassGateExisting, mcpBypassGatePatch()},
+		{"delete", http.MethodDelete, mcpBypassGateRoot + "/" + mcpBypassGateExisting, nil},
+		{"post_test", http.MethodPost, mcpBypassGateRoot + "/" + mcpBypassGateExisting + "/test", nil},
+		// PUT is the only config write verb (HandleConfig); the body touches tools.mcp.
+		{"put_config_tools_mcp", http.MethodPut, "/api/v1/config", configMCPBypassGateBody(map[string]any{
+			"servers": map[string]any{"route-probe": map[string]any{
+				"enabled": true, "type": "stdio", "command": stdioCommand, "args": []string{"--route-probe"},
+			}},
+		})},
+	}
+	for _, auth := range []string{"bearer", "no_auth"} {
+		for _, wr := range writes {
+			t.Run(auth+"/"+wr.name, func(t *testing.T) {
+				before := mcpBypassGateTakeSnapshot(t, h.api)
+				status, body := mcpRouteGateRequest(t, h, auth, csrf, wr.method, wr.path, wr.body)
+				t.Logf("ROUTE_GATE %s %s %s status=%d", auth, wr.method, wr.path, status)
+				assert.Equal(t, http.StatusServiceUnavailable, status,
+					"bypass-on %s %s through the real route must be refused with 503; body=%s", wr.method, wr.path, body)
+				assert.JSONEq(t, configMCPBypassGateRefusal, string(body),
+					"the refusal must be the bypass gate's fixed error")
+				mcpBypassGateAssertUnchanged(t, h.api, before)
+			})
+		}
+	}
+
+	// PATCH is not a config verb: the real route answers 405 and writes nothing.
+	t.Run("patch_config_is_not_a_write_verb", func(t *testing.T) {
+		before := mcpBypassGateTakeSnapshot(t, h.api)
+		status, body := mcpRouteGateRequest(t, h, "bearer", csrf, http.MethodPatch, "/api/v1/config",
+			configMCPBypassGateBody(map[string]any{"servers": map[string]any{}}))
+		assert.Equal(t, http.StatusMethodNotAllowed, status, "body=%s", body)
+		mcpBypassGateAssertUnchanged(t, h.api, before)
+	})
+
+	// Control, last because it writes: under the same bypass, a config PUT
+	// that does not touch tools.mcp passes the same route, so the 503 above
+	// is specific to tools.mcp and not a blanket refusal of PUT /config.
+	t.Run("control_put_config_without_mcp_is_written", func(t *testing.T) {
+		status, body := mcpRouteGateRequest(t, h, "bearer", csrf, http.MethodPut, "/api/v1/config",
+			map[string]any{"tools": map[string]any{"filter_min_length": 37}})
+		require.Equal(t, http.StatusOK, status, "control: a non-MCP config PUT under bypass is accepted; body=%s", body)
+		assert.Equal(t, 37, h.api.agentLoop.GetConfig().Tools.FilterMinLength, "control: the accepted write took effect")
+		assert.Equal(t, map[string]config.MCPServerConfig{mcpBypassGateExisting: {
+			Enabled: false, Type: "stdio", Command: stdioCommand, Args: []string{"original"},
+		}}, h.api.agentLoop.MCPServersSnapshot(), "control: MCP servers stay exactly as seeded")
+	})
 }
