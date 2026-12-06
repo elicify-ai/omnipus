@@ -11,6 +11,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { savedResultText } from '@/lib/savedToolResult'
 
 interface BrowserNavigateArgs {
   url?: string
@@ -36,7 +37,10 @@ function displayUrl(url: string): string {
   }
 }
 
-function parseResult(result: unknown): BrowserResult {
+function parseResult(saved: unknown): BrowserResult {
+  // A reloaded result is the saved { text } envelope; its text is what the
+  // live frame carried, so it is parsed the same way (#2059).
+  const result = savedResultText(saved)
   if (!result) return {}
   if (typeof result === 'string') {
     // SEC-25: browser.navigate is classified as untrusted (pkg/agent/

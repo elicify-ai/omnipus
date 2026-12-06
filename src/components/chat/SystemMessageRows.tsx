@@ -26,9 +26,17 @@ export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
 export function SystemMessage() {
   const message = useMessage()
   const storeMsg = useChatStore((s) => s.messagesById[message.id])
-  if (storeMsg?.goalOutcome || storeMsg?.helperEvent) {
+  if (storeMsg?.goalOutcome) {
     return (
       <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+        <OutcomeMessageContent message={storeMsg} />
+      </MessagePrimitive.Root>
+    )
+  }
+  if (storeMsg?.helperEvent) {
+    // HelperEventRow places itself in the composer column (#2059).
+    return (
+      <MessagePrimitive.Root>
         <OutcomeMessageContent message={storeMsg} />
       </MessagePrimitive.Root>
     )
@@ -66,9 +74,17 @@ export function SystemMessage() {
 
 /** Historical/virtualized path, also used when ResizeObserver is unavailable. */
 export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
-  if (message.goalOutcome || message.helperEvent) {
+  if (message.goalOutcome) {
     return (
       <div data-message-role="system" data-message-id={message.id} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+        <OutcomeMessageContent message={message} />
+      </div>
+    )
+  }
+  if (message.helperEvent) {
+    // HelperEventRow places itself in the composer column (#2059).
+    return (
+      <div data-message-role="system" data-message-id={message.id}>
         <OutcomeMessageContent message={message} />
       </div>
     )

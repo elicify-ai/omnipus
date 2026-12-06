@@ -44,6 +44,7 @@ import type {
 // (bundle-budget incident, PR #860).
 import { PermissionDenied as PermissionDeniedSchema } from '@/lib/api/generated/ws-schemas'
 import { statusDot, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
+import { savedResultObject } from '@/lib/savedToolResult'
 
 /**
  * #1452 D2 A2.4: the history preview marker (`_history_preview`) is a result
@@ -139,7 +140,10 @@ export interface ToolResultSentinels {
 }
 
 /** Detects all three structured-failure sentinels on a tool-call result and derives their shared status config. */
-export function detectToolResultSentinels(result: unknown): ToolResultSentinels {
+export function detectToolResultSentinels(saved: unknown): ToolResultSentinels {
+  // A reloaded refusal is the saved { error, text } envelope around the
+  // refusal's JSON; live it is the object itself (#2059).
+  const result = savedResultObject(saved)
   const delegationFailure = isDelegationFailure(result) ? result : null
   const fileExistsRefusal = isFileExistsRefusal(result) ? result : null
   const permissionDenied = isPermissionDenied(result) ? result : null
