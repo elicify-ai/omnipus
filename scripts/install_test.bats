@@ -374,7 +374,7 @@ STUB
   [ -f "$SANDBOX/bin/../chromium/chrome-mac-arm64/chrome.sha256" ]
 }
 
-# ── Office/pdfium packaging (P4, #1713, founder decisions 2026-11-19) ────────
+# ── pdfium packaging (P4, #1713, founder decisions 2026-11-19; Stage 3 of #2054) ──
 #
 # CONTRACT the developer implements to (sources: office-preview spec §10
 # delivery table; packaging-sizing.md P4; founder decisions 2026-11-19):
@@ -382,27 +382,27 @@ STUB
 #   OMNIPUS_INSTALL_BASE_URL  test-only BASE-url override. When non-empty it
 #     replaces the releases base for EVERY download of the run:
 #       "$BASE/omnipus_${PLATFORM}.tar.gz", "$BASE/checksums.txt",
-#       "$BASE/office_${os}_${arch}.tar.gz", "$BASE/pdfium_${os}_${arch}.tar.gz"
+#       "$BASE/pdfium_${os}_${arch}.tar.gz"
 #     Checksum verification STAYS ON (this is the difference to
 #     OMNIPUS_INSTALL_URL, which overrides one archive and skips checksums).
 #     file:// URLs work like OMNIPUS_INSTALL_URL (strip + cp).
 #   Component release file names use lowercase go values:
-#     office_{linux,darwin}_{amd64,arm64}.tar.gz
 #     pdfium_{linux,darwin}_{amd64,arm64}.tar.gz  (+ pdfium_windows_amd64.zip
 #     as a release file only — Windows registers, it does not install, AD-12).
 #   §10 target folders, relative to OMNIPUS_INSTALL_DIR:
-#     linux  →  ../share/omnipus/office   and   ../share/omnipus/pdfium
-#     darwin →  ../office                 and   ../pdfium
+#     linux  →  ../share/omnipus/pdfium
+#     darwin →  ../pdfium
 #   Flag --without-pdf-renderer skips the PDF renderer; a re-run with the
 #     flag REMOVES a previously installed pdfium folder so a re-run matches
-#     the choice (packaging-sizing P4). There is no --without-office (founder,
-#     5 Dec 2026, Q3): it is refused as an unknown option, nothing installed.
+#     the choice (packaging-sizing P4). The release no longer carries an
+#     Office component, and --without-office is refused as an unknown option
+#     with nothing installed (founder, 5 Dec 2026, Q3; Stage 3 of #2054).
 #   A checksums.txt hash mismatch for a component FAILS CLOSED: nonzero exit,
 #     that component folder never created (same refuse-to-install posture as
 #     the bundled chrome above — a substituted component is exactly what
 #     SHA-256 pinning exists to catch).
 #   darwin/amd64 (Intel Mac) is a SUPPORTED target (founder decision
-#     2026-11-19): not refused, archive + components installed.
+#     2026-11-19): not refused, archive + component installed.
 #
 # RED reason on the pre-change code: install.sh has no component logic, no
 # --without-* flags, no OMNIPUS_INSTALL_BASE_URL, and refuses Intel Macs.
@@ -436,12 +436,12 @@ STUB
 }
 
 # build_fake_release <base> <os> <arch>: stage a complete fake release —
-# the main archive for <os>/<arch> (goreleaser naming), office + pdfium
+# the main archive for <os>/<arch> (goreleaser naming), pdfium
 # component archives for BOTH arches of <os>, and checksums.txt covering
 # every file.
 build_fake_release() {
   local base="$1" os="$2" arch="$3"
-  local title_os xarch other_arch variant arch_v
+  local title_os xarch other_arch arch_v
   case "$os" in
     linux)  title_os="Linux"  ;;
     darwin) title_os="Darwin" ;;
@@ -462,46 +462,19 @@ build_fake_release() {
   ( cd "$stage" && tar -czf "$base/omnipus_${title_os}_${xarch}.tar.gz" omnipus )
   rm -rf "$stage"
 
-  for variant in office pdfium; do
-    for arch_v in "$arch" "$other_arch"; do
-      stage="$base/stage-${variant}-${arch_v}"
-      mkdir -p "$stage"
-      if [ "$variant" = "office" ]; then
-        if [ "$os" = "darwin" ]; then
-          mkdir -p "$stage/LibreOffice.app/Contents/MacOS"
-          cp "$STAGE_BIN_DIR/omnipus" "$stage/LibreOffice.app/Contents/MacOS/soffice"
-          chmod +x "$stage/LibreOffice.app/Contents/MacOS/soffice"
-        else
-          mkdir -p "$stage/program"
-          cp "$STAGE_BIN_DIR/omnipus" "$stage/program/soffice"
-          chmod +x "$stage/program/soffice"
-          cp "$STAGE_BIN_DIR/omnipus" "$stage/program/soffice.bin"
-        fi
-      else
-        cp "$STAGE_BIN_DIR/omnipus" "$stage/omnipus-pdfium"
-        chmod +x "$stage/omnipus-pdfium"
-      fi
-      if [ "$variant" = "office" ]; then
-        printf '{"schema":1,"component":"office","trust":"packaged"}\n' > "$stage/manifest.json"
-      else
-        printf '{"schema":1,"component":"pdf-renderer","trust":"packaged"}\n' > "$stage/manifest.json"
-      fi
-      if [ "$variant" = "office" ]; then
-        if [ "$os" = "darwin" ]; then
-          ( cd "$stage" && tar -czf "$base/${variant}_${os}_${arch_v}.tar.gz" manifest.json LibreOffice.app )
-        else
-          ( cd "$stage" && tar -czf "$base/${variant}_${os}_${arch_v}.tar.gz" manifest.json program )
-        fi
-      else
-        ( cd "$stage" && tar -czf "$base/${variant}_${os}_${arch_v}.tar.gz" manifest.json omnipus-pdfium )
-      fi
-      rm -rf "$stage"
-    done
+  for arch_v in "$arch" "$other_arch"; do
+    stage="$base/stage-pdfium-${arch_v}"
+    mkdir -p "$stage"
+    cp "$STAGE_BIN_DIR/omnipus" "$stage/omnipus-pdfium"
+    chmod +x "$stage/omnipus-pdfium"
+    printf '{"schema":1,"component":"pdf-renderer","trust":"packaged"}\n' > "$stage/manifest.json"
+    ( cd "$stage" && tar -czf "$base/pdfium_${os}_${arch_v}.tar.gz" manifest.json omnipus-pdfium )
+    rm -rf "$stage"
   done
 
   # checksums.txt: sha256sum text mode ("hash␣␣name"), one line per file.
   ( cd "$base" && : > checksums.txt.tmp \
-      && for f in omnipus_*.tar.gz office_*.tar.gz pdfium_*.tar.gz; do
+      && for f in omnipus_*.tar.gz pdfium_*.tar.gz; do
            sha256sum "$f" | awk '{print $1 "  " $2}' >> checksums.txt.tmp
          done \
       && mv checksums.txt.tmp checksums.txt )
@@ -533,7 +506,7 @@ bad_checksum_for() {
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
 }
 
-@test "install.sh: default install places office and pdfium in the linux §10 folders (P4)" {
+@test "install.sh: default install places pdfium in the linux §10 folder and no office folder (P4)" {
   stub_uname Linux x86_64
   stub_download_tools_offline
   build_fake_release "$SANDBOX/release" linux amd64
@@ -542,9 +515,8 @@ bad_checksum_for() {
   echo "status=$status output=$output"
   [ "$status" -eq 0 ]
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
-  # linux: <INSTALL_DIR>/../share/omnipus/{office,pdfium}.
-  [ -f "$SANDBOX/bin/../share/omnipus/office/manifest.json" ]
-  [ -f "$SANDBOX/bin/../share/omnipus/office/program/soffice" ]
+  # linux: <INSTALL_DIR>/../share/omnipus/pdfium; nothing else is placed.
+  [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
   [ -f "$SANDBOX/bin/../share/omnipus/pdfium/manifest.json" ]
   [ -f "$SANDBOX/bin/../share/omnipus/pdfium/omnipus-pdfium" ]
 }
@@ -563,7 +535,7 @@ bad_checksum_for() {
   [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
 }
 
-@test "install.sh: --without-pdf-renderer installs only office (P4)" {
+@test "install.sh: --without-pdf-renderer installs only the binary (P4)" {
   stub_uname Linux x86_64
   stub_download_tools_offline
   build_fake_release "$SANDBOX/release" linux amd64
@@ -572,22 +544,45 @@ bad_checksum_for() {
   echo "status=$status output=$output"
   [ "$status" -eq 0 ]
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
-  [ -f "$SANDBOX/bin/../share/omnipus/office/manifest.json" ]
+  [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
   [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
 }
 
-@test "install.sh: office checksum mismatch in checksums.txt refuses the office component (P4)" {
-  # Fail closed: nonzero exit, the office folder is never created.
+@test "install.sh: pdfium checksum mismatch in checksums.txt refuses the pdf renderer component (P4)" {
+  # B6 (replaces the office twin, delete row of Stage 3 of #2054). Fail
+  # closed: nonzero exit, the pdfium folder is never created.
+  # Mutation proof: make install.sh skip the component checksum compare; this
+  # test must turn red (status 0 and the folder exists).
   stub_uname Linux x86_64
   stub_download_tools_offline
   build_fake_release "$SANDBOX/release" linux amd64
-  bad_checksum_for "$SANDBOX/release" office_linux_amd64.tar.gz
+  bad_checksum_for "$SANDBOX/release" pdfium_linux_amd64.tar.gz
   export OMNIPUS_INSTALL_BASE_URL="file://$SANDBOX/release"
   run "$INSTALL_SH"
   echo "status=$status output=$output"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"office_linux_amd64.tar.gz"* ]]
+  [[ "$output" == *"pdfium_linux_amd64.tar.gz"* ]]
+  [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
+}
+
+@test "install.sh: an office archive left in a release is never downloaded or installed (Stage 3 of #2054)" {
+  # A stale office archive with a deliberately wrong checksum sits beside the
+  # real files. install.sh must not fetch it: it would refuse on the checksum
+  # if it did. Mutation proof: make install.sh download office_${os}_${arch}
+  # again; this test must turn red.
+  stub_uname Linux x86_64
+  stub_download_tools_offline
+  build_fake_release "$SANDBOX/release" linux amd64
+  printf 'not an archive' > "$SANDBOX/release/office_linux_amd64.tar.gz"
+  printf '%s  %s\n' 0000000000000000000000000000000000000000000000000000000000000000 office_linux_amd64.tar.gz \
+    >> "$SANDBOX/release/checksums.txt"
+  export OMNIPUS_INSTALL_BASE_URL="file://$SANDBOX/release"
+  run "$INSTALL_SH"
+  echo "status=$status output=$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"office_linux_amd64"* ]]
   [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
+  [ -f "$SANDBOX/bin/../share/omnipus/pdfium/manifest.json" ]
 }
 
 @test "install.sh: re-run with --without-pdf-renderer removes a previously installed pdfium folder (P4)" {
@@ -605,11 +600,10 @@ bad_checksum_for() {
   echo "second run: status=$status output=$output"
   [ "$status" -eq 0 ]
   [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
-  [ -f "$SANDBOX/bin/../share/omnipus/office/manifest.json" ]
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
 }
 
-@test "install.sh: darwin/amd64 (Intel Mac) is a supported target and installs both components (P4)" {
+@test "install.sh: darwin/amd64 (Intel Mac) is a supported target and installs the pdf renderer (P4)" {
   # Founder decision 2026-11-19: Intel Mac is supported. Today install.sh
   # refuses darwin/x86_64 outright ("planned but not in v0.1") — this test
   # goes red on that refusal.
@@ -622,8 +616,7 @@ bad_checksum_for() {
   [ "$status" -eq 0 ]
   [[ "$output" != *"planned but not"* ]]
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
-  # darwin: <INSTALL_DIR>/../office and <INSTALL_DIR>/../pdfium.
-  [ -f "$SANDBOX/bin/../office/manifest.json" ]
-  [ -f "$SANDBOX/bin/../office/LibreOffice.app/Contents/MacOS/soffice" ]
+  # darwin: <INSTALL_DIR>/../pdfium.
+  [ ! -e "$SANDBOX/bin/../office" ]
   [ -f "$SANDBOX/bin/../pdfium/manifest.json" ]
 }
