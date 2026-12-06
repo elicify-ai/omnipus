@@ -5,7 +5,11 @@
 // useAddressView for how the local view and the address stay together.
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import { EXPORT_STEPS, useAddressView, WizardStepper } from './shared'
-import { ExportChooseStep, EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
+import { EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
+import { ExportChosenScreen } from './ExportChosenScreen'
+import { ExportFileCount } from './ExportFileCount'
+import { EXPORT_STALE_NOTICE } from './ExportPickScreen'
+import type { ExportSelection } from './exportSelection'
 import { ExportReviewStep } from './ExportReviewStep'
 import { ExportDownloadStep } from './ExportDownloadStep'
 
@@ -21,6 +25,8 @@ interface ExportView {
    * "Back navigation"). Not in the address: a reload re-reads the review.
    */
   chosenIds?: string[]
+  /** The Chosen screen's selection (step 4): kept for Download and for the way back on a stale plan (D1 = A). */
+  selection?: ExportSelection
 }
 
 function viewFromSearch(search: ExportImportSearch): ExportView {
@@ -56,11 +62,11 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
     <>
       <WizardStepper steps={EXPORT_STEPS} current={current} label="Export steps" />
       {view.step === 'choose' && (
-        <ExportChooseStep
+        <ExportChosenScreen
           preselect={preselect}
           notice={view.notice}
-          initialChosen={view.chosenIds}
-          onReviewed={(planId, agentIds) => goStep({ step: 'review', planId, chosenIds: agentIds })}
+          initialSelection={view.selection}
+          onPlan={(planId, selection) => goStep({ step: 'download', planId, selection })}
         />
       )}
       {view.step === 'review' && view.planId && (
@@ -72,12 +78,15 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
           onExpired={expired}
         />
       )}
+      {view.step === 'download' && view.planId && view.selection && (
+        <ExportFileCount planId={view.planId} chosenRefs={view.selection.roots} />
+      )}
       {view.step === 'download' && view.planId && (
         <ExportDownloadStep
           planId={view.planId}
-          // FE2's Download (5160131eb) has one way back. Until step 4 puts the
-          // pick screen here, it goes to Choose with the expired notice.
-          onStale={expired}
+          // A stale or gone plan goes back to the Chosen screen with the notice
+          // and the same choice (D1 = A); after a reload only the notice remains.
+          onStale={() => goStep({ step: 'choose', notice: EXPORT_STALE_NOTICE, selection: view.selection })}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
         />

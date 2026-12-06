@@ -7,12 +7,13 @@
 //   (GET readback, PackageImportState).
 // - CA ruling 55 (4 Dec, founder v2.2 feedback): no password step on Confirm
 //   or Undo, so the page never sends X-Reauth-Token on apply or undo.
-// - base 2.4 error table, GBR2-09 and Part 3 refusal rows: reauth_required,
+// - base 2.4 error table, GBR2-09 and Part 3 refusal rows:
 //   plan_digest_required, plan_digest_mismatch, target_ambiguous and
 //   target_not_allowed are refused before any write; target_changed shows the
 //   undone result; import_rollback_incomplete is cleanup pending; network,
-//   timeout, uncoded 5xx and an uncoded 403 stay unknown (BASE-S-34, S-43).
-// - B8R-22: undo answers 403 reauth_required, 404 import_not_found, 409
+//   timeout, uncoded 5xx and any 403 stay unknown (BASE-S-34, S-43). CA ruling
+//   81: reauth_required is gone (no password), so a 403 with it is unknown too.
+// - B8R-22: undo answers 404 import_not_found, 409
 //   import_in_progress / import_already_undone, 500 import_rollback_incomplete;
 //   a lost undo answer is read back with GET, never resent.
 // - B1 rule kept: no package call is resent automatically.
@@ -29,11 +30,9 @@ import {
   applyPackageImport,
   classifyApplyOutcome,
   getPackageImport,
-  isReauthRequired,
   listPackageImports,
   packageBaseErrorText,
   packageErrorText,
-  packageErrorTextFor,
   replanPackageImport,
   undoAnswerKind,
   undoPackageImport,
@@ -177,13 +176,14 @@ describe('applyPackageImport — plan_digest, no X-Reauth-Token (D8-4, base S18,
     expect(header(calls()[0][1], 'X-Reauth-Token')).toBeNull()
   })
 
-  it('a 403 reauth_required is sent once, never resent, and is a coded refusal', async () => {
+  // CA ruling 81: no password (ruling 55), so the server never answers 403
+  // reauth_required; if one came, it is an unknown answer like any other 403.
+  it('a 403 reauth_required is sent once, never resent, and is an unknown answer (CA ruling 81)', async () => {
     mockFetch(() => jsonResponse(403, { code: 'reauth_required', error: 'password confirmation required' }))
     const err = await applyPackageImport('S1', { mode: 'replace', plan_digest: DIGEST }).catch((e: unknown) => e)
     expect(calls()).toHaveLength(1)
-    expect(isReauthRequired(err)).toBe(true)
-    expect(classifyApplyOutcome(err)).toBe('known_refusal')
-    expect(applyAnswerKind(err)).toBe('reauth')
+    expect(classifyApplyOutcome(err)).toBe('unknown')
+    expect(applyAnswerKind(err)).toBe('unknown')
   })
 })
 
@@ -298,7 +298,6 @@ const coded = (status: number, code?: string, body?: string) => new ApiError(sta
 
 describe('classifyApplyOutcome — the landing 1 codes are refusals, not unknown (GBR2-09, BASE-S-43)', () => {
   it.each([
-    [403, 'reauth_required'],
     [400, 'plan_digest_required'],
     [409, 'plan_digest_mismatch'],
     [422, 'target_ambiguous'],
@@ -312,6 +311,7 @@ describe('classifyApplyOutcome — the landing 1 codes are refusals, not unknown
 
   it.each([
     [coded(403)], // an uncoded 403 (a proxy answer)
+    [coded(403, 'reauth_required')], // CA ruling 81: no password, so no known 403 on apply
     [coded(403, 'something_else')],
     [coded(507)], // uncoded 507
     [coded(409, 'something_else')],
@@ -323,7 +323,7 @@ describe('classifyApplyOutcome — the landing 1 codes are refusals, not unknown
 
 describe('applyAnswerKind — where the page goes after a failed apply (base Part 3 rows)', () => {
   it.each([
-    [coded(403, 'reauth_required'), 'reauth'], // back to confirm, "Enter your password again."
+    [coded(403, 'reauth_required'), 'unknown'], // CA ruling 81: no password step, read back like any unknown answer
     [coded(409, 'plan_digest_mismatch'), 'plan_changed'], // back to mode with a fresh replan and the notice
     [coded(400, 'plan_digest_required'), 'replan'],
     [coded(422, 'target_ambiguous'), 'replan'],
@@ -361,7 +361,7 @@ describe('applyAnswerKind — where the page goes after a failed apply (base Par
 
 describe('undoAnswerKind — the undo answers (B8R-22)', () => {
   it.each([
-    [coded(403, 'reauth_required'), 'reauth'],
+    [coded(403, 'reauth_required'), 'unknown'], // CA ruling 81
     [coded(404, 'import_not_found'), 'refused'],
     [coded(409, 'import_in_progress'), 'refused'],
     [coded(409, 'import_already_undone'), 'refused'],
@@ -378,18 +378,6 @@ describe('undoAnswerKind — the undo answers (B8R-22)', () => {
   })
 })
 
-describe('isReauthRequired — only the coded 403', () => {
-  it.each([
-    [coded(403, 'reauth_required'), true],
-    [coded(401, 'reauth_required'), false],
-    [coded(403), false],
-    [coded(403, 'csrf_missing'), false],
-    [new Error('x'), false],
-  ])('%o → %s', (err, expected) => {
-    expect(isReauthRequired(err)).toBe(expected)
-  })
-})
-
 describe('packageErrorText holds the import texts of importErrors.ts (lead, 3 Dec; one table per code)', () => {
   it('every importErrorText code has the same text in packageErrorText', () => {
     for (const [code, text] of Object.entries(importErrorText)) {
@@ -403,7 +391,8 @@ describe('packageErrorText holds the import texts of importErrors.ts (lead, 3 De
     for (const [code, text] of Object.entries(packageBaseErrorText)) expect(packageErrorText[code], code).toBe(text)
   })
 
-  it('packageErrorTextFor gives the import text for reauth_required instead of the server text', () => {
-    expect(packageErrorTextFor('reauth_required', 'server words')).toBe(importErrorText.reauth_required)
+  it('reauth_required has no import text any more (CA ruling 81)', () => {
+    expect(Object.prototype.hasOwnProperty.call(importErrorText, 'reauth_required')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(packageErrorText, 'reauth_required')).toBe(false)
   })
 })

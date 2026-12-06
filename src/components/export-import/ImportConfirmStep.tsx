@@ -15,7 +15,10 @@
 //     text and Start over here;
 //   - rollback incomplete → record cleared, the restart text;
 //   - anything else → the Outcome-unknown screen; the record stays
-//     `apply_sent` and the apply is never sent again.
+//     `apply_sent` and the apply is never sent again. When that answer
+//     carried an `error` text, it is shown above the screen as an alert
+//     (FR-029 unknown code → the server's text; FR-028 role="alert"). A
+//     403 reauth_required is such an unknown code (CA ruling 81 addendum).
 //
 // Landing 1 (#1094): the mode choice (Add as new, Replace, Merge) on the
 // RadioGroup. Replace and Merge re-plan the upload (POST …/preview) and show
@@ -34,6 +37,7 @@ import {
   isSessionRefusal,
   packageErrorMessage,
   packageErrorText,
+  packageServerErrorText,
   packageUndoneDetails,
   PACKAGE_TEXT,
   refreshSession,
@@ -58,6 +62,8 @@ import { decisionFor, rowsWithChoices, staleDecisionRefs, TargetPicker } from '.
 import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
 import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
+import { OverwriteWarnings } from './OverwriteWarnings'
+import { replaceButtonLabel, replaceConfirmSentence, replaceTotals } from './replaceConfirmText'
 
 interface ImportConfirmStepProps {
   stagingId: string
@@ -128,7 +134,7 @@ type Outcome =
   | { kind: 'refused'; text: string; tryAgain?: boolean }
   | { kind: 'rolled_back' }
   | { kind: 'rollback_incomplete' }
-  | { kind: 'unknown' }
+  | { kind: 'unknown'; serverText?: string }
 
 export function ImportConfirmStep({
   stagingId,
@@ -234,7 +240,7 @@ export function ImportConfirmStep({
         return
       }
       if (kind === 'unknown') {
-        setOutcome({ kind: 'unknown' })
+        setOutcome({ kind: 'unknown', serverText: packageServerErrorText(err, 'import') })
         return
       }
       const code = isApiError(err) ? err.code : undefined
@@ -311,6 +317,7 @@ export function ImportConfirmStep({
     return (
       <section className="flex flex-col gap-[var(--space-3)]">
         <StepHeading>Confirm</StepHeading>
+        <InlineError text={outcome.serverText} />
         <UnknownOutcome
           stagingId={stagingId}
           record={readImportRecord()}
@@ -356,6 +363,11 @@ export function ImportConfirmStep({
   // Rows with several matches wait for the person's choice before Import.
   const choiceRows = mode !== 'new' && planQuery.isSuccess ? rowsWithChoices(plan?.items) : []
   const undecided = choiceRows.some((row) => !decisions[row.ref])
+  // Wireframe v2.6 "Confirmation" (security review condition 3): in Replace, one
+  // sentence and the button name the mode, the items and the overwrites together.
+  const totals = mode === 'replace' && planQuery.isSuccess ? replaceTotals(plan?.items ?? []) : undefined
+  const replaceSentence = totals ? replaceConfirmSentence(totals) : ''
+  const importLabel = totals ? replaceButtonLabel(totals) : 'Import'
 
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
@@ -383,6 +395,7 @@ export function ImportConfirmStep({
           <CalloutDescription>{overwriteWarningText(changing)}</CalloutDescription>
         </Callout>
       )}
+      {mode === 'replace' && planQuery.isSuccess && items && <OverwriteWarnings rows={items} />}
       {legacy && willAdd.length === 1 && (
         <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
           {willAdd[0].proposed_name}
@@ -449,6 +462,9 @@ export function ImportConfirmStep({
       )}
       {apply.isPending && <BusyNotice>{several ? `Importing ${willAdd.length} agents…` : 'Importing…'}</BusyNotice>}
 
+      {replaceSentence && (
+        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">{replaceSentence}</p>
+      )}
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button variant="outline" disabled={busy} onClick={onBack}>
           Back
@@ -463,7 +479,7 @@ export function ImportConfirmStep({
             disabled={!workspaceId || busy || checking || !planQuery.isSuccess || undecided}
             onClick={sendImport}
           >
-            {checking ? 'Checking…' : outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : 'Import'}
+            {checking ? 'Checking…' : outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : importLabel}
           </Button>
         )}
       </div>
