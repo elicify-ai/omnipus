@@ -1,0 +1,30 @@
+{
+  "baseline_sha": "d28e66022f11e842a9298b3c244d5e108cdab450",
+  "parent_sha": "261f3371f74cadd915179cc39d470ba810863475",
+  "original_release_sha": "548bb79be9837d0d4a45e829b1fd20519ea02a5a",
+  "note": "Prepared, not executed. Hash-bound provisional proof candidate in remote-only scratch; incoming quarantine stays unchanged. Payload is uncommitted runner tooling, not part of the test commit.",
+  "files": {
+    "tests/e2e/uat-browser-panel.spec.ts": "b42a9a40d6a3836df9692e010ac5775ea99cece421aaafb4f60c60096ea853c7",
+    "tests/e2e/fixtures/skip-tracking.ts": "efe1bb0d070dc97e6d9bae20bc8724c5cbf5c338260295a1d5fc5f0662f58408",
+    "tests/e2e/fixtures/browser-panel-local.ts": "a683ef5614d4b265d4c2fb6f02cf0cce1f3236e00b9ec84c9065748458eaab4f",
+    "tests/e2e/setup.ts": "b7067d3e535aa20d0a3270e85fde1ff15e6c223c0daa3c0eda2b12e16371d5a1",
+    "playwright.config.ts": "e894819b084e75621eba14b8aebfc78a6bba1f4ed7dc937ac608666a7964892f",
+    "tests/e2e/global-setup.ts": "30b1f51b8c3ea3926fe7b878f8e58cac932f37d52a56341229da30275a90e441",
+    "tests/e2e/global-teardown.ts": "deb7a2fc4052aee61a32d3632817c09ba14e4edf8c758e49d91da05c3118687c",
+    "tests/e2e/e2e-model.json": "9ad0e4bf3eb6f3caa323a1f4cb4050978cc5a2ba99b36a7f3c6792dfaefbd43c",
+    "package.json": "244b6dee1f9bb512b6a414ee0bc774a0d5585533f9539484964e67fe01aef2f9",
+    "package-lock.json": "b823f2c213a76e075b5d97bb2352cfca81b4f6fabfde839b55fe573ce9d5e8a3",
+    "go.mod": "9193da7b9bc70e544097dd86c6be125577fe23c7607aa183f9488501201ba248",
+    "go.sum": "afbd08fa6205052ecf660db085b6e5b87fd1541acfc6a48177b21459d9764e3d",
+    "scripts/e2e-model.sh": "19736b15639c958de1db6f7d6a8f6054645c0e3c1fdfa5a3aa2bc3a6010b4ece"
+  },
+  "payload_files": {
+    "run.sh": "850ecb5b53ccf5476cd36cd5d71b482a1f29b120a68dd5aed9c86f871db019e1",
+    ".heavyignore": "463b5f9362420aaa6bbf70c200b7cef361af47f34e60e6767851406f3091a39a",
+    "prepare.mjs": "089fb8d4745cf06aa5e0c3275f0b134a4897bf4d3104cb4f29eaa6b0045399c5",
+    "main.mjs": "6fc5482a0af67b5a6b150c0591760a1e1df209ab06e77aa1379f8917671955b3",
+    "build-test.sh": "bd1b340c9bc5ce806c95021c97037918d492c5039ec06b9fcccd19af2421d5bc",
+    "proof-driver.mjs": "bb223828ca4b20516aa5b1c34778fa04c16a5823c3e3ad752d1fcf648c99edd4",
+    "gateway-wrapper.mjs": "49518283ba1481116fbc3e09459c4fb9e963da3dc35fbf285563460b4a0a5645"
+  }
+}
