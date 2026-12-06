@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { NotificationPopups } from '@/components/notifications/NotificationPopups'
 
-/** Viewport inset of the host (Tailwind bottom-4 / right-4 / left-4). */
+/** Viewport inset of the host (Tailwind bottom-4 / top-4 / right-4 / left-4). */
 const EDGE = 16
 /** The host's normal width cap (Tailwind max-w-sm). */
 const STACK_WIDTH = 384
@@ -18,10 +18,13 @@ const MIN_SIDE_WIDTH = 256
 /** Open dialog-like surfaces: Radix dialog, sheet, alert dialog, popover. */
 const OPEN_SURFACES = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
 
-/** Where the host sits. `default` is the plain bottom-right corner. */
+/** Where the host sits. `default` is the plain bottom-right corner; `top` is
+ * the top edge above a phone-width dialog that leaves no room beside it;
+ * `under` is below a wider dialog's layer that leaves no room beside it. */
 type Placement =
   | { kind: 'default' }
   | { kind: 'side'; side: 'left' | 'right'; width: number }
+  | { kind: 'top' }
   | { kind: 'under' }
 
 function overlaps(a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) {
@@ -33,10 +36,15 @@ function overlaps(a: DOMRect, b: { left: number; right: number; top: number; bot
  * mouse or touch press landed on the pop-up). While an open dialog-like
  * surface overlaps the stack's corner, the stack moves beside it — right,
  * else left, narrowed to the free room — so it stays readable and
- * dismissable. With no room beside it (a phone-width sheet or dialog), the
- * stack drops under the dialog layer until the dialog closes. A showing
- * legacy toast keeps the stack on top in that case: #1639 requires a
- * refused save inside an open editor to stay visible.
+ * dismissable. With no room beside it at phone width (a full-width sheet or
+ * dialog), the stack moves to the top edge, still above the dialog, so the dialog's
+ * Cancel and Save stay free and a pop-up or toast stays visible (#1639: a
+ * refused save inside an open editor stays visible). Each card keeps its own
+ * touch-size Dismiss, so a sticky card over the dialog's close button can
+ * always be cleared; Escape and Cancel still close the dialog. Decision:
+ * omnipus-coordination decisions/2026-12-06-ca-1604-popups-phone-q1.md.
+ * Wider than phone width with no room beside (unchanged): the stack drops
+ * under the dialog layer, unless a legacy toast shows (#1639).
  *
  * An empty host is measured as a 1 px band at its corner, so the placement is
  * already decided when a dialog opens — before the first pop-up arrives. A
@@ -62,6 +70,7 @@ function computePlacement(host: HTMLElement | null, toastShowing: boolean): Plac
   if (freeRight >= MIN_SIDE_WIDTH) return { kind: 'side', side: 'right', width: Math.min(STACK_WIDTH, freeRight) }
   const freeLeft = Math.min(...surfaces.map((rect) => rect.left)) - 2 * EDGE
   if (freeLeft >= MIN_SIDE_WIDTH) return { kind: 'side', side: 'left', width: Math.min(STACK_WIDTH, freeLeft) }
+  if (narrow) return { kind: 'top' }
   return toastShowing ? { kind: 'default' } : { kind: 'under' }
 }
 
@@ -145,7 +154,8 @@ export function ToastContainer() {
       data-placement={placement.kind === 'side' ? `side-${placement.side}` : placement.kind}
       style={sideStyle}
       className={cn(
-        'fixed bottom-4 flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none',
+        'fixed flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none',
+        placement.kind === 'top' ? 'top-4' : 'bottom-4',
         placement.kind === 'under' ? 'z-40' : 'z-[100]',
         placement.kind === 'side'
           ? placement.side === 'left' ? 'left-4' : 'right-4'
