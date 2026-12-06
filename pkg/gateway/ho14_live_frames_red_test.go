@@ -48,8 +48,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
+	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/gorilla/websocket"
@@ -183,29 +186,28 @@ func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, strin
 	})
 	time.Sleep(20 * time.Millisecond)
 	handler := newWSHandler(msgBus, al, "")
-	msgBus.SetStreamDelegate(handler)
 
-	// The production outbound wiring (gateway_boot.go:818-825) the shared
-	// fixture lacks, and its bus reader (manager.go::dispatchOutbound's role).
+	// The production outbound path, end to end (gateway_boot.go:816-825):
+	// the real channels.Manager is the bus's stream delegate, the handler is
+	// its fallback for webchat streams, and webchat is registered as a
+	// channel, so the Manager's own dispatchOutbound reads the bus and hands
+	// non-streaming outbound messages to the webchat channel's Send — through
+	// authorizeOutbound, the rate limiter, preSend and splitByLength, which
+	// the hand-written pump this replaces all skipped (CHECK finding 3). A
+	// channel with no credentials resolves an empty secret bundle, and the
+	// media store is untouched by the outbound path.
+	mgr, err := channels.NewManager(cfg, credentials.SecretBundle{}, msgBus, media.NewFileMediaStore())
+	require.NoError(t, err, "SETUP: the real channels.Manager")
+	mgr.SetStreamFallback(handler)
 	wch := newWebchatChannel(handler)
 	handler.webchatCh = wch
-	pumpCtx, stopPump := context.WithCancel(context.Background())
-	t.Cleanup(stopPump)
-	go func() {
-		for {
-			select {
-			case <-pumpCtx.Done():
-				return
-			case msg, ok := <-msgBus.OutboundChan():
-				if !ok {
-					return
-				}
-				if msg.Channel == "webchat" {
-					_ = wch.Send(context.Background(), msg)
-				}
-			}
-		}
-	}()
+	mgr.RegisterChannel("webchat", wch)
+	mgrCtx, stopMgr := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		_ = mgr.StopAll(context.Background())
+		stopMgr()
+	})
+	require.NoError(t, mgr.StartAll(mgrCtx), "SETUP: start the Manager's outbound dispatch")
 
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
