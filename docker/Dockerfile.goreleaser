@@ -1,5 +1,5 @@
-# Debian slim, not Alpine (founder decision 2026-11-19): the image carries the
-# official LibreOffice build for Office previews, and that is a glibc build.
+# Debian slim, not Alpine (founder decision 2026-11-19): the image carries
+# glibc builds (Chrome-for-Testing and the PDF renderer).
 FROM debian:trixie-slim
 
 ARG TARGETPLATFORM
@@ -36,10 +36,9 @@ COPY $TARGETPLATFORM/omnipus /usr/local/bin/omnipus
 # chrome.sha256 beside it. linux/arm64 has no Chrome-for-Testing build, so
 # that folder is empty and the arm64 image has no Chrome, as before.
 COPY build/chromium/${TARGETOS}_${TARGETARCH}/chromium /usr/local/chromium
-# Office preview components (office-preview spec §10), packaged with their
-# manifests: /usr/local/share/omnipus/<slot> is the resolver's
+# The PDF renderer component (office-preview spec §10), packaged with its
+# manifest: /usr/local/share/omnipus/<slot> is the resolver's
 # <exe>/../share/omnipus/<slot> for /usr/local/bin/omnipus.
-COPY build/components/${TARGETOS}_${TARGETARCH}/office /usr/local/share/omnipus/office
 COPY build/components/${TARGETOS}_${TARGETARCH}/pdfium /usr/local/share/omnipus/pdfium
 COPY docker/entrypoint.sh /entrypoint.sh
 

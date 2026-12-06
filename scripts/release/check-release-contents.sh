@@ -10,7 +10,6 @@
 # Always (the interface scripts/release/check-release-contents_test.bats pins):
 #   - every required release file is present:
 #       omnipus_{Linux_x86_64,Linux_arm64,Darwin_arm64,Darwin_x86_64}.tar.gz
-#       office_{linux,darwin}_{amd64,arm64}.tar.gz
 #       pdfium_{linux,darwin}_{amd64,arm64}.tar.gz, pdfium_windows_amd64.zip
 #   - checksums.txt has an entry for each, and the entry matches the file;
 #   - the main archives of the Chrome-for-Testing platforms carry the bundled
@@ -24,9 +23,9 @@
 #   - each main archive holds the omnipus binary;
 #   - each component download holds its manifest.json and programs;
 #   - the deb/rpm packages (omnipus_{x86_64,aarch64}.{deb,rpm}) hold the
-#     binary, both components under /usr/share/omnipus and, for x86_64, the
+#     binary, the PDF renderer under /usr/share/omnipus and, for x86_64, the
 #     bundled Chrome;
-#   - each named Docker image holds both components under
+#   - each named Docker image holds the PDF renderer under
 #     /usr/local/share/omnipus.
 # and prints, per file, its entry count and the entries that were checked.
 #
@@ -71,7 +70,7 @@ need_tool() {
 main_archives=(omnipus_Linux_x86_64.tar.gz omnipus_Linux_arm64.tar.gz omnipus_Darwin_arm64.tar.gz omnipus_Darwin_x86_64.tar.gz)
 components=()
 for p in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
-  components+=("office_$p.tar.gz" "pdfium_$p.tar.gz")
+  components+=("pdfium_$p.tar.gz")
 done
 components+=(pdfium_windows_amd64.zip)
 
@@ -148,14 +147,6 @@ done
 
 if [ "$deep" -eq 1 ]; then
   for p in linux_amd64 linux_arm64 darwin_arm64 darwin_amd64; do
-    f="office_$p.tar.gz"
-    if [ -f "$rel/$f" ]; then
-      listing="$(list_file "$f")"
-      case "$p" in
-        linux_*) require "$f" "$listing" manifest.json program/soffice program/soffice.bin share/registry/main.xcd ;;
-        darwin_*) require "$f" "$listing" manifest.json services/services.rdb LibreOffice.app/Contents/MacOS/soffice LibreOffice.app/Contents/Info.plist ;;
-      esac
-    fi
     f="pdfium_$p.tar.gz"
     if [ -f "$rel/$f" ]; then
       listing="$(list_file "$f")"
@@ -183,7 +174,6 @@ if [ "$deep" -eq 1 ]; then
       if [ "$fmt" = deb ]; then need_tool dpkg-deb "$f"; else need_tool rpm "$f"; fi
       listing="$(list_file "$f" | sed 's|^/||')"
       want=(usr/bin/omnipus
-        usr/share/omnipus/office/manifest.json usr/share/omnipus/office/program/soffice.bin
         usr/share/omnipus/pdfium/manifest.json usr/share/omnipus/pdfium/omnipus-pdfium)
       if [ "$arch" = x86_64 ]; then
         want+=(usr/share/omnipus/chromium/chrome-linux64/chrome usr/share/omnipus/chromium/chrome-linux64/chrome.sha256)
@@ -198,7 +188,6 @@ if [ "$deep" -eq 1 ]; then
     listing="$(docker run --rm --entrypoint find "$image" /usr/local/bin/omnipus /usr/local/share/omnipus -maxdepth 3 2>/dev/null | sed 's|^/||')"
     echo "== image $image: $(grep -c . <<<"$listing") entries (depth 3)" >&2
     require "image $image" "$listing" usr/local/bin/omnipus \
-      usr/local/share/omnipus/office/manifest.json usr/local/share/omnipus/office/program/soffice.bin \
       usr/local/share/omnipus/pdfium/manifest.json usr/local/share/omnipus/pdfium/omnipus-pdfium
   done
 fi
