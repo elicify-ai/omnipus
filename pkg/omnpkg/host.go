@@ -186,6 +186,14 @@ type PrivateStore interface {
 	Remove(name string) error
 	// List returns the names that start with prefix, sorted.
 	List(prefix string) ([]string, error)
+	// TempDir makes a new, empty 0700 folder inside the run's private
+	// folder, named prefix followed by random characters (prefix is one
+	// safe segment), and returns its absolute path. The caller removes it
+	// after use. A folder left by a crash goes with the private folder.
+	// Skill import scratch lives here (CA rulings 153, 154): the staging
+	// sweep never deletes a live import's folder, and it is on the same
+	// filesystem as the install, so a publish from it stays a rename.
+	TempDir(prefix string) (string, error)
 }
 
 // ReceiptLog is the one store for anything that grows (I29): an immutable

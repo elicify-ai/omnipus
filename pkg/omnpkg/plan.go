@@ -363,6 +363,11 @@ func (reviewSizeStore) Open(name string) (io.ReadCloser, error) {
 func (reviewSizeStore) Remove(string) error           { return nil }
 func (reviewSizeStore) List(string) ([]string, error) { return nil, nil }
 
+// TempDir refuses: the review writes nothing under the data folder.
+func (reviewSizeStore) TempDir(prefix string) (string, error) {
+	return "", fmt.Errorf("omnpkg: the review keeps no folder (%s)", prefix)
+}
+
 type discardCloser struct{}
 
 func (discardCloser) Write(p []byte) (int, error) { return len(p), nil }
