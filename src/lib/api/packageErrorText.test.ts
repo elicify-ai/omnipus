@@ -90,12 +90,12 @@ describe('packageErrorTextFor — the UI text for codes', () => {
   })
 })
 
-// Oracle: CA ruling 128 and spec-b1-page-one-agent.md UI text row / test 18
-// (coordination commit 0957e5fe). These are HTTP answers, not lost connections.
+// Oracle: CA rulings 128/132 and spec-b1-page-one-agent.md UI text row / test 18.
+// Only an unrecognised code selects CA128; no-code answers remain Unknown.
 describe('packageServerErrorText — unknown-code answers (CA128)', () => {
-  // 403 and a 500-class answer are the two status classes in the RED brief.
-  it.each([403, 503])('an unknown code with an empty body at status %i gives the exact status sentence', (status) => {
-    const error = new ApiError(status, undefined, { code: 'some_future_code', body: '' })
+  // CA132: the code, not the 403/503 status class, selects the status sentence.
+  it.each([403, 503])('an unknown code with empty error text at status %i gives the exact status sentence', (status) => {
+    const error = new ApiError(status, undefined, { code: 'some_future_code', body: JSON.stringify({ code: 'some_future_code', error: '' }) })
     const expected = `Omnipus answered with an error it did not explain (status ${status}).`
 
     expect(packageServerErrorText(error, 'import'), 'CA128: an HTTP answer without server text is never empty or a connection failure').toBe(expected)
@@ -109,5 +109,15 @@ describe('packageServerErrorText — unknown-code answers (CA128)', () => {
     })
 
     expect(packageServerErrorText(error, 'import'), 'CA128 / FR-029: keep the server own text when present').toBe(serverText)
+  })
+})
+
+// Oracle: CA132(2), B1 "Apply outcome classes" / "unknown upload answer":
+// no code means no evidence Omnipus answered, so leave the caller's Unknown text.
+describe('packageServerErrorText — no-code answers stay Unknown (CA132)', () => {
+  it.each([403, 503])('no code and an empty body at status %i leave the Unknown text to the caller', (status) => {
+    const error = new ApiError(status, undefined, { body: '' })
+
+    expect(packageServerErrorText(error, 'import'), 'CA132(2): do not invent an Omnipus answer from an uncoded status').toBe(undefined)
   })
 })
