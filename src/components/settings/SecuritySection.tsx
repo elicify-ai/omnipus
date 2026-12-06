@@ -620,10 +620,9 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
             <Button
               size="sm"
               variant="outline"
-              className="h-7 px-[var(--space-2)] gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)]"
               onClick={() => setCredModalOpen(true)}
             >
-              <Plus size={11} weight="bold" />
+              <Plus size={12} aria-hidden="true" />
               Add key
             </Button>
           </div>
