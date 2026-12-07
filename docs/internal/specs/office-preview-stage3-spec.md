@@ -1,6 +1,7 @@
 # Office preview #2054, Stage 3 (remove the old converter): spec section
 
-Status: committed 6 Dec 2026 (Team C lead). Rule R8: the spec lives in the repo. The body below is the Lane B spec part for Stages 2 and 3 as written 3 Dec 2026; the decisions below are later and win where they differ.
+Status: Approved
+Approved 7 Dec 2026 (Chief Architect, 22:22Z). Rule R8: the spec lives in the repo. The body below is the Lane B spec part for Stages 2 and 3 as written 3 Dec 2026; the decisions below are later and win where they differ.
 
 ## Decisions since the body was written (all 2026)
 
