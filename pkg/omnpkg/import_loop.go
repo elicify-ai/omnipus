@@ -152,6 +152,7 @@ type ImportLoop struct {
 	callMarks    int               // marks written during the current guarded call
 	keptOwners   map[string]string // owners outside the loop kept by containment
 	cleaned      map[string]bool   // owners whose cleaners ran
+	chain        map[string]string // workspace ID -> last chain link a join recorded (W9)
 }
 
 // errFirstItemRefused marks J1: the first item of the first non-empty phase
@@ -314,27 +315,76 @@ func (l *ImportLoop) writeKind(ctx context.Context, k ItemKind, idx []int) error
 }
 
 // passChainRevision hands a workspace's last item the last chain revision
-// (B6 D6-10, D6-11, B6R-03; B8 W-03; base W9; request R5): the
-// WrittenFingerprint of the same workspace's latest earlier completed item
-// (phase 30, the first link). Nothing is filled when no such item exists;
-// the kind then refuses as before.
+// (B6 D6-10, D6-11, B6R-03; B8 W-03; base W9; request R5; CA rulings 162,
+// 163, 164): the link last recorded for its target (RecordChainRevision, a
+// join into it), otherwise the WrittenFingerprint of the same workspace's
+// latest earlier completed item (phase 30, the first link). Nothing is
+// filled when neither exists; the kind then refuses as before.
 func (l *ImportLoop) passChainRevision(i int) {
 	it := &l.items[i]
 	if it.Kind != ElementTypeWorkspace || it.Phase != PhaseLast {
 		return
 	}
+	if rev, ok := l.chain[it.Target]; ok {
+		it.TargetRevision = rev
+		return
+	}
+	if j := l.firstLink(func(e JournalItem) bool { return e.Ref == it.Ref }); j >= 0 {
+		it.TargetRevision = l.items[j].WrittenFingerprint
+	}
+}
+
+// firstLink is the index of the latest completed workspace item before
+// phase 60 that match accepts and that has a WrittenFingerprint (the first
+// chain link, phase 30), or -1.
+func (l *ImportLoop) firstLink(match func(JournalItem) bool) int {
 	best := -1
 	for j, e := range l.items {
-		if j == i || e.Kind != it.Kind || e.Ref != it.Ref || e.Phase >= it.Phase || e.WrittenFingerprint == "" || !committed(e) {
+		if e.Kind != ElementTypeWorkspace || e.Phase >= PhaseLast || e.WrittenFingerprint == "" || !committed(e) || !match(e) {
 			continue
 		}
 		if best < 0 || e.Phase > l.items[best].Phase {
 			best = j
 		}
 	}
-	if best >= 0 {
-		it.TargetRevision = l.items[best].WrittenFingerprint
+	return best
+}
+
+// LastChainRevision is the last link of the revision chain of workspace
+// wsID in this import (base W9, B6 D6-11, CA ruling 164): the revision last
+// recorded with RecordChainRevision, otherwise the phase-30 write's
+// WrittenFingerprint. ok is false when this import has no completed
+// workspace item with that target: the workspace has no chain, and a join
+// into it compares nothing. A nil loop has no chain. It takes no lock; like
+// every loop method it is called on the goroutine that runs the phases.
+func (l *ImportLoop) LastChainRevision(wsID string) (string, bool) {
+	if l == nil || wsID == "" {
+		return "", false
 	}
+	if rev, ok := l.chain[wsID]; ok {
+		return rev, true
+	}
+	if j := l.firstLink(func(e JournalItem) bool { return e.Target == wsID }); j >= 0 {
+		return l.items[j].WrittenFingerprint, true
+	}
+	return "", false
+}
+
+// RecordChainRevision records rev, the combined revision a join into
+// workspace wsID returned, as the chain's new last link; that workspace's
+// phase-60 item compares it (passChainRevision). The chain is kept in
+// memory only: a stop before committing undoes the whole import (B6 D6-13,
+// base K5), so a half-built chain is never resumed. A nil loop, an empty
+// wsID or an empty rev records nothing. It takes no lock (see
+// LastChainRevision).
+func (l *ImportLoop) RecordChainRevision(wsID, rev string) {
+	if l == nil || wsID == "" || rev == "" {
+		return
+	}
+	if l.chain == nil {
+		l.chain = map[string]string{}
+	}
+	l.chain[wsID] = rev
 }
 
 // settleWritten marks a successfully written item written unless its kind
