@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -92,7 +93,7 @@ func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, staging
 	run := &omnpkg.RunContext{Op: op, Mode: mode, Decisions: decisions, Targets: plan, UndoPolicy: omnpkg.UndoAutomatic}
 	host := a.newPackageHost(actor, run)
 	k := &packageKinds{plan: plan, host: host}
-	if !hasKindElements(m) {
+	if !hasKindElements(m, mode) {
 		return k, nil
 	}
 	dir := filepath.Join(stagingDir, omnpkg.StagingPrivateDir)
@@ -120,14 +121,23 @@ func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, staging
 		k.close()
 		return nil, err
 	}
+	// CA ruling 156 H3: the merged renames, after every kind has planned;
+	// the agent kind maps a replaced or merged record with them at Write.
+	run.Renames = plan.Renames
 	return k, nil
 }
 
-// hasKindElements reports an element of an import kind in the bundle.
-func hasKindElements(m *omnpkg.Manifest) bool {
+// hasKindElements reports an element of an import kind in the bundle. An
+// agent counts only in modes replace and merge, the only modes the agent
+// kind plans in (CA ruling 155 Q3): a bundle of agents only imported as new
+// stays the landed B2 import and opens nothing (J6).
+func hasKindElements(m *omnpkg.Manifest, mode string) bool {
 	types := map[string]bool{}
 	for _, k := range packageImportKinds() {
 		types[k.Info().Type] = true
+	}
+	if mode != omnpkg.ItemActionReplace && mode != omnpkg.ItemActionMerge {
+		delete(types, omnpkg.ElementTypeAgent)
 	}
 	for _, el := range m.Elements {
 		if types[el.Type] {
@@ -178,6 +188,40 @@ func packageAgentRow(el omnpkg.ManifestElement, plan *packageAgentPlan, newID, w
 	}
 	row.FinalName, row.NewID, row.WorkspaceID = plan.Name, newID, workspaceID
 	return row
+}
+
+// agentItems is the set of bundle agent refs the agent kind planned (Replace
+// or Merge into an existing agent); nil when it planned none.
+func (k *packageKinds) agentItems() map[string]bool {
+	if k == nil || k.plan == nil {
+		return nil
+	}
+	var out map[string]bool
+	for _, it := range k.plan.Items {
+		if it.Kind == omnpkg.ElementTypeAgent {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[it.Ref] = true
+		}
+	}
+	return out
+}
+
+// setAgentJoinTargets gives the agent kind the workspace each replaced or
+// merged agent joins in phase 40, the one an added agent of the same bundle
+// would join (CA ruling 155 Q5): its bundle workspace, else def (the
+// apply's destination; "" in a replan, which writes nothing).
+func (k *packageKinds) setAgentJoinTargets(refs map[string]bool, def string) {
+	if k == nil || len(refs) == 0 {
+		return
+	}
+	run := k.host.Run()
+	run.JoinTargets = make(map[string]string, len(refs))
+	for ref := range refs {
+		src := strings.TrimPrefix(ref, omnpkg.ElementTypeAgent+":")
+		run.JoinTargets[ref] = k.joinTarget(src, def)
+	}
 }
 
 // empty reports a bundle whose only elements are agents (J6: everything runs
