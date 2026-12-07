@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# One list of LibreOffice's Linux host libraries (office-preview spec §10):
-# scripts/office-pack/libreoffice-host-libs.env. Three consumers must carry
-# exactly that list, or one install route ships a LibreOffice that cannot
-# start (dry run 44496809452: the Docker image lacked libX11-xcb.so.1):
+# One System Library list for Linux: the libraries Chrome-for-Testing needs
+# to start, plus fonts (scripts/office-pack/libreoffice-host-libs.env; the
+# file keeps its old name). LibreOffice is no longer on it (founder, 5 Dec
+# 2026); an entry only LibreOffice needs is refused. Three consumers must
+# carry exactly that list, or one install route ships a Chrome that cannot
+# start:
 #
 #   scripts/install.sh       embeds the env file's assignment lines verbatim
 #                            (it is fetched alone with curl, so it cannot read
@@ -13,7 +15,8 @@
 #   docker/Dockerfile.goreleaser  reads the env file itself (COPY), so it is
 #                            checked to do that.
 #
-# Exit 0: in sync. 1: drift (each difference printed). 2: cannot check.
+# Exit 0: in sync. 1: drift or a LibreOffice-only entry (each printed).
+# 2: cannot check.
 # Overrides for the self-test: HOST_LIBS_ENV, INSTALL_SH, GORELEASER_YAML,
 # DOCKERFILE.
 set -u
@@ -50,6 +53,18 @@ for key in ("OFFICE_DEB_LIBS", "OFFICE_DEB_RECOMMENDS", "OFFICE_RPM_LIBS", "OFFI
     if not lists.get(key):
         print(f"check-office-host-libs-sync: {env_path} has no {key}=\"...\" line", file=sys.stderr)
         sys.exit(2)
+
+# The list carries what Chrome-for-Testing links against, plus fonts; not
+# LibreOffice (founder, 5 Dec 2026). These packages were on it only for
+# LibreOffice: the chrome binary does not link them (readelf -d NEEDED) and
+# Chrome's own deb.deps / rpm.deps do not list them.
+LIBREOFFICE_ONLY = {"libx11-xcb1", "libxinerama1", "libfontconfig1", "libfreetype6",
+                    "libX11-xcb", "libXinerama", "fontconfig", "freetype"}
+for key, entries in lists.items():
+    for entry in entries:
+        for alt in entry.split("|"):
+            if alt in LIBREOFFICE_ONLY:
+                problems.append(f"{env_path}: {key} carries {alt}, which only LibreOffice needs; the list is for Chrome and fonts")
 
 # install.sh: the block between the markers must be the assignment lines.
 text = open(install_path, encoding="utf-8").read()

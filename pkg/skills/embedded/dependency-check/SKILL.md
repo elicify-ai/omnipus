@@ -2,6 +2,7 @@
 name: dependency-check
 description: Use inside create-agent, install-skill, team-setup and add-connector before the summary to list every software install the plan needs.
 metadata:
+  category: tools
   display_name: Dependency Check
 ---
 # Dependency check (pre-summary, W1 / W6 / W10 / W18)

@@ -123,6 +123,146 @@ model, exactly as any other retriable failure would, and the fallback note fires
 naming both — plus the "pick a new model" hint for the retired one. No fallback
 configured → end the turn with the `model_retired` line, unchanged.
 
+*Amendment 2026-12-04 (founder ruling, after a live Claude Sonnet 5.5 turn
+failed on every request with an HTTP 400 while the configured Fallback model
+was never tried):* "if a provider or model does not work it needs to fallback
+to the configured fallback". A provider rejection (`FailoverFormat`, HTTP 400)
+is now retriable too: `FailoverError.IsRetriable` excludes only
+`context_overflow` (compaction recovers it) and a content-policy refusal (a
+decision about the content, never routed around through another provider);
+cancellation still ends the chain. A format rejection moves on **without** a
+cooldown mark (`FallbackChain.Execute`), because it is about the request, not
+the candidate's health. The effort resend (FR-057) still runs once inside the
+rejected candidate's attempt before the chain moves on. The fallback note and
+`provider_fallback` frame are unchanged and use `unavailable_code`
+`rate_limited` ("… was unavailable."); a rejection-specific wording would need a
+new `unavailable_code` value in the contract. When every candidate rejects the
+request the turn ends with `provider_request_rejected`, as before. Where this
+section and §7.3 say only `format`/`context_overflow` are excluded, read this
+amendment.
+
+*Amendment 2026-12-04, review round 2:*
+
+- **Refusal vocabulary.** Whether a rejection is a content-policy refusal is
+  decided from the provider's structured error code or type first, then from
+  the provider's own message — never from a word elsewhere in the body (a tool
+  or parameter named `moderation` is not a refusal). One vocabulary,
+  `pkg/providers/common/content_policy.go`, serves routing
+  (`FailoverError.IsRetriable`), the stream kind table
+  (`StreamProviderError.Kind`, where a numeric 400/422 whose message names the
+  policy is a refusal) and the user's message
+  (`pkg/agent/translate_error.go::isContentPolicyMessage`).
+- **FR-057 amended (effort-levels spec).** OLD: when the effort-free resend
+  also fails, the original error is surfaced. NEW: still so when the resend
+  fails with an error the chain would route on (S-25 unchanged); when the
+  resend fails with a stopping error — a content-policy refusal, context
+  overflow, or an error nothing classifies — the resend's error is returned,
+  so the turn stops or enters context recovery and the fallback is not asked.
+  The original rejection stays in a warning (statuses and classifications,
+  no body). `pkg/agent/effort_request.go::effortResendFailure`.
+- **Recovered rejections stay visible.** When a fallback answers after a
+  rejection, `callProviderOnce` logs one warning per rejected attempt
+  (provider, model, status, classification, turn id, the provider's error
+  code; never a body, thinking or signature).
+
+*Amendment 2026-12-04, review round 3:*
+
+- **Policy evidence wins over the status.** A recognised refusal (an exact
+  known policy code, or a refusal phrase in the provider's message, matched as
+  whole words) is a refusal on any client-error status except 402 and 429 —
+  OpenRouter sends its guardrail block as HTTP 403 — and inside a stream
+  whatever its numeric code, except a server error. Routing
+  (`providers.ClassifyError`, `FailoverError.IsRetriable` for every reason),
+  the stream kind table and the user's message
+  (`translate_error.go::classifyByHTTPStatus`) apply it first, so the effort
+  resend selection sees it too. A 403 with no policy evidence stays an auth
+  failure and falls back.
+- **No identifier is evidence.** Codes match a known set exactly (never
+  `invalid_safety_identifier`); message phrases match as whole words, so a
+  function or parameter name (`mcp_review_refusal`, `content_policy_check`)
+  never matches; of a JSON body only `code`, `type` and `message` (or
+  `detail`) are read.
+- **Streamed context overflow.** A stream error whose code is
+  `context_length_exceeded` / `context_window_exceeded`, or whose 400/413/422
+  message names the overflow, is `StreamErrorContextOverflow` →
+  `FailoverContextOverflow` → `CodeContextTooLong`, through routing, the
+  resend selection and translation (shared vocabulary
+  `pkg/providers/common/context_overflow.go`).
+
+*Amendment 2026-12-04, review round 4 — one explicit refusal rule*
+(`pkg/providers/common/content_policy.go`):
+
+1. **Structured evidence is authoritative.** A documented policy code or type,
+   compared exactly, read from every documented field: `error.code`,
+   `error.type`, `error.error_type` (OpenRouter, Anthropic Messages),
+   `error.metadata.error_type` (OpenRouter, Chat Completions — also kept by
+   the Chat Completions stream parser as `StreamProviderError.ErrorType`) and
+   the top-level `error_type` (OpenRouter, Responses). The list, each entry
+   with its documentation link in the code: `content_policy_violation`,
+   `refusal` (OpenRouter), `image_content_policy_violation`,
+   `misalignment_policy_violation`, `bio_policy`, `moderation_blocked`
+   (OpenAI Responses), `content_filter` (Azure OpenAI; the Responses
+   normaliser's incomplete reason). Undocumented codes (`moderation`,
+   `safety`, `prohibited_content`, ...) are no longer evidence. Other
+   metadata (OpenRouter's `flagged_input`, the user's own text) is never read.
+2. **Prose counts only when it states a refusal decision** tied to a policy
+   subject: a decision word (blocked, flagged, refused, rejected, filtered,
+   declined, stopped) with "by/for/under/due to/as a result of/as/:" and a
+   policy subject (content policy/filter/filtering, usage policy, safety
+   system/filter/policy/reasons, moderation, guardrail, prompt injection,
+   harmful content); "violates/violating ... policy"; "content/usage/safety
+   policy violation"; "prompt/request/input ... was flagged"; "refused to
+   answer/comply/assist/help/generate". A phrase that only names a subsystem
+   ("the content filtering service") is not a decision.
+3. **Status exceptions.** HTTP 402, 429 and 5xx are never refusals
+   (`IsContentPolicyRejection`). A stream error applies the same exceptions
+   to its numeric code and to the codes that name them (`insufficient_quota`
+   and other billing codes, `rate_limit_exceeded`/`rate_limit_error`, named
+   server codes such as `server_error`, `api_error`, `overloaded_error`)
+   before any policy evidence (`StreamProviderError.Kind`). This replaces the
+   round-3 stream behaviour, where a numeric 402/429 with policy wording was
+   a refusal.
+
+Consumers: a recognised refusal is never turned into the image-rejection
+guidance (`loop_run_turn.go::synthesizeImageRejection` asks
+`translate_error.go::isContentPolicyRefusalError`), as it already never
+spends PDF recovery. Context-overflow phrases match as whole words, so an
+identifier (`lookup_context_length_exceeded`) is an ordinary rejection.
+
+*Amendment 2026-12-04, review round 5:*
+
+- **Anthropic-protocol stream errors are typed.** An `event: error` inside a
+  200 Anthropic stream (the SDK's `*anthropic.Error`) becomes a
+  `StreamProviderError` with the error's type as the code, its own message,
+  and `error.error_type` as `ErrorType`, whether or not usage arrived first
+  (`pkg/providers/anthropic/stream_error.go::streamEventError`;
+  `failedStreamUsage` then attaches the known usage). A typed refusal on that
+  path stops the chain, on the first request and on the effort resend. Side
+  effect: such errors without opening usage were previously classified from
+  the rendered text (a `permission_error` was unclassified and stopped the
+  chain); they now follow the stream kind table like the with-usage case.
+- **HTTP overflow uses the shared whole-word rule.** `ClassifyError`'s
+  message classification asks `common.IsContextOverflowMessage` for the
+  shared overflow codes and phrases; only the routing-only phrases ("token
+  limit", "request too large", the Azure/Qwen and multi-modal ones) remain as
+  plain patterns. The mixed spellings the old regex also accepted
+  (`contextlengthexceeded`, `context_length exceeded`) are no longer
+  overflow evidence.
+
+*Amendment 2026-12-04, review round 6 (founder-approved extra round):*
+
+- **No negation exception.** The round-5 negation guard is removed (it
+  vetoed a decision after a "No" in an earlier clause: "No response: blocked
+  by the content filter"). The prose rule is the round-4 rule: a decision
+  tied to a policy subject is a refusal wherever a negation sits in the
+  message. Negated wording ("was not blocked by ...") is a tracked
+  follow-up.
+- **Typed overflow on a stream.** `StreamProviderError.Kind` treats an
+  overflow code in `ErrorType` (OpenRouter's `error.error_type`, e.g.
+  `context_length_exceeded` on an Anthropic-protocol stream whose own type is
+  `invalid_request_error`) as a context overflow, after the status
+  exceptions and the policy check, like an overflow code.
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other

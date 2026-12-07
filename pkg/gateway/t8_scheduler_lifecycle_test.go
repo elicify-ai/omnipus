@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,7 +48,7 @@ func TestTaskTrigger_ReloadKeepsLiveScheduler_ProductionPath(t *testing.T) {
 			t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 			path := filepath.Join(home, "config.json")
 			seed := &config.Config{Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 0}, Agents: config.AgentsConfig{Defaults: config.AgentDefaults{Home: filepath.Join(home, "workspace"), MaxTokens: 4096}}}
-			require.NoError(t, config.SaveConfig(path, seed))
+			require.NoError(t, cfgfile.Save(path, seed))
 			creds := newUnlockedStore(t, home)
 			cfg, err := config.LoadConfigWithStore(path, creds)
 			require.NoError(t, err)

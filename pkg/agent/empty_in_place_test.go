@@ -132,6 +132,8 @@ func newLiveReloadHarness(t *testing.T, home string, provider *testutil.Scenario
 
 	mia := registerAgent(t, al, home, "mia", provider)
 	al.RegisterTool(&bigResultTool{size: 30_000})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "big_tool")
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"big_tool": "allow"},
 	})

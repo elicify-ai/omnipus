@@ -62,6 +62,8 @@ func TestHookAbort_BeforeTool_CuratedReasonSurvivesClassification(t *testing.T) 
 	defer cleanup()
 
 	al.RegisterTool(&echoTextTool{})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "echo_text")
 	// No-default-policy model (CLAUDE.md hard constraint 6).
 	agent.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"echo_text": "allow"},

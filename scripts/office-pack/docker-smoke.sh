@@ -3,7 +3,8 @@
 #   - the packaged component folders are at /usr/local/share/omnipus/{office,pdfium}
 #     (the resolver's <exe>/../share/omnipus/<slot> for /usr/local/bin/omnipus);
 #   - the image's renderer answers a real info and render request;
-#   - the image's LibreOffice converts a Word document to PDF.
+#   - the image's own Chrome (amd64) starts and takes a picture (Office previews
+#     are rendered by this Chrome, not by LibreOffice).
 #
 # usage: docker-smoke.sh <image>   (a snapshot tag ending in -amd64 or -arm64)
 set -euo pipefail
@@ -44,9 +45,15 @@ python3 "$here/renderer-smoke.py" \
 
 mkdir -p "$work/doc"
 chmod 0777 "$work/doc"
-python3 "$here/sample-docx.py" "$work/doc/sample.docx"
-docker run --rm --platform "$platform" -v "$work/doc:/work" --entrypoint "$share/office/program/soffice" "$image" \
-  --headless -env:UserInstallation=file:///tmp/lo-profile --convert-to pdf --outdir /work /work/sample.docx
-head -c 5 "$work/doc/sample.pdf" | grep -q '%PDF-' \
-  || { echo "docker-smoke: $image: LibreOffice wrote no PDF" >&2; exit 1; }
-echo "docker-smoke: OK $image: renderer answered, LibreOffice converted sample.docx ($(wc -c < "$work/doc/sample.pdf" | tr -d ' ') bytes of PDF)"
+# The image's own Chrome (linux/amd64 only; the arm64 image has none, as planned)
+# starts with the image's libraries and takes a picture. The product renders
+# Office pages with this Chrome (pkg/preview/office_chrome.go), not LibreOffice.
+if [ "$platform" = linux/amd64 ]; then
+  docker run --rm --platform "$platform" -v "$work/doc:/work" --entrypoint /usr/local/chromium/chrome-linux64/chrome "$image" \
+    --headless --no-sandbox --disable-gpu --screenshot=/work/page.png --window-size=400,300 "data:text/html,<h1>omnipus smoke</h1>"
+  head -c 4 "$work/doc/page.png" | grep -q 'PNG' \
+    || { echo "docker-smoke: $image: Chrome took no picture" >&2; exit 1; }
+  echo "docker-smoke: OK $image: renderer answered, Chrome took a picture ($(wc -c < "$work/doc/page.png" | tr -d ' ') bytes of PNG)"
+else
+  echo "docker-smoke: OK $image: renderer answered; no Chrome in the arm64 image, as planned"
+fi

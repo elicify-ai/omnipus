@@ -27,9 +27,10 @@ func TestStop_WhilePendingApproval_RealStack_EndsAbortedAndCancelsCard(t *testin
 	// harness consumes the config (the loop snapshots it at construction).
 	cfg.Sandbox.ToolPolicies[historyD16ToolName] = "ask"
 	cfg.Sandbox.AutoApprove = false
-	// The d16 tool is a lazy-manifest registration; the eager manifest keeps
-	// it in the offered set so the call is not refused as tool_not_offered.
-	cfg.Tools.Manifest.Compressed = false
+	// The d16 tool is not in the static catalog, so it has no stored level;
+	// storing it Full keeps it in the offered set so the call is not refused
+	// as tool_not_offered.
+	everyToolFull(cfg, historyD16ToolName)
 	provider := historyD16CancelProvider()
 	h := newHistoryD16Harness(t, home, cfg, provider, true)
 

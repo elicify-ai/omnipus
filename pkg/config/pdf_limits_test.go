@@ -224,7 +224,7 @@ func TestPDFLimitsConfig_LoadSaveClone(t *testing.T) {
 	cfg, err := loadConfig([]byte(text))
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "config.json")
-	require.NoError(t, SaveConfig(path, cfg))
+	require.NoError(t, saveConfigForTest(path, cfg))
 	loaded, err := LoadConfig(path)
 	require.NoError(t, err)
 	require.Equal(t, cfg.PDFLimits, loaded.PDFLimits)

@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/routing"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // ---------------------------------------------------------------------------
@@ -122,8 +123,8 @@ func newSysagentFastUpsertDeps(
 		MutateConfig: func(fn func(*config.Config) error) error {
 			return fn(al.GetConfig())
 		},
-		SaveConfigLocked: func(*config.Config) error { return nil },
-		ReloadFunc:       reloadFunc,
+		UpdateConfigLocked: cfgfile.RefuseWrite("create_agent writes entity files, never config.json"),
+		ReloadFunc:         reloadFunc,
 		// WaitForReloadFunc (round-4 re-review finding, code-reviewer,
 		// confidence 85): wired here — routed through the SAME reloadFunc
 		// that increments reloadCalls — specifically so this fixture is a

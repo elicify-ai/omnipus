@@ -12,8 +12,9 @@
 #   3. the installed renderer answers a real request and the installed
 #      LibreOffice converts a Word document to PDF (macOS: the app's code
 #      signature is still valid);
-#   4. the opt-outs: --without-office removes office/ and keeps pdfium/,
-#      --without-pdf-renderer brings office/ back and removes pdfium/;
+#   4. the opt-out: --without-office is refused as an unknown option and
+#      changes nothing (founder, 5 Dec 2026, Q3); --without-pdf-renderer
+#      keeps office/ and removes pdfium/;
 #   5. a tampered component download refuses the install and leaves no
 #      component folder behind.
 #
@@ -112,17 +113,19 @@ python3 "$here/sample-docx.py" "$work/sample.docx"
 echo "install-check: converted sample.docx ($(wc -c < "$work/sample.pdf" | tr -d ' ') bytes of PDF)"
 
 # ── 4. Opt-outs on re-run ────────────────────────────────────────────────────
-step "re-run with --without-office"
-run_install "$prefix" "$rel" --without-office || die "install.sh --without-office exited $?"
-[ ! -e "$office" ] || die "office/ still present after --without-office"
-[ -f "$pdfium/manifest.json" ] || die "pdfium/ missing after --without-office"
-echo "install-check: office/ removed, pdfium/ kept"
+step "re-run with --without-office is refused"
+if run_install "$prefix" "$rel" --without-office; then
+  die "install.sh accepted --without-office, which no longer exists"
+fi
+[ -f "$office/manifest.json" ] || die "office/ missing after a refused --without-office"
+[ -f "$pdfium/manifest.json" ] || die "pdfium/ missing after a refused --without-office"
+echo "install-check: --without-office refused, office/ and pdfium/ kept"
 
 step "re-run with --without-pdf-renderer"
 run_install "$prefix" "$rel" --without-pdf-renderer || die "install.sh --without-pdf-renderer exited $?"
-[ -f "$office/manifest.json" ] || die "office/ not reinstalled"
+[ -f "$office/manifest.json" ] || die "office/ missing after --without-pdf-renderer"
 [ ! -e "$pdfium" ] || die "pdfium/ still present after --without-pdf-renderer"
-echo "install-check: office/ reinstalled, pdfium/ removed"
+echo "install-check: office/ kept, pdfium/ removed"
 
 # ── 5. A tampered component refuses the install ──────────────────────────────
 step "tampered office download is refused"

@@ -153,10 +153,10 @@ func historyD16HeldCancellation(t *testing.T, frames [][]byte) {
 
 func historyD16EngineCancellation(t *testing.T, mode historyD16CancelMode) {
 	home, cfg := historyD16Config(t)
-	// Use the supported eager manifest so this registered process-edge probe
-	// is actually offered. Policy filtering and the offered-tool guard stay
-	// real; lazy-tool discovery is not the cancellation unit under test.
-	cfg.Tools.Manifest.Compressed = false
+	// Store the registered process-edge probe at the Full level so it is
+	// actually offered. Policy filtering and the offered-tool guard stay
+	// real; tool discovery is not the cancellation unit under test.
+	everyToolFull(cfg, historyD16ToolName)
 	cfg.Sandbox.ToolPolicies[historyD16ToolName] = "allow"
 	provider := historyD16CancelProvider()
 	h := newHistoryD16Harness(t, home, cfg, provider, true)

@@ -53,6 +53,10 @@ func l1WU8RoomsSetup(t *testing.T) (*wu15RoomHarness, gen.Room, *askProbeTool) {
 	// are Ask — the approval stimulus. Nothing else is loosened.
 	probe := &askProbeTool{}
 	h.al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — these rows' subject is
+	// approval rooting and labelling, not discovery.
+	offerToolLevels(h.al.GetConfig(), askProbeToolName)
 	for _, agentPolicies := range []struct {
 		id       string
 		policies map[string]config.ToolPolicy

@@ -1143,6 +1143,9 @@ func TestCreateAgent_Bash_CallerOverrideRespected(t *testing.T) {
 	// default, not a hard rail — a caller who explicitly says bash:allow gets
 	// allow, and every tool they left at deny stays denied.
 	policies := fullBuiltinPolicyMap("deny")
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too").
+	delete(policies, "Skill")
 	policies["bash"] = "allow"
 	body := `{"name":"Bash Enabled Bot","type":"Main","description":"Needs bash","soul":"s",` +
 		`"tools_cfg":{"builtin":{"policies":` + mustPolicyJSON(t, policies) + `}}}`
@@ -1380,6 +1383,7 @@ func TestCreateAgent_WithToolsCfg(t *testing.T) {
 	}
 
 	msgBus := bus.NewMessageBus()
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{agentLoop: al, homePath: tmpDir}
 
@@ -1400,6 +1404,9 @@ func TestCreateAgent_WithToolsCfg(t *testing.T) {
 	// below are unchanged: the caller's values win, and a tool left at deny
 	// stays denied.
 	reqPolicies := fullBuiltinPolicyMap("deny")
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too").
+	delete(reqPolicies, "Skill")
 	reqPolicies["read_file"] = "allow"
 	reqPolicies["search_web"] = "allow"
 	reqPolicies["fetch_url"] = "allow"
@@ -1508,6 +1515,7 @@ func TestCreateAgent_WithSkills(t *testing.T) {
 		},
 	}
 	msgBus := bus.NewMessageBus()
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{agentLoop: al, homePath: tmpDir}
 
@@ -1564,6 +1572,7 @@ func TestCreateAgent_NoSkills(t *testing.T) {
 		},
 	}
 	msgBus := bus.NewMessageBus()
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{agentLoop: al, homePath: tmpDir}
 
@@ -1636,6 +1645,7 @@ func TestCreateAgent_UnknownSkillIDRejected(t *testing.T) {
 		},
 	}
 	msgBus := bus.NewMessageBus()
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{agentLoop: al, homePath: tmpDir}
 

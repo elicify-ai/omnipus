@@ -16,7 +16,7 @@ import type { SendOrigin } from '@/lib/api/generated/asyncapi-types'
 import type { UseBoundStore, StoreApi } from 'zustand'
 import type { ChatStore } from '@/store/chat/types'
 import { NO_CHAT_KEY, initialDraftState } from '@/store/chat/draft-state'
-import type { Draft, DraftFile, DraftState, LibraryPick, NewChatInfo, UnsentItem } from '@/store/chat/draft-state'
+import type { Draft, DraftFile, DraftState, LibraryPick, NewChatInfo, RecoveredAsk, UnsentItem } from '@/store/chat/draft-state'
 
 export * from '@/store/chat/draft-state'
 
@@ -85,11 +85,72 @@ export function isDraftEmpty(draft: Draft | undefined): boolean {
   return !draft || (draft.text.length === 0 && draft.files.length === 0 && draft.libraryPicks.length === 0 && !draft.recovery)
 }
 
+/** The line that keys a recovered ask: its `File: <path>` line
+ *  (composeAskMessage), else its first line. */
+function askFileLine(text: string): string {
+  const lines = text.split('\n')
+  return lines.find((line) => line.startsWith('File: ')) ?? lines[0] ?? ''
+}
+
+/** The draft's recovered asks plus one for `text`, when it asserts a workspace. */
+export function withRecoveredAsk(draft: Draft, text: string, workspaceId: string | undefined): { recoveredAsks?: RecoveredAsk[] } {
+  const asks = draft.recoveredAsks ?? []
+  // The same ask recovered again is one ask, not two.
+  if (!workspaceId || asks.some((ask) => ask.workspaceId === workspaceId && ask.text === text)) {
+    return draft.recoveredAsks ? { recoveredAsks: draft.recoveredAsks } : {}
+  }
+  return { recoveredAsks: [...asks, { workspaceId, fileLine: askFileLine(text), text }] }
+}
+
+/** Keeps the recovered asks whose File line is still a line of the text, and
+ *  the one workspace they assert (none when they name two or more). A File
+ *  line that is in the box N times keeps at most N asks, first those whose
+ *  recovered text is still whole in the box. */
+function withCountingAsks(draft: Draft): Draft {
+  if (!draft.recoveredAsks && draft.assertedWorkspaceId === undefined) return draft
+  const left = new Map<string, number>()
+  for (const line of draft.text.split('\n')) left.set(line, (left.get(line) ?? 0) + 1)
+  const all = draft.recoveredAsks ?? []
+  const kept = new Set<RecoveredAsk>()
+  const whole = (ask: RecoveredAsk) => draft.text.includes(ask.text)
+  for (const ask of [...all.filter(whole), ...all.filter((ask) => !whole(ask))]) {
+    const n = left.get(ask.fileLine) ?? 0
+    if (ask.fileLine === '' || n === 0) continue
+    left.set(ask.fileLine, n - 1)
+    kept.add(ask)
+  }
+  // Word-for-word identical asks from different workspaces cannot be told
+  // apart: while one copy is in the box, all of them count (CA 05:47Z, fix B),
+  // so Send refuses instead of guessing a workspace.
+  for (const ask of all) {
+    if ([...kept].some((have) => have.text === ask.text && have.workspaceId !== ask.workspaceId)) kept.add(ask)
+  }
+  // A File line held only by an edited ask (no longer whole) could be the
+  // edited copy of any ask from another workspace with the same File line:
+  // all of them count, so Send refuses instead of guessing (cr R5-A).
+  for (const ask of all) {
+    if ([...kept].some((have) => !whole(have) && have.fileLine === ask.fileLine && have.workspaceId !== ask.workspaceId)) kept.add(ask)
+  }
+  const asks = all.filter((ask) => kept.has(ask))
+  const next: Draft = { ...draft }
+  delete next.recoveredAsks
+  delete next.assertedWorkspaceId
+  if (asks.length === 0) return next
+  next.recoveredAsks = asks
+  if (new Set(asks.map((ask) => ask.workspaceId)).size === 1) next.assertedWorkspaceId = asks[0].workspaceId
+  return next
+}
+
+/** The box holds recovered asks about files in two or more workspaces. */
+export function draftNamesTwoWorkspaces(draft: Draft): boolean {
+  return (draft.recoveredAsks?.length ?? 0) > 0 && draft.assertedWorkspaceId === undefined
+}
+
 /** Writes one draft; empty drafts are deleted (4.4.3). */
 export function updateDraft(key: string, update: (draft: Draft) => Draft): void {
   const k = canonical(key)
   useDraftStore.setState((state) => {
-    const next = update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null })
+    const next = withCountingAsks(update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null }))
     const drafts = { ...state.drafts }
     if (isDraftEmpty(next)) delete drafts[k]
     else drafts[k] = { ...next, updatedAt: Date.now() }
@@ -159,11 +220,12 @@ function sameFile(a: DraftFile, b: DraftFile): boolean {
 /** Restores input into its origin draft once (spec 4.8, BR-7b). */
 export function restoreIntoDraft(
   key: string,
-  input: { text: string; files: DraftFile[]; libraryPicks: LibraryPick[] },
+  input: { text: string; files: DraftFile[]; libraryPicks: LibraryPick[]; assertedWorkspaceId?: string },
   reason: string | null,
 ): void {
   updateDraft(key, (draft) => ({
     ...draft,
+    ...withRecoveredAsk(draft, input.text, input.assertedWorkspaceId),
     text: mergeRestoredText(input.text, draft.text),
     files: [...input.files.filter((file) => !draft.files.some((have) => sameFile(have, file))), ...draft.files],
     libraryPicks: [
@@ -230,6 +292,7 @@ function restoreMoved(sessionId: string, moving: Draft): void {
     files: [...moving.files, ...draft.files],
     libraryPicks: [...moving.libraryPicks, ...draft.libraryPicks],
     recovery: moving.recovery ?? draft.recovery,
+    ...(moving.recoveredAsks ? { recoveredAsks: [...moving.recoveredAsks, ...(draft.recoveredAsks ?? [])] } : {}),
   }))
 }
 

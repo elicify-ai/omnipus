@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/fixtures/t11combined"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,7 +60,7 @@ func t11cMutateRunConfig(t *testing.T, f *t11cNativeFixture, change func(*config
 	t.Helper()
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		change(cfg)
-		return config.SaveConfig(filepath.Join(f.home, "config.json"), cfg)
+		return cfgfile.Save(filepath.Join(f.home, "config.json"), cfg)
 	}))
 }
 

@@ -12,6 +12,7 @@ import type {
   AskUserQuestionCard,
   AskUserAnswerFrame,
   SubagentStateFrame,
+  SubagentEndFrame,
   MessageFrame,
   CancelFrame,
   ServerFrame,
@@ -813,6 +814,13 @@ export interface SessionChatState {
    * reached the row until (if ever) a later update arrived for the same
    * span_id.
    *
+   * #2094 extends the same parking to an orphan `subagent_end` (live-only
+   * attach, or a replay that delivers the end before its start): the
+   * `end*` fields capture the terminal data and `subagent_start` settles
+   * the span with them. Without this, the end used to be the one span
+   * frame logged and discarded outright, and the helper stayed "running"
+   * forever.
+   *
    * Consulted and cleared by the `subagent_start` handler in frames.ts the
    * moment it creates the span (`PENDING_SPAN_UPDATE_CAP` bounds growth for
    * a span_id whose `subagent_start` never arrives — an old transcript
@@ -821,7 +829,7 @@ export interface SessionChatState {
    * message-only update and a later state-only update for the SAME span_id
    * both survive to be applied together.
    */
-  pendingSpanUpdatesBySpanId?: Record<string, { statusLine?: string; lifecycleState?: SubagentStateFrame['state']; lastUpdateAt?: string; hasRun?: boolean; notDelivered?: { text?: string; at: string } }>
+  pendingSpanUpdatesBySpanId?: Record<string, { statusLine?: string; lifecycleState?: SubagentStateFrame['state']; lastUpdateAt?: string; hasRun?: boolean; notDelivered?: { text?: string; at: string }; endStatus?: SubagentEndFrame['status']; endDurationMs?: number; endFinalResult?: string; endReason?: SubagentEndFrame['reason']; endAgentId?: string }>
   /**
    * Session-scoped record of every replay_message id that has EVER been
    * merged (via the `replay_message` same-turn/same-agent coalesce branch)

@@ -33,6 +33,7 @@ import { handleProviderFrame } from './provider-frames'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleCancelIdleFrame } from './cancel-idle-frames'
+import { assertedWorkspaceRefusalText } from '@/lib/asserted-workspace-refusal'
 import { handleTurnStartedFrame } from './turn-started-frames'
 import { handleOpenInLibraryFrame } from './open-in-library-frames'
 import { handleSecretRequestFrame } from './secret-request-frames'
@@ -1838,7 +1839,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // reading `frame.message` directly — the original wire string,
             // not the sanitized display copy — since those are content
             // classifiers/logs, not user-facing text.
-            const safeMessage = sanitizeLegacyErrorMessage(frame.message ?? '')
+            const safeMessage = assertedWorkspaceRefusalText(frameSessionId, frame.message) ?? sanitizeLegacyErrorMessage(frame.message ?? '')
             // Resolve the visible message: translated code→display copy when
             // the typed payload is present, else the sanitized `frame.message`
             // (legacy). `errorDetail` is non-undefined only when verbose is on

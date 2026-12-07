@@ -16,7 +16,6 @@ package preview
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 )
 
 func init() {
@@ -130,20 +129,4 @@ func runPreviewProbeProcess(specPath string) int {
 		return 91
 	}
 	return 0
-}
-
-// previewProbeReceiptPath is the receipt's work-folder name.
-const previewProbeReceiptPath = "probe-receipt.json"
-
-// previewReadProbeReceipt reads the probe's receipt from the work folder.
-func previewReadProbeReceipt(workDir string) (previewProbeReceipt, []byte, error) {
-	raw, err := os.ReadFile(filepath.Join(workDir, previewProbeReceiptPath))
-	if err != nil {
-		return previewProbeReceipt{}, nil, err
-	}
-	var receipt previewProbeReceipt
-	if unmarshalErr := json.Unmarshal(raw, &receipt); unmarshalErr != nil {
-		return receipt, raw, unmarshalErr
-	}
-	return receipt, raw, nil
 }

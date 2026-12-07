@@ -65,7 +65,7 @@ func TestEnvImport_FreshInstall_MarkerWrittenOnFirstPersist(t *testing.T) {
 	if got := cfg.Agents.Defaults.MaxToolIterations; got != 80 {
 		t.Fatalf("fresh-install in-memory global = %d, want 80 (the env value applies on the first boot)", got)
 	}
-	if err := SaveConfig(p, cfg); err != nil {
+	if err := saveConfigForTest(p, cfg); err != nil {
 		t.Fatalf("first persist: %v", err)
 	}
 	d := mtiDiskDefaults(t, p)
@@ -86,7 +86,7 @@ func TestEnvImport_FreshInstall_LaterAdminSaveWins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh-install LoadConfig: %v", err)
 	}
-	if saveErr := SaveConfig(p, cfg); saveErr != nil {
+	if saveErr := saveConfigForTest(p, cfg); saveErr != nil {
 		t.Fatalf("first persist: %v", saveErr)
 	}
 	mtiSetDiskGlobal(t, p, 150)
@@ -116,8 +116,19 @@ func TestEnvImport_PreservesEveryOtherKey(t *testing.T) {
 	if err := os.WriteFile(p, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Settle the C-2 self-heal first (spec line 154: the heal runs inside
+	// every UpdateConfigFile call) and re-read: the comparison below must
+	// measure the import's change against the settled document, so the heal's
+	// own additions (sandbox.skill_* maps) are part of "every other key" that
+	// must survive, not part of the measured change.
+	settleSelfHeal(t, p)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(mtiEnvVar, "80")
-	if _, err := LoadConfig(p); err != nil {
+	_, err = LoadConfig(p)
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 	after, err := os.ReadFile(p)

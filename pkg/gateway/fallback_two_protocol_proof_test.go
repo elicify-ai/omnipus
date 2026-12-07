@@ -284,7 +284,13 @@ func errorFrameSeen(frames []map[string]any) bool {
 // gateway pointed at stub A (Anthropic-protocol primary) and stub B
 // (OpenAI-protocol fallback). The assistant answer must contain a token that
 // only stub B returns, and the transcript must contain the one fallback note,
-// except the plain-400 row, which must not fall back.
+// except the content-policy 400 row, which must not fall back.
+//
+// Spec change (founder ruling 2026-12-04, provider-messages spec D12
+// amendment): OLD — a plain 400 did not fall back ("400_does_not_fall_back").
+// NEW — a provider rejection moves to the configured fallback like the other
+// rows; a content-policy refusal still stops, so the negative row now carries
+// a refusal message.
 func TestFallbackTwoProtocolProof(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -303,7 +309,8 @@ func TestFallbackTwoProtocolProof(t *testing.T) {
 		{name: "529_overloaded", status: 529, errType: "overloaded_error", message: "overloaded", wantPrimary: 1, wantFallback: true, timeout: 20 * time.Second},
 		{name: "connection_refused", refused: true, wantFallback: true, timeout: 20 * time.Second},
 		{name: "401_authentication_error", status: 401, errType: "authentication_error", message: "invalid", wantPrimary: 1, wantFallback: true, timeout: 20 * time.Second},
-		{name: "400_does_not_fall_back", status: 400, errType: "invalid_request_error", message: "neutral text", wantPrimary: 1, wantFallback: false, timeout: 20 * time.Second},
+		{name: "400_falls_back", status: 400, errType: "invalid_request_error", message: "neutral text", wantPrimary: 1, wantFallback: true, timeout: 20 * time.Second},
+		{name: "400_content_policy_does_not_fall_back", status: 400, errType: "invalid_request_error", message: "Request blocked by content policy", wantPrimary: 1, wantFallback: false, timeout: 20 * time.Second},
 	}
 
 	for _, tc := range cases {
@@ -383,10 +390,10 @@ func TestFallbackTwoProtocolProof(t *testing.T) {
 			}
 
 			require.Equal(t, tc.wantPrimary, primary.count(), "stub A call count on the negative row")
-			require.Zero(t, fallback.count(), "plain 400 must not call the fallback")
-			require.Zero(t, notes, "plain 400 must not write the fallback note")
+			require.Zero(t, fallback.count(), "a content-policy 400 must not call the fallback")
+			require.Zero(t, notes, "a content-policy 400 must not write the fallback note")
 			require.False(t, proofTextHas(frames, gw.HomeDir(), token), "the fallback token must not appear")
-			require.Nil(t, fallbackFrame(frames), "plain 400 must not emit provider_fallback")
+			require.Nil(t, fallbackFrame(frames), "a content-policy 400 must not emit provider_fallback")
 			require.True(t, errorFrameSeen(frames), "the error must be surfaced on the websocket")
 		})
 	}

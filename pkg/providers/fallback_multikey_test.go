@@ -191,7 +191,12 @@ func TestMultiKeyFailoverCooldown(t *testing.T) {
 	}
 }
 
-// TestMultiKeyFailoverWithFormatError tests that format errors are non-retriable
+// TestMultiKeyFailoverWithFormatError: spec change (founder ruling
+// 2026-12-04). OLD — a format error was non-retriable: one call, the
+// FailoverError returned as is. NEW — a provider rejection moves to the next
+// candidate (here the second key), each candidate is called once, and when
+// every candidate rejects the request the chain ends with each rejection
+// recorded.
 func TestMultiKeyFailoverWithFormatError(t *testing.T) {
 	cfg := ModelConfig{
 		Primary:   "glm-4.7",
@@ -203,37 +208,29 @@ func TestMultiKeyFailoverWithFormatError(t *testing.T) {
 	cooldown := NewCooldownTracker()
 	chain := NewFallbackChain(cooldown)
 
-	// Mock run function: first call fails with format error (bad request)
+	// Mock run function: every call fails with a format error (bad request)
 	callCount := 0
 	mockRun := func(ctx context.Context, provider, model string) (*LLMResponse, error) {
 		callCount++
 		return nil, errors.New("invalid request format: tool_use.id missing")
 	}
 
-	// Execute fallback chain
 	result, err := chain.Execute(context.Background(), candidates, mockRun)
-
-	if err == nil {
-		t.Fatal("expected error for format failure, got nil")
+	if err == nil || result != nil {
+		t.Fatalf("expected an error when every key rejects the request, got result=%+v err=%v", result, err)
 	}
-
-	// Format errors should NOT trigger failover (non-retriable)
-	// So we should only have 1 call
-	if callCount != 1 {
-		t.Errorf("expected 1 call (format error is non-retriable), got %d", callCount)
+	if callCount != len(candidates) || len(candidates) != 2 {
+		t.Errorf("expected one call per key (2), got %d calls over %d candidates", callCount, len(candidates))
 	}
-
-	// Verify the error is a FailoverError with format reason
-	failoverErr, ok := err.(*FailoverError)
-	if !ok {
-		t.Fatalf("expected exactly *FailoverError (Execute returns it unwrapped), got: %T - %v", err, err)
+	var exhausted *FallbackExhaustedError
+	if !errors.As(err, &exhausted) {
+		t.Fatalf("expected *FallbackExhaustedError, got: %T - %v", err, err)
 	}
-
-	if failoverErr.Reason != FailoverFormat {
-		t.Errorf("expected FailoverFormat reason, got: %s", failoverErr.Reason)
+	for i, a := range exhausted.Attempts {
+		if a.Reason != FailoverFormat {
+			t.Errorf("attempt %d reason = %s, want format", i, a.Reason)
+		}
 	}
-
-	_ = result // result should be nil
 }
 
 // TestMultiKeyWithModelFallback tests multi-key failover combined with model fallback.

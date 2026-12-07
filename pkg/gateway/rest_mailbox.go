@@ -869,7 +869,9 @@ func grantEmailToolAllows(homePath, agentID string) {
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, entity.ErrNotFound) {
+		// An id the agent store refuses as malformed cannot name a stored
+		// agent either: it is reported as not found, like a missing record.
+		if errors.Is(err, entity.ErrNotFound) || errors.Is(err, agentstore.ErrInvalidAgentID) {
 			// The agentExists gate (called earlier in setAgentMailbox) already
 			// proved this agent is registered — reaching here means the agent
 			// store diverged from that check (e.g. concurrent delete). The

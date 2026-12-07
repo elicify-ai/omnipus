@@ -392,7 +392,12 @@ test('UAT-47 (b) the disclosure is plain text in the picker, not a tooltip and n
 const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
   // WU-11 (FR-108): the Agents screen is retired — the walk covers the
   // surviving screens.
-  { name: 'Skills & Tools', path: '/#/skills', expect: /Manage agent capabilities/i },
+  // Skills & Tools #1963 re-aim: the old subtitle "Manage agent capabilities"
+  // is gone. The screen identity marker is the spec-pinned tab label of the
+  // redesigned page (S-45, spec lines 1697-1704: "Skills 53", "External tools
+  // (MCP) 86", "Omnipus tools 114" — the count span is conditional, so only
+  // the fixed words are matched).
+  { name: 'Skills & Tools', path: '/#/skills', expect: /External tools \(MCP\)/i },
   { name: 'Connectors', path: '/#/connectors', expect: /Connect Telegram, Discord, Slack/i },
   { name: 'Library', path: '/#/library', expect: /items/i },
   { name: 'Profile', path: '/#/profile', expect: /Your personal preferences/i },
@@ -409,7 +414,9 @@ const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
 const BYPASS_GUARDED = [
   '/api/v1/performance',
   '/api/v1/gateway/god-mode',
-  '/api/v1/security/skill-trust',
+  // The skill-trust read left this list with its endpoint (Skills & Tools C-22
+  // row 6, S-101). Its replacement, GET /api/v1/security/permissions, is served
+  // under authentication only, so a 503 from it is a failure, not an allowance.
   '/api/v1/providers/default-model',
   '/api/v1/config/pending-restart',
 ];

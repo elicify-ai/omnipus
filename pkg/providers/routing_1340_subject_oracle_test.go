@@ -109,10 +109,12 @@ func TestRouting1340_AvailabilitySubjectOracle(t *testing.T) {
 				t.Fatal("ClassifyError returned nil for a 400 provider error")
 			}
 			// Spec change (founder Q70, 2026-10-24): bad_model is now
-			// retriable (falls back to the backup); format stays terminal.
-			// The subject oracle above is unchanged.
-			if wantRetriable := tc.wantBadModel; got.Status != 400 || got.IsRetriable() != wantRetriable {
-				t.Errorf("ClassifyError status=%d retriable=%t, want status 400 and retriable=%t for %q", got.Status, got.IsRetriable(), wantRetriable, tc.message)
+			// retriable (falls back to the backup). Spec change (founder
+			// ruling 2026-12-04): OLD — format stayed terminal; NEW — format
+			// moves to the configured fallback too, so both verdicts are
+			// retriable. The subject oracle above is unchanged.
+			if got.Status != 400 || !got.IsRetriable() {
+				t.Errorf("ClassifyError status=%d retriable=%t, want status 400 and retriable=true for %q", got.Status, got.IsRetriable(), tc.message)
 			}
 			if got.Provider != "openrouter" || got.Model != tc.model {
 				t.Errorf("ClassifyError identity=%q/%q, want openrouter/%q (failing attempt must keep its identity)", got.Provider, got.Model, tc.model)

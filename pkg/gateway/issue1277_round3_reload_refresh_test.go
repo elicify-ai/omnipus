@@ -7,6 +7,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,7 +26,7 @@ func issue1277R3RequireRejectedUpdate(t *testing.T, mcpOnly bool, fault, boundar
 	beforeManager := runtime.services.ChannelManager
 	beforeLevel := logger.GetLevel()
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	candidate, err := config.LoadConfigWithStore(f.configPath, f.store)
 	require.NoError(t, err, "instrument: the proposed config is valid before the file fault")
 	issue1277R3RequireRefBoundary(t, candidate, mcpOnly)
@@ -105,12 +106,12 @@ func TestIssue1277_MCPOnlyHealthyStoreAppliesRefreshAndReload(t *testing.T) {
 	issue1277R3ConnectMCP(t, runtime)
 	before := runtime.api.agentLoop.GetConfig()
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, runtime.api.refreshConfigAndRewireServices(f.configPath))
 	require.NotSame(t, before, runtime.api.agentLoop.GetConfig())
 	require.Equal(t, "debug", runtime.api.agentLoop.GetConfig().Gateway.LogLevel)
 	f.cfg.Gateway.LogLevel = "info"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	candidate, err := config.LoadConfigWithStore(f.configPath, f.store)
 	require.NoError(t, err)
 	require.NoError(t, executeReload(t.Context(), runtime.api.agentLoop, candidate, &runtime.provider,

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { Agent, ErrorResponse, ProgramList, ProgramSettingsUpdate, SecretNameEntry } from '../../src/lib/api/generated/schemas';
 import { test, expect } from './fixtures/programs-s1';
 import { programsR63 } from '../helpers/settings-programs-r63';
+import { measureFr070TouchTargets } from './helpers/fr070-touch-targets';
 
 async function openProgramsSection(page: Page, origin: string): Promise<void> {
   // Settings FR-001/C-6: S1's section now lives after Keys & secrets in the
@@ -763,26 +764,16 @@ test.describe('Programs phone touch and reduced motion — FR-070/075', () => {
           await expect(section.getByRole('button', { name, exact: true }).first(), `phone action ${name}`).toBeVisible();
         }
         await expect(section.getByRole('switch', { name: WEB_CHAT, exact: true })).toBeVisible();
-        const geometry = await section.evaluate((root) => {
-          const controls = [...root.querySelectorAll<HTMLElement>(
-            'button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="switch"], [role="combobox"], [role="checkbox"], [role="radio"], [role="option"], [role="tab"], [role="slider"], [tabindex]:not([tabindex="-1"])',
-          )].filter((element) => element.checkVisibility() && !element.closest('[inert]'));
+        const controls = await section.evaluate(measureFr070TouchTargets);
+        const geometry = await section.evaluate((root, controls) => {
           return {
-            controls: controls.map((element) => {
-              const rect = element.getBoundingClientRect();
-              const before = getComputedStyle(element, '::before');
-              const activeHitLayer = element.hasAttribute('data-ds-action') && !['none', 'normal'].includes(before.content)
-                && before.position === 'absolute' && before.pointerEvents !== 'none';
-              return { name: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName,
-                width: activeHitLayer ? Math.max(rect.width, Number.parseFloat(before.width) || 0) : rect.width,
-                height: activeHitLayer ? Math.max(rect.height, Number.parseFloat(before.height) || 0) : rect.height };
-            }),
+            controls,
             pageWidth: document.documentElement.scrollWidth, viewport: innerWidth,
             listWidth: root.querySelector('[data-testid="programs-list"]')!.scrollWidth,
             listClientWidth: root.querySelector('[data-testid="programs-list"]')!.clientWidth,
             reducedAnimations: root.getAnimations({ subtree: true }).length,
           };
-        });
+        }, controls);
         await info.attach(`phone-geometry-reduce-${reduce}`, { body: JSON.stringify(geometry), contentType: 'application/json' });
         expect(geometry.controls.length, 'nonempty real narrow list, not the hidden table or an error frame').toBeGreaterThan(0);
         expect(geometry.controls.filter(({ width, height }) => width < 44 || height < 44), 'FR-070: every visible target >=44x44; no rounding up').toEqual([]);

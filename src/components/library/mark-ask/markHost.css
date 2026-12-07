@@ -1,0 +1,17 @@
+/* Mark-and-ask inside the Office render host (#2054 stage 4, M-4). The drawn
+   box around the marked shape or text, in the accent colour. Values come from
+   the design tokens, which the host page already loads (office-render.css). */
+
+.omnipus-marking {
+  cursor: crosshair;
+}
+
+.omnipus-mark-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: var(--border-width-strong) var(--border-style-solid) var(--color-accent);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  pointer-events: none;
+  z-index: 10;
+}
