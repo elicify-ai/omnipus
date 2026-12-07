@@ -29,15 +29,10 @@ const packageReplanSuffix = "/preview"
 // contract's words (PackageImportDecision.action).
 const packageDecisionActionMsg = `every decision needs a ref and an action of "add", "replace" or "merge"`
 
-// packageReasonNotACandidate is details.reason of target_not_allowed for a
-// target_id that is not a candidate of its row (D8-3; the kinds raise it
-// with the same word).
-const packageReasonNotACandidate = "not_a_candidate"
-
 // handlePackageImportReplan is POST …/import/{staging_id}/preview, run as
 // the replan long operation (LJ-37 table). The decisions check runs before
-// planning (CA ruling 147); the per-row rules are the kinds' (and the agent
-// rows', packageAgentDecisions) during planning. 404 staging_not_found for an
+// planning (CA ruling 147); the per-row rules are the kinds' (the agent rows
+// included: the agent kind, CA ruling 155 Q3) during planning. 404 staging_not_found for an
 // unknown, expired or used staging; 409 staging_busy while it is received,
 // applied or kept for clean-up.
 func (a *restAPI) handlePackageImportReplan(w http.ResponseWriter, r *http.Request) {
@@ -128,29 +123,6 @@ func packageDecisions(wire *[]gen.PackageImportDecision) ([]omnpkg.Decision, boo
 		out = append(out, dec)
 	}
 	return out, true
-}
-
-// packageAgentDecisions applies the per-row candidate rules of CA ruling 147
-// Q3 to the agent rows of decided (the result of omnpkg.CheckDecisions). An
-// agent row has no Replace or Merge candidate in this build: agent matching
-// is not wired yet (B8R-08b, work package WP-4b). So, as for any row with
-// zero candidates, a replace or merge without target_id becomes add, and a
-// target_id is refused 422 target_not_allowed not_a_candidate. Rows of
-// other kinds are left to the kinds.
-func packageAgentDecisions(els []omnpkg.ManifestElement, decided map[string]omnpkg.Decision) (map[string]omnpkg.Decision, error) {
-	for _, el := range els {
-		ref := packageAgentRef(el.SourceID)
-		d, ok := decided[ref]
-		if !ok || d.Action == omnpkg.ItemActionAdd {
-			continue
-		}
-		if d.TargetID != "" {
-			return nil, packageErr(omnpkg.CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID,
-				"reason", packageReasonNotACandidate)
-		}
-		decided[ref] = omnpkg.Decision{Ref: ref, Action: omnpkg.ItemActionAdd}
-	}
-	return decided, nil
 }
 
 // planRows are the plan's rows in the preview order (PackageImportPreview
@@ -251,6 +223,14 @@ func (p *packageApplyRun) replanPreview() (*gen.PackageImportPreview, error) {
 		els, plans = append(els, g.el), append(plans, g.plan)
 		if g.workspaceID == "" {
 			needsWorkspace = true // no bundled workspace takes it in
+		}
+	}
+	if p.kinds != nil {
+		// A replaced or merged agent joins like an added one (CA ruling 155 Q5).
+		for _, ws := range p.kinds.host.Run().JoinTargets {
+			if ws == "" {
+				needsWorkspace = true
+			}
 		}
 	}
 	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, nil)

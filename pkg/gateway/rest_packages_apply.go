@@ -377,11 +377,9 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	}
 	p.src, p.manifest = src, m
 	els := omnpkg.AgentElements(m)
-	decided, err := omnpkg.CheckDecisions(p.mode, m.Elements, decisions)
-	if err != nil {
-		return err
-	}
-	if p.decisions, err = packageAgentDecisions(els, decided); err != nil {
+	// The per-row candidate rules of the agent rows are the agent kind's
+	// (CA rulings 147, 155 Q3), as for every other kind.
+	if p.decisions, err = omnpkg.CheckDecisions(p.mode, m.Elements, decisions); err != nil {
 		return err
 	}
 	if p.packageSHA, err = fileSHA256(path); err != nil {
@@ -418,7 +416,7 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	// private folder, no receipt written) with the same minted IDs in the
 	// target lookup, so its rows are those the apply will plan.
 	var renames omnpkg.ImportRenames
-	if hasKindElements(m) {
+	if hasKindElements(m, p.mode) {
 		op, kindsDir := omnpkg.RunOpApply, dir
 		if p.replan {
 			op, kindsDir = omnpkg.RunOpPreview, ""
@@ -428,6 +426,18 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 		}
 		renames = p.kinds.plan.Renames
 	}
+	// An agent the agent kind replaces or merges into is its item (target:
+	// the existing agent); only the others take the landed add path.
+	kindAgents := p.kinds.agentItems()
+	added := make([]omnpkg.ManifestElement, 0, len(els))
+	addedIDs := make([]string, 0, len(els))
+	for i, el := range els {
+		if !kindAgents[packageAgentRef(el.SourceID)] {
+			added, addedIDs = append(added, el), append(addedIDs, ids[i])
+		}
+	}
+	els, ids = added, addedIDs
+	p.kinds.setAgentJoinTargets(kindAgents, p.workspaceID)
 	plans, err := p.a.planPackageAgents(els, payload, p.replan, renames)
 	if err != nil {
 		return err

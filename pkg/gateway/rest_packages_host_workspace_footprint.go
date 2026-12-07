@@ -133,16 +133,79 @@ func footprintRecord(a *restAPI, id string, _ deleteTargets, parts omnpkg.UndoPa
 
 // footprintFolder: file:<name> per top-level entry of workspaces/<id>/ and
 // media:<name> per top-level entry of its media folder, each hashed as a
-// tree.
+// tree; the work tree has one part per file instead (CA ruling 149 Q4).
 func footprintFolder(a *restAPI, id string, _ deleteTargets, parts omnpkg.UndoParts) error {
 	folder := workspace.WorkspaceDir(a.homePath, id)
-	if err := footprintTopLevel(folder, partFilePrefix, parts, workspaceInstructionsFile, workspaceMediaDir); err != nil {
+	if err := footprintTopLevel(folder, partFilePrefix, parts, workspaceInstructionsFile, workspaceMediaDir, workspaceWorkDir); err != nil {
 		return fmt.Errorf("workspace folder: %w", err)
+	}
+	if err := footprintWorkTree(filepath.Join(folder, workspaceWorkDir), id, parts); err != nil {
+		return fmt.Errorf("work folder: %w", err)
 	}
 	if err := footprintTopLevel(filepath.Join(folder, workspaceMediaDir), partMediaPrefix, parts); err != nil {
 		return fmt.Errorf("media: %w", err)
 	}
 	return nil
+}
+
+// workspaceWorkDir is the work tree the work-file and knowledge kinds write
+// into (workspaces/<id>/work/).
+const workspaceWorkDir = "work"
+
+// footprintWorkTree adds one part per file of the work tree, named and
+// hashed exactly as the work-file and knowledge kinds name and mark their
+// files (omnpkg.WorkPart, omnpkg.WorkFileHash; CA ruling 149 Q4), so their
+// undo's marks are own progress for the workspace guard. Folders have no
+// part (the kinds remove the folders they made without a mark). An entry
+// that is neither a folder nor a regular file (a link, a device) gets a
+// part from its kind and link text, never followed. A non-folder work entry
+// is one part named for the work folder itself. Absent: no parts.
+func footprintWorkTree(dir, id string, parts omnpkg.UndoParts) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		sum, ok, herr := treeHash(dir)
+		if herr != nil {
+			return herr
+		}
+		if ok {
+			parts[partFilePrefix+workspaceWorkDir] = sum
+		}
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == dir || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		sum, ok, err := omnpkg.WorkFileHash(root, rel)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			target, _ := os.Readlink(p)
+			sum = "nonregular:" + strconv.FormatUint(uint64(d.Type()), 8) + ":" + target
+		}
+		parts[omnpkg.WorkPart(id, rel)] = sum
+		return nil
+	})
 }
 
 // footprintTopLevel adds prefix+name per entry of dir (absent dir: none),

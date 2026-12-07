@@ -1,0 +1,159 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+package gateway
+
+// rest_packages_host_agents.go — the gateway's implementation of
+// omnpkg.AgentAccess (epic #1094 B8, CA rulings 155 Q3 and 156 H2 to H4) and
+// the two team steps of omnpkg.WorkspaceAccess the agent kind uses. Every
+// method passes through to the function the gateway already uses: the agent
+// store, the agent footprint of the person undo (packageAgentParts), the
+// tool permission resolver, the import mapping and the landed join and
+// leave. No logic of its own.
+
+import (
+	"errors"
+	"slices"
+	"sort"
+
+	"github.com/elicify-ai/omnipus/pkg/agent"
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
+)
+
+// Agents returns the agent services (CA ruling 155 Q3).
+func (h *packageHost) Agents() omnpkg.AgentAccess {
+	return &packageAgentAccess{d: h.d}
+}
+
+// packageAgentAccess is omnpkg.AgentAccess over the Host's deps. The store
+// calls work at boot too (start-up recovery restores records); the steps
+// that need the running gateway answer ErrNeedsRunningGateway there.
+type packageAgentAccess struct {
+	d packageHostDeps
+}
+
+var _ omnpkg.AgentAccess = (*packageAgentAccess)(nil)
+
+func (p *packageAgentAccess) store() *agentstore.Store { return agentstore.New(p.d.home) }
+
+func (p *packageAgentAccess) ReadRaw(id string) (agentstore.RawState, error) {
+	return p.store().ReadRaw(id)
+}
+
+func (p *packageAgentAccess) MutateStateWithAgentMD(id, expectedRevision string, mutate func(*config.AgentConfig) error, soul, agentMD *string) (agentstore.MutationResult, error) {
+	return p.store().MutateStateWithAgentMD(id, expectedRevision, mutate, soul, agentMD)
+}
+
+func (p *packageAgentAccess) AddAssignments(id, expectedRevision string, skills map[string]string, mcp []string) (agentstore.MutationResult, error) {
+	return p.store().AddAssignments(id, expectedRevision, skills, mcp)
+}
+
+func (p *packageAgentAccess) RestoreExact(id, expectedRevision string, img agentstore.RawState, beforeWrite func(file string, live agentstore.RawState) error) (agentstore.MutationResult, error) {
+	return p.store().RestoreExact(id, expectedRevision, img, beforeWrite)
+}
+
+// AgentFootprint is the person undo's agent footprint (packageAgentParts).
+func (p *packageAgentAccess) AgentFootprint(id string) (omnpkg.UndoParts, error) {
+	if err := p.d.needsRunning(); err != nil {
+		return nil, err
+	}
+	return p.d.api.packageAgentParts(id)
+}
+
+// ToolPolicies is the install's real two-layer resolver over the global
+// ceiling and god mode (tools.EffectivePolicyForAgentLayer) and every
+// builtin tool name the install knows, as the agent tool view builds them.
+// Without a running configuration both are nil.
+func (p *packageAgentAccess) ToolPolicies() (func(map[string]config.ToolPolicy, string) string, []string) {
+	cfg := p.d.runningConfig()
+	if cfg == nil {
+		return nil, nil
+	}
+	base := tools.ToolPolicyCfg{GodMode: agent.GodModeActive(cfg)}
+	if len(cfg.Sandbox.ToolPolicies) > 0 {
+		gp := make(map[string]config.ToolPolicy, len(cfg.Sandbox.ToolPolicies))
+		for k, v := range cfg.Sandbox.ToolPolicies {
+			gp[k] = config.ToolPolicy(v)
+		}
+		base.GlobalPolicies = gp
+	}
+	known := buildKnownBuiltinToolNames()
+	names := make([]string, 0, len(known))
+	for n := range known {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return tools.EffectivePolicyForAgentLayer(base), names
+}
+
+// MapAgent is the import mapping against this install (MapAgentForImport).
+func (p *packageAgentAccess) MapAgent(raw []byte, sourceID string, renames omnpkg.ImportRenames) (*omnpkg.AgentPlan, error) {
+	if err := p.d.needsRunning(); err != nil {
+		return nil, err
+	}
+	return omnpkg.MapAgentForImport(raw, sourceID, packageImportTarget{a: p.d.api}, renames)
+}
+
+// membership is the landed join and leave's options over the Host's deps.
+func (w *packageWorkspaceAccess) membership() systools.WorkspaceMembershipOptions {
+	cfg := w.config()
+	return systools.WorkspaceMembershipOptions{
+		Home: w.deps().home,
+		SelfEdgeExcluded: func() map[string]bool {
+			if cfg == nil {
+				return nil
+			}
+			return cfg.SelfEdgeExcludeAgentIDSet()
+		},
+		DepthCeiling: func() int { return delegationDepthCeiling(cfg) },
+	}
+}
+
+// combinedRevision is the workspace's combined revision after a team step,
+// "" when it cannot be read (the step's outcome does not depend on it).
+func (w *packageWorkspaceAccess) combinedRevision(id string) string {
+	st, err := workspace.ReadImportState(w.deps().home, id)
+	if err != nil {
+		return ""
+	}
+	return st.Combined
+}
+
+// JoinTeam is the landed join without a publish (CA ruling 156 H4). The
+// membership is read before the join: done only when the agent was not on
+// the team and the join landed it.
+func (w *packageWorkspaceAccess) JoinTeam(workspaceID, agentID string) (omnpkg.WriteResult, error) {
+	none := omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}
+	if err := w.deps().needsRunning(); err != nil {
+		return none, err
+	}
+	rec, err := workspace.LoadRecord(w.deps().home, workspaceID)
+	if err != nil {
+		return none, err
+	}
+	member := slices.Contains(rec.CoreTeam, agentID)
+	joined, err := systools.JoinWorkspaceTeam(w.membership(), workspaceID, agentID)
+	if !joined || member {
+		if err == nil && !joined {
+			err = errors.New("workspace import: the agent was removed from the team before the join completed")
+		}
+		return none, err
+	}
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: w.combinedRevision(workspaceID)}, err
+}
+
+// LeaveTeam is the landed leave (LeaveWorkspaceTeam): the membership and
+// every delegation line with the agent. It runs at boot too.
+func (w *packageWorkspaceAccess) LeaveTeam(workspaceID, agentID string) (omnpkg.WriteResult, error) {
+	res, err := systools.LeaveWorkspaceTeam(w.membership(), workspaceID, agentID)
+	if res.MembershipRemoved {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: w.combinedRevision(workspaceID)}, err
+	}
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
+}
