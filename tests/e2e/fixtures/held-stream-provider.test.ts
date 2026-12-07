@@ -415,6 +415,11 @@ describe('held-stream provider holdRetry option', () => {
       });
       expect(held.status).toBe(200);
       expect(provider.evidence.streamRequests).toBe(1);
+      await held.body!.getReader().read();
+
+      const retry = await fetch(`${provider.url}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
+      });
       expect(provider.evidence.retried, 'the first turn is still open, so this request is the retry').toBe(1);
       expect(provider.evidence.retryHeld, 'the retry is held open after its first chunk').toBe(true);
 
@@ -423,7 +428,7 @@ describe('held-stream provider holdRetry option', () => {
       // fixture's 20 ms cadence would have delivered every remaining part
       // well inside that window — the ~450 ms running window that catchup h's
       // completion poll missed is exactly what this hold removes).
-      const reader = held.body!.getReader();
+      const reader = retry.body!.getReader();
       const first = await reader.read();
       expect(first.done).toBe(false);
       const winner = await Promise.race([
@@ -452,6 +457,11 @@ describe('held-stream provider holdRetry option', () => {
   it('releaseRetry() finishes the exact retry answer with stop + [DONE], and is idempotent', async () => {
     const provider = await startHeldStreamProvider({ promptIncludes: PROMPT, chunkIntervalMs: 20, holdRetry: true });
     try {
+      const firstTurn = await fetch(`${provider.url}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
+      });
+      await firstTurn.body!.getReader().read();
+
       const held = await fetch(`${provider.url}/v1/chat/completions`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: streamRequestBody(),
       });
