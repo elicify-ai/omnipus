@@ -234,29 +234,26 @@ func TestBrowserSessions_LegacyMigration_SurvivesSavesAndRestarts(t *testing.T) 
 // out and nothing else changes; the restart case is an accepted risk and is
 // deliberately not pinned here).
 //
-// The write is made to fail by placing a DIRECTORY at the file's path — a
-// real filesystem failure (the rename of fileutil.WriteFileAtomic cannot
-// replace a directory).
+// CA Q13: arm the write-failure seam BEFORE construction, because the real
+// migration writes while the store opens. A directory would fail the read,
+// exercising the unreadable-file path instead of this scenario.
 func TestBrowserSessions_LegacyMigration_FailedWriteSignsNobodyOut(t *testing.T) {
+	t.Cleanup(middleware.SetBrowserSessionWriteFailureForTest(true))
 	issued := time.Now().Add(-2 * time.Hour)
 	token := bsSessionToken(t)
 	f, _ := bsNewLegacyFixture(t, token, issued)
-
-	// Make the write fail: a directory at the target path.
-	require.NoError(t, os.Mkdir(bsSessionsPath(f.home), 0o700))
 	before := bsConfigDiskRaw(t, f.home)
 
 	// The first start keeps serving; nobody is signed out by the update.
 	rec := f.do(http.MethodGet, bsValidatePath, &bsJar{Session: token}, "", map[string]string{"User-Agent": bsChromeUA}, false)
 	bsRequireAuthed(t, rec, "the old browser while the migration write fails")
 
-	// config.json is untouched; no file was written (the directory is not a
-	// written file).
 	require.Equal(t, before, bsConfigDiskRaw(t, f.home),
 		"the failed migration must not touch config.json (FR-085)")
-	info, err := os.Stat(bsSessionsPath(f.home))
-	require.NoError(t, err)
-	require.True(t, info.IsDir(), "precondition: the path is still the fault directory")
+	require.Equal(t, []middleware.BrowserSessionWriteAttempt{{Failed: true}},
+		middleware.BrowserSessionWriteAttemptsForTest(), "instrument: the migration attempted one real sign-in-file write and it failed")
+	_, err := os.Stat(bsSessionsPath(f.home))
+	require.ErrorIs(t, err, os.ErrNotExist, "the failed migration did not publish a file")
 }
 
 // TestBrowserSessions_LegacyMigration_EndLegacy is the scenario "Ending the

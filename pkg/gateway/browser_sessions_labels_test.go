@@ -168,11 +168,10 @@ func TestBrowserSessions_UserAgentLabels(t *testing.T) {
 	t.Run("row 15 migrated legacy entry, then a labelled request", func(t *testing.T) {
 		legacyToken := bsSessionToken(t)
 		f, _ := bsNewLegacyFixture(t, legacyToken, time.Now().Add(-2*time.Hour))
-		before := f.do(http.MethodGet, bsListPath, &bsJar{Session: legacyToken}, "", nil, false)
-		require.Equalf(t, http.StatusOK, before.Code,
-			"the legacy sign-in must be listed (got %d: %s)", before.Code, before.Body.String())
-		body := bsDecodeJSON(t, before)
-		sessions, _ := body["sessions"].([]any)
+		// Q6: observing the stored file is not the legacy browser's first request.
+		users, ok := bsSessionsDiskJSON(t, f.home)["users"].(map[string]any)
+		require.True(t, ok, "the migration wrote the users object")
+		sessions, _ := users[bsUsername].([]any)
 		require.Len(t, sessions, 1)
 		r, _ := sessions[0].(map[string]any)
 		require.Equal(t, "Unknown browser", r["label"],

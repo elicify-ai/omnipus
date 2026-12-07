@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -213,15 +214,28 @@ func TestBrowserSessions_Audit(t *testing.T) {
 	})
 
 	t.Run("ended with cause eviction", func(t *testing.T) {
+		// CA Q7 / FR-088: eleven sign-ins create eleven events; the cap
+		// produces one more event, for the unambiguously oldest sign-in.
+		base := time.Now().UTC().Truncate(time.Second)
+		clock := bsQ12NewClock(t, base)
 		f, auditDir := newBSFixtureWithAuditor(t)
+		var oldestID string
 		for i := 0; i < 10; i++ {
+			clock.set(base.Add(time.Duration(i) * time.Minute))
 			rec := f.tryLogin(bsUsername, bsPassword, fmt.Sprintf("evict-filler-%d/1.0", i))
 			require.Equal(t, http.StatusOK, rec.Code)
+			if i == 0 {
+				cookies := bsSetCookies(t, rec, bsSessionCookie)
+				require.Len(t, cookies, 1, "instrument: the first sign-in minted one session cookie")
+				oldestID = bsSessionID(cookies[0].Value)
+				require.Len(t, oldestID, 16, "instrument: the oldest sign-in has its own id")
+			}
 		}
+		clock.set(base.Add(10 * time.Minute))
 		rec := f.tryLogin(bsUsername, bsPassword, "evict-11th/1.0")
 		require.Equal(t, http.StatusOK, rec.Code, "the 11th sign-in succeeds and evicts (got %d: %s)", rec.Code, rec.Body.String())
 		rows := bsAuditEvents(t, auditDir)
-		require.Len(t, rows, 11, "ten created events and one eviction ended event")
+		require.Len(t, rows, 12, "eleven created events and one eviction ended event")
 		created, ended := 0, 0
 		var eviction bool
 		for _, r := range rows {
@@ -230,13 +244,14 @@ func TestBrowserSessions_Audit(t *testing.T) {
 				created++
 			case "browser_sign_in.ended":
 				ended++
-				details, _ := r["details"].(map[string]any)
-				if details["cause"] == "eviction" {
-					eviction = true
-				}
+				details, ok := r["details"].(map[string]any)
+				require.True(t, ok, "the ended event carries its details")
+				require.Equal(t, "eviction", details["cause"])
+				require.Equal(t, oldestID, details["sign_in_id"], "the sole ended entry is the oldest sign-in")
+				eviction = true
 			}
 		}
-		require.Equal(t, 10, created)
+		require.Equal(t, 11, created)
 		require.Equal(t, 1, ended)
 		require.True(t, eviction, "the eviction ends exactly one sign-in with cause eviction")
 	})
@@ -275,57 +290,55 @@ func TestBrowserSessions_Audit(t *testing.T) {
 // Order 22 — TestAuthLimiters_IsolatedPerTest
 // ---------------------------------------------------------------------------
 
-// TestAuthLimiters_IsolatedPerTest proves the FR-098 fixture: after the
-// package limiter is poisoned (the 429 control is real), the fixture's reset
-// lets a fresh test sign in 11 times with the right password without a single
-// 429, and the production limits still answer 429 after 5 failures afterwards.
-// The sibling reauth limiter is driven through its real route.
+// TestAuthLimiters_IsolatedPerTest drives CA Q10 / FR-098 through two
+// consecutive child tests, each with its own fixture and eleven sign-ins.
+// No in-place reset or restart stands in for a new test. Construction and
+// t.Cleanup restoration are exercised together, not claimed as separate proofs.
+// The real 5-failure login and 10/min reauth limits remain positive controls.
 func TestAuthLimiters_IsolatedPerTest(t *testing.T) {
-	f := newBSFixture(t) // the fixture under test: limiters were reset fresh
-
-	// Poison: five wrong-password attempts trip globalLoginLimiter.
-	for i := 0; i < 5; i++ {
-		rec := f.tryLogin(bsUsername, "WrongPassword-"+string(rune('a'+i)), "")
-		require.Equal(t, http.StatusUnauthorized, rec.Code)
-	}
-	rec := f.tryLogin(bsUsername, "WrongPassword-6th", "")
-	require.Equal(t, http.StatusTooManyRequests, rec.Code,
-		"control: the poisoned limiter really answers 429 after 5 failures (got %d)", rec.Code)
-
-	// The fixture's reset (what every auth-route test gets at construction).
-	resetAuthLimitersForTest(t)
-
-	// Eleven right-password sign-ins: none answers 429.
-	for i := 0; i < 11; i++ {
-		rec := f.tryLogin(bsUsername, bsPassword, fmt.Sprintf("limiter-batch/1.0 run %d", i))
-		require.Equalf(t, http.StatusOK, rec.Code,
-			"login %d after the fixture reset must not be rate limited (got %d: %s)", i+1, rec.Code, rec.Body.String())
-	}
-
-	// The sibling reauth limiter: 10/min; poison it through the real route
-	// with one signed-in browser, then prove the reset covers siblings too.
-	jar := f.login("")
+	poisoned := newBSFixture(t)
+	poisonedJar := poisoned.login("")
 	for i := 0; i < 10; i++ {
-		rec := f.do(http.MethodPost, "/api/v1/auth/reauth", jar,
+		rec := poisoned.do(http.MethodPost, "/api/v1/auth/reauth", poisonedJar,
 			`{"password":"`+bsPassword+`"}`, nil, true)
-		require.Equal(t, http.StatusOK, rec.Code, "reauth %d must pass: %s", i+1, rec.Body.String())
+		require.Equal(t, http.StatusOK, rec.Code)
 	}
-	rec = f.do(http.MethodPost, "/api/v1/auth/reauth", jar,
+	reauth := poisoned.do(http.MethodPost, "/api/v1/auth/reauth", poisonedJar,
 		`{"password":"`+bsPassword+`"}`, nil, true)
-	require.Equal(t, http.StatusTooManyRequests, rec.Code,
-		"control: the reauth limiter really caps at 10/min (got %d)", rec.Code)
-	resetAuthLimitersForTest(t)
-	rec = f.do(http.MethodPost, "/api/v1/auth/reauth", jar,
-		`{"password":"`+bsPassword+`"}`, nil, true)
-	require.Equal(t, http.StatusOK, rec.Code,
-		"after the fixture reset the reauth limiter is fresh too (got %d)", rec.Code)
-
-	// Production limits unchanged: 5 failures still trip the login limiter.
+	require.Equal(t, http.StatusTooManyRequests, reauth.Code, "control: the sibling reauth limiter is really poisoned")
 	for i := 0; i < 5; i++ {
-		rec := f.tryLogin(bsUsername, "WrongPassword-late-"+string(rune('a'+i)), "")
+		rec := poisoned.tryLogin(bsUsername, "WrongPassword-"+string(rune('a'+i)), "")
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
 	}
-	rec = f.tryLogin(bsUsername, "WrongPassword-late-6th", "")
+	rec := poisoned.tryLogin(bsUsername, "WrongPassword-6th", "")
 	require.Equal(t, http.StatusTooManyRequests, rec.Code,
-		"the production limit still answers 429 after 5 failures (got %d)", rec.Code)
+		"control: the earlier step really left the login limiter poisoned")
+
+	for _, name := range []string{"first fresh test", "next fresh test"} {
+		t.Run(name, func(t *testing.T) {
+			f := newBSFixture(t)
+			var jar *bsJar
+			for i := 0; i < 11; i++ {
+				jar = f.login(fmt.Sprintf("limiter-batch/1.0 run %d", i))
+			}
+			// Use the eleventh jar: no twelfth login is hidden in this control.
+			for i := 0; i < 10; i++ {
+				rec := f.do(http.MethodPost, "/api/v1/auth/reauth", jar,
+					`{"password":"`+bsPassword+`"}`, nil, true)
+				require.Equal(t, http.StatusOK, rec.Code, "fresh reauth %d must pass: %s", i+1, rec.Body.String())
+			}
+			rec := f.do(http.MethodPost, "/api/v1/auth/reauth", jar,
+				`{"password":"`+bsPassword+`"}`, nil, true)
+			require.Equal(t, http.StatusTooManyRequests, rec.Code,
+				"control: the production reauth limiter still caps at 10/min")
+
+			for i := 0; i < 5; i++ {
+				rec := f.tryLogin(bsUsername, "WrongPassword-late-"+string(rune('a'+i)), "")
+				require.Equal(t, http.StatusUnauthorized, rec.Code)
+			}
+			rec = f.tryLogin(bsUsername, "WrongPassword-late-6th", "")
+			require.Equal(t, http.StatusTooManyRequests, rec.Code,
+				"the production login limiter still answers 429 after 5 failures")
+		})
+	}
 }

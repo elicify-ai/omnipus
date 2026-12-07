@@ -79,12 +79,14 @@ func TestBrowserSessions_CrossSiteCookie(t *testing.T) {
 
 	t.Run("D-15 row 5: cross-site image on an optional-auth route is served anonymous", func(t *testing.T) {
 		f := newBSFixture(t)
-		f.login(bsChromeUA)
-		rec := f.do(http.MethodGet, "/", nil, "", fetchMeta("cross-site", "image"), false)
+		jar := f.login(bsChromeUA)
+		f.resetCompares()
+		rec := f.do(http.MethodGet, "/api/v1/state", jar, "", fetchMeta("cross-site", "image"), false)
 		require.Equal(t, http.StatusOK, rec.Code,
 			"row 5: refused on the optional-auth route means served as anonymous → 200 (got %d: %s)",
 			rec.Code, rec.Body.String())
 		require.Equal(t, int64(0), f.compares.Load(), "row 5: zero compares")
+		bsRequireStateSignedIn(t, rec, false)
 	})
 
 	t.Run("D-15 row 6: cross-site with a planted duplicate — the clear set is sent, zero compares", func(t *testing.T) {
@@ -122,10 +124,11 @@ func TestBrowserSessions_CrossSiteCookie(t *testing.T) {
 		jar := f.login(bsChromeUA)
 		hdr := fetchMeta("cross-site", "document")
 		hdr["Sec-Fetch-Mode"] = "navigate"
-		rec := f.do(http.MethodGet, "/", jar, "", hdr, false)
+		rec := f.do(http.MethodGet, "/api/v1/state", jar, "", hdr, false)
 		require.Equal(t, http.StatusOK, rec.Code,
 			"row 8: a route that permits navigation is not refused by the subresource guard (got %d: %s)",
 			rec.Code, rec.Body.String())
+		bsRequireStateSignedIn(t, rec, true)
 	})
 
 	t.Run("D-15 row 9: cross-site fetch (dest empty) is not refused by this guard", func(t *testing.T) {

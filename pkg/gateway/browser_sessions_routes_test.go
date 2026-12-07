@@ -51,6 +51,14 @@ func bsCLIToken(t *testing.T) string {
 // gate's fingerprint — never 200 and never a bare 401).
 func TestBrowserSessions_RouteTable(t *testing.T) {
 	cliTok := bsCLIToken(t)
+	t.Run("anonymous write without CSRF is refused first", func(t *testing.T) {
+		f := newBSFixture(t)
+		rec := f.do(http.MethodPost, bsOthersPath, nil, "{}", nil, false)
+		require.Equal(t, http.StatusForbidden, rec.Code, "Q8: CSRF precedes authentication on a write")
+		require.JSONEq(t, `{"error":"csrf cookie missing"}`, rec.Body.String())
+		withPair := f.do(http.MethodPost, bsOthersPath, nil, "{}", bsAnonCSRFHdr, false)
+		require.Equal(t, http.StatusUnauthorized, withPair.Code, "with valid CSRF, the same anonymous write reaches auth")
+	})
 
 	for _, mode := range []struct {
 		name    string

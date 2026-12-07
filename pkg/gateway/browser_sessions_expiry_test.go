@@ -78,17 +78,16 @@ func TestBrowserSessions_ExpiryEnforcedServerSide(t *testing.T) {
 // an exactly-24h-old cookie on an OPTIONAL-auth route is not refused with 401
 // — the request continues as anonymous (FR-079).
 //
-// The optional-auth route driven here is the SPA shell (`GET /`), which serves
-// the embedded page for anonymous callers; a signed-in cookie and an anonymous
-// one both get the page, never a 401, and no Set-Cookie re-issuance happens
-// for the expired sign-in.
+// CA Q9: GET /api/v1/state is a real optional-auth route. Its identity must
+// say signed_in=false for the expired cookie, not merely return a public page.
 func TestBrowserSessions_ExpiryOptionalAuthAnonymous(t *testing.T) {
 	token := bsSessionToken(t)
 	f := bsFixtureWithSession(t, token, time.Now().Add(-24*time.Hour))
-	rec := f.do(http.MethodGet, "/", &bsJar{Session: token}, "", nil, false)
+	rec := f.do(http.MethodGet, "/api/v1/state", &bsJar{Session: token}, "", nil, false)
 	require.NotEqual(t, http.StatusUnauthorized, rec.Code,
 		"an expired cookie on an optional-auth route must be served as anonymous, not refused 401 (got %d)", rec.Code)
-	require.Equal(t, http.StatusOK, rec.Code, "the SPA shell must still serve")
+	require.Equal(t, http.StatusOK, rec.Code, "the optional-auth state route still serves")
+	bsRequireStateSignedIn(t, rec, false)
 	for _, c := range rec.Result().Cookies() {
 		require.NotEqual(t, bsSessionCookie, c.Name,
 			"an expired sign-in must never be re-issued as a cookie")

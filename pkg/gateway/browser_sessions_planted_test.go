@@ -54,16 +54,15 @@ func bsAssertCleared(t *testing.T, rec *httptest.ResponseRecorder, name, what st
 	require.True(t, cleared, "%s: the %s cookie is cleared (empty value, deletion marker)", what, name)
 }
 
-// bsAssertResent asserts one Set-Cookie for name carrying value with the
-// sign-in's original expiry: Max-Age within a fresh sign-in's 24-hour
-// lifetime (founder Q112 A; a fresh cookie's remaining life differs from 24 h
-// only by the milliseconds since the login).
+// bsAssertResent judges remaining life by Expires (CA Q2, FR-086), keeping
+// the original fresh-sign-in window unchanged: >86,000 and <=86,400 seconds.
 func bsAssertResent(t *testing.T, rec *httptest.ResponseRecorder, name, value, what string) {
 	t.Helper()
 	cookies := bsSetCookies(t, rec, name)
 	resent := false
 	for _, c := range cookies {
-		if c.Value == value && c.MaxAge > 86_000 && c.MaxAge <= 86_400 {
+		remaining := c.Expires.Sub(time.Now()).Seconds()
+		if c.Value == value && remaining > 86_000 && remaining <= 86_400 {
 			resent = true
 		}
 	}
@@ -147,7 +146,8 @@ func TestBrowserSessions_PlantedCookieRecovery(t *testing.T) {
 		bsAssertPlantedRefusal(t, rec, "row 4")
 		resent := false
 		for _, c := range bsSetCookies(t, rec, bsSessionCookie) {
-			if c.Value == token && c.MaxAge > 79_000 && c.MaxAge <= 79_400 {
+			remaining := c.Expires.Sub(time.Now()).Seconds()
+			if c.Value == token && remaining > 79_000 && remaining <= 79_400 {
 				resent = true
 			}
 		}
@@ -201,12 +201,23 @@ func TestBrowserSessions_PlantedCookieRecovery(t *testing.T) {
 	})
 
 	t.Run("D-14 row 7: two copies of the same genuine value are one candidate", func(t *testing.T) {
+		// CA Q3: verification deduplicates values; occurrence-count detection
+		// still clears/refuses the request (ADR-094 FR-015).
 		f := newBSFixture(t)
 		genuine := f.login(bsChromeUA)
-		rec := f.do(http.MethodGet, bsValidatePath, nil, "",
-			cookiePair(sess(genuine.Session), sess(genuine.Session)), false)
-		require.Equal(t, http.StatusOK, rec.Code,
-			"today's rule: an exact duplicate is one candidate and the request passes (got %d: %s)",
-			rec.Code, rec.Body.String())
+		for _, probe := range []struct{ method, path string }{
+			{http.MethodGet, bsValidatePath},
+			{http.MethodPost, bsOthersPath},
+		} {
+			t.Run(probe.method, func(t *testing.T) {
+				f.resetCompares()
+				rec := f.do(probe.method, probe.path, nil, "",
+					cookiePair(sess(genuine.Session), sess(genuine.Session)), false)
+				bsAssertPlantedRefusal(t, rec, "row 7")
+				bsRequireFullSessionClearSet(t, rec, probe.path)
+				bsRequireOriginalCookieExpiry(t, f, genuine, rec)
+				require.Equal(t, int64(1), f.comparesSince(), "two equal copies cost exactly one verification")
+			})
+		}
 	})
 }

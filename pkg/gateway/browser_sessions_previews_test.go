@@ -18,6 +18,7 @@ package gateway
 // FR-095. Expected outcomes come from the scenarios, never from the code.
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,9 +66,10 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 	newWorkspace := func(t *testing.T, f *bsFixture, jar *bsJar, name string) string {
 		t.Helper()
 		rec := f.do(http.MethodPost, "/api/v1/workspaces", jar, `{"name":"`+name+`"}`, nil, true)
-		require.Equalf(t, http.StatusOK, rec.Code, "creating the workspace must succeed (got %d: %s)",
+		require.Equalf(t, http.StatusCreated, rec.Code, "creating the workspace must succeed (got %d: %s)",
 			rec.Code, rec.Body.String())
-		body := bsDecodeJSON(t, rec)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), "the 201 response is JSON")
 		id, _ := body["id"].(string)
 		require.NotEmpty(t, id, "the created workspace carries its id")
 		return id

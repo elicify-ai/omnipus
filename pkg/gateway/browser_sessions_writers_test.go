@@ -49,7 +49,11 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 	}
 	markerOnDisk := func(t *testing.T, home string) {
 		t.Helper()
-		require.Contains(t, string(bsConfigDiskRaw(t, home)), `"log_level":"debug"`,
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(bsConfigDiskRaw(t, home), &doc))
+		gateway, ok := doc["gateway"].(map[string]any)
+		require.True(t, ok, "config.json carries the gateway object")
+		require.Equal(t, "debug", gateway["log_level"],
 			"the writer's own change is in config.json (the writer really ran)")
 	}
 
@@ -200,20 +204,20 @@ func TestBrowserSessions_UnreadableFileSignsEverybodyOut(t *testing.T) {
 	})
 
 	t.Run("R3-MAJ-003: after the 24 hours the deleted file does not revive", func(t *testing.T) {
-		// The legacy hash is 25 hours old — already past its lifetime when the
-		// migration looks at it. The migration skips it (no legacy entry), so
-		// deleting the file afterwards cannot bring it back either.
+		// CA Q4 / D-6 row 5: migration preserves the original issue time,
+		// including an already expired legacy entry. Re-migration cannot reset
+		// that time or make its cookie live. Retain the old file by moving it.
+		issued := time.Now().Add(-25 * time.Hour).UTC().Truncate(time.Second)
 		token := bsSessionToken(t)
-		f, _ := bsNewLegacyFixture(t, token, time.Now().Add(-25*time.Hour))
-		f.login(bsChromeUA) // the migration runs and skips the expired legacy hash
-		bsRequireNoLegacyEntry(t, f.home)
+		f, hash := bsNewLegacyFixture(t, token, issued)
+		bsRequireExpiredLegacyOnDisk(t, f.home, hash, issued)
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, &bsJar{Session: token}, "", nil, false),
-			"the expired legacy cookie is refused before any deletion")
+			"the 25-hour-old legacy cookie is refused before the file goes missing")
 
-		require.NoError(t, os.Remove(bsSessionsPath(f.home)), "the file is deleted")
+		require.NoError(t, os.Rename(bsSessionsPath(f.home), bsSessionsPath(f.home)+".before-remigration"))
 		f.restartAPI()
+		bsRequireExpiredLegacyOnDisk(t, f.home, hash, issued)
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, &bsJar{Session: token}, "", nil, false),
-			"after the 24 hours the migration does not run again — the old cookie answers 401")
-		bsRequireNoLegacyEntry(t, f.home)
+			"re-migration keeps the original issue time — the old cookie still answers 401")
 	})
 }
