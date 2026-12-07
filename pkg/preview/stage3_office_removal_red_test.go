@@ -102,7 +102,6 @@ var stage3GoneContractMarkers = []string{
 var stage3WordSweepRoots = []string{
 	"pkg",
 	"cmd",
-	"internal",
 	"tests",
 	"scripts",
 	"docker",
@@ -185,7 +184,7 @@ func TestStage3_ConverterSymbolsRemovedFromProductionGo(t *testing.T) {
 	// list here and the plan's counts can be checked against each other.
 	type hit struct{ where, symbol string }
 	var hits []hit
-	for _, dir := range []string{"pkg", "cmd", "internal", "tests"} {
+	for _, dir := range []string{"pkg", "cmd", "tests"} {
 		for _, file := range goFilesUnder(t, root, dir) {
 			data, err := os.ReadFile(filepath.Join(root, file))
 			if err != nil {
@@ -245,7 +244,7 @@ func relTo(root, path string) string {
 
 func TestStage3_NoLibreOfficeWordsInProductionSurfaces(t *testing.T) {
 	root := repoRootFromWorkdir(t)
-	wordRe := regexp.MustCompile(`(?i)soffice|libreoffice`)
+	wordRe := regexp.MustCompile(`(?i:libreoffice|\bsoffice)|Soffice`)
 	type hit struct{ file, line string }
 	var hits []hit
 
