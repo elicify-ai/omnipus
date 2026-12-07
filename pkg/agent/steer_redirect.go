@@ -78,12 +78,13 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 	// #2043 HO-3: this Stop continues the session, so a task run it stops is
 	// held for the continuation, not ended (task_redirect_stop.go). Every exit
 	// that does not reach the revive below ends the mark (a held task is then
-	// ended as a Stop ends it).
-	al.taskExecutor.markRedirectStop(sessionID)
+	// ended as a Stop ends it). The mark has its own id: this redirect drops
+	// or ends only its own mark, never a later redirect's.
+	markID := al.taskExecutor.markRedirectStop(sessionID)
 	waiting := false
 	defer func() {
 		if !waiting {
-			al.taskExecutor.endRedirectStop(sessionID)
+			al.taskExecutor.endRedirectStop(sessionID, markID)
 		}
 	}()
 
@@ -135,8 +136,8 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 	waiting = true
 	go func() {
 		defer al.endActiveRequest()
-		defer al.taskExecutor.endRedirectStop(sessionID)
-		al.awaitStoppedAndRevive(withStopSelection(waitCtx, selection), rec, by, instruction)
+		defer al.taskExecutor.endRedirectStop(sessionID, markID)
+		al.awaitStoppedAndRevive(withRedirectMarkID(withStopSelection(waitCtx, selection), markID), rec, by, instruction)
 	}()
 	return nil
 }
