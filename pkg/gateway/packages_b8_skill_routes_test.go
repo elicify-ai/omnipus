@@ -48,6 +48,7 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 			generation, oldMD := b8SeedSkill(t, f.api.homePath)
 			root := filepath.Join(f.api.homePath, "skills", "b8-notes")
 			var observed bool
+			elements := []b8BundleElement{b8SkillElement()}
 			if finish == "automatic_later_failure" {
 				fault := newGWLoopKind(packagePhaseWorkspace)
 				fault.writeErr = errors.New("b8 test: fail later than real skill replace")
@@ -56,9 +57,14 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 					observed = true
 					require.NoError(t, os.WriteFile(filepath.Join(root, "new.md"), []byte("later outside edit\n"), 0o600))
 				}
-				packageT5.Kinds = []omnpkg.ItemKind{fault}
+				// CA ruling 171 Q3: keep the real skill kind and plan the later fault's own element.
+				packageT5.Kinds = append(append([]omnpkg.ItemKind{}, omnpkg.Kinds()...), fault)
+				elements = append(elements, b8BundleElement{
+					Element: omnpkg.ManifestElement{Type: loopKindType, SourceID: "writing", Name: "writing"},
+					Files:   map[string][]byte{"widgets/writing/WIDGET.md": []byte("later phase input\n")},
+				})
 			}
-			b8UploadBundle(t, f, b8ExtendedBundle(t, []string{specSourceID}, []string{"Imported Writer"}, b8SkillElement()))
+			b8UploadBundle(t, f, b8ExtendedBundle(t, []string{specSourceID}, []string{"Imported Writer"}, elements...))
 			p := b8Preview(t, b8Replan(t, f, f.first, "replace", nil))
 			row := b8Row(t, p.Items, "skill:B8-Notes")
 			require.Equal(t, "replace", string(row.Action))
@@ -100,7 +106,8 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 						found = true
 						require.Equal(t, "replace", journal.Items[i].Action)
 						require.NotEmpty(t, journal.Items[i].Before, "real captured private image")
-						require.Equal(t, omnpkg.ItemStateWritten, journal.Items[i].State)
+						// CA ruling 171 Q1: the loop records published after the skill's no-op Publish.
+						require.Equal(t, omnpkg.ItemStatePublished, journal.Items[i].State)
 						if finish == "restart_applying" {
 							journal.Items[i].State = omnpkg.ItemStateApplying
 						}
@@ -111,15 +118,13 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 					if finish == "restart_applying" {
 						require.Equal(t, "imported skill note\n", string(fileBytes(t, filepath.Join(root, "new.md"))))
 						require.NoFileExists(t, filepath.Join(root, "old.md"))
-						saved, saveErr := omnpkg.ReadJournal(dir)
-						require.NoError(t, saveErr)
-						require.Contains(t, omnpkg.RecoveryLeftovers(saved.Items), "unverified_item:skill:B8-Notes")
-						for _, it := range saved.Items {
-							if it.Ref == "skill:B8-Notes" {
-								require.Equal(t, omnpkg.ItemStateKept, it.State)
-								require.Equal(t, "unverified_item", it.KeptReason)
-							}
-						}
+						// CA ruling 171 Q2: recovery retires the journal; the audit names the kept item and reason.
+						entries := b2RecoveryAudit(t, f.api.homePath)
+						require.Len(t, entries, 1, "instrument: exactly one actual startup recovery audit")
+						require.Equal(t, "recovery", entries[0].Details["operation"])
+						require.Equal(t, string(omnpkg.JournalRolledBack), entries[0].Details["outcome"])
+						require.Equal(t, f.id, entries[0].Details["staging_id"])
+						require.Equal(t, []any{"unverified_item:skill:B8-Notes"}, entries[0].Details["leftovers"], "kept skill is listed by exact ref with its unverified_item reason")
 						return
 					}
 				} else {
