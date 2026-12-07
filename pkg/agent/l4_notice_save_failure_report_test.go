@@ -145,7 +145,7 @@ func TestL4NoticeSaveFailure_ReportsExactlyOnceBeforeAnyTranscriptRead(t *testin
 	require.Equal(t, 1, len(reportIndexes), "M11 / CA F4 15:07Z: exactly one save-failure report before any transcript read")
 	report := captured[reportIndexes[0]].Payload.(ErrorPayload)
 	require.Equal(t, wu22NotSavedNotice, report.Message, "M11 / amendment 4.2: existing exact could-not-save notice")
-	require.Equal(t, "unknown", report.Code, "M11 / F4: messageNotSavedError classification")
+	// CA 20:20Z a5836b48: require one session_save report and error end, not an implementation-specific Code.
 	require.Equal(t, sid, report.SessionID, "M11 / F4: report addresses the actual answering session")
 	require.Equal(t, []TurnEndStatus{TurnEndStatusError}, statuses, "M11 / CA F4: answering turn ends error")
 	require.Greater(t, endIndexes[0], reportIndexes[0], "M11 / CA F4: save failure reported before the answering turn ends")
