@@ -49,7 +49,7 @@ func init() {
 // packaged slots, and "absent" stays absent).
 func Service(t *testing.T, renderer bool) *preview.Service {
 	t.Helper()
-	_, rendererRoot := realprograms.Roots(t, false, renderer)
+	rendererRoot := realprograms.Roots(t, renderer)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	program := self
