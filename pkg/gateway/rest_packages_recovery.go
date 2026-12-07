@@ -321,6 +321,15 @@ func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message str
 	if count > 0 {
 		fields["leftovers"], fields["leftover_count"] = append([]string{}, listed...), count
 	}
+	// J3: the audit entry of a failed recovery names how many items the
+	// journal holds (item_count). Only a failed journal is written with
+	// rollback_incomplete or committed; it stays in its staging folder, so
+	// its items are read back from there. An agents-only journal adds none.
+	if outcome == string(omnpkg.JournalRollbackIncomplete) || outcome == string(omnpkg.JournalCommitted) {
+		if n := o.journalItemCount(stagingID); n > 0 {
+			fields["item_count"] = n
+		}
+	}
 	// CA ruling 119: an entry written by pass 2 says so.
 	if o.pass == 2 {
 		fields["pass"] = 2
@@ -358,6 +367,19 @@ func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message str
 		o.logger = l
 	}
 	return writePackageAuditDetails(o.logger, "recovery", "", agentID, fields)
+}
+
+// journalItemCount is the number of items in the journal of stagingID, read
+// from its staging folder; 0 when the journal cannot be read (logged, the
+// audit entry is still written without item_count).
+func (o *packageRecoveryOps) journalItemCount(stagingID string) int {
+	j, err := omnpkg.ReadJournal(filepath.Join(o.home, "backups", ".staging", stagingID))
+	if err != nil {
+		slog.Warn("packages: recovery audit without item_count: journal not readable",
+			"staging_id", stagingID, "error", err)
+		return 0
+	}
+	return len(j.Items)
 }
 
 func (o *packageRecoveryOps) close() {
