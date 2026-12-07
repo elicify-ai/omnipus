@@ -156,8 +156,27 @@ func joinChainedLocked(o WorkspaceMembershipOptions, wsID, agentID, prevRevision
 // reports whether agentID is on the team now (false when the workspace is
 // gone). A check error is returned as it is, with nothing written.
 func LeaveWorkspaceTeamChecked(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error) (LeaveResult, error) {
+	return LeaveWorkspaceTeamGuarded(o, wsID, agentID, check, nil)
+}
+
+// LeaveWorkspaceTeamGuarded is LeaveWorkspaceTeamChecked with after called
+// in the same LockID(wsID) hold right after a leave that succeeded (the
+// package import's person undo marks the workspace's after-leave parts
+// there, epic #1094 CA ruling 165 Q2). nil means nothing to call. An after
+// error is returned with the leave's result: the leave itself is done.
+func LeaveWorkspaceTeamGuarded(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error, after func() error) (LeaveResult, error) {
 	unlock := workspacepkg.LockID(wsID)
 	defer unlock()
+	res, err := leaveCheckedLocked(o, wsID, agentID, check)
+	if err == nil && after != nil {
+		err = after()
+	}
+	return res, err
+}
+
+// leaveCheckedLocked is the checked leave's body; the caller holds
+// workspacepkg.LockID(wsID).
+func leaveCheckedLocked(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error) (LeaveResult, error) {
 	if check != nil {
 		w, err := readMembershipWorkspace(o.Home, wsID)
 		switch {
