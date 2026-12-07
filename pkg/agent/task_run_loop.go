@@ -904,6 +904,12 @@ func (te *TaskExecutor) endAfterRedirectAnswer(
 				"code": string(TranslateTurnError(turnErr).Code)})
 		te.appendRunErrorTranscript(t, taskSessionID, sessStore, "Task execution failed: "+turnErrorUserText(turnErr))
 	}
+	// There is deliberately no fallback save of the answer here (CA 2026-12-07
+	// 15:07Z, F4). If the engine's own answer write fails, the engine reports
+	// the save failure (messageNotSavedError via reportSessionSaveFailure,
+	// loop_run_turn.go) and ends the turn with an error, as every other turn
+	// does, so the failure is visible. A second save to the same store would
+	// mostly fail the same way and would bring back the duplicate answer.
 	reason := redirect.stopReason()
 	if reason == "" {
 		reason = te.stoppedTurnReason(t.ID, taskSessionID, context.Canceled)
