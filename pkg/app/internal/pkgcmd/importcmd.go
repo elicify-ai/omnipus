@@ -100,9 +100,9 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 
 	applyReq := gen.PackageImportApplyRequest{Mode: mode}
 	if planned(mode) {
-		digest, err := replan(cmd, client, preview.StagingId, mode)
-		if err != nil {
-			return err
+		digest, replanErr := replan(cmd, client, preview.StagingId, mode)
+		if replanErr != nil {
+			return replanErr
 		}
 		applyReq.PlanDigest = &digest
 		applyReq.Decisions = &[]gen.PackageImportDecision{}
