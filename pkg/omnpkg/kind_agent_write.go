@@ -235,8 +235,9 @@ func writeAgentRecord(h Host, it *JournalItem, payload PayloadSource) error {
 }
 
 // writeAgentJoin is the phase-40 step (CA rulings 155 Q5, 156 H4, 159 Q2
-// and Q4): the agent joins the import's destination workspace, with the
-// team-member check an added agent gets. The plan entry "team:<ws>" is
+// and Q4, 161 QA): an agent no bundle workspace names joins the import's
+// destination workspace, with the team-member check an added agent gets (a
+// named one has no phase-40 item: DropBundleJoinedAgentJoins). The plan entry "team:<ws>" is
 // written before the call, so a crash between the join and its done
 // receipt leaves an unfinished join that undo lists by name as an
 // unverified addition (limit L-O). Only a join that added the agent (added,

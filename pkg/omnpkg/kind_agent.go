@@ -195,6 +195,36 @@ func AgentAddRowFacts(raw []byte, sourceID string, live []config.AgentConfig) ([
 	return choices, agentNotTargetDetails(live, notTarget), nil
 }
 
+// DropBundleJoinedAgentJoins removes, after every kind has planned, the
+// agent kind's phase-40 join of every replaced or merged agent that a
+// bundle workspace names (plan.JoinTargets; CA rulings 155 Q5 and 161 QA):
+// that workspace's team line joins it, through the workspace kind's
+// TargetLookup, as for an added agent. Only an agent no bundle workspace
+// names keeps its join of the destination workspace, so two agents of one
+// bundle never land in different workspaces. The caller runs it once, right
+// after PlanKindsInto and before the journal is written.
+func DropBundleJoinedAgentJoins(plan *ImportPlan) {
+	if plan == nil || len(plan.JoinTargets) == 0 {
+		return
+	}
+	keep := func(items []JournalItem) []JournalItem {
+		out := make([]JournalItem, 0, len(items))
+		for _, it := range items {
+			if _, named := plan.JoinTargets[it.Ref]; named && it.Kind == ElementTypeAgent && it.Phase == PhaseAgentsJoined {
+				continue
+			}
+			out = append(out, it)
+		}
+		return out
+	}
+	plan.Items = keep(plan.Items)
+	for i := range plan.Kinds {
+		if plan.Kinds[i].Type == ElementTypeAgent {
+			plan.Kinds[i].Plan.Items = keep(plan.Kinds[i].Plan.Items)
+		}
+	}
+}
+
 // agentReceiptsName names the ReceiptLog of one phase item of ref.
 func agentReceiptsName(ref string, phase int) string {
 	return workReceiptsName(ElementTypeAgent, ref+"@"+strconv.Itoa(phase))
