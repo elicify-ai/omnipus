@@ -23,7 +23,8 @@ import (
 // tree registers exactly the kept subcommands and no removed verbs.
 //
 // Kept: onboard, start (+ gateway/g aliases), stop, credentials, audit, doctor,
-// records, version, browser, office, pdf-renderer (office-preview FR-042).
+// records, version, browser, pdf-renderer (office-preview FR-042; the
+// "office" command was removed in Stage 3, #2054 S15).
 // Removed: agent, auth, status, cron, migrate, model, skills.
 //
 // "browser" was added in the squad/k-browser-capability CI-provisioning
@@ -53,7 +54,6 @@ func TestNewRootCommand_KeptCommandsPresent(t *testing.T) {
 		// list update as the ONLY intended expectation change of S1a.
 		"export",
 		"import",
-		"office", // FR-042: operator-only component registration.
 		"onboard",
 		"package",
 		"pdf-renderer",
@@ -78,6 +78,37 @@ func TestNewRootCommand_KeptCommandsPresent(t *testing.T) {
 	for _, want := range wantCommands {
 		assert.True(t, slices.Contains(gotNames, want),
 			"expected subcommand %q to be present; got %v", want, gotNames)
+	}
+}
+
+// TestNewRootCommand_OfficeGonePDFRendererKept pins Stage 3 (#2054) S15 and
+// R3.2: the root command has no "office" subcommand under any name or alias,
+// "omnipus office ..." resolves to no subcommand, and the "pdf-renderer"
+// family with its register/unregister verbs is still present.
+func TestNewRootCommand_OfficeGonePDFRendererKept(t *testing.T) {
+	root := NewRootCommand()
+	require.NotNil(t, root)
+
+	for _, sub := range root.Commands() {
+		require.NotEqual(t, "office", sub.Name(), "the office command must not exist")
+		require.NotContains(t, sub.Aliases, "office", "no subcommand may alias office")
+	}
+	for _, args := range [][]string{{"office"}, {"office", "register"}, {"office", "unregister"}} {
+		got, _, err := root.Find(args)
+		if err == nil {
+			require.Same(t, root, got, "%v must not resolve to a subcommand", args)
+		}
+	}
+
+	renderer, rest, err := root.Find([]string{"pdf-renderer"})
+	require.NoError(t, err)
+	require.Empty(t, rest)
+	require.Equal(t, "omnipus pdf-renderer", renderer.CommandPath())
+	for _, verb := range []string{"register", "unregister"} {
+		cmd, rest, err := root.Find([]string{"pdf-renderer", verb})
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		require.Equal(t, "omnipus pdf-renderer "+verb, cmd.CommandPath())
 	}
 }
 

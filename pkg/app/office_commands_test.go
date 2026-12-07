@@ -45,7 +45,7 @@ func TestComponentCommands_ControlDetectsRemovedFamily(t *testing.T) {
 // lists only the PDF renderer family.
 func TestComponentCommands_OfficeFamilyIsGone(t *testing.T) {
 	root := NewRootCommand()
-	var names []string
+	names := make([]string, 0, len(root.Commands()))
 	for _, c := range root.Commands() {
 		names = append(names, c.Name())
 	}
