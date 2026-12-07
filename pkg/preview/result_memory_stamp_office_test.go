@@ -38,7 +38,7 @@ func TestPreviewResultCarriesMemoryUnenforcedStamp(t *testing.T) {
 
 	// Baseline: whatever the host check decided at New reaches the Result
 	// (empty on every enforcing host and on the non-Linux stub).
-	before, err := svc.Preview(context.Background(), adm, Request{Name: "one.pdf", Ext: ".pdf", Data: officeRetryPDF(), Default: true})
+	before, err := svc.Preview(context.Background(), adm, Request{Name: "one.pdf", Ext: ".pdf", Data: previewTestPDF(), Default: true})
 	require.NoError(t, err)
 	require.Equal(t, svc.memoryUnenforced, before.MemoryUnenforced,
 		"the Result carries the service's own memory check verdict")
@@ -48,7 +48,7 @@ func TestPreviewResultCarriesMemoryUnenforcedStamp(t *testing.T) {
 	// here, on any host, whatever the real kernel decides.
 	reason := "the kernel boot option ignore_rlimit_data is set"
 	svc.memoryUnenforced = reason
-	after, err := svc.Preview(context.Background(), adm, Request{Name: "one.pdf", Ext: ".pdf", Data: officeRetryPDF(), Default: true})
+	after, err := svc.Preview(context.Background(), adm, Request{Name: "one.pdf", Ext: ".pdf", Data: previewTestPDF(), Default: true})
 	require.NoError(t, err)
 	require.Equal(t, reason, after.MemoryUnenforced,
 		"§3.1 D1.4: every result discloses the memory-limit-not-enforced reason")

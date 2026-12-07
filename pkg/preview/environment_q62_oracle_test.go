@@ -2,9 +2,6 @@ package preview
 
 import (
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -107,24 +104,4 @@ func q62PlantParentSentinels(t *testing.T) {
 	for _, entry := range []string{"USER=q62-parent-user", "HTTP_PROXY=http://127.0.0.1:9/q62", "LC_Q62_SENTINEL=q62-locale", "XDG_Q62_SENTINEL=q62-config", "OMNIPUS_CHILD_Q62_SENTINEL=q62-pass-through"} {
 		require.Contains(t, generic, entry, "instrument: a generic scrubber would retain this planted value")
 	}
-}
-
-func q62ConverterExpected(t *testing.T, c *call, registry string) []string {
-	t.Helper()
-	dir, err := filepath.EvalSymlinks(c.dir)
-	require.NoError(t, err)
-	home, tmp := filepath.Join(dir, "home"), filepath.Join(dir, "tmp")
-	expected := []string{"PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", "HOME=" + home, "TMPDIR=" + tmp}
-	if runtime.GOOS == "darwin" {
-		expected = append(expected, "OSL_SOCKET_PATH="+c.socketDir)
-		if registry != "" {
-			// Registry path is a file URL; the fixture's space must be percent-encoded.
-			location := url.URL{Scheme: "file", Path: filepath.ToSlash(registry)}
-			expected = append(expected, "URE_MORE_SERVICES=<"+location.String()+">*")
-		}
-	}
-	if runtime.GOOS == "windows" {
-		expected = append(expected, "TEMP="+tmp, "TMP="+tmp, "USERPROFILE="+home, "SystemRoot="+os.Getenv("SystemRoot"))
-	}
-	return expected
 }
