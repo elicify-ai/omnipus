@@ -32,22 +32,16 @@ type planDigestInput struct {
 // {"package_sha256":…,"mode":…,"rows":[[ref,action,target_id,target_revision,proposed_name],…]}
 // with the rows sorted by Ref and every value present, empty ones included.
 // It reads nothing but its arguments, so the order rows arrive in and any
-// install state outside them do not change it. Rows with the same Ref (never
-// in a valid plan) are ordered by their other fields, so the result never
-// depends on arrival order.
+// install state outside them do not change it. The sort is stable and by Ref
+// only, so rows with the same Ref (never in a valid plan) keep their arrival
+// order.
 func PlanDigest(packageSHA256, mode string, rows []PlanDigestRow) string {
 	in := planDigestInput{PackageSHA256: packageSHA256, Mode: mode, Rows: make([][5]string, 0, len(rows))}
 	for _, r := range rows {
 		in.Rows = append(in.Rows, [5]string{r.Ref, r.Action, r.TargetID, r.TargetRevision, r.ProposedName})
 	}
-	sort.Slice(in.Rows, func(i, j int) bool {
-		a, b := in.Rows[i], in.Rows[j]
-		for k := range a {
-			if a[k] != b[k] {
-				return a[k] < b[k]
-			}
-		}
-		return false
+	sort.SliceStable(in.Rows, func(i, j int) bool {
+		return in.Rows[i][0] < in.Rows[j][0]
 	})
 	// Marshalling strings, fixed-size string arrays and a struct of them
 	// cannot fail.
