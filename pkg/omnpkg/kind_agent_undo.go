@@ -158,10 +158,10 @@ func AgentTeamGuard(g *UndoGuard, agentID, workspaceID string, member bool) erro
 // between the leave and that mark leaves the parts unmarked: the later step
 // then keeps the workspace (the safe side), it never overwrites it. With no
 // guard (automatic undo) there is nothing to check or mark and afterLeave
-// is nil.
+// does nothing.
 func AgentTeamGuardLeave(g *UndoGuard, home, agentID, workspaceID string, member bool) (afterLeave func() error, err error) {
 	if g == nil {
-		return nil, nil
+		return func() error { return nil }, nil
 	}
 	part := agentTeamPart(agentID, workspaceID)
 	live := UndoParts{}
