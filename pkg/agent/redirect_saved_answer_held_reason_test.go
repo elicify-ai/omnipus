@@ -61,15 +61,15 @@ func TestRedirectHeldReason_AnswerEndingKeepsTheOriginalStopReason(t *testing.T)
 	te := al.taskExecutor
 	require.NotEqual(t, heldReason, te.stoppedTurnReason(tk.ID, meta.ID, context.Canceled),
 		"X2b fixture guard: the captured Stop reason differs from what a fresh cancellation would recompute")
-	te.markRedirectStop(meta.ID)
-	t.Cleanup(func() { te.endRedirectStop(meta.ID) })
+	id := te.markRedirectStop(meta.ID)
+	t.Cleanup(func() { te.endRedirectStop(meta.ID, id) })
 	require.True(t, te.holdForRedirect(meta.ID, tk.ID, heldReason),
 		"arrange: the original Stop's reason was captured by its real redirect mark")
 	const generation = 1 // one answering generation; no boundary arithmetic under test
-	te.holdRedirectAnswer(meta.ID, generation)
+	te.holdRedirectAnswer(meta.ID, generation, id)
 	mark := te.takeRedirectAnswer(meta.ID, generation)
 	require.NotNil(t, mark, "arrange: the real answering hand-off carries the held mark")
-	te.redirectRevived(meta.ID)
+	te.redirectRevived(meta.ID, id)
 
 	te.endAfterRedirectAnswer(tk, meta.ID, reAnsweringTurnAnswer, nil, "", nil, &taskRunState{turns: 1}, mark)
 
