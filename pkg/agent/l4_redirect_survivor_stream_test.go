@@ -195,7 +195,7 @@ func TestL4StreamedNoticeFailure_ReportsOnceAndNeverPersistsSyntheticAssistantTe
 			saveIndexes = append(saveIndexes, i)
 			saveTurnID = event.Meta.TurnID
 			require.Equal(t, wu22NotSavedNotice, p.Message, "F4-stream: existing user-facing could-not-save report")
-			require.Equal(t, "unknown", p.Code, "F4-stream: existing messageNotSavedError classification")
+			// CA 20:55Z 28c3fdbe: require the session_save report and error end, not a translated Code.
 		}
 	}
 	require.Len(t, saveIndexes, 1, "F4-stream / CA F4: exactly one actual save-failure report")

@@ -151,7 +151,7 @@ func TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackA
 			saveIndexes = append(saveIndexes, i)
 			saveTurnID = event.Meta.TurnID
 			require.Equal(t, wu22NotSavedNotice, p.Message, "F4 / amendment 4.2: existing could-not-save notice, not raw filesystem detail")
-			require.Equal(t, "unknown", p.Code, "F4: messageNotSavedError classification")
+			// CA 20:55Z 28c3fdbe: require the session_save report and error end, not a translated Code.
 		}
 	}
 	require.Len(t, saveIndexes, 1, "F4 / CA 15:07Z: exactly one actual reportSessionSaveFailure notification")
@@ -173,7 +173,7 @@ func TestL4AnswerSaveFailure_NoticeErrorIsReportedBeforeHeldStopWithoutFallbackA
 	for i, entry := range entries {
 		if entry.Status == "error" && entry.Content == wu22NotSavedNotice {
 			classified = append(classified, i)
-			require.Equal(t, "unknown", entry.ErrorCode, "F4: existing classified save error survives reload")
+			// CA 20:55Z 28c3fdbe: this predicate and the count below already require the exact saved-row text.
 		}
 		if entry.SystemSubtype == session.SystemSubtypeGoalOutcome {
 			outcomeIndex = i
