@@ -190,6 +190,7 @@ func (h *b5Host) AgentHomeDir(id string) (string, error) {
 func (h *b5Host) IsBuiltinSkill(string) bool  { return false }
 func (h *b5Host) IsCoreAgent(string) bool     { return false }
 func (h *b5Host) Workspaces() WorkspaceAccess { return nil }
+func (h *b5Host) Agents() AgentAccess         { return nil }
 func (h *b5Host) Run() *RunContext            { return h.run }
 
 func (h *b5Host) Checkpoint(it *JournalItem) error {

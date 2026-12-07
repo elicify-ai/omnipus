@@ -35,13 +35,24 @@ func TestB8AgentKind_AccessContract(t *testing.T) {
 		}
 		require.Equal(t, "omnpkg.ImportRenames", field.Type.String())
 	})
-	for _, name := range []string{"JoinTeam", "LeaveTeam"} {
+	t.Run("RunContext_DestinationWorkspaceID", func(t *testing.T) {
+		run := reflect.TypeOf(omnpkg.RunContext{})
+		field, ok := run.FieldByName("DestinationWorkspaceID")
+		require.True(t, ok, "CA159 Q2: the import destination must reach the agent kind")
+		require.Equal(t, "string", field.Type.String())
+		_, duplicate := run.FieldByName("JoinTargets")
+		require.False(t, duplicate, "CA159 Q2: do not introduce a second join map on RunContext")
+	})
+	for name, signature := range map[string]string{
+		"JoinTeam":  "func(string, string) (bool, error)",
+		"LeaveTeam": "func(string, string, *omnpkg.UndoGuard) (omnpkg.WriteResult, error)",
+	} {
 		t.Run("WorkspaceAccess_"+name, func(t *testing.T) {
 			method, ok := reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem().MethodByName(name)
 			if !ok {
-				t.Fatalf("BLOCKED: omnpkg.WorkspaceAccess.%s(workspaceID, agentID) (WriteResult, error) not implemented — required by CA156 H4; only receipt-proven joins may be reversed before raw restoration", name)
+				t.Fatalf("BLOCKED: omnpkg.WorkspaceAccess.%s not implemented — required by CA159 Q4; added ownership and undo guard are decided inside the workspace lock", name)
 			}
-			require.Equal(t, "func(string, string) (omnpkg.WriteResult, error)", method.Type.String())
+			require.Equal(t, signature, method.Type.String(), "CA159 Q4 exact membership service signature")
 		})
 	}
 }

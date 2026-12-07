@@ -155,6 +155,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"IsCoreAgent func(string) bool",                              // B6 r4 RQ1
 			"RemoveSkillGrants func(string) (omnpkg.WriteResult, error)", // I29
 			"Workspaces func() omnpkg.WorkspaceAccess",
+			"Agents func() omnpkg.AgentAccess",           // CA155 Q3 / CA159
 			"Run func() *omnpkg.RunContext",              // r3 I1
 			"Checkpoint func(*omnpkg.JournalItem) error", // r3 I2
 		), methodSet(t, reflect.TypeOf((*omnpkg.Host)(nil)).Elem()))
@@ -162,6 +163,8 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Op string", "Selection *omnpkg.ResolvedSelection", "Mode string",
 			"Decisions map[string]omnpkg.Decision", "Targets omnpkg.TargetLookup", "UndoPolicy string",
 			"Private omnpkg.PrivateStore",   // I23
+			"Renames omnpkg.ImportRenames",  // CA156 H3
+			"DestinationWorkspaceID string", // CA159 Q2: no second JoinTargets map
 			"Guard *omnpkg.UndoGuard",       // I38
 			"unverified func(string) error", // CA ruling 78: KeepUnverified collector
 		), fieldSet(t, reflect.TypeOf(omnpkg.RunContext{})), "r3 I1")
@@ -202,6 +205,8 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"ValidateDelegation func(map[string]bool, []workspace.DelegationEdge) ([]workspace.DelegationEdge, error)",
 			"DeleteWorkspace func(context.Context, string, string, []string, *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error)", // B6 D6-12 manifest, I41 guard
 			"JoinWorkspaceTeam func(context.Context, string, string, string) (omnpkg.WriteResult, error)",                               // B6 D6-11, RB-4, W9
+			"JoinTeam func(string, string) (bool, error)",                                                                               // CA159 Q4: added decided under lock
+			"LeaveTeam func(string, string, *omnpkg.UndoGuard) (omnpkg.WriteResult, error)",                                             // guard checked under the same lock
 			"WorkspaceCreated func(context.Context, string) error",
 			"WorkspaceFootprint func(context.Context, string, []string) (omnpkg.UndoParts, error)", // CA ruling 111
 		), methodSet(t, reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem()), "B6 R3, BE4 report 1")
