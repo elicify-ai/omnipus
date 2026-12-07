@@ -468,26 +468,35 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 	return nil
 }
 
-// addAgentRowFacts puts on every added agent's row, in mode Replace or
-// Merge, the candidates it could have updated (when there are several,
-// whatever its decision) and one line per agent with the same name that is
-// not a target, saying why (CA ruling 159 Q5, B8R-08b). Mode New adds
-// nothing: no agent is matched there.
+// addAgentRowFacts puts on every added agent's row, in every mode, the
+// candidates it could have updated when there are two or more, whatever its
+// decision (CA rulings 159 Q5, 161 QB, 162). In mode New the list is
+// information only: New still accepts only add, and an add with a target
+// stays 422 not_a_candidate (CheckDecisions). Only in mode Replace or Merge
+// does the row also get one line per agent with the same name that is not a
+// target, saying why (B8R-08b). The live agents come from the request
+// Host's running config; an agents-only bundle in mode New opens no import
+// kinds (hasKindElements), so the run builds that Host itself.
 func (p *packageApplyRun) addAgentRowFacts(els []omnpkg.ManifestElement, payload map[string][]byte, plans []*packageAgentPlan) error {
-	if (p.mode != omnpkg.ItemActionReplace && p.mode != omnpkg.ItemActionMerge) || p.kinds == nil {
-		return nil
+	host := p.a.newPackageHost(p.actor, nil)
+	if p.kinds != nil && p.kinds.host != nil {
+		host = p.kinds.host
 	}
 	var live []config.AgentConfig
-	if cfg := p.kinds.host.RunningConfig(); cfg != nil {
+	if cfg := host.RunningConfig(); cfg != nil {
 		live = cfg.Agents.List
 	}
+	notes := p.mode == omnpkg.ItemActionReplace || p.mode == omnpkg.ItemActionMerge
 	for i, el := range els {
 		raw := elementPayload(el, payload)[packageAgentPath(el.SourceID, omnpkg.AgentRecordName)]
-		choices, notes, err := omnpkg.AgentAddRowFacts(raw, el.SourceID, live)
+		choices, notTarget, err := omnpkg.AgentAddRowFacts(raw, el.SourceID, live)
 		if err != nil {
 			return err
 		}
-		plans[i].TargetChoices, plans[i].NotTargetNotes = choices, notes
+		plans[i].TargetChoices = choices
+		if notes {
+			plans[i].NotTargetNotes = notTarget
+		}
 	}
 	return nil
 }
@@ -764,7 +773,13 @@ func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.L
 		},
 	}
 	id := g.id()
-	leave, err = systools.JoinWorkspaceTeamAndPublish(opts, g.workspaceID, id, func() error {
+	// CA ruling 164: a join into a workspace a bundle workspace writes is a
+	// link of that workspace's revision chain. The chained helper compares
+	// the last link inside its own lock hold (nothing joined on a
+	// difference) and returns the next one, which phase 60 compares with.
+	// Any other workspace: prev "" compares nothing, as before.
+	prev, chained := p.kinds.lastChainRevision(g.workspaceID)
+	rev, leave, err := systools.JoinWorkspaceTeamAndPublishChained(opts, g.workspaceID, id, prev, func() error {
 		crashInsideHelper("self-row") // the helper seeds the self-row before publish
 		delegationPath, pathErr := workspace.DelegationStorePath(p.a.homePath, g.workspaceID)
 		if pathErr != nil {
@@ -803,7 +818,10 @@ func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.L
 		}
 		return pubErr
 	})
-	return leave, "", err
+	if chained && err == nil {
+		p.kinds.recordChainRevision(g.workspaceID, rev)
+	}
+	return leave, "", packageChainRefusal(g.workspaceID, err)
 }
 
 // discardPending is S1a's C2 for one agent (or the DiscardPending seam).

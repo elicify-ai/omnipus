@@ -98,9 +98,55 @@ func JoinWorkspaceTeam(o WorkspaceMembershipOptions, wsID, agentID string) (join
 // package import's join, epic #1094 CA ruling 159 Q4). An agent already on
 // the team is joined but not added.
 func JoinWorkspaceTeamAdded(o WorkspaceMembershipOptions, wsID, agentID string) (joined, added bool, err error) {
+	joined, added, _, err = JoinWorkspaceTeamAddedChained(o, wsID, agentID, "")
+	return joined, added, err
+}
+
+// JoinWorkspaceTeamAddedChained is JoinWorkspaceTeamAdded on the package
+// import's revision chain (epic #1094 CA ruling 164): in the same one
+// LockID(wsID) hold, joinChainedLocked first compares the workspace's
+// combined revision with prevRevision ("" = no compare), and newRevision is
+// the combined revision after the join ("" when the agent did not end up a
+// member).
+func JoinWorkspaceTeamAddedChained(o WorkspaceMembershipOptions, wsID, agentID, prevRevision string) (joined, added bool, newRevision string, err error) {
 	unlock := workspacepkg.LockID(wsID)
 	defer unlock()
-	return joinWorkspaceLocked(o, wsID, agentID)
+	return joinChainedLocked(o, wsID, agentID, prevRevision)
+}
+
+// joinChainedLocked is the one locked join core with the import's revision
+// check (CA ruling 164 condition 1: the compare is written only here). The
+// caller holds workspacepkg.LockID(wsID). With prevRevision set, the
+// workspace's combined revision (workspacepkg.ReadImportStateLocked) must
+// equal it before anything is joined or seeded; a difference returns an
+// error wrapping workspacepkg.ErrRevisionConflict with nothing written.
+// After a successful join it reads the combined revision again and returns
+// it as newRevision, the next link of the chain. When prevRevision is ""
+// (every caller outside the import's chain) a failed read of the new
+// revision is not an error: newRevision is then "" and the join's result is
+// as before.
+func joinChainedLocked(o WorkspaceMembershipOptions, wsID, agentID, prevRevision string) (joined, wrote bool, newRevision string, err error) {
+	if prevRevision != "" {
+		st, readErr := workspacepkg.ReadImportStateLocked(o.Home, wsID)
+		if readErr != nil {
+			return false, false, "", fmt.Errorf("read workspace %s revision: %w", wsID, readErr)
+		}
+		if st.Combined != prevRevision {
+			return false, false, "", fmt.Errorf("%w: workspace %s changed since the import's last write to it", workspacepkg.ErrRevisionConflict, wsID)
+		}
+	}
+	joined, wrote, err = joinWorkspaceLocked(o, wsID, agentID)
+	if err != nil || !joined {
+		return joined, wrote, "", err
+	}
+	st, readErr := workspacepkg.ReadImportStateLocked(o.Home, wsID)
+	if readErr != nil {
+		if prevRevision == "" {
+			return joined, wrote, "", nil
+		}
+		return joined, wrote, "", fmt.Errorf("read workspace %s revision after the join: %w", wsID, readErr)
+	}
+	return joined, wrote, st.Combined, nil
 }
 
 // LeaveWorkspaceTeamChecked is LeaveWorkspaceTeam with check called inside
@@ -110,8 +156,27 @@ func JoinWorkspaceTeamAdded(o WorkspaceMembershipOptions, wsID, agentID string) 
 // reports whether agentID is on the team now (false when the workspace is
 // gone). A check error is returned as it is, with nothing written.
 func LeaveWorkspaceTeamChecked(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error) (LeaveResult, error) {
+	return LeaveWorkspaceTeamGuarded(o, wsID, agentID, check, nil)
+}
+
+// LeaveWorkspaceTeamGuarded is LeaveWorkspaceTeamChecked with after called
+// in the same LockID(wsID) hold right after a leave that succeeded (the
+// package import's person undo marks the workspace's after-leave parts
+// there, epic #1094 CA ruling 165 Q2). nil means nothing to call. An after
+// error is returned with the leave's result: the leave itself is done.
+func LeaveWorkspaceTeamGuarded(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error, after func() error) (LeaveResult, error) {
 	unlock := workspacepkg.LockID(wsID)
 	defer unlock()
+	res, err := leaveCheckedLocked(o, wsID, agentID, check)
+	if err == nil && after != nil {
+		err = after()
+	}
+	return res, err
+}
+
+// leaveCheckedLocked is the checked leave's body; the caller holds
+// workspacepkg.LockID(wsID).
+func leaveCheckedLocked(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error) (LeaveResult, error) {
 	if check != nil {
 		w, err := readMembershipWorkspace(o.Home, wsID)
 		switch {
@@ -313,22 +378,35 @@ func leaveWorkspaceLocked(o WorkspaceMembershipOptions, wsID, agentID string) (L
 // outcome (what the leave managed to undo). A C1 failure is reported through
 // LeaveResult.FailedStage and logged with its cause.
 func JoinWorkspaceTeamAndPublish(o WorkspaceMembershipOptions, wsID, agentID string, publish func() error) (LeaveResult, error) {
+	_, res, err := JoinWorkspaceTeamAndPublishChained(o, wsID, agentID, "", publish)
+	return res, err
+}
+
+// JoinWorkspaceTeamAndPublishChained is JoinWorkspaceTeamAndPublish on the
+// package import's revision chain (epic #1094 CA ruling 164): the same one
+// LockID(wsID) hold, with joinChainedLocked's compare against prevRevision
+// ("" = no compare) before the join. A difference fails with an error
+// wrapping workspacepkg.ErrRevisionConflict: nothing joined, seeded or
+// published, and no C1. newRevision is the combined revision after the join
+// and seed, "" on any failure (publish does not change the workspace).
+func JoinWorkspaceTeamAndPublishChained(o WorkspaceMembershipOptions, wsID, agentID, prevRevision string, publish func() error) (newRevision string, res LeaveResult, err error) {
 	unlock := workspacepkg.LockID(wsID)
 	defer unlock()
 
-	joined, wrote, err := joinWorkspaceLocked(o, wsID, agentID)
+	joined, wrote, newRevision, err := joinChainedLocked(o, wsID, agentID, prevRevision)
 	if err == nil && !joined {
 		err = fmt.Errorf("agent %s was removed from workspace %s before the join completed", agentID, wsID)
 	}
 	if err == nil {
 		if err = publish(); err == nil {
-			return LeaveResult{}, nil
+			return newRevision, LeaveResult{}, nil
 		}
 	}
 	if !wrote {
-		// The read failed or the agent was already a member: this call
-		// changed no membership, so there is nothing for C1 to undo.
-		return LeaveResult{}, err
+		// The read or the revision compare failed, or the agent was already
+		// a member: this call changed no membership, so there is nothing
+		// for C1 to undo.
+		return "", LeaveResult{}, err
 	}
 	res, leaveErr := leaveWorkspaceLocked(o, wsID, agentID)
 	if leaveErr != nil {
@@ -336,5 +414,5 @@ func JoinWorkspaceTeamAndPublish(o WorkspaceMembershipOptions, wsID, agentID str
 			"workspace_id", wsID, "agent_id", agentID, "failed_stage", string(res.FailedStage),
 			"membership_removed", res.MembershipRemoved, "error", leaveErr)
 	}
-	return res, err
+	return "", res, err
 }

@@ -236,6 +236,27 @@ func (k *packageKinds) setDestination(workspaceID string) {
 	k.host.Run().DestinationWorkspaceID = workspaceID
 }
 
+// lastChainRevision is the import loop's last link of workspaceID's
+// revision chain (CA ruling 164): ok is false when the import writes no
+// bundle workspace onto workspaceID (no chain: the join compares nothing),
+// and also for a bundle of agents only or before the loop starts.
+func (k *packageKinds) lastChainRevision(workspaceID string) (rev string, ok bool) {
+	if k == nil || k.loop == nil {
+		return "", false
+	}
+	return k.loop.LastChainRevision(workspaceID)
+}
+
+// recordChainRevision hands the loop the next link of workspaceID's chain,
+// the combined revision a chained join returned; phase 60 then compares
+// with it. Nothing is recorded without a loop or without a revision.
+func (k *packageKinds) recordChainRevision(workspaceID, rev string) {
+	if k == nil || k.loop == nil || rev == "" {
+		return
+	}
+	k.loop.RecordChainRevision(workspaceID, rev)
+}
+
 // empty reports a bundle whose only elements are agents (J6: everything runs
 // as B2 does, and the journal stays the B2 journal).
 func (k *packageKinds) empty() bool { return k == nil || len(k.plan.Items) == 0 }
@@ -249,6 +270,9 @@ func (k *packageKinds) start(src omnpkg.PayloadSource, agents map[string]string,
 		k.loop.SetTarget(ref, id)
 	}
 	k.host.checkpoint = checkpoint
+	// CA ruling 164 condition 2: the agent kind's phase-40 join into the
+	// destination goes on the same chain (rest_packages_host_agents.go).
+	k.host.chain = k
 }
 
 // items is the journal's item list (nil when the bundle has agents only).

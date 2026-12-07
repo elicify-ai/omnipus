@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -176,6 +177,23 @@ func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops R
 		fail(errors.New("journal names no agent"))
 		return
 	}
+	// CA ruling 166: a journal with items is decided by its state, never by
+	// agent publication ("every agent published" does not mean phases 40
+	// and 60 finished). Committing or committed closes as below, as today.
+	// Any other state (started, rolling_back, rollback_incomplete, or one
+	// this build does not know) undoes the items first through the same
+	// path as recoverItems, then rolls every agent back as recoverList does.
+	if len(j.Items) > 0 && j.State != JournalCommitting && j.State != JournalCommitted {
+		if !undoJournalItems(ctx, dir, &j, ops, fail) {
+			return
+		}
+		published, ok := agentsPublished(j.IDs(), ops, fail)
+		if !ok {
+			return
+		}
+		rollbackAgents(dir, stagingID, j, published, ops, rep, fail)
+		return
+	}
 	// B2A-16: for one agent S1a's outcome is kept (DB2-1, C6), whether the
 	// journal is pre-B2 or a B2 list of one.
 	if ids := j.IDs(); j.Legacy() || len(ids) == 1 {
@@ -196,23 +214,40 @@ func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops R
 // ImportedFilesRemover, so a person's files in its folder are kept. A failed
 // step leaves the journal rollback_incomplete for the next start.
 func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
-	ids := j.IDs()
-	published := make([]bool, len(ids))
-	all := true
-	for i, id := range ids {
-		pub, err := ops.Published(id)
-		if err != nil {
-			fail(err)
-			return
-		}
-		published[i] = pub
-		all = all && pub
+	published, ok := agentsPublished(j.IDs(), ops, fail)
+	if !ok {
+		return
 	}
-	if all {
+	if !slices.Contains(published, false) {
 		finishJournal(dir, stagingID, j, JournalDone, RecoveryClosedMessage, ops, rep)
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
+	rollbackAgents(dir, stagingID, j, published, ops, rep, fail)
+}
+
+// agentsPublished asks the store, for each agent ID in order, whether it is
+// published. A failed query calls fail and returns ok false.
+func agentsPublished(ids []string, ops RecoveryOps, fail func(error)) (published []bool, ok bool) {
+	published = make([]bool, len(ids))
+	for i, id := range ids {
+		pub, err := ops.Published(id)
+		if err != nil {
+			fail(err)
+			return nil, false
+		}
+		published[i] = pub
+	}
+	return published, true
+}
+
+// rollbackAgents is recoverList's undo of every listed agent in reverse
+// order (published[i] says whether ids[i] is published), continuing past
+// failures; then the journal is closed as rolled_back. recoverOne also
+// runs it for a journal with items once the items are undone (CA ruling
+// 166).
+func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+	ids := j.IDs()
 	pendingIDs, err := ops.PendingIDs()
 	if err != nil {
 		fail(fmt.Errorf("list pending records: %w", err))
@@ -265,17 +300,11 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 // rollback_incomplete with the progress so far and is kept for the next start
 // (J3). Nothing is reported as rolled back while an item may still be live.
 func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
-	var errs []error
-	for _, it := range j.Items {
-		if _, ok := KindOf(it.Kind); !ok {
-			errs = append(errs, fmt.Errorf("item %s: kind %q is not registered in this build", it.Ref, it.Kind))
-		}
-	}
-	if len(errs) > 0 {
-		fail(errors.Join(errs...))
-		return
-	}
 	if j.State == JournalCommitting || j.State == JournalCommitted {
+		if err := itemKindsRegistered(j.Items); err != nil {
+			fail(err)
+			return
+		}
 		var missing []string
 		for _, it := range j.Items {
 			if !itemPresent(it.State) {
@@ -290,25 +319,58 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
+	if !undoJournalItems(ctx, dir, j, ops, fail) {
+		return
+	}
+	finishJournal(dir, stagingID, *j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// itemKindsRegistered fails when an item's kind is not registered in this
+// build.
+func itemKindsRegistered(items []JournalItem) error {
+	var errs []error
+	for _, it := range items {
+		if _, ok := KindOf(it.Kind); !ok {
+			errs = append(errs, fmt.Errorf("item %s: kind %q is not registered in this build", it.Ref, it.Kind))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// undoJournalItems is recoverItems' undo of every item that may still be
+// live (applying, written, published) through its kind's Undo on the Host
+// the recovery operations carry (undoItems, reverse phase order, the
+// journal rolling_back first and every step checkpointed in it). Items
+// without a live effect need no step. An unregistered kind, operations with
+// no Host while an item may be live, or a failed undo call fail and return
+// false; j then holds the progress. recoverOne runs it, before the agents'
+// rollback, for an uncommitted journal with items too (CA ruling 166).
+func undoJournalItems(ctx context.Context, dir string, j *JournalFile, ops RecoveryOps, fail func(error)) bool {
+	if err := itemKindsRegistered(j.Items); err != nil {
+		fail(err)
+		return false
+	}
+	var errs []error
 	for i := len(j.Items) - 1; i >= 0; i-- {
 		it := j.Items[i]
 		if !itemWithoutLiveEffect(it.State) {
 			errs = append(errs, fmt.Errorf("item %s is %s and these recovery operations carry no Host for the undo of kind %s", it.Ref, it.State, it.Kind))
 		}
 	}
-	if len(errs) > 0 {
-		h, ok := recoveryHost(ops, dir)
-		if !ok {
-			fail(errors.Join(errs...))
-			return
-		}
-		if err := undoItems(ctx, dir, j, h); err != nil {
-			fail(err)
-			return
-		}
+	if len(errs) == 0 {
+		return true
 	}
-	finishJournal(dir, stagingID, *j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
-	rep.RolledBack = append(rep.RolledBack, stagingID)
+	h, ok := recoveryHost(ops, dir)
+	if !ok {
+		fail(errors.Join(errs...))
+		return false
+	}
+	if err := undoItems(ctx, dir, j, h); err != nil {
+		fail(err)
+		return false
+	}
+	return true
 }
 
 // recoveryHost is the Host for the undo of the journal in dir: the ops'
