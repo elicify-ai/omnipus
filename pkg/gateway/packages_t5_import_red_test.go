@@ -172,6 +172,10 @@ func TestPackagesImport_Route(t *testing.T) {
 	// omnpkg.CapBundleBytes; the second frame is built from RLE blocks, so
 	// its decoded size costs about 1 MiB of upload.
 	t.Run("FR-008 valid package plus a second frame over the decoded cap is package_too_large decoded", func(t *testing.T) {
+		if os.Getenv("OMNIPUS_RUN_DECODED_CAP_TEST") != "1" {
+			t.Skip("manual/nightly only: set OMNIPUS_RUN_DECODED_CAP_TEST=1; " +
+				"decoding over 32 GiB is too expensive for regular CI")
+		}
 		api := packageAPI(t)
 		pkg := validMainPackage(t)
 		extra := zstdRLEZeros(t, omnpkg.CapDecodedBytes+1)
@@ -483,7 +487,7 @@ func importCounted(t *testing.T, api *restAPI, body []byte) (packageHTTP, int64)
 	req.ContentLength = int64(len(body))
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Authorization", "Bearer "+packageTestBearer)
-	resp, err := (&http.Client{Timeout: 3 * time.Minute}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
