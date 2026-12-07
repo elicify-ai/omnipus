@@ -27,7 +27,7 @@
 // SkillsToolsPage.catalogInstallReview.test.tsx (api module double at the
 // @/lib/api edge; the permissions edge is the shared fetch-level double).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -158,13 +158,37 @@ async function pressInstallOnReview(user: ReturnType<typeof userEvent.setup>) {
 
 describe('#2051 F1 — the publisher of the picked row goes with the catalog install (Ruling 1)', () => {
   it('a row with a publisher: the review and the Install both send that owner_handle', async () => {
-    const user = await pickFromCatalog()
+    await pickFromCatalog()
     await waitFor(() => expect(api.stageSkillInstallReview).toHaveBeenCalledTimes(1))
     expect(
       vi.mocked(api.stageSkillInstallReview).mock.calls[0][0],
       'Ruling 1: the review request names the publisher of the picked row (owner_handle "acme")',
     ).toEqual({ slug: 'pomoclaw', version: '2.1.0', owner_handle: 'acme' })
-    await pressInstallOnReview(user)
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    // Derived from C-13 (:330,337) and FR-042 (:3144) in
+    // skills-tools-redesign-spec.md: Install publishes the reviewed operation,
+    // not another staged review. The lead's settle-window brief and CHECK
+    // OPEN 1/2 require one 1000 ms poll interval plus margin: observe 1500 ms
+    // on success and T1's error paths, not a forever/no-retry guarantee.
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(within(review).getByRole('button', { name: 'Install skill' }))
+        await Promise.resolve()
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+        await Promise.resolve()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(api.stageSkillInstallReview, 'the reviewed source is not staged again after successful Install').toHaveBeenCalledExactlyOnceWith({
+      slug: 'pomoclaw', version: '2.1.0', owner_handle: 'acme',
+    })
+    expect(api.installReviewedSkill, 'one reviewed publication after the settle window').toHaveBeenCalledExactlyOnceWith({
+      slug: 'pomoclaw', owner_handle: 'acme', review_id: 'rvw-pomoclaw-1', category: 'research',
+    })
     await waitFor(() => expect(api.installReviewedSkill).toHaveBeenCalledTimes(1))
     expect(
       vi.mocked(api.installReviewedSkill).mock.calls[0][0],
@@ -262,9 +286,27 @@ describe('#2051 T1 — Install-step catalog errors preserve the server reason wi
         code, body: JSON.stringify({ error: reason, code }),
       }),
     )
-    const user = await pickFromCatalog()
-    await pressInstallOnReview(user)
-    const review = screen.getByLabelText('Review pomoclaw')
+    await pickFromCatalog()
+    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+    // C-13 (skills-tools-redesign-spec.md:325,330): stage for review, then
+    // publish that same staged folder; FR-042 (:3144): "Install MUST publish
+    // exactly the reviewed revision." Do not silently stage another review.
+    // Lead settle-window brief / CHECK OPEN 1/2: observe 1500 ms (one
+    // 1000 ms poll interval + 500 ms margin) before checking exact-once calls.
+    // This bounded observation catches the delayed first-tick re-stage.
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(within(review).getByRole('button', { name: 'Install skill' }))
+        await Promise.resolve()
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+        await Promise.resolve()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
     const shown = await within(review).findByText((text) => text.includes(reason))
     expect(shown, 'Ruling 1: show the server error reason, not the client fallback').toHaveTextContent(reason)
     expect(review, 'only a local staging failure may carry disk or staging text').not.toHaveTextContent(DISK_OR_STAGING)
