@@ -890,6 +890,7 @@ A person with 53 skills and 200 tools needs search, filters and group actions.
 8. **Given** a skill row, **When** the person opens More actions, **Then** it offers Make a copy, plus Remove for a skill that is not built-in, plus "Choose category" while the skill is Uncategorised, plus "Approve this version" for an unverified skill under trust Ask.
 9. **Given** Write with Omnipus completes, **When** the person approved the write-skill card with a category, **Then** the new skill is listed under that category (C-21).
 10. **Given** the person presses Cancel in an install review before Install, **When** it closes, **Then** the staged copy is discarded and nothing is installed; after Install is pressed Cancel is disabled until the answer (C-13).
+10a. **Given** the person presses Cancel in an install review before Install, **When** discarding the staged copy fails with any answer other than 404 (for example a 500), **Then** the review shows exactly "Nothing was installed. The staged copy was not discarded: <server reason>." and no install request is sent (C-13; CA ruling B, 6 Dec 2026, /workspace/omnipus-coordination/decisions/2026-12-06-ca-2051-removed-assertions-reaim.md line 8).
 
 ### User Story 8 — Manage external services on the same tab (Priority: P2)
 
