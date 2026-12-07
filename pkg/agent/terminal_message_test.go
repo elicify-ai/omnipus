@@ -70,7 +70,10 @@ func TestRunTurn_DuplicateToolDefinitions_DeliversTerminalMessage(t *testing.T) 
 			// iteration-cap fixture: the normal control completes on round two.
 			al, inst, store, sessionID := newTruncationTestHarness(t, provider, 2, 0)
 			al.RegisterTool(probe)
+			// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+			offerToolLevels(al.GetConfig(), probe.Name())
 			al.RegisterTool(spare)
+			offerToolLevels(al.GetConfig(), spare.Name())
 			inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{
 				probeName: config.ToolPolicyAllow,
 				spareName: config.ToolPolicyAllow,

@@ -307,7 +307,47 @@ func (im *importMapper) mapTools(rec map[string]any, agentType string) {
 	if !isMap {
 		return
 	}
+	mapSkillToolPolicy(rec, tools, policies)
 	im.mapPolicies(policies, agentType)
+}
+
+// mapSkillToolPolicy applies the C-19 step A rule to a package agent's
+// per-agent Skill value (Skills & Tools C-21 row): ask or deny becomes the
+// agent's value for each skill the import keeps (mapSkills ran first) that
+// has no value of its own in the package; allow is dropped. The imported
+// record never holds Skill, and an Ask or Deny is never dropped for a kept
+// skill.
+func mapSkillToolPolicy(rec, tools, policies map[string]any) {
+	old, has := policies[config.SkillToolName]
+	if !has {
+		return
+	}
+	delete(policies, config.SkillToolName)
+	value, _ := old.(string)
+	if value != string(config.ToolPolicyAsk) && value != string(config.ToolPolicyDeny) {
+		return
+	}
+	kept, _ := rec["skills"].([]string)
+	if len(kept) == 0 {
+		return
+	}
+	skills, isMap := tools["skills"].(map[string]any)
+	if !isMap {
+		skills = map[string]any{}
+		tools["skills"] = skills
+	}
+	skillPolicies, isMap := skills["policies"].(map[string]any)
+	if !isMap {
+		skillPolicies = map[string]any{}
+		skills["policies"] = skillPolicies
+	}
+	for _, slug := range kept {
+		key := config.NormalizeSkillKey(slug)
+		if _, own := skillPolicies[key]; own {
+			continue
+		}
+		skillPolicies[key] = value
+	}
 }
 
 func (im *importMapper) mapPolicies(policies map[string]any, agentType string) {

@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,7 +29,7 @@ func q7TurnPolicy(t *testing.T, f *wu6Fixture, global, perAgent string, god, aut
 		cfg.Sandbox.ToolPolicies["set_channel_outbound"] = global
 		cfg.Sandbox.GodMode = god
 		cfg.Sandbox.AutoApprove = auto
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	store := agentstore.New(f.f1277.home)
 	state, err := store.ReadState(string(coreagent.IDOmnipus))
@@ -173,7 +174,7 @@ func TestQ7T22_RealTurnsAlwaysAskAndApproveOnceRepeatsIdentically(t *testing.T) 
 						modelOverrides++
 					}
 				}
-				return config.SaveConfig(f.f1277.configPath, cfg)
+				return cfgfile.Save(f.f1277.configPath, cfg)
 			}))
 			require.Equal(t, 1, modelOverrides, "instrument: enlarge only the scripted model's context")
 			q7TurnPolicy(t, f, tc.global, "", tc.god, tc.auto)

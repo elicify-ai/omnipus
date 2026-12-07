@@ -518,6 +518,11 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 				continue
 			}
 		}
+		if policyOK {
+			if refusal, gated := projectSkillOperandRefusal(p, classifier.classify(start), turnPolicy); gated {
+				return refusal, false
+			}
+		}
 		if t.operandIsProtected(p, turnPolicy, policyOK, home) {
 			resolved := p
 			if canonical, resolveErr := resolvePathAgainstExistingAncestor(p); resolveErr == nil {
@@ -530,6 +535,14 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 				(fspolicy.CoversForDeny(filepath.Join(home, "agents"), resolved) ||
 					fspolicy.CoversForDeny(filepath.Join(home, "workspaces"), resolved)) {
 				return outsideWorkDirRefusal(p, turnPolicy.WorkDir, classifier.classify(start), false), false
+			}
+			// V-6: an operand in a granted installed skill folder this agent
+			// may not use is refused with the sentence naming the setting,
+			// not as a protected internal file (it is changeable there).
+			if policyOK {
+				if refusal, gated := installedSkillOperandRefusal(p, turnPolicy); gated {
+					return refusal, false
+				}
 			}
 			return ProtectedInternalFileMessage(p), true
 		}

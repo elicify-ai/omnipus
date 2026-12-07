@@ -9,6 +9,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +24,7 @@ func t32Fixture(t *testing.T, id string, targets []string) (*wu6Fixture, *t13Ada
 		inst.WorkspaceID = "ws-t32"
 		inst.Identity = &config.ChannelIdentity{Kind: "agent", ID: "mia"}
 		cfg.Channels[id] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := &t13Adapter{BaseChannel: channels.NewBaseChannel(id, nil, f.bus, nil)}
 	adapter.SetRunning(true)

@@ -325,3 +325,13 @@ This project is indexed by GitNexus as **omnipus** (59425 symbols, 226902 relati
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+### Team rules
+Read `/workspace/omnipus-coordination/TEAM-RULES.md` at every start, restart and summary, before work. Put its "Rules-version" in every standup reply. A rule given in chat that is not in that file is not yet a rule: tell the Project Manager.
+
+### Where things live
+- Specs: `docs/internal/specs/` in the omnipus repo (or the coordination repo for cross-team specs). A spec counts as done (checkpoint 1) only when it is a committed file and its path is written on the epic.
+- ADRs and architecture: `docs/internal/architecture/`.
+- Rulings and decisions: `/workspace/omnipus-coordination/decisions/`.
+- Work logs and scratch folders are never the home of a spec. The lead moves the spec into the repo before the architect check.
+- Test reports, audit results and the evidence file per landing: `/workspace/omnipus-coordination/<epic folder>/`; the audit result (BLOCK/WARN/PASS, score) is a line in it.

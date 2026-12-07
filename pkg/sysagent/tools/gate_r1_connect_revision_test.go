@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // connectRevisionFixture builds a connect_channel whose reload is driven by
@@ -27,11 +28,14 @@ func connectRevisionFixture(t *testing.T, reloadHook func(*config.Config)) (*Cha
 		{ID: "mia", Name: "Mia", Type: config.AgentTypeCore}, {ID: "ray", Name: "Ray", Type: config.AgentTypeCore},
 	}}}
 	var mu sync.Mutex
+	path := filepath.Join(home, "config.json")
+	getCfg := func() *config.Config { return cfg }
 	d := &Deps{
-		Home:             home,
-		GetCfg:           func() *config.Config { return cfg },
-		MutateConfig:     func(fn func(*config.Config) error) error { mu.Lock(); defer mu.Unlock(); return fn(cfg) },
-		SaveConfigLocked: func(*config.Config) error { return nil },
+		Home:               home,
+		ConfigPath:         path,
+		GetCfg:             getCfg,
+		MutateConfig:       func(fn func(*config.Config) error) error { mu.Lock(); defer mu.Unlock(); return fn(cfg) },
+		UpdateConfigLocked: cfgfile.UpdateLocked(path, getCfg),
 		WaitForReloadFunc: func() error {
 			mu.Lock()
 			defer mu.Unlock()

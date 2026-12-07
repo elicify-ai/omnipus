@@ -458,6 +458,11 @@ type providerPut struct {
 	// write re-checks that row under configMu and refuses with 409 when it
 	// was removed or changed in between (ruling rule 5).
 	storedIdentity *storedCustomIdentity
+	// newRowPlaceholderModel is true when a new row was saved without a model
+	// and its catalog row offers none, so req.Model holds the stored
+	// "default" placeholder — a value the key check must never probe with
+	// (issue #2029); ValidateKey then picks its own candidate.
+	newRowPlaceholderModel bool
 
 	keyChanged          bool
 	putValidationResult providers_pkg.ValidationResult
@@ -820,7 +825,18 @@ func (a *restAPI) providerPutResolveExisting(p *providerPut) bool {
 			return false
 		}
 		if p.req.Model == nil || *p.req.Model == "" {
-			defaultModel := "default"
+			// Issue #2029: a new catalog row saved without a model gets a
+			// real model of its catalog row — the first Recommended-for-chat
+			// model, else the first active tool-calling one — so the key
+			// check probes, and the row stores, a model that exists. Only a
+			// row with no catalog model at all (a custom endpoint) keeps the
+			// "default" placeholder, and the key check never probes that
+			// placeholder (newRowPlaceholderModel).
+			defaultModel := newRowDefaultModel(p.providerID)
+			if defaultModel == "" {
+				defaultModel = placeholderModelID
+				p.newRowPlaceholderModel = true
+			}
 			p.req.Model = &defaultModel
 		}
 	}
@@ -867,7 +883,14 @@ func (a *restAPI) providerPutValidateKey(p *providerPut) bool {
 				}
 			}
 		}
+		// Issue #2029: probe with the protocol this row speaks at runtime, at
+		// that protocol's address (a catalog row saved with a secondary
+		// protocol has its own base URL for it).
+		probeProtocol, protocolBase := providerPutProbeProtocol(p)
 		persistedAPIBase := explicitAPIBase
+		if persistedAPIBase == "" {
+			persistedAPIBase = protocolBase
+		}
 		if persistedAPIBase == "" {
 			persistedAPIBase = providers_pkg.APIBaseFor(p.providerID)
 		}
@@ -880,7 +903,7 @@ func (a *restAPI) providerPutValidateKey(p *providerPut) bool {
 		// construction — never the catalog's flat us-east-1 default,
 		// whatever AWS region this row is actually configured for.
 		var probeModels []string
-		if p.req.Model != nil && *p.req.Model != "" {
+		if p.req.Model != nil && *p.req.Model != "" && !p.newRowPlaceholderModel {
 			probeModels = []string{*p.req.Model}
 		}
 		var bedrockModelOriginal map[string]string
@@ -926,6 +949,7 @@ func (a *restAPI) providerPutValidateKey(p *providerPut) bool {
 			BaseURL:      persistedAPIBase,
 			APIKey:       *p.req.ApiKey,
 			ProbeModels:  probeModels,
+			Protocol:     probeProtocol,
 		}, p.isCustomRow)
 		if orig, ok := bedrockModelOriginal[p.putValidationResult.ProbedModel]; ok {
 			p.putValidationResult.ProbedModel = orig
@@ -953,6 +977,45 @@ func (a *restAPI) providerPutValidateKey(p *providerPut) bool {
 	// reference it via api_key_ref in config.json. Refuses the operation if
 	// the credential store is locked (SEC-23: no plaintext fallback).
 	return true
+}
+
+// newRowDefaultModel is the model a new catalog row saved without one is
+// probed and stored with (issue #2029): the row's first Recommended-for-chat
+// model (recommendedProbeModels, the same shortlist the model selector
+// chips), else the first active, tool-calling text model the key check would
+// pick (providers.DefaultProbeModel). Empty for an id the catalog does not
+// know or a row with no such model.
+func newRowDefaultModel(providerID string) string {
+	row, ok := providers_pkg.CatalogProvider(providerID)
+	if !ok {
+		return ""
+	}
+	if rec := recommendedProbeModels(row); len(rec) > 0 {
+		return rec[0]
+	}
+	return providers_pkg.DefaultProbeModel(providerID)
+}
+
+// providerPutProbeProtocol returns the protocol the save-time key check probes
+// with (issue #2029) and, for a catalog row, that protocol's catalog base URL
+// (used only when the row has no api_base of its own). The request's protocol
+// wins; a key-only re-save, which carries none, falls back to the STORED row's
+// protocol so the check asks the address the runtime actually dials. A custom
+// row's protocol was already filled from its stored row at admission
+// (providerPutFillStoredCustomIdentity). A catalog row whose protocol the
+// catalog does not offer (or no longer offers) keeps today's primary pair.
+func providerPutProbeProtocol(p *providerPut) (catalog.Protocol, string) {
+	protocol := catalog.Protocol(strings.TrimSpace(p.reqProtocol))
+	if protocol == "" {
+		for _, m := range p.cfg.Providers {
+			if m.IsVirtual() || strings.TrimSpace(m.Provider) != p.providerID {
+				continue
+			}
+			protocol = catalog.Protocol(strings.TrimSpace(m.Protocol))
+			break
+		}
+	}
+	return keyCheckEndpoint(p.providerID, protocol)
 }
 
 // providerPutStoreKeyAndModels stores the key in the credential store and normalises the model list.
@@ -1074,7 +1137,7 @@ func (a *restAPI) providerPutPersist(p *providerPut) bool {
 			jsonErr(p.w, http.StatusConflict, errProviderRowChanged.Error())
 			return false
 		}
-		slog.Error("rest: save config for provider update", "error", err)
+		logsafeError("rest: save config for provider update", "error", err)
 		if writeRequestRefusal(p.w, err) {
 			return false
 		}
@@ -1329,6 +1392,7 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 	var firstModel string
 	var configuredAPIBase string
 	var configuredCustom bool
+	var configuredProtocol string
 	// credResolveErr captures a resolveCredentialRef failure when the provider
 	// entry references an api_key_ref that the credential vault could NOT
 	// resolve. This is distinct from "no key configured" and must surface a
@@ -1349,6 +1413,9 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 			// the runtime factory will actually use (fix #3).
 			configuredAPIBase = strings.TrimSpace(strVal(modelMap, "api_base"))
 			configuredCustom, _ = modelMap["custom"].(bool)
+			// Issue #2029: the stored protocol decides which address the key
+			// check probes, exactly as it decides which one a chat dials.
+			configuredProtocol = strings.TrimSpace(strVal(modelMap, "protocol"))
 			// Check if API key is set: either via api_keys array or api_key_ref
 			// pointing to the encrypted credentials store.
 			apiKeys, _ := modelMap["api_keys"].([]any)
@@ -1380,10 +1447,11 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 				jsonOK(w, gen.OperationResult{Success: false, Error: &errMsg})
 				return
 			}
-			// Presence gate only — firstModel is passed to pickProbeModel inside
-			// ValidateKey, which selects the actual probe model from the catalog.
-			// A non-empty firstModel here satisfies the "has a model configured"
-			// check below; the probe model may differ.
+			// firstModel satisfies the "has a model configured" check below.
+			// For a catalog row it is a presence gate only: ValidateKey picks
+			// the probe model from the catalog document. For a row the
+			// catalog does not know (a custom endpoint) it is also the probe
+			// model — see storedProbeModels (issue #2029).
 			if configuredModels, _ := modelMap["models"].([]any); len(configuredModels) > 0 {
 				firstModel, _ = configuredModels[0].(string)
 			}
@@ -1402,6 +1470,10 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 	// (regional host / self-hosted gateway), fall back to the vendor default
 	// (fix #3).
 	baseURL := usableStoredAPIBase(providerID, configuredAPIBase, configuredCustom)
+	probeProtocol, protocolBase := keyCheckEndpoint(providerID, catalog.Protocol(configuredProtocol))
+	if baseURL == "" {
+		baseURL = protocolBase
+	}
 	if baseURL == "" {
 		baseURL = providers_pkg.APIBaseFor(providerID)
 	}
@@ -1455,6 +1527,8 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 		ProviderName: providers_pkg.DisplayName(providerID),
 		BaseURL:      baseURL,
 		APIKey:       resolvedAPIKey,
+		ProbeModels:  storedProbeModels(providerID, firstModel),
+		Protocol:     probeProtocol,
 	}, a.ssrfChk())
 	slog.Debug("rest: provider test: classification complete",
 		"provider", providerID, "outcome", result.Outcome, "detail", result.RawDetail)
@@ -1481,6 +1555,51 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 		resp.Error = &result.Message
 	}
 	jsonOK(w, resp)
+}
+
+// placeholderModelID is the model a new row saved without one stores
+// when the catalog offers it no model (a custom endpoint). What is and is
+// not probed with it:
+//   - Save (providerPutResolveExisting / providerPutValidateKey): the
+//     GENERATED placeholder is never probed (newRowPlaceholderModel). A
+//     request that explicitly sends the model "default" is treated as a real
+//     model name and is probed like any other.
+//   - /test (storedProbeModels): a stored "default" cannot be told apart from
+//     the generated placeholder, so it is never passed as the probe model;
+//     ValidateKey resolves its candidates the usual way instead.
+const placeholderModelID = "default"
+
+// storedProbeModels returns the probe candidates /test passes for a saved
+// row (issue #2029, CHECK C1): the row's stored model for a row the catalog
+// does not know, so a custom host that offers no model list is still probed
+// with the model it serves. A catalog row (whose probe candidates come from
+// the catalog document), a row with no stored model and a row storing only
+// the new-row placeholder return nil, leaving ValidateKey's own candidate
+// resolution unchanged.
+func storedProbeModels(providerID, storedModel string) []string {
+	storedModel = strings.TrimSpace(storedModel)
+	if storedModel == "" || storedModel == placeholderModelID ||
+		providers_pkg.IsCatalogProvider(providerID) {
+		return nil
+	}
+	return []string{storedModel}
+}
+
+// keyCheckEndpoint resolves the protocol a key check probes a row with
+// (issue #2029) and, for a catalog row, that protocol's catalog base URL (used
+// only when the row has no api_base of its own). A row the catalog does not
+// know keeps the given protocol (a custom row); a catalog row resolves through
+// the catalog like the runtime does (providers.CatalogEndpoint), and one whose
+// protocol the catalog does not offer keeps today's primary pair.
+func keyCheckEndpoint(providerID string, protocol catalog.Protocol) (catalog.Protocol, string) {
+	if !providers_pkg.IsCatalogProvider(providerID) {
+		return protocol, ""
+	}
+	ep, ok := providers_pkg.CatalogEndpoint(providerID, protocol)
+	if !ok {
+		return "", ""
+	}
+	return ep.Protocol, ep.API
 }
 
 // dedupeNonEmpty trims, drops empties, and de-duplicates a slice of strings,

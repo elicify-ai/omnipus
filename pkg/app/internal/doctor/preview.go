@@ -85,12 +85,14 @@ func componentProblem(r *component.Resolver, roots []component.WriteRoot, kind c
 }
 
 // notInstalledNotice is the spec section 4 item 3 sentence (epic #2035).
-// Office is the spec sentence verbatim. The renderer uses the same shape,
-// with its own installer flag and register command.
+// Office is the spec sentence without its "(without --without-office)": the
+// installer has no such option any more (founder, 5 Dec 2026, Q3). The
+// renderer uses the same shape, with its own installer flag and register
+// command.
 func notInstalledNotice(kind component.Kind) string {
 	switch kind {
 	case component.KindOffice:
-		return `Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
+		return `Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
 	case component.KindPDFRenderer:
 		return `PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with "omnipus pdf-renderer register <folder>". Without it, agent previews have no page images; the document or its text is still available.`
 	default:

@@ -143,13 +143,13 @@ At most **2 history page preparations** run at the same time in one server proce
 | Position errors | `400 "invalid history position"` for a malformed position; `404 "history position not found"` for an unknown or another session's position; `410 "history entry expired"` only when retention has provably removed that occurrence of this session. No `410` reply carries content. |
 | Failures | A missing or corrupt index is the existing `500`, never `410`. A history storage-cleanup failure stays the sanitized storage `500` even when combined with cancellation or an unknown position. |
 
-Session detail remains useful when history is unavailable. An available detail contains `messages`, `page_info` and continuation fields with `history_state.status=available`. An unavailable detail retains authorized `session` / optional `agent_removed` metadata and has `history_state.status=unavailable` with a fixed `reason` / `message`; it **omits** messages and every page/continuation field. Do not interpret it as `messages: []`, deletion or successful history loading. The messages endpoint instead returns the fixed `500` index-unavailable error after missing or inconsistent recovery, or when an over-64 gap could not be self-healed (see [Derived paging index and recovery](#derived-paging-index-and-recovery)). Storage/projection failures retain the redacted storage-error response. Current authorized live controls can remain usable independently of historical reconstruction. In usage accounting, a per-model cache-hit ratio with no recorded input denominator remains `null` (unknown), not an invented zero; it is not a session-detail history field.
+Session detail remains useful when history is unavailable. An available detail contains `messages`, `page_info` and continuation fields with `history_state.status=available`. An unavailable detail retains authorized `session` / optional `agent_removed` metadata and has `history_state.status=unavailable` with a fixed `reason` / `message`; it **omits** messages and every page/continuation field. Do not interpret it as `messages: []`, deletion or successful history loading. The messages endpoint instead returns the fixed `500` index-unavailable error after missing or inconsistent recovery, or when an over-64 gap could not be self-healed (see [Derived paging index and recovery](#derived-paging-index-and-recovery)). A projection failure uses the same fixed `500` messages as a missing index: `This conversation's history could not be loaded.` Storage failures keep the redacted storage-error response. Session detail and WebSocket attach put that same fixed sentence in `history_state.message` with `reason=projection_error`. Current authorized live controls can remain usable independently of historical reconstruction. In usage accounting, a per-model cache-hit ratio with no recorded input denominator remains `null` (unknown), not an invented zero; it is not a session-detail history field.
 
 When the lifetime accounting baseline is known, the response also includes `session_tokens_total`: the absolute session-wide consumed-token total, independent of the selected page. It is not the sum of `entries`, a context-window size or a last-turn delta. Current session-scoped WebSocket state and live turn `done` statistics publish the same optional absolute field, including current state when history is unavailable. Replay-only `done` and unscoped connection state omit it. Missing or unreadable accounting means this field is omitted, not manufactured as zero; a verified unused session can report its real zero. Session detail's legacy `session.stats.tokens_total` uses the same accounting definition but not the same validity check: after baseline loss it can be zero or partial and unproven. That legacy limitation, including Sessions badges and Usage → By session, remains deferred to [#1430](https://github.com/elicify-ai/omnipus/issues/1430). No lifetime transcript scan or later activity reconstructs the missing baseline. Matching clients must merge absolute observations for the addressed session without lowering a newer total or adding page/replay repeats; omission does not validate or erase a previously seeded legacy number. Existing `Message.tokens` and live `DoneStats.tokens` keep their per-entry and per-turn meanings; `frames_emitted` is only a replay diagnostic.
 
 The response entries keep `history_position` and their recorded `id`. `next_before` and `next_after` exist exactly when their corresponding continuation flag is true and equal the selected first and last positions. Empty and exactly-full terminal pages have no phantom cursor. URL-encode the returned position when using it as a query value.
 
-A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited` or `model_retired`) carry what was recorded when the note was written. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
+A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited`, `model_retired` or `model_not_found`) carry what was recorded when the note was written. `model_not_found` marks a model the provider said was not found or not offered; `rate_limited` is also the value a note carries when the first model rejected the request (an HTTP 400) and the fallback answered. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
 
 `page_info` preserves effective sizing, logical `row_count`, `source_group_count`, mode, positions, clear/context boundaries, retention generation and bounded public dependencies. Source groups and drawn rows are different: a `turn_canceled` metadata entry keeps its occurrence identity but adds no narration row; a visible clear divider is a system row. The browser normalizes payloads but preserves metadata keys. It validates metadata before committing rows or flags: an invalid individual message with a usable position gets a stable visible placeholder, while contradictory page metadata fails the read.
 
@@ -385,10 +385,43 @@ call/result groups ahead of the notes. Removing old history from the live window
 does not remove the original system instructions.
 
 On thinking-enabled Anthropic tool turns, the original signed thinking and
-redacted-thinking blocks are retained in private model history and replayed
-before the tool call on the continuation request. Their signatures and redacted
-data are not rewritten or included in the accounting log. A synthesized answer
-assembled from several truncated replies does not inherit one reply's signature.
+redacted-thinking blocks are retained in private model history. Within the
+current tool turn they are replayed before each tool call on the continuation
+request. Their signatures and redacted data are not rewritten or included in
+the accounting log. A synthesized answer assembled from several truncated
+replies does not inherit one reply's signature.
+
+On the native Anthropic API, the preserved-thinking models (Claude Fable 5.1
+and 5.2, Claude Mythos 5.1 and 5.2, Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5) accept a replayed thinking block only when everything before
+it is unchanged since the block was written: the system prompt, the tools and
+the earlier messages. Omnipus rebuilds parts of that on every request — the
+clock and tool-summary notes above, and the dynamic parts of the system prompt
+on each new turn — so it applies these rules to those models. "Native" means
+the `anthropic` provider or any provider whose address is `api.anthropic.com`.
+The rules follow the model the request goes to, so a turn that falls back to
+an older model mid-way sends that model the request it always got.
+
+- Thinking blocks from earlier turns are not sent again. The gateway log notes
+  this at info level as `earlier turns' thinking blocks left out of the request`.
+- The current tool turn's blocks are sent with adaptive thinking and the
+  setting `thinking.block_binding.prefix_mismatch_behavior: "drop_block"`
+  (beta header `thinking-binding-controls-2026-08-01`). A block the API cannot
+  verify is then dropped instead of failing the turn. The gateway log records
+  each drop at warning level as `API dropped replayed thinking blocks`, with
+  the model, the response id, the number of blocks and the position of each.
+  A block that failed the check on a request where the API does not enforce
+  it, and therefore reached the model anyway, is logged at warning level as
+  `API let unverifiable replayed thinking blocks through`.
+- When thinking is switched off or withheld for the request, the current
+  turn's blocks are not sent either, because the drop setting needs adaptive
+  thinking. The gateway log records this at warning level as
+  `thinking blocks of the current tool turn left out of the request`, with the
+  model, the count and the reason.
+
+A dropped block costs the model its earlier reasoning for that step, not the
+turn. Other Claude models, and Anthropic-compatible providers (for example
+MiniMax), keep receiving every stored block unchanged.
 
 ### Stored accounting for each call
 

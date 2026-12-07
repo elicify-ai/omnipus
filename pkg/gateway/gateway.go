@@ -778,6 +778,10 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 	if _, skillsErr := bootSkills(rc.cfg, rc.homePath); skillsErr != nil {
 		slog.Warn("gateway: skills start-up step did not complete; it runs again at the next start", "error", skillsErr)
 	}
+	// Skills & Tools C-2: the skill-map self-heal runs after the C-19 upgrade
+	// (top of this function) and after the built-in sync, so a built-in the
+	// sync just installed is known as one shipped by a newer release.
+	healSkillPolicyMaps(rc.cfg, rc.homePath, rc.configPath)
 
 	// Eagerly seed every System Agent's SOUL.md right after SeedConfig.
 	// For the Judge this closes an operator-reported UX gap: its soul only
@@ -1514,8 +1518,10 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		ConfigPath:   rc.configPath,
 		GetCfg:       rc.agentLoop.GetConfig,
 		MutateConfig: rc.agentLoop.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
-			return config.SaveConfig(rc.configPath, c)
+		// Skills & Tools C-19: system-agent saves are named operations,
+		// each one config.UpdateConfigFile call.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.UpdateConfigFile(rc.configPath, change, opts...)
 		},
 		// omnipus-system-agent FR-085: tool writes to providers, MCP servers
 		// and channel instances take the Settings config write lock first
@@ -1573,6 +1579,7 @@ func (rc *runContextWithOptions) wireSystemTools() {
 			return nil
 		},
 		StopSessionForDelete: rc.runningServices.stopSessionForDelete,
+		EndAgentAllowances:   rc.agentLoop.EndAgentAllowances,
 		// WaitForReloadFunc: AgentDeleteTool's synchronous reload wait (see
 		// systools.Deps.WaitForReloadFunc's doc comment for the delete_agent →
 		// list_agents ghost-listing race this closes). Built on the same
@@ -1749,6 +1756,9 @@ func (rc *runContextWithOptions) startBackgroundServices() {
 		}()
 		rc.agentLoop.Run(rc.agentLoopCtx)
 	}()
+	// C-26, Dataset D17 row 9: a timed address allowance that ends during a
+	// running command revokes the command's egress token.
+	rc.startAllowanceExpirySweep()
 
 	// Launch the nightly retention sweep goroutine. Uses ctx (not agentLoopCtx)
 	// so it shuts down on gateway stop regardless of agent-loop liveness.

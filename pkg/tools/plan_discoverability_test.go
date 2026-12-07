@@ -43,8 +43,11 @@ func TestDelegateDescription_PointsParallelMultiPartWorkAtPlans(t *testing.T) {
 		if !catalog[name] {
 			t.Errorf("delegate's description names %q, but no catalog tool has that name — the pointer dangles", name)
 		}
-		if got := tools.ToolManifestTier(name); got != tools.ManifestFull {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestFull under ADR-090", name, got)
+		// Dataset D7 row 18: a surface with no stored level starts both plan
+		// tools at the full level, so a model that must create a plan can call
+		// it without a ToolSearch round trip.
+		if got := (tools.ToolSurface{}).TierOf(name); got != tools.ManifestFull {
+			t.Errorf("TierOf(%q) on a fresh-install surface = %v, want ManifestFull under ADR-090", name, got)
 		}
 	}
 }

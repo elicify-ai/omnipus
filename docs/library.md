@@ -101,13 +101,16 @@ To review grants, open the **+** menu and choose **Manage mounted folders**: eac
 
 The preview pane picks its surface by file type.
 
+**Where the preview appears.** In a full Library tab the preview sits to the right of the file list; in the side panel it sits below the list. On a phone, or any window narrower than 680 pixels, the Library shows one thing at a time: select a file and its preview fills the Library, with a **Back to files** arrow at the left of the preview header in place of the close button. Back returns you to the list exactly as you left it, including the folder you were in and any search you typed. Making a wide window narrow while a file is open switches to this one-at-a-time view straight away.
+
 | File type | What you see | What you can do |
 |---|---|---|
 | Images (PNG, JPEG, GIF, WebP, SVG, and more) | The picture | Download |
 | Video (MP4, WebM, MOV, and more) | Plays inline | Download |
 | Audio (MP3, M4A, WAV, FLAC, and more) | Plays inline | Download |
 | PDF | The rendered document | Fill fields, sign, save into the file |
-| Word, Excel, PowerPoint (`.docx`, `.xlsx`, `.pptx`) | The document's pages, converted to PDF | View pages and zoom; download the original from the row menu |
+| Word, PowerPoint (`.docx`, `.pptx`) | The document's pages or slides, drawn in your browser | Scroll; download the original from the row menu |
+| Excel (`.xlsx`) | The workbook as a sheet grid, with sheet tabs and a formula bar | Scroll, switch sheets, select cells; download the original from the row menu |
 | HTML page | The page running live, in a sandbox | Edit shows the markup source |
 | Text and code | Highlighted text | Edit and save in place |
 | Notes, records, views | The knowledge surface | See the knowledge base page |
@@ -115,7 +118,24 @@ The preview pane picks its surface by file type.
 
 ### Office documents
 
-A `.docx`, `.xlsx` or `.pptx` file opens as pages. Omnipus converts it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and draws the pages in the same viewer as a PDF. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu still gives you the original document, not the PDF.
+A `.docx` or `.pptx` file is drawn in your browser, inside a sealed-off frame: no conversion and no LibreOffice. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original document.
+
+- **Word** shows the document as it reads, page after page, breaking pages only where the file itself stores a break. Comments and tracked changes are not shown. On a narrow window the pages are scaled down to fit the width; they are never scaled up.
+- **PowerPoint** shows the slides one below the other, each fitted to the preview. Slides are drawn as you scroll to them.
+
+**What is not shown.** Anything the preview cannot draw gets a visible **Not shown in preview** mark in its place, never an empty gap:
+
+- in Word, charts, SmartArt, shape groups and web content stored inside the file;
+- in PowerPoint, pictures and media the file only links to (they are never fetched), formats the viewer does not support, parts that fail to draw, and pictures stored only as EMF or WMF drawings. A slide that cannot be drawn at all says so, for example **Slide 3: not shown in preview**.
+
+**When the file cannot be shown.**
+
+- **Too large.** Files over 50 MB are not previewed. The size is checked before anything is downloaded, and again on what arrives. The preview says so and offers the original as a download.
+- Otherwise a card reads **This document could not be displayed.**, gives the reason, and offers **Try again** and **Download**. The reasons are: the file may be damaged or password-protected; the file could not be downloaded; or opening it, download and drawing together, took longer than 120 seconds.
+
+[Mark & ask](#mark-an-area-and-ask-the-agent) works in these previews too.
+
+**The older converted view.** Omnipus can also show a Word, PowerPoint or Excel file by converting it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and drawing the pages in the same viewer as a PDF. The Library uses it only for a format that a release switches back to it; in this version no format is switched back. When it is used, **Download** still gives you the original document, not the PDF, and the following applies.
 
 Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
 
@@ -125,13 +145,85 @@ Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again c
 - **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.
 - **Conversion failed.** The conversion could not be completed. The card gives a short reason, for example that Omnipus could not prepare the conversion or that it used too much memory; when no specific reason is known, it says LibreOffice could not convert the file.
 
+### Excel workbooks
+
+A `.xlsx` file opens as a grid, drawn in your browser: no conversion and no LibreOffice. You see the sheet tabs, the cells with their formatting, and a formula bar that shows the selected cell's formula. The view is read-only: you can scroll, switch sheets and select cells, but there is no Edit, sort or filter, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original workbook.
+
+**Formulas.** A result saved in the file is shown exactly as saved. Files written by agents or other programs often store formulas without results; the preview calculates those when it opens, so you see numbers instead of empty cells. `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` are calculated only when the file saved no result for that cell; the preview calculates them when it opens and never writes them back. A result the file already saved is shown as saved, for these functions too. A formula the preview cannot calculate shows its formula text instead, for example `=XLOOKUP(A2,…)`. That happens for:
+
+- a function the preview does not know;
+- functions that could reach the internet or other programs, such as `WEBSERVICE`: they never run;
+- a reference to another workbook, a circular reference, or a formula whose result is an error;
+- a formula that uses a date or time function in a workbook saved with the 1904 date system (some older Mac workbooks), for example `DATE`, `TODAY`, `NOW`, `TEXT`, `TIME`, `HOUR`, `MINUTE` or `SECOND`, because the result would be a wrong date or time;
+- a formula over a range of more than 4 million cells (for example a whole-sheet range): reading it would hold up the preview. A note says so: "Formulas that read a range of more than 4,000,000 cells are not calculated in this preview, so they show their formula text; Excel shows their results.";
+- a cell that depends on any of these.
+
+**Array formulas and long chains.** An array formula that fills one cell is calculated like any other formula. An array formula that fills several cells (an older Ctrl+Shift+Enter formula over a range) is not calculated: when the file saved its result, that result is shown; when it did not, the formula's first cell shows its formula text, and the other cells of its range show only what the file saved for them. A long chain of formulas that each use the one before, for example a running balance down a thousand rows, is calculated in full however long it is; only the three-second limit below can stop it, and a chain that loops back on itself counts as a circular reference. No note lists the cells that show formula text: you see it in the cell itself, and the formula bar shows the whole formula. The only note about which cells were calculated is the one for the time limit.
+
+Calculation stops after about three seconds so the preview stays quick. One note above the grid then names the row and sheet where it stopped: "Calculation stopped early at row N of “Sheet” to keep the preview quick. Formulas from there on, including those on any later sheets, show their formula text; Excel shows their results." Formulas from that row on show their formula text, and so do formulas on later sheets that the file saved no result for, because the three seconds cover the whole workbook. Excel shows all the results. (An agent's picture of the sheets words this note differently; see [How agents preview documents](documents.md#how-agents-preview-documents).)
+
+**Colours.** Colour scales and "greater than" / "less than" rules (including "or equal to") are shown as cell colours. As in Excel, a text cell counts as greater than any number. A cell whose rule compares it with an error, or with a formula shown as text, is left uncoloured. When a colour scale covers a cell whose value the preview does not know (an error, a formula shown as text, or a value it cannot read, such as a date), that cell is left uncoloured and the other cells of the scale are still coloured; but the unknown value may be the scale's lowest or highest, so those other colours may differ from Excel's. The note names errors and formulas shown as text; it does not name dates. A greater-than or less-than rule that changes only bold, italics, borders or the like is not drawn, and the note says so. Greater-than and less-than rules are checked on the first 200,000 empty cells of a sheet only; the empty cells after that are not coloured, even where Excel colours them, and the note says so. Colouring shares the three-second limit with the formulas: when time runs out, the note says colour rules are not shown from that point on. Other conditional formatting (data bars, icon sets, top and bottom rules, formula rules and the like) is not shown.
+
+**What the preview says it does not show.** A note above the grid lists what is left out: conditional formatting it does not draw, colour rules it could not work out, macros (never run), and parts of the file that could not be read. When parts could not be read, some cells may look empty and calculated results may be wrong; open the file in Excel to see all of it. The viewer's own note may still list conditional formatting even when the colour scales and greater/less-than rules are drawn.
+
+**Charts.** Charts are not drawn. A note names each sheet with charts, how many, and the cell each one starts at, and names chart sheets; open the file in Excel to see them.
+
+**When the workbook cannot be shown.** The preview says why and keeps **Download**:
+
+- **Too large.** Workbooks over 50 MB are not previewed. This is checked before anything is downloaded.
+- **Password-protected, or the old `.xls` format.** Not previewed.
+- **Damaged, empty, or not really a workbook** (for example a CSV file renamed to `.xlsx`). Not previewed, with a sentence saying which.
+- **Safety limits.** A workbook with too many cells or parts is not previewed.
+- **The file could not be loaded** (for example a network problem). **Try again** loads it again.
+
+### Mark an area and ask the agent
+
+In the desktop app and on the hosted service, a Word, PowerPoint or Excel preview (`.docx`, `.pptx`, `.xlsx`) has a **Mark & ask** button (a crosshair) in the preview's header row. It lets you point at part of the file and ask the agent to change it, without describing in words where it is. When you run Omnipus yourself (the open-source version) the button is not shown.
+
+1. Press **Mark & ask**. For Word and PowerPoint it stays grey while the file is still loading. It is not shown for a workbook that cannot be previewed. Press it again to stop marking.
+2. Mark the place:
+   - **Word**: select the text with the mouse or the keyboard. Text that is already selected when you press the button is marked at once.
+   - **PowerPoint**: click a shape on a slide. If shapes overlap, the smallest one under the pointer is marked. A click where there is no shape says so, and hidden shapes cannot be marked. While you are marking, a click never follows a link in the slide.
+   - **Excel**: select the cells.
+3. A small form opens at the bottom of the preview. It shows the place, which you can edit, and, shortened and read-only, what will be sent with it. Type what you want changed and press **Send**. Send stays off until you have typed a request.
+
+When the ask is sent, the form closes and a line says which chat it went to.
+
+**What is sent.** The ask goes to the chat that is open, as one ordinary text message with no picture. It contains:
+
+- the file's path in the workspace;
+- the place, for example `Sheet "Sales", cells B2:F11`, `Slide 4, shape id 12` or `Selected text: "…"`;
+- what is in the marked place: for Excel the text the preview shows in those cells (a cell covered by a merge is sent empty), for PowerPoint the shape's name and its text when it has them, for Word up to 200 characters of the text on each side of your selection, taken from the same paragraph, heading, list item or table cell, with the selected text marked inside it between `[[` and `]]`;
+- your request;
+- a closing note that names the place again and asks the agent to open the file at that path and find the place before it changes anything.
+
+Marked cell values and shape text longer than 8,000 characters are cut, and the message says so. Marking and asking never change the file themselves; any change is made by the agent after it reads your message.
+
+**One mark at a time.** A new mark replaces the previous one; what you typed in the request stays. **Cancel**, or Esc while you are in the form, discards the mark and stops marking. Closing the preview or opening another file also discards it, and stops a send that is still running.
+
+**When the ask is not sent.** The form says why, and Send can be pressed again once the cause is gone:
+
+- no chat is open;
+- the agent is still answering in that chat (wait, then press Send again);
+- you are not connected;
+- the file changed, was renamed or was deleted since you opened it. **Refresh** reloads the file list, so a changed file shows its new version, and you mark again. If the file was deleted or renamed, the preview may keep showing the old copy until you close it; Send keeps saying the file is no longer here. Refresh discards the mark and your typed request;
+- anything else goes wrong while sending (the form shows the reason);
+- the mark is too large: at most 10,000 cells in Excel, at most 5,000 characters in Word. This is shown as soon as you mark, and Send stays off.
+
+Except after **Refresh**, your typed request is kept when a send is refused or fails.
+
+**When the chat belongs to another workspace.** The ask always tells the server which workspace the file is in. If the open chat belongs to a different workspace, the form still sends it, and the server refuses it: the chat then shows one plain sentence, "I couldn't take this request: this chat belongs to a different workspace than the file you marked. Open a chat in the file's workspace and send it again." The agent does not get the ask.
+
+**An ask that comes back into the message box.** When an ask could not go out, its text is put back into the message box of the chat it was sent to. It still names the file's workspace when you send it again from there, as long as its first line, `File: <path>`, is still in the box. Editing your request, adding text, or switching to another chat and back keeps it. Deleting the `File:` line, or clearing the box, ends it: the text is then sent as an ordinary message of that chat. Omnipus matches that line by its exact text, so while another ask in the box has the same `File:` line, the workspace stays. If the box holds asks about files in different workspaces, Send does not send anything and says "I didn't send this: it points to files in different workspaces. Send them one at a time." The box stays unchanged: delete the asks you do not want to send, then send again. If two of the asks are word for word the same but come from files in different workspaces, Omnipus cannot tell which one you kept, so Send keeps refusing; clear the box and mark the file again.
+
 ## Mail attachments: temporary previews
 
 Opening an attachment from [Mail](mail.md#attachments) previews it here **temporarily**: no file is created, it has no path, and it vanishes when you go back, close the panel, or reload. A bar reading **From mail: \<subject\>** stays above the preview with **Back to mail** and **Save to Library**; stored-file actions (edit, rename, move, download) are disabled with **Save to Library first.** until you actually save. Saving puts a real copy in the workspace (mail → mailbox → month) and enables **Open in Library**, which opens the Library on the saved file.
 
 ## Limits and things to watch
 
-- **Office files are view-only.** Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`) open as pages (see [Office documents](#office-documents)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
+- **Office files are view-only.** Word and PowerPoint files (`.docx`, `.pptx`) open as pages (see [Office documents](#office-documents)) and Excel files (`.xlsx`) as a sheet grid (see [Excel workbooks](#excel-workbooks)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
+- **Mark & ask sends text, not a picture.** The agent receives the path, the place, the marked content and your request, and reads the file itself. Desktop app and hosted service only. See [Mark an area and ask the agent](#mark-an-area-and-ask-the-agent).
 - **Chat attachments are capped** at 100 MB per file.
 - **Mail attachment previews are capped** at 25 MB per file; larger attachments download from Mail instead.
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.

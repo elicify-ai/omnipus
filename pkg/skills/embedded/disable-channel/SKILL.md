@@ -2,6 +2,7 @@
 name: disable-channel
 description: Use when the user wants to disable a connected chat channel (W14).
 metadata:
+  category: tools
   display_name: Disable Channel (W14)
 ---
 # Disable a channel (W14)

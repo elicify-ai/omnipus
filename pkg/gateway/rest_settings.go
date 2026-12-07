@@ -281,6 +281,17 @@ func (a *restAPI) setCredential(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, resp)
 }
 
+// credentialKeyPathSafe is the key rule for DELETE /credentials/{key}: not
+// empty, no path separator, no "..", no NUL. It deliberately stays looser
+// than validateEntityID, which also refuses control characters: credential
+// keys are chosen freely when they are created (POST credentials, MCP env and
+// header references, channel and mailbox references), so a stricter delete
+// rule would leave such a credential saved but impossible to delete.
+func credentialKeyPathSafe(key string) bool {
+	return key != "" && !strings.ContainsAny(key, "/\\") &&
+		!strings.Contains(key, "..") && !strings.ContainsRune(key, 0)
+}
+
 // deleteCredential removes a credential by key. Unlike setCredential and
 // rotateCredentials it does NOT ask for a re-auth consent token: the Settings
 // screen asks one confirm before deleting instead (Settings redesign #1519,
@@ -292,7 +303,7 @@ func (a *restAPI) deleteCredential(w http.ResponseWriter, r *http.Request, key s
 		jsonErr(w, http.StatusUnauthorized, "not authenticated")
 		return
 	}
-	if err := validateEntityID(key); err != nil {
+	if !credentialKeyPathSafe(key) {
 		jsonErr(w, http.StatusBadRequest, "invalid credential key")
 		return
 	}

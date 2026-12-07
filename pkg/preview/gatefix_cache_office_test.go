@@ -39,6 +39,10 @@ func init() {
 // SHA-256, not the Office source bytes. Two conversions of the same source
 // that produce different PDFs must not reuse each other's page images.
 func TestOfficePreview_PageCacheKeysTheConvertedPDF(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	self, err := os.Executable()
 	require.NoError(t, err)
 	home := t.TempDir()

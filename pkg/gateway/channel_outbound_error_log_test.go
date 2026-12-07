@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -84,7 +85,7 @@ func TestChannelOutboundSaveErrorLogNeverCarriesUserTargets(t *testing.T) {
 	f, _ := t14Fixture(t)
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		cfg.Gateway.ValidateInbound = true
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	require.True(t, f.al.GetConfig().Gateway.ValidateInbound, "instrument: schema validation is enabled, not bypassed")
 	before := t13Before(t, f)

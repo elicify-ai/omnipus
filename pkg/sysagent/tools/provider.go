@@ -163,14 +163,27 @@ func (t *ProviderConfigureTool) Execute(ctx context.Context, args map[string]any
 	// Selection never writes a credential. Under the shared revision boundary,
 	// validate the prospective endpoint/protocol of EVERY row before wiring
 	// the selected reference; an api_base change cannot redirect old consent.
-	writeErr := t.deps.withSharedResourceWrite(sharedProvider, in.name, expected, func() error {
-		return t.deps.WithConfig(func(cfg *config.Config) error {
-			if err := t.validateProviderSelection(cfg, in); err != nil {
+	// Skills & Tools C-19 named operation: the change edits only the
+	// provider rows of in.name in the document read inside the config.json
+	// lock; the reference check reads the credential store, so it runs as a
+	// BeforeRename step on the final document.
+	writeErr := t.deps.withSharedResourceWrite(sharedProvider, in.name, expected, func(checkRevision func(*config.Config) error) error {
+		return t.deps.WithConfigOperation(func(m map[string]any) error {
+			view, err := config.DecodeDocument(m)
+			if err != nil {
 				return err
 			}
-			wireProviderEntry(cfg, in, in.apiKeyRef)
-			return nil
-		})
+			if err := checkRevision(view); err != nil {
+				return err
+			}
+			return configureProviderRows(m, in)
+		}, config.BeforeRename(func(final map[string]any) error {
+			view, err := config.DecodeDocument(final)
+			if err != nil {
+				return err
+			}
+			return t.validateProviderSelection(view, providerConfigureInput{name: in.name})
+		}))
 	})
 	if r, ok := revisionConflictResult(writeErr, "list_providers"); ok {
 		return r
@@ -329,29 +342,66 @@ func providerChangedFields(in providerConfigureInput) []string {
 
 // wireProviderEntry sets the credential reference and api_base on every row
 // of the provider, or appends a row when none exists.
-func wireProviderEntry(cfg *config.Config, in providerConfigureInput, ref string) {
+// configureProviderRows is configure_provider's named operation (C-19): on
+// every stored row whose trimmed provider equals in.name it sets api_key_ref
+// and/or api_base when the call gives them; with no such row it appends
+// {provider, model: <name>, ...the given members}.
+func configureProviderRows(m map[string]any, in providerConfigureInput) error {
+	key := "providers"
+	raw, present := m[key]
+	if !present {
+		if old, ok := m["model_list"]; ok {
+			key, raw, present = "model_list", old, true
+		}
+	}
+	var rows []any
+	switch {
+	case !present || raw == nil:
+		// No stored list: the load uses the defaults, so "the defaults with
+		// this provider changed" is written (C-19, the one operation that
+		// writes defaults).
+		def, err := toDocValue(config.DefaultProviderRows())
+		if err != nil {
+			return fmt.Errorf("encode the default providers: %w", err)
+		}
+		rows, _ = def.([]any)
+	default:
+		list, ok := raw.([]any)
+		if !ok {
+			return fmt.Errorf("config.json: %s is not a list", key)
+		}
+		rows = list
+	}
 	wired := false
-	for _, p := range cfg.Providers {
-		if p == nil || providerNameOf(p) != in.name {
+	for _, r := range rows {
+		row, ok := r.(map[string]any)
+		if !ok {
 			continue
 		}
-		if in.apiKeyRef != "" {
-			p.APIKeyRef = ref
+		name, _ := row["provider"].(string)
+		if strings.TrimSpace(name) != in.name {
+			continue
 		}
-		if in.apiBase != "" {
-			p.APIBase = in.apiBase
-		}
+		setProviderMembers(row, in)
 		wired = true
 	}
 	if !wired {
-		np := &config.ModelConfig{Provider: in.name, Model: in.name}
-		if in.apiKeyRef != "" {
-			np.APIKeyRef = ref
-		}
-		if in.apiBase != "" {
-			np.APIBase = in.apiBase
-		}
-		cfg.Providers = append(cfg.Providers, np)
+		row := map[string]any{"provider": in.name, "model": in.name}
+		setProviderMembers(row, in)
+		rows = append(rows, row)
+	}
+	m[key] = rows
+	return nil
+}
+
+// setProviderMembers sets the members the call gives; every other member of
+// the row stays as stored.
+func setProviderMembers(row map[string]any, in providerConfigureInput) {
+	if in.apiKeyRef != "" {
+		row["api_key_ref"] = in.apiKeyRef
+	}
+	if in.apiBase != "" {
+		row["api_base"] = in.apiBase
 	}
 }
 

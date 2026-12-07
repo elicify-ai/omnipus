@@ -11,11 +11,12 @@
  *     section, announces the count in a polite live region, shows the kit
  *     Empty state "No settings match" with the typed text when nothing
  *     matches, and treats typed markup as text.
- *   - D-13: "port" → Gateway → Port; "PORT" → same; "web search" → Providers;
- *     Tool permissions / Skill trust → temporarily unavailable, no destination.
- *     These replace D-13 row 3 under Q1 A in
- *     /workspace/omnipus-coordination/decisions/2026-11-23-founder-q1-q2.md
- *     and team-lead ruling 2026-11-23 implementing Q1 A (part 32).
+ *   - D-13: "port" → Gateway → Port; "PORT" → same; "web search" / "Tool
+ *     permissions" / "Skill trust" → "Moved to Skills & Tools." with a
+ *     /skills link, and "load tools on demand" → "Replaced by levels in
+ *     Skills & Tools." — Skills & Tools C-22 row 5 (spec line 538, ruling
+ *     Q-FR060 A) supersedes the Settings package's D-13 row 3 and the Q1 A
+ *     interim answers (founder 2026-11-23) now that the update has landed.
  *     "backup"/"restore" → one row "Backup and restore" in Data & retention
  *     (D-13 row 4 amended 2026-12-03, founder Q109 A);
  *     "pair" → "Device pairing is not available in Settings
@@ -117,35 +118,38 @@ describe('D-13 — search answers', () => {
     expect(within(panel).getByText('Gateway')).toBeInTheDocument()
   })
 
-  it('Q1 A / D-13 row 3: "web search" leads to Providers without claiming a move', async () => {
-    // Start elsewhere so a no-op link cannot pass by leaving Providers open.
+  it('Skills & Tools C-22 row 5 (spec line 538): "web search" answers "Moved to Skills & Tools." with a working /skills link', async () => {
+    // Start elsewhere so a no-op link cannot pass by leaving the start tab
+    // open.
     await openSettings('?tab=gateway')
     expect(await screen.findByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible()
     await typeQuery('web search')
     const panel = await screen.findByTestId('settings-search-results')
     expect(within(panel).getByText('Web search')).toBeVisible()
-    expect(within(panel).queryByText('Providers'), 'Q1 A: Web search still belongs to Providers').not.toBeNull()
-    expect(within(panel).queryByText(/moved|Skills & Tools/i), 'Q1 A: do not promise a moved location').not.toBeInTheDocument()
+    expect(
+      within(panel).getByText('Moved to Skills & Tools.'),
+      'C-22 row 5: the search answer names the move, ending the Q1 A interim "still belongs to Providers"',
+    ).toBeVisible()
     const result = within(panel).getByRole('link', { name: /Web search/i })
     const target = new URL(result.getAttribute('href')!, window.location.origin)
-    expect(target.pathname).toBe('/settings')
-    expect(target.searchParams.get('tab')).toBe('providers')
+    expect(target.pathname).toBe('/skills')
     await userEvent.click(result)
-    expect(await screen.findByRole('heading', { name: 'Providers', level: 2 }), 'Q1 A: activating the actual result opens Providers').toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Skills & Tools' }), 'C-22 row 5: activating the actual result opens Skills & Tools').toBeVisible()
   })
 
-  it.each(['Tool permissions', 'Skill trust'])('Q1 A: %s search entry states temporary unavailability and leads nowhere', async (setting) => {
+  it.each(['Tool permissions', 'Skill trust'])('Skills & Tools C-22 row 5 (spec line 538): %s answers "Moved to Skills & Tools." and links there', async (setting) => {
     await openSettings()
     await typeQuery(setting)
     const panel = await screen.findByTestId('settings-search-results')
     const label = within(panel).getByText(setting, { exact: true })
-    expect(label, 'instrument: the real result must exist before testing its unavailable state').toBeVisible()
+    expect(label, 'instrument: the real result must exist before testing its move').toBeVisible()
     const row = label.closest('li')!
     expect(row).not.toBeNull()
-    expect.soft(within(row).queryByText('Temporarily unavailable until the Skills & Tools update lands.'), 'Q1 A: report the temporary gap, not a new location').not.toBeNull()
-    expect.soft(within(row).queryAllByRole('link'), 'Q1 A: the unavailable entry has no navigation destination').toHaveLength(0)
-    expect.soft(within(row).queryAllByRole('button'), 'Q1 A: the unavailable entry offers no temporary action').toHaveLength(0)
-    expect.soft(row, 'Q1 A: Settings cannot say these controls moved').not.toHaveTextContent(/moved to/i)
+    expect.soft(within(row).getByText('Moved to Skills & Tools.'), 'C-22 row 5: the entry names the move, ending the Q1 A interim "temporarily unavailable"').toBeVisible()
+    const links = within(row).queryAllByRole('link')
+    expect.soft(links, 'C-22 row 5: the moved entry has exactly one navigation destination').toHaveLength(1)
+    expect.soft(links[0]?.getAttribute('href'), 'C-22 row 5: the destination is /skills, where the grid and trust live (C-22 row 1)').toBe('/skills')
+    expect.soft(within(row).queryAllByRole('button'), 'C-22 row 5: the moved entry offers no in-settings action').toHaveLength(0)
   })
 
   // D-13 row 4 as amended 2026-12-03 (FR-007 amendment, founder Q109 A,

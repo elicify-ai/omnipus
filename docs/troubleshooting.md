@@ -149,8 +149,9 @@ A provider can also report an error after it has already started streaming a rep
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
-| The request itself was rejected (400, 422) | The provider-rejected message | No |
-| Moderation or content policy | The content-policy message | No |
+| The request itself was rejected (400, 422) | The provider-rejected message, when no Fallback model could answer instead | No — the next Fallback model is tried instead |
+| The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
+| Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
@@ -258,7 +259,7 @@ For an HTTP 400 rejection, the failure notice distinguishes a wrong model from a
 | Notice | Meaning and next step |
 |---|---|
 | `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 
@@ -446,9 +447,17 @@ The operator must correct the storage layout; **Retry** does not remove or repla
 
 Other session reads and writes that hit a storage failure answer in the same way — "This session could not be read / renamed / deleted / created because session storage failed. Check disk space and permissions, then retry. Details are in the server log." — with the cause only in the log.
 
-A sent file that is no longer on record is not a storage failure. The chat opens normally, and the gateway log gets a warning, `replay: skipped file card, media ref unknown to the store`, with the session and the file's reference. When preparing a saved-history page or snapshot, another error while reading a file's record still fails that history read with the message above.
+**When the history itself cannot be loaded.** Chat answers **"This conversation's history could not be loaded."** when the session's history state is unavailable because the history index is missing, inconsistent, or too far behind, or because the page could not be prepared (`projection_error`). The sentence alone does not mean a disk-space failure — but it does not rule one out either: a failed read of a saved file's record, other than the file being gone, is also `projection_error`, so disk space and permissions can still be the cause; the registry warning below names that case. A failure classified as storage still uses the session-storage sentence above. Index cases, including a damaged index and a chat too large to rebuild, are in [Opening a saved chat](using-omnipus-ui.md#opening-a-saved-chat).
 
-One such error has its own log line. When a sent file's record cannot be checked at startup for a reason other than the file being gone, such as a permission or disk error on its folder, the gateway log gets a warning, `registry: registered file could not be inspected; its ref fails until a restart after the cause is fixed`, with the reference, the path and the cause, followed by `media: failed to load persisted registry`. A saved-history page containing that file then fails with the storage-failure message above; the other file records still load. Fix the permission or disk problem, then restart the gateway so the file can be fetched again by anything that still holds its address. This does not bring the file card back.
+Chat receives the sentence through the session's history state. WebSocket attach does not write `rest: history projection failure`. A snapshot history-page attempt writes an info-level `history_page` summary with `carrier=ws_attach` and no underlying cause: `outcome=projection_error` for a projection failure, or `outcome=index_unavailable` for a missing, inconsistent or too-far-behind index. A journal-only attach performs no page preparation and writes no such summary; it can still report unavailable history.
+
+The error-level line `rest: history projection failure` is written when a REST history read (`GET /api/v1/sessions/{id}/messages`, or one history entry) fails with `projection_error`. Its `class` value is a fixed classification, not dependency error text, paths or record contents. A prepared historical frame that fails its format check names the frame type, for example `class="subagent_start frame failed its format check"`. An unrecognized projection failure uses `class="unclassified projection failure"`. Check the history-state reason and the matching summary outcome before choosing the recovery steps.
+
+A chat whose saved delegation label is longer than the 100-character cap opens again. Omnipus shortens that label when it reads the frame; it does not rewrite the saved record.
+
+A sent file that is no longer on record is not a storage failure. The chat opens normally, and the gateway log gets a warning, `replay: skipped file card, media ref unknown to the store`, with the session and the file's reference. When preparing a saved-history page or snapshot, another error while reading a file's record still fails that history read with **"This conversation's history could not be loaded."**
+
+One such error has its own log line. When a sent file's record cannot be checked at startup for a reason other than the file being gone, such as a permission or disk error on its folder, the gateway log gets a warning, `registry: registered file could not be inspected; its ref fails until a restart after the cause is fixed`, with the reference, the path and the cause, followed by `media: failed to load persisted registry`. A saved-history page containing that file then fails with **"This conversation's history could not be loaded."**; the other file records still load. Fix the permission or disk problem, then restart the gateway so the file can be fetched again by anything that still holds its address. This does not bring the file card back.
 
 ## Two more errors with short fixes
 

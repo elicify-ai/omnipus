@@ -491,6 +491,8 @@ func TestAgentLoop_EmitsMinimalTurnEvents(t *testing.T) {
 	provider := &scriptedToolProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(&mockCustomTool{})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "mock_custom")
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -654,7 +656,9 @@ func TestAgentLoop_EmitsSteeringAndSkippedToolEvents(t *testing.T) {
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(tool1)
+	offerToolLevels(al.GetConfig(), tool1.Name())
 	al.RegisterTool(tool2)
+	offerToolLevels(al.GetConfig(), tool2.Name())
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -1027,6 +1031,7 @@ func TestAgentLoop_EmitsFollowUpQueuedEvent(t *testing.T) {
 		completionSig: doneCh,
 	})
 	defaultAgent := al.registry.primaryChatAgentForTest()
+	offerToolLevels(al.GetConfig(), "async_followup")
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
 	}

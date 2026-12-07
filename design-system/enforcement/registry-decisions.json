@@ -234,13 +234,6 @@
       "evidence": "line 55: the scanner emits this extension-boundary only AFTER validating the fallback term (spacing.mjs::analyzeEnvironmentSpacing runs analyzeSpacingTerm on it and reports a boundary only when that produced no finding), so var(--space-0) is a registered scale value. The inset itself is device-reported at runtime and cannot be on any closed scale, which is why the rule is a boundary rather than debt."
     },
     {
-      "path": "src/components/screens/SkillsScreen.tsx",
-      "syntax": "pb-[env(safe-area-inset-bottom,var(--space-0))]",
-      "decision": "approve",
-      "category": "safe-area env() with validated closed-scale fallback",
-      "evidence": "line 165: the scanner emits this extension-boundary only AFTER validating the fallback term (spacing.mjs::analyzeEnvironmentSpacing runs analyzeSpacingTerm on it and reports a boundary only when that produced no finding), so var(--space-0) is a registered scale value. The inset itself is device-reported at runtime and cannot be on any closed scale, which is why the rule is a boundary rather than debt."
-    },
-    {
       "path": "src/components/shared/RouteFallback.tsx",
       "syntax": "pb-[env(safe-area-inset-bottom,var(--space-0))]",
       "decision": "approve",

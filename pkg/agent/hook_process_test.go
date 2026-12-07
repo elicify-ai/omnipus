@@ -73,6 +73,8 @@ func TestAgentLoop_MountProcessHook_ToolRewrite(t *testing.T) {
 	defer cleanup()
 
 	al.RegisterTool(&echoTextTool{})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "echo_text")
 	// No-default-policy model (CLAUDE.md hard constraint 6): echo_text needs an
 	// explicit agent-level grant, or it fails closed to "deny" before the
 	// process-hook tool rewrite under test ever gets a chance to run.

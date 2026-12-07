@@ -3,16 +3,12 @@
 package preview
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/extracttext"
-	"github.com/stretchr/testify/require"
 )
 
 const functionalReceiptName = "functional-office-starts.jsonl"
@@ -88,38 +84,3 @@ func functionalRecordRealOffice() int {
 // functionalCopyTree lives in own_folder_staging_test.go, untagged (D17):
 // the turn-repeat row, darwin || linux, stages its own-folder registrations
 // through it on both GOOS.
-
-func functionalRecordedOffice(t *testing.T, source string) string {
-	t.Helper()
-	// §3.9 fixture move (sanctioned): the recorded Office is registered and
-	// used through the live Linux own-folder check, so it stages inside the
-	// default program path's own folder. Assertions are untouched; only the
-	// fixture root relocates (the source install is still never edited).
-	root := filepath.Join(functionalOwnFolder(t), "recorded-office")
-	functionalCopyTree(t, source, root)
-	// Preserve the ENTIRE unchanged real distribution's relative layout,
-	// including its original program/ folder name. Only the outer program
-	// entry becomes telemetry; the real distribution is never edited.
-	functionalCopyTree(t, source, filepath.Join(root, "recorded"))
-	realProgram := filepath.Join(root, "recorded", "program", "soffice.bin")
-	original, err := os.ReadFile(filepath.Join(source, "program", "soffice.bin"))
-	require.NoError(t, err)
-	copied, err := os.ReadFile(realProgram)
-	require.NoError(t, err)
-	require.Equal(t, sha256.Sum256(original), sha256.Sum256(copied), "instrument: the real LibreOffice executable is byte-for-byte unchanged")
-	self, err := os.Executable()
-	require.NoError(t, err)
-	in, err := os.Open(self)
-	require.NoError(t, err)
-	defer func() { _ = in.Close() }()
-	entry := filepath.Join(root, "program", "soffice.bin")
-	require.NoError(t, os.Remove(entry), "replace only the isolated copy, never the original install")
-	out, err := os.OpenFile(entry, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0755)
-	require.NoError(t, err)
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	require.NoError(t, copyErr)
-	require.NoError(t, closeErr)
-	t.Logf("real LibreOffice executable sha256=%x", sha256.Sum256(copied))
-	return root
-}

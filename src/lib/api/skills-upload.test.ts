@@ -14,6 +14,11 @@ const activeSkill = {
   version: '1.0.0',
   verified: false,
   status: 'active',
+  // REQUIRED members of the generated Skill response schema
+  // (src/lib/api/generated/schemas.ts; SkillCategory's neutral member):
+  // a fresh upload carries no category and no trust approval.
+  category: 'uncategorised',
+  trust_approved: false,
 }
 
 const fetchMock = vi.fn()

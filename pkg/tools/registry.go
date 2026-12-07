@@ -244,8 +244,8 @@ func (r *ToolRegistry) RegisterMCP(tool Tool) {
 }
 
 // RegisterHiddenMCP is RegisterMCP's RegisterHidden counterpart: the
-// hardened entry point for a deferred/hidden MCP tool registration
-// (serverIsDeferred in pkg/agent/loop_mcp.go). See RegisterMCP for the
+// hardened entry point for a hidden MCP tool registration (MCP discovery
+// on, pkg/agent/loop_mcp.go::registerServerTools). See RegisterMCP for the
 // full rationale.
 func (r *ToolRegistry) RegisterHiddenMCP(tool Tool) {
 	r.mu.Lock()
@@ -334,6 +334,24 @@ func (r *ToolRegistry) Unregister(name string) {
 	logger.DebugCF("tools", "Unregistered tool", map[string]any{"name": name})
 }
 
+// UnregisterIf removes name only when match accepts the tool registered under
+// it. The check and the removal happen under one lock, so a tool that another
+// writer put under the name in the meantime is never removed. It reports
+// whether it removed the tool. match runs with the registry's write lock held,
+// so it must not call this registry and must not block.
+func (r *ToolRegistry) UnregisterIf(name string, match func(Tool) bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, exists := r.tools[name]
+	if !exists || !match(entry.Tool) {
+		return false
+	}
+	delete(r.tools, name)
+	r.version.Add(1)
+	logger.DebugCF("tools", "Unregistered tool", map[string]any{"name": name})
+	return true
+}
+
 // PromoteTools atomically sets the TTL for multiple non-core tools.
 // This prevents a concurrent TickTTL from decrementing between promotions.
 func (r *ToolRegistry) PromoteTools(names []string, ttl int) {
@@ -412,6 +430,13 @@ type HiddenToolDoc struct {
 //
 // Deduplication by name is guaranteed by the registry's map representation.
 func (r *ToolRegistry) SnapshotSearchableTools() HiddenToolSnapshot {
+	return r.SnapshotSearchableToolsOn(ToolSurface{})
+}
+
+// SnapshotSearchableToolsOn is SnapshotSearchableTools for one stored level
+// set (C-15): a core tool is searchable when its level is not full and it is
+// not ToolSearch.
+func (r *ToolRegistry) SnapshotSearchableToolsOn(surface ToolSurface) HiddenToolSnapshot {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	docs := make([]HiddenToolDoc, 0, len(r.tools))
@@ -422,7 +447,7 @@ func (r *ToolRegistry) SnapshotSearchableTools() HiddenToolSnapshot {
 				Name:        name,
 				Description: entry.Tool.Description(),
 			})
-		} else if ToolManifestTier(name) == ManifestLazy {
+		} else if surface.Searchable(name) {
 			// Core (visible) tools that are lazy-tier: the model must load them
 			// explicitly, so they must be discoverable via BM25 search.
 			docs = append(docs, HiddenToolDoc{

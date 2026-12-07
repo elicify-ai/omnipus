@@ -6,7 +6,6 @@ package gateway
 
 import (
 	"fmt"
-	"log/slog"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
@@ -93,7 +92,7 @@ func seedAndPersistAgentRoster(cfg *config.Config, homePath, configPath string) 
 
 	if len(cfg.SeededSkillGrants) > 0 {
 		if persistErr := persistSeededSkillGrants(configPath, cfg.SeededSkillGrants); persistErr != nil {
-			slog.Warn("gateway: could not persist seeded_skill_grants to config.json; "+
+			logsafeWarn("gateway: could not persist seeded_skill_grants to config.json; "+
 				"the additive skills migration will be re-checked on the next boot",
 				"error", persistErr)
 		}
@@ -101,7 +100,7 @@ func seedAndPersistAgentRoster(cfg *config.Config, homePath, configPath string) 
 
 	if len(cfg.SeededToolPolicyUpdates) > 0 {
 		if persistErr := persistSeededToolPolicyUpdates(configPath, cfg.SeededToolPolicyUpdates); persistErr != nil {
-			slog.Warn("gateway: could not persist seeded_tool_policy_updates to config.json; "+
+			logsafeWarn("gateway: could not persist seeded_tool_policy_updates to config.json; "+
 				"the one-time seeded tool-policy updates will run again on the next boot, which would "+
 				"move a goal_claim deny set on the Worker since this boot back to allow",
 				"error", persistErr)

@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,7 +40,7 @@ func TestIssue1277_BootMissingChannelSecretDegradesOnlyItsInstance(t *testing.T)
 func TestIssue1277_BootOnlyBrokenChannelStillStarts(t *testing.T) {
 	f := newIssue1277Fixture(t)
 	delete(f.cfg.Channels, "line.healthy")
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api, svc, _, _ := f.startRuntime(t, cfg, bundle)
 	issue1277RequireDegradedChannel(t, api, svc.ChannelManager)
@@ -107,7 +108,7 @@ func TestIssue1277_RESTRefreshAppliesWithMissingChannelSecret(t *testing.T) {
 	api := f.startAPI(t, cfg, bundle)
 	require.NoError(t, f.store.Delete(issue1277BrokenRef))
 	f.cfg.Gateway.LogLevel = "debug" // unrelated user setting must not be rolled back.
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath),
 		"#1277: a missing channel secret must not reject an unrelated Settings refresh")
 	require.Equal(t, "debug", api.agentLoop.GetConfig().Gateway.LogLevel)
@@ -125,7 +126,7 @@ func TestIssue1277_ReloadAfterCredentialDeletionAppliesAndDegradesOnlyChannel(t 
 	issue1277RequireHealthyPeer(t, f, api, svc.ChannelManager)
 
 	f.cfg.Gateway.LogLevel = "debug" // pins applied vs merely 'reload accepted'.
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	svc.reloadTrigger = newReloadTrigger(svc, api.agentLoop)
 	api.agentLoop.SetReloadFunc(svc.reloadTrigger)
 	stop, drained := make(chan struct{}), make(chan struct{})
@@ -233,7 +234,7 @@ func TestIssue1277_DisabledMissingChannelRefDoesNotStart(t *testing.T) {
 	inst := f.cfg.Channels["line"]
 	inst.Enabled = false
 	f.cfg.Channels["line"] = inst
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, store := f.boot(t)
 	_, errs := credentials.ResolveBundle(cfg, store)
 	found := false
