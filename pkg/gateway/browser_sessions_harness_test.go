@@ -66,6 +66,13 @@ var bsSessionCookie = middleware.SessionCookieName
 // bsHTTPCSRFCookie is the plain-HTTP CSRF cookie name (no TLS in these tests).
 const bsHTTPCSRFCookie = "csrf"
 
+// bsAnonCSRFHdr is a double-submit pair for anonymous auth probes. CSRF runs
+// before auth; the pair lets these requests reach the authentication boundary.
+var bsAnonCSRFHdr = map[string]string{
+	"Cookie":       bsHTTPCSRFCookie + "=anon-csrf-probe",
+	"X-Csrf-Token": "anon-csrf-probe",
+}
+
 // ---------------------------------------------------------------------------
 // limiter isolation (#598, FR-098). The auth limiters are package globals;
 // every auth-route test here resets them before its first request and again
@@ -198,6 +205,11 @@ func (f *bsFixture) startAPI() {
 			},
 		},
 	}
+	// Load the accounts like a gateway boot; otherwise a restarted fixture
+	// treats every saved cookie as an unknown account until the next login.
+	disk, err := config.LoadConfig(filepath.Join(f.home, "config.json"))
+	require.NoError(f.t, err, "the fixture's config.json loads")
+	cfg.Gateway.Users = disk.Gateway.Users
 	if f.mutate != nil {
 		f.mutate(cfg)
 	}
@@ -213,6 +225,11 @@ func (f *bsFixture) startAPI() {
 	f.api = api
 	mux := http.NewServeMux()
 	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
+	// Boot registers these outside registerAdditionalEndpoints.
+	mux.Handle("/api/v1/config", api.withAuth(withRateLimit(configLimiter, api.HandleConfig)))
+	if spa := newSPAHandler(func() []string { return ResolveVideoEmbedHosts(al.GetConfig()) }); spa != nil {
+		mux.Handle("/", spa)
+	}
 	f.mux = mux
 	// gateway_boot.go composition, execution order: planted-cookie guard →
 	// CSRF → config snapshot → mux. WithDefaultExempts + the active mode's

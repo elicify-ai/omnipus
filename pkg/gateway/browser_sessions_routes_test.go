@@ -83,7 +83,7 @@ func TestBrowserSessions_RouteTable(t *testing.T) {
 				{http.MethodPost, bsOthersPath},
 			} {
 				t.Run(fmt.Sprintf("%s %s anonymous", probe.method, probe.path), func(t *testing.T) {
-					rec := f.do(probe.method, probe.path, nil, "{}", nil, false)
+					rec := f.do(probe.method, probe.path, nil, "{}", bsAnonCSRFHdr, false)
 					require.NotEqualf(t, http.StatusNotFound, rec.Code,
 						"%s %s must be registered in %s mode (FR-080); got 404", probe.method, probe.path, mode.name)
 					require.Equalf(t, http.StatusUnauthorized, rec.Code,
@@ -181,6 +181,7 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 		})
 		owner := f.login("")
 		other := f.login("")
+		f.restartAPI() // re-apply the CLI-token mutate after the logins' config reload
 		hdr := bearerHeader(cliTok)
 		for _, probe := range []struct{ method, path string }{
 			{http.MethodGet, bsListPath},
@@ -207,7 +208,7 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 			// Dev bypass authenticates the request (bypass short-circuit) but
 			// RequirePersonSession refuses it: bypass means nobody was
 			// actually authenticated.
-			rec := f.do(probe.method, probe.path, nil, "{}", nil, false)
+			rec := f.do(probe.method, probe.path, nil, "{}", bsAnonCSRFHdr, false)
 			require.Equalf(t, http.StatusForbidden, rec.Code,
 				"%s %s under dev bypass must be 403 person_session_required (got %d: %s)",
 				probe.method, probe.path, rec.Code, rec.Body.String())
@@ -253,7 +254,7 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 			{http.MethodDelete, bsEndPath("AAAAAAAAAAAAAAAA")},
 			{http.MethodPost, bsOthersPath},
 		} {
-			rec := f.do(probe.method, probe.path, nil, "{}", nil, false)
+			rec := f.do(probe.method, probe.path, nil, "{}", bsAnonCSRFHdr, false)
 			require.Equalf(t, http.StatusUnauthorized, rec.Code,
 				"%s %s with no credential must be 401 (got %d: %s)", probe.method, probe.path, rec.Code, rec.Body.String())
 		}

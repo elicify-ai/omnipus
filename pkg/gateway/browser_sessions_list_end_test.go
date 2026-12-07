@@ -52,8 +52,8 @@ const (
 func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 	f := newBSFixture(t)
 
-	chrome := f.login(bsChromeUA)  // signed in first; mint counts as use
-	safari := f.login(bsSafariUA)  // used second
+	chrome := f.login(bsChromeUA)   // signed in first; mint counts as use
+	safari := f.login(bsSafariUA)   // used second
 	firefox := f.login(bsFirefoxUA) // used third (newest)
 
 	safariID := bsSessionID(safari.Session)
@@ -150,6 +150,7 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 	})
 
 	t.Run("end an expired sign-in answers the same 404 (D-7 row 5)", func(t *testing.T) {
+		f := newBSFixture(t) // this row rewrites the set and restarts its own gateway
 		// A sign-in issued 25 hours ago, crafted in the set file the way C-1
 		// Storage defines it; a restart makes the store read it.
 		expiredSecret := bsSessionToken(t)

@@ -33,9 +33,9 @@ import (
 func bsFixtureWithSession(t *testing.T, token string, issued time.Time) *bsFixture {
 	return newBSFixtureMut(t, func(cfg *config.Config) {
 		cfg.Gateway.Users = []config.UserConfig{{
-			Username:        bsUsername,
+			Username:         bsUsername,
 			SessionTokenHash: bsBcryptHash(t, token),
-			SessionIssuedAt: middleware.FormatSessionIssuedAt(issued),
+			SessionIssuedAt:  middleware.FormatSessionIssuedAt(issued),
 		}}
 	})
 }
@@ -140,8 +140,8 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 	})
 
 	t.Run("malformed forms cost zero compares", func(t *testing.T) {
-		token := bsSessionToken(t)
-		f := bsFixtureWithSession(t, token, time.Now())
+		f := newBSFixture(t) // D-6 row 8: zero compares when no legacy entry exists
+		f.login("")
 		bad := bsSessionToken(t) // a real 43-char secret for the shape rows
 		for _, tc := range []struct {
 			name, cookie string
@@ -177,10 +177,12 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 		legacyToken := bsSessionToken(t)
 		f := bsFixtureWithSession(t, legacyToken, time.Now())
 		newSecret := bsSessionToken(t)
-		bsWriteSessionsFile(t, f.home, []bsSessionEntry{{
-			ID: "AAAAAAAAAAAAAAAA", Hash: bsHashPassword(t, newSecret),
-			IssuedAt: time.Now(), Label: "Chrome on macOS", DeviceKind: "desktop",
-		}})
+		bsWriteSessionsFile(t, f.home, []bsSessionEntry{
+			{ID: "AAAAAAAAAAAAAAAA", Hash: bsHashPassword(t, newSecret),
+				IssuedAt: time.Now(), Label: "Chrome on macOS", DeviceKind: "desktop"},
+			{ID: "BBBBBBBBBBBBBBBB", Hash: bsHashPassword(t, legacyToken),
+				IssuedAt: time.Now(), Label: "Unknown browser", DeviceKind: "unknown", Legacy: true},
+		})
 		f.restartAPI() // the store reads the crafted file at gateway start
 		f.resetCompares()
 		rec := f.do(http.MethodGet, bsValidatePath, &bsJar{Session: legacyToken}, "", nil, false)

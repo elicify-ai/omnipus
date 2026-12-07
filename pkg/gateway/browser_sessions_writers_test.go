@@ -149,11 +149,10 @@ func TestBrowserSessions_UnreadableFileSignsEverybodyOut(t *testing.T) {
 		// The file becomes unreadable as JSON before the next read.
 		require.NoError(t, os.WriteFile(bsSessionsPath(f.home),
 			[]byte("{not json at all SECRETCONTENTXYZ"), 0o600))
-		f.restartAPI()
-
 		logs := &bsLogCapture{}
 		prevLogger := slog.Default()
 		slog.SetDefault(slog.New(logs))
+		f.restartAPI() // the unreadable file is read and logged when the store opens
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, &bsJar{Session: token}, "", nil, false),
 			"the old browser answers 401")
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, a, "", nil, false),

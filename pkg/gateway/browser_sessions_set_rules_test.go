@@ -152,9 +152,9 @@ func TestBrowserSessions_EvictsLeastRecentlyUsed(t *testing.T) {
 		for i := 0; i < 10; i++ {
 			jars = append(jars, f.login(""))
 		}
-		// Use the browsers in REVERSE sign-in order, so the first sign-in
-		// holds use t1, the oldest of t1 < t2 < … < t10.
-		for i := 9; i >= 0; i-- {
+		// Use the browsers in sign-in order, so the first sign-in holds use t1,
+		// the oldest of t1 < t2 < … < t10 (D-5 row 3).
+		for i := 0; i < 10; i++ {
 			bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, jars[i], "", nil, false), "use")
 		}
 		eleventh := f.login("")
@@ -402,7 +402,7 @@ func TestBrowserSessions_MintCountsAsUse(t *testing.T) {
 		f := newBSFixture(t)
 		entries, jars := bsCraftEntries(t, 10, time.Now().Add(-3*time.Hour), 10*time.Minute)
 		bsWriteSessionsFile(t, f.home, entries)
-		f.restartAPI() // 12:00; nobody uses anything
+		f.restartAPI()    // 12:00; nobody uses anything
 		n1 := f.login("") // 12:05; makes no request; its mint counts as used
 		eleventh := f.login("")
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, eleventh, "", nil, false), "the 12:06 sign-in")

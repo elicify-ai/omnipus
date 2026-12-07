@@ -196,6 +196,7 @@ func TestLogin_BearerSurvivesBelowCap(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, "filler login %d failed: %s", i, rec.Body.String())
 	}
 
+	var lastBrowser *bsJar
 	t.Run("stored 9, the login brings it to 10", func(t *testing.T) {
 		browser := f.login("") // token set reaches exactly 10
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, nil, "", bearerHeader(script.Bearer), false),
@@ -205,6 +206,7 @@ func TestLogin_BearerSurvivesBelowCap(t *testing.T) {
 
 	t.Run("stored 10, the script's token is the oldest", func(t *testing.T) {
 		browser := f.login("") // the 11th mint evicts the OLDEST bearer token: the script's
+		lastBrowser = browser
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, nil, "", bearerHeader(script.Bearer), false),
 			"script bearer after the cap evicted the oldest token (today's cap, unchanged)")
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, browser, "", nil, false), "the browser sign-in")
@@ -212,7 +214,7 @@ func TestLogin_BearerSurvivesBelowCap(t *testing.T) {
 
 	// The browser sign-ins are independent of the bearer cap: every sign-in
 	// made above is still listed (FR-087).
-	list := f.do(http.MethodGet, bsListPath, nil, "", nil, false)
+	list := f.do(http.MethodGet, bsListPath, lastBrowser, "", nil, false)
 	require.Equalf(t, http.StatusOK, list.Code,
 		"GET /auth/browser-sessions must list the sign-ins independent of app tokens (got %d: %s)",
 		list.Code, list.Body.String())
@@ -251,6 +253,8 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 	cfgAtCaps := bsConfigDiskRaw(t, f.home)
 
 	t.Run("browser_sessions.json write fails", func(t *testing.T) {
+		stash := bsSessionsPath(f.home) + ".stash"
+		require.NoError(t, os.Rename(bsSessionsPath(f.home), stash))
 		require.NoError(t, os.Mkdir(bsSessionsPath(f.home), 0o700))
 		rec := f.tryLogin(bsUsername, bsPassword, "")
 		require.Equal(t, http.StatusInternalServerError, rec.Code,
@@ -261,6 +265,7 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, first, "", nil, false),
 			"an earlier browser keeps working after the failed sign-in")
 		require.NoError(t, os.Remove(bsSessionsPath(f.home)))
+		require.NoError(t, os.Rename(stash, bsSessionsPath(f.home)))
 	})
 
 	t.Run("config.json write fails", func(t *testing.T) {
