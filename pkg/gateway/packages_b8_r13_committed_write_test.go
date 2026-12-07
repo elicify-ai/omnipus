@@ -32,7 +32,11 @@ func r13CommittedBundle(t *testing.T) []byte {
 	elements, ok := doc["elements"].([]map[string]any)
 	require.True(t, ok)
 	for _, el := range elements {
-		el["ref"] = el["type"].(string) + ":" + el["source_id"].(string)
+		kind, kindOK := el["type"].(string)
+		require.True(t, kindOK)
+		sourceID, sourceIDOK := el["source_id"].(string)
+		require.True(t, sourceIDOK)
+		el["ref"] = kind + ":" + sourceID
 		el["requires"] = []string{}
 	}
 	counts, ok := doc["counts"].(map[string]int)
@@ -73,9 +77,10 @@ func TestR13Gateway_CommittingBoundaryDurability(t *testing.T) {
 					return nil
 				}
 				j, err := omnpkg.ReadJournal(dir)
-				if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
 					return nil // unrelated private-dir sync, no journal exists yet
 				}
+				require.NoError(t, err)
 				states = append(states, j.State)
 				if j.State == omnpkg.JournalCommitting || j.State == omnpkg.JournalCommitted {
 					seen = j
