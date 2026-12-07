@@ -202,6 +202,16 @@ func (te *TaskExecutor) endRedirectStop(sessionID string, id uint64) {
 		return
 	}
 	redirectStopsMu.Unlock()
+	// Accepted window (CA ruling 2026-12-06, L4 Q-A window, addendum 7 Dec
+	// 13:13Z): the end decision above runs under redirectStopsMu, but the
+	// store write below (store.Get, endTaskWithoutAttempt) runs after the lock
+	// is released. A mark set between the end decision and that store write is
+	// not caught: the task is ended although a new redirect has just marked
+	// the session. It can happen only when this redirect's dispatch failed
+	// after the revive (the session is live again with no turn running) and a
+	// new redirect arrives inside that gap. The lock is not held over the
+	// store write because of deadlock risk: the write goes through the task
+	// store and the task-ending path, which this global lock must never wrap.
 	t, err := te.store.Get(mark.taskID)
 	if err != nil || t == nil {
 		logger.ErrorCF("task_executor", "redirect: the held task could not be read to end it after the redirect failed",
