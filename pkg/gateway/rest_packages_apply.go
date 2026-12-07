@@ -773,7 +773,13 @@ func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.L
 		},
 	}
 	id := g.id()
-	leave, err = systools.JoinWorkspaceTeamAndPublish(opts, g.workspaceID, id, func() error {
+	// CA ruling 164: a join into a workspace a bundle workspace writes is a
+	// link of that workspace's revision chain. The chained helper compares
+	// the last link inside its own lock hold (nothing joined on a
+	// difference) and returns the next one, which phase 60 compares with.
+	// Any other workspace: prev "" compares nothing, as before.
+	prev, chained := p.kinds.lastChainRevision(g.workspaceID)
+	rev, leave, err := systools.JoinWorkspaceTeamAndPublishChained(opts, g.workspaceID, id, prev, func() error {
 		crashInsideHelper("self-row") // the helper seeds the self-row before publish
 		delegationPath, pathErr := workspace.DelegationStorePath(p.a.homePath, g.workspaceID)
 		if pathErr != nil {
@@ -812,7 +818,10 @@ func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.L
 		}
 		return pubErr
 	})
-	return leave, "", err
+	if chained && err == nil {
+		p.kinds.recordChainRevision(g.workspaceID, rev)
+	}
+	return leave, "", packageChainRefusal(g.workspaceID, err)
 }
 
 // discardPending is S1a's C2 for one agent (or the DiscardPending seam).
