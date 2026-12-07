@@ -99,7 +99,7 @@ After you change the choice, Omnipus prepares the preview for it; meanwhile the 
 
 **Several items with the same name.** When more than one item here has the bundle item's name, its row says "{n} items are called {name}. Choose which one to update, or add this one as new." Pick one item from the list (each shown as "{name} · {id}") or **Add as new**. **Import** stays off until every such row has a choice. If the item you chose no longer matches after a new preview, the row says "The item you chose for {name} no longer matches. Choose again."
 
-**Agents.** An agent here with the same name that is built in, of another type, or runs in another way is never updated: the bundle's agent is added as new and its row says why. A replaced or merged agent joins the same workspace an added agent would: the bundle's workspace that lists it in its team, otherwise the workspace you chose. So agents from one bundle always end up in the same workspace. Known limit: the preview does not warn about single settings of a replaced or merged agent (for example a model or tool missing here); those warnings are shown only for agents added as new.
+**Agents.** An agent here with the same name that is built in, of another type, or runs in another way is never updated: the bundle's agent is added as new and its row says why. A replaced or merged agent joins the same workspace an added agent would. Agents the bundle's workspace lists join it; the others join the workspace you chose. Known limit: the preview does not warn about single settings of a replaced or merged agent (for example a model or tool missing here); those warnings are shown only for agents added as new.
 
 No choice asks for your password. Nothing is written before you select **Import**.
 
