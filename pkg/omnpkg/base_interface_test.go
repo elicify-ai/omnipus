@@ -183,7 +183,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, omnpkg.Persistence("done"), omnpkg.PersistenceDone)
 		require.Equal(t, omnpkg.Persistence("unknown"), omnpkg.PersistenceUnknown)
 		require.Equal(t, sorted("Persistence omnpkg.Persistence", "Revision string"), fieldSet(t, reflect.TypeOf(omnpkg.WriteResult{})))
-		require.Equal(t, sorted("Action string", "TargetID string"), fieldSet(t, reflect.TypeOf(omnpkg.Decision{})))
+		require.Equal(t, sorted("Action string", "Ref string", "TargetID string"), fieldSet(t, reflect.TypeOf(omnpkg.Decision{})), "CA151 Q1 / CA157(b): manifest Ref reaches every decision reader")
 		require.Equal(t, []string{"TargetOf func(string) (string, bool)"},
 			methodSet(t, reflect.TypeOf((*omnpkg.TargetLookup)(nil)).Elem()))
 		require.Equal(t, "automatic", omnpkg.UndoAutomatic)
@@ -360,14 +360,21 @@ func TestBaseInterfaceShape(t *testing.T) {
 	})
 
 	t.Run("Registry_S3", func(t *testing.T) {
-		// Agents stay on the landed path (Q-BASE-3 A) and are never a
-		// registered kind; every other kind registers from its own file's
-		// init() (B6W-01), so the registry may hold them.
-		_, ok := omnpkg.KindOf("agent")
-		require.False(t, ok, "agents are the landed path, not a registered kind")
-		for _, k := range omnpkg.Kinds() {
-			require.NotEqual(t, omnpkg.ElementTypeAgent, k.Info().Type, "no registered kind is the agent type")
+		// CA155 Q3 supersedes Q-BASE-3 A for existing agents only: Replace
+		// and Merge use one registered kind; Add stays on the landed path.
+		// Old/new oracle recorded in authorB8a-plan-4-addendum-7.md.
+		kind, ok := omnpkg.KindOf(omnpkg.ElementTypeAgent)
+		if !ok {
+			t.Fatal("BLOCKED: omnpkg agent kind registration not implemented — required by CA155 Q3; Replace/Merge use the generic journal, Add stays on the landed path")
 		}
+		require.Equal(t, "agent", kind.Info().Type)
+		count := 0
+		for _, k := range omnpkg.Kinds() {
+			if k.Info().Type == "agent" {
+				count++
+			}
+		}
+		require.Equal(t, 1, count, "CA155: one agent kind, not duplicate journal protocols")
 	})
 
 	t.Run("Kind_order_owned_after_owner", func(t *testing.T) {

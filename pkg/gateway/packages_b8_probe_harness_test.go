@@ -82,10 +82,12 @@ func (*b8ProbeKind) Publish(context.Context, omnpkg.Host, *omnpkg.JournalItem) e
 
 // not-wire-format: durable observations made by the test kind, not HTTP data.
 type b8ProbeObservation struct {
-	Target, Policy, JournalState string
-	Approved                     omnpkg.UndoParts
-	Marks                        omnpkg.UndoMarks
-	GuardPresent                 bool
+	Target       string           `json:"Target"`
+	Policy       string           `json:"Policy"`
+	JournalState string           `json:"JournalState"`
+	Approved     omnpkg.UndoParts `json:"Approved"`
+	Marks        omnpkg.UndoMarks `json:"Marks"`
+	GuardPresent bool             `json:"GuardPresent"`
 }
 
 func (*b8ProbeKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.JournalItem) error {
@@ -126,8 +128,8 @@ func (*b8ProbeKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.JournalItem
 	}
 	before, readErr := io.ReadAll(r)
 	closeErr := r.Close()
-	if err := errors.Join(readErr, closeErr); err != nil {
-		return err
+	if joinedErr := errors.Join(readErr, closeErr); joinedErr != nil {
+		return joinedErr
 	}
 	live, err := os.ReadFile(b8ProbePath(h.Home(), it.Target))
 	if err != nil {

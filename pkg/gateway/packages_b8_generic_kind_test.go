@@ -35,17 +35,17 @@ func TestB8GenericKind_ReplaceMergeAndUndo(t *testing.T) {
 				var checkpoints []omnpkg.JournalFile
 				persist := func(items []omnpkg.JournalItem) error {
 					journal.Items = items
-					if err := omnpkg.WriteJournal(dir, journal); err != nil {
-						return err
+					if writeErr := omnpkg.WriteJournal(dir, journal); writeErr != nil {
+						return writeErr
 					}
 					// Snapshot by value, including maps, rather than retaining aliases.
-					body, err := json.Marshal(journal)
-					if err != nil {
-						return err
+					body, marshalErr := json.Marshal(journal)
+					if marshalErr != nil {
+						return marshalErr
 					}
 					var saved omnpkg.JournalFile
-					if err := json.Unmarshal(body, &saved); err != nil {
-						return err
+					if unmarshalErr := json.Unmarshal(body, &saved); unmarshalErr != nil {
+						return unmarshalErr
 					}
 					checkpoints = append(checkpoints, saved)
 					return nil
