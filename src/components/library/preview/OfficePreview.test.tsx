@@ -222,6 +222,9 @@ describe('OfficePreview seam — an Office preview is view-only and never writes
       expect(screen.queryByRole('button', { name: /edit/i }), 'no Edit entry').toBeNull()
       expect(screen.queryByRole('button', { name: /save/i }), 'no save entry').toBeNull()
       expect(screen.queryByRole('button', { name: /sign/i }), 'no signature entry').toBeNull()
+      expect(screen.queryByRole('button', { name: /fill/i }), 'no Fill control').toBeNull()
+      expect(screen.queryByTestId('library-pdf-mode-edit'), 'no PDF edit-mode test id').toBeNull()
+      expect(screen.queryByTestId('library-pdf-add-signature'), 'no PDF add-signature test id').toBeNull()
       expect(vi.mocked(apiMod.putLibraryContentBinary), 'no binary save').not.toHaveBeenCalled()
       expect(vi.mocked(apiMod.putLibraryContent), 'no text save').not.toHaveBeenCalled()
       const writes = vi

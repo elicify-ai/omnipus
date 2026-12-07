@@ -22,6 +22,7 @@ import { render, screen, within, act } from '@testing-library/react'
 import { ApiError } from '@/lib/api-error'
 import type { LibraryEntry } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
+import { OFFICE_ERROR_HEADING } from './OfficeRenderFrame'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -244,6 +245,10 @@ describe('LibraryPdfPreview #2035 — the error-card heading stays the plain-PDF
       within(card).getByText(HEADING_PDF),
       'a plain PDF keeps today\'s heading exactly (spec §4 item 1b; Team B note)',
     ).toBeTruthy()
+    expect(
+      within(card).queryByText(OFFICE_ERROR_HEADING),
+      'a plain PDF card never shows the Office heading (Opus CHECK findings 7 Dec 2026, F1)',
+    ).toBeNull()
   })
 })
 
