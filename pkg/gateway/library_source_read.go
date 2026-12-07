@@ -1,9 +1,8 @@
 // library_source_read.go: the ONE gateway helper that locates, opens and
 // reads a preview source inside a workspace's Library (epic #2034, spec §4.6,
-// FR-028). Extracted unchanged in behaviour from the preview Retry route;
-// used by that route and by GET /library/{workspace_id}/office-pdf. It
-// carries no renderer check and no version check — those stay with the
-// Retry route.
+// FR-028). Extracted unchanged in behaviour from the preview Retry route,
+// which is its only caller. It carries no renderer check and no version
+// check — those stay with the Retry route.
 
 package gateway
 
