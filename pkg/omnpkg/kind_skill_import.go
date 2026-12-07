@@ -404,14 +404,24 @@ func skillWriteOutcome(h Host, it *JournalItem, sid string, out skills.PublishOu
 // (D3-13): skill-<n>.before, after the item's receipts name.
 func skillBeforeName(it *JournalItem) string { return it.Receipts + skillBeforeSuffix }
 
-// skillScratch makes a fresh 0700 folder under the install's staging area
-// for an unpacked before-image (D3-13); the caller removes it.
-func skillScratch(h Host) (string, error) {
-	parent := filepath.Join(h.Home(), "backups", ".staging")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", err
+// Scratch folder prefixes inside Run().Private (CA rulings 153, 154). They
+// start with "scratch-" so no receipt or before-image name ("skill-<n>...")
+// can match them in a List.
+const (
+	skillScratchBefore = "scratch-skill-before-"
+	skillScratchImport = "scratch-skill-import-"
+)
+
+// skillScratch makes a fresh 0700 folder inside the run's private folder
+// (Run().Private.TempDir, CA rulings 153, 154): the staging sweep never
+// deletes it while the import is live. The caller removes it after use; a
+// folder left by a crash goes with the private folder.
+func skillScratch(h Host, prefix string) (string, error) {
+	run := h.Run()
+	if run == nil || run.Private == nil {
+		return "", errors.New("omnpkg: skill scratch: the run has no private folder")
 	}
-	return os.MkdirTemp(parent, "skill-before-")
+	return run.Private.TempDir(prefix)
 }
 
 // writeReplace is B3R-03's four steps: (1) capture under one skills lock
@@ -495,7 +505,7 @@ func unpackSkillBeforeImage(h Host, name, slug string) (string, skills.BeforeIma
 		return "", skills.BeforeImageMeta{}, cleanup, err
 	}
 	defer r.Close()
-	scratch, err := skillScratch(h)
+	scratch, err := skillScratch(h, skillScratchBefore)
 	if err != nil {
 		return "", skills.BeforeImageMeta{}, cleanup, err
 	}
@@ -509,11 +519,7 @@ func unpackSkillBeforeImage(h Host, name, slug string) (string, skills.BeforeIma
 // folder (0700; files 0644, or 0755 for the element's executable paths)
 // with SKILL.md's name rewritten to target when renamed (D3-6, D3-9).
 func stageSkill(h Host, sid, target string, payload PayloadSource) (string, error) {
-	parent := filepath.Join(h.Home(), "backups", ".staging")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(parent, "skill-import-")
+	dir, err := skillScratch(h, skillScratchImport)
 	if err != nil {
 		return "", err
 	}

@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -117,6 +118,19 @@ func (s *DirStore) List(prefix string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// TempDir makes a new 0700 folder prefix<random> inside the store's folder
+// and returns its absolute path (PrivateStore.TempDir).
+func (s *DirStore) TempDir(prefix string) (string, error) {
+	if err := checkStoreName(prefix); err != nil {
+		return "", err
+	}
+	dir, err := filepath.Abs(s.root.Name())
+	if err != nil {
+		return "", fmt.Errorf("omnpkg: private folder path: %w", err)
+	}
+	return os.MkdirTemp(dir, prefix)
 }
 
 // Close releases the folder handle. The folder and its files stay; the
