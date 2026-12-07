@@ -80,7 +80,7 @@ export async function installSkillFromFile(
  * unpacks it into staging (not published) and answers with what the person
  * reviews; POST /skills/install with this review_id publishes exactly it.
  */
-export function stageSkillInstallReview(body: Pick<SkillInstallRequest, 'slug' | 'upload_id' | 'version'>): Promise<SkillInstallReview> {
+export function stageSkillInstallReview(body: Pick<SkillInstallRequest, 'slug' | 'upload_id' | 'version' | 'owner_handle'>): Promise<SkillInstallReview> {
   return request<SkillInstallReview>(
     '/skills/install/review',
     { method: 'POST', body: JSON.stringify(body) },

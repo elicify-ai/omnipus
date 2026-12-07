@@ -32,7 +32,7 @@ function errorReason(err: unknown): string {
 }
 
 /** Where the reviewed skill comes from. // not-wire-format */
-type InstallSource = Pick<SkillInstallRequest, 'upload_id' | 'slug'>
+type InstallSource = Pick<SkillInstallRequest, 'upload_id' | 'slug' | 'owner_handle'>
 
 export function useSkillInstall(currentRevision: (name: string) => string | undefined) {
   const client = useQueryClient()
@@ -135,8 +135,11 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
    * A catalog skill goes through the same review as an upload (C-13,
    * FR-042, S-55; ST-16, #2051): it is staged, the person picks its required
    * category, and Install publishes exactly the reviewed revision.
+   * ownerHandle is the publisher of the row the person picked: it goes with
+   * the review and with Install whenever the row has one (CA ruling
+   * 2026-12-06 08:57Z, Ruling 1; SkillInstallRequest.owner_handle).
    */
-  const stageCatalog = useCallback(async (slug: string, version?: string) => {
+  const stageCatalog = useCallback(async (slug: string, version?: string, ownerHandle?: string) => {
     setStageError(null)
     setCancelNotice(null)
     setOutcome(undefined)
@@ -144,9 +147,9 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
     setStaging(true)
     const run = ++stagingRun.current
     const cancelled = () => run !== stagingRun.current || !alive.current
-    const catalogSource: InstallSource = { slug }
+    const catalogSource: InstallSource = ownerHandle ? { slug, owner_handle: ownerHandle } : { slug }
     try {
-      const staged = await stageSkillInstallReview(version ? { slug, version } : { slug })
+      const staged = await stageSkillInstallReview(version ? { ...catalogSource, version } : catalogSource)
       if (cancelled()) {
         discardSkillInstallReview(staged.review_id).catch(() => { /* expires on its own */ })
         return
@@ -236,7 +239,7 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
       if (isApiError(err) && err.status === 404) {
         setCancelNotice('Nothing was installed.')
       } else {
-        setCancelNotice(`Nothing was installed. The staged copy was not discarded: ${errorReason(err).replace(/\.+$/, '')}. It is removed when the review expires.`)
+        setCancelNotice(`Nothing was installed. The staged copy was not discarded: ${errorReason(err).replace(/\.+$/, '')}.`)
       }
     } finally {
       if (alive.current) {

@@ -213,7 +213,9 @@ describe('SkillBrowser — ClawHub search', () => {
 
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
 
-    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    // #2051 CA ruling 2026-12-06 08:57Z, Ruling 1: the picked row's publisher
+    // (fixture owner_handle 'acme') goes with the handoff whenever the row has one.
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0', 'acme')
     expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
     expect(addToast).not.toHaveBeenCalled()
     expect(screen.queryByText('Installed')).not.toBeInTheDocument()
@@ -238,7 +240,9 @@ describe('SkillBrowser — ClawHub search', () => {
     await screen.findByText('Web Search')
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
 
-    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    // #2051 CA ruling 2026-12-06 08:57Z, Ruling 1: the picked row's publisher
+    // (fixture owner_handle 'acme') goes with the handoff whenever the row has one.
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0', 'acme')
     expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
     expect(addToast).not.toHaveBeenCalled()
   })
@@ -276,7 +280,9 @@ describe('SkillBrowser — ClawHub search', () => {
     await screen.findByText('Web Search')
     await userEvent.click(screen.getByTestId('skill-install-web-search'))
 
-    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0')
+    // #2051 CA ruling 2026-12-06 08:57Z, Ruling 1: the picked row's publisher
+    // (fixture owner_handle 'acme') goes with the handoff whenever the row has one.
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '1.4.0', 'acme')
     expect(vi.mocked(installSkillBySlug)).not.toHaveBeenCalled()
     expect(addToast).not.toHaveBeenCalled()
   })

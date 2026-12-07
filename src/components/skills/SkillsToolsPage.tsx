@@ -335,10 +335,10 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
         <SkillBrowser
           open
           onOpenChange={setBrowseOpen}
-          onReviewCatalogInstall={(slug, version) => {
+          onReviewCatalogInstall={(slug, version, ownerHandle) => {
             // The review shows on this page, so the catalog closes first.
             setBrowseOpen(false)
-            void install.stageCatalog(slug, version)
+            void install.stageCatalog(slug, version, ownerHandle)
           }}
         />
       )}

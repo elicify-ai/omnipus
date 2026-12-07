@@ -56,8 +56,9 @@ interface SkillBrowserProps {
   /**
    * Opens the install review for a catalog skill (C-13, FR-042): the review
    * stages it and asks for its category before anything is installed.
+   * ownerHandle is the picked row's publisher, passed only when the row has one.
    */
-  onReviewCatalogInstall: (slug: string, version?: string) => void
+  onReviewCatalogInstall: (slug: string, version?: string, ownerHandle?: string) => void
 }
 
 interface PendingInstall {
@@ -436,7 +437,7 @@ export function SkillBrowser({ open, onOpenChange, onReviewCatalogInstall }: Ski
                 {results.map((r) => {
                   return (
                     <li
-                      key={r.slug}
+                      key={`${r.owner_handle ?? ''}/${r.slug}`}
                       data-testid={`skill-result-${r.slug}`}
                       className="flex items-start justify-between gap-[var(--space-2-5)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-2-5)] py-[var(--space-2)]"
                     >
@@ -465,7 +466,10 @@ export function SkillBrowser({ open, onOpenChange, onReviewCatalogInstall }: Ski
                       <Button
                         size="sm"
                         variant="default"
-                        onClick={() => onReviewCatalogInstall(r.slug, r.version)}
+                        onClick={() => (r.owner_handle
+                          // The publisher of this row goes with the install (CA ruling 2026-12-06 08:57Z, Ruling 1).
+                          ? onReviewCatalogInstall(r.slug, r.version, r.owner_handle)
+                          : onReviewCatalogInstall(r.slug, r.version))}
                         className="shrink-0 gap-[var(--space-1)]"
                         data-testid={`skill-install-${r.slug}`}
                       >

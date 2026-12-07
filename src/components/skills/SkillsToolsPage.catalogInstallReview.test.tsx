@@ -293,8 +293,12 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     // flag would skip.
     within(review).getByRole('button', { name: 'Install skill' }).click()
     await waitFor(() => {
+      // #2051 CA ruling 2026-12-06 08:57Z, Ruling 1 + SkillInstallRequest.yaml
+      // owner_handle: the picked row's publisher (POMO.owner_handle 'acme')
+      // goes with Install whenever the row has one.
       expect(api.installReviewedSkill).toHaveBeenCalledWith({
         slug: 'pomoclaw',
+        owner_handle: 'acme',
         review_id: 'rvw-pomoclaw-1',
         category: 'research',
       })
@@ -337,8 +341,10 @@ describe('ST-16 — a catalog install of a not-installed skill', () => {
     const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
     within(review).getByRole('button', { name: 'Install skill' }).click()
     await waitFor(() => {
+      // #2051 Ruling 1: the picked row's publisher (POMO.owner_handle 'acme').
       expect(api.installReviewedSkill).toHaveBeenCalledWith({
         slug: 'pomoclaw',
+        owner_handle: 'acme',
         review_id: 'rvw-pomoclaw-1',
         category: 'research',
         revision: INSTALLED_REVISION,
