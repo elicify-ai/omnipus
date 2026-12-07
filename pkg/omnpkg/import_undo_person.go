@@ -319,7 +319,9 @@ func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
 // rulings 93 and 96. Newest first, every undoable item of a selected phase
 // is undone; an owner is undone after the items it owns and after its
 // OwnedCleaners (J2), which run for every owner the import created even
-// when none of its owned items travelled (I7, spec-base line 32). person
+// when none of its owned items travelled (I7, spec-base line 32), and only
+// for such an owner: a replaced or merged owner loses only its proven
+// additions, item by item (spec D8-9, CA ruling 159 Q1). person
 // sets each call's guard from the item's Approved parts and ends the pass on
 // a failed mark or checkpoint write; otherwise no guard is set and the pass
 // continues past every failure.
@@ -338,7 +340,8 @@ func (l *ImportLoop) undoAll(ctx context.Context, selected func(phase int) bool,
 			return nil
 		}
 		ref := l.items[i].Ref
-		if l.ownsItems(ref) || l.createdOwner(l.items[i]) {
+		created := l.createdOwner(l.items[i])
+		if l.ownsItems(ref) || created {
 			for _, j := range order {
 				if l.items[j].Owner == ref && l.items[j].Ref != ref {
 					if err := walk(j); err != nil {
@@ -346,6 +349,12 @@ func (l *ImportLoop) undoAll(ctx context.Context, selected func(phase int) bool,
 					}
 				}
 			}
+		}
+		if created {
+			// Spec D8-9, CA ruling 159 Q1: the cleaners (memory CleanOwned
+			// removes the whole room) run only for an owner the import
+			// created. A replaced or merged owner keeps its room; its owned
+			// items were undone above one by one, by their own evidence.
 			proceed, err := l.cleanForUndo(ctx, i, person, &errs)
 			if err != nil {
 				return err
