@@ -5,13 +5,14 @@
 // rest_packages_publish.go: what an apply does after the commit point (epic
 // #1094 S1a T-5; spec revision 7 FR-036, FR-036a, FR-036b, FR-040, FR-041):
 // P1 live publish by reload, P2 agent_created, P3 the main chat of a Main,
-// P4 audit. Every failure here is a warning; the stored agent is kept and
-// the answer never says "nothing imported".
+// P4 audit. Every failure after the committing journal (W8) is a warning;
+// the stored agent is kept and the answer never says "nothing imported".
 
 package gateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -33,13 +34,31 @@ const (
 // agent_created and the main chat per agent, one package_import audit entry
 // carrying agent_count, the journal and staging finished, and 200 with the
 // created rows in manifest order.
+//
+// With kind items (base S8 W8, CA ruling 169 correction 2) the journal says
+// committing, synced, before committed: that write is the success boundary.
+// A failed committing write is a step failure before it, so the whole import
+// is undone and answered as failed. A failed committed write after it keeps
+// the import (K5: recovery completes a committing journal whose items are
+// all Present) and stays a warning. The kinds' later checkpoints (the U2g
+// baseline) carry the boundary state, never started again.
 func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
+	if len(p.kinds.items()) > 0 {
+		if err := p.journal(omnpkg.JournalCommitting); err != nil {
+			p.undo(w, fmt.Errorf("write committing journal: %w", err), packageNoAgentFailed, nil)
+			return
+		}
+		p.jstate = omnpkg.JournalCommitting
+	}
 	committedAt := packageNow().UTC()
 	p.committedAt = &committedAt
 	if err := p.journal(omnpkg.JournalCommitted); err != nil {
-		// Start-up recovery closes an import whose every agent is published
-		// even when the journal still says started (B2A-16).
+		// Start-up recovery keeps the import: a journal with items says
+		// committing (K5); an agents-only journal is closed when every agent
+		// is published, even when it still says started (B2A-16).
 		slog.Warn("packages: write committed journal", "staging_id", p.stagingID, "error", err)
+	} else if p.jstate == omnpkg.JournalCommitting {
+		p.jstate = omnpkg.JournalCommitted
 	}
 	if p.crashAt(w, "committed") || p.crashAt(w, "P1") {
 		p.close()
