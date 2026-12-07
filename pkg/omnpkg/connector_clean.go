@@ -59,7 +59,6 @@ type ConnectorRecord struct { // not-wire-format: bundle payload read only by th
 	Schema          int      `json:"schema"`
 	Name            string   `json:"name"`
 	Type            string   `json:"type"`
-	Deferred        *bool    `json:"deferred,omitempty"`
 	EnabledAtSource bool     `json:"enabled_at_source"`
 	Command         string   `json:"command,omitempty"`
 	Args            []string `json:"args,omitempty"`
@@ -103,7 +102,6 @@ type ConnectorField struct {
 // config.MCPServerConfig field (B4C-03).
 var ConnectorFieldTable = []ConnectorField{
 	{Field: "Enabled", Rule: "travels as enabled_at_source; import always writes false"},
-	{Field: "Deferred", Rule: "travels; null stays absent"},
 	{Field: "Command", Rule: "stdio only; travels as its program name (base name), its words cleaned by the argument rule"},
 	{Field: "Args", Rule: "stdio only; flagged-name values and token-looking values become REMOVED"},
 	{Field: "Env", Secret: true, Guaranteed: true, Rule: "stdio only; names only (env_names)"},
@@ -457,10 +455,6 @@ func CleanConnector(name string, c config.MCPServerConfig) (ConnectorRecord, Con
 		EnvNames:        []string{},
 		HeaderNames:     []string{},
 	}
-	if c.Deferred != nil {
-		d := *c.Deferred
-		rec.Deferred = &d
-	}
 	var cl ConnectorCleaning
 	switch rec.Type {
 	case ConnectorTypeStdio:
@@ -646,10 +640,6 @@ func ConnectorConfigForImport(rec ConnectorRecord, finalName string) config.MCPS
 		Command: rec.Command,
 		Type:    rec.Type,
 		URL:     rec.URL,
-	}
-	if rec.Deferred != nil {
-		d := *rec.Deferred
-		out.Deferred = &d
 	}
 	if len(rec.Args) > 0 {
 		out.Args = append([]string(nil), rec.Args...)
