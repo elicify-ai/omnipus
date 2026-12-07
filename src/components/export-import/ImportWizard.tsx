@@ -293,7 +293,11 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             held.current = preview
             writeImportRecord({ staging_id: preview.staging_id, phase: 'previewed' })
             setCancelError(null)
-            go({ kind: 'preview', preview }, { wizard: 'import', step: 'preview', staging_id: preview.staging_id })
+            // The Restore preselect (`mode`) rides the address to the Confirm step (Q126 B).
+            go(
+              { kind: 'preview', preview },
+              { wizard: 'import', step: 'preview', staging_id: preview.staging_id, mode: search.mode },
+            )
           }}
         />
         {/* Earlier imports under the file picker (Q5 A); Undo sends no password token (CA ruling 55). */}
@@ -318,7 +322,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
           onContinue={() =>
             go(
               { kind: 'confirm', preview: view.preview },
-              { wizard: 'import', step: 'confirm', staging_id: view.preview.staging_id },
+              { wizard: 'import', step: 'confirm', staging_id: view.preview.staging_id, mode: search.mode },
             )
           }
         />
@@ -327,13 +331,14 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
         <ImportConfirmStep
           stagingId={view.preview.staging_id}
           preview={view.preview}
+          initialMode={search.mode}
           cancelError={cancelError}
           cancelling={cancelling}
           onCancel={() => void cancelUpload(view.preview.staging_id)}
           onBack={() =>
             go(
               { kind: 'preview', preview: view.preview },
-              { wizard: 'import', step: 'preview', staging_id: view.preview.staging_id },
+              { wizard: 'import', step: 'preview', staging_id: view.preview.staging_id, mode: search.mode },
             )
           }
           onToFile={(notice) => {
