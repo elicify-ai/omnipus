@@ -287,6 +287,18 @@ func (l *lazyDirStore) List(prefix string) ([]string, error) {
 	return l.store.List(prefix)
 }
 
+// TempDir opens the folder like Create, then makes the scratch folder in it.
+func (l *lazyDirStore) TempDir(prefix string) (string, error) {
+	if l.store == nil {
+		s, err := OpenDirStore(l.dir)
+		if err != nil {
+			return "", err
+		}
+		l.store = s
+	}
+	return l.store.TempDir(prefix)
+}
+
 // Close closes the folder if it was opened.
 func (l *lazyDirStore) Close() error {
 	if l.store == nil {
