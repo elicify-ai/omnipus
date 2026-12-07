@@ -244,7 +244,7 @@ func relTo(root, path string) string {
 
 func TestStage3_NoLibreOfficeWordsInProductionSurfaces(t *testing.T) {
 	root := repoRootFromWorkdir(t)
-	wordRe := regexp.MustCompile(`(?i:libreoffice|\bsoffice)|Soffice`)
+	wordRe := regexp.MustCompile(`(?i:libreoffice|(?:\b|_)soffice)|Soffice`)
 	type hit struct{ file, line string }
 	var hits []hit
 
@@ -286,6 +286,9 @@ func TestStage3_NoLibreOfficeWordsInProductionSurfaces(t *testing.T) {
 		}
 	}
 	for _, rootRel := range stage3WordSweepRoots {
+		if _, err := os.Stat(filepath.Join(root, rootRel)); err != nil {
+			t.Fatalf("word-sweep root %q does not exist (%v): every listed root must exist, otherwise the sweep silently checks nothing there", rootRel, err)
+		}
 		walk(rootRel)
 	}
 
