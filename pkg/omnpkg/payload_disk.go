@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 )
 
@@ -34,6 +35,9 @@ type DiskPayloadSource struct {
 	root  *os.Root
 	files map[string]FileInfo
 	paths []string
+	// exec is each manifest element's executable list, keyed by
+	// elementKey (D3-3, D3-6); an element without one has an empty list.
+	exec map[elementKey][]string
 
 	mu       sync.Mutex
 	firstErr error
@@ -53,7 +57,38 @@ func OpenDiskPayload(dir string, m *Manifest) (*DiskPayloadSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("omnpkg: open payload folder: %w", err)
 	}
-	return &DiskPayloadSource{root: root, files: files, paths: sortedFileNames(files)}, nil
+	return &DiskPayloadSource{root: root, files: files, paths: sortedFileNames(files), exec: elementExecutableLists(m)}, nil
+}
+
+// elementKey names one manifest element by type and source id.
+type elementKey struct{ typ, sourceID string }
+
+// elementExecutableLists is every manifest element's executable paths
+// (ElementExecutables, sorted), an empty list for an element with none.
+func elementExecutableLists(m *Manifest) map[elementKey][]string {
+	out := make(map[elementKey][]string, len(m.Elements))
+	for _, el := range m.Elements {
+		set := ElementExecutables(el)
+		list := make([]string, 0, len(set))
+		for p := range set {
+			list = append(list, p)
+		}
+		sort.Strings(list)
+		out[elementKey{el.Type, el.SourceID}] = list
+	}
+	return out
+}
+
+// Executables is the executable paths of the manifest element of type
+// elementType and source id sourceID (D3-3, D3-6): known is true with an
+// empty list for an element that has none, false only when the manifest has
+// no such element.
+func (d *DiskPayloadSource) Executables(elementType, sourceID string) ([]string, bool) {
+	list, known := d.exec[elementKey{elementType, sourceID}]
+	if !known {
+		return nil, false
+	}
+	return append([]string{}, list...), true
 }
 
 // importedType reports whether this install imports elements of type t:
