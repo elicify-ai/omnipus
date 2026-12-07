@@ -65,6 +65,9 @@ type workFile struct {
 type workSet struct {
 	dirs  []string // folders to create (knowledge base folder and markers), rel to work/
 	files []workFile
+	// base is the item's folder, rel to work/ ("" for work/ itself): the
+	// overwrite list is relative to it (CA ruling 66).
+	base string
 }
 
 // fingerprint is the pre-minted fingerprint of the item (r3 I3): the folders
@@ -128,7 +131,7 @@ func workEntry(tag, sum, rel string) string { return tag + "\t" + sum + "\t" + r
 
 func parseWorkEntry(e string) (tag, sum, rel string, ok bool) {
 	parts := strings.SplitN(e, "\t", 3)
-	if len(parts) != 3 || (parts[0] != workEntryFile && parts[0] != workEntryDir) || parts[2] == "" {
+	if len(parts) != 3 || (parts[0] != workEntryFile && parts[0] != workEntryDir && parts[0] != workEntryOverwrite) || parts[2] == "" {
 		return "", "", "", false
 	}
 	return parts[0], parts[1], parts[2], true
@@ -418,8 +421,11 @@ func copyPayload(w *os.File, payload PayloadSource, pkg string) (string, error) 
 // ---- plan ----
 
 // planWorkItem plans one file item of element el owned by its workspace: the
-// target is the owner's target (TargetOf), add for a new workspace, merge for
-// an existing one (B6R table: follows its owner, never matched alone).
+// target is the owner's target (TargetOf), add for a new workspace; for an
+// existing one replace when the person chose Replace for the owner (Q3 B:
+// regular files at the same path are written over, kind_work_overwrite.go),
+// else merge, which only adds (Q2 A). The item follows its owner, never
+// matched alone (B6R table).
 func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (JournalItem, ItemRow, error) {
 	ws, _, ok := splitOwned(el.SourceID)
 	ownerRef := ElementTypeWorkspace + ":" + ws
@@ -449,17 +455,29 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 	action := ItemActionAdd
 	if workspace.Exists(h.Home(), target) {
 		action = ItemActionMerge
+		if workOwnerAction(run, ownerRef) == ItemActionReplace {
+			action = ItemActionReplace
+		}
+	}
+	var over []workOverwrite
+	if action == ItemActionReplace {
+		if over, err = planOverwrites(h.Home(), target, set); err != nil {
+			return JournalItem{}, ItemRow{}, err
+		}
+		if err = checkOverwritePaths(ref, set.base, over); err != nil {
+			return JournalItem{}, ItemRow{}, err
+		}
 	}
 	it := JournalItem{
 		Ref: ref, Kind: el.Type, Target: target, Action: action, State: ItemStatePlanned,
 		Phase: PhaseBeforeAgents, Owner: ownerRef, OwnerTarget: target, Identity: identity,
-		Fingerprint: set.fingerprint(), Receipts: workReceiptsName(el.Type, ref),
+		Fingerprint: workItemFingerprint(set, action, over), Receipts: workReceiptsName(el.Type, ref),
 		Executable: set.executableRels(),
 	}
 	row.Ref, row.Kind, row.SourceID, row.Owner, row.Action = ref, el.Type, el.SourceID, ownerRef, action
 	row.WorkspaceID, row.Bytes = target, el.Bytes
-	if action == ItemActionMerge {
-		kept, err := countTaken(h.Home(), target, set.files)
+	if action != ItemActionAdd {
+		taken, err := countTaken(h.Home(), target, set.files)
 		if err != nil {
 			return JournalItem{}, ItemRow{}, err
 		}
@@ -468,8 +486,15 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 		if row.Counts == nil {
 			row.Counts = map[string]int{}
 		}
-		row.Counts["files_added"], row.Counts["kept_yours"] = len(set.files)-kept, kept
-		row.Details = append(row.Details, strconv.Itoa(len(set.files)-kept)+" files added, "+strconv.Itoa(kept)+" kept yours")
+		kept, added := taken-len(over), len(set.files)-taken
+		row.Counts["files_added"], row.Counts["kept_yours"] = added, kept
+		detail := strconv.Itoa(added) + " files added, "
+		if action == ItemActionReplace {
+			row.Counts["files_replaced"] = len(over)
+			detail += strconv.Itoa(len(over)) + " replaced, "
+			overwriteRows(&row, set.base, overwriteRels(over))
+		}
+		row.Details = append(row.Details, detail+strconv.Itoa(kept)+" kept yours")
 	}
 	return it, row, nil
 }
@@ -528,7 +553,7 @@ func (b *workBatch) flush() error {
 // writeWorkItem is the one Write of a file item (W2, W5, D6-10).
 func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, payload PayloadSource) (err error) {
 	set = set.withExecutableRels(it.Executable)
-	if set.fingerprint() != it.Fingerprint {
+	if !workSetMatches(set, it) {
 		return fmt.Errorf("omnpkg: %s: the payload does not hold the planned files", it.Ref)
 	}
 	refuse := func() error {
@@ -536,12 +561,13 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 		_ = h.Checkpoint(it) // best effort: a refused step owns nothing either way
 		return newErr(CodeTargetChanged, "target", it.Target)
 	}
-	if it.Action == ItemActionMerge && !workspace.Exists(h.Home(), it.Target) {
+	existing := it.Action == ItemActionMerge || it.Action == ItemActionReplace
+	if existing && !workspace.Exists(h.Home(), it.Target) {
 		return refuse() // the workspace was deleted since the plan
 	}
 	wsRoot, err := openWorkspaceDir(h.Home(), it.Target)
 	if err != nil {
-		if it.Action == ItemActionMerge && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errWorkCollision)) {
+		if existing && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errWorkCollision)) {
 			return refuse()
 		}
 		// add: the workspace item's phase-10 reservation made the folder;
@@ -549,6 +575,18 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 		return fmt.Errorf("omnpkg: %s: workspace folder of %s: %w", it.Ref, it.Target, err)
 	}
 	defer wsRoot.Close()
+	var over map[string]bool
+	if it.Action == ItemActionReplace {
+		// Before any write: the reviewed overwrite list, then the durable
+		// saved copy of the old bytes (CA ruling 66, Q3 B).
+		var same bool
+		if over, same, err = prepareReplace(h, it, wsRoot, set); err != nil {
+			return err
+		}
+		if !same {
+			return refuse()
+		}
+	}
 
 	log := h.Run().Receipts(it)
 	planned, err := log.Planned()
@@ -571,6 +609,11 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 		// unrecorded, kept and reported on undo (W5).
 		if ferr := batch.flush(); err == nil {
 			err = ferr
+		}
+		if err == nil {
+			// The typed result record, before the written checkpoint: a
+			// crash before it leaves no record and Result errors (CA ruling 121).
+			err = recordWorkResult(h, it, set)
 		}
 		if err == nil {
 			it.State = ItemStateWritten
@@ -618,6 +661,18 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 	for _, f := range set.files {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if over[f.rel] {
+			sum, replaced, rerr := replaceFile(work, it.Identity, f, payload)
+			if replaced {
+				if berr := batch.add(workEntry(workEntryOverwrite, sum, f.rel)); berr != nil {
+					return berr
+				}
+			}
+			if rerr != nil {
+				return rerr
+			}
+			continue
 		}
 		dirs, sum, created, ferr := createFile(work, it.Identity, f, payload)
 		if rerr := recordDirs(dirs); rerr != nil {

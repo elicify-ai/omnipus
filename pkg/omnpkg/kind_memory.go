@@ -8,13 +8,13 @@ package omnpkg
 // written by BE5 only.
 //
 // Interface step: the type, Info, the D5-1 path builders and the name
-// patterns are final; Owned, Collect and Check answer not_built until the
-// export half is built. The kind is registered (init) together with Collect,
-// because a registered kind answering not_built would refuse every review
-// and export that ticks Memory.
+// patterns are final. Owned and Collect are in kind_memory_collect.go
+// (writer: BE5), Check in kind_memory_check.go (writer: BE6). The kind is
+// registered (init, below) only now that all three are built, because a
+// registered kind answering not_built would refuse every review and export
+// that ticks Memory.
 
 import (
-	"context"
 	"path"
 	"regexp"
 	"strings"
@@ -62,6 +62,12 @@ var (
 	_ OwnedCleaner  = memoryKind{}
 	_ ChangeChecker = memoryKind{}
 )
+
+// The kind registers once Owned, Collect and Check are built (base S3,
+// B6W-01). Its Order is OrderAgentMemory: after its owner kinds (agents are
+// the landed path; workspace is OrderWorkspace), so the owners' targets are
+// known when it plans (S3, I36).
+func init() { RegisterKind(memoryKind{}) }
 
 func (memoryKind) Info() KindInfo {
 	return KindInfo{
@@ -156,15 +162,3 @@ func memoryRef(owner ElementRef) ElementRef {
 func (memoryKind) Catalog(Host) ([]CatalogItem, error) { return nil, nil }
 
 func (memoryKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }
-
-func (memoryKind) Owned(Host, ElementRef, []string) ([]ElementRef, error) {
-	return nil, newErr(CodeNotBuilt)
-}
-
-func (memoryKind) Collect(context.Context, Host, []ElementRef) (KindCapture, error) {
-	return KindCapture{}, newErr(CodeNotBuilt)
-}
-
-func (memoryKind) Check(ManifestElement, *Manifest, PayloadSource) error {
-	return newErr(CodeNotBuilt)
-}

@@ -543,15 +543,41 @@ func TestExportPlanHandler_RequestValidation(t *testing.T) {
 		require.Equal(t, "a", packageDetail(er, "agent_id"), "B2A-03: the refusal names the unknown agent")
 	})
 
-	t.Run("unknown scope, unknown property and non-JSON are 400", func(t *testing.T) {
-		api := packageAPI(t)
-		for _, body := range []string{
-			`{"scope":"everything","agent_ids":["` + specSourceID + `"]}`,
-			`{"scope":"agents","agent_ids":["` + specSourceID + `"],"roots":[]}`,
-			`not json at all`,
-		} {
-			got := callPackagePlanCreate(t, api, body)
-			require.Equal(t, http.StatusBadRequest, got.Code, "body=%q must be 400", got.Body)
+	t.Run("review scopes accept everything and roots; invalid requests remain 400", func(t *testing.T) {
+		t.Run("unknown scope names field scope without selection refusal code", func(t *testing.T) {
+			api := packageAPI(t)
+			b1SeedMainWriter(t, api, specSourceID, "Writer")
+			// CA ruling 129: unknown scope is a field shape error, not a selection refusal.
+			er := requirePackageStatus(t, callPackagePlanCreate(t, api, `{"scope":"not_a_scope","agent_ids":["`+specSourceID+`"]}`), http.StatusBadRequest, "")
+			require.Equal(t, "scope", packageErrField(er), "unknown scope names the exact invalid field")
+			require.NotEqual(t, "export_selection_invalid", packageErrCode(er), "shape errors must not carry the selection refusal code")
+		})
+		t.Run("unknown property and non-JSON remain 400", func(t *testing.T) {
+			api := packageAPI(t)
+			for _, body := range []string{
+				`{"scope":"agents","agent_ids":["` + specSourceID + `"],"not_a_member":true}`,
+				`not json at all`,
+			} {
+				got := callPackagePlanCreate(t, api, body)
+				require.Equal(t, http.StatusBadRequest, got.Code, "body=%q must be 400", got.Body)
+			}
+		})
+		for _, scope := range []string{"everything", "roots"} {
+			t.Run(scope+" returns create/read review shape", func(t *testing.T) {
+				api := reviewFixture(t, false)
+				body := `{"scope":"everything","types":[]}` // Memory remains outside this test pack.
+				want := []string{"agent:" + reviewAlphaID, "agent:" + reviewZuluID, "skill:" + reviewSkill, "connector:" + reviewServer}
+				agents := 2
+				if scope == "roots" {
+					body = `{"scope":"pick","roots":[{"type":"skill","id":"review-notes"}],"types":[]}`
+					want, agents = []string{"skill:" + reviewSkill}, 0
+				}
+				p, raw := reviewCreate(t, api, body)
+				require.Equal(t, want, reviewRefs(p), "accepted scope resolves all expected review rows")
+				require.Len(t, p.Elements, agents, "elements contains agents only")
+				reviewSizeSum(t, p)
+				reviewReadback(t, api, p, raw)
+			})
 		}
 	})
 

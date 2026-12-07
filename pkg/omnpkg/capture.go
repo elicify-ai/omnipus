@@ -13,6 +13,12 @@ package omnpkg
 // The store is the run's RunContext.Private (base I23). The memory budget
 // is per run: the first capture of a run starts it, and the export or review
 // loop ends it with EndRunCaptures when the request ends.
+//
+// Disk rule (DLJ-20 phase 3): when the run holds a ledger reservation
+// (bindRunReservation), a capture going to the private store first calls
+// Ensure(claimed + that file's size), so it draws from the run's estimate and
+// only the part beyond it is a new admission; every byte it writes is a
+// counted write. A refusal is insufficient_disk before the first byte.
 
 import (
 	"bytes"
@@ -22,6 +28,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"sync"
@@ -36,16 +43,57 @@ const codeExportWriteFailed = "export_write_failed"
 var runCaptures sync.Map
 
 // EndRunCaptures drops the capture state (memory budget and spill names) of
-// the run rc. The export and review loops call it when the request ends,
-// after the bundle is written; the run's private folder itself is removed by
-// its owner.
-func EndRunCaptures(rc *RunContext) { runCaptures.Delete(rc) }
+// the run rc and releases its ledger reservation, if any. The export and
+// review loops call it when the request ends, after the bundle is written;
+// the run's private folder itself is removed by its owner.
+func EndRunCaptures(rc *RunContext) {
+	releaseRunReservation(rc)
+	runCaptures.Delete(rc)
+}
+
+// bindRunReservation makes res the run's capture reservation (DLJ-20 phase
+// 3). rc must have its private store.
+func bindRunReservation(rc *RunContext, res *Reservation) error {
+	c, err := captureRunFor(rc)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.res = res
+	c.mu.Unlock()
+	return nil
+}
+
+// releaseRunReservation gives back what the run's capture reservation still
+// promises (the captures written are on disk and out of the free space). The
+// captures stay readable; later spills are no longer admitted.
+func releaseRunReservation(rc *RunContext) {
+	v, ok := runCaptures.Load(rc)
+	if !ok {
+		return
+	}
+	c, ok := v.(*captureRun)
+	if !ok {
+		return
+	}
+	c.mu.Lock()
+	res := c.res
+	c.res = nil
+	c.mu.Unlock()
+	if res != nil {
+		_ = res.Release(nil) // nil remove: Release cannot fail
+	}
+}
 
 // captureRunOf returns the capture state of h's run, starting it on the
 // run's first capture. A run without a private store cannot capture: the
 // refusal is export_write_failed.
 func captureRunOf(h Host) (*captureRun, error) {
-	rc := h.Run()
+	return captureRunFor(h.Run())
+}
+
+// captureRunFor is captureRunOf for the run rc.
+func captureRunFor(rc *RunContext) (*captureRun, error) {
 	if rc == nil || rc.Private == nil {
 		return nil, fmt.Errorf("%w: omnpkg: the run has no private store", newErr(codeExportWriteFailed))
 	}
@@ -83,7 +131,7 @@ func CaptureFileOpts(h Host, pkgPath, srcPath string, mode int64, o StableReadOp
 		return BundleFile{}, err
 	}
 	o = captureOpts(o, pkgPath)
-	return c.capture(pkgPath, mode, func(consume func(io.Reader) error) error {
+	return c.captureSized(pkgPath, mode, lstatSize(os.Lstat(srcPath)), func(consume func(io.Reader) error) error {
 		present, err := ReadStable(srcPath, o, consume)
 		if err != nil {
 			return err
@@ -114,7 +162,7 @@ func CaptureFileInOpts(h Host, root *os.Root, rel, pkgPath string, mode int64, o
 		return BundleFile{}, err
 	}
 	o = captureOpts(o, pkgPath)
-	return c.capture(pkgPath, mode, func(consume func(io.Reader) error) error {
+	return c.captureSized(pkgPath, mode, lstatSize(root.Lstat(rel)), func(consume func(io.Reader) error) error {
 		present, err := ReadStableIn(root, rel, o, consume)
 		if err != nil {
 			return err
@@ -124,6 +172,15 @@ func CaptureFileInOpts(h Host, root *os.Root, rel, pkgPath string, mode int64, o
 		}
 		return nil
 	})
+}
+
+// lstatSize is the size hint of a capture's source: the Lstat size of a
+// regular file, else 0 (ReadStable refuses what is not a regular file).
+func lstatSize(fi os.FileInfo, err error) int64 {
+	if err != nil || !fi.Mode().IsRegular() {
+		return 0
+	}
+	return fi.Size()
 }
 
 // captureOpts fills the defaults of o for the capture of pkgPath: the file
@@ -145,7 +202,7 @@ func CaptureBytes(h Host, pkgPath string, data []byte, mode int64) (BundleFile, 
 	if err != nil {
 		return BundleFile{}, err
 	}
-	return c.capture(pkgPath, mode, func(consume func(io.Reader) error) error {
+	return c.captureSized(pkgPath, mode, int64(len(data)), func(consume func(io.Reader) error) error {
 		return consume(bytes.NewReader(data))
 	})
 }
@@ -157,6 +214,10 @@ type captureRun struct {
 	mu    sync.Mutex
 	used  int64
 	seq   int64
+	// res is the run's ledger reservation (nil: no admission); claimed is
+	// what the private-store captures have drawn from it.
+	res     *Reservation
+	claimed int64
 }
 
 func newCaptureRun(s PrivateStore) *captureRun { return &captureRun{store: s} }
@@ -213,10 +274,16 @@ func (h *heldCapture) drop(c *captureRun) error {
 	return nil
 }
 
-// capture checks mode and pkgPath, then lets fill feed the content. fill may
-// call consume more than once (ReadStable's re-read); only the last copy is
-// kept and the earlier ones are dropped. A failed capture keeps nothing.
+// capture is captureSized with no size hint.
 func (c *captureRun) capture(pkgPath string, mode int64, fill func(consume func(io.Reader) error) error) (BundleFile, error) {
+	return c.captureSized(pkgPath, mode, 0, fill)
+}
+
+// captureSized checks mode and pkgPath, then lets fill feed the content. fill
+// may call consume more than once (ReadStable's re-read); only the last copy
+// is kept and the earlier ones are dropped. A failed capture keeps nothing.
+// hint is the source's size, admitted before a private-store copy.
+func (c *captureRun) captureSized(pkgPath string, mode, hint int64, fill func(consume func(io.Reader) error) error) (BundleFile, error) {
 	if mode != 0o644 && mode != 0o755 {
 		return BundleFile{}, fmt.Errorf("omnpkg: capture %s: mode %o is not 0644 or 0755", pkgPath, mode)
 	}
@@ -236,7 +303,7 @@ func (c *captureRun) capture(pkgPath string, mode int64, fill func(consume func(
 		if err := drop(); err != nil {
 			return err
 		}
-		held, err := c.take(r)
+		held, err := c.take(r, hint)
 		if err != nil {
 			return err
 		}
@@ -271,10 +338,12 @@ func (c *captureRun) opener(h *heldCapture) func() (io.ReadCloser, error) {
 	}
 }
 
-// take reads r to its end into memory (within the rule) or a private file.
-// Errors of r are returned as they are (ReadStable tags its own); errors of
-// the store are export_write_failed. A failed take keeps nothing.
-func (c *captureRun) take(r io.Reader) (*heldCapture, error) {
+// take reads r to its end into memory (within the rule) or a private file,
+// admitted first through the run's reservation (admitSpill) and counted as
+// it is written. Errors of r are returned as they are (ReadStable tags its
+// own); errors of the store are export_write_failed; a ledger refusal is
+// insufficient_disk. A failed take keeps nothing.
+func (c *captureRun) take(r io.Reader, hint int64) (*heldCapture, error) {
 	head, err := io.ReadAll(io.LimitReader(r, CaptureMemoryFileMax+1))
 	if err != nil {
 		return nil, err
@@ -288,12 +357,18 @@ func (c *captureRun) take(r io.Reader) (*heldCapture, error) {
 		sum.Write(mem)
 		return &heldCapture{inMem: true, mem: mem, size: int64(len(mem)), sha: hexSum(sum)}, nil
 	}
+	claim := max(hint, int64(len(head)))
+	if err = c.admitSpill(claim); err != nil {
+		return nil, err
+	}
+	res := c.spillReservation()
 	name := c.nextName()
 	w, err := c.store.Create(name)
 	if err != nil {
 		return nil, storeErr(err)
 	}
-	n, copyErr := io.Copy(io.MultiWriter(storeWriter{w}, sum), io.MultiReader(bytes.NewReader(head), r))
+	n, copyErr := io.Copy(io.MultiWriter(countedWriter{w: storeWriter{w}, r: res}, sum), io.MultiReader(bytes.NewReader(head), r))
+	c.settleSpill(claim, n)
 	closeErr := w.Close()
 	if copyErr == nil && closeErr != nil {
 		copyErr = storeErr(closeErr)
@@ -305,6 +380,49 @@ func (c *captureRun) take(r io.Reader) (*heldCapture, error) {
 		return nil, copyErr
 	}
 	return &heldCapture{name: name, size: n, sha: hexSum(sum)}, nil
+}
+
+// admitSpill draws claim bytes for one private-store capture from the run's
+// reservation: Ensure(claimed + claim), a new admission only for the part
+// beyond what the reservation holds. A run without a reservation admits
+// nothing.
+func (c *captureRun) admitSpill(claim int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.res == nil {
+		return nil
+	}
+	if claim > math.MaxInt64-c.claimed {
+		return fmt.Errorf("omnpkg: capture claim of %d + %d bytes overflows", c.claimed, claim)
+	}
+	if err := c.res.Ensure(c.claimed + claim); err != nil {
+		return err
+	}
+	c.claimed += claim
+	return nil
+}
+
+// spillReservation is the reservation a private-store capture counts its
+// writes on (nil when the run has none).
+func (c *captureRun) spillReservation() *Reservation {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.res
+}
+
+// settleSpill adds what a capture wrote beyond its claim (a file that grew
+// while it was read) to the claimed total.
+func (c *captureRun) settleSpill(claim, wrote int64) {
+	if wrote <= claim {
+		return
+	}
+	c.mu.Lock()
+	if wrote-claim > math.MaxInt64-c.claimed {
+		c.claimed = math.MaxInt64
+	} else {
+		c.claimed += wrote - claim
+	}
+	c.mu.Unlock()
 }
 
 func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }

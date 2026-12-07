@@ -106,6 +106,11 @@ func (f *fakeWorkspaces) WorkspaceCreated(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeWorkspaces) WorkspaceFootprint(_ context.Context, _ string, _ []string) (omnpkg.UndoParts, error) {
+	// This double records no footprint; preserve nil's no-baseline meaning.
+	return omnpkg.UndoParts(nil), nil
+}
+
 // fakeHost is omnpkg.Host for kind tests.
 type fakeHost struct {
 	mu sync.Mutex

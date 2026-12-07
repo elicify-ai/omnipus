@@ -4,15 +4,16 @@ package omnpkg
 // docs/internal/specs/export-import-b1-spec.md "PackageExportPlan fields",
 // "left_out rules for one agent", "disclosures").
 //
-// The review runs the same capture, cleaning and refusals as Export
-// (collectBundle, collectAgentFiles, cleanRecordForExport) for 1 to 50 agents
-// (slice B2, B2A-02) without building the bundle. It writes nothing and never
+// The review runs the same selection, capture, cleaning and refusals as
+// ExportToFile (ResolveSelection, runExportCapture) for every scope without
+// building the bundle (landing 1 base S5, B7). It writes nothing and never
 // carries a removed value: names only.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -126,6 +127,81 @@ type ExportPlan struct {
 	NeedsSecrets []NeedsSecret       `json:"needs_secrets"`
 	Disclosures  []PlanDisclosure    `json:"disclosures"`
 	FileName     string              `json:"file_name"`
+	// Items is every reviewed item of every kind (action export), in the
+	// contract's row form (PackageExportPlan.items), in the resolved order.
+	Items PlanItems `json:"items,omitempty"`
+}
+
+// SizeEstimateBytes is the review's size_estimate_bytes (CA ruling A, 4 Dec):
+// the sum of Bytes over Items only; left-out and excluded items are not in
+// Items, and no archive or manifest overhead is added.
+func (p *ExportPlan) SizeEstimateBytes() int64 {
+	var total int64
+	for _, r := range p.Items {
+		total += r.Bytes
+	}
+	return total
+}
+
+// PlanItems is the review's items: engine rows written to JSON with the
+// contract's PackageItemRow field names, so the strict mapping onto the
+// generated wire type keeps working.
+type PlanItems []ItemRow
+
+// planItemJSON is one PackageItemRow as JSON (optional fields omitted when
+// empty, as the gateway's own row mapping does).
+type planItemJSON struct {
+	Ref           string           `json:"ref"`
+	Kind          string           `json:"kind"`
+	KindLabel     string           `json:"kind_label"`
+	SourceID      string           `json:"source_id"`
+	Name          string           `json:"name"`
+	Action        string           `json:"action"`
+	AgentKind     string           `json:"agent_kind,omitempty"`
+	Owner         string           `json:"owner,omitempty"`
+	ProposedName  string           `json:"proposed_name,omitempty"`
+	FinalName     string           `json:"final_name,omitempty"`
+	Renamed       bool             `json:"renamed,omitempty"`
+	NewID         string           `json:"new_id,omitempty"`
+	WorkspaceID   string           `json:"workspace_id,omitempty"`
+	TargetID      string           `json:"target_id,omitempty"`
+	TargetName    string           `json:"target_name,omitempty"`
+	TargetChoices []planChoiceJSON `json:"target_choices,omitempty"`
+	Bytes         int64            `json:"bytes,omitempty"`
+	Files         []PlanFileEntry  `json:"files,omitempty"`
+	FileCount     int              `json:"file_count,omitempty"`
+	Counts        map[string]int   `json:"counts,omitempty"`
+	Details       []string         `json:"details,omitempty"`
+	RequiredBy    []string         `json:"required_by,omitempty"`
+	Requires      []string         `json:"requires,omitempty"`
+	SecretNames   []string         `json:"secret_names,omitempty"`
+	AddressCheck  bool             `json:"address_check,omitempty"`
+	OpenTarget    string           `json:"open_target,omitempty"`
+	ExcludeEffect string           `json:"exclude_effect,omitempty"`
+}
+
+type planChoiceJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MarshalJSON writes the rows in the contract's row form.
+func (items PlanItems) MarshalJSON() ([]byte, error) {
+	out := make([]planItemJSON, 0, len(items))
+	for _, r := range items {
+		row := planItemJSON{Ref: r.Ref, Kind: r.Kind, KindLabel: r.KindLabel, SourceID: r.SourceID, Name: r.Name,
+			Action: r.Action, AgentKind: r.AgentKind, Owner: r.Owner, ProposedName: r.ProposedName,
+			FinalName: r.FinalName, Renamed: r.Renamed, NewID: r.NewID, WorkspaceID: r.WorkspaceID,
+			TargetID: r.TargetID, TargetName: r.TargetName, Bytes: r.Bytes, Files: r.Files, FileCount: r.FileCount,
+			Counts: r.Counts, Details: r.Details, RequiredBy: r.RequiredBy, Requires: r.Requires,
+			SecretNames: r.SecretNames, AddressCheck: r.AddressCheck, OpenTarget: r.OpenTarget,
+			ExcludeEffect: r.ExcludeEffect}
+		for _, c := range r.TargetChoices {
+			row.TargetChoices = append(row.TargetChoices, planChoiceJSON(c))
+		}
+		out = append(out, row)
+	}
+	return json.Marshal(out)
 }
 
 // PlanCanarySeam is nil in production. A test sets it to plant a value into a
@@ -133,63 +209,169 @@ type ExportPlan struct {
 // BuildExportPlan applies it to the built plan right before returning it.
 var PlanCanarySeam func(plan *ExportPlan)
 
-// BuildExportPlan runs the same capture, cleaning and refusals as Export for
-// the selected agents and returns the review (B1 FR-001…FR-004 for 1 to 50
-// agents, B2A-02): the same refusal codes in the same order, one element per
-// agent in bundle order, the bundle-wide then per-agent left_out rows, every
-// agent's needs_secrets and one disclosure. Nothing is built or written. now
-// fixes created_at and the several-agents file name's date (the gateway passes
-// its package clock; tests pass a fake one).
-func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPlan, error) {
-	agents, err := collectBundle(context.Background(), src, sel)
+// BuildExportPlan is the export review on the export's own selection and
+// capture (landing 1 base S5, B7): ResolveSelection for every scope (agents,
+// pick, workspace, everything; roots, exclude, types), then the same capture,
+// cleaning and refusals as ExportToFile (runExportCapture), without building
+// the bundle. elements stays the agents only; items is every reviewed item of
+// every kind in the resolved order (agents first, then kinds by display
+// order, owned parts right after their owner), each with its own row from its
+// kind; left_out, needs_secrets and disclosures are the capture's. Nothing is
+// written: the review's captures keep sizes and hashes, never content past
+// the memory rule (reviewSizeStore). now fixes created_at and the file name's
+// date. h is the request's Host; the review runs under its own run context.
+func BuildExportPlan(h Host, src ExportSource, sel Selection, now time.Time) (*ExportPlan, error) {
+	rh := reviewHost{Host: h, src: src, run: &RunContext{Op: RunOpReview, Private: reviewSizeStore{}}}
+	c, rs, end, err := runExportCapture(context.Background(), rh, reviewSource{src}, sel, "", RunOpReview, captureLedger{})
 	if err != nil {
 		return nil, err
 	}
-	leftOut, err := bundleLeftOut(agents, effectiveTypes(sel, ScopeAgents))
+	plan, err := planFromCapture(c, rs, now)
+	if eerr := end(); err == nil {
+		err = eerr
+	}
 	if err != nil {
 		return nil, err
-	}
-	planID, err := uuid.NewRandom()
-	if err != nil {
-		return nil, fmt.Errorf("omnpkg: generate plan ID: %w", err)
-	}
-	created := now.UTC()
-	elements := make([]ExportPlanElement, 0, len(agents))
-	for _, a := range agents {
-		el := ExportPlanElement{
-			Type:     PlanElementAgent,
-			SourceID: a.id,
-			Name:     a.name,
-			Kind:     a.kind,
-			Files:    make([]PlanFileEntry, 0, len(a.files)),
-		}
-		for _, f := range a.files {
-			size := int64(len(f.body))
-			el.Files = append(el.Files, PlanFileEntry{Path: f.path, Size: size})
-			el.Bytes += size
-		}
-		elements = append(elements, el)
-	}
-	names := make([]string, 0, len(agents))
-	for _, a := range agents {
-		names = append(names, a.name)
-	}
-	plan := &ExportPlan{
-		PlanID:       planID.String(),
-		CreatedAt:    created,
-		ExpiresAt:    created.Add(PlanTTL),
-		Scope:        PlanScopeAgents,
-		Elements:     elements,
-		LeftOut:      leftOut,
-		NeedsSecrets: bundleNeedsSecrets(agents),
-		Disclosures:  []PlanDisclosure{{Code: PlanDisclosureFreeText, Message: PlanDisclosureFreeTextMsg}},
-		FileName:     BundleFileName(names, created),
 	}
 	if PlanCanarySeam != nil {
 		PlanCanarySeam(plan)
 	}
 	return plan, nil
 }
+
+// planFromCapture builds the review from one export capture.
+func planFromCapture(c *exportCapture, rs *ResolvedSelection, now time.Time) (*ExportPlan, error) {
+	planID, err := uuid.NewRandom()
+	if err != nil {
+		return nil, fmt.Errorf("omnpkg: generate plan ID: %w", err)
+	}
+	created := now.UTC()
+	elements := make([]ExportPlanElement, 0, len(c.agentIDs))
+	agentRows := make([]ItemRow, 0, len(c.agentIDs))
+	for _, be := range c.elements {
+		if be.Element.Type != ElementTypeAgent {
+			continue
+		}
+		el := ExportPlanElement{
+			Type: PlanElementAgent, SourceID: be.Element.SourceID, Name: be.Element.Name,
+			Kind: c.agentKinds[be.Element.SourceID], Files: make([]PlanFileEntry, 0, len(be.Files)),
+		}
+		for _, f := range be.Files {
+			el.Files = append(el.Files, PlanFileEntry{Path: f.Path, Size: f.Size})
+			el.Bytes += f.Size
+		}
+		elements = append(elements, el)
+		agentRows = append(agentRows, ItemRow{
+			Ref: ElementTypeAgent + ":" + el.SourceID, Kind: ElementTypeAgent, KindLabel: planAgentKindLabel,
+			SourceID: el.SourceID, Name: el.Name, Action: RowActionExport, AgentKind: el.Kind,
+			Bytes: el.Bytes, FileCount: len(el.Files), Requires: slices.Clone(c.agentRequires[ElementTypeAgent+":"+el.SourceID]),
+		})
+	}
+	items := reviewItems(append(agentRows, c.rows...), rs.Items)
+	names := make([]string, 0, len(items))
+	allAgents := true
+	for _, r := range items {
+		if r.Owner != "" {
+			continue
+		}
+		names = append(names, r.Name)
+		allAgents = allAgents && r.Kind == ElementTypeAgent
+	}
+	disclosures := append([]PlanDisclosure{{Code: PlanDisclosureFreeText, Message: PlanDisclosureFreeTextMsg}}, c.disclosures...)
+	needs := c.needs
+	if needs == nil {
+		needs = []NeedsSecret{}
+	}
+	leftOut := c.leftOut
+	if leftOut == nil {
+		leftOut = []LeftOutItem{}
+	}
+	return &ExportPlan{
+		PlanID:       planID.String(),
+		CreatedAt:    created,
+		ExpiresAt:    created.Add(PlanTTL),
+		Scope:        rs.Scope,
+		Elements:     elements,
+		LeftOut:      leftOut,
+		NeedsSecrets: needs,
+		Disclosures:  disclosures,
+		FileName:     BundleFileNameFor(names, allAgents, created),
+		Items:        items,
+	}, nil
+}
+
+// planAgentKindLabel is the group heading of the review's agent rows.
+const planAgentKindLabel = "Agents"
+
+// reviewItems puts the review rows into the resolved item order (agents in
+// B2 order, kinds by display order, owned parts right after their owner) and
+// gives each the refs of the chosen items that pulled it in (required_by)
+// when its kind wrote none. A row whose ref is not a resolved item keeps its
+// capture order after the items.
+func reviewItems(rows []ItemRow, items []ResolvedItem) PlanItems {
+	pos := make(map[string]int, len(items))
+	for i, it := range items {
+		pos[refText(it.Ref)] = i
+	}
+	at := func(r ItemRow) int {
+		if p, ok := pos[r.Ref]; ok {
+			return p
+		}
+		return len(items)
+	}
+	out := slices.Clone(rows)
+	slices.SortStableFunc(out, func(a, b ItemRow) int { return at(a) - at(b) })
+	for i := range out {
+		if p := at(out[i]); p < len(items) && len(out[i].RequiredBy) == 0 && len(items[p].RequiredBy) > 0 {
+			out[i].RequiredBy = slices.Clone(items[p].RequiredBy)
+		}
+	}
+	return PlanItems(out)
+}
+
+// reviewHost is the request's Host under the review's own run context: the
+// review's captures never share a run (or its private store) with another
+// request. Agent records come from the export source the review captures
+// from (Host.AgentRecord is documented as ExportSource.AgentRecord), so the
+// skill and connector dependency steps read the same agent the capture reads.
+type reviewHost struct {
+	Host
+	src ExportSource
+	run *RunContext
+}
+
+func (h reviewHost) Run() *RunContext { return h.run }
+
+func (h reviewHost) AgentRecord(id string) ([]byte, error) { return h.src.AgentRecord(id) }
+
+// reviewSource is the export source seen by the review's capture. It carries
+// only the ExportSource methods, so an AgentLocker source is read without
+// taking the agent's entity lock: the lock creates a sidecar file, and the
+// review writes nothing under the data folder (as the review before S5).
+type reviewSource struct{ ExportSource }
+
+// reviewSizeStore is the review run's private store: a capture over the
+// memory rule is counted and hashed while it is read and then dropped, so the
+// review writes nothing (FR-006). Nothing is ever read back: the review uses
+// sizes and hashes only, and Open refuses.
+type reviewSizeStore struct{}
+
+func (reviewSizeStore) Create(string) (io.WriteCloser, error) { return discardCloser{}, nil }
+func (reviewSizeStore) Open(name string) (io.ReadCloser, error) {
+	return nil, fmt.Errorf("omnpkg: the review keeps no file content (%s)", name)
+}
+func (reviewSizeStore) Remove(string) error           { return nil }
+func (reviewSizeStore) List(string) ([]string, error) { return nil, nil }
+
+// TempDir refuses: the review writes nothing under the data folder.
+func (reviewSizeStore) TempDir(prefix string) (string, error) {
+	return "", fmt.Errorf("omnpkg: the review keeps no folder (%s)", prefix)
+}
+
+type discardCloser struct{}
+
+func (discardCloser) Write(p []byte) (int, error) { return len(p), nil }
+func (discardCloser) Close() error                { return nil }
 
 // includeOptionRows is the ONE fixed table of the include options (the
 // request's types values) for the bundle-wide "not exported" rows (CA
@@ -276,6 +458,19 @@ func BundleFileName(names []string, now time.Time) string {
 		return DownloadFileName(names[0])
 	}
 	return fmt.Sprintf("omnipus-%d-agents-%s.omnpkg", len(names), now.UTC().Format("2006-01-02"))
+}
+
+// BundleFileNameFor is the review's file name for a selection of top-level
+// items of any kind (R-B7-8): one item keeps its own safe name; several
+// agents and nothing else keep B2's omnipus-<N>-agents-<date>.omnpkg; any
+// other selection of several is omnipus-<N>-items-<YYYY-MM-DD>.omnpkg with
+// the UTC date. names are the top-level items' display names; allAgents
+// says every one of them is an agent.
+func BundleFileNameFor(names []string, allAgents bool, now time.Time) string {
+	if len(names) == 1 || allAgents {
+		return BundleFileName(names, now)
+	}
+	return fmt.Sprintf("omnipus-%d-items-%s.omnpkg", len(names), now.UTC().Format("2006-01-02"))
 }
 
 // planRecordView is the part of a stored record the left_out rules read:

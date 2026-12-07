@@ -37,7 +37,7 @@ func TestBaseLeftOutFromRegistry(t *testing.T) {
 		t.Helper()
 		_, src := efWorld(t, 10)
 		withOnlyKinds(t, kinds...)
-		p, err := BuildExportPlan(src, sel, time.Unix(1_700_000_000, 0))
+		p, err := BuildExportPlan(nil, src, sel, time.Unix(1_700_000_000, 0))
 		require.NoError(t, err)
 		return bundleWideRows(p.LeftOut)
 	}

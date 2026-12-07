@@ -29,10 +29,17 @@ properties:
       - applying
       - committed
       - undone
+      - partly_undone
+      - expired
     description: >
-      Same meaning as PackageImportState.state. applying: an undo of this
-      import is running. committed: done, Undo is offered. undone: "Undo this
-      import" finished.
+      Same meaning as PackageImportState.state, derived the same way by the
+      server. applying: an undo of this import is running. committed: done,
+      Undo is offered. undone: "Undo this import" finished. partly_undone
+      (CA ruling 80): "Undo this import" ran but kept at least one item that
+      changed after the import. expired (CA ruling 81): committed, but the
+      current time is at or after undo_until, so Undo is closed (CA ruling
+      79). The screen shows this state and never decides from its own clock.
+      Undo is offered only while the state is committed.
   counts:
     type: object
     description: >

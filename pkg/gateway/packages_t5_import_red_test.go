@@ -566,7 +566,11 @@ func TestPackagesAudit_OffIsHonoured(t *testing.T) {
 		// Spec route table: apply is 200. The ruling wrote 201 (the upload
 		// status). Asserting 201 would fail after the fallback is removed.
 		require.Equal(t, http.StatusOK, applied.Code, "apply succeeds when audit is off (spec status 200). body=%s", applied.Body)
-		require.NotContains(t, resultWarningCodes(decodeResult(t, applied.Body)), "audit_failed")
+		// Founder Q2 A (decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md), CA ruling 70:
+		// audit off is said in the answer, never silent; audit_failed is only for a failed write.
+		codes := resultWarningCodes(decodeResult(t, applied.Body))
+		require.Contains(t, codes, "audit_off")
+		require.NotContains(t, codes, "audit_failed")
 
 		dir := filepath.Join(api.homePath, "backups", ".staging", "stg-audit-off")
 		writeStagingJournal(t, api.homePath, "stg-audit-off", recoveryAgentID, "ws-missing", omnpkg.JournalStarted)

@@ -249,7 +249,7 @@ func TestPackagesApply_ModesConcurrency(t *testing.T) {
 		cfg := api.agentLoop.GetConfig()
 		serve := func(req *http.Request) int {
 			req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-			w := httptest.NewRecorder()
+			w := newPackageDeadlineRecorder()
 			mux.ServeHTTP(w, req)
 			return w.Code
 		}

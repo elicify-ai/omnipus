@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +41,28 @@ type ExportOptions struct {
 	PlanDigest string
 	// Now is the bundle's created_at; zero means the current time.
 	Now time.Time
+	// Ledger is the data folder's disk ledger (DLJ-20). When set, the
+	// captures are admitted through one run reservation opened with
+	// SizeEstimate (phase 3) and the bundle through a packing reservation
+	// of payload plus tar overhead (phase 4); a refusal is
+	// insufficient_disk. nil admits nothing (the CLI path).
+	Ledger *DiskLedger
+	// SizeEstimate is the review's size_estimate_bytes (0 when unknown).
+	SizeEstimate int64
+}
+
+// ReviewOptions are the per-request inputs of ReviewDigestOpts: the disk
+// ledger and the size estimate of the capture reservation (DLJ-20 phase 3),
+// as in ExportOptions.
+type ReviewOptions struct {
+	Ledger       *DiskLedger
+	SizeEstimate int64
+}
+
+// captureLedger is the capture phase's ledger input of runExportCapture.
+type captureLedger struct {
+	ledger   *DiskLedger
+	estimate int64
 }
 
 // ExportedFile is the result of ExportToFile: the finished bundle in the run
@@ -68,42 +92,16 @@ type ExportedFile struct {
 // response ends, on success and on every refusal; ExportToFile removes the
 // part file it wrote when it fails. ctx is checked between captures and
 // before writing; a cancelled export returns ctx.Err().
-func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ExportOptions) (*ExportedFile, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	rc := h.Run()
-	if rc == nil {
-		return nil, errors.New("omnpkg: export needs the request's run context")
-	}
-	switch rc.Op {
-	case "":
-		rc.Op = RunOpExport
-	case RunOpExport:
-	default:
-		return nil, fmt.Errorf("omnpkg: export run has op %q", rc.Op)
-	}
-	rs, err := ResolveSelection(h, src, sel)
+func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ExportOptions) (ef *ExportedFile, err error) {
+	c, rs, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpExport, captureLedger{ledger: o.Ledger, estimate: o.SizeEstimate})
 	if err != nil {
 		return nil, err
 	}
-	rc.Selection = rs
-	if rc.Private == nil {
-		store, serr := OpenDirStore(filepath.Join(dir, ExportPrivateDir))
-		if serr != nil {
-			return nil, serr
+	defer func() {
+		if eerr := end(); eerr != nil && err == nil {
+			ef, err = nil, eerr
 		}
-		defer store.Close()
-		rc.Private = store
-	}
-	defer EndRunCaptures(rc)
-	if err = refuseCoreAgents(src, sel, rs); err != nil {
-		return nil, err
-	}
-	c, err := collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
-	if err != nil {
-		return nil, err
-	}
+	}()
 	digest := ShapeDigest(exportShape(c))
 	if o.PlanDigest != "" && digest != o.PlanDigest {
 		return nil, newErr(CodePlanStale)
@@ -122,8 +120,20 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 		needs:     c.needs,
 		createdAt: now.UTC().Truncate(time.Second),
 	}
+	// The captures are written: their reservation goes back before packing
+	// asks, so the estimate and the bundle never promise the same bytes.
+	releaseRunReservation(h.Run())
+	var pack *Reservation
+	if o.Ledger != nil {
+		if pack, err = reservePacking(o.Ledger, c.elements); err != nil {
+			return nil, err
+		}
+		// The bundle stays in the run folder its owner removes: nothing to
+		// remove here, so Release cannot fail.
+		defer func() { _ = pack.Release(nil) }()
+	}
 	part := filepath.Join(dir, ExportPartName)
-	size, sum, err := writeBundleFile(part, header, c.elements)
+	size, sum, err := writeBundleFile(part, header, c.elements, pack)
 	if err == nil {
 		err = checkExport(ctx, part, c.elements)
 	}
@@ -144,6 +154,157 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 		AgentIDs: c.agentIDs, Counts: elementCounts(c.elements),
 		LeftOut: c.leftOut, NeedsSecret: c.needs,
 	}, nil
+}
+
+// ReviewDigest is the review's half of the plan binding (DLJ-4, base I17):
+// it runs the export's capture exactly as ExportToFile does (ResolveSelection,
+// the core-agent refusal, the agents and every kind's Collect through the
+// run's capture sink, R5) and returns the capture digest the review stores
+// with its plan, so the file route's export can compare it. It packs
+// nothing. While every capture stays in memory it writes nothing; a capture
+// beyond the memory rule creates dir/private on first use, and the caller
+// removes dir when the review ends (dir need not exist).
+//
+// h.Run() must be this request's run: Op RunOpReview (or empty, then set);
+// Selection is set here to the resolved selection.
+func ReviewDigest(ctx context.Context, h Host, src ExportSource, sel Selection, dir string) (string, error) {
+	return ReviewDigestOpts(ctx, h, src, sel, dir, ReviewOptions{})
+}
+
+// ReviewDigestOpts is ReviewDigest with the disk ledger (DLJ-20 phase 3): the
+// run's capture reservation is opened with o.SizeEstimate before the first
+// capture, and released when the review ends.
+func ReviewDigestOpts(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ReviewOptions) (string, error) {
+	c, _, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpReview, captureLedger{ledger: o.Ledger, estimate: o.SizeEstimate})
+	if err != nil {
+		return "", err
+	}
+	digest := ShapeDigest(exportShape(c))
+	if err = end(); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+// runExportCapture is the capture both ExportToFile and ReviewDigest run: it
+// checks ctx and the run's op (op, or empty, then set to op), resolves sel,
+// gives a run without a private store one over dir/private that is created
+// only when a capture first needs it, refuses core agents and collects. On
+// success the caller must call end once it no longer reads the captures (its
+// error is the private folder's close failure); on an error everything is
+// already ended. With cl.ledger set, the run's capture reservation is opened
+// with cl.estimate before the first capture (a refusal is insufficient_disk
+// with nothing captured) and end releases it.
+func runExportCapture(ctx context.Context, h Host, src ExportSource, sel Selection, dir, op string, cl captureLedger) (c *exportCapture, rs *ResolvedSelection, end func() error, err error) {
+	if err = ctx.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	rc := h.Run()
+	if rc == nil {
+		return nil, nil, nil, fmt.Errorf("omnpkg: %s needs the request's run context", op)
+	}
+	switch rc.Op {
+	case "":
+		rc.Op = op
+	case op:
+	default:
+		return nil, nil, nil, fmt.Errorf("omnpkg: %s run has op %q", op, rc.Op)
+	}
+	rs, err = ResolveSelection(h, src, sel)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rc.Selection = rs
+	var lazy *lazyDirStore
+	if rc.Private == nil {
+		lazy = &lazyDirStore{dir: filepath.Join(dir, ExportPrivateDir)}
+		rc.Private = lazy
+	}
+	end = func() error {
+		EndRunCaptures(rc)
+		if lazy == nil {
+			return nil
+		}
+		if cerr := lazy.Close(); cerr != nil {
+			return fmt.Errorf("omnpkg: close the run's private folder: %w", cerr)
+		}
+		return nil
+	}
+	err = openRunReservation(rc, cl)
+	if err == nil {
+		err = refuseCoreAgents(src, sel, rs)
+	}
+	if err == nil {
+		c, err = collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
+	}
+	if err != nil {
+		if eerr := end(); eerr != nil {
+			err = errors.Join(err, eerr)
+		}
+		return nil, nil, nil, err
+	}
+	return c, rs, end, nil
+}
+
+// lazyDirStore is a PrivateStore over dir that opens (and creates) dir only
+// at the first Create, so a run whose captures all stay in memory leaves no
+// folder behind. Before that, Open finds nothing, Remove has nothing to
+// remove and List is empty. One run uses it from one goroutine.
+type lazyDirStore struct {
+	dir   string
+	store *DirStore
+}
+
+func (l *lazyDirStore) Create(name string) (io.WriteCloser, error) {
+	if l.store == nil {
+		s, err := OpenDirStore(l.dir)
+		if err != nil {
+			return nil, err
+		}
+		l.store = s
+	}
+	return l.store.Create(name)
+}
+
+func (l *lazyDirStore) Open(name string) (io.ReadCloser, error) {
+	if l.store == nil {
+		return nil, fmt.Errorf("omnpkg: private store %q: %w", name, fs.ErrNotExist)
+	}
+	return l.store.Open(name)
+}
+
+func (l *lazyDirStore) Remove(name string) error {
+	if l.store == nil {
+		return nil
+	}
+	return l.store.Remove(name)
+}
+
+func (l *lazyDirStore) List(prefix string) ([]string, error) {
+	if l.store == nil {
+		return nil, nil
+	}
+	return l.store.List(prefix)
+}
+
+// TempDir opens the folder like Create, then makes the scratch folder in it.
+func (l *lazyDirStore) TempDir(prefix string) (string, error) {
+	if l.store == nil {
+		s, err := OpenDirStore(l.dir)
+		if err != nil {
+			return "", err
+		}
+		l.store = s
+	}
+	return l.store.TempDir(prefix)
+}
+
+// Close closes the folder if it was opened.
+func (l *lazyDirStore) Close() error {
+	if l.store == nil {
+		return nil
+	}
+	return l.store.Close()
 }
 
 // refuseCoreAgents refuses the first core agent in selection order (B2):
@@ -180,6 +341,18 @@ type exportCapture struct {
 	leftOut  []LeftOutItem
 	needs    []NeedsSecret
 	agentIDs []string
+	// agentKinds is each captured agent's kind (main, worker,
+	// external_worker), for its review row.
+	agentKinds map[string]string
+	// rows are the review rows the registered kinds wrote in their Collect,
+	// and disclosures their disclosures, in kind order (the review reads
+	// them; the bundle does not).
+	rows        []ItemRow
+	disclosures []PlanDisclosure
+	// agentRequires is each captured agent's requires as selection refs
+	// (the review row's; connector:<name>), keyed by the agent's ref. The
+	// agent element's requires hold the same items as bundle refs.
+	agentRequires map[string][]string
 }
 
 // collectExport captures the agents (captureAgents: each under its entity
@@ -194,13 +367,14 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 	if err != nil {
 		return nil, err
 	}
-	c := &exportCapture{}
+	c := &exportCapture{agentKinds: make(map[string]string, len(agents))}
 	if len(agents) > 0 {
 		c.leftOut = bundleWideLeftOut(len(agents), types)
 	}
 	for _, a := range agents {
 		c.elements = append(c.elements, a.element)
 		c.agentIDs = append(c.agentIDs, a.id)
+		c.agentKinds[a.id] = a.kind
 		c.leftOut = append(c.leftOut, a.leftOut...)
 		c.needs = append(c.needs, a.needs...)
 	}
@@ -227,14 +401,59 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 		c.elements = append(c.elements, kc.Elements...)
 		c.leftOut = append(c.leftOut, kc.LeftOut...)
 		c.needs = append(c.needs, kc.NeedsSecret...)
+		c.rows = append(c.rows, kc.Rows...)
+		c.disclosures = append(c.disclosures, kc.Disclosures...)
 	}
 	if len(byType) > 0 {
 		left := slices.Sorted(maps.Keys(byType))
 		return nil, fmt.Errorf("omnpkg: no registered kind captures selected type %q", left[0])
 	}
+	fillAgentRequires(c, rs.Items)
 	orderElements(c.elements, rs.Items)
 	applyExclusions(c, rs.Excluded)
 	return c, nil
+}
+
+// fillAgentRequires gives each captured agent the items it pulled in
+// (B3S-08 skills, B4C-08 connectors; S5 R2), in the resolved order: the
+// review row's requires as selection refs (c.agentRequires) and the agent
+// element's requires as the bundle refs of the same items. Only items a kind
+// captured as an element count, so an item its kind left out (a connector
+// not configured) never becomes a dangling requires; excluded items are
+// never resolved items, and applyExclusions still filters as R5 says.
+func fillAgentRequires(c *exportCapture, items []ResolvedItem) {
+	captured := make(map[string]bool, len(c.elements))
+	for _, be := range c.elements {
+		captured[elementRef(be.Element)] = true
+	}
+	c.agentRequires = make(map[string][]string)
+	for i := range c.elements {
+		el := &c.elements[i].Element
+		if el.Type != ElementTypeAgent {
+			continue
+		}
+		self := elementRef(*el)
+		for _, it := range items {
+			bundle := bundleRefOf(it.Ref)
+			if bundle == self || !captured[bundle] || !slices.Contains(it.RequiredBy, self) {
+				continue
+			}
+			c.agentRequires[self] = append(c.agentRequires[self], refText(it.Ref))
+			if !slices.Contains(el.Requires, bundle) {
+				el.Requires = append(el.Requires, bundle)
+			}
+		}
+	}
+}
+
+// bundleRefOf is the bundle ref of selected item r: a connector element's
+// source_id is ConnectorSourceID of its server name (B4C-08, field table);
+// every other kind's element keeps the item's ID.
+func bundleRefOf(r ElementRef) string {
+	if r.Type == ElementTypeConnector {
+		return ElementTypeConnector + ":" + ConnectorSourceID(r.ID)
+	}
+	return refText(r)
 }
 
 // orderElements sorts elements into the resolved item order (agents in B2
@@ -269,6 +488,10 @@ func applyExclusions(c *exportCapture, excluded []ElementRef) {
 	for i := range c.elements {
 		el := &c.elements[i].Element
 		el.Requires = slices.DeleteFunc(slices.Clone(el.Requires), func(r string) bool { return out[r] })
+	}
+	for i := range c.rows {
+		row := &c.rows[i]
+		row.Requires = slices.DeleteFunc(slices.Clone(row.Requires), func(r string) bool { return out[r] })
 	}
 	for _, e := range excluded {
 		c.leftOut = append(c.leftOut, LeftOutItem{
@@ -323,13 +546,13 @@ func elementCounts(elements []BundleElement) map[string]int {
 // writeBundleFile writes the bundle to path (created new, 0600) and returns
 // its size and SHA-256. A write or sync failure is export_write_failed (no
 // host path in the answer); a refusal of writeBundle passes through.
-func writeBundleFile(path string, h bundleHeader, elements []BundleElement) (int64, string, error) {
+func writeBundleFile(path string, h bundleHeader, elements []BundleElement, res *Reservation) (int64, string, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, "", newErr(codeExportWriteFailed)
 	}
 	sum := sha256.New()
-	cw := &countWriter{w: io.MultiWriter(f, sum)}
+	cw := &countWriter{w: io.MultiWriter(countedWriter{w: f, r: res}, sum)}
 	werr := writeBundle(cw, h, elements)
 	if werr == nil {
 		if err = f.Sync(); err != nil {
@@ -355,4 +578,73 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// openRunReservation opens the run's capture reservation with cl.estimate
+// (a negative estimate counts as 0) and binds it to the run's capture sink.
+// No ledger, no admission.
+func openRunReservation(rc *RunContext, cl captureLedger) error {
+	if cl.ledger == nil {
+		return nil
+	}
+	res, err := cl.ledger.Reserve(max(cl.estimate, 0))
+	if err != nil {
+		return err
+	}
+	if err = bindRunReservation(rc, res); err != nil {
+		return errors.Join(err, res.Release(nil))
+	}
+	return nil
+}
+
+// Packing bound terms (DLJ-20 phase 4): per file a tar header, an extended
+// (PAX) header with its data block for a long name, the padding to a block,
+// and its manifest entry; per element its manifest entry; a fixed part for
+// the manifest's own entry, its header fields and the tar end blocks.
+const (
+	packPerFile    = 4 << 10
+	packPerElement = 4 << 10
+	packFixed      = 1 << 20
+	packZstdFixed  = 64 << 10
+)
+
+// packBound is an upper bound of the bundle file the packer writes for
+// elements: the payload plus tar and manifest overhead, plus the zstd
+// worst-case growth of incompressible input (1/256 plus a fixed frame
+// overhead). An overflow is an error.
+func packBound(elements []BundleElement) (int64, error) {
+	total := int64(packFixed)
+	add := func(n int64) bool {
+		if n < 0 || n > math.MaxInt64-total {
+			return false
+		}
+		total += n
+		return true
+	}
+	for _, el := range elements {
+		if !add(packPerElement) {
+			return 0, errPackBound
+		}
+		for _, f := range el.Files {
+			if !add(f.Size) || !add(packPerFile) {
+				return 0, errPackBound
+			}
+		}
+	}
+	if !add(total>>8) || !add(packZstdFixed) {
+		return 0, errPackBound
+	}
+	return total, nil
+}
+
+var errPackBound = errors.New("omnpkg: the bundle size bound overflows")
+
+// reservePacking admits the bundle's packBound on l before the first bundle
+// byte (DLJ-20 phase 4).
+func reservePacking(l *DiskLedger, elements []BundleElement) (*Reservation, error) {
+	bound, err := packBound(elements)
+	if err != nil {
+		return nil, err
+	}
+	return l.Reserve(bound)
 }

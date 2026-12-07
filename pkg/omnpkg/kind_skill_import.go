@@ -5,12 +5,10 @@ package omnpkg
 // B3R-02, B3R-04; base S8 E1–E3, P1–P4, U2a, U2f). Plan (allocator,
 // rename, match), Write (add through the skills pipeline; merge compares
 // the target token), Publish (no-op), Undo, Present and the person-undo
-// ChangeChecker.
-//
-// Not built in this file yet: Replace (B3R-03, B3R-05, B3R-07). It needs
-// ChangeRequest.ExpectGeneration, skills.CanRestore, the before-image
-// pack/unpack and skills.RestoreReplacedSkill; until they exist a Replace
-// decision for a skill answers not_built before anything is written.
+// ChangeChecker. Replace (B3R-03, B3R-05, B3R-07, D3-13; spec-b8 D8-6,
+// D8-8, D8-11, D8-18, D-B3-1 to D-B3-5): Plan offers it only for a stamped
+// target the restore path can put back; Write captures a before-image, then
+// installs with the captured revision and generation; Undo restores it.
 
 import (
 	"context"
@@ -18,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -38,6 +37,13 @@ const (
 	skillImportActorTool  = "package-import"
 	skillPartPrefix       = "skill:"
 	skillTargetTokenLabel = "gen:"
+)
+
+// Replace texts and names (B3R-07, D-B3-3 spec-b8 screen text "Row, skill
+// not restorable"; D3-13 before-image file).
+const (
+	skillDetailUnrestorable = "The current version of this skill can't be put back automatically, so it can't be replaced. It is added as a copy."
+	skillBeforeSuffix       = ".before"
 )
 
 // skillTargetToken is the target token of a live skill (D3-7):
@@ -228,7 +234,25 @@ func (k skillKind) Plan(_ context.Context, h Host, els []ManifestElement, payloa
 			case m.Action == ItemActionReplace && gen == "":
 				m.Action, m.Target, detail = ItemActionAdd, "", skillDetailUnstamped // B3R-02
 			case m.Action == ItemActionReplace:
-				return KindPlan{}, newErr(CodeNotBuilt, "type", ElementTypeSkill, "action", ItemActionReplace)
+				restorable, err := skillRestorable(root, m.Target) // B3R-07, D-B3-3
+				if err != nil {
+					return KindPlan{}, err
+				}
+				if !restorable {
+					m.Action, m.Target, detail = ItemActionAdd, "", skillDetailUnrestorable
+					break
+				}
+				// D3-9: the installed SKILL.md names the target slug's exact case.
+				files := ps.files
+				if m.Target != ps.el.SourceID {
+					renamed, err := skills.RenameForImport(ps.instruction, m.Target)
+					if err != nil {
+						return KindPlan{}, newErr(CodeElementNotCreatable, "type", ElementTypeSkill, "element", ps.el.SourceID, "reason", CreateReasonNameNotRewritable)
+					}
+					files = withInstruction(files, renamed)
+				}
+				it.Identity, it.TargetRevision, it.Target, it.Fingerprint = gen, skillTargetToken(parts), m.Target, skills.PackageRevision(files)
+				row.TargetID, row.TargetName, row.ProposedName = m.Target, m.Target, m.Target
 			default: // merge (B3R-04)
 				it.Identity, it.TargetRevision, it.Target = gen, skillTargetToken(parts), m.Target
 				row.TargetID, row.TargetName, row.ProposedName = m.Target, m.Target, m.Target
@@ -283,12 +307,30 @@ func withInstruction(files []skills.PackageSkillFile, instruction []byte) []skil
 
 func (skillKind) Publish(context.Context, Host, *JournalItem) error { return nil }
 
+// skillRestorable is the Plan side of B3R-07: false when the restore path
+// could not put the live skill back (a *skills.RestoreCheckError); any other
+// failure to read it is returned.
+func skillRestorable(root, slug string) (bool, error) {
+	err := skills.CanRestore(root, slug)
+	var rce *skills.RestoreCheckError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &rce):
+		return false, nil
+	}
+	return false, err
+}
+
 // Write is one skill step (B3S-18): an add installs through the pipeline,
-// a merge compares the target token and writes nothing (B3R-04).
+// a replace installs over the target after its before-image (B3R-03), a
+// merge compares the target token and writes nothing (B3R-04).
 func (k skillKind) Write(_ context.Context, h Host, it *JournalItem, payload PayloadSource) error {
 	switch it.Action {
 	case ItemActionAdd:
 		return k.writeAdd(h, it, payload)
+	case ItemActionReplace:
+		return k.writeReplace(h, it, payload)
 	case ItemActionMerge:
 		parts, err := skills.SkillParts(skillsRoot(h), skillHistoryRoot(h), it.Target)
 		if err != nil {
@@ -322,6 +364,11 @@ func (skillKind) writeAdd(h Host, it *JournalItem, payload PayloadSource) error 
 		Kind: skills.KindInstall, Slug: it.Target, StagedDir: staged,
 		Expect: skills.Expectation{Absent: true}, Actor: skillImportActor(), Generation: it.Identity,
 	})
+	return skillWriteOutcome(h, it, sid, out, err)
+}
+
+// skillWriteOutcome records what the pipeline call returned (B3S-18a, E1–E3).
+func skillWriteOutcome(h Host, it *JournalItem, sid string, out skills.PublishOutcome, err error) error {
 	switch {
 	case err == nil, errors.Is(err, skills.ErrSkillPartiallySaved):
 		// E1: the call says it wrote (a partial save keeps the folder live).
@@ -334,9 +381,13 @@ func (skillKind) writeAdd(h Host, it *JournalItem, payload PayloadSource) error 
 		}
 		return nil
 	case out.PersistenceStatus == skills.PersistenceNone:
-		// E2: a typed refusal with nothing written.
+		// E2: a typed refusal with nothing written; a revision or generation
+		// precondition conflict is target_changed (B3R-03 step 4).
 		it.State = ItemStateRefused
 		_ = h.Checkpoint(it)
+		if errors.Is(err, skills.ErrSkillChanged) {
+			return newErr(CodeTargetChanged, "target", it.Target)
+		}
 		var ce *skills.ChangeError
 		reason := "refused"
 		if errors.As(err, &ce) {
@@ -344,20 +395,131 @@ func (skillKind) writeAdd(h Host, it *JournalItem, payload PayloadSource) error 
 		}
 		return newErr(CodeElementNotCreatable, "type", ElementTypeSkill, "element", sid, "reason", reason)
 	}
-	// E3: the outcome is unknown; the item stays applying (owned only through
-	// its generation marker, P2).
+	// E3: the outcome is unknown; the item stays applying (an add is owned
+	// only through its generation marker, P2; a replace is kept and listed).
 	return fmt.Errorf("omnpkg: install skill %s: %w", it.Target, err)
+}
+
+// skillBeforeName is the private before-image file of a Replace item
+// (D3-13): skill-<n>.before, after the item's receipts name.
+func skillBeforeName(it *JournalItem) string { return it.Receipts + skillBeforeSuffix }
+
+// Scratch folder prefixes inside Run().Private (CA rulings 153, 154). They
+// start with "scratch-" so no receipt or before-image name ("skill-<n>...")
+// can match them in a List.
+const (
+	skillScratchBefore = "scratch-skill-before-"
+	skillScratchImport = "scratch-skill-import-"
+)
+
+// skillScratch makes a fresh 0700 folder inside the run's private folder
+// (Run().Private.TempDir, CA rulings 153, 154): the staging sweep never
+// deletes it while the import is live. The caller removes it after use; a
+// folder left by a crash goes with the private folder.
+func skillScratch(h Host, prefix string) (string, error) {
+	run := h.Run()
+	if run == nil || run.Private == nil {
+		return "", errors.New("omnpkg: skill scratch: the run has no private folder")
+	}
+	return run.Private.TempDir(prefix)
+}
+
+// writeReplace is B3R-03's four steps: (1) capture under one skills lock
+// hold (target token, no-op check, restore admission, the before-image
+// file), then the restore path again on the unpacked before-image; (2)
+// Before and applying checkpointed; (3) ApplyChange with the captured
+// revision and generation; (4) the outcome by B3S-18a.
+func (skillKind) writeReplace(h Host, it *JournalItem, payload PayloadSource) error {
+	sid := strings.TrimPrefix(it.Ref, ElementTypeSkill+":")
+	staged, err := stageSkill(h, sid, it.Target, payload)
+	if staged != "" {
+		defer os.RemoveAll(staged)
+	}
+	if err != nil {
+		return err // nothing written: the item stays planned
+	}
+	run := h.Run()
+	name := skillBeforeName(it)
+	capt, err := skills.CaptureForReplace(skillsRoot(h), skillHistoryRoot(h), it.Target,
+		func(gen, rev string) (bool, error) {
+			live := map[string]string{skills.SkillPartGeneration: gen, skills.SkillPartRevision: rev}
+			if skillTargetToken(live) != it.TargetRevision {
+				return false, skills.ErrReplaceTargetChanged
+			}
+			return rev != it.Fingerprint, nil // equal content: a no-op replace
+		},
+		func() (io.WriteCloser, error) { return run.Private.Create(name) })
+	var rce *skills.RestoreCheckError
+	switch {
+	case errors.Is(err, skills.ErrReplaceTargetChanged), errors.As(err, &rce):
+		return newErr(CodeTargetChanged, "target", it.Target) // nothing written: the item stays planned
+	case err != nil:
+		return err // e.g. a failed private write: nothing written, the item stays planned
+	case !capt.Captured:
+		it.State = ItemStateUnchanged // no before-image, no inverse (B3S-23)
+		return h.Checkpoint(it)
+	}
+	if cerr := checkSkillBeforeImage(h, name, it.Target, capt.Generation); cerr != nil {
+		return cerr
+	}
+	it.Before, it.State = name, ItemStateApplying
+	if cerr := h.Checkpoint(it); cerr != nil {
+		return cerr
+	}
+	out, err := skills.ApplyChange(skillsRoot(h), skills.ChangeRequest{
+		Kind: skills.KindInstallReplace, Slug: it.Target, StagedDir: staged,
+		Expect: skills.Expectation{Revision: capt.Revision}, ExpectGeneration: capt.Generation,
+		ReplaceLocalChanges: true, Actor: skillImportActor(),
+	})
+	return skillWriteOutcome(h, it, sid, out, err)
+}
+
+// checkSkillBeforeImage reopens the before-image just written, unpacks it
+// into scratch and runs the restore admission on it (B3R-07: a skill that
+// could not be put back is never replaced): a failed admission is
+// target_changed, an unreadable file a step failure; nothing is written
+// either way.
+func checkSkillBeforeImage(h Host, name, slug, generation string) error {
+	dir, meta, cleanup, err := unpackSkillBeforeImage(h, name, slug)
+	defer cleanup()
+	if err != nil {
+		return err
+	}
+	if meta.Generation != generation {
+		return fmt.Errorf("omnpkg: skill %s: the before-image records another generation", slug)
+	}
+	cerr := skills.CanRestore(filepath.Dir(dir), slug)
+	var rce *skills.RestoreCheckError
+	if errors.As(cerr, &rce) {
+		return newErr(CodeTargetChanged, "target", slug)
+	}
+	return cerr
+}
+
+// unpackSkillBeforeImage opens the private file name and unpacks it into a
+// fresh scratch folder <scratch>/<slug>; cleanup removes the scratch.
+func unpackSkillBeforeImage(h Host, name, slug string) (string, skills.BeforeImageMeta, func(), error) {
+	cleanup := func() {}
+	r, err := h.Run().Private.Open(name)
+	if err != nil {
+		return "", skills.BeforeImageMeta{}, cleanup, err
+	}
+	defer r.Close()
+	scratch, err := skillScratch(h, skillScratchBefore)
+	if err != nil {
+		return "", skills.BeforeImageMeta{}, cleanup, err
+	}
+	cleanup = func() { _ = os.RemoveAll(scratch) }
+	dir := filepath.Join(scratch, slug)
+	meta, err := skills.UnpackBeforeImage(r, dir)
+	return dir, meta, cleanup, err
 }
 
 // stageSkill writes the bundle's files of skill sid into a fresh private
 // folder (0700; files 0644, or 0755 for the element's executable paths)
 // with SKILL.md's name rewritten to target when renamed (D3-6, D3-9).
 func stageSkill(h Host, sid, target string, payload PayloadSource) (string, error) {
-	parent := filepath.Join(h.Home(), "backups", ".staging")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(parent, "skill-import-")
+	dir, err := skillScratch(h, skillScratchImport)
 	if err != nil {
 		return "", err
 	}
@@ -475,15 +637,15 @@ func (g grantRemover) RemoveGrant(name string) error {
 // Undo is the one undo of a skill item (B3S-21): an owned add (written, or
 // applying with its generation live, P1/P2) is removed through the
 // pipeline's delete when the live generation still equals Identity; a
-// different generation is not the import's and is left alone (U3). Merge
-// items are unchanged and own nothing.
+// different generation is not the import's and is left alone (U3). A
+// replace item is restored from its before-image (B3R-05). Merge items are
+// unchanged and own nothing.
 func (skillKind) Undo(_ context.Context, h Host, it JournalItem) error {
+	if it.Action == ItemActionReplace {
+		return undoSkillReplace(h, it)
+	}
 	if it.Action != ItemActionAdd {
-		if it.Action == ItemActionReplace && it.State == ItemStateApplying {
-			it.State, it.KeptReason = ItemStateKept, UndoKeptUnverifiedItem
-			return h.Checkpoint(&it)
-		}
-		return nil // merge and unwritten replace: nothing to undo
+		return nil // merge: nothing to undo
 	}
 	switch it.State {
 	case ItemStateWritten, ItemStatePublished, ItemStateApplying:
@@ -503,12 +665,93 @@ func (skillKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	return h.Checkpoint(&it)
 }
 
-// Present: the step is complete (B3S-23, base I5): an add written with its
-// folder live at Identity; a merge unchanged with its target still there
-// (at Identity when it has one).
+// undoSkillReplace is the undo of a replace item (B3R-05, D8-8, D8-11):
+// owned only in state written (P1); applying is kept and listed as
+// unverified, the before-image unused (P2, L-O); every other state is not
+// owned. An owned item is restored from its before-image inside one skills
+// lock hold, with the person-undo guard when the run has one.
+func undoSkillReplace(h Host, it JournalItem) error {
+	switch it.State {
+	case ItemStateWritten, ItemStatePublished:
+	case ItemStateApplying:
+		it.State, it.KeptReason = ItemStateKept, UndoKeptUnverifiedItem
+		return h.Checkpoint(&it)
+	default:
+		return nil // planned, refused, unchanged, kept, undone: not owned (P3)
+	}
+	if it.Before == "" || it.Identity == "" {
+		return fmt.Errorf("omnpkg: before_image_missing:%s", it.Ref)
+	}
+	dir, meta, cleanup, err := unpackSkillBeforeImage(h, it.Before, it.Target)
+	defer cleanup()
+	if err != nil {
+		return fmt.Errorf("omnpkg: before_image_missing:%s: %w", it.Ref, err)
+	}
+	if meta.Generation != it.Identity {
+		return fmt.Errorf("omnpkg: before_image_missing:%s: the before-image records another generation", it.Ref)
+	}
+	if _, rerr := skills.RestoreReplacedSkill(skillsRoot(h), skillHistoryRoot(h), it.Target, it.Identity, dir,
+		skillImportActor(), skillReplaceGuard(h.Run().Guard, it.Target)); rerr != nil {
+		return rerr
+	}
+	it.State = ItemStateUndone
+	return h.Checkpoint(&it)
+}
+
+// skillReplaceGuard turns the run's person-undo guard into the restore's
+// callback (B3R-05, U2a, U2f): inside the skills lock, a missing folder is
+// changed (kept, never re-created under person undo); otherwise
+// CheckUndoParts over this skill's parts, then the marks: each file part
+// and #revision end at the before-image's hash, a file the before-image
+// lacks ends absent, #generation is not changed and not marked.
+func skillReplaceGuard(g *UndoGuard, slug string) func(live, image map[string]string) error {
+	if g == nil {
+		return nil
+	}
+	prefix := skillPartPrefix + slug + "/"
+	return func(live, image map[string]string) error {
+		if len(live) == 0 {
+			return &PartChangedError{Part: prefix + skills.SkillPartGeneration}
+		}
+		parts := UndoParts{}
+		for k, v := range live {
+			parts[prefix+k] = v
+		}
+		if err := CheckUndoParts(g.Approved, g.Marks, parts, []string{prefix}); err != nil {
+			return err
+		}
+		ends := map[string]string{}
+		for p := range parts {
+			ends[p] = UndoEndAbsent
+		}
+		for p := range g.Approved {
+			if strings.HasPrefix(p, prefix) {
+				ends[p] = UndoEndAbsent
+			}
+		}
+		for k, v := range image {
+			ends[prefix+k] = v
+		}
+		delete(ends, prefix+skills.SkillPartGeneration)
+		return g.Mark(ends)
+	}
+}
+
+// Present: the step is complete (base I5, spec-b8 D8-18, D-B3-5): an add
+// written with its folder live at Identity; a replace written with the
+// folder at Identity still holding WrittenFingerprint; a merge or a no-op
+// replace unchanged with its target still there (at Identity when it has
+// one).
 func (skillKind) Present(_ context.Context, h Host, it JournalItem) (bool, error) {
+	if it.Action == ItemActionReplace && (it.State == ItemStateWritten || it.State == ItemStatePublished) {
+		live, err := skills.SkillParts(skillsRoot(h), skillHistoryRoot(h), it.Target)
+		if err != nil || len(live) == 0 {
+			return false, err
+		}
+		return live[skills.SkillPartGeneration] == it.Identity && live[skills.SkillPartRevision] == it.WrittenFingerprint, nil
+	}
 	switch {
-	case it.State == ItemStateUnchanged && it.Action == ItemActionMerge,
+	case it.State == ItemStateUnchanged && (it.Action == ItemActionMerge || it.Action == ItemActionReplace),
 		(it.State == ItemStateWritten || it.State == ItemStatePublished) && it.Action == ItemActionAdd:
 	default:
 		return false, nil

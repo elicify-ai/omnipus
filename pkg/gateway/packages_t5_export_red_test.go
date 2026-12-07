@@ -45,7 +45,7 @@ func TestPackages_RoutesRegisteredLocalOnly(t *testing.T) {
 	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
 
 	// FR-045, BDD "Export via REST with wrong selection size": local mode.
-	local := httptest.NewRecorder()
+	local := newPackageDeadlineRecorder()
 	req := packageAuthRequest(t, http.MethodPost, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	// withAuth reads the config snapshot when the route is wrapped. Inject the
@@ -290,7 +290,7 @@ func hitAccess(t *testing.T, opt accessOpts) packageHTTP {
 		t.Fatalf("unknown auth opt %q", opt.auth)
 	}
 	req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	mux.ServeHTTP(w, req)
 	got := packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	require.Equal(t, opt.want, got.Code, "D8 route=%s auth=%s body=%s", opt.route, opt.auth, got.Body)

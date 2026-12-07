@@ -11,6 +11,7 @@
 package gateway
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -41,6 +42,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 		slog.Warn("packages: write committed journal", "staging_id", p.stagingID, "error", err)
 	}
 	if p.crashAt(w, "committed") || p.crashAt(w, "P1") {
+		p.close()
 		return
 	}
 	for _, g := range p.agents {
@@ -54,7 +56,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 	undoUntil := committedAt.Add(omnpkg.UndoWindow)
 	res := gen.PackageImportResult{
 		Activation: gen.PackageImportResultActivationActive,
-		Mode:       gen.PackageImportResultMode(gen.PackageImportApplyRequestModeNew),
+		Mode:       gen.PackageImportResultMode(p.mode), // the requested mode (new, replace or merge)
 		UndoUntil:  &undoUntil,
 	}
 	if p.publishLive() {
@@ -67,6 +69,10 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 		msg := packageActivationPendingMessage
 		res.ActivationMessage = &msg
 	}
+	// The kinds' steps after the reload read their private folder, so the
+	// folder and the payload close only after them (before FinishApply).
+	p.finishKinds()
+	p.close()
 	// The worker note is about the one agent of a one-agent import; a bundle's
 	// result names its agents and kinds itself.
 	if len(p.agents) == 1 && !p.agents[0].plan.Create.Agent.IsChatTarget() && res.ActivationMessage == nil {
@@ -76,7 +82,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 	fields := map[string]string{
 		"outcome": "success", "package_sha256": p.packageSHA, "staging_id": p.stagingID,
 		"workspace_id": p.workspaceID, "activation": string(res.Activation),
-		"agent_count": strconv.Itoa(len(p.agents)),
+		"agent_count": strconv.Itoa(len(p.agents)), "mode": p.mode, "items": strings.Join(p.items(), ","),
 	}
 	if len(p.agents) == 1 {
 		fields["source_id"] = p.agents[0].sourceID
@@ -86,7 +92,12 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			fields["note"] = "published, directory sync failed"
 		}
 	}
-	if err := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); err != nil { // P4
+	if p.a.packageAuditOff() {
+		// Audit off is said, never silent (founder Q2 A,
+		// /workspace/omnipus-coordination/decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md;
+		// CA ruling 70). audit_failed is only for a failed write: never both.
+		p.warnings = append(p.warnings, packageWarning{Code: packageCodeAuditOff, Message: packageAuditOffMessage})
+	} else if err := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); err != nil { // P4
 		slog.Error("packages: audit of a committed import failed", "staging_id", p.stagingID, "error", err)
 		p.warnings = append(p.warnings, packageWarning{
 			Code:    packageCodeAuditFailed,
@@ -96,12 +107,35 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 	if err := p.journal(omnpkg.JournalDone); err != nil {
 		slog.Warn("packages: write done journal", "staging_id", p.stagingID, "error", err)
 	}
+	// U2g for the agents, for every import (CA ruling 125): after the main
+	// chats and the done journal, before the answer, into the journal's
+	// agent_baselines (p.journal rebuilds the journal, so this step comes
+	// after its last write). The journal items' own baseline is the loop's
+	// (packageKinds.baseline, TakeBaseline), taken only when there are items.
+	p.recordUndoBaseline()
 	if err := p.a.packageRegistry().FinishApply(p.stagingID); err != nil {
 		slog.Warn("packages: delete finished staging", "staging_id", p.stagingID, "error", err)
 	}
 	p.a.forgetPreview(p.stagingID)
 	p.fillResult(&res)
 	writeJSON(w, http.StatusOK, res)
+}
+
+const (
+	// packageCodeAuditOff: no audit logger is available (audit logging off,
+	// or a degraded default-on construction), so the import was not
+	// audited (CA ruling 70).
+	packageCodeAuditOff = "audit_off"
+	// packageAuditOffMessage is a placeholder until the frontend voice check
+	// gives the wording (CA ruling 70).
+	packageAuditOffMessage = "Auditing is off on this install, so this import was not written to the audit log."
+)
+
+// packageAuditOff reports that package operations write no audit entry
+// because no audit logger is available (FR-040); the test seam AuditWrite
+// counts as a logger.
+func (a *restAPI) packageAuditOff() bool {
+	return packageT5.AuditWrite == nil && a.packageAuditLogger() == nil
 }
 
 // publishLive is P1: the one reload that lists the agents, confirmed or not.
@@ -127,7 +161,7 @@ func (p *packageApplyRun) publishLive() bool {
 // failure is the warning main_chat_pending.
 func (p *packageApplyRun) ensureImportedMain(g *packageApplyAgent) {
 	agent := g.plan.Create.Agent
-	ws, err := readWorkspaceFile(p.a.homePath, p.workspaceID)
+	ws, err := readWorkspaceFile(p.a.homePath, g.workspaceID)
 	if err != nil {
 		p.mainChatPending(g, err)
 		return
@@ -137,9 +171,9 @@ func (p *packageApplyRun) ensureImportedMain(g *packageApplyAgent) {
 		return
 	}
 	if packageT5.EnsureMain != nil {
-		err = packageT5.EnsureMain(agent.ID, p.workspaceID)
+		err = packageT5.EnsureMain(agent.ID, g.workspaceID)
 	} else {
-		_, err = p.a.ensureMainSession(p.workspaceID, agent.ID, p.actor)
+		_, err = p.a.ensureMainSession(g.workspaceID, agent.ID, p.actor)
 	}
 	if err != nil {
 		p.mainChatPending(g, err)
@@ -164,6 +198,11 @@ func (p *packageApplyRun) fillResult(res *gen.PackageImportResult) {
 	}
 	res.NeedsSecrets = resized(res.NeedsSecrets, secrets)
 	res.Created = resized(res.Created, len(p.agents))
+	items := make([]gen.PackageItemRow, 0, len(p.rows))
+	for _, r := range p.rows {
+		items = append(items, packageItemRowWire(r))
+	}
+	res.Items = &items
 	n := 0
 	for i, g := range p.agents {
 		for _, s := range g.needsSecrets {
@@ -174,7 +213,7 @@ func (p *packageApplyRun) fillResult(res *gen.PackageImportResult) {
 		res.Created[i].SourceId = g.sourceID
 		res.Created[i].NewId = g.id()
 		res.Created[i].Name = g.plan.Name
-		res.Created[i].WorkspaceId = p.workspaceID
+		res.Created[i].WorkspaceId = g.workspaceID
 	}
 	res.Warnings = resized(res.Warnings, len(p.warnings))
 	for i, wn := range p.warnings {
@@ -188,4 +227,65 @@ func (p *packageApplyRun) fillResult(res *gen.PackageImportResult) {
 			res.Warnings[i].Items = &items
 		}
 	}
+}
+
+// finishKinds runs the kinds' steps after the commit point (S9): every
+// AfterCommit, then the result rows (CA ruling 67), before the answer. An
+// error is a warning, never an undo; its cause goes to the log. The rows are
+// the agents in manifest order, then the kinds' rows, owned rows right after
+// their owner (PackageImportResult.items).
+func (p *packageApplyRun) finishKinds() {
+	ctx := context.WithoutCancel(p.ctx) // committed: a gone client stops nothing
+	acWarnings, acCauses := p.kinds.afterCommit(ctx)
+	baseCauses := p.kinds.baseline(ctx) // after AfterCommit, before the answer (U2g)
+	kindRows, resWarnings, resCauses := p.kinds.results(ctx)
+	for _, err := range append(append(acCauses, baseCauses...), resCauses...) {
+		slog.Warn("packages: a kind step after the commit point failed", "staging_id", p.stagingID, "error", err)
+	}
+	p.warnings = append(p.warnings, warningsFromEngine(acWarnings)...)
+	p.warnings = append(p.warnings, warningsFromEngine(resWarnings)...)
+	rows := make([]omnpkg.ItemRow, 0, len(p.agents)+len(kindRows))
+	for _, g := range p.agents {
+		rows = append(rows, packageAgentRow(g.el, g.plan, g.id(), g.workspaceID))
+	}
+	p.rows = packageResultOrder(append(rows, kindRows...))
+}
+
+// packageResultOrder keeps the rows' order and moves every owned row right
+// after its owner (nested owners included); a row whose owner is not listed
+// stays where it is.
+func packageResultOrder(rows []omnpkg.ItemRow) []omnpkg.ItemRow {
+	listed := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		listed[r.Ref] = true
+	}
+	children := map[string][]omnpkg.ItemRow{}
+	var roots []omnpkg.ItemRow
+	for _, r := range rows {
+		if r.Owner != "" && r.Owner != r.Ref && listed[r.Owner] {
+			children[r.Owner] = append(children[r.Owner], r)
+			continue
+		}
+		roots = append(roots, r)
+	}
+	out := make([]omnpkg.ItemRow, 0, len(rows))
+	var emit func(r omnpkg.ItemRow)
+	emit = func(r omnpkg.ItemRow) {
+		out = append(out, r)
+		kids := children[r.Ref]
+		delete(children, r.Ref) // each owner's rows once, whatever the nesting
+		for _, c := range kids {
+			emit(c)
+		}
+	}
+	for _, r := range roots {
+		emit(r)
+	}
+	for _, r := range rows { // an ownership cycle: never drop a row
+		if kids, ok := children[r.Owner]; ok {
+			delete(children, r.Owner)
+			out = append(out, kids...)
+		}
+	}
+	return out
 }

@@ -113,8 +113,10 @@ func checkSelectionShape(h Host, scope string, sel Selection) error {
 			return selectionErr(SelectionReasonDuplicateRoot, "ref", refText(ref))
 		}
 		seen[ref] = true
+		// Agents come in through agent_ids only: the agent kind (Replace and
+		// Merge on import, CA ruling 156) is never a root type.
 		k, ok := KindOf(ref.Type)
-		if !ok || len(k.Info().OwnerTypes) > 0 {
+		if !ok || ref.Type == ElementTypeAgent || len(k.Info().OwnerTypes) > 0 {
 			return selectionErr(SelectionReasonRootTypeNotExport, "ref", refText(ref))
 		}
 		if ref.Type == ElementTypeSkill && h != nil && h.IsBuiltinSkill(ref.ID) {

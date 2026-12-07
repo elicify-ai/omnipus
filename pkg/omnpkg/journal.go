@@ -60,11 +60,21 @@ const JournalName = "journal.json"
 // as a list of one (IDs). A B2 journal of one agent writes both, so the name
 // the manual recovery steps tell the owner to look for stays.
 type JournalFile struct {
-	State       JournalState `json:"state"`
-	AgentIDs    []string     `json:"new_agent_ids,omitempty"`
-	AgentID     string       `json:"new_agent_id,omitempty"`
-	StagingID   string       `json:"staging_id,omitempty"`
-	WorkspaceID string       `json:"workspace_id,omitempty"`
+	State    JournalState `json:"state"`
+	AgentIDs []string     `json:"new_agent_ids,omitempty"`
+	// AgentSources (CA ruling 95) maps each new agent ID to the agent's
+	// source ID in the bundle, so GET /packages/import/{staging_id} can read
+	// a committed result back after the package itself is gone. Written by
+	// the apply with new_agent_ids; absent on journals written before it.
+	AgentSources map[string]string `json:"agent_source_ids,omitempty"`
+	// AgentBaselines (CA ruling 125) holds every agent's undo baseline (U2g
+	// for the agents), written after the commit and the imported main chats
+	// for every import; part names and hashes only, never content. An agent
+	// without an entry, or with no parts, is kept by person undo.
+	AgentBaselines []AgentBaseline `json:"agent_baselines,omitempty"`
+	AgentID        string          `json:"new_agent_id,omitempty"`
+	StagingID      string          `json:"staging_id,omitempty"`
+	WorkspaceID    string          `json:"workspace_id,omitempty"`
 
 	// Landing 1 base (S8): a version 2 journal also lists every item of every
 	// other kind; agents stay in new_agent_ids. Version is 2 for such a
@@ -122,6 +132,13 @@ type JournalItem struct {
 	// and before the apply answer (U2g); the decide pass compares with it.
 	// It is never recomputed at undo time.
 	Baseline UndoParts `json:"baseline,omitempty"`
+	// Unverified (CA ruling 78) is the sorted paths, relative to the item's
+	// folder, listed through RunContext.KeepUnverified during an undo, or by
+	// a refused memory create that added nothing (B5-14, ruling 131):
+	// possibly created by the import, never
+	// proven, kept and never removed. Saved when listed, so every later
+	// start still reports them (unverified_addition:<ref>/<path>).
+	Unverified []string `json:"unverified,omitempty"`
 	// KeptReason is why person undo kept the item (an UndoKept* value), set
 	// together with state kept. It feeds kept_items[].reason.
 	KeptReason string `json:"kept_reason,omitempty"`
@@ -162,6 +179,17 @@ const (
 	ItemStateKept   = "kept"
 	ItemStateUndone = "undone"
 )
+
+// AgentBaseline is one agent's undo baseline in the journal (CA ruling 125):
+// its IDs and name for the answer rows and the footprint parts (part name to
+// hash) taken after the commit. Parts nil means no baseline: person undo
+// keeps the agent (final_state_not_recorded).
+type AgentBaseline struct {
+	NewID    string    `json:"new_id"`
+	SourceID string    `json:"source_id"`
+	Name     string    `json:"name"`
+	Parts    UndoParts `json:"parts,omitempty"`
+}
 
 // NewImportJournal is the B2 journal of an import of ids (manifest order) into
 // workspace wsID.

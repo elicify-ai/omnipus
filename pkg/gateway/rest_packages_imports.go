@@ -1,10 +1,11 @@
 package gateway
 
 // rest_packages_imports.go: GET /api/v1/packages/imports (listPackageImports,
-// epic #1094 landing 1, CA ruling on wireframe Q2): the imports still inside
-// the 7 days "Undo this import" is offered, newest first, so the Import page
-// finds a finished import from a new tab or another browser. Reads the
-// journals under the staging root; writes nothing. Registered in the
+// epic #1094 landing 1, CA ruling on wireframe Q2): the committed imports the
+// staging root still holds, newest first, each with its server-derived state
+// (committed, expired, applying, undone, partly_undone; CA rulings 79, 80,
+// 81), so the Import page finds a finished import from a new tab or another
+// browser. Reads the journals under the staging root; writes nothing. Registered in the
 // local-mode package routes under adminWrap (auth, refused in bypass mode).
 
 import (

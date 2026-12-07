@@ -70,6 +70,7 @@ func packageAPI(t *testing.T) *restAPI {
 	t.Helper()
 	api := newTestRestAPIWithHome(t)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
+	t.Setenv("OMNIPUS_HOME", api.homePath)
 	// ARCH-RULING-T5-A-D: the harness uses the reconciled ceiling. Seeded agents
 	// ride it. There is no per-agent backfill and no production bypass.
 	cfg := api.agentLoop.GetConfig()
@@ -119,13 +120,27 @@ func packageRouteMux(t *testing.T, api *restAPI) *http.ServeMux {
 	return mux
 }
 
+// packageDeadlineRecorder supplies connection capabilities for route tests, not
+// deadline enforcement (CA ruling 144a). Real-server tests cover deadline timing;
+// unsupported-connection tests deliberately keep a plain ResponseRecorder.
+type packageDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+}
+
+func newPackageDeadlineRecorder() *packageDeadlineRecorder {
+	return &packageDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+}
+
+func (*packageDeadlineRecorder) SetReadDeadline(time.Time) error  { return nil }
+func (*packageDeadlineRecorder) SetWriteDeadline(time.Time) error { return nil }
+
 // serveRegisteredPackage sends req through that registrar. The config snapshot
 // is what withAuth reads; the bearer on req is the test token.
 func serveRegisteredPackage(t *testing.T, api *restAPI, req *http.Request) packageHTTP {
 	t.Helper()
 	cfg := api.agentLoop.GetConfig()
 	req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	packageRouteMux(t, api).ServeHTTP(w, req)
 	return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 }

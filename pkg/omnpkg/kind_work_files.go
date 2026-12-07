@@ -6,33 +6,158 @@ package omnpkg
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
+	"os"
 	"path"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 // The base S6 no-follow capture the workspace kinds read through (BE2's
-// stable_read.go): a component-by-component open that never follows a link
-// and never opens a link's target. Until BE2's functions land these answer
-// not_built; they are package variables only so tests can supply a reader.
+// stable_read.go): a component-by-component open from the install home that
+// never follows a link and never opens a link's target (D6-4). They are
+// package variables only so tests can supply a reader.
 var (
 	// workspaceReadMeta returns the bytes of the bounded metadata file at
 	// rel (home-relative, slash-separated).
-	workspaceReadMeta = func(h Host, rel string) ([]byte, error) { return nil, newErr(CodeNotBuilt) }
+	workspaceReadMeta = readWorkspaceMeta
 	// workspaceListDir lists the folder at rel without following links.
-	workspaceListDir = func(h Host, rel string) ([]fs.DirEntry, error) { return nil, newErr(CodeNotBuilt) }
+	workspaceListDir = listWorkspaceDir
 	// workspaceCaptureFile captures the file at rel (home-relative) as the
 	// bundle file pkgPath (CaptureFileIn(h, home, rel, pkgPath, mode)).
-	workspaceCaptureFile = func(h Host, rel, pkgPath string, mode int64) (BundleFile, error) {
-		return BundleFile{}, newErr(CodeNotBuilt)
-	}
+	workspaceCaptureFile = captureWorkspaceFile
 	// workspaceCaptureBytes is CaptureBytes (base S6).
 	workspaceCaptureBytes = CaptureBytes
 )
+
+// withHomeRoot runs fn on a handle of the install home. The handle only
+// anchors the no-follow walk of the base reader; it is not the protection.
+func withHomeRoot(h Host, fn func(root *os.Root) error) error {
+	root, err := os.OpenRoot(h.Home())
+	if err != nil {
+		return fmt.Errorf("omnpkg: open install home: %w", err)
+	}
+	defer root.Close()
+	return fn(root)
+}
+
+// workFileRefusal is the refusal of a work or knowledge file that turned
+// into a link, a special file or a changing file after it was listed:
+// workspace_not_exportable reason file_changed naming the file (D6-4 b,
+// B6W-04).
+func workFileRefusal(rel string) StableReadOptions {
+	return StableReadOptions{
+		Code:     CodeWorkspaceNotExportable,
+		File:     workFileName(rel),
+		MaxBytes: workPayloadMaxBytes,
+		Detail:   []string{"reason", WorkspaceReasonFileChanged},
+	}
+}
+
+// workFileName is rel inside work/ (workspaces/<id>/work/<name>), or rel
+// itself when it is not inside a work tree.
+func workFileName(rel string) string {
+	parts := strings.SplitN(rel, "/", 4)
+	if len(parts) >= 3 && parts[0] == "workspaces" && parts[2] == "work" {
+		if len(parts) == 3 {
+			return "."
+		}
+		return parts[3]
+	}
+	return rel
+}
+
+// readWorkspaceMeta reads a record, delegation store or AGENT.md through
+// ReadStableIn with the metadata cap (D6-15). An absent file is
+// fs.ErrNotExist. An AGENT.md over its cap is ErrInstructionsTooLarge, so
+// the export answers instructions_too_large rather than unreadable.
+func readWorkspaceMeta(h Host, rel string) ([]byte, error) {
+	limit := int64(workspaceMetaMaxBytes)
+	instructions := path.Base(rel) == workspaceInstrName
+	if instructions {
+		limit = workspaceInstrMaxBytes
+	}
+	var data []byte
+	present := false
+	err := withHomeRoot(h, func(root *os.Root) error {
+		var rerr error
+		present, rerr = ReadStableIn(root, rel, StableReadOptions{File: rel, MaxBytes: limit}, func(r io.Reader) error {
+			b, err := io.ReadAll(r)
+			data = b
+			return err
+		})
+		return rerr
+	})
+	if err != nil {
+		var pe *PackageError
+		if instructions && errors.As(err, &pe) && pe.Detail["check"] == CheckTooLarge {
+			return nil, fmt.Errorf("%w: %w", workspace.ErrInstructionsTooLarge, err)
+		}
+		return nil, err
+	}
+	if !present {
+		return nil, fmt.Errorf("omnpkg: %s: %w", rel, fs.ErrNotExist)
+	}
+	return data, nil
+}
+
+// listWorkspaceDir lists rel through ListDirIn. A missing folder is
+// fs.ErrNotExist; a folder of rel that is a link is refused file_changed.
+func listWorkspaceDir(h Host, rel string) ([]fs.DirEntry, error) {
+	var entries []RootedEntry
+	err := withHomeRoot(h, func(root *os.Root) error {
+		var lerr error
+		entries, lerr = ListDirIn(root, rel, workFileRefusal(rel))
+		return lerr
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fs.DirEntry, len(entries))
+	for i, e := range entries {
+		out[i] = rootedDirEntry{e}
+	}
+	return out, nil
+}
+
+// captureWorkspaceFile captures the work or knowledge file rel through
+// CaptureFileInOpts with the common 2 GiB payload cap (LJ3-07).
+func captureWorkspaceFile(h Host, rel, pkgPath string, mode int64) (BundleFile, error) {
+	var bf BundleFile
+	err := withHomeRoot(h, func(root *os.Root) error {
+		var cerr error
+		bf, cerr = CaptureFileInOpts(h, root, rel, pkgPath, mode, workFileRefusal(rel))
+		return cerr
+	})
+	return bf, err
+}
+
+// rootedDirEntry is a RootedEntry as an fs.DirEntry. Its type is the
+// entry's own, never its target's.
+type rootedDirEntry struct{ e RootedEntry }
+
+func (d rootedDirEntry) Name() string               { return d.e.Name }
+func (d rootedDirEntry) IsDir() bool                { return d.e.Mode.IsDir() }
+func (d rootedDirEntry) Type() fs.FileMode          { return d.e.Mode.Type() }
+func (d rootedDirEntry) Info() (fs.FileInfo, error) { return rootedFileInfo(d), nil }
+
+// rootedFileInfo is the fs.FileInfo of a listed entry: name, size and mode
+// as listed; no modification time is known.
+type rootedFileInfo rootedDirEntry
+
+func (i rootedFileInfo) Name() string       { return i.e.Name }
+func (i rootedFileInfo) Size() int64        { return i.e.Size }
+func (i rootedFileInfo) Mode() fs.FileMode  { return i.e.Mode }
+func (i rootedFileInfo) ModTime() time.Time { return time.Time{} }
+func (i rootedFileInfo) IsDir() bool        { return i.e.Mode.IsDir() }
+func (i rootedFileInfo) Sys() any           { return nil }
 
 // workPayloadMaxBytes is the one per-file cap of work and knowledge files
 // (D6-15, LJ3-07: 2 GiB).
@@ -163,7 +288,7 @@ func (workFilesKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		capt.Elements = append(capt.Elements, BundleElement{Element: el, Files: files})
 		capt.LeftOut = append(capt.LeftOut, workLeftOutRows(el.Ref, tree.LeftOut)...)
 		capt.Rows = append(capt.Rows, ItemRow{
-			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: "work files", SourceID: ref.ID,
+			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: "Work files", SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
 			FileCount: len(files), Counts: map[string]int{"files": len(files)},
 		})
@@ -325,7 +450,7 @@ func (workFilesKind) Publish(context.Context, Host, *JournalItem) error { return
 
 // Undo removes only what the item's done receipts name (D6-12, B6R-05).
 func (workFilesKind) Undo(_ context.Context, h Host, it JournalItem) error {
-	return undoWorkItem(h, it)
+	return undoFileItem(h, it)
 }
 
 // Present is the item state after the last done chunk (D6-13).

@@ -48,7 +48,7 @@ properties:
   exclude:
     type: array
     maxItems: 500
-    description: Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts.
+    description: Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68).
     items:
       $ref: './PackageElementRef.yaml'
       x-go-type: PackageElementRef

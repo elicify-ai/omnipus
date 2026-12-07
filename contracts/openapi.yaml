@@ -7881,7 +7881,7 @@ paths:
     post:
       operationId: applyPackageImport
       summary: Apply a staged package import
-      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is always added as new. Replace and merge take the plan_digest of the preview for the same mode and decisions (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed) and need the X-Reauth-Token header (403 before any write; the staged upload stays ready); a target edited since the plan undoes the import (409 target_changed).
+      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
 
         '
       tags:
@@ -7910,12 +7910,6 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
-        '403':
-          description: The password confirmation (X-Reauth-Token) for replace or merge was refused (reauth_required). Nothing was written; the staged upload stays ready.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Staging unknown, expired or used (staging_not_found), or the workspace is unknown (workspace_not_found).
           content:
@@ -7968,8 +7962,8 @@ paths:
         first. Every item the import added is removed and every item it
         replaced or merged into is put back; an item changed after the import
         is kept and listed (kept_items). There is no per-item undo and no
-        request body. Needs the X-Reauth-Token header (403 before any
-        change). Only one apply or undo runs at a time. Offered for 7
+        request body. No password is asked (founder, 4 Dec 2026). Each Undo
+        outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7
         days after the import (founder Q139); after that the import is
         unknown here (404).
       tags:
@@ -7990,12 +7984,6 @@ paths:
                 $ref: '#/components/schemas/PackageImportUndoResult'
         '401':
           $ref: '#/components/responses/401Unauthorized'
-        '403':
-          description: The password confirmation (X-Reauth-Token) was refused (reauth_required). Nothing was changed.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: The import is unknown, or older than 7 days (import_not_found).
           content:

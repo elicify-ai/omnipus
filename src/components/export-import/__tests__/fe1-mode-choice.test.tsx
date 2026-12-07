@@ -27,7 +27,7 @@ describe('ModeChoice — three modes on the RadioGroup', () => {
     expect(screen.getByText("Keep what you have and add the bundle's items next to it, with new names.")).toBeInTheDocument()
     expect(
       screen.getByText(
-        "Update your items with the bundle's settings and instructions. Notes, files, team members and lists are added to. A skill's files and an MCP server's settings are replaced as a whole.",
+        "Update your items with the bundle's settings and instructions. Notes, team members and lists are added to. Work files are added; one at the same place as yours is overwritten, after a warning. A skill's files and an MCP server's settings are replaced as a whole.",
       ),
     ).toBeInTheDocument()
     expect(screen.getByText('Only add what is missing. Nothing you have is changed or removed.')).toBeInTheDocument()

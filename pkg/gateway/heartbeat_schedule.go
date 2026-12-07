@@ -262,9 +262,8 @@ func releaseHeartbeatJobsForWorkspace(cs *cron.CronService, workspaceID string) 
 	if cs == nil {
 		return
 	}
-	prefix := heartbeatJobNamePrefix + workspaceID + ":"
 	for _, j := range cs.ListJobs(true) {
-		if !strings.HasPrefix(j.Name, prefix) {
+		if !heartbeatJobOfWorkspace(j.Name, workspaceID) {
 			continue
 		}
 		if !cs.RemoveJob(j.ID) {

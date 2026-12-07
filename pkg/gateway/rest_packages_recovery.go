@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 )
@@ -38,10 +39,25 @@ import (
 // through the one shared session store of home (agent.SharedSessionStoreFor),
 // opened on first need before the roster and HTTP (B2A-16; Chief Architect
 // ruling option (a)).
+//
+// The undo of an item that may be live runs through one boot Host per
+// journal (newBootPackageHost, CA rulings 110, 116) over cfg, the boot
+// config object, which its config writer changes together with config.json.
+// opts name the config file (default home/config.json) and the credential
+// store (default none).
 func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
-	auditWrite func(outcome, agentID, stagingID, message string) error,
+	auditWrite packageRecoveryAuditWrite, opts ...bootRecoveryOption,
 ) {
-	recoverImportsWith(ctx, home, cfg, auditWrite, func() (systools.AgentSessionStore, error) {
+	deps := packageHostDeps{
+		home:       home,
+		configPath: filepath.Join(home, "config.json"),
+		config:     func() *config.Config { return cfg },
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	deps.configWriter = bootConfigWriter(deps.configPath, cfg)
+	recoverImportsWith(ctx, 1, home, cfg, deps, auditWrite, func() (systools.AgentSessionStore, error) {
 		store, err := agent.SharedSessionStoreFor(cfg)
 		if err != nil {
 			return nil, err
@@ -50,17 +66,32 @@ func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
 	})
 }
 
-// recoverImportsWith is bootRecoverImports with the session store the removal
-// of a published agent uses.
-func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
-	auditWrite func(outcome, agentID, stagingID, message string) error,
+// bootRecoveryOption names a boot store of bootRecoverImports.
+type bootRecoveryOption func(*packageHostDeps)
+
+// withBootConfigPath names the config file the boot config was loaded from.
+func withBootConfigPath(path string) bootRecoveryOption {
+	return func(d *packageHostDeps) { d.configPath = path }
+}
+
+// withBootCredentials names the unlocked boot credential store.
+func withBootCredentials(store *credentials.Store) bootRecoveryOption {
+	return func(d *packageHostDeps) { d.creds = store }
+}
+
+// recoverImportsWith is bootRecoverImports with the recovery pass (1 before
+// the roster, 2 before the listener; CA ruling 119), the Host deps of the
+// undo (without journal folder and run, which HostFor adds per journal) and
+// the session store the removal of a published agent uses.
+func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.Config,
+	hostDeps packageHostDeps, auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
 ) {
-	ops := &packageRecoveryOps{home: home, cfg: cfg, auditWrite: auditWrite, sessions: sessions}
+	ops := &packageRecoveryOps{pass: pass, home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
 	for _, err := range rep.Errors {
-		slog.Error("packages: start-up recovery step failed; it runs again at the next start", "error", err)
+		slog.Error("packages: start-up recovery step failed; it runs again at the next start", "pass", pass, "error", err)
 	}
 	// WARN when recovery finished or rolled back an import: the shipped
 	// gateway.log_level is warn, and an operator must see that an interrupted
@@ -70,7 +101,7 @@ func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
 		level = slog.LevelWarn
 	}
 	if n := len(rep.Finished) + len(rep.RolledBack) + len(rep.OrphansRemoved) + len(rep.Failed); n > 0 {
-		slog.Log(ctx, level, "packages: start-up recovery", "finished", rep.Finished, "rolled_back", rep.RolledBack,
+		slog.Log(ctx, level, "packages: start-up recovery", "pass", pass, "finished", rep.Finished, "rolled_back", rep.RolledBack,
 			"orphans_removed", rep.OrphansRemoved, "failed", rep.Failed)
 	}
 }
@@ -79,13 +110,32 @@ func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
 // (FR-062). It returns an error only when ctx is already done; a recovery
 // failure never aborts boot.
 func (a *restAPI) recoverImportsBeforeRoster(ctx context.Context) error {
+	return a.recoverImportsPass(ctx, 1)
+}
+
+// recoverImportsBeforeListener is start-up recovery pass 2 (CA rulings 115
+// and 119; spec-b6 RQ2, BASE J3): once, after the gateway services and the
+// REST API exist and before the HTTP listener accepts a request, the same
+// recovery runs again with the running gateway, over every journal still
+// unfinished after pass 1. A step that answered ErrNeedsRunningGateway at
+// boot (a workspace delete, for example) can run now; a journal that fails
+// again stays rollback_incomplete for the next start. There is no third
+// pass. It never fails boot.
+func (a *restAPI) recoverImportsBeforeListener(ctx context.Context) {
+	if err := a.recoverImportsPass(ctx, 2); err != nil {
+		slog.Warn("packages: start-up recovery pass 2 did not run", "error", err)
+	}
+}
+
+// recoverImportsPass runs one start-up recovery pass on this gateway's home
+// with the running gateway's Host deps. It returns an error only when ctx is
+// already done.
+func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), func(outcome, agentID, stagingID, message string) error {
-		return a.packageAudit("recovery", "", agentID, map[string]string{
-			"outcome": outcome, "staging_id": stagingID, "message": message,
-		})
+	recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
+		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
 			return store, nil
@@ -107,13 +157,37 @@ func (a *restAPI) bootImportsThenRoster(ctx context.Context) ([]string, error) {
 // packageRecoveryOps is omnpkg.RecoveryOps over the agent store, the shared
 // workspace join/leave and the audit log.
 type packageRecoveryOps struct {
-	home       string
-	cfg        *config.Config
-	auditWrite func(outcome, agentID, stagingID, message string) error
+	// pass is the start-up recovery pass: 1 before the roster, 2 before the
+	// listener (CA ruling 119).
+	pass int
+	home string
+	cfg  *config.Config
+	// hostDeps are the deps of the Host HostFor builds per journal.
+	hostDeps packageHostDeps
+	// hosts are the Hosts HostFor built, by staging ID, for the
+	// credentials_deleted field of the audit entry (CA ruling 114).
+	hosts      map[string]*packageHost
+	auditWrite packageRecoveryAuditWrite
 	logger     *audit.Logger // opened on first use when auditWrite is nil and audit is on
 	// sessions returns the one shared session store, for removing an agent an
 	// unfinished import already published (B2A-16).
 	sessions func() (systools.AgentSessionStore, error)
+}
+
+var _ omnpkg.RecoveryHosts = (*packageRecoveryOps)(nil)
+
+// HostFor is the Host for the undo of the journal in dir (CA ruling 116):
+// the Host deps of o with dir as the journal folder and one new RunContext.
+func (o *packageRecoveryOps) HostFor(dir string) omnpkg.Host {
+	deps := o.hostDeps
+	deps.journalDir = dir
+	deps.run = &omnpkg.RunContext{}
+	h := newBootPackageHost(deps)
+	if o.hosts == nil {
+		o.hosts = map[string]*packageHost{}
+	}
+	o.hosts[filepath.Base(dir)] = h
+	return h
 }
 
 func (o *packageRecoveryOps) store() *agentstore.Store { return agentstore.New(o.home) }
@@ -225,19 +299,49 @@ func (o *packageRecoveryOps) PendingIDs() ([]string, error) {
 	return ids, nil
 }
 
-func (o *packageRecoveryOps) Audit(outcome, agentID, stagingID, message string) {
-	err := o.writeAudit(outcome, agentID, stagingID, message)
+// Audit writes the one recovery audit entry (J3) with the named leftovers
+// in details.leftovers, capped by ListLeftovers, and their full number in
+// details.leftover_count (CA rulings 105, 109, 80). No leftovers add
+// neither key.
+func (o *packageRecoveryOps) Audit(outcome, agentID, stagingID, message string, leftovers []string) {
+	listed, count := omnpkg.ListLeftovers(leftovers)
+	err := o.writeAudit(agentID, outcome, stagingID, message, listed, count)
 	if err != nil {
 		slog.Error("packages: audit of a recovered import failed", "agent_id", agentID, "staging_id", stagingID, "error", err)
 	}
 }
 
-func (o *packageRecoveryOps) writeAudit(outcome, agentID, stagingID, message string) error {
+// packageRecoveryAuditWrite writes one recovery audit entry for agentID
+// with the given details (outcome, staging_id, message, and the leftovers
+// when there are any).
+type packageRecoveryAuditWrite func(agentID string, fields map[string]any) error
+
+func (o *packageRecoveryOps) writeAudit(agentID, outcome, stagingID, message string, listed []string, count int) error {
+	fields := map[string]any{"outcome": outcome, "staging_id": stagingID, "message": message}
+	if count > 0 {
+		fields["leftovers"], fields["leftover_count"] = append([]string{}, listed...), count
+	}
+	// CA ruling 119: an entry written by pass 2 says so.
+	if o.pass == 2 {
+		fields["pass"] = 2
+	}
+	// CA ruling 114: the credentials this recovery's undo deleted, names only.
+	if names := o.hosts[stagingID].credentialsDeleted(); names != "" {
+		fields["credentials_deleted"] = names
+	}
 	if o.auditWrite != nil {
-		return o.auditWrite(outcome, agentID, stagingID, message)
+		return o.auditWrite(agentID, fields)
 	}
 	if packageT5.AuditWrite != nil {
-		return packageT5.AuditWrite("recovery", map[string]string{"outcome": outcome, "staging_id": stagingID})
+		seam := map[string]any{"outcome": outcome, "staging_id": stagingID}
+		if count > 0 {
+			seam["leftovers"], seam["leftover_count"] = fields["leftovers"], count
+		}
+		strs, err := packageAuditStrings(seam)
+		if err != nil {
+			return err
+		}
+		return packageT5.AuditWrite("recovery", strs)
 	}
 	if o.cfg == nil || !o.cfg.Sandbox.AuditLog {
 		// Audit logging is off (ARCH-RULING-T5-A-D, Decision D): no entry.
@@ -253,9 +357,7 @@ func (o *packageRecoveryOps) writeAudit(outcome, agentID, stagingID, message str
 		}
 		o.logger = l
 	}
-	return writePackageAuditEntry(o.logger, "recovery", "", agentID, map[string]string{
-		"outcome": outcome, "staging_id": stagingID, "message": message,
-	})
+	return writePackageAuditDetails(o.logger, "recovery", "", agentID, fields)
 }
 
 func (o *packageRecoveryOps) close() {

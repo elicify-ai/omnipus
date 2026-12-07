@@ -5,18 +5,24 @@ package omnpkg
 // the workspace-kinds lane (BE4). This file holds the Plan: matching (Replace
 // and Merge, never the default workspace), the name allocator, the members,
 // settings and lines as they will be written here, and the items of phases
-// 10, 30 and 60. Write, Undo and Present follow in the next commits of the
-// lane; until then they answer not_built.
+// 10, 30 and 60; Write of the three phases with the Replace and Merge
+// before-images, and Present. Undo is in kind_workspace_import_undo.go.
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
@@ -318,7 +324,7 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 		m.choices = cands
 	}
 	mode := run.Mode
-	if (mode != ItemActionReplace && mode != ItemActionMerge) || len(cands) == 0 {
+	if mode != ItemActionReplace && mode != ItemActionMerge {
 		return m, nil
 	}
 	d, decided := run.Decisions[ref]
@@ -328,6 +334,8 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 	if decided && d.Action != "" && d.Action != mode {
 		return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "action_not_in_mode")
 	}
+	// CA ruling 147: a target_id that is not a candidate is refused, also
+	// when there are no candidates; only a row without one adds.
 	var pick *ItemTargetChoice
 	switch {
 	case decided && d.TargetID != "":
@@ -339,6 +347,8 @@ func matchWorkspace(run *RunContext, ref, name string, all []workspace.Workspace
 		if pick == nil {
 			return m, newErr(CodeTargetNotAllowed, "ref", ref, "target_id", d.TargetID, "reason", "not_a_candidate")
 		}
+	case len(cands) == 0:
+		return m, nil
 	case len(cands) == 1:
 		pick = &cands[0]
 	default:
@@ -500,15 +510,345 @@ func (workspaceKind) Plan(_ context.Context, h Host, els []ManifestElement, payl
 	return kp, nil
 }
 
-func (workspaceKind) Write(context.Context, Host, *JournalItem, PayloadSource) error {
-	return newErr(CodeNotBuilt)
+// wsBundleOf reads the bundle workspace an item names.
+func wsBundleOf(it *JournalItem, payload PayloadSource) (wsBundle, error) {
+	src, ok := strings.CutPrefix(it.Ref, ElementTypeWorkspace+":")
+	if !ok || src == "" {
+		return wsBundle{}, fmt.Errorf("omnpkg: %s: not a workspace ref", it.Ref)
+	}
+	return readWorkspaceBundle(ManifestElement{Type: ElementTypeWorkspace, SourceID: src, Ref: it.Ref}, payload)
+}
+
+// wsRefuse ends a step that wrote nothing: the item is refused and the step
+// fails with target_changed (the whole import is undone, CA ruling 1).
+func wsRefuse(h Host, it *JournalItem, reason string) error {
+	it.State = ItemStateRefused
+	refusal := newErr(CodeTargetChanged, "target", it.Target, "reason", reason)
+	if err := h.Checkpoint(it); err != nil {
+		return errors.Join(refusal, err)
+	}
+	return refusal
+}
+
+// Write runs the item's phase step (D6-10, B6R-02, B6R-03). The settings
+// and the team are derived again from the bundle and must equal what the
+// plan showed (Fingerprint), so the import writes what the person saw.
+func (workspaceKind) Write(ctx context.Context, h Host, it *JournalItem, payload PayloadSource) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ok, _ := SafeFileName(it.Target); !ok {
+		return fmt.Errorf("omnpkg: %s: unsafe workspace id %q", it.Ref, it.Target)
+	}
+	if it.Phase == PhaseBeforeAgents {
+		return writeWorkspaceFolder(h, it)
+	}
+	b, err := wsBundleOf(it, payload)
+	if err != nil {
+		return err
+	}
+	team, err := resolveTeam(h, b, payload)
+	if err != nil {
+		return err
+	}
+	switch it.Phase {
+	case PhaseWorkspace:
+		return writeWorkspaceSettings(h, it, b, team)
+	case PhaseLast:
+		if wsTeamFingerprint(team) != it.Fingerprint {
+			return wsRefuse(h, it, "team_not_planned")
+		}
+		return writeWorkspaceTeam(h, it, team)
+	}
+	return fmt.Errorf("omnpkg: %s: no workspace step in phase %d", it.Ref, it.Phase)
+}
+
+// writeWorkspaceFolder is the phase-10 item of a new workspace (D6-10,
+// B6W-12): the exclusive creation of workspaces/<new>/; an existing folder
+// is a step failure (the minted ID is never shared). No lock: nothing can
+// reach the folder of a minted ID (P1).
+func writeWorkspaceFolder(h Host, it *JournalItem) error {
+	if it.Action != ItemActionAdd {
+		return fmt.Errorf("omnpkg: %s: phase 10 is only for a new workspace", it.Ref)
+	}
+	dir := workspace.WorkspaceDir(h.Home(), it.Target)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return fmt.Errorf("omnpkg: %s: workspaces folder: %w", it.Ref, err)
+	}
+	it.State = ItemStateApplying
+	if err := h.Checkpoint(it); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("omnpkg: %s: reserve workspace folder: %w", it.Ref, err)
+	}
+	it.State = ItemStateWritten
+	return h.Checkpoint(it)
+}
+
+// wsBeforeName names the before-image of a phase item: one private file.
+func wsBeforeName(it *JournalItem) string { return wsReceiptsName(it.Ref, it.Phase) + ".before" }
+
+// writeWorkspaceBefore writes the exact bytes of the target (record,
+// delegation store, instructions) as the item's before-image (base W3,
+// B6R-02) while the caller holds LockID(target). An image named in the
+// item (a resumed step) is kept; a file left by a crash before its name was
+// checkpointed is replaced, as the step has not written anything yet.
+func writeWorkspaceBefore(h Host, it *JournalItem) error {
+	if it.Before != "" {
+		return nil
+	}
+	raw, err := workspace.ReadRawLocked(h.Home(), it.Target)
+	if err != nil {
+		return fmt.Errorf("omnpkg: %s: read before-image: %w", it.Ref, err)
+	}
+	name := wsBeforeName(it)
+	p := h.Run().Private
+	if p == nil {
+		return errReceiptsUnnamed
+	}
+	if err := p.Remove(name); err != nil {
+		return fmt.Errorf("omnpkg: %s: before-image: %w", it.Ref, err)
+	}
+	if err := writePrivateJSON(p, name, raw); err != nil {
+		return fmt.Errorf("omnpkg: %s: write before-image: %w", it.Ref, err)
+	}
+	it.Before = name
+	return nil
+}
+
+// writeWorkspaceSettings is the phase-30 item (D6-10, B6W-13, B6R-02, B8
+// W-02, W-06), in one LockID hold: a new workspace gets its instructions,
+// then its record (core team = kept built-ins with their settings,
+// heartbeats off; no lines); Replace writes the before-image, then
+// description, status and instructions (name kept); Merge only checks. The
+// combined revision afterwards is chain link 1 (D6-11), kept as
+// WrittenFingerprint.
+func writeWorkspaceSettings(h Host, it *JournalItem, b wsBundle, team wsTeam) error {
+	home := h.Home()
+	unlock := workspace.LockID(it.Target)
+	defer unlock()
+	switch it.Action {
+	case ItemActionAdd:
+		if workspace.Exists(home, it.Target) {
+			return fmt.Errorf("omnpkg: %s: a record with the new ID %s exists", it.Ref, it.Target)
+		}
+		all, err := installWorkspaces(home)
+		if err != nil {
+			return err
+		}
+		names := make([]string, 0, len(all))
+		for _, w := range all {
+			names = append(names, w.Name)
+		}
+		name, _, err := ResolveWorkspaceName(b.rec.Name, names)
+		if err != nil {
+			return err
+		}
+		if wsSettingsFingerprint(name, b.rec.Description, b.rec.Status, b.instr) != it.Fingerprint {
+			return wsRefuse(h, it, "name_changed")
+		}
+		it.State = ItemStateApplying
+		if err := h.Checkpoint(it); err != nil {
+			return err
+		}
+		if err := workspace.WriteInstructions(home, it.Target, b.instr); err != nil {
+			return err
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		rec := workspace.Workspace{
+			ID: it.Target, Name: name, Description: b.rec.Description, Status: b.rec.Status,
+			CoreTeam: append([]string(nil), team.builtins...), Owner: h.Actor(),
+			CreatedAt: now, UpdatedAt: now,
+		}
+		for _, id := range team.builtins {
+			if mc, ok := team.configs[id]; ok {
+				if rec.MemberConfigs == nil {
+					rec.MemberConfigs = map[string]workspace.MemberConfig{}
+				}
+				rec.MemberConfigs[id] = mc
+			}
+		}
+		if err := workspace.SaveRecord(home, rec); err != nil {
+			return err
+		}
+	case ItemActionReplace, ItemActionMerge:
+		st, err := workspace.ReadImportStateLocked(home, it.Target)
+		if err != nil || st.Combined != it.TargetRevision {
+			return wsRefuse(h, it, "target_changed")
+		}
+		if wsSettingsFingerprint(st.Workspace.Name, b.rec.Description, b.rec.Status, b.instr) != it.Fingerprint {
+			return wsRefuse(h, it, "target_changed")
+		}
+		if it.Action == ItemActionMerge {
+			it.WrittenFingerprint, it.State = st.Combined, ItemStateUnchanged
+			return h.Checkpoint(it)
+		}
+		if err := writeWorkspaceBefore(h, it); err != nil {
+			return err
+		}
+		it.State = ItemStateApplying
+		if err := h.Checkpoint(it); err != nil {
+			return err
+		}
+		w := st.Workspace
+		w.Description, w.Status = b.rec.Description, b.rec.Status
+		w.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		if err := workspace.WriteInstructions(home, it.Target, b.instr); err != nil {
+			return err
+		}
+		if err := workspace.SaveRecord(home, w); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("omnpkg: %s: unknown action %q", it.Ref, it.Action)
+	}
+	after, err := workspace.ReadImportStateLocked(home, it.Target)
+	if err != nil {
+		return err
+	}
+	it.WrittenFingerprint, it.State = after.Combined, ItemStateWritten
+	return h.Checkpoint(it)
+}
+
+// writeWorkspaceTeam is the last item (D6-10, D6-11, D6-14, B6W-15,
+// B6R-03, B8 W-03), in one LockID hold: compare the last chain revision
+// (TargetRevision, filled by the loop: request R5), then for a new
+// workspace write all members, settings and the remapped lines as the
+// whole graph; for an existing one write the before-image and add only
+// the missing members (with their settings) and lines, one done receipt
+// each. The combined revision afterwards is the final chain revision.
+func writeWorkspaceTeam(h Host, it *JournalItem, team wsTeam) error {
+	home := h.Home()
+	unlock := workspace.LockID(it.Target)
+	defer unlock()
+	st, err := workspace.ReadImportStateLocked(home, it.Target)
+	if err != nil || it.TargetRevision == "" || st.Combined != it.TargetRevision {
+		return wsRefuse(h, it, "team_changed")
+	}
+	w := st.Workspace
+	members := append([]string(nil), w.CoreTeam...)
+	var added []string
+	for _, id := range team.members {
+		if !slices.Contains(members, id) {
+			members = append(members, id)
+			added = append(added, "member:"+id)
+		}
+	}
+	configs := maps.Clone(w.MemberConfigs)
+	if configs == nil {
+		configs = map[string]workspace.MemberConfig{}
+	}
+	lines := team.lines
+	if it.Action == ItemActionAdd {
+		maps.Copy(configs, team.configs)
+	} else {
+		for _, id := range team.members {
+			if mc, ok := team.configs[id]; ok && !slices.Contains(w.CoreTeam, id) {
+				configs[id] = mc
+			}
+		}
+		lines = append([]workspace.DelegationEdge(nil), st.Delegation...)
+		for _, e := range team.lines {
+			if !slices.ContainsFunc(lines, func(x workspace.DelegationEdge) bool { return x.FromAgent == e.FromAgent && x.ToAgent == e.ToAgent }) {
+				lines = append(lines, e)
+				added = append(added, "line:"+e.FromAgent+">"+e.ToAgent)
+			}
+		}
+		if len(added) == 0 {
+			it.WrittenFingerprint, it.State = st.Combined, ItemStateUnchanged
+			return h.Checkpoint(it)
+		}
+	}
+	if err = workspace.ValidateMemberConfigs(members, configs, h.Workspaces().IsWorkerAgent); err != nil {
+		return newErr(CodeInvalidElement, "ref", it.Ref, "reason", "member_configs")
+	}
+	teamSet := map[string]bool{}
+	for _, id := range members {
+		teamSet[id] = true
+	}
+	kept, err := h.Workspaces().ValidateDelegation(teamSet, lines)
+	if err != nil || len(kept) != len(lines) {
+		return newErr(CodeInvalidElement, "ref", it.Ref, "reason", "delegation")
+	}
+	rl := h.Run().Receipts(it)
+	if it.Action != ItemActionAdd {
+		if err = writeWorkspaceBefore(h, it); err != nil {
+			return err
+		}
+		if err = rl.Plan(added); err != nil {
+			return err
+		}
+	}
+	it.State = ItemStateApplying
+	if err = h.Checkpoint(it); err != nil {
+		return err
+	}
+	w.CoreTeam = members
+	w.MemberConfigs = configs
+	if len(configs) == 0 {
+		w.MemberConfigs = nil
+	}
+	w.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if err = workspace.SaveRecord(home, w); err != nil {
+		return err
+	}
+	if err = workspace.SaveDelegation(home, it.Target, kept); err != nil {
+		return err
+	}
+	if it.Action != ItemActionAdd {
+		for chunk := range slices.Chunk(added, MaxReceiptChunkEntries) {
+			if err = rl.Done(chunk); err != nil {
+				return err
+			}
+		}
+	}
+	after, err := workspace.ReadImportStateLocked(home, it.Target)
+	if err != nil {
+		return err
+	}
+	it.WrittenFingerprint, it.State = after.Combined, ItemStateWritten
+	return h.Checkpoint(it)
+}
+
+// Present answers whether the item's own fields are in place (D6-13, base
+// I5, W9): phase 10 the folder; phase 30 the settings and instructions the
+// step wrote (Merge: the target exists); the last item the final chain
+// revision.
+func (workspaceKind) Present(_ context.Context, h Host, it JournalItem) (bool, error) {
+	home := h.Home()
+	if ok, _ := SafeFileName(it.Target); !ok {
+		return false, nil
+	}
+	switch it.Phase {
+	case PhaseBeforeAgents:
+		fi, err := os.Stat(workspace.WorkspaceDir(home, it.Target))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return fi.IsDir(), nil
+	case PhaseWorkspace, PhaseLast:
+		st, err := workspace.ReadImportState(home, it.Target)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if it.Phase == PhaseLast {
+			return it.WrittenFingerprint != "" && st.Combined == it.WrittenFingerprint, nil
+		}
+		if it.Action == ItemActionMerge {
+			return true, nil
+		}
+		return st.Workspace.ID == it.Target &&
+			wsSettingsFingerprint(st.Workspace.Name, st.Workspace.Description, st.Workspace.Status, st.Instructions) == it.Fingerprint, nil
+	}
+	return false, fmt.Errorf("omnpkg: %s: no workspace step in phase %d", it.Ref, it.Phase)
 }
 
 // Publish is a no-op: Write publishes (B6 kind table).
 func (workspaceKind) Publish(context.Context, Host, *JournalItem) error { return nil }
-
-func (workspaceKind) Undo(context.Context, Host, JournalItem) error { return newErr(CodeNotBuilt) }
-
-func (workspaceKind) Present(context.Context, Host, JournalItem) (bool, error) {
-	return false, newErr(CodeNotBuilt)
-}

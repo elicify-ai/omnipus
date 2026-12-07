@@ -95,7 +95,7 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err != nil {
 		return nil, err
 	}
-	plans, err := a.planPackageAgents(els, payload, true)
+	plans, err := a.planPackageAgents(els, payload, true, omnpkg.ImportRenames{})
 	if err != nil {
 		return nil, err
 	}
@@ -113,12 +113,14 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 // planPackageAgents plans every agent element of a bundle in manifest order
 // (B2A-11): each name is allocated against the live names and the names
 // already given to the earlier agents of the same bundle (B1's suffix rule).
-// The first refusal is returned and nothing is written.
-func (a *restAPI) planPackageAgents(els []omnpkg.ManifestElement, payload map[string][]byte, preview bool) ([]*packageAgentPlan, error) {
+// The first refusal is returned and nothing is written. renames is the
+// merged rename map of the bundle's other kinds (base S7), applied to
+// every agent record; ImportRenames{} when there is none.
+func (a *restAPI) planPackageAgents(els []omnpkg.ManifestElement, payload map[string][]byte, preview bool, renames omnpkg.ImportRenames) ([]*packageAgentPlan, error) {
 	taken := a.liveAgentNames()
 	plans := make([]*packageAgentPlan, 0, len(els))
 	for _, el := range els {
-		plan, err := a.planPackageAgent(el, payload, taken, preview)
+		plan, err := a.planPackageAgent(el, payload, taken, preview, renames)
 		if err != nil {
 			return nil, err
 		}
@@ -156,6 +158,30 @@ func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement,
 	return m, els, payload, nil
 }
 
+// readStagedPackageAll reads a staged package like readStagedPackage (the
+// same manifest read, agent file reads and element checks) for the kinds
+// loop: every element in manifest order, of every kind, with no agent-count
+// check, the agent files, and the open checked payload source. The caller
+// closes src when err is nil; on an error src is nil and already closed.
+// The agent elements are omnpkg.AgentElements(m).
+func readStagedPackageAll(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement, map[string][]byte, *omnpkg.DiskPayloadSource, error) {
+	m, src, err := openStagedPayload(filepath.Dir(path))
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	payload, err := stagedAgentFiles(m, src)
+	if err == nil {
+		err = omnpkg.ValidateElements(m, payload)
+	}
+	if err != nil {
+		if cerr := src.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close staged payload: %w", cerr))
+		}
+		return nil, nil, nil, nil, err
+	}
+	return m, m.Elements, payload, src, nil
+}
+
 // packageAgentPlan is one package agent mapped and built by the shared create
 // rules, not yet persisted.
 type packageAgentPlan struct {
@@ -163,6 +189,11 @@ type packageAgentPlan struct {
 	Create   agentCreatePlan
 	AgentMD  string
 	Warnings []packageWarning
+	// TargetChoices and NotTargetNotes are the row facts of an added agent
+	// in mode Replace or Merge (CA ruling 159 Q5, B8R-08b): the candidates
+	// when there are several, and why each same-name agent is not a target.
+	TargetChoices  []omnpkg.ItemTargetChoice
+	NotTargetNotes []string
 }
 
 // planPackageAgent maps the element's record for this install (FR-033) and
@@ -170,8 +201,9 @@ type packageAgentPlan struct {
 // existing (FR-032). It writes nothing. Every create-rule refusal is 422
 // element_not_creatable naming the field. At preview, exhausted name suffixes
 // are not a refusal (the error table places 409 name_suffix_exhausted at
-// apply): the preview proposes the source name and apply decides.
-func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string][]byte, existing []string, preview bool) (*packageAgentPlan, error) {
+// apply): the preview proposes the source name and apply decides. The
+// record is mapped with renames (base S7).
+func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string][]byte, existing []string, preview bool, renames omnpkg.ImportRenames) (*packageAgentPlan, error) {
 	// Only the files the agent element itself declares are read: a file
 	// another (skipped) element owns can never become this agent's record,
 	// prompt or instructions (FR-006).
@@ -188,7 +220,7 @@ func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string
 	}
 	// Landing 1 base S7: the merged rename map of every kind's plan; empty
 	// until the kinds' plans run (base logic), which gives B2's result.
-	mapped, err := omnpkg.MapAgentForImport(raw, el.SourceID, packageImportTarget{a: a}, omnpkg.ImportRenames{})
+	mapped, err := omnpkg.MapAgentForImport(raw, el.SourceID, packageImportTarget{a: a}, renames)
 	if err != nil {
 		return nil, err
 	}

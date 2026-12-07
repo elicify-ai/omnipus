@@ -222,9 +222,9 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		}
 		capt.Elements = append(capt.Elements, BundleElement{Element: el, Files: files})
 		capt.Rows = append(capt.Rows, ItemRow{
-			Ref: el.Ref, Kind: ElementTypeKnowledge, KindLabel: "knowledge base", SourceID: ref.ID,
+			Ref: el.Ref, Kind: ElementTypeKnowledge, KindLabel: "Knowledge", SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
-			FileCount: notes, Counts: map[string]int{"notes": notes},
+			FileCount: len(files), Counts: map[string]int{"notes": notes},
 		})
 	}
 	return capt, nil
@@ -342,7 +342,7 @@ func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payl
 			return KindPlan{}, err
 		}
 		prefix, relBase := kbNotesPrefix(ws, folder)
-		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase)}
+		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase), base: relBase}
 		it, row, err := planWorkItem(h, el, set, ItemRow{
 			KindLabel: "knowledge base", Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"notes": len(set.files)},
@@ -391,8 +391,8 @@ func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload
 		return err
 	}
 	prefix, relBase := kbNotesPrefix(ws, folder)
-	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase)}.withExecutableRels(it.Executable)
-	if set.fingerprint() != it.Fingerprint {
+	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase), base: relBase}.withExecutableRels(it.Executable)
+	if !workSetMatches(set, it) {
 		set.files = nil // the notes are work_files' (or the payload is not the planned one: refused in writeWorkItem)
 	}
 	return writeWorkItem(ctx, h, it, set, payload)
@@ -400,10 +400,34 @@ func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload
 
 func (knowledgeKind) Publish(context.Context, Host, *JournalItem) error { return nil }
 
-// Undo removes only what the item's done receipts name; marker folders only
-// when empty (D6-12, B6R table).
+// Undo puts back the saved old bytes of the notes a Replace wrote over (Q3
+// B, kind_work_overwrite.go), then removes only what the item's done
+// receipts name; marker folders only when empty (D6-12, B6R table). The
+// descriptor kb/<n>.json is never a target file (CA ruling 118).
+//
+// The shared file undo names an unproven note relative to work/; the
+// unverified-addition entry wants it relative to the item's own folder
+// (CA ruling 123: owner, the item's local folder, the relative note, so
+// knowledge:ws/kb gives unverified_addition:workspace:ws/kb/u1.md). The
+// collector of this call is wrapped to drop the "<folder>/" prefix; a note
+// outside the folder is an error, never a silently wrong entry. A base
+// that is the work tree itself has nothing to drop.
 func (knowledgeKind) Undo(_ context.Context, h Host, it JournalItem) error {
-	return undoWorkItem(h, it)
+	run := h.Run()
+	_, folder, ok := splitOwned(strings.TrimPrefix(it.Ref, ElementTypeKnowledge+":"))
+	if !ok || folder == knowledgeRootFolder || run == nil || run.unverified == nil {
+		return undoFileItem(h, it)
+	}
+	outer := run.unverified
+	run.unverified = func(p string) error {
+		rel, inside := strings.CutPrefix(p, folder+"/")
+		if !inside || rel == "" {
+			return fmt.Errorf("omnpkg: %s: unverified note %q is outside the folder %q", it.Ref, p, folder)
+		}
+		return outer(rel)
+	}
+	defer func() { run.unverified = outer }()
+	return undoFileItem(h, it)
 }
 
 // Present is the item state after the last done chunk (D6-13).

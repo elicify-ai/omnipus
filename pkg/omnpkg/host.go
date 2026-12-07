@@ -10,7 +10,9 @@ package omnpkg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -29,13 +31,22 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	// writer (safeUpdateConfigJSON under configMu). The result says whether
 	// the save happened (I29, B4 R8): done when saved even if the in-memory
 	// refresh failed, none when the file was left as it was, else unknown.
+	// fn runs exactly once per call that reaches the write and is never
+	// retried; it runs zero times when config.json cannot be read or parsed,
+	// and the answer is then none with the error (CA ruling 113).
 	UpdateConfig(fn func(*config.Config) error) (WriteResult, error)
 	// ReconcileMCP applies the MCP server config to the running servers.
 	ReconcileMCP() error
-	// CredentialNames lists the stored credential names (never values).
+	// CredentialNames lists the stored credential names (never values). The
+	// result is a set: its order is not promised (CA ruling 113).
 	CredentialNames() ([]string, error)
 	// DeleteCredentials removes the named credentials (I29: Persistence of
-	// the credential store write).
+	// the credential store write). It makes the names absent and is
+	// idempotent (CA ruling 113): a missing name counts as removed without an
+	// error, a repeated name is handled once, an empty list writes nothing
+	// and answers none with no error, and otherwise the answer is done when
+	// every named credential is absent afterwards, even if this call removed
+	// none; a program-owned name keeps its ProgramOwnedError.
 	DeleteCredentials(names []string) (WriteResult, error)
 	// CredentialInUse reports whether anything in the config references the
 	// credential name (B4 request R4, B4C-29; Chief Architect ruling 51 G1),
@@ -59,6 +70,9 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	RemoveSkillGrants(slug string) (WriteResult, error)
 	// Workspaces holds the workspace services only the gateway can run.
 	Workspaces() WorkspaceAccess
+	// Agents holds the agent store and the agent services only the gateway
+	// can run (CA rulings 155 Q3, 156; AgentAccess is in kind_agent.go).
+	Agents() AgentAccess
 	// Run is the facts of this request (r3 I1); never nil. The gateway
 	// builds one Host per request and one at boot; kinds keep no request
 	// state of their own.
@@ -117,10 +131,58 @@ type RunContext struct {
 	// staging folder's private/ (the boot Host reopens it from the journal);
 	// review and export: a per-request temp folder the loop removes.
 	Private PrivateStore
+	// Renames is the merged rename map of every kind's plan (base S7),
+	// filled after every kind has planned; the agent kind maps a replaced or
+	// merged record with it at Write (CA ruling 156 H3). Empty before that
+	// and at undo and recovery, which use the before-image.
+	Renames ImportRenames
+	// DestinationWorkspaceID is the import's destination workspace, the
+	// value the journal records as workspace_id (CA ruling 159 Q2): an
+	// agent the agent kind replaces or merges into joins it in phase 40
+	// when no bundle workspace names the agent (CA ruling 161 QA; a named
+	// one joins through that workspace's team line, see
+	// DropBundleJoinedAgentJoins). "" in a replan and at undo and recovery,
+	// which join nothing.
+	DestinationWorkspaceID string
 	// Guard is the person-undo guard (I38, U2a) for the item being undone;
 	// nil under UndoAutomatic and outside undo. Undo keeps its signature and
 	// reads it here.
 	Guard *UndoGuard
+	// unverified is the loop's collector for the item being undone (CA
+	// ruling 78); nil outside an undo call.
+	unverified func(path string) error
+}
+
+// KeepUnverified lists path (relative to the item's folder, "/"
+// separators, no "..") as a file this undo may have created but cannot
+// prove it did (B5-RM-03, L-W, CA ruling 78). The file is kept, never
+// removed, and the undo is not incomplete because of it. The loop saves the
+// listing in the journal before it answers, so it survives every restart;
+// a listing that cannot be saved is returned as an error. Outside an undo
+// call it returns ErrNoUndoCollector.
+func (r *RunContext) KeepUnverified(path string) error {
+	if r == nil || r.unverified == nil {
+		return ErrNoUndoCollector
+	}
+	if !safeUnverifiedPath(path) {
+		return fmt.Errorf("%w: %q", ErrUnsafeUnverifiedPath, path)
+	}
+	return r.unverified(path)
+}
+
+// maxUnverifiedPath is the longest path KeepUnverified accepts.
+const maxUnverifiedPath = 512
+
+func safeUnverifiedPath(p string) bool {
+	if p == "" || len(p) > maxUnverifiedPath || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // Receipts is the ReceiptLog of it, named by it.Receipts in r.Private (I29).
@@ -140,6 +202,13 @@ type PrivateStore interface {
 	Remove(name string) error
 	// List returns the names that start with prefix, sorted.
 	List(prefix string) ([]string, error)
+	// TempDir makes a new, empty 0700 folder inside the run's private
+	// folder, named prefix followed by random characters (prefix is one
+	// safe segment), and returns its absolute path. The caller removes it
+	// after use. A folder left by a crash goes with the private folder.
+	// Skill import scratch lives here (CA rulings 153, 154): the staging
+	// sweep never deletes a live import's folder.
+	TempDir(prefix string) (string, error)
 }
 
 // ReceiptLog is the one store for anything that grows (I29): an immutable
@@ -161,7 +230,10 @@ type ReceiptLog interface {
 }
 
 // Decision is the person's choice for one bundle item (PackageImportDecision).
+// Ref is the bundle ref the choice is for (CA ruling 147 Q2): the gateway
+// copies the wire list into []Decision and CheckDecisions keys it by Ref.
 type Decision struct {
+	Ref      string
 	Action   string // add, replace, merge
 	TargetID string
 }
@@ -181,6 +253,16 @@ var (
 	// ErrNeedsRunningGateway: the step needs services that run only after
 	// the gateway started (boot recovery's first pass).
 	ErrNeedsRunningGateway = errors.New("omnpkg: needs running gateway")
+	// ErrNoUndoCollector: KeepUnverified was called outside an undo call.
+	ErrNoUndoCollector = errors.New("omnpkg: no undo running to list an unverified addition")
+	// ErrUnsafeUnverifiedPath: KeepUnverified got an empty, absolute,
+	// backslash or dot-segment path.
+	ErrUnsafeUnverifiedPath = errors.New("omnpkg: unsafe unverified addition path")
+	// ErrUnverifiedRefHasSlash: the item ref contains "/" and cannot be
+	// written in the owner form (no Owner, an Owner with "/", or an empty
+	// local folder), so its unverified_addition entry would be ambiguous
+	// (CA rulings 80, 123).
+	ErrUnverifiedRefHasSlash = errors.New("omnpkg: unverified addition ref contains a slash")
 )
 
 // WorkspaceDeleteOutcome is what WorkspaceAccess.DeleteWorkspace removed
@@ -236,6 +318,20 @@ type WorkspaceAccess interface {
 	// one more pass after the gateway's services start and before the HTTP
 	// listener accepts requests.
 	DeleteWorkspace(ctx context.Context, id, expectedRevision string, manifest []string, guard *UndoGuard) (WorkspaceDeleteOutcome, error)
+	// WorkspaceFootprint returns the WHOLE footprint of workspace id, inside
+	// and outside its folder, as UndoParts ("store:key" to content hash; CA
+	// ruling 111): ws:record, ws:instructions, ws:graph, file:<path> per
+	// top-level entry of workspaces/<id>/ (hashed as a tree), task:<id>,
+	// binding:<channel key>, cron:<job id>, session:<id> per main session
+	// (transcript and uploads as one tree), mailbox:<key>, cred:<name> per
+	// manifest credential key (hash of the name and presence only, never the
+	// value; BASE-05), mailstate:<key>, browser:profile (tree), mount:<id>,
+	// delegation:<id>, media:<path> per top-level entry (tree). The part list
+	// is exactly the B6W-19 verification list. One function serves the decide
+	// pass (workspace Changed), the Baseline after AfterCommit (U2g, I40) and
+	// the E2 guard inside removeRecord. The boot Host (no running services)
+	// returns ErrNeedsRunningGateway.
+	WorkspaceFootprint(ctx context.Context, id string, manifest []string) (UndoParts, error)
 	// JoinWorkspaceTeam is one phase-40 join of the revision chain (base W9,
 	// B6 D6-11, RB-4): inside one LockID(workspaceID) hold it compares the
 	// workspace's live combined revision (workspace.CombinedRevision, as for
@@ -247,6 +343,22 @@ type WorkspaceAccess interface {
 	// returns a *PackageError with code target_changed and Persistence none
 	// (nothing written).
 	JoinWorkspaceTeam(ctx context.Context, workspaceID, agentID, prevRevision string) (WriteResult, error)
+	// JoinTeam adds agentID to workspaceID's team and seeds its self-row,
+	// as the landed join does, without publishing anything (CA rulings 156
+	// H4, 159 Q4). added is decided inside the workspace lock hold: true
+	// only when this call put the agent on the team (it was not a member
+	// before), false when it already was one. An error with added true means
+	// the membership landed but its self-row or confirm failed.
+	JoinTeam(workspaceID, agentID string) (added bool, err error)
+	// LeaveTeam removes agentID from workspaceID's team and every
+	// delegation line with it (the landed leave). Persistence is done when
+	// this call removed the membership, none when the agent was not a member
+	// or the workspace is gone. guard is nil under UndoAutomatic; under
+	// UndoPerson it is checked inside LeaveTeam's own lock hold, after the
+	// membership read and before any write, as DeleteWorkspace does (base
+	// U2a, CA ruling 159 Q4): a difference returns ErrChangedSinceApproval
+	// with nothing removed. The caller never takes the workspace lock.
+	LeaveTeam(workspaceID, agentID string, guard *UndoGuard) (WriteResult, error)
 	// WorkspaceCreated runs the gateway's best-effort steps after a
 	// workspace is created (knowledge attach, team main chats), as at
 	// create. Called after the import's commit point.
