@@ -7,7 +7,7 @@ import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { SkillCategory, SkillInstallReview, ToolPolicy } from '@/lib/api/generated/openapi-types'
-import { SKILL_CATEGORY_WORDS } from './skillsToolsModel'
+import { POLICY_WORDS, SKILL_CATEGORY_WORDS } from './skillsToolsModel'
 
 /** Trust words: today's three, plus the retired names an older caller may hold. */
 type TrustWord = ToolPolicy | 'allow_all' | 'warn_unverified' | 'block_unverified'
@@ -59,6 +59,19 @@ function outcomeText(outcome: InstallOutcome, skillName: string): string {
   }
 }
 
+/** What the current trust choice does to this install (US-7 AS4, FR-042, C-5). */
+const TRUST_EFFECT: Record<ToolPolicy, string> = {
+  allow: 'This skill installs and loads without a trust check.',
+  ask: 'Clicking Install skill approves this version.',
+  deny: 'This skill cannot be installed.',
+}
+
+/** The trust line: the setting applies to unverified skills only (C-5). */
+function trustLine(trust: ToolPolicy, verified: boolean): string {
+  const effect = verified ? 'This skill is verified, so that setting does not apply to it.' : TRUST_EFFECT[trust]
+  return `Unverified skills: ${POLICY_WORDS[trust]}. ${effect}`
+}
+
 interface InstallReviewProps {
   review: InstallReviewView
   outcome?: InstallOutcome
@@ -107,6 +120,7 @@ export function InstallReview({
           {review.verified ? 'Verified' : 'Unverified'}
         </span>
       </div>
+      <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{trustLine(trust, review.verified)}</p>
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Category</span>
         <Select value={category ?? undefined} onValueChange={(value) => { setCategory(value as SkillCategory); setMissingCategory(false) }} disabled={started}>
