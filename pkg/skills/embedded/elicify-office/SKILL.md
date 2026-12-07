@@ -11,7 +11,7 @@ description: Create, edit, read and check Word (.docx), Excel (.xlsx), PowerPoin
 | Read an existing document | `read_file` (PDF: the document itself, page images or text, depending on your model; Office: extracted text) | converting files with another program |
 | Check how a document looks | `preview_document` (pages in batches) | rendering with your own tools |
 | Create / edit Word | `python-docx` (`knowledge/docx-create.md`, `knowledge/docx-edit.md`) | — |
-| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | LibreOffice recalculation |
+| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | recalculating with another program |
 | Create / edit PowerPoint | `python-pptx`; `pptxgenjs` only where Node is already present (`knowledge/pptx-create.md`, `knowledge/pptx-edit.md`) | — |
 | Create / edit PDF | `reportlab` create; `pypdf` merge/split/rotate/fill | Poppler, `pypdfium2` |
 | Check package structure | `scripts/inspect_docx.py`, `scripts/inspect_workbook.py`, `scripts/inspect_pptx.py`, `scripts/inspect_pdf.py` | treating a clean inspector run as visual proof |
