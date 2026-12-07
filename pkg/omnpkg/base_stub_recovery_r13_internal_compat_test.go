@@ -1,5 +1,6 @@
 package omnpkg
 
-// Lead-authorized aa79 test-only interface bridge. The B5 memory fixture
-// provides no agent service; no existing method or assertion is changed.
-func (*b5Host) Agents() AgentAccess { return nil }
+// Historical aa79-only bridge (report13): b5Host.Agents was missing there.
+// The release-merged head supplies it in kind_memory_red_test.go. The lead
+// authorized dropping this duplicate declaration only; keep this provenance
+// file under NO-DELETE. No fixture implementation or assertion is changed.
