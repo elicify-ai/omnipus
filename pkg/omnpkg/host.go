@@ -137,9 +137,12 @@ type RunContext struct {
 	// and at undo and recovery, which use the before-image.
 	Renames ImportRenames
 	// DestinationWorkspaceID is the import's destination workspace, the
-	// value the journal records as workspace_id (CA ruling 159 Q2): every
-	// agent the agent kind replaces or merges into joins it in phase 40. ""
-	// in a replan and at undo and recovery, which join nothing.
+	// value the journal records as workspace_id (CA ruling 159 Q2): an
+	// agent the agent kind replaces or merges into joins it in phase 40
+	// when no bundle workspace names the agent (CA ruling 161 QA; a named
+	// one joins through that workspace's team line, see
+	// DropBundleJoinedAgentJoins). "" in a replan and at undo and recovery,
+	// which join nothing.
 	DestinationWorkspaceID string
 	// Guard is the person-undo guard (I38, U2a) for the item being undone;
 	// nil under UndoAutomatic and outside undo. Undo keeps its signature and

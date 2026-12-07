@@ -225,9 +225,10 @@ func (p *packageApplyRun) replanPreview() (*gen.PackageImportPreview, error) {
 			needsWorkspace = true // no bundled workspace takes it in
 		}
 	}
-	if len(p.kinds.agentItems()) > 0 && p.kinds.host.Run().DestinationWorkspaceID == "" {
-		// A replaced or merged agent joins the destination workspace (CA
-		// ruling 159 Q2), which a replan does not have yet.
+	if p.kinds.joinsDestination() && p.kinds.host.Run().DestinationWorkspaceID == "" {
+		// A replaced or merged agent no bundle workspace names joins the
+		// destination workspace (CA rulings 159 Q2, 161 QA), which a replan
+		// does not have yet.
 		needsWorkspace = true
 	}
 	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, nil)

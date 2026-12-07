@@ -123,6 +123,9 @@ func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, staging
 	// CA ruling 156 H3: the merged renames, after every kind has planned;
 	// the agent kind maps a replaced or merged record with them at Write.
 	run.Renames = plan.Renames
+	// CA ruling 161 QA: a replaced or merged agent a bundle workspace names
+	// joins through that workspace's team line, never also the destination.
+	omnpkg.DropBundleJoinedAgentJoins(plan)
 	return k, nil
 }
 
@@ -207,10 +210,25 @@ func (k *packageKinds) agentItems() map[string]bool {
 	return out
 }
 
+// joinsDestination reports that the agent kind planned a phase-40 join of
+// the destination workspace: a replaced or merged agent no bundle workspace
+// names (CA ruling 161 QA).
+func (k *packageKinds) joinsDestination() bool {
+	if k == nil || k.plan == nil {
+		return false
+	}
+	for _, it := range k.plan.Items {
+		if it.Kind == omnpkg.ElementTypeAgent && it.Phase == omnpkg.PhaseAgentsJoined {
+			return true
+		}
+	}
+	return false
+}
+
 // setDestination gives the agent kind the import's destination workspace,
-// the value the journal records as workspace_id (CA ruling 159 Q2): every
-// replaced or merged agent joins it in phase 40. "" in a replan, which
-// writes nothing.
+// the value the journal records as workspace_id (CA ruling 159 Q2): a
+// replaced or merged agent no bundle workspace names joins it in phase 40
+// (CA ruling 161 QA). "" in a replan, which writes nothing.
 func (k *packageKinds) setDestination(workspaceID string) {
 	if k == nil || k.host == nil {
 		return
