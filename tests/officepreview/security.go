@@ -103,4 +103,8 @@ func RequireWriterRefusal(t *testing.T, svc *preview.Service) {
 		return
 	}
 	require.Empty(t, res.Pages, "AD-4: an agent-writable renderer component must not produce pictures")
+	// No error and no pages is also what any unrelated renderer failure looks
+	// like, so refusal is only proven when the reason is the writer exclusion.
+	require.Equal(t, "renderer_damaged", res.RenderReason, "no pages without an error must be the renderer refusal, not another failure")
+	require.Contains(t, strings.ToLower(res.RenderDetail), "agent can write", "refusal must name the writer exclusion: %q", res.RenderDetail)
 }

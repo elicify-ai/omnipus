@@ -99,6 +99,7 @@ func TestPreviewScratch_FiftyRunsLeaveNoFoldersOrProcesses(t *testing.T) {
 		resp, _, err := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
 		require.NoError(t, err)
 		require.Len(t, resp.Text, 1)
+		require.Equal(t, "gatefix", resp.Text[0].Text, "the fake renderer's exact text must come back on every run")
 		raw, err := os.ReadFile(filepath.Join(c.dir, "receipt.json"))
 		require.NoError(t, err)
 		var receipt fakeReceipt

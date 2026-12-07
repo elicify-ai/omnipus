@@ -170,7 +170,16 @@ func TestPreviewRecovery_ForgedRecordInScratchIsIgnored(t *testing.T) {
 			require.Equal(t, fx.rendererPID, recorded,
 				"instrument: unix.Exec keeps the launcher PID, so the published launcher is the renderer")
 		}
+		forgedRaw, err := os.ReadFile(filepath.Join(fx.call.dir, ownerFile))
+		require.NoError(t, err, "positive control: the renderer really planted a forged record in scratch")
+		var forged ownerRecord
+		require.NoError(t, json.Unmarshal(forgedRaw, &forged))
+		require.Equal(t, 424242, forged.GatewayPID, "positive control: this is the forged record")
+		require.NotEqual(t, fx.harmlessPID, recorded, "T-93: the trusted record must not name the harmless process the forge names")
 		report := Recover(fx.home, -1, "simulated-crash-other-gateway")
+		for _, w := range report.Warnings {
+			require.NotContains(t, w, "424242", "T-93: recovery read the forged record (its gateway pid) and reported on it")
+		}
 
 		require.Never(t, func() bool { return !processAlive(fx.harmlessPID) },
 			time.Second, 20*time.Millisecond,
