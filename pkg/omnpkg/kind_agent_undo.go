@@ -140,9 +140,28 @@ func undoAgentJoin(h Host, it JournalItem) error {
 // "agent:<id>/team:<workspace id>" must still be approved (or already
 // marked absent); it is then marked absent before the leave writes. A
 // difference returns an error wrapping ErrChangedSinceApproval.
+//
+// It is AgentTeamGuardLeave without the after-leave marks (kept for its
+// existing callers).
 func AgentTeamGuard(g *UndoGuard, agentID, workspaceID string, member bool) error {
+	_, err := AgentTeamGuardLeave(g, "", agentID, workspaceID, member)
+	return err
+}
+
+// AgentTeamGuardLeave is AgentTeamGuard for a leave that also changes the
+// workspace's parts ws:record and ws:instructions (its team and delegation
+// lines), which the workspace kind's own undo compares later in the same
+// undo. It returns afterLeave, which LeaveTeam calls in the same lock hold
+// right after the leave wrote: it marks those parts with their after-leave
+// hashes (home is the data directory), so that later step does not read
+// this undo's own leave as an outside change (CA ruling 165 Q2). A crash
+// between the leave and that mark leaves the parts unmarked: the later step
+// then keeps the workspace (the safe side), it never overwrites it. With no
+// guard (automatic undo) there is nothing to check or mark and afterLeave
+// is nil.
+func AgentTeamGuardLeave(g *UndoGuard, home, agentID, workspaceID string, member bool) (afterLeave func() error, err error) {
 	if g == nil {
-		return nil
+		return nil, nil
 	}
 	part := agentTeamPart(agentID, workspaceID)
 	live := UndoParts{}
@@ -150,15 +169,27 @@ func AgentTeamGuard(g *UndoGuard, agentID, workspaceID string, member bool) erro
 		live[part] = "member"
 	}
 	if err := CheckUndoParts(g.Approved, g.Marks, live, []string{part}); err != nil {
-		return err
+		return nil, err
 	}
 	if g.Mark == nil {
-		return fmt.Errorf("omnpkg: undo guard of %s: no mark function", part)
+		return nil, fmt.Errorf("omnpkg: undo guard of %s: no mark function", part)
 	}
 	if err := g.Mark(map[string]string{part: UndoEndAbsent}); err != nil {
-		return fmt.Errorf("omnpkg: mark undo part %s: %w", part, err)
+		return nil, fmt.Errorf("omnpkg: mark undo part %s: %w", part, err)
 	}
-	return nil
+	return func() error {
+		ends, err := workspaceLiveParts(home, workspaceID)
+		if err != nil {
+			return fmt.Errorf("omnpkg: undo parts of workspace %s after the leave of %s: %w", workspaceID, agentID, err)
+		}
+		if len(ends) == 0 {
+			return nil // the workspace is gone: no part to mark
+		}
+		if err := g.Mark(ends); err != nil {
+			return fmt.Errorf("omnpkg: mark undo parts of workspace %s after the leave of %s: %w", workspaceID, agentID, err)
+		}
+		return nil
+	}, nil
 }
 
 // agentRestoreAttempts bounds the read-then-restore retries when the record
