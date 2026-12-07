@@ -29,7 +29,8 @@ const (
 	// remove or rename entries that are not folders, beneath the rule's
 	// path — nothing else: no reading, listing or writing, and no creating
 	// regular files, folders, links, pipes or devices (office-preview spec
-	// §3.6 D3, Linux converter variant C). Linux maps it to exactly the
+	// §3.6 D3). No preview program uses it since #2054 Stage 3; the
+	// capability is kept (Chief Architect, 6 Dec 2026). Linux maps it to exactly the
 	// Landlock MAKE_SOCK and REMOVE_FILE rights (both ABI v1). The macOS
 	// profile renderer refuses a rule carrying it — there is no Seatbelt
 	// rendering, so the start fails closed instead of losing the rule
@@ -212,11 +213,9 @@ type SandboxPolicy struct {
 	// LookupOnlyPaths are absolute, cleaned DIRECTORY paths a sandboxed child
 	// may look up but not open: it may learn that the folder exists and read
 	// its attributes (kind, permissions, owner, size, times), and nothing
-	// else — no listing, no reading, nothing below it. Set only by the
-	// document-preview converter for the folders above its own listed folders
-	// (office-preview spec §3.4 D8d): LibreOffice resolves the real path of
-	// its program, registry and profile folders and fails to start when it
-	// cannot look up each folder on the way.
+	// else — no listing, no reading, nothing below it (office-preview spec
+	// §3.4 D8d). No preview program sets it since #2054 Stage 3; the field is
+	// kept as a capability (Chief Architect, 6 Dec 2026).
 	//
 	// macOS renders each entry as exactly one
 	// (allow file-read-metadata (literal "<folder>")) line among the allows;
@@ -598,21 +597,19 @@ func DefaultBootPolicyForModel(
 	return policy
 }
 
-// confinedBootExtraReads are the reads the Linux confined BOOT set adds for
-// the Office preview converter (issue #1713, founder decision "Q1 B",
-// 2026-11-18). Landlock domains stack, so a converter started from a thread
-// that carries the gateway's boot layer is refused anything the boot set
-// lacks, whatever its own rules grant. A measured trace (600 real LibreOffice
-// conversions, kernel 6.12, Landlock ABI 6) showed the converter child, not
-// the gateway, needs exactly these three:
+// confinedBootExtraReads are the reads the Linux confined BOOT set adds
+// (issue #1713, founder decision "Q1 B", 2026-11-18). Landlock domains stack,
+// so a program started from a thread that carries the gateway's boot layer is
+// refused anything the boot set lacks, whatever its own rules grant. They were
+// measured (kernel 6.12, Landlock ABI 6) for the Office preview program that
+// #2054 Stage 3 removed. They are kept unchanged: the built-in Chrome that
+// draws Office page pictures also starts under this boot layer, and it has
+// not been measured without them.
 //
-//   - /etc/passwd (read-file): LibreOffice looks the user up to name its
-//     per-user control socket. Refused, the socket name loses the uid and the
-//     socket is created mode 0777, open to every local account during a
-//     conversion.
+//   - /etc/passwd (read-file): user lookup by name.
 //   - /usr/share/fonts (read-file + read-dir; a folder rule covers the tree):
-//     refused, system fonts vanish: CJK lines render blank, named fonts are
-//     substituted and the extracted text is garbled.
+//     refused, system fonts vanish: CJK lines render blank and named fonts are
+//     substituted.
 //   - /usr/local/share/fonts (the same, only where it exists): fonts installed
 //     there are lost. A missing path is skipped at Apply like any other
 //     missing system path (ENOENT).
@@ -691,7 +688,7 @@ func basePolicyForModel(
 	// Apply() with a warning log; the remaining rules still succeed.
 	//
 	// Every entry here is granted read AND execute and reaches the per-turn
-	// policy too. The Office converter's Q1 B reads (/etc/passwd and the font
+	// policy too. The Q1 B reads (/etc/passwd and the font
 	// folders) are deliberately NOT here: they are read-only, Linux-only and
 	// boot-only — see confinedBootExtraReads.
 	readOnlySystem := []string{
