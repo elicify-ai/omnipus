@@ -173,12 +173,19 @@ func entryBytes(e treeEntry) ([]byte, error) {
 	return b, nil
 }
 
-// metadataRule selects §7.2's metadata check for one operation row.
+// metadataRule selects §7.2's metadata check for one operation.
+//
+// Chief Architect ruling 6 Dec 2026 08:58Z (call 2) and its addendum of
+// 7 Dec 2026 08:09Z (item 1 = A): the strings-only rule applies ONLY when the
+// operation itself writes new metadata into SKILL.md (create, or a write to
+// the instruction file). Install, copy, restore, delete_file and a write to
+// any other file use the staged rule, so a skill is never refused for
+// metadata that install already accepted.
 type metadataRule int
 
 const (
-	// authoredMetadata is the file write / create row: every metadata
-	// value is a string.
+	// authoredMetadata is the rule for an operation that writes the
+	// instruction file: every metadata value is a string.
 	authoredMetadata metadataRule = iota
 	// stagedMetadata is the install / copy (staged folder) row: metadata is
 	// a map; the keys Omnipus reads (display_name, category) are strings
@@ -191,15 +198,11 @@ const (
 // stagedStringMetadataKeys are the metadata keys Omnipus reads as strings.
 var stagedStringMetadataKeys = []string{"category", "display_name"}
 
-// validateInstruction checks a SKILL.md for §7.2's file write / create row:
-// frontmatter present, name equal to the slug, a valid description,
-// compatibility at most 500 characters, metadata values all strings.
-func validateInstruction(slug string, content []byte) string {
-	return validateInstructionFor(slug, content, authoredMetadata)
-}
-
-// validateInstructionFor is validateInstruction with the metadata rule of the
-// operation's §7.2 row.
+// validateInstructionFor checks a SKILL.md for §7.2: frontmatter present,
+// name equal to the slug, a valid description, compatibility at most 500
+// characters, and metadata under the operation's rule (authoredMetadata:
+// every value a string; stagedMetadata: a map whose display_name and
+// category are strings when present).
 func validateInstructionFor(slug string, content []byte, rule metadataRule) string {
 	if int64(len(content)) > MaxSkillMarkdownBytes {
 		return fmt.Sprintf("SKILL.md exceeds the instruction limit of %s bytes (%d bytes)", formatCount(MaxSkillMarkdownBytes), len(content))
@@ -427,7 +430,8 @@ func structuralIneligibility(slug string, entries map[string]treeEntry) string {
 	if err != nil || (ref.state != instructionRegular && ref.state != instructionLinked) {
 		return "no valid SKILL.md"
 	}
-	if validateInstruction(slug, content) != "" {
+	// A restore writes no new metadata: the staged rule (addendum 7 Dec).
+	if validateInstructionFor(slug, content, stagedMetadata) != "" {
 		return "no valid SKILL.md"
 	}
 	if r := validateSizes(entries); r != nil {
