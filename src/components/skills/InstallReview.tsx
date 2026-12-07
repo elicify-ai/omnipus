@@ -32,7 +32,8 @@ export interface InstallReviewView {
   verification?: SkillInstallReview['verification']
   /** The installed skill this replaces has local changes; Install replaces them (C-13). */
   replacesLocalChanges?: boolean
-  trust: TrustWord
+  /** The stored Unverified skills setting; `undefined` while it has not loaded yet, and then no trust line shows (CA 7 Dec 21:04Z). */
+  trust: TrustWord | undefined
 }
 
 /** The confirmed outcome of an install (C-13). // not-wire-format */
@@ -95,7 +96,7 @@ export function InstallReview({
   const [missingCategory, setMissingCategory] = useState(false)
   const blockedId = useId()
   const errorId = useId()
-  const trust = TRUST_FROM_RETIRED[review.trust]
+  const trust = review.trust === undefined ? undefined : TRUST_FROM_RETIRED[review.trust]
   const blocked = !review.verified && trust === 'deny'
   const started = outcome !== undefined
 
@@ -120,7 +121,9 @@ export function InstallReview({
           {review.verified ? 'Verified' : 'Unverified'}
         </span>
       </div>
-      <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{trustLine(trust, review.verified)}</p>
+      {trust !== undefined && (
+        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{trustLine(trust, review.verified)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Category</span>
         <Select value={category ?? undefined} onValueChange={(value) => { setCategory(value as SkillCategory); setMissingCategory(false) }} disabled={started}>

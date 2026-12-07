@@ -195,7 +195,8 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             verified: install.review.verified,
             verification: install.review.verification,
             replacesLocalChanges: install.review.has_local_changes_to_replace,
-            trust: trust === 'allow' || trust === 'deny' ? trust : 'ask',
+            // Not loaded yet: no trust line rather than a guessed Ask (CA 7 Dec 21:04Z).
+            trust: !queue.stored ? undefined : trust === 'allow' || trust === 'deny' ? trust : 'ask',
           }}
           outcome={install.outcome}
           installing={install.busy}
