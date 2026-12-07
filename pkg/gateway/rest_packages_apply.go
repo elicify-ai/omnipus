@@ -437,9 +437,12 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 		}
 	}
 	els, ids = added, addedIDs
-	p.kinds.setAgentJoinTargets(kindAgents, p.workspaceID)
+	p.kinds.setDestination(p.workspaceID)
 	plans, err := p.a.planPackageAgents(els, payload, p.replan, renames)
 	if err != nil {
+		return err
+	}
+	if err := p.addAgentRowFacts(els, payload, plans); err != nil {
 		return err
 	}
 	for i, el := range els {
@@ -461,6 +464,30 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 		g.plan.Create.Agent.ID = ids[i]
 		g.workspaceID = p.kinds.joinTarget(el.SourceID, p.workspaceID)
 		p.agents = append(p.agents, g)
+	}
+	return nil
+}
+
+// addAgentRowFacts puts on every added agent's row, in mode Replace or
+// Merge, the candidates it could have updated (when there are several,
+// whatever its decision) and one line per agent with the same name that is
+// not a target, saying why (CA ruling 159 Q5, B8R-08b). Mode New adds
+// nothing: no agent is matched there.
+func (p *packageApplyRun) addAgentRowFacts(els []omnpkg.ManifestElement, payload map[string][]byte, plans []*packageAgentPlan) error {
+	if (p.mode != omnpkg.ItemActionReplace && p.mode != omnpkg.ItemActionMerge) || p.kinds == nil {
+		return nil
+	}
+	var live []config.AgentConfig
+	if cfg := p.kinds.host.RunningConfig(); cfg != nil {
+		live = cfg.Agents.List
+	}
+	for i, el := range els {
+		raw := elementPayload(el, payload)[packageAgentPath(el.SourceID, omnpkg.AgentRecordName)]
+		choices, notes, err := omnpkg.AgentAddRowFacts(raw, el.SourceID, live)
+		if err != nil {
+			return err
+		}
+		plans[i].TargetChoices, plans[i].NotTargetNotes = choices, notes
 	}
 	return nil
 }

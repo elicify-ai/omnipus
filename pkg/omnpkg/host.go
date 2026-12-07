@@ -136,11 +136,11 @@ type RunContext struct {
 	// merged record with it at Write (CA ruling 156 H3). Empty before that
 	// and at undo and recovery, which use the before-image.
 	Renames ImportRenames
-	// JoinTargets maps the bundle ref of an agent the agent kind replaces or
-	// merges into to the workspace it joins in phase 40, as an added agent
-	// does (CA ruling 155 Q5): the bundle workspace that takes it in, else
-	// the apply's destination workspace. Filled after every kind has planned.
-	JoinTargets map[string]string
+	// DestinationWorkspaceID is the import's destination workspace, the
+	// value the journal records as workspace_id (CA ruling 159 Q2): every
+	// agent the agent kind replaces or merges into joins it in phase 40. ""
+	// in a replan and at undo and recovery, which join nothing.
+	DestinationWorkspaceID string
 	// Guard is the person-undo guard (I38, U2a) for the item being undone;
 	// nil under UndoAutomatic and outside undo. Undo keeps its signature and
 	// reads it here.
@@ -341,15 +341,21 @@ type WorkspaceAccess interface {
 	// (nothing written).
 	JoinWorkspaceTeam(ctx context.Context, workspaceID, agentID, prevRevision string) (WriteResult, error)
 	// JoinTeam adds agentID to workspaceID's team and seeds its self-row,
-	// as the landed join does, without publishing anything (CA ruling 156
-	// H4). Persistence is done only when this call added the agent to the
-	// team (it was not a member before); none when it already was one.
-	JoinTeam(workspaceID, agentID string) (WriteResult, error)
+	// as the landed join does, without publishing anything (CA rulings 156
+	// H4, 159 Q4). added is decided inside the workspace lock hold: true
+	// only when this call put the agent on the team (it was not a member
+	// before), false when it already was one. An error with added true means
+	// the membership landed but its self-row or confirm failed.
+	JoinTeam(workspaceID, agentID string) (added bool, err error)
 	// LeaveTeam removes agentID from workspaceID's team and every
 	// delegation line with it (the landed leave). Persistence is done when
 	// this call removed the membership, none when the agent was not a member
-	// or the workspace is gone.
-	LeaveTeam(workspaceID, agentID string) (WriteResult, error)
+	// or the workspace is gone. guard is nil under UndoAutomatic; under
+	// UndoPerson it is checked inside LeaveTeam's own lock hold, after the
+	// membership read and before any write, as DeleteWorkspace does (base
+	// U2a, CA ruling 159 Q4): a difference returns ErrChangedSinceApproval
+	// with nothing removed. The caller never takes the workspace lock.
+	LeaveTeam(workspaceID, agentID string, guard *UndoGuard) (WriteResult, error)
 	// WorkspaceCreated runs the gateway's best-effort steps after a
 	// workspace is created (knowledge attach, team main chats), as at
 	// create. Called after the import's commit point.

@@ -146,6 +146,55 @@ func matchAgent(run *RunContext, ref string, targets []config.AgentConfig) (agen
 	return m, nil
 }
 
+// agentNotTargetDetails is one row line per live agent with the bundle
+// agent's name that is not a target, saying why (B8R-08b), in the order of
+// live.
+func agentNotTargetDetails(live []config.AgentConfig, notTarget map[string]string) []string {
+	if len(notTarget) == 0 {
+		return nil
+	}
+	var out []string
+	for _, a := range live {
+		reason, ok := notTarget[a.ID]
+		if !ok {
+			continue
+		}
+		name := a.Name
+		if name == "" {
+			name = "The existing agent"
+		}
+		switch reason {
+		case agentNotTargetBuiltIn:
+			out = append(out, name+" is a built-in agent and is never updated by an import")
+		case agentNotTargetTypeMismatch:
+			out = append(out, name+" is another type of agent, so it is not updated")
+		case agentNotTargetExecutorMismatch:
+			out = append(out, name+" runs in another way, so it is not updated")
+		}
+	}
+	return out
+}
+
+// AgentAddRowFacts is what an added agent's row shows in mode Replace or
+// Merge (CA ruling 159 Q5, B8R-08b): every candidate as TargetChoices when
+// there are several, whatever the row's decision, and one line per agent
+// with the same name that is not a target, saying why. raw is the bundle
+// agent record. The gateway adds them to the landed add row.
+func AgentAddRowFacts(raw []byte, sourceID string, live []config.AgentConfig) ([]ItemTargetChoice, []string, error) {
+	bundle, _, err := decodeAgentRecord(raw, sourceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	targets, notTarget := matchAgentTargets(bundle, live)
+	var choices []ItemTargetChoice
+	if len(targets) > 1 {
+		for _, a := range targets {
+			choices = append(choices, ItemTargetChoice{ID: a.ID, Name: a.Name})
+		}
+	}
+	return choices, agentNotTargetDetails(live, notTarget), nil
+}
+
 // agentReceiptsName names the ReceiptLog of one phase item of ref.
 func agentReceiptsName(ref string, phase int) string {
 	return workReceiptsName(ElementTypeAgent, ref+"@"+strconv.Itoa(phase))
@@ -200,7 +249,7 @@ func (agentKind) Plan(_ context.Context, h Host, els []ManifestElement, payload 
 		if err != nil {
 			return KindPlan{}, err
 		}
-		targets, _ := matchAgentTargets(bundle, live)
+		targets, notTarget := matchAgentTargets(bundle, live)
 		m, err := matchAgent(run, ref, targets)
 		if err != nil {
 			return KindPlan{}, err
@@ -232,6 +281,7 @@ func (agentKind) Plan(_ context.Context, h Host, els []ManifestElement, payload 
 		if m.action == ItemActionReplace {
 			row.Details = append(row.Details, "Settings, prompt and instructions replaced; name kept")
 		}
+		row.Details = append(row.Details, agentNotTargetDetails(live, notTarget)...)
 		base := JournalItem{Ref: ref, Kind: ElementTypeAgent, Target: m.target, Action: m.action, State: ItemStatePlanned,
 			Fingerprint: fp}
 		p20, p40 := base, base

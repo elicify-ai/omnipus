@@ -189,6 +189,11 @@ type packageAgentPlan struct {
 	Create   agentCreatePlan
 	AgentMD  string
 	Warnings []packageWarning
+	// TargetChoices and NotTargetNotes are the row facts of an added agent
+	// in mode Replace or Merge (CA ruling 159 Q5, B8R-08b): the candidates
+	// when there are several, and why each same-name agent is not a target.
+	TargetChoices  []omnpkg.ItemTargetChoice
+	NotTargetNotes []string
 }
 
 // planPackageAgent maps the element's record for this install (FR-033) and

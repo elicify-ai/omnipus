@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
@@ -206,13 +207,14 @@ func writeAgentRecord(h Host, it *JournalItem, payload PayloadSource) error {
 	}
 	res, err := call()
 	switch {
-	case errors.Is(err, agentstore.ErrRevisionConflict) || res.PersistenceStatus == agentstore.PersistenceNone:
-		// E2: nothing was written (a refused compare, or a failed staging).
-		refusal := newErr(CodeTargetChanged, "target", it.Target, "reason", "target_changed")
-		if err != nil && !errors.Is(err, agentstore.ErrRevisionConflict) {
-			return agentRefuse(h, it, errors.Join(err, refusal))
-		}
-		return agentRefuse(h, it, refusal)
+	case errors.Is(err, agentstore.ErrRevisionConflict) ||
+		(err == nil && res.PersistenceStatus == agentstore.PersistenceNone):
+		// E2 (CA 7 Dec 10:16Z): only the store's typed refused compare is
+		// refused and answers 409 target_changed. Any other store error with
+		// nothing persisted (a field-rule refusal from the mutate callback, a
+		// BindGrants failure) falls through to E3 below: the item stays
+		// applying and the write fails, so automatic undo runs.
+		return agentRefuse(h, it, newErr(CodeTargetChanged, "target", it.Target, "reason", "target_changed"))
 	case res.PersistenceStatus == agentstore.PersistenceComplete || res.PersistenceStatus == agentstore.PersistencePartial:
 		// E1: the store says it wrote; owned, restored on undo.
 		it.WrittenFingerprint, it.State = res.Revision, ItemStateWritten
@@ -232,12 +234,17 @@ func writeAgentRecord(h Host, it *JournalItem, payload PayloadSource) error {
 	return fmt.Errorf("omnpkg: %s: agent write: %w", it.Ref, err)
 }
 
-// writeAgentJoin is the phase-40 step (CA rulings 155 Q5, 156 H4): the
-// agent joins the workspace it would join as an added agent, with the same
-// team-member check. Only a join that added it is the import's (a done
-// receipt after the join); an agent already on the team is unchanged.
+// writeAgentJoin is the phase-40 step (CA rulings 155 Q5, 156 H4, 159 Q2
+// and Q4): the agent joins the import's destination workspace, with the
+// team-member check an added agent gets. The plan entry "team:<ws>" is
+// written before the call, so a crash between the join and its done
+// receipt leaves an unfinished join that undo lists by name as an
+// unverified addition (limit L-O). Only a join that added the agent (added,
+// decided under the workspace lock) gets the done receipt and is the
+// import's; an agent already on the team is unchanged and nothing is
+// recorded for it.
 func writeAgentJoin(h Host, it *JournalItem) error {
-	ws := h.Run().JoinTargets[it.Ref]
+	ws := h.Run().DestinationWorkspaceID
 	if ws == "" {
 		it.State = ItemStateUnchanged
 		return h.Checkpoint(it)
@@ -249,12 +256,16 @@ func writeAgentJoin(h Host, it *JournalItem) error {
 	if err := wa.TeamMemberCheck(it.Target); err != nil {
 		return agentRefuse(h, it, newErr(CodeElementNotCreatable, "ref", it.Ref, "reason", "team_member", "detail", err.Error()))
 	}
-	res, err := wa.JoinTeam(ws, it.Target)
-	if res.Persistence == PersistenceDone {
-		if derr := h.Run().Receipts(it).Done([]string{agentTeamEntry + ws}); derr != nil {
+	rl := h.Run().Receipts(it)
+	if err := rl.Plan([]string{agentTeamEntry + ws}); err != nil {
+		return fmt.Errorf("omnpkg: %s: plan the join of %s: %w", it.Ref, ws, err)
+	}
+	added, err := wa.JoinTeam(ws, it.Target)
+	if added {
+		if derr := rl.Done([]string{agentTeamEntry + ws}); derr != nil {
 			return errors.Join(err, derr)
 		}
-		it.WrittenFingerprint, it.State = res.Revision, ItemStateWritten
+		it.State = ItemStateWritten
 		if cerr := h.Checkpoint(it); cerr != nil {
 			return errors.Join(err, cerr)
 		}
@@ -280,6 +291,31 @@ func agentJoinedWorkspaces(h Host, it *JournalItem) ([]string, error) {
 	var out []string
 	for _, e := range done {
 		if ws, ok := strings.CutPrefix(e, agentTeamEntry); ok && ws != "" {
+			out = append(out, ws)
+		}
+	}
+	return out, nil
+}
+
+// agentUnfinishedJoins is the workspaces the phase-40 item planned to join
+// with no done receipt (CA ruling 159 Q4, limit L-O): the join may have
+// added the agent before a crash, or not. Undo keeps such a membership and
+// lists it; it never leaves a team it cannot prove it joined.
+func agentUnfinishedJoins(h Host, it *JournalItem) ([]string, error) {
+	if it.Receipts == "" {
+		return nil, nil
+	}
+	planned, err := h.Run().Receipts(it).Planned()
+	if err != nil {
+		return nil, err
+	}
+	done, err := agentJoinedWorkspaces(h, it)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range planned {
+		if ws, ok := strings.CutPrefix(e, agentTeamEntry); ok && ws != "" && !slices.Contains(done, ws) {
 			out = append(out, ws)
 		}
 	}
