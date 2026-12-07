@@ -203,7 +203,7 @@ func (te *TaskExecutor) endRedirectStop(sessionID string, id uint64) {
 	}
 	redirectStopsMu.Unlock()
 	// Accepted window (CA ruling 2026-12-06, L4 Q-A window, addendum 7 Dec
-	// 13:13Z): the end decision above runs under redirectStopsMu, but the
+	// 13:12Z): the end decision above runs under redirectStopsMu, but the
 	// store write below (store.Get, endTaskWithoutAttempt) runs after the lock
 	// is released. A mark set between the end decision and that store write is
 	// not caught: the task is ended although a new redirect has just marked
