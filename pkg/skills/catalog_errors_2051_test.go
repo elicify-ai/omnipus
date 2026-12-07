@@ -47,6 +47,13 @@ func ambiguousClawHubTwin(t *testing.T, zipBuf []byte) *httptest.Server {
 				LatestVersion: &clawhubVersionInfo{Version: "1.0.0", SHA256: hex.EncodeToString(sum[:])},
 			})
 		case "/api/v1/download":
+			// Like the live catalog: an unknown slug is a 404, the
+			// ambiguity answer is only for summarize-pro.
+			if r.URL.Query().Get("slug") != "summarize-pro" {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"Skill not found"}`))
+				return
+			}
 			if owner == "" {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`Ambiguous skill slug "summarize-pro". Retry with ownerHandle.`))
