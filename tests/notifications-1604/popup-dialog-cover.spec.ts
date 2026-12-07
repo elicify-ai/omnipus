@@ -555,6 +555,21 @@ test('390px (b2): with the editor open and an error pop-up showing, Cancel and S
   // at the buttons' positions, not by visibility alone. The pop-up is ONE
   // real sticky error card (showOneStickyPopup), not a fixture error.
   await withFixtureGateway(page, async (origin, unexpected) => {
+    // CA 7 Dec B2 = A: only this expected create is a deterministic refusal.
+    // POST /tasks documents a 400 ErrorResponse. Every other method/edge
+    // retains stubAppEdges, including its loud 500 for unexpected writes.
+    await page.route(`${origin}/api/v1/tasks`, async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback()
+        return
+      }
+      unexpected.push('POST /api/v1/tasks')
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Task creation refused by the test fixture.' } satisfies ErrorResponse),
+      })
+    })
     await page.setViewportSize({ width: 390, height: 844 })
     const socketRef = await captureChatWebSocket(page)
     await openCalendarPanel(page, origin)
@@ -582,14 +597,21 @@ test('390px (b2): with the editor open and an error pop-up showing, Cancel and S
     await expectOwnsCentre('row (b2) Save (Create)', save)
     await expectOwnsCentre('row (b2) pop-up showing over the sheet', popup)
 
-    // Real touch #1 — Save (Create): the fixture answers every write with the
-    // ErrorResponse default (500) and collects it, so a landed tap submits
-    // and the POST must arrive at the fixture. No sheet-state assertion after
-    // the failed save: the product's failure UX is not this row's oracle.
+    // Real touch #1 — Save (Create). Arm the exact response waiter first;
+    // its 15 s ceiling matches the existing expect timeout, not a longer wait.
+    // CA 7 Dec: Q1 forbids pop-up coverage, not disabled in-flight controls.
+    const refusedSave = page.waitForResponse(
+      (response) => response.url() === `${origin}/api/v1/tasks` && response.request().method() === 'POST',
+      { timeout: 15_000 },
+    )
     const saveBox = await save.boundingBox()
     expect(saveBox, 'the Save button must have a rendered bounding box').not.toBeNull()
     await page.touchscreen.tap(saveBox!.x + saveBox!.width / 2, saveBox!.y + saveBox!.height / 2)
     await expect.poll(() => unexpected.filter((line) => line.startsWith('POST ')), 'row (b2): the Save tap must land — exactly one creation POST must reach the fixture').toEqual(['POST /api/v1/tasks'])
+    expect((await refusedSave).status(), 'row (b2): the expected task-create refusal must be HTTP 400').toBe(400)
+    await expect(cancel, 'row (b2): Cancel must recover after the refused save').toBeEnabled()
+    await expect(save, 'row (b2): Create must recover after the refused save').toBeEnabled()
+    await expect.poll(() => unexpected.filter((line) => line.startsWith('POST ')), 'row (b2): after refusal and recovery there must still be exactly one creation POST').toEqual(['POST /api/v1/tasks'])
     await info.attach('b2-save-requests', { contentType: 'application/json', body: JSON.stringify(unexpected.filter((line) => line.startsWith('POST '))) })
     await info.attach('b2-save-click', { contentType: 'image/png', body: await page.screenshot() })
 
