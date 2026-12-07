@@ -117,7 +117,7 @@ func TestPreviewOffice_T118_RendererAndExtractorDoNotGainConverterRights(t *test
 			adm, err := svc.Admit(context.Background(), false)
 			require.NoError(t, err)
 			defer adm.Release()
-			result, previewErr := svc.Preview(context.Background(), adm, Request{Name: "scope.pdf", Ext: ".pdf", Data: officeRetryPDF(), Default: true})
+			result, previewErr := svc.Preview(context.Background(), adm, Request{Name: "scope.pdf", Ext: ".pdf", Data: previewTestPDF(), Default: true})
 			var message string
 			if kind == "extractor" {
 				require.Error(t, previewErr, "instrument: receive terminal extractor observations, not fake success")

@@ -1,6 +1,9 @@
+//go:build darwin || linux
+
 package preview
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,39 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// G9 / SF-11. AD-4: the operator's current registration is what the next
-// preview launches. A registration change must be visible without a restart.
-func TestOfficePreview_RegistrationChangeDropsCachedSelection(t *testing.T) {
-	self, err := os.Executable()
-	require.NoError(t, err)
-	home := t.TempDir()
-	rootA := gatefixInstallOffice(t, "gatefix-office-a")
-	rootB := gatefixInstallOffice(t, "gatefix-office-b")
-	gatefixRegisterOffice(t, home, rootA, "gatefix-office-a")
-	svc, err := New(Config{Home: home, Self: self, Resolver: &component.Resolver{Home: home, Executable: self}})
-	require.NoError(t, err)
-
-	first, problem := svc.officeComponent(nil)
-	require.Nil(t, problem)
-	require.Equal(t, rootA, first.Root)
-
-	removed, err := component.Unregister(home, component.KindOffice)
-	require.NoError(t, err)
-	require.True(t, removed, "instrument: the first registration must be gone before the second is written")
-	gatefixRegisterOffice(t, home, rootB, "gatefix-office-b")
-
-	second, problem := svc.officeComponent(nil)
-	require.Nil(t, problem)
-	require.Equal(t, rootB, second.Root, "AD-4: the next preview must use the new registration, not the selection cached at the first resolve")
-}
-
-// gatefixInstallOffice links this test binary into a component root under
-// the name the manifest will launch. The link is never executed by the
-// selection test; the cache test executes its own copies.
-func gatefixInstallOffice(t *testing.T, exeName string) string {
-	t.Helper()
-	return gatefixInstallProgram(t, exeName)
-}
+// Installing and registering a copy of this test binary as a component. The
+// root is staged inside the default program path's own folder, because the
+// resolver judges operator-registered roots against it on Linux (section 3.9).
 
 func gatefixInstallProgram(t *testing.T, exeName string) string {
 	t.Helper()
@@ -74,11 +47,6 @@ func gatefixInstallProgram(t *testing.T, exeName string) string {
 	return resolved
 }
 
-func gatefixRegisterOffice(t *testing.T, home, root, exeName string) {
-	t.Helper()
-	gatefixRegisterComponent(t, home, root, exeName, component.KindOffice, "", 0)
-}
-
 // gatefixRegisterComponent fingerprints the executable the caller linked and
 // writes that name into the registration. The name is the manifest's
 // Executable; guessing it from the directory would register a different file
@@ -103,4 +71,16 @@ func gatefixRegisterComponent(t *testing.T, home, root, exeName string, kind com
 	raw, err := json.Marshal(manifest)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, component.ManifestFile), append(raw, '\n'), 0o600))
+}
+
+func gatefixOfficePreview(t *testing.T, svc *Service, source []byte) *Result {
+	t.Helper()
+	adm, err := svc.Admit(context.Background(), true)
+	require.NoError(t, err)
+	defer adm.Release()
+	res, err := svc.Preview(context.Background(), adm, Request{
+		Name: "notes.docx", Ext: ".docx", Data: source, First: 1, Last: 1,
+	})
+	require.NoError(t, err)
+	return res
 }

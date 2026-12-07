@@ -31,7 +31,7 @@ func TestOfficeWriterExclusion_DarwinCaseAndUnicodeIdentity(t *testing.T) {
 				rootName, aliasName = "Café", "Café"
 			}
 			root, alias := filepath.Join(base, rootName), filepath.Join(base, aliasName)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			original, err := os.Stat(root)
 			require.NoError(t, err)
 			aliased, err := os.Stat(alias)
@@ -40,7 +40,7 @@ func TestOfficeWriterExclusion_DarwinCaseAndUnicodeIdentity(t *testing.T) {
 			require.True(t, os.SameFile(original, aliased), "positive control: spellings must name the same inode")
 			cfg := &config.Config{}
 			svc := securityWriterService(t, home, func() *config.Config { return cfg })
-			require.Equal(t, "ready", svc.ComponentStatus().Office)
+			require.Equal(t, "ready", svc.ComponentStatus().Renderer)
 			pattern := "^" + regexp.QuoteMeta(alias) + "(?:/|$)"
 			cfg.Tools.AllowWritePaths = []string{pattern}
 			securityWrite(t, work, filepath.Join(alias, filepath.Base(target)), pattern)
@@ -82,7 +82,7 @@ func TestOfficeWriterExclusion_DarwinSandboxAllowedPaths(t *testing.T) {
 			t.Setenv("OMNIPUS_HOME", home)
 			t.Setenv("HOME", base)
 			root := filepath.Join(base, "component")
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			entry := root
 			if form == "home_shorthand" {
 				entry = "~/component"

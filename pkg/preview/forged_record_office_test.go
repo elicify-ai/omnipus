@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -18,71 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// forgeRecordOfficeProcess is the fake converter for T-93: it forges an
-// owner.json in the folder it can write (scratch), naming a separate harmless
-// process as the launcher and a valid-shaped socket folder. §3.4 D4 stores no
-// process-group number, so the forge does not carry one; the harmless
-// process's PID as the launcher is what a trusted record would be stopped by.
-// It first records the REAL launcher's identity, then writes the forge-ready
-// marker and blocks, so recovery runs against the forged record while the
-// real call is still mid-flight.
-func forgeRecordOfficeProcess() int {
-	raw, err := os.ReadFile("forge-plan.json")
-	if err != nil {
-		return 70
-	}
-	var plan struct {
-		PID        int    `json:"pid"`
-		Start      string `json:"start"`
-		Executable string `json:"executable"`
-		SocketDir  string `json:"socket_dir"`
-	}
-	if json.Unmarshal(raw, &plan) != nil {
-		return 71
-	}
-	// unix.Exec keeps the launcher's PID, so this process IS the recorded
-	// launcher. Its parent is the gateway. Both are recorded; the oracle is pid.
-	receipt := map[string]any{"launcher_pid": os.Getppid(), "pid": os.Getpid()}
-	data, err := json.Marshal(receipt)
-	if err != nil {
-		return 72
-	}
-	if os.WriteFile("forge-receipt.json", data, 0600) != nil {
-		return 73
-	}
-	forged, err := json.Marshal(ownerRecord{
-		State:        stateRunning,
-		GatewayPID:   424242,
-		GatewayStart: "forged-gateway-start",
-		Launcher:     &procIdentity{PID: plan.PID, Start: plan.Start, Executable: plan.Executable},
-		Executables:  []string{plan.Executable},
-		SocketDir:    plan.SocketDir,
-	})
-	if err != nil {
-		return 74
-	}
-	if os.WriteFile("owner.json", forged, 0600) != nil {
-		return 75
-	}
-	if os.WriteFile("forge-ready", []byte("1"), 0600) != nil {
-		return 76
-	}
-	time.Sleep(30 * time.Second) // canceled by recovery stopping the real launcher
-	return 0
-}
-
 // forgedScratch is one mid-flight call whose scratch holds a forged record.
 type forgedScratch struct {
-	home         string
-	call         *call
-	harmlessPID  int
-	socketDir    string
-	converterPID int // the forged process; after unix.Exec this is the launcher's PID
-	finished     <-chan struct{}
-	convErr      func() error
+	home        string
+	call        *call
+	harmlessPID int
+	rendererPID int // the forged process; after unix.Exec this is the launcher PID
+	finished    <-chan struct{}
+	convErr     func() error
 }
 
-// startForgedScratchCall runs a real call until the converter has planted the
+// startForgedScratchCall runs a real call until the renderer has planted the
 // forged record in scratch. The trusted record is whatever publish wrote.
 func startForgedScratchCall(t *testing.T) forgedScratch {
 	t.Helper()
@@ -100,23 +45,11 @@ func startForgedScratchCall(t *testing.T) forgedScratch {
 		}
 	})
 
-	socketID, err := randomID(4)
-	require.NoError(t, err)
-	socketRoot := os.TempDir()
-	if runtime.GOOS == "darwin" {
-		// Recovery accepts the macOS launcher's short, canonical socket path.
-		socketRoot = "/private/tmp"
-	}
-	socketDir := filepath.Join(socketRoot, "o-"+socketID)
-	require.NoError(t, os.Mkdir(socketDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(socketDir, "decoy"), []byte("must survive"), 0o600))
-	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
-
 	home := t.TempDir()
-	conv, c := fakeOfficeCall(t, home, "forge_record")
+	p, c := fakeRendererCall(t, home, "forge_record")
 	t.Cleanup(c.finish)
 	plan, err := json.Marshal(map[string]any{
-		"pid": harmlessPID, "start": mustProcessStart(t, harmlessPID), "executable": "/bin/sleep", "socket_dir": socketDir,
+		"pid": harmlessPID, "start": mustProcessStart(t, harmlessPID), "executable": "/bin/sleep",
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(c.dir, "forge-plan.json"), plan, 0o600))
@@ -125,7 +58,7 @@ func startForgedScratchCall(t *testing.T) forgedScratch {
 	var conversionErr error
 	go func() {
 		defer close(finished)
-		_, _, conversionErr = conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
+		_, _, conversionErr = p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
 	}()
 	ready := make(chan struct{})
 	go func() {
@@ -140,30 +73,30 @@ func startForgedScratchCall(t *testing.T) forgedScratch {
 	select {
 	case <-ready:
 	case <-time.After(15 * time.Second):
-		t.Fatal("T-93: the fake converter never forged the record")
+		t.Fatal("T-93: the fake renderer never forged the record")
 	}
 	receiptRaw, err := os.ReadFile(filepath.Join(c.dir, "forge-receipt.json"))
 	require.NoError(t, err, "instrument: the fake recorded the real launcher")
 	var receipt struct {
-		ParentPID    int `json:"launcher_pid"`
-		ConverterPID int `json:"pid"`
+		ParentPID   int `json:"launcher_pid"`
+		RendererPID int `json:"pid"`
 	}
 	require.NoError(t, json.Unmarshal(receiptRaw, &receipt))
 	// child_unix.go::Main replaces the launcher with the target via unix.Exec,
-	// so the converter's own PID is the launcher the record named. Its parent
+	// so the renderer's own PID is the launcher the record named. Its parent
 	// is the gateway, not the launcher.
-	require.True(t, processAlive(receipt.ConverterPID), "instrument: the converter (the recorded launcher, after exec) is alive before recovery")
-	require.NotEqual(t, receipt.ParentPID, receipt.ConverterPID, "instrument: the receipt distinguishes the parent from the converter")
+	require.True(t, processAlive(receipt.RendererPID), "instrument: the renderer (the recorded launcher, after exec) is alive before recovery")
+	require.NotEqual(t, receipt.ParentPID, receipt.RendererPID, "instrument: the receipt distinguishes the parent from the renderer")
 	t.Cleanup(func() {
-		_ = syscall.Kill(-receipt.ConverterPID, syscall.SIGKILL)
+		_ = syscall.Kill(-receipt.RendererPID, syscall.SIGKILL)
 		select {
 		case <-finished:
 		case <-time.After(5 * time.Second):
 		}
 	})
 	return forgedScratch{
-		home: home, call: c, harmlessPID: harmlessPID, socketDir: socketDir,
-		converterPID: receipt.ConverterPID, finished: finished,
+		home: home, call: c, harmlessPID: harmlessPID,
+		rendererPID: receipt.RendererPID, finished: finished,
 		convErr: func() error { return conversionErr },
 	}
 }
@@ -224,7 +157,7 @@ func trustedCallFolder(c *call) string {
 }
 
 // T-93 / §3.4 D3 (FR-051, founder Q18 = A, B-64): during a real call the
-// converter plants a forged owner record in the folder it can write. Recovery
+// renderer plants a forged owner record in the folder it can write. Recovery
 // reads only the call folder's record. With that record's gateway gone, the
 // harmless process and the forged socket folder survive and the real launcher
 // is stopped (Killed == 1). A live matching gateway is the keep-and-warn
@@ -234,22 +167,14 @@ func TestPreviewRecovery_ForgedRecordInScratchIsIgnored(t *testing.T) {
 		fx := startForgedScratchCall(t)
 		recorded := retireTrustedGateway(t, fx.call)
 		if recorded != 0 {
-			require.Equal(t, fx.converterPID, recorded,
-				"instrument: unix.Exec keeps the launcher PID, so the published launcher is the converter")
+			require.Equal(t, fx.rendererPID, recorded,
+				"instrument: unix.Exec keeps the launcher PID, so the published launcher is the renderer")
 		}
 		report := Recover(fx.home, -1, "simulated-crash-other-gateway")
 
 		require.Never(t, func() bool { return !processAlive(fx.harmlessPID) },
 			time.Second, 20*time.Millisecond,
-			"T-93: recovery acted on the converter's forged record and stopped the harmless process it names")
-		require.Never(t, func() bool {
-			_, statErr := os.Stat(fx.socketDir)
-			return statErr != nil
-		}, time.Second, 20*time.Millisecond,
-			"T-93: recovery acted on the forged socket folder and removed it")
-		data, err := os.ReadFile(filepath.Join(fx.socketDir, "decoy"))
-		require.NoError(t, err)
-		require.Equal(t, "must survive", string(data), "the forged socket folder's contents survive")
+			"T-93: recovery acted on the renderer's forged record and stopped the harmless process it names")
 
 		select {
 		case <-fx.finished:
@@ -257,7 +182,7 @@ func TestPreviewRecovery_ForgedRecordInScratchIsIgnored(t *testing.T) {
 		case <-time.After(20 * time.Second):
 			t.Fatal("T-93: the real launcher was never stopped — recovery did not act on the trusted record in this run")
 		}
-		require.Eventually(t, func() bool { return !processAlive(fx.converterPID) },
+		require.Eventually(t, func() bool { return !processAlive(fx.rendererPID) },
 			5*time.Second, 20*time.Millisecond, "T-93: the REAL launcher died in the same run")
 		require.Equal(t, 1, report.Killed, "exactly the real launcher's group is stopped")
 	})
@@ -279,9 +204,7 @@ func TestPreviewRecovery_ForgedRecordInScratchIsIgnored(t *testing.T) {
 		_, err := os.Stat(callFolder)
 		require.NoError(t, err, "D3 keep: the call folder stays")
 		require.Never(t, func() bool {
-			return !processAlive(fx.harmlessPID) || !processAlive(fx.converterPID)
+			return !processAlive(fx.harmlessPID) || !processAlive(fx.rendererPID)
 		}, time.Second, 20*time.Millisecond, "D3 keep: a live gateway stops nothing")
-		_, err = os.Stat(fx.socketDir)
-		require.NoError(t, err, "D3 keep: the forged socket folder survives")
 	})
 }

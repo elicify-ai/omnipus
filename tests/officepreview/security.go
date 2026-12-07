@@ -60,19 +60,47 @@ func WriterRoots(home string, cfg *config.Config) []component.WriteRoot {
 	}
 }
 
+// TrustedRenderer registers a process-edge renderer fixture, NOT a real PDF
+// renderer, as an operator-registered component under root, and returns the
+// path of a harmless resource next to it that is deliberately not fingerprinted
+// (AD-4 protects the renderer's libraries through global writer exclusion).
+// The positive control resolves the component first, so a refusal later is the
+// writer rule and not a broken fixture. root must lie in the own folder
+// (OwnRoot) on Linux.
+func TrustedRenderer(t *testing.T, home, root string) string {
+	t.Helper()
+	RegisteredRendererFixture(t, home, root, true)
+	dependency := filepath.Join(root, "unhashed-resource.txt")
+	require.NoError(t, os.WriteFile(dependency, []byte("original resource"), 0600))
+	resolver, err := component.NewResolver(home)
+	require.NoError(t, err)
+	resolved, problem := resolver.Resolve(component.KindPDFRenderer)
+	require.Nil(t, problem, "positive control: fixture must pass actual component fingerprint verification")
+	realRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	require.Equal(t, realRoot, resolved.Root)
+	return dependency
+}
+
 // RequireWriterRefusal checks the public per-call path, not just a root-list
-// string. The harmless fixture returns 73 if wrongly executed; a converter
-// error does NOT satisfy this assertion. No shipped installation is modified.
+// string. The renderer fixture is never a runnable program, so a start that
+// wrongly happened would fail loudly; the refusal itself is what is asserted:
+// the component reports the writer-exclusion reason for every caller, and a
+// PDF preview carries no renderer pictures. No shipped installation is modified.
 func RequireWriterRefusal(t *testing.T, svc *preview.Service) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	status := svc.ComponentStatus().Renderer
+	require.NotEqual(t, "ready", status, "global status must disable it for every caller")
+	require.Contains(t, strings.ToLower(status), "agent can write", "must refuse for writer exclusion, not an unrelated damage: %s", status)
 	adm, err := svc.Admit(ctx, true)
 	require.NoError(t, err)
 	defer adm.Release()
-	_, err = svc.Preview(ctx, adm, preview.Request{Name: "harmless.docx", Ext: ".docx", Data: []byte("authorized fixture input"), Default: true})
-	require.Error(t, err, "AD-4: an agent-writable renderer component must not run")
-	message := strings.ToLower(err.Error())
-	require.True(t, strings.Contains(message, "agent can write") || strings.Contains(message, "unsafe location"), "must refuse for writer exclusion, not an unrelated spawn/input error: %s", message)
-	require.NotEqual(t, "ready", svc.ComponentStatus().Renderer, "global status must disable it for every caller")
+	res, err := svc.Preview(ctx, adm, preview.Request{Name: "harmless.pdf", Ext: ".pdf", Data: PDF(1), Default: true, First: 1, Last: 1})
+	if err != nil {
+		require.Contains(t, strings.ToLower(err.Error()), "agent can write", "must refuse for writer exclusion, not an unrelated spawn/input error: %v", err)
+		return
+	}
+	require.Empty(t, res.Pages, "AD-4: an agent-writable renderer component must not produce pictures")
 }

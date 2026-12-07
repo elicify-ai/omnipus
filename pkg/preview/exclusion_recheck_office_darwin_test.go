@@ -49,7 +49,7 @@ func TestWriteExclusionSeesSymlinkToComponentSubtree(t *testing.T) {
 				registration = filepath.Join(base, "component-alias")
 				require.NoError(t, os.Symlink(root, registration))
 			}
-			resource := officepreview.TrustedOffice(t, home, registration)
+			resource := officepreview.TrustedRenderer(t, home, registration)
 			program := filepath.Join(root, "program")
 			require.NoError(t, os.MkdirAll(program, 0700))
 			target := filepath.Join(program, "dependency.txt")
@@ -111,7 +111,7 @@ func TestWriteExclusionPrefixUsesFilesystemAliases(t *testing.T) {
 				rootName, writeName, stem = "OFFICE7", "office7", "office"
 			}
 			root := filepath.Join(base, rootName)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			writeBase := base
 			if form == "symlinked_parent_ASCII_stem" {
 				writeBase = filepath.Join(t.TempDir(), "parent-alias")
@@ -198,7 +198,7 @@ func TestWriteExclusionRejectsUnknownAuthorityWithLiveWriter(t *testing.T) {
 			base, home, work := recheckKernelRoot(t), t.TempDir(), t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
 			root := filepath.Join(base, "office")
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			mountRoot := root
 			if fault == "identity_error" {
 				mountRoot = filepath.Join(base, "mount-alias")
