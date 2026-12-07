@@ -188,17 +188,28 @@ func TestB8AgentKind_RecoveryRestoresOnlyWritten(t *testing.T) {
 				}
 			}
 			require.NoError(t, omnpkg.WriteJournal(dir, journal))
+			// Ruling 169: successful rollback retires the staging journal.
+			// Observe the actual startup audit sink, not a forged terminal file.
+			audits := b2RecordAudit(t)
 			require.NoError(t, f.api.recoverImportsBeforeRoster(packageCtx(t)))
 			after, err := store.ReadRaw(b8LiveAgentID)
 			require.NoError(t, err)
-			saved, err := omnpkg.ReadJournal(dir)
-			require.NoError(t, err)
+			require.Len(t, *audits, 1, "instrument: exactly one actual startup recovery audit")
+			b2WantRecoveryAudit(t, *audits, f.id, string(omnpkg.JournalRolledBack))
+			fields := (*audits)[0].fields
+			require.Equal(t, omnpkg.RecoveryRolledBackMessage, fields["message"])
 			if applying {
 				require.Equal(t, written, after, "unverified Replace is not owned, even if its image exists")
-				require.Contains(t, omnpkg.RecoveryLeftovers(saved.Items), "unverified_item:agent:"+specSourceID)
+				var leftovers []string
+				require.NoError(t, json.Unmarshal([]byte(fields["leftovers"]), &leftovers), "actual audit carries its JSON leftovers")
+				require.Equal(t, []string{"unverified_item:agent:" + specSourceID}, leftovers, "P2: exact named unverified item survives journal retirement")
+				require.Equal(t, "1", fields["leftover_count"])
 			} else {
 				require.Equal(t, before, after, "boot Host reopens the raw image and uses generic agent-kind Undo")
-				require.Empty(t, omnpkg.RecoveryLeftovers(saved.Items))
+				_, hasLeftovers := fields["leftovers"]
+				_, hasCount := fields["leftover_count"]
+				require.False(t, hasLeftovers, "written inverse leaves no named leftovers")
+				require.False(t, hasCount, "no leftover count is emitted for a complete restore")
 			}
 		})
 	}
