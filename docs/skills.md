@@ -232,7 +232,7 @@ A skill installed from a GitHub link takes its folder name from the link. That n
 
 You can put your own skills into a bundle and move them to another Omnipus you run yourself (see [Export & Import](export-import.md)).
 
-- **From the Skills screen.** Each of your own skills has an **Export** button (self-hosted edition only). It opens **Export & Import** with that skill already chosen, so you go straight to **Review**. Built-in skills have no button: every install has them.
+- **From the Skills & Tools page.** Each of your own skills has an **Export** button (self-hosted edition only). It opens **Export & Import** with that skill already chosen, so you go straight to **Review**. Built-in skills have no button: every install has them.
 - **With an agent.** When you export an agent, the skills it uses are ticked too. You can untick any of them; agents that use an unticked skill then use a skill with the same name on the other install, if it has one.
 
 **What the bundle holds.** The skill's files as they are now, with their executable bit (a script that runs here still runs there). It does not hold the skill's version history or Omnipus's own bookkeeping files. Hidden files (names starting with a dot) are left out and listed on **Review**.
