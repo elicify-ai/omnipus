@@ -272,6 +272,17 @@ func writeAgentJoin(h Host, it *JournalItem) error {
 		}
 		return err
 	}
+	if errors.Is(err, workspace.ErrRevisionConflict) {
+		// CA ruling 165 Q4: the chain compare runs inside the join's lock
+		// hold before any write, so a join it refused is known not written:
+		// the item is refused (target_changed, nothing to undo, not listed),
+		// never left applying.
+		var pe *PackageError
+		if !errors.As(err, &pe) || pe.Code != CodeTargetChanged {
+			pe = newErr(CodeTargetChanged, "target", ws, "reason", "team_changed")
+		}
+		return agentRefuse(h, it, pe)
+	}
 	if err != nil {
 		return fmt.Errorf("omnpkg: %s: join workspace %s: %w", it.Ref, ws, err)
 	}

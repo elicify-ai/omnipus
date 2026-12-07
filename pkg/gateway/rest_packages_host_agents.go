@@ -200,10 +200,24 @@ func packageChainRefusal(workspaceID string, err error) error {
 // first write (CA ruling 159 Q4, base U2a).
 func (w *packageWorkspaceAccess) LeaveTeam(workspaceID, agentID string, guard *omnpkg.UndoGuard) (omnpkg.WriteResult, error) {
 	var check func(member bool) error
+	var markAfter func() error
 	if guard != nil {
-		check = func(member bool) error { return omnpkg.AgentTeamGuard(guard, agentID, workspaceID, member) }
+		// CA ruling 165 Q2: the same guard also marks the workspace's
+		// after-leave parts inside this leave's lock hold.
+		var afterLeave func() error
+		check = func(member bool) error {
+			var gerr error
+			afterLeave, gerr = omnpkg.AgentTeamGuardLeave(guard, w.deps().home, agentID, workspaceID, member)
+			return gerr
+		}
+		markAfter = func() error {
+			if afterLeave == nil {
+				return nil
+			}
+			return afterLeave()
+		}
 	}
-	res, err := systools.LeaveWorkspaceTeamChecked(w.membership(), workspaceID, agentID, check)
+	res, err := systools.LeaveWorkspaceTeamGuarded(w.membership(), workspaceID, agentID, check, markAfter)
 	if res.MembershipRemoved {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: w.combinedRevision(workspaceID)}, err
 	}
