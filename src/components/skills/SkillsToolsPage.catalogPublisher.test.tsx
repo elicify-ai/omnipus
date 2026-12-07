@@ -248,6 +248,36 @@ describe('#2051 F2 — catalog answers show the server reason, no disk text, no 
   })
 })
 
+// T1: CHECK-fe-1c2ebbaec item 1 — the same catalog error contract applies
+// after review, on POST /skills/install with review_id (Ruling 1;
+// openapi.yaml /skills/install responses 409 and 502). Reasons below are
+// server-input fixtures, deliberately different from ApiError's fallback.
+describe('#2051 T1 — Install-step catalog errors preserve the server reason without retrying', () => {
+  it.each([
+    [409, 'SKILL_PUBLISHER_AMBIGUOUS', 'Several publishers use the name pomoclaw. Choose it from the catalog list.'],
+    [502, 'SKILL_CATALOG_FAILED', 'The skill catalog could not be reached: registry maintenance window.'],
+  ] as const)('%i %s: Install shows the server reason, no disk or staging text, and sends exactly one request', async (status, code, reason) => {
+    vi.mocked(api.installReviewedSkill).mockRejectedValue(
+      new ApiError(status, 'Client-side fallback must not replace the catalog reason.', {
+        code, body: JSON.stringify({ error: reason, code }),
+      }),
+    )
+    const user = await pickFromCatalog()
+    await pressInstallOnReview(user)
+    const review = screen.getByLabelText('Review pomoclaw')
+    const shown = await within(review).findByText((text) => text.includes(reason))
+    expect(shown, 'Ruling 1: show the server error reason, not the client fallback').toHaveTextContent(reason)
+    expect(review, 'only a local staging failure may carry disk or staging text').not.toHaveTextContent(DISK_OR_STAGING)
+    expect(api.installReviewedSkill, 'Ruling 1: never retry a catalog failure automatically').toHaveBeenCalledExactlyOnceWith({
+      slug: 'pomoclaw', owner_handle: 'acme', review_id: 'rvw-pomoclaw-1', category: 'research',
+    })
+    expect(api.stageSkillInstallReview, 'the reviewed source is not staged again').toHaveBeenCalledExactlyOnceWith({
+      slug: 'pomoclaw', version: '2.1.0', owner_handle: 'acme',
+    })
+    expect(api.installSkillBySlug, 'no fallback install outside the review').not.toHaveBeenCalled()
+  })
+})
+
 describe('#2051 F3 — failed discard notice (CA ruling B, 6 Dec 08:53Z)', () => {
   it('says exactly "Nothing was installed. The staged copy was not discarded: <reason>."', async () => {
     vi.mocked(api.discardSkillInstallReview).mockRejectedValue(
@@ -261,5 +291,10 @@ describe('#2051 F3 — failed discard notice (CA ruling B, 6 Dec 08:53Z)', () =>
       'ruling B: the sentence "It is removed when the review expires." is dropped',
     ).toBeInTheDocument()
     expect(screen.queryByText(/removed when the review expires/)).not.toBeInTheDocument()
+    // T2 / N1-500: spec User Story 7 acceptance 10a and CA ruling B line 8
+    // also require no install request, even though discarding failed.
+    expect(api.discardSkillInstallReview, 'Cancel discards exactly this review').toHaveBeenCalledExactlyOnceWith('rvw-pomoclaw-1')
+    expect(api.installReviewedSkill, 'acceptance 10a: failed Cancel must not install').not.toHaveBeenCalled()
+    expect(api.installSkillBySlug, 'no legacy install after failed Cancel').not.toHaveBeenCalled()
   })
 })
