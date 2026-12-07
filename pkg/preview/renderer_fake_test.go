@@ -175,7 +175,9 @@ func fakeRendererReply(stamp bool) int {
 	if stamp {
 		// A fresh stamp on every start, so the picture is a function of the PDF
 		// AND of this start (used to tell a cache hit from a second render).
-		pdf = append(pdf, []byte(fmt.Sprint(time.Now().UnixNano()))...)
+		stamped := make([]byte, 0, len(pdf)+20)
+		stamped = append(stamped, pdf...)
+		pdf = append(stamped, fmt.Sprint(time.Now().UnixNano())...)
 	}
 	sum := sha256.Sum256(pdf)
 	meta := protocol.Meta{ProtocolVersion: protocol.Version, BuildID: "gatefix-renderer", PageCount: 1}

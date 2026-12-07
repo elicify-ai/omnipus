@@ -23,6 +23,7 @@ func TestRoots(t *testing.T) {
 	}
 	for _, row := range []rootsCase{
 		{name: "requested_root_set_runs_without_reading_list", renderer: true, rendererSet: true, job: "Office preview real programs", unreadable: true, outcome: "run"},
+		{name: "requested_root_with_spaces_is_returned_unchanged", renderer: true, rendererSet: true, rootDir: "renderer root with spaces", job: "Office preview real programs", unreadable: true, outcome: "run"},
 		{name: "local_missing_renderer_is_fatal", renderer: true, outcome: "fatal", message: "BLOCKED: real renderer fixture unavailable; set OMNIPUS_TEST_RENDERER_ROOT — required by office-preview T-02"},
 		{name: "listed_top_level_hands_nested_test_to_named_job", renderer: true, listed: true, job: "Office preview real programs", outcome: "skip", message: `belongs to job "Office preview real programs"`},
 		{name: "unlisted_name_is_fatal_not_a_prefix_or_column_one_match", renderer: true, job: "Office preview real programs", outcome: "fatal", message: "is not listed"},
@@ -38,6 +39,7 @@ type rootsCase struct {
 	renderer, rendererSet bool
 	listed, unreadable    bool
 	job, outcome, message string
+	rootDir               string
 }
 
 func runRootsCase(t *testing.T, row rootsCase) {
@@ -57,7 +59,11 @@ func runRootsCase(t *testing.T, row rootsCase) {
 	}
 	rendererRoot := ""
 	if row.rendererSet {
-		rendererRoot = filepath.Join(root, "renderer-root")
+		dir := "renderer-root"
+		if row.rootDir != "" {
+			dir = row.rootDir
+		}
+		rendererRoot = filepath.Join(root, dir)
 	}
 	self, err := os.Executable()
 	require.NoError(t, err)
