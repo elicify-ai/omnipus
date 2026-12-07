@@ -248,12 +248,10 @@ func TestB4CleanConnectorScenarios(t *testing.T) {
 		assert.Equal(t, "sse", rec.Type, "the manager checks the URL first")
 		assert.Empty(t, rec.Command, "sse does not use the command; not carried")
 	})
-	t.Run("deferred kept, null absent", func(t *testing.T) {
-		rec, _ := omnpkg.CleanConnector("a", config.MCPServerConfig{Command: "srv", Deferred: boolPtr(true)})
-		require.NotNil(t, rec.Deferred)
-		assert.True(t, *rec.Deferred)
-		rec, _ = omnpkg.CleanConnector("b", config.MCPServerConfig{Command: "srv"})
-		assert.Nil(t, rec.Deferred)
+	// Ruling 170: release #1963 removed the setting. The former keep/null
+	// case now checks absence; the legacy-key reader row is separate.
+	t.Run("retired deferred is absent", func(t *testing.T) {
+		rec, _ := omnpkg.CleanConnector("b", config.MCPServerConfig{Command: "srv"})
 		b, err := json.Marshal(rec)
 		require.NoError(t, err)
 		assert.NotContains(t, string(b), "deferred")
@@ -332,14 +330,13 @@ func TestB4DocumentsLimitsOfCleaning(t *testing.T) {
 // BDD "Import adds the server switched off with refs and no values".
 func TestB4ConnectorConfigForImport(t *testing.T) {
 	rec := omnpkg.ConnectorRecord{
-		Schema: 1, Name: "github", Type: "stdio", EnabledAtSource: true, Deferred: boolPtr(false),
+		Schema: 1, Name: "github", Type: "stdio", EnabledAtSource: true,
 		Command: "npx", Args: []string{"-y", "pkg", "--token=REMOVED"},
 		EnvNames: []string{"GITHUB_TOKEN"}, HeaderNames: []string{"Authorization"},
 	}
 	got := omnpkg.ConnectorConfigForImport(rec, "github-imported")
 	assert.Equal(t, config.MCPServerConfig{
 		Enabled:    false,
-		Deferred:   boolPtr(false),
 		Command:    "npx",
 		Args:       []string{"-y", "pkg", "--token=REMOVED"},
 		Type:       "stdio",
@@ -612,7 +609,7 @@ func TestB4DerivedRefs(t *testing.T) {
 func TestB4EntryFingerprint(t *testing.T) {
 	base := func() config.MCPServerConfig {
 		return config.MCPServerConfig{
-			Enabled: true, Deferred: boolPtr(false), Command: "npx", Args: []string{"-y", "pkg"},
+			Enabled: true, Command: "npx", Args: []string{"-y", "pkg"},
 			Env: map[string]string{"A": "1", "B": "2"}, EnvRefs: map[string]string{"C": "r"}, EnvFile: "/e",
 			Type: "stdio", URL: "", Headers: map[string]string{"H": "v"}, HeaderRefs: map[string]string{"I": "r"},
 		}
@@ -629,7 +626,6 @@ func TestB4EntryFingerprint(t *testing.T) {
 	assert.NotEqual(t, want, fp("gh2", base()), "the name key is part of it")
 	changes := map[string]func(*config.MCPServerConfig){
 		"Enabled":    func(c *config.MCPServerConfig) { c.Enabled = false },
-		"Deferred":   func(c *config.MCPServerConfig) { c.Deferred = nil },
 		"Command":    func(c *config.MCPServerConfig) { c.Command = "uvx" },
 		"Args":       func(c *config.MCPServerConfig) { c.Args = []string{"-y"} },
 		"Env":        func(c *config.MCPServerConfig) { c.Env["A"] = "x" },
@@ -645,7 +641,7 @@ func TestB4EntryFingerprint(t *testing.T) {
 		change(&c)
 		assert.NotEqual(t, want, fp("gh", c), "a change to %s changes the fingerprint", field)
 	}
-	assert.Len(t, changes, 11, "one change per MCPServerConfig field")
+	assert.Len(t, changes, 10, "Ruling 170: one change per remaining MCPServerConfig field")
 }
 
 // TestB4URLSchemeRule: F18 — the same cases as the gateway's rule.
