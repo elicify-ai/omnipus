@@ -2,15 +2,15 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Package component implements office-preview component identity and trust
-// (office-preview spec AD-4): where the PDF renderer and LibreOffice may come
-// from, their fingerprints, the checks before every launch, operator
-// registration, and the writer exclusion.
+// Package component implements document-preview component identity and trust
+// (office-preview spec AD-4): where the PDF renderer may come from, its
+// fingerprints, the checks before every launch, operator registration, and
+// the writer exclusion.
 //
 // Sources, in order: (1) an operator-registered manifest in Omnipus's
 // protected data directory ($OMNIPUS_HOME/system/components/<kind>/), written
-// only by the operator CLI (`omnipus pdf-renderer register`, `omnipus office
-// register`); (2) packaged slots next to the executable, mirroring
+// only by the operator CLI (`omnipus pdf-renderer register`); (2) packaged
+// slots next to the executable, mirroring
 // pkg/tools/browser/package_chrome.go::packageChromeRootCandidates, each with
 // a shipped manifest.json. There is no environment-variable root and no PATH
 // search, and nothing a workspace, a tool argument or agent-editable
@@ -38,11 +38,8 @@ import (
 // Kind names a component.
 type Kind string
 
-// The two components.
-const (
-	KindPDFRenderer Kind = "pdf-renderer"
-	KindOffice      Kind = "office"
-)
+// KindPDFRenderer is the one component: the native PDF renderer.
+const KindPDFRenderer Kind = "pdf-renderer"
 
 // Trust values recorded in a manifest.
 const (
@@ -69,18 +66,11 @@ type Manifest struct {
 	// Executable is the program to launch, a slash path relative to Root.
 	Executable string `json:"executable"`
 	// Files maps slash paths relative to Root to SHA-256 (lower hex). It
-	// always includes Executable; for the renderer also the pdfium shared
-	// library (founder decision D1 A); for LibreOffice also soffice.bin on
-	// Windows.
+	// always includes Executable and the pdfium shared library (founder
+	// decision D1 A).
 	Files map[string]string `json:"files"`
 	// FileListSHA256 fingerprints the sorted "<path> <sha256>\n" lines.
 	FileListSHA256 string `json:"file_list_sha256"`
-	// Registry is the folder holding the filtered UNO services registry
-	// (office on macOS, AD-3) and RegistrySHA256 the FileListDigest of its
-	// files. For a packaged component it is relative to Root; for an
-	// operator-registered one it lives next to the registered manifest.
-	Registry       string `json:"registry,omitempty"`
-	RegistrySHA256 string `json:"registry_sha256,omitempty"`
 	Trust          string `json:"trust"`
 	// Root is recorded for operator-registered components only (the
 	// verified real path at registration).
@@ -149,9 +139,6 @@ func ParseManifest(data []byte, want Kind) (*Manifest, error) {
 	}
 	if m.Component == KindPDFRenderer && (m.BuildID == "" || m.ProtocolVersion < 1) {
 		return nil, errors.New("renderer manifest lacks build id or protocol version")
-	}
-	if m.Registry != "" && !isSHA256Hex(m.RegistrySHA256) {
-		return nil, errors.New("manifest registry has no valid SHA-256")
 	}
 	if m.Trust == TrustOperatorRegistered && !filepath.IsAbs(m.Root) {
 		return nil, errors.New("registered manifest has no absolute root")
@@ -247,9 +234,6 @@ type Component struct {
 	// Executable is the verified real absolute path passed to the spawn
 	// unchanged.
 	Executable string
-	// Registry is the verified real path of the filtered registry folder
-	// (office on macOS).
-	Registry string
 	// Source names where the component came from (for doctor lines).
 	Source string
 
@@ -292,7 +276,7 @@ func damagedBy(err error, format string, args ...any) *ComponentError {
 
 // load builds a Component from a manifest and root, verifying every
 // fingerprint.
-func load(kind Kind, m *Manifest, root, registryDir, source string) (*Component, *ComponentError) {
+func load(kind Kind, m *Manifest, root, source string) (*Component, *ComponentError) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, damagedBy(err, "component folder unreadable: %v", err)
@@ -307,28 +291,16 @@ func load(kind Kind, m *Manifest, root, registryDir, source string) (*Component,
 		return nil, damaged("executable resolves outside the component folder")
 	}
 	c.Executable = realExe
-	if m.Registry != "" {
-		base := realRoot
-		if m.Trust == TrustOperatorRegistered {
-			base = registryDir
-		}
-		reg := filepath.Join(base, filepath.FromSlash(m.Registry))
-		realReg, regErr := filepath.EvalSymlinks(reg)
-		if regErr != nil {
-			return nil, damagedBy(regErr, "filtered registry missing: %v", regErr)
-		}
-		c.Registry = realReg
-	}
 	if p := c.Verify(); p != nil {
 		return nil, p
 	}
 	return c, nil
 }
 
-// Verify re-hashes every fingerprinted file (and the registry) against the
-// manifest. The renderer is verified before every launch (AD-4).
+// Verify re-hashes every fingerprinted file against the manifest. The
+// renderer is verified before every launch (AD-4).
 func (c *Component) Verify() *ComponentError {
-	stamps := make(map[string]fileStamp, len(c.Manifest.Files)+1)
+	stamps := make(map[string]fileStamp, len(c.Manifest.Files))
 	for name, want := range c.Manifest.Files {
 		p := filepath.Join(c.Root, filepath.FromSlash(name))
 		got, info, err := HashFile(p)
@@ -340,27 +312,12 @@ func (c *Component) Verify() *ComponentError {
 		}
 		stamps[p] = fileStamp{size: info.Size(), modTime: info.ModTime()}
 	}
-	if c.Registry != "" {
-		files, err := HashDir(c.Registry)
-		if err != nil {
-			return damagedBy(err, "filtered registry unreadable: %v", err)
-		}
-		if FileListDigest(files) != c.Manifest.RegistrySHA256 {
-			return damaged("filtered registry fingerprint mismatch")
-		}
-		for name := range files {
-			p := filepath.Join(c.Registry, name)
-			if info, statErr := os.Lstat(p); statErr == nil {
-				stamps[p] = fileStamp{size: info.Size(), modTime: info.ModTime()}
-			}
-		}
-	}
 	c.stamps = stamps
 	return nil
 }
 
 // VerifyIfChanged re-hashes only when a fingerprinted file's size or
-// modification time changed since the last verification (LibreOffice, AD-4).
+// modification time changed since the last verification (AD-4).
 func (c *Component) VerifyIfChanged() *ComponentError {
 	for p, st := range c.stamps {
 		info, err := os.Lstat(p)
@@ -410,10 +367,7 @@ func (r *Resolver) goos() string {
 }
 
 // slotName is the packaged folder name of a kind (§10).
-func slotName(kind Kind) string {
-	if kind == KindOffice {
-		return "office"
-	}
+func slotName(Kind) string {
 	return "pdfium"
 }
 
@@ -468,7 +422,7 @@ func (r *Resolver) Resolve(kind Kind) (*Component, *ComponentError) {
 		if p := CheckStartupGrant(m.Root); p != nil {
 			return nil, p
 		}
-		return load(kind, m, m.Root, regDir, "registered: "+m.Root)
+		return load(kind, m, m.Root, "registered: "+m.Root)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, damagedBy(err, "registered manifest unreadable: %v", err)
 	}
@@ -496,7 +450,7 @@ func (r *Resolver) Resolve(kind Kind) (*Component, *ComponentError) {
 		if m.Trust != TrustPackaged {
 			return nil, damaged("packaged manifest is not marked packaged")
 		}
-		return load(kind, m, cand, "", "packaged: "+filepath.Clean(cand))
+		return load(kind, m, cand, "packaged: "+filepath.Clean(cand))
 	}
 	return nil, &ComponentError{Status: StatusMissing, Reason: "not installed"}
 }

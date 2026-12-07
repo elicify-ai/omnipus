@@ -4,7 +4,7 @@
 
 // Package launcher implements run-limited, the hidden mode of the omnipus
 // binary that starts the out-of-process document programs (omnipus-pdfium,
-// LibreOffice, extract-text) under resource limits — office-preview spec
+// extract-text) under resource limits — office-preview spec
 // AD-2 "Launcher run-limited", AD-6 and AD-8.
 //
 // The gateway starts run-limited through the hardened spawn (the sandbox is
@@ -159,8 +159,9 @@ type Spec struct {
 	Prepare func(*exec.Cmd) error
 	// StderrLimit bounds the kept stderr tail (default 64 KiB, AD-2).
 	StderrLimit int
-	// Stdout, when set, receives the program's stdout directly (LibreOffice);
-	// otherwise Process.Stdout is a pipe the caller reads (renderer).
+	// Stdout, when set, receives the program's stdout directly; otherwise
+	// Process.Stdout is a pipe the caller reads (the renderer and
+	// extract-text speak the protocol over it).
 	Stdout io.Writer
 }
 

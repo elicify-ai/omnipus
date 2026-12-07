@@ -16,33 +16,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview/protocol"
 )
 
-// Office page pictures from the built-in Chrome (#2054 stage 2).
+// Office page pictures from the built-in Chrome (#2054).
 //
-// For .docx, .xlsx and .pptx, preview_document no longer converts the file
-// with LibreOffice: the built-in Chrome (ADR-052) opens the Office render
-// host page — the same viewers the person sees in the Library — and takes
-// one picture per page (Word), slide (PowerPoint) or sheet (Excel). The text
-// comes from pkg/docextract, the pure-Go extractor read_file uses, so it is
-// there with or without a browser (Chief Architect ruling Q1).
+// For .docx, .xlsx and .pptx, the built-in Chrome (ADR-052) opens the Office
+// render host page — the same viewers the person sees in the Library — and
+// takes one picture per page (Word), slide (PowerPoint) or sheet (Excel). The
+// text comes from pkg/docextract, the pure-Go extractor read_file uses, so it
+// is there with or without a browser (Chief Architect ruling Q1).
 //
 // A Chrome failure on one call is reported with its reason; there is no
-// per-call LibreOffice fallback (ruling Q2). LibreOffice stays only as the
-// per-format rollback switch below until stage 3.
-
-// officeChromeFormats is the per-format rollback switch (ruling Q2, design
-// §1): a format set to false goes back to today's LibreOffice → PDF →
-// pdfium path for every call. It is a plain code switch on purpose — a
-// format that fails a gate is switched back by a one-line change and a
-// release, never by a setting an agent or a file could flip.
-var officeChromeFormats = map[string]bool{
-	".docx": true,
-	".xlsx": true,
-	".pptx": true,
-}
-
-// OfficeUsesChrome reports whether ext's page pictures come from the
-// built-in Chrome (true) or from the LibreOffice rollback path (false).
-func OfficeUsesChrome(ext string) bool { return IsOffice(ext) && officeChromeFormats[ext] }
+// other picture path to fall back to (ruling Q2, stage 3).
 
 // ReasonBrowserMissing is the contract value (MediaPreview.unavailable_reason
 // browser_missing) for "no usable built-in Chrome on this machine".
