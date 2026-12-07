@@ -178,7 +178,7 @@ func TestT129_OpenModelPrintsOnlyTheRegisteredLine(t *testing.T) {
 
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	require.Len(t, lines, 1, "T-129: under the open model nothing extra is printed; got %q", out)
-	require.True(t, strings.HasSuffix(lines[0], " from "+root), "T-129: the Registered line only; got %q", lines[0])
+	require.Equal(t, "Registered pdf-renderer 129.0+t129 from "+root, lines[0], "T-129: the Registered line only")
 }
 
 // TestT129_FailedRegistrationPrintsNeitherLine: a folder that is no
