@@ -45,6 +45,9 @@ type packageHost struct {
 	// checkpoint persists the import journal with the loop's current items
 	// (S8 W2); set by the apply's loop, nil outside an apply.
 	checkpoint func() error
+	// chain is the apply's workspace revision chain (CA ruling 164), set by
+	// the apply's loop; nil outside an apply.
+	chain packageWorkspaceChain
 	// credsMu guards credsDeleted: every name a done DeleteCredentials made
 	// absent, for the undo audit (CA ruling 114).
 	credsMu      sync.Mutex
@@ -408,5 +411,9 @@ func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error {
 
 // Workspaces returns the workspace services (rest_packages_host_workspace.go).
 func (h *packageHost) Workspaces() omnpkg.WorkspaceAccess {
-	return &packageWorkspaceAccess{d: h.d, actor: h.actor}
+	wa := &packageWorkspaceAccess{d: h.d, actor: h.actor}
+	if h.chain != nil {
+		return &packageChainedWorkspaceAccess{packageWorkspaceAccess: wa, chain: h.chain}
+	}
+	return wa
 }

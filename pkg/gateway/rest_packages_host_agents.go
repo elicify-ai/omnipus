@@ -14,6 +14,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
@@ -128,17 +129,69 @@ func (w *packageWorkspaceAccess) combinedRevision(id string) string {
 // Q4). Whether the agent was already a member is decided inside the join's
 // workspace lock hold: added only when this call put it on the team.
 func (w *packageWorkspaceAccess) JoinTeam(workspaceID, agentID string) (bool, error) {
+	added, _, err := w.joinTeamChained(workspaceID, agentID, "")
+	return added, err
+}
+
+// joinTeamChained is JoinTeam through the chained join core (CA ruling 164
+// condition 1): prevRevision "" compares nothing; newRevision is the
+// workspace's combined revision after the join. A changed workspace is
+// answered as the workspace kind's team step would answer it: target_changed
+// with reason team_changed, nothing joined (packageChainRefusal).
+func (w *packageWorkspaceAccess) joinTeamChained(workspaceID, agentID, prevRevision string) (added bool, newRevision string, err error) {
 	if err := w.deps().needsRunning(); err != nil {
-		return false, err
+		return false, "", err
 	}
-	joined, added, err := systools.JoinWorkspaceTeamAdded(w.membership(), workspaceID, agentID)
+	joined, added, newRevision, err := systools.JoinWorkspaceTeamAddedChained(w.membership(), workspaceID, agentID, prevRevision)
 	if !joined {
 		if err == nil {
 			err = errors.New("workspace import: the agent was removed from the team before the join completed")
 		}
-		return false, err
+		return false, "", packageChainRefusal(workspaceID, err)
+	}
+	return added, newRevision, err
+}
+
+// packageWorkspaceChain is the apply's workspace revision chain (CA ruling
+// 164), *packageKinds over the import loop.
+type packageWorkspaceChain interface {
+	lastChainRevision(workspaceID string) (string, bool)
+	recordChainRevision(workspaceID, rev string)
+}
+
+// packageChainedWorkspaceAccess is the workspace access an apply's import
+// loop sees: the agent kind's phase-40 join into the destination workspace
+// goes on the same revision chain as the added agents' joins and the
+// workspace kind's steps (CA ruling 164 condition 2). It reads the last
+// link, passes it to the chained join core and records the new link. The
+// destination may be the workspace a bundle workspace replaces or merges:
+// that stays a normal choice, never refused at plan time.
+type packageChainedWorkspaceAccess struct {
+	*packageWorkspaceAccess
+	chain packageWorkspaceChain
+}
+
+// JoinTeam is packageWorkspaceAccess.JoinTeam on the chain.
+func (w *packageChainedWorkspaceAccess) JoinTeam(workspaceID, agentID string) (bool, error) {
+	prev, chained := w.chain.lastChainRevision(workspaceID)
+	added, rev, err := w.joinTeamChained(workspaceID, agentID, prev)
+	if chained && err == nil {
+		w.chain.recordChainRevision(workspaceID, rev)
 	}
 	return added, err
+}
+
+// packageChainRefusal turns the chained join core's revision conflict into
+// the refusal the workspace kind's team step gives for the same case
+// (target_changed, details target and reason team_changed), so the apply
+// answers 409 target_changed after its undo (B8R-07). Any other error is
+// returned unchanged.
+func packageChainRefusal(workspaceID string, err error) error {
+	if !errors.Is(err, workspace.ErrRevisionConflict) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", &omnpkg.PackageError{Code: omnpkg.CodeTargetChanged,
+		Detail: map[string]string{"target": workspaceID, "reason": "team_changed"}}, err)
 }
 
 // LeaveTeam is the landed leave (LeaveWorkspaceTeam): the membership and
