@@ -44,8 +44,11 @@ import type {
   AppState,
   ErrorResponse,
   NotificationList,
+  ProvidersCatalog,
+  SandboxStatus,
   VersionResponse,
   Workspace,
+  WorkspaceDelegation,
 } from '../../src/lib/api/generated/openapi-types'
 import type { NotificationCreatedFrame } from '../../src/lib/api/generated/asyncapi-types'
 import { makeAgent } from '../../src/test/factories'
@@ -89,40 +92,29 @@ const STATE = {
 // severity error (popupDuration → null = sticky; role="alert"). Bodies match
 // the UAT pop-ups' shape (title + two-line body), which is what makes the
 // stack tall enough to reach the editor footer band it covered live.
+function stickyFailureFrame(id: string, sessionId: string, revision: number, title: string, body: string): NotificationCreatedFrame {
+  return {
+    type: 'notification_created',
+    popup: true,
+    notification: {
+      id,
+      type: 'task_failed',
+      category: 'tasks_plans',
+      severity: 'error',
+      title,
+      body,
+      read: false,
+      created_at_ms: Date.now(),
+      revision,
+      target: { screen: 'chat', session_id: sessionId },
+    },
+  }
+}
+
 function stickyFailureFrames(): NotificationCreatedFrame[] {
   return [
-    {
-      type: 'notification_created',
-      popup: true,
-      notification: {
-        id: POPUP_1,
-        type: 'task_failed',
-        category: 'tasks_plans',
-        severity: 'error',
-        title: 'Task failed: nightly backup',
-        body: 'The scheduled run failed with exit code 1. Open the run for the failure details.',
-        read: false,
-        created_at_ms: Date.now(),
-        revision: 1,
-        target: { screen: 'chat', session_id: 'sess-1604-1' },
-      },
-    },
-    {
-      type: 'notification_created',
-      popup: true,
-      notification: {
-        id: POPUP_2,
-        type: 'task_failed',
-        category: 'tasks_plans',
-        severity: 'error',
-        title: 'Task failed: report generation',
-        body: 'The scheduled run exceeded its time limit and was stopped. Open the run for details.',
-        read: false,
-        created_at_ms: Date.now(),
-        revision: 2,
-        target: { screen: 'chat', session_id: 'sess-1604-2' },
-      },
-    },
+    stickyFailureFrame(POPUP_1, 'sess-1604-1', 1, 'Task failed: nightly backup', 'The scheduled run failed with exit code 1. Open the run for the failure details.'),
+    stickyFailureFrame(POPUP_2, 'sess-1604-2', 2, 'Task failed: report generation', 'The scheduled run exceeded its time limit and was stopped. Open the run for details.'),
   ]
 }
 
@@ -169,6 +161,64 @@ async function stubAppEdges(page: Page, origin: string, unexpected: string[]): P
         case '/api/v1/activity': body = { events: [] }; break
         case '/api/v1/gateway/god-mode':
           body = { enabled: false, persisted: false, available: false, supported: false }
+          break
+        // Reads the chat screen makes beyond the panel (fixtures REAIM
+        // 2026-12-06, fault 1): each of these fell to the {} default above and
+        // the app rejected it loudly ("The server sent data this page could
+        // not read" error pop-ups). Each is answered per its contract schema.
+        case '/api/v1/providers/catalog':
+          // Contracts: ProvidersCatalog.yaml — providers has minItems 1, so a
+          // minimal one-row catalog is the smallest VALID body (a truly empty
+          // providers array would be schema-invalid).
+          body = {
+            schema_version: '2.0.0',
+            version: 'v2026.12.6',
+            updated_at: '2026-12-06T00:00:00Z',
+            source: 'qa-1604 fixture',
+            default_resize_limits: { long_edge_px: 2000, max_bytes: 5242880 },
+            providers: [
+              {
+                id: 'fixture-provider',
+                name: 'Fixture Provider',
+                company: 'Fixture',
+                api: 'https://fixture.invalid/v1',
+                tier: 'standard',
+                auth_methods: ['api_key'],
+                aliases: [],
+                locality: 'cloud',
+                models: [],
+              },
+            ],
+            served_from: 'embedded',
+            stale: false,
+          } satisfies ProvidersCatalog
+          break
+        case '/api/v1/security/sandbox-status':
+          // Contracts: SandboxStatus.yaml — six required fields.
+          body = {
+            backend: 'none',
+            available: false,
+            kernel_level: false,
+            policy_applied: false,
+            seccomp_enabled: false,
+            bind_ports_count: 0,
+          } satisfies SandboxStatus
+          break
+        case `/api/v1/workspaces/${WORKSPACE}/delegation`:
+          // Contracts: WorkspaceDelegation.yaml — the endpoint's own "200 with
+          // an empty edges array when the workspace exists but has no
+          // delegation configured"; revision per ConfigurationRevision.yaml
+          // (lowercase-hex-64 pattern), default_depth minimum 0. `team` is the
+          // roster the agent picker renders once the read is VALID (round 9:
+          // a teamless graph left the expanded dropdown with zero options —
+          // the picker no longer falls back to "showing all agents").
+          body = {
+            revision: '0'.repeat(64),
+            workspace_id: WORKSPACE,
+            edges: [],
+            default_depth: 0,
+            team: [AGENT_FIXTURE.id],
+          } satisfies WorkspaceDelegation
           break
         case '/api/v1/sessions': body = { sessions: [] }; break
         case '/api/v1/version': body = { version: '0.1.1', build_sha: 'dev' } satisfies VersionResponse; break
@@ -259,6 +309,17 @@ async function showStickyPopups(page: Page, socketRef: { current: WebSocketRoute
   await injectStickyPopups(socketRef)
   await expect(page.locator(`[data-notification-popup="${POPUP_1}"]`)).toBeVisible()
   await expect(page.locator(`[data-notification-popup="${POPUP_2}"]`)).toBeVisible()
+}
+
+/** ONE real sticky error pop-up (same kind and delivery path as the pair
+ * above), painted and returned — the single-pop-up state the Q1 phone rows
+ * (b2, 1639-phone) reason about. */
+async function showOneStickyPopup(page: Page, socketRef: { current: WebSocketRoute | undefined }): Promise<Locator> {
+  expect(socketRef.current, 'the chat WebSocket must be connected on the calendar panel').toBeDefined()
+  socketRef.current!.send(JSON.stringify(stickyFailureFrame(POPUP_1, 'sess-1604-1', 1, 'Task failed: nightly backup', 'The scheduled run failed with exit code 1. Open the run for the failure details.')))
+  const popup = page.locator(`[data-notification-popup="${POPUP_1}"]`)
+  await expect(popup, 'the error pop-up must be showing').toBeVisible()
+  return popup
 }
 
 // In-page hit-test oracle (providers-toast's discipline): what owns the point
@@ -361,8 +422,10 @@ async function withFixtureGateway(page: Page, body: (origin: string, unexpected:
 }
 
 // providers-toast.spec.ts's viewport: the desktop-pointer geometry the UAT
-// defect was recorded at (1280x900).
-test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
+// defect was recorded at (1280x900). hasTouch: true backs the Q1 record's
+// "dismissed by touch" oracle (row 1639-phone taps the Dismiss control); the
+// pointer rows (a–c) drive a real mouse; B2 drives real Save/Cancel taps.
+test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 }, hasTouch: true })
 test.describe.configure({ retries: 0 })
 
 test('1280x900: sticky pop-ups never cover the open event editor’s Cancel and Create', async ({ page }, info) => {
@@ -482,5 +545,89 @@ test('1280x900, no dialog: the pop-up stack stays anchored bottom-right', async 
     })
     expect(Math.abs(anchors.right - (anchors.width - 16)), `row (c): stack right edge must stay at viewport-16 (got ${anchors.right})`).toBeLessThanOrEqual(2)
     expect(Math.abs(anchors.bottom - (anchors.height - 16)), `row (c): stack bottom edge must stay at viewport-16 (got ${anchors.bottom})`).toBeLessThanOrEqual(2)
+  })
+})
+
+test('390px (b2): with the editor open and an error pop-up showing, Cancel and Save take real taps', async ({ page }, info) => {
+  // Oracle: the Q1 decision record (decisions/2026-12-06-ca-1604-popups-
+  // phone-q1.md, CA key A, condition 3) — at phone width, with a pop-up
+  // showing, the editor's Cancel and Save stay usable. Proven by REAL taps
+  // at the buttons' positions, not by visibility alone. The pop-up is ONE
+  // real sticky error card (showOneStickyPopup), not a fixture error.
+  await withFixtureGateway(page, async (origin, unexpected) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const socketRef = await captureChatWebSocket(page)
+    await openCalendarPanel(page, origin)
+    const sheet = await openEventEditor(page)
+    await fillEditorForm(page, sheet)
+    const cancel = sheet.getByRole('button', { name: 'Cancel', exact: true })
+    const save = sheet.getByRole('button', { name: 'Create', exact: true })
+    // TaskCreateRequest::criteria/dod and goal-entity-spec::US-7 require one
+    // item in EACH list. An enabled Save alone is not a valid submission:
+    // the a5 screenshot shows the real click landed and validation refused
+    // the empty lists. Complete them before testing the pop-up interference.
+    await sheet.getByRole('textbox', { name: 'What must be true when this is done?', exact: true }).fill('The cover check completes.')
+    await sheet.getByRole('button', { name: 'Add criterion', exact: true }).nth(0).click()
+    await sheet.getByRole('textbox', { name: 'Definition of Done item', exact: true }).fill('The cover check evidence is recorded.')
+    await sheet.getByRole('button', { name: 'Add criterion', exact: true }).nth(1).click()
+    await expect(sheet.getByText('The cover check completes.', { exact: true })).toBeVisible()
+    await expect(sheet.getByText('The cover check evidence is recorded.', { exact: true })).toBeVisible()
+    await expect(save, 'the filled form must enable Save (Create)').toBeEnabled()
+
+    const popup = await showOneStickyPopup(page, socketRef)
+
+    // Record condition 3: hit-testable with the pop-up SHOWING, not merely a
+    // DOM-visible card hidden behind the sheet (the pre-Q1 2c build).
+    await expectOwnsCentre('row (b2) Cancel', cancel)
+    await expectOwnsCentre('row (b2) Save (Create)', save)
+    await expectOwnsCentre('row (b2) pop-up showing over the sheet', popup)
+
+    // Real touch #1 — Save (Create): the fixture answers every write with the
+    // ErrorResponse default (500) and collects it, so a landed tap submits
+    // and the POST must arrive at the fixture. No sheet-state assertion after
+    // the failed save: the product's failure UX is not this row's oracle.
+    const saveBox = await save.boundingBox()
+    expect(saveBox, 'the Save button must have a rendered bounding box').not.toBeNull()
+    await page.touchscreen.tap(saveBox!.x + saveBox!.width / 2, saveBox!.y + saveBox!.height / 2)
+    await expect.poll(() => unexpected.filter((line) => line.startsWith('POST ')), 'row (b2): the Save tap must land — exactly one creation POST must reach the fixture').toEqual(['POST /api/v1/tasks'])
+    await info.attach('b2-save-requests', { contentType: 'application/json', body: JSON.stringify(unexpected.filter((line) => line.startsWith('POST '))) })
+    await info.attach('b2-save-click', { contentType: 'image/png', body: await page.screenshot() })
+
+    await expect(page.locator(`[data-notification-popup="${POPUP_1}"]`), 'the error pop-up must still be showing for the Cancel tap').toBeVisible()
+
+    // Real touch #2 — Cancel closes the editor, with the pop-up still showing.
+    await expectOwnsCentre('row (b2) pop-up still showing for Cancel', popup)
+    await expectOwnsCentre('row (b2) Cancel before its tap', cancel)
+    const cancelBox = await cancel.boundingBox()
+    expect(cancelBox, 'the Cancel button must have a rendered bounding box').not.toBeNull()
+    await page.touchscreen.tap(cancelBox!.x + cancelBox!.width / 2, cancelBox!.y + cancelBox!.height / 2)
+    await expect(cancel, 'row (b2): a real tap at Cancel’s position must close the editor').toBeHidden()
+
+    await info.attach('unexpected-api-reads', { contentType: 'application/json', body: JSON.stringify([...new Set(unexpected)], null, 2) })
+  })
+})
+
+test('390px (1639-phone): the error pop-up shows over the open sheet and dismisses by touch', async ({ page }, info) => {
+  // Oracle: the Q1 decision record, condition 1 — a sticky error pop-up stays
+  // visible OVER the open editor at phone width and can be dismissed by
+  // touch. "Over" is proven by the file's hit-testing discipline at the
+  // pop-up's own centre (a z-order occlusion that toBeVisible cannot see),
+  // and "by touch" by tapping Dismiss (hasTouch context in test.use).
+  await withFixtureGateway(page, async (origin, unexpected) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const socketRef = await captureChatWebSocket(page)
+    await openCalendarPanel(page, origin)
+    const sheet = await openEventEditor(page)
+    const popup = await showOneStickyPopup(page, socketRef)
+
+    await expect(sheet, 'the editor sheet must be open').toBeVisible()
+    await expect(popup, 'row (1639-phone): the error pop-up must be visible with the sheet open').toBeVisible()
+    await expectOwnsCentre('row (1639-phone) pop-up over the sheet', popup)
+
+    await popup.locator('[aria-label="Dismiss"]').tap()
+    await expect(popup, 'row (1639-phone): the pop-up must dismiss by touch').toBeHidden()
+    await expect(sheet, 'dismissing the pop-up must not close the editor').toBeVisible()
+
+    await info.attach('unexpected-api-reads', { contentType: 'application/json', body: JSON.stringify([...new Set(unexpected)], null, 2) })
   })
 })

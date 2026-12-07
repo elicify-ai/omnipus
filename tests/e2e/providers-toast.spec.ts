@@ -7,7 +7,7 @@
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, ValidateTokenResponse, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
 
 // Same shared JSON as the Vitest fixture. Follow onboarding-stubs.ts's Node
@@ -109,6 +109,14 @@ test('a refused provider save paints its toast above the open Sheet and preserve
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true } satisfies GodModeStatus
             break
+          // #1604 S1-R7-2 per-tab identity check (authenticatedBeforeLoad →
+          // validateToken): without this answer the route guard throws
+          // IdentityCheckError ("Could not confirm who is signed in") and the
+          // tests time out at configure-btn-localtest instead of their own
+          // assertions (fixtures REAIM 2026-12-06, fault 2). Contract:
+          // ValidateTokenResponse (contracts/components/schemas/
+          // ValidateTokenResponse.yaml — required username).
+          case '/api/v1/auth/validate': body = { username: 'localtest' } satisfies ValidateTokenResponse; break
           default: unexpectedEdges.push(`${method} ${path}`)
         }
       } else {
@@ -160,21 +168,38 @@ test('a refused provider save paints its toast above the open Sheet and preserve
       const x = rect.x + rect.width / 2
       const y = rect.y + rect.height / 2
       const sheet = document.querySelector('[data-testid="provider-config-sheet"]')
-      const sheetRect = sheet?.getBoundingClientRect()
       const hit = document.elementFromPoint(x, y)
+      // Probe just inside the card's rounded corners, plus its centre above.
+      // Ruling B rule 6 requires the refusal to be VISIBLE with the draft
+      // preserved; it permits toast OR inline alert, not a particular rectangle
+      // intersection. A toast beside the editor is not occluded. The old
+      // overlapsSheet=true oracle wrongly rejected that valid presentation.
+      const insetX = Math.min(12, rect.width / 4)
+      const insetY = Math.min(12, rect.height / 4)
+      const corners = [
+        [rect.left + insetX, rect.top + insetY],
+        [rect.right - insetX, rect.top + insetY],
+        [rect.left + insetX, rect.bottom - insetY],
+        [rect.right - insetX, rect.bottom - insetY],
+      ]
       return {
         hasArea: rect.width > 0 && rect.height > 0,
-        insideViewport: x >= 0 && x < innerWidth && y >= 0 && y < innerHeight,
-        overlapsSheet: !!sheetRect && x > sheetRect.left && x < sheetRect.right && y > sheetRect.top && y < sheetRect.bottom,
+        insideViewport: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
         sheetOpen: sheet?.getAttribute('data-state') === 'open',
         toastOwnsCentre: hit !== null && node.contains(hit),
+        toastOwnsCorners: corners.every(([px, py]) => {
+          const cornerHit = document.elementFromPoint(px, py)
+          return cornerHit !== null && node.contains(cornerHit)
+        }),
       }
     })
-    // Oracle: error is on TOP while the editor stays open. With mutant f the
-    // Sheet owns this point even though the toast has a visible bounding box.
-    await expect.poll(measureToast, { message: '#1639: Sheet must not occlude the refusal toast at its centre' }).toEqual({
-      hasArea: true, insideViewport: true, overlapsSheet: true, sheetOpen: true, toastOwnsCentre: true,
+    // Original #1639 architect ruling, Behaviour rule 6 and Visible error:
+    // the server message must remain readable while the editor keeps the
+    // unsaved names. Check actual occlusion across the card, not overlap.
+    await expect.poll(measureToast, { message: '#1639: Sheet must not occlude the refusal toast at its centre or corners' }).toEqual({
+      hasArea: true, insideViewport: true, sheetOpen: true, toastOwnsCentre: true, toastOwnsCorners: true,
     })
+    await expect(page.locator('[role="status"]').filter({ hasText: 'Provider saved' }), 'ruling B rule 6: a refused save must not show a success toast').toHaveCount(0)
     await info.attach('toast-hit-test', { contentType: 'application/json', body: JSON.stringify(await measureToast()) })
     await info.attach('toast-over-open-sheet', { contentType: 'image/png', body: await page.screenshot() })
 
