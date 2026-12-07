@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Proof that check-office-host-libs-sync.sh catches a drifted LibreOffice
+# Proof that check-chrome-host-libs-sync.sh catches a drifted Chrome
 # library list in each consumer, on copies of the real files (the checkout is
 # never changed).
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-CHECK="$SCRIPT_DIR/check-office-host-libs-sync.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/office-host-libs-test.XXXXXX")" || exit 1
+CHECK="$SCRIPT_DIR/check-chrome-host-libs-sync.sh"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/chrome-host-libs-test.XXXXXX")" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 fail=0
 fresh() {
   rm -rf "$WORK/c"
   mkdir -p "$WORK/c"
-  cp "$REPO_ROOT/scripts/office-pack/libreoffice-host-libs.env" "$WORK/c/env"
+  cp "$REPO_ROOT/scripts/office-pack/chrome-host-libs.env" "$WORK/c/env"
   cp "$REPO_ROOT/scripts/install.sh" "$WORK/c/install.sh"
   cp "$REPO_ROOT/.goreleaser.yaml" "$WORK/c/goreleaser.yaml"
   cp "$REPO_ROOT/docker/Dockerfile.goreleaser" "$WORK/c/Dockerfile"
@@ -28,11 +28,11 @@ expect() { # <want exit> <case name>
   run_check
   local code=$?
   if [ "$code" -ne "$1" ]; then
-    echo "check-office-host-libs-sync.test: $2: got exit $code, want $1" >&2
+    echo "check-chrome-host-libs-sync.test: $2: got exit $code, want $1" >&2
     cat "$WORK/out.log" >&2
     fail=1
   else
-    echo "check-office-host-libs-sync.test: $2: exit $code as expected"
+    echo "check-chrome-host-libs-sync.test: $2: exit $code as expected"
   fi
 }
 
@@ -60,7 +60,7 @@ expect 1 "install.sh lost a library"
 
 # A library added only to the env file (install.sh, deb and Docker lag).
 fresh
-sed -i.bak 's/^OFFICE_DEB_LIBS="/OFFICE_DEB_LIBS="libdrift0 /' "$WORK/c/env"
+sed -i.bak 's/^CHROME_DEB_LIBS="/CHROME_DEB_LIBS="libdrift0 /' "$WORK/c/env"
 expect 1 "env file gained a library"
 
 # A deb dependency dropped from .goreleaser.yaml.
@@ -69,28 +69,29 @@ grep -q '^          - libgbm1$' "$WORK/c/goreleaser.yaml" || { echo "test setup:
 sed -i.bak '/^          - libgbm1$/d' "$WORK/c/goreleaser.yaml"
 expect 1 "deb dependency dropped"
 
-# A library only LibreOffice needs, added consistently to every consumer, is
+# A library Chrome does not link (it was on the list only for the Office
+# program removed in #2054), added consistently to every consumer, is
 # refused: the list carries what Chrome-for-Testing links against plus fonts
 # (founder, 5 Dec 2026, Q1). In sync is not enough.
 fresh
-sed -i.bak 's/^OFFICE_DEB_LIBS="/OFFICE_DEB_LIBS="libxinerama1 /' "$WORK/c/env" "$WORK/c/install.sh"
-cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: OFFICE_DEB_LIBS not found in install.sh" >&2; exit 1; }
+sed -i.bak 's/^CHROME_DEB_LIBS="/CHROME_DEB_LIBS="libxinerama1 /' "$WORK/c/env" "$WORK/c/install.sh"
+cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: CHROME_DEB_LIBS not found in install.sh" >&2; exit 1; }
 add_dependency deb libxinerama1
-expect 1 "LibreOffice-only deb library in every consumer"
-grep -q 'libxinerama1' "$WORK/out.log" || { echo "check-office-host-libs-sync.test: the refusal does not name libxinerama1" >&2; cat "$WORK/out.log" >&2; fail=1; }
+expect 1 "deb library Chrome does not link, in every consumer"
+grep -q 'libxinerama1' "$WORK/out.log" || { echo "check-chrome-host-libs-sync.test: the refusal does not name libxinerama1" >&2; cat "$WORK/out.log" >&2; fail=1; }
 
 # The same for the rpm names.
 fresh
-sed -i.bak 's/^OFFICE_RPM_LIBS="/OFFICE_RPM_LIBS="libX11-xcb /' "$WORK/c/env" "$WORK/c/install.sh"
-cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: OFFICE_RPM_LIBS not found in install.sh" >&2; exit 1; }
+sed -i.bak 's/^CHROME_RPM_LIBS="/CHROME_RPM_LIBS="libX11-xcb /' "$WORK/c/env" "$WORK/c/install.sh"
+cmp -s "$WORK/c/install.sh" "$WORK/c/install.sh.bak" && { echo "test setup: CHROME_RPM_LIBS not found in install.sh" >&2; exit 1; }
 add_dependency rpm libX11-xcb
-expect 1 "LibreOffice-only rpm library in every consumer"
-grep -q 'libX11-xcb' "$WORK/out.log" || { echo "check-office-host-libs-sync.test: the refusal does not name libX11-xcb" >&2; cat "$WORK/out.log" >&2; fail=1; }
+expect 1 "rpm library Chrome does not link, in every consumer"
+grep -q 'libX11-xcb' "$WORK/out.log" || { echo "check-chrome-host-libs-sync.test: the refusal does not name libX11-xcb" >&2; cat "$WORK/out.log" >&2; fail=1; }
 
 # The Docker image going back to its own list.
 fresh
-sed -i.bak '/libreoffice-host-libs.env/d' "$WORK/c/Dockerfile"
+sed -i.bak '/chrome-host-libs.env/d' "$WORK/c/Dockerfile"
 expect 1 "Dockerfile stops reading the env file"
 
 [ "$fail" -eq 0 ] || exit 1
-echo "check-office-host-libs-sync.test: OK"
+echo "check-chrome-host-libs-sync.test: OK"

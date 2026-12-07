@@ -6,24 +6,17 @@
 //   - W-1: a `.docx` entry still classifies as kind `office`, and the pane's
 //     `office` case routes it to the Office preview component, which picks
 //     the Word wrapper by extension. `.doc` is NOT widened in (unchanged).
-//   - P-1 / A1 (pptx): the pane shows the rendered deck "without a LibreOffice
-//     wait ... no office-pdf request is made". `.ppt` keeps today's behaviour.
-//   - X-1 / X-T16: `.xlsx` opens the Excel viewer WHEN Excel passes the
-//     stage-1 gate; until then the plain per-format code switch keeps it on
-//     today's path. The switch is a plain code constant — no setting, no
-//     feature flag (W-9 / P-12 / A9 / X-B14); while a format sits in the
-//     LibreOffice position the person sees exactly today's behaviour (the
-//     existing pane suite + the #2035 wording pins hold that contract, per
-//     P's placement note).
+//   - P-1 / A1 (pptx): the pane shows the rendered deck in the render frame.
+//     `.ppt` keeps today's behaviour.
+//   - X-1 / X-T16: `.xlsx` opens the Excel viewer. Stage 3 of #2054 removed
+//     the per-format fallback switch; a name with none of the three
+//     extensions gets the download card.
 //   - Chief ruling 3: the Office viewers mount the render host page in the
 //     sandboxed frame; ruling 4: Excel is drawn in the PAGE, not in the
-//     frame — the wiring for that is lane A2's landing (XlsxPreview +
-//     OFFICE_VIEWER.xlsx -> 'renderer'); this file pins the switch's shape
-//     and today's position, XlsxPreview.test.tsx pins the Excel side.
+//     frame; XlsxPreview.test.tsx pins the Excel side.
 //
 // Seam contract as LANDED by A1 (dac145252) — the pack pins it:
-//   OfficePreview exports OFFICE_VIEWER: Record<'docx'|'xlsx'|'pptx',
-//   'renderer' | 'libreoffice'>; the frame path renders WordPreview/PptxPreview
+//   the frame path renders WordPreview/PptxPreview
 //   around OfficeRenderFrame; markers: `library-office-preview` (with
 //   data-format), `library-office-frame`.
 //
@@ -31,8 +24,7 @@
 // assumed-seam names; A1 landed (dac145252) before the pack pushed, so the
 // seam identifiers above are A1's landed contract and the Word/PPT dispatch
 // rows are REGRESSION GUARDS (green by design, like the #2035 plain-PDF
-// pins), not new RED. The Excel rows keep their live RED (XlsxPreview and
-// the OFFICE_VIEWER.xlsx flip are lane A2's pending work).
+// pins), not new RED.
 //
 // Mocks: ONLY the network edge (@/lib/api byte fetchers + token minter) and
 // the pdfjs module-init edge (jsdom lacks DOMMatrix — the same stand-in the
@@ -50,14 +42,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     downloadLibraryFileVersioned: vi.fn(),
-    fetchLibraryOfficePdf: vi.fn(),
+    putLibraryContentBinary: vi.fn(),
+    putLibraryContent: vi.fn(),
     fetchLibraryContent: vi.fn(),
     mintLibraryPreviewToken: vi.fn(),
     revokeLibraryPreviewToken: vi.fn().mockResolvedValue(undefined),
   }
 })
 
-// Shape-only pdfjs stand-in: the LibreOffice position (and the pdf kind)
+// Shape-only pdfjs stand-in: the pdf kind
 // mounts LibraryPdfPreview, whose mount chain imports pdfjs-dist before any
 // byte fetch; jsdom has no DOMMatrix. Bytes never arrive here.
 vi.mock('pdfjs-dist', () => ({
@@ -154,7 +147,7 @@ afterEach(() => {
 })
 
 describe('OfficePreview seam — the office case dispatches by extension (W-1, P-1, X-T16)', () => {
-  it("a .docx renders through the Office preview's Word path in the render frame, not the bare office-pdf PDF viewer", async () => {
+  it("a .docx renders through the Office preview's Word path in the render frame, not the bare PDF viewer", async () => {
     renderPane(makeEntry())
     const root = await screen.findByTestId('library-office-preview')
     expect(root.getAttribute('data-format'), 'the picker chose the Word format (W-1)').toBe('docx')
@@ -162,35 +155,23 @@ describe('OfficePreview seam — the office case dispatches by extension (W-1, P
       screen.getByTestId('library-office-frame'),
       'ruling 3: the Word viewer draws in the static render-host frame',
     ).toBeInTheDocument()
-    expect(screen.queryByTestId('library-pdf-preview'), 'the old bare office-pdf surface must not mount').toBeNull()
-    const apiMod = await api()
-    expect(
-      vi.mocked(apiMod.fetchLibraryOfficePdf),
-      'A1: the new path makes "no office-pdf request" (W-3: the wrapper reads the download read instead)',
-    ).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('library-pdf-preview'), 'the bare PDF viewer must not mount').toBeNull()
   })
 
-  it('a .pptx renders through the PowerPoint path with no office-pdf request (P-1, A1, T3)', async () => {
+  it('a .pptx renders through the PowerPoint path (P-1, A1, T3)', async () => {
     renderPane(makeEntry({ name: 'deck.pptx', path: 'decks/deck.pptx' }))
     const root = await screen.findByTestId('library-office-preview')
     expect(root.getAttribute('data-format'), '.pptx must pick the PowerPoint format (P-1)').toBe('pptx')
     expect(screen.getByTestId('library-office-frame')).toBeInTheDocument()
-    const apiMod = await api()
-    expect(vi.mocked(apiMod.fetchLibraryOfficePdf), 'A1: no office-pdf request is made').not.toHaveBeenCalled()
   })
 
   it('a .xlsx opens in the in-page Excel viewer (X-1: the gate passed, A2 landed)', async () => {
     renderPane(makeEntry({ name: 'book.xlsx', path: 'books/book.xlsx' }))
     const xlsx = await screen.findByTestId('office-preview-xlsx')
-    expect(xlsx, 'OFFICE_VIEWER.xlsx is "renderer" -> the Excel viewer draws in the page (ruling 4, A2)')
+    expect(xlsx, 'the Excel viewer draws in the page (ruling 4, A2)')
       .toBeInTheDocument()
-    expect(screen.queryByTestId('library-pdf-preview'), 'the office-pdf surface is gone for .xlsx')
+    expect(screen.queryByTestId('library-pdf-preview'), 'the bare PDF viewer is not used for .xlsx')
       .toBeNull()
-    const apiMod = await api()
-    expect(
-      vi.mocked(apiMod.fetchLibraryOfficePdf),
-      'the office-pdf route is no longer called for .xlsx (X-T16, ruling 1)',
-    ).not.toHaveBeenCalled()
   })
 
   it('legacy .ppt is NOT widened into the office preview — it stays a download card (P-1)', () => {
@@ -216,23 +197,37 @@ describe('OfficePreview seam — the office case dispatches by extension (W-1, P
   })
 })
 
-describe('OfficePreview seam — the fallback switch is plain code, per format (W-9, P-12, A9, X-B14)', () => {
-  it('OFFICE_VIEWER is an exported per-format constant with only renderer/libreoffice values (W-9/P-12: not a setting or flag)', async () => {
-    const mod = await import('./OfficePreview')
-    expect(mod.OFFICE_VIEWER, 'the switch is a plain code constant keyed by format').toEqual(
-      expect.objectContaining({ docx: expect.any(String), xlsx: expect.any(String), pptx: expect.any(String) }),
-    )
-    for (const value of Object.values(mod.OFFICE_VIEWER)) {
-      expect(
-        ['renderer', 'libreoffice'],
-        `the only two positions are 'renderer' and 'libreoffice' (no third mode, no flag machinery), got ${String(value)}`,
-      ).toContain(value)
-    }
-    expect(mod.OFFICE_VIEWER.docx, 'Word is on the renderer path (the landed stage-1 position)').toBe('renderer')
-    expect(mod.OFFICE_VIEWER.pptx, 'PowerPoint is on the renderer path (the landed stage-1 position)').toBe('renderer')
-    expect(
-      mod.OFFICE_VIEWER.xlsx,
-      'Excel is on the renderer path (X-1: the gate passed; A2 landed XlsxPreview and flipped the switch — reconciled from the stage-1 "libreoffice" position by the test author)',
-    ).toBe('renderer')
-  })
+describe('OfficePreview seam — an Office preview is view-only and never writes (B3, stage 3 of #2054)', () => {
+  // Replaces the old LibraryPdfPreview row "captures no version token, offers
+  // no edit or signature entry, and issues no write to the library API"
+  // (delete row 52). Word and Excel already pin their missing edit controls;
+  // what was missing is PowerPoint, and one write check for all three formats.
+  // Failability proof (mutation, restored byte for byte): add an Edit button
+  // to PptxPreview (or call putLibraryContent in WordPreview) and the matching
+  // row turns red.
+  const CASES: { label: string; over: Partial<LibraryEntry>; testId: string }[] = [
+    { label: 'Word', over: {}, testId: 'library-office-preview' },
+    { label: 'PowerPoint', over: { name: 'deck.pptx', path: 'decks/deck.pptx' }, testId: 'library-office-preview' },
+    { label: 'Excel', over: { name: 'book.xlsx', path: 'books/book.xlsx' }, testId: 'office-preview-xlsx' },
+  ]
+  for (const c of CASES) {
+    it(`${c.label}: no Edit, save or signature entry, no save call, and no non-GET request to the library API`, async () => {
+      const apiMod = await api()
+      renderPane(makeEntry(c.over))
+      await screen.findByTestId(c.testId)
+      // The viewer has fetched its bytes by now; give any misuse a beat to surface.
+      await vi.waitFor(() => expect(vi.mocked(apiMod.downloadLibraryFileVersioned)).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 25))
+
+      expect(screen.queryByRole('button', { name: /edit/i }), 'no Edit entry').toBeNull()
+      expect(screen.queryByRole('button', { name: /save/i }), 'no save entry').toBeNull()
+      expect(screen.queryByRole('button', { name: /sign/i }), 'no signature entry').toBeNull()
+      expect(vi.mocked(apiMod.putLibraryContentBinary), 'no binary save').not.toHaveBeenCalled()
+      expect(vi.mocked(apiMod.putLibraryContent), 'no text save').not.toHaveBeenCalled()
+      const writes = vi
+        .mocked(fetch)
+        .mock.calls.filter(([url, init]) => String(url).includes('/api/v1/library/') && init?.method !== undefined && init.method !== 'GET')
+      expect(writes, 'no non-GET request reaches the library API').toEqual([])
+    })
+  }
 })

@@ -1,20 +1,22 @@
 name: Office packaging dry run
 
-# Release dry run for the Office preview installer packaging (office-preview
-# spec §10 and §11 "Install", plan items P1-P7). Started by hand only; it
-# publishes nothing:
+# Release dry run for the installer packaging (office-preview spec §10 and
+# §11 "Install", plan items P1-P7). Started by hand only; it publishes
+# nothing:
 #
-#   1. components   office-components.yml builds every platform's components
+#   1. components   office-components.yml builds every platform's PDF
+#                   renderer component
 #   2. snapshot     GoReleaser in snapshot mode (archives, deb/rpm, images)
 #                   plus the release contents check, which lists what every
 #                   produced file really contains and fails on anything
-#                   missing, and a conversion inside each Docker image
+#                   missing, and a renderer and Chrome smoke inside each
+#                   Docker image
 #   3. install      install.sh against the snapshot files on Linux and macOS
 #                   runners of both architectures, then the installed folders
-#                   are checked (manifests, fingerprints, renderer smoke,
-#                   LibreOffice start, macOS signature) and the opt-outs
-#   4. real-programs the real-program Office preview tests on Linux, run
-#                   against the folders install.sh installed
+#                   are checked (manifest, fingerprints, renderer smoke,
+#                   bundled Chrome) and the opt-outs
+#   4. real-programs the real-program preview tests on Linux, run against the
+#                   renderer folder install.sh installed
 #   5. windows-zip  the Windows renderer release zip, unpacked as a user
 #                   would, answers a real request
 
@@ -70,7 +72,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Download the Office preview components
+      - name: Download the PDF renderer components
         uses: actions/download-artifact@v7
         with:
           pattern: office-components-*
@@ -146,9 +148,9 @@ jobs:
           # shellcheck disable=SC2086 # one argument per image
           bash scripts/release/check-release-contents.sh --contents "$RUNNER_TEMP/release" $images
 
-      - name: Convert a document inside each Docker image
-        # T-33 smoke: the image's own LibreOffice converts a Word document
-        # to PDF, and its renderer answers from its packaged folder.
+      - name: Smoke-test each Docker image
+        # T-33 smoke: the image's renderer answers from its packaged folder,
+        # and its own Chrome (amd64) takes a picture.
         run: |
           for image in $(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '/omnipus:' | grep -E -- '-(amd64|arm64)$' | sort -u); do
             bash scripts/office-pack/docker-smoke.sh "$image"
@@ -166,7 +168,6 @@ jobs:
               Darwin_x86_64) comp=darwin_amd64 ;;
             esac
             cp "$RUNNER_TEMP/release/omnipus_${plat}.tar.gz" \
-               "$RUNNER_TEMP/release/office_${comp}.tar.gz" \
                "$RUNNER_TEMP/release/pdfium_${comp}.tar.gz" \
                "$RUNNER_TEMP/release/checksums.txt" "$dir"/
           done
@@ -224,11 +225,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Go from go.mod
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
       - name: Download the install files
         uses: actions/download-artifact@v7
         with:
@@ -239,7 +235,7 @@ jobs:
         run: bash scripts/office-pack/install-check.sh "$RUNNER_TEMP/release" "$RUNNER_TEMP/prefix"
 
   real-programs:
-    name: Real-program Office preview tests on the installed folders
+    name: Real-program preview tests on the installed renderer
     needs: snapshot
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -261,13 +257,6 @@ jobs:
       - name: Prove the pass checks can fail
         run: bash scripts/office-preview-real/run-real-tests.test.sh
 
-      - name: Install the fonts the real-program tests require
-        # Same test fonts as pr.yml's "Office preview real programs" job; the
-        # LibreOffice libraries themselves come from install.sh below.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-liberation fontconfig fonts-lato fonts-wqy-zenhei
-
       - name: Download the install files
         uses: actions/download-artifact@v7
         with:
@@ -279,10 +268,7 @@ jobs:
           OMNIPUS_INSTALL_BASE_URL="file://$RUNNER_TEMP/release" \
           OMNIPUS_INSTALL_DIR="$RUNNER_TEMP/prefix/bin" \
             sh scripts/install.sh
-          {
-            echo "OMNIPUS_TEST_OFFICE_ROOT=$RUNNER_TEMP/prefix/share/omnipus/office"
-            echo "OMNIPUS_TEST_RENDERER_ROOT=$RUNNER_TEMP/prefix/share/omnipus/pdfium"
-          } >> "$GITHUB_ENV"
+          echo "OMNIPUS_TEST_RENDERER_ROOT=$RUNNER_TEMP/prefix/share/omnipus/pdfium" >> "$GITHUB_ENV"
 
       - name: Run the real-program tests
         run: bash scripts/office-preview-real/run-real-tests.sh "$RUNNER_TEMP/office-real-logs"
