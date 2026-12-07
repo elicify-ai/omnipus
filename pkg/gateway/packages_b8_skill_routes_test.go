@@ -22,7 +22,7 @@ func b8SeedSkill(t *testing.T, home string) (string, []byte) {
 	b6Write(t, filepath.Join(stage, "old.md"), []byte("original private note\n"))
 	out, err := skills.ApplyChange(filepath.Join(home, "skills"), skills.ChangeRequest{Kind: skills.KindInstall, Slug: "b8-notes", StagedDir: stage, Expect: skills.Expectation{Absent: true}, Actor: skills.ChangeActor{Kind: "person", Tool: "b8-original-install"}})
 	require.NoError(t, err)
-	require.Equal(t, skills.PersistenceDone, out.PersistenceStatus)
+	require.Equal(t, skills.PersistenceComplete, out.PersistenceStatus)
 	generation, err := skills.ReadGeneration(filepath.Join(home, "skills", "b8-notes"))
 	require.NoError(t, err)
 	require.NotEmpty(t, generation)
@@ -85,7 +85,7 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 					require.NoError(t, readErr)
 					out, deleteErr := skills.ApplyChange(filepath.Join(f.api.homePath, "skills"), skills.ChangeRequest{Kind: skills.KindDelete, Slug: "b8-notes", Expect: skills.Expectation{Revision: rev}, Actor: skills.ChangeActor{Kind: "person", Tool: "b8-synthetic-delete"}})
 					require.NoError(t, deleteErr)
-					require.Equal(t, skills.PersistenceDone, out.PersistenceStatus)
+					require.Equal(t, skills.PersistenceComplete, out.PersistenceStatus)
 				}
 				if finish == "restart_written" || finish == "restart_applying" {
 					dir := filepath.Dir(b2JournalPath(f.api.homePath, f.id))

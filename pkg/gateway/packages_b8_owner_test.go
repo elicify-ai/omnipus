@@ -39,7 +39,7 @@ func TestB8Owner_ExistingWorkspaceFilesAndKnowledge(t *testing.T) {
 			require.NotNil(t, owner.TargetId)
 			require.Equal(t, f.ws, *owner.TargetId)
 			for _, ref := range []string{"work_files:b8-owner/work", "knowledge:b8-owner/kb"} {
-				require.Equal(t, "merge", string(b8Row(t, p.Items, ref).Action), "owned action follows its existing owner, never a separate pick")
+				require.Equal(t, mode, string(b8Row(t, p.Items, ref).Action), "CA151 Q2 / CA157(b): owned action follows its existing owner's selected mode, never a separate pick")
 			}
 			applied := b8Apply(t, f, f.first, mode, p.PlanDigest, nil)
 			require.Equal(t, http.StatusOK, applied.Code, "real mixed Apply; body=%s", applied.Body)

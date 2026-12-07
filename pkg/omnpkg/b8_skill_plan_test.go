@@ -50,7 +50,7 @@ func TestB8SkillPlan_RestorabilityClasses(t *testing.T) {
 				}
 				return []credentials.NamedValue{{Name: "B8_SYNTHETIC_SECRET", Value: tc.secret}}, nil
 			}
-			beforeGen, err := os.ReadFile(filepath.Join(root, skills.SkillIdentityFile))
+			beforeGen, err := os.ReadFile(filepath.Join(root, ".omnipus-identity"))
 			require.NoError(t, err)
 			beforeMD, err := os.ReadFile(filepath.Join(root, "SKILL.md"))
 			require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestB8SkillPlan_RestorabilityClasses(t *testing.T) {
 			if tc.want == "replace" {
 				require.Equal(t, written.Identity, plan.Items[0].Identity)
 			}
-			afterGen, err := os.ReadFile(filepath.Join(root, skills.SkillIdentityFile))
+			afterGen, err := os.ReadFile(filepath.Join(root, ".omnipus-identity"))
 			require.NoError(t, err)
 			afterMD, err := os.ReadFile(filepath.Join(root, "SKILL.md"))
 			require.NoError(t, err)
@@ -104,7 +104,7 @@ func TestB8SkillReplace_TargetChangedBeforeStep(t *testing.T) {
 			if change == "same_bytes_reinstalled" {
 				out, deleteErr := skills.ApplyChange(skillsDir(h), skills.ChangeRequest{Kind: skills.KindDelete, Slug: "b8-notes", Expect: skills.Expectation{Revision: first.WrittenFingerprint}, Actor: skills.ChangeActor{Kind: "person", Tool: "b8-synthetic-competitor"}})
 				require.NoError(t, deleteErr)
-				require.Equal(t, skills.PersistenceDone, out.PersistenceStatus)
+				require.Equal(t, skills.PersistenceComplete, out.PersistenceStatus)
 				// Only the synthetic product folder is deleted by the real product API.
 				// Every dispatch receipt, log, report and worktree stays untouched.
 				h.RunCtx.Mode = "new"

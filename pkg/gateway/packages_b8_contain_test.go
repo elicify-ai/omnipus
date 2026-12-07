@@ -56,7 +56,7 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 				require.Equal(t, "imported work\n", string(fileBytes(t, work)), "containment keeps the owner's remaining import additions")
 				require.Equal(t, "imported knowledge note\n", string(fileBytes(t, knowledge)), "containment includes knowledge additions")
 				require.FileExists(t, filepath.Join(f.api.homePath, "tasks", "b8-later-task.json"))
-				var refs []string
+				refs := make([]string, 0, len(undone.KeptItems))
 				for _, kept := range undone.KeptItems {
 					refs = append(refs, kept.Ref)
 				}
@@ -69,7 +69,7 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 				require.ErrorIs(t, err, os.ErrNotExist, "untouched new workspace must be removed after its imported work-file inverse")
 				require.NoDirExists(t, workspace.WorkspaceDir(f.api.homePath, id), "real cascade completes, not just record deletion")
 				require.Empty(t, undone.KeptItems, "own undo progress is not a later person edit")
-				var refs []string
+				refs := make([]string, 0, len(undone.RemovedItems))
 				for _, row := range undone.RemovedItems {
 					refs = append(refs, row.Ref)
 				}

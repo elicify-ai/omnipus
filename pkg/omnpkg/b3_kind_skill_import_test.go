@@ -166,7 +166,12 @@ func TestB3SkillWriteAdd(t *testing.T) {
 	}
 	require.Equal(t, []string{omnpkg.ItemStateApplying, omnpkg.ItemStateWritten}, states)
 	staging, _ := os.ReadDir(filepath.Join(h.HomeDir, "backups", ".staging"))
-	require.Empty(t, staging, "the staged copy is removed")
+	require.Empty(t, staging, "no unregistered staging scratch is left")
+	private, ok := h.RunCtx.Private.(*fakePrivate)
+	require.True(t, ok, "fixture: the real-filesystem recording store is in use")
+	scratch, err := os.ReadDir(private.scratchRoot)
+	require.NoError(t, err)
+	require.Empty(t, scratch, "CA154: the staged copy is removed from the actual private scratch root")
 }
 
 func TestB3SkillWriteRefused(t *testing.T) {
