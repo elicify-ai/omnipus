@@ -2,6 +2,9 @@
 // User Story 7 scenario 8, S-58): Make a copy; Remove for a skill that is not
 // built-in; "Choose category" while the skill is Uncategorised (C-21, once);
 // "Approve this version" for an unverified skill under trust Ask (C-24).
+// Beside the menu: the Quick Export button of Export & Import #1094 (B3S-27,
+// CA ruling 170), shown only for a skill of your own in the self-hosted
+// edition (the rule is in useSkillQuickExport; otherwise it renders nothing).
 
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -23,6 +26,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useUiStore } from '@/store/ui'
 import { SkillCopyDialog } from './SkillCopyDialog'
+import { SkillQuickExportButton } from './SkillQuickExportButton'
 import { SKILL_CATEGORY_WORDS } from './skillsToolsModel'
 
 /** Categories a person can choose; Uncategorised is where the skill is now. */
@@ -96,6 +100,7 @@ export function SkillRowActions({ skill, skills, trust, disabled }: SkillRowActi
 
   return (
     <>
+      <SkillQuickExportButton skill={skill} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton

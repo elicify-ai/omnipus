@@ -4,8 +4,9 @@
 // skill cannot be exported from here: only a skill of your own (source
 // `global`) in the self-hosted (local) edition; never a built-in or workspace
 // skill (D3-1), never a platform or still-unknown edition. It only navigates:
-// no request, state or route of its own (CA F1/F7). The Skills & Tools "More
-// actions" menu renders its Export item only when this returns a function.
+// no request, state or route of its own (CA F1/F7). SkillQuickExportButton,
+// mounted beside More actions on each Skills & Tools skill row (CA ruling
+// 170), renders only when this returns a function.
 import { useNavigate } from '@tanstack/react-router'
 import type { Skill } from '@/lib/api/generated/openapi-types'
 import { currentIdentityMode } from '@/lib/api/identityMode'
