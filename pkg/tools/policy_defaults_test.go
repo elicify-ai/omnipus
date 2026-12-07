@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -176,9 +179,11 @@ func TestPolicyDefaults_ExplicitEntriesWin(t *testing.T) {
 	}
 }
 
-// Under God Mode the global layer answers, so the default layer is never
-// consulted (CLAUDE.md hard constraint 6, its dated exception): the tool is
-// allowed unless an agent's own entry tightens it.
+// ADR-077 amendment, condition 3: under God Mode the global layer answers, so
+// the default layer is not consulted: the tool is allowed unless an agent's
+// own entry tightens it. The exception is an always-ask tool, which never
+// receives the floor, so for it the layer is reached and still answers only
+// ask or deny.
 func TestPolicyDefaults_GodModeAnswersFirst(t *testing.T) {
 	r := withDefaults(t, config.ToolPolicyDeny, sourcedName)
 	assert.Equal(t, string(config.ToolPolicyAllow), verdicts(t, &ToolPolicyCfg{GodMode: true}, sourcedName))
@@ -187,4 +192,27 @@ func TestPolicyDefaults_GodModeAnswersFirst(t *testing.T) {
 		Policies: map[string]config.ToolPolicy{"mcp_*": config.ToolPolicyDeny},
 	}, sourcedName))
 	assert.Empty(t, r.askedAbout())
+
+	alwaysAsk := AlwaysAskTools[0]
+	asked := withDefaults(t, config.ToolPolicyAsk, alwaysAsk)
+	assert.Equal(t, string(config.ToolPolicyAsk), verdicts(t, &ToolPolicyCfg{GodMode: true}, alwaysAsk))
+	assert.Contains(t, asked.askedAbout(), alwaysAsk, "an always-ask tool gets no floor, so the layer is reached")
+}
+
+// A nil cfg is logged at Error where it is denied, once per call, so an agent
+// that loses every tool to a nil policy leaves a line.
+func TestPolicyDefaults_NilCfgIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	assert.Equal(t, string(config.ToolPolicyDeny), EffectiveToolPolicy(nil, ScopeGeneral, "", sourcedName))
+	assert.Contains(t, buf.String(), "level=ERROR")
+	assert.Contains(t, buf.String(), "EffectiveToolPolicy called with nil cfg")
+
+	buf.Reset()
+	kept, _ := FilterToolsByPolicy([]Tool{newMockTool("one", ""), newMockTool("two", "")}, "", nil)
+	assert.Empty(t, kept)
+	assert.Equal(t, 1, strings.Count(buf.String(), "FilterToolsByPolicy called with nil cfg"), "logged once per call, not per tool")
 }

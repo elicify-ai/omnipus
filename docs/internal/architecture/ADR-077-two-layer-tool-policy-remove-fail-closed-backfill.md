@@ -131,7 +131,7 @@ An architecture decision with binding conditions, recorded under CLAUDE.md hard 
 
 1. The compositor consults the layer only when neither the global nor the agent layer has an exact or wildcard entry for the tool, so every stored entry wins, a `deny` included.
 2. Only for a name the tool source currently has registered and no other tool holds (`tools.SetToolSourceNames`, engine plumbing that `pkg/agent` calls after each refresh).
-3. Never under God Mode, whose global floor answers first, except for an always-ask tool, which never receives the floor. The only always-ask tool, `set_channel_outbound`, is a builtin, which a tool source may not register, so the layer is not reached for it in practice.
+3. Never under God Mode, whose global floor answers first, except for an always-ask tool, which never receives the floor. The only always-ask tool, `set_channel_outbound`, is a builtin name, which the engine refuses from a tool source once the builtin registry is wired, so the layer is not reached for it in practice; it would still answer only `ask` or `deny`.
 4. The layer may answer only `ask` or `deny`. Any other answer, `allow` included, and a panic resolve to `deny`.
 5. The open build registers no layer: no Go code outside tests may call `RegisterPolicyDefaults` or its test hook `SetPolicyDefaultsForTest` (guard: `scripts/check-no-fail-closed-backfill.sh`).
 

@@ -647,15 +647,16 @@ func (a *AgentInstance) MatchesSourceConfig(candidate *config.AgentConfig) bool 
 }
 
 // LoadToolPolicy returns the current tool policy snapshot for this agent.
-// Returns nil when no policy has been stored; every resolver denies every tool
-// for a nil policy.
+// Returns nil when no policy has been stored. For a nil policy
+// ResolveEffectivePolicy, EffectiveToolPolicy and FilterToolsByPolicy deny
+// every tool, and ResolveEffectivePolicyIfCovered reports no coverage.
 // Safe for concurrent access (atomic load, FR-020).
 func (a *AgentInstance) LoadToolPolicy() *tools.ToolPolicyCfg {
 	return a.toolPolicy.Load()
 }
 
 // StoreToolPolicy atomically replaces the agent's tool policy (FR-020).
-// Passing nil makes every tool resolve to deny. Safe for concurrent access with ongoing
+// Passing nil makes the resolvers deny every tool (see LoadToolPolicy). Safe for concurrent access with ongoing
 // turn assembly (atomic pointer swap).
 //
 // Note: production does NOT hot-swap policy via this setter — a global

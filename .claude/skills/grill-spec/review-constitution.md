@@ -4,7 +4,7 @@ These principles govern the adversarial review process. The reviewer MUST
 evaluate the document against every applicable principle. When a principle is
 violated, it becomes a finding.
 
-Last reviewed: 2026-09-25
+Last reviewed: 2026-09-25 (SEC-10 updated 2026-12-07)
 
 ## Core axioms
 
@@ -102,7 +102,7 @@ Last reviewed: 2026-09-25
 | SEC-07 | Data at rest and in transit must specify encryption requirements | Storing PII without encryption specification |
 | SEC-08 | Session/token management must specify expiry and revocation | Tokens without TTL or invalidation mechanism |
 | SEC-09 | Resource limits must be specified to prevent exhaustion | Unbounded file uploads, unbounded query results, no connection limits |
-| SEC-10 | A new tool is added with an explicit policy entry for every agent — the two-layer model (ceiling + per-agent tighten-only), never a third layer (in the open build; one dated exception for a build's tool source) or a hardcoded fallback | A new tool the spec assumes "denies by default" — this repo has no such fallback (Hard Constraint #6) |
+| SEC-10 | A new tool is added with an explicit policy entry for every agent — the two-layer model (ceiling + per-agent tighten-only), never a third layer (in the open build; one dated exception, ask or deny only, for a build's tool source: Hard Constraint #6 and ADR-077's Amendment, 2026-12-03) or a hardcoded fallback | A new tool the spec assumes "denies by default" — this repo has no such fallback (Hard Constraint #6) |
 | SEC-11 | A user-visible feature must not silently weaken a promise `docs/security.md` or `docs/tools.md` already makes to the user | Changing Auto-approve semantics or a tool-policy default without updating what the user was told |
 
 ## Lens 7 principles: Reachability

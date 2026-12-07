@@ -285,7 +285,7 @@ state change), Information Disclosure (no secrets/stack traces in errors or
 logs), Denial of Service (rate limits, resource bounds), Elevation of
 Privilege (authorization per operation, not just authentication). Also check
 against the two-layer tool-policy model (Hard Constraint #6 — no third layer in
-the open build (one dated exception for a build's tool source), no hardcoded fallback, `bash` resolves from the ceiling) and, whenever the
+the open build (one dated exception, ask or deny only, for a build's tool source: Hard Constraint #6 and ADR-077's Amendment, 2026-12-03), no hardcoded fallback, `bash` resolves from the ceiling) and, whenever the
 feature is user-visible, whether it keeps faith with what `docs/security.md`
 and `docs/tools.md` already promise the user (a feature that silently
 weakens a stated promise is a security finding, not a docs finding).

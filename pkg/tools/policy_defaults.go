@@ -34,8 +34,8 @@ var (
 //     for the tool, so every stored entry wins, a deny included; under God Mode
 //     the global layer always has an answer, so the layer is not reached,
 //     except for an always-ask tool, which never receives the floor (the
-//     only one, set_channel_outbound, is a builtin no tool source may
-//     register);
+//     only one, set_channel_outbound, is a builtin name, which the engine
+//     refuses from a tool source once the builtin registry is wired);
 //   - the tool's name is one the registered tool source currently has
 //     registered (see SetToolSourceNames): never a builtin, an MCP server's
 //     tool or an unknown name.
