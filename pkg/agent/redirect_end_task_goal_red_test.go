@@ -344,6 +344,7 @@ func TestRedirectEnd_TaskChatRedirectGetsOneAnsweringTurnThenEndsAsTheStopDid(t 
 	control := rePlainStopControl(t, reStartManual)
 	run := reRedirectToEnd(t, reStartManual, task.RunKindManual, nil)
 	reAssertEndsAsTheStopDid(t, run, control)
+	reRequireSavedAnswer(t, run)
 }
 
 // 2 — scheduled run chat: a running trigger-fired run turn gets the same
@@ -354,6 +355,7 @@ func TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDi
 	occ := reOccurrenceMs
 	run := reRedirectToEnd(t, reStartScheduled, task.RunKindScheduled, &occ)
 	reAssertEndsAsTheStopDid(t, run, control)
+	reRequireSavedAnswer(t, run)
 }
 
 // 3 — control (green on both heads): a plain Stop with no redirect, driven
