@@ -37,7 +37,7 @@ high-level python-pptx workflow. Do not improvise shallow XML copying without
 correctly remapping relationships to images, charts, notes, layouts, and media.
 Use a template's approved layouts or an application-native operation instead.
 
-A `.potx` uses a template content type. Omnipus provides no converter: ask the
+A `.potx` uses a template content type. Omnipus cannot convert it: ask the
 person for a `.pptx` copy (Save As in PowerPoint) when the library rejects it.
 Extension renaming does not convert the package. For `.pptm`, legacy `.ppt`, encryption, embedded
 objects, or unsupported features, preserve the original and use a capable

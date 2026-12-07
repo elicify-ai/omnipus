@@ -8,7 +8,7 @@ description: Create, edit, read and check Word (.docx), Excel (.xlsx), PowerPoin
 
 | Job | Use | Never |
 |---|---|---|
-| Read an existing document | `read_file` (PDF: the document itself, page images or text, depending on your model; Office: extracted text) | starting a converter |
+| Read an existing document | `read_file` (PDF: the document itself, page images or text, depending on your model; Office: extracted text) | converting files with another program |
 | Check how a document looks | `preview_document` (pages in batches) | rendering with your own tools |
 | Create / edit Word | `python-docx` (`knowledge/docx-create.md`, `knowledge/docx-edit.md`) | — |
 | Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | LibreOffice recalculation |
