@@ -43,7 +43,7 @@ const (
 
 // Footprint part prefixes the phase-10 removal changes (host.go,
 // WorkspaceAccess.WorkspaceFootprint).
-var wsFolderPartPrefixes = []string{"file:", "media:", "mount:", "delegation:"}
+var wsFolderPartPrefixes = []string{"file:", "media:", "mount:", "delegation:", workPartPrefix}
 
 // Undo is the one undo of a workspace item (D6-12, B6R-05, W-05), live and
 // at start-up; idempotent. Only an item that reached applying or later is
