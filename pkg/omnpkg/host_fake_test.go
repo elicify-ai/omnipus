@@ -235,6 +235,16 @@ func (h *fakeHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
 
 func (h *fakeHost) Workspaces() omnpkg.WorkspaceAccess { return h.WS }
 
+// Agent-kind integration tests provide the real agent store through their own
+// Host. This base recording fake does not pretend to implement that service.
+func (h *fakeHost) Agents() omnpkg.AgentAccess { return nil }
+
+func (f *fakeWorkspaces) JoinTeam(string, string) (bool, error) { return false, nil }
+
+func (f *fakeWorkspaces) LeaveTeam(string, string, *omnpkg.UndoGuard) (omnpkg.WriteResult, error) {
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, nil
+}
+
 func (h *fakeHost) Run() *omnpkg.RunContext {
 	if h.RunCtx == nil {
 		return &omnpkg.RunContext{}
