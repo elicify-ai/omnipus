@@ -423,6 +423,9 @@ type fakeGateway struct {
 	previewMsg    string
 	previewJSON   string
 
+	// Replan is a distinct endpoint: it must never consume an Apply reply.
+	replanReply applyReply
+
 	// Apply behaviour: replies consumed in order; applyDropConn drops the
 	// connection without answering (the lost-connection BDD scenario).
 	applyReplies  []applyReply
@@ -433,7 +436,10 @@ type fakeGateway struct {
 	workspacesReqs []capturedRequest
 	exports        []capturedRequest
 	uploads        []capturedRequest
+	replans        []capturedRequest
 	applies        []capturedRequest
+	unexpected     []capturedRequest
+	calls          []capturedRequest // all endpoints, in call order
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
@@ -444,7 +450,9 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 	mux.HandleFunc("GET /api/v1/workspaces", f.serveWorkspaces)
 	mux.HandleFunc("POST /api/v1/packages/export", f.serveExport)
 	mux.HandleFunc("POST /api/v1/packages/import", f.serveUpload)
-	mux.HandleFunc("POST /api/v1/packages/import/", f.serveApply)
+	mux.HandleFunc("POST /api/v1/packages/import/{staging_id}/preview", f.serveReplan)
+	mux.HandleFunc("POST /api/v1/packages/import/{staging_id}/apply", f.serveApply)
+	mux.HandleFunc("/", f.serveUnexpected)
 	f.handler = mux
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close) // Server.Close returns nothing; it waits for handlers
@@ -529,8 +537,42 @@ func (f *fakeGateway) record(list *[]capturedRequest, r *http.Request) capturedR
 	captured := capturedRequest{method: r.Method, path: r.URL.Path, body: body, header: r.Header.Clone()}
 	f.mu.Lock()
 	*list = append(*list, captured)
+	f.calls = append(f.calls, captured)
 	f.mu.Unlock()
 	return captured
+}
+
+// requests includes even an unexpected auth/reauth route, so absence claims
+// cannot silently ignore calls the old mux did not record.
+func (f *fakeGateway) requests() []capturedRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]capturedRequest(nil), f.calls...)
+}
+
+func (f *fakeGateway) scriptReplan(reply applyReply) *fakeGateway {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replanReply = reply
+	return f
+}
+
+func (f *fakeGateway) serveReplan(w http.ResponseWriter, r *http.Request) {
+	f.record(&f.replans, r)
+	f.mu.Lock()
+	reply := f.replanReply
+	f.mu.Unlock()
+	if reply.status == 0 {
+		reply = applyReply{status: http.StatusInternalServerError, body: `{"code":"fake_gateway_bug","error":"replan answer not scripted"}`}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(reply.status)
+	_, _ = w.Write([]byte(reply.body))
+}
+
+func (f *fakeGateway) serveUnexpected(w http.ResponseWriter, r *http.Request) {
+	f.record(&f.unexpected, r)
+	f.writeError(w, http.StatusInternalServerError, "unexpected_test_route", "unexpected CLI request")
 }
 
 func (f *fakeGateway) serveAgents(w http.ResponseWriter, r *http.Request) {
