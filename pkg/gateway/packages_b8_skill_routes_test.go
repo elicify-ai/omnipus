@@ -125,6 +125,8 @@ func TestB8SkillRoutes_ReplacePreservesCaseAndUndo(t *testing.T) {
 						require.Equal(t, string(omnpkg.JournalRolledBack), entries[0].Details["outcome"])
 						require.Equal(t, f.id, entries[0].Details["staging_id"])
 						require.Equal(t, []any{"unverified_item:skill:B8-Notes"}, entries[0].Details["leftovers"], "kept skill is listed by exact ref with its unverified_item reason")
+						// CA ruling 171 follow-up: rolled-back recovery removes the whole staging folder (ruling 169 item 2).
+						require.NoDirExists(t, dir, "rolled-back recovery removes the whole import staging folder, even when the unverified skill is kept")
 						return
 					}
 				} else {
