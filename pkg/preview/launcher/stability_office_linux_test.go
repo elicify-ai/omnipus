@@ -113,7 +113,7 @@ func officeStressOne(self, target string, args []string, render bool) (string, e
 }
 
 func TestRunLimitedLinuxThirteenHundredStartsHaveNoRuntimeFatals(t *testing.T) {
-	_, rendererSrc := realprograms.Roots(t, false, true)
+	rendererSrc := realprograms.Roots(t, true)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	// §3.9 fixture move (sanctioned): the registration below and the
