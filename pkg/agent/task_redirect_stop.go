@@ -208,8 +208,10 @@ func (te *TaskExecutor) endRedirectStop(sessionID string, id uint64) {
 	// is released. A mark set between the end decision and that store write is
 	// not caught: the task is ended although a new redirect has just marked
 	// the session. It can happen only when this redirect's dispatch failed
-	// after the revive (the session is live again with no turn running) and a
-	// new redirect arrives inside that gap. The lock is not held over the
+	// after the revive (the session is live again with no turn running), or
+	// the redirect ended without a revive (waiter timeout, revive refused
+	// before dispatch, shutdown, or an early-return exit), and a new redirect
+	// arrives inside that gap. The lock is not held over the
 	// store write because of deadlock risk: the write goes through the task
 	// store and the task-ending path, which this global lock must never wrap.
 	t, err := te.store.Get(mark.taskID)
