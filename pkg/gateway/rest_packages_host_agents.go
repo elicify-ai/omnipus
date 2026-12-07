@@ -139,8 +139,8 @@ func (w *packageWorkspaceAccess) JoinTeam(workspaceID, agentID string) (bool, er
 // answered as the workspace kind's team step would answer it: target_changed
 // with reason team_changed, nothing joined (packageChainRefusal).
 func (w *packageWorkspaceAccess) joinTeamChained(workspaceID, agentID, prevRevision string) (added bool, newRevision string, err error) {
-	if err := w.deps().needsRunning(); err != nil {
-		return false, "", err
+	if runErr := w.deps().needsRunning(); runErr != nil {
+		return false, "", runErr
 	}
 	joined, added, newRevision, err := systools.JoinWorkspaceTeamAddedChained(w.membership(), workspaceID, agentID, prevRevision)
 	if !joined {
