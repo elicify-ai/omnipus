@@ -885,7 +885,10 @@ func (te *TaskExecutor) saveRunTurnAnswer(t *task.Task, taskSessionID, resp stri
 // endAfterRedirectAnswer ends a task run after its redirect's one answering
 // turn exactly as the redirect's Stop would have ended it: Failed with the
 // Stop's reason, no try used, no Judge round, no restart (CA ruling Q1 A,
-// task_redirect_stop.go). The answer is saved like any turn's answer; a claim
+// task_redirect_stop.go). The answer is saved exactly once in the run chat
+// (spec FR-008, HO-1/HO-3): the answering turn's own engine has already saved
+// it (loop_run_turn.go final write, or the web streamer's Finalize), so it is
+// not saved again here; an iteration-limit turn keeps only its notice. A claim
 // the answering turn made is not adjudicated. An answering turn that failed
 // is shown in the run chat in the contract's plain words, then the task ends
 // the same way. The reason is the one the held Stop recorded; when the
@@ -900,8 +903,6 @@ func (te *TaskExecutor) endAfterRedirectAnswer(
 			map[string]any{"task_id": t.ID, "agent_id": t.AgentID, "session_id": taskSessionID, "error": turnErr.Error(),
 				"code": string(TranslateTurnError(turnErr).Code)})
 		te.appendRunErrorTranscript(t, taskSessionID, sessStore, "Task execution failed: "+turnErrorUserText(turnErr))
-	} else {
-		te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)
 	}
 	reason := redirect.stopReason()
 	if reason == "" {
