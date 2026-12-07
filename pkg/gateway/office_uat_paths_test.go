@@ -20,19 +20,14 @@ import (
 // B10 / FR-049 / §3.2. This is the server creation boundary, complementary
 // to the real-turn test in pkg/agent. Test names intentionally stay neutral.
 func TestOfficeUAT_B10Server(t *testing.T) {
-	for _, row := range []string{"case-1", "case-2"} {
+	for _, row := range []string{"renderer"} {
 		t.Run(row, func(t *testing.T) {
 			api := newTestRestAPIWithHome(t)
 			t.Setenv(config.EnvHome, api.homePath)
 			id := createTestWorkspace(t, api, "Office UAT")
 			root := officepreview.OwnRoot(t)
-			name := "LibreOffice"
-			if row == "case-1" {
-				officepreview.TrustedOffice(t, api.homePath, root)
-			} else {
-				name = "PDF renderer"
-				officepreview.RegisteredRendererFixture(t, api.homePath, root, true)
-			}
+			name := "PDF renderer"
+			officepreview.RegisteredRendererFixture(t, api.homePath, root, true)
 			resolved, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
 			record, err := workspace.MountStorePath(api.homePath, id)

@@ -248,17 +248,17 @@ func TestCheckMountTarget_WarnsAndAllowsBroadTargets(t *testing.T) {
 	// fake $HOME (a temp tree holding no slot location) stays warn-and-allow.
 	t.Run("#14 target is / (refused: it contains a §3.2 program folder location)", func(t *testing.T) {
 		_, warning, err := CheckMountTarget("/", omnipusHome)
-		assertProgramFolderRefusal(t, err, officeSlotCandidates(t))
+		assertProgramFolderRefusal(t, err, rendererSlotCandidates(t))
 		require.Empty(t, warning, "a refused mount must not also warn-and-allow")
 	})
 }
 
-// officeSlotCandidates derives the packaged slot LOCATIONS from the spec §10
+// rendererSlotCandidates derives the packaged slot LOCATIONS from the spec §10
 // layout applied to this test binary's own location — never from the
 // production enumeration — so the §3.2 expectations stay independent of the
 // code under test. Slots are protected whether or not anything is installed
 // in them (§3.2), so the paths need not exist.
-func officeSlotCandidates(t *testing.T) []string {
+func rendererSlotCandidates(t *testing.T) []string {
 	t.Helper()
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -266,31 +266,21 @@ func officeSlotCandidates(t *testing.T) []string {
 		exe = resolved
 	}
 	exeDir := filepath.Dir(exe)
-	if runtime.GOOS == "windows" {
-		return []string{filepath.Join(exeDir, "..", "office")}
-	}
-	candidates := []string{
-		filepath.Join(exeDir, "..", "office"),
-		filepath.Join(exeDir, "..", "pdfium"),
-	}
+	candidates := []string{filepath.Join(exeDir, "..", "pdfium")}
 	if runtime.GOOS == "darwin" {
-		candidates = append(candidates,
-			filepath.Join(exeDir, "..", "..", "..", "office"),
-			filepath.Join(exeDir, "..", "..", "..", "pdfium"))
+		candidates = append(candidates, filepath.Join(exeDir, "..", "..", "..", "pdfium"))
 	} else {
-		candidates = append(candidates,
-			filepath.Join(exeDir, "..", "share", "omnipus", "office"),
-			filepath.Join(exeDir, "..", "share", "omnipus", "pdfium"))
+		candidates = append(candidates, filepath.Join(exeDir, "..", "share", "omnipus", "pdfium"))
 	}
 	return candidates
 }
 
-// officeSlotOverlapsTarget reports whether the §3.2 refusal must fire for a
+// rendererSlotOverlapsTarget reports whether the §3.2 refusal must fire for a
 // mount target whose RESOLVED path is resolvedTarget: the target is, lies
 // inside, or contains one of the spec-derived slot locations.
-func officeSlotOverlapsTarget(t *testing.T, resolvedTarget string) bool {
+func rendererSlotOverlapsTarget(t *testing.T, resolvedTarget string) bool {
 	t.Helper()
-	for _, slot := range officeSlotCandidates(t) {
+	for _, slot := range rendererSlotCandidates(t) {
 		resolvedSlot := filepath.Clean(slot)
 		if resolved, err := filepath.EvalSymlinks(resolvedSlot); err == nil {
 			resolvedSlot = resolved
@@ -302,10 +292,10 @@ func officeSlotOverlapsTarget(t *testing.T, resolvedTarget string) bool {
 	return false
 }
 
-// officeProgramMountRefusal is §3.2's fixed mount-refusal sentence, spelled
+// programMountRefusal is §3.2's fixed mount-refusal sentence, spelled
 // out here rather than imported so this internal test file carries its own
 // independent copy of the oracle text.
-func officeProgramMountRefusal(name, folder string) string {
+func programMountRefusal(name, folder string) string {
 	return fmt.Sprintf("that folder cannot be mounted: it is, contains or lies inside the %s program folder (%s), "+
 		"and agents can never get write access there. Mount a folder that does not include it.", name, folder)
 }
@@ -322,17 +312,11 @@ func assertProgramFolderRefusal(t *testing.T, err error, candidates []string) {
 	assert.NotContains(t, err.Error(), "data directory", "the refusal must be the §3.2 one, not the FR-7.5 data-directory guard")
 	var program *ProgramFolderError
 	require.ErrorAs(t, err, &program)
-	require.Equal(t, officeProgramMountRefusal(program.Component, program.Folder), program.Reason(),
+	require.Equal(t, programMountRefusal(program.Component, program.Folder), program.Reason(),
 		"the fixed §3.2 sentence must be the reason word-for-word")
 	require.Contains(t, candidates, program.Folder, "the named folder must be a spec-derived slot location")
-	switch filepath.Base(program.Folder) {
-	case "office":
-		require.Equal(t, "LibreOffice", program.Component, "§3.2 names the office component in the sentence")
-	case "pdfium":
-		require.Equal(t, "PDF renderer", program.Component, "§3.2 names the renderer component in the sentence")
-	default:
-		require.Fail(t, "the named folder must be a §10 slot leaf (office|pdfium)", program.Folder)
-	}
+	require.Equal(t, "pdfium", filepath.Base(program.Folder), "the named folder must be the §10 slot leaf")
+	require.Equal(t, "PDF renderer", program.Component, "§3.2 names the renderer component in the sentence")
 }
 
 // TestCreateMount_HomeGrantsWriteButOmnipusHomeStaysProtected is the
@@ -747,12 +731,12 @@ func TestCheckMountTarget_D117_SystemDirsRefusedBroadDirsWarned(t *testing.T) {
 		broadResolved, evalErr := filepath.EvalSymlinks(broad)
 		require.NoError(t, evalErr, "%s", broad)
 		resolved, warning, err := CheckMountTarget(broad, omnipusHome)
-		if officeSlotOverlapsTarget(t, broadResolved) {
+		if rendererSlotOverlapsTarget(t, broadResolved) {
 			// This broad tree contains one of the test binary's own packaged
 			// slot locations, so §3.2 refuses the mount where the old
 			// warn-and-allow ruling would have allowed it.
 			t.Logf("%s: contains a spec-derived slot location (binary %s) — expecting the §3.2 refusal", broad, func() string { exe, _ := os.Executable(); return exe }())
-			assertProgramFolderRefusal(t, err, officeSlotCandidates(t))
+			assertProgramFolderRefusal(t, err, rendererSlotCandidates(t))
 			assert.Empty(t, warning, "%s: a refused mount must not also warn-and-allow", broad)
 			continue
 		}

@@ -18,7 +18,7 @@ import (
 // supplies 30 pages; the renderer is intentionally absent (AD-15 fallback).
 func TestPreviewDocument_RealPDFPageClamps(t *testing.T) {
 	t.Setenv("OMNIPUS_HOME", t.TempDir())
-	svc := officepreview.Service(t, false, false)
+	svc := officepreview.Service(t, false)
 	ws := t.TempDir()
 	data := officepreview.PDF(30)
 	path := filepath.Join(ws, "thirty.pdf")

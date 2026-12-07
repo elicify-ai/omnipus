@@ -29,17 +29,14 @@ func TestOfficeUAT_B10(t *testing.T) {
 		if auto {
 			mode = "auto-on"
 		}
-		for _, row := range []string{"case-1", "case-2", "control"} {
+		for _, row := range []string{"case-2", "control"} {
 			t.Run(mode+"/"+row, func(t *testing.T) {
 				provider := testutil.NewScenario()
 				al, instance, home := officeUATB10Loop(t, provider, auto)
 				target := officepreview.OwnRoot(t)
-				name := "LibreOffice"
+				name := "PDF renderer"
 				switch row {
-				case "case-1":
-					officepreview.TrustedOffice(t, home, target)
 				case "case-2":
-					name = "PDF renderer"
 					officepreview.RegisteredRendererFixture(t, home, target, true)
 				case "control":
 					target = t.TempDir()

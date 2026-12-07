@@ -59,7 +59,7 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 	if !officepreview.AtPackagedExecutable(t) {
 		return
 	}
-	for _, kind := range []component.Kind{component.KindOffice, component.KindPDFRenderer} {
+	for _, kind := range []component.Kind{component.KindPDFRenderer} {
 		for _, installed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("packaged_%s_installed_%t", kind, installed), func(t *testing.T) {
 				home := t.TempDir()
@@ -67,10 +67,7 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 				resolver, err := component.NewResolver(home)
 				require.NoError(t, err)
 				exeDir := filepath.Dir(resolver.Executable)
-				slot := "office"
-				if kind == component.KindPDFRenderer {
-					slot = "pdfium"
-				}
+				slot := "pdfium"
 				expected := []string{filepath.Join(exeDir, "..", slot), filepath.Join(exeDir, "..", "share", "omnipus", slot)}
 				if runtime.GOOS == "darwin" {
 					expected[1] = filepath.Join(exeDir, "..", "..", "..", slot)
@@ -83,19 +80,10 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 						// target. Every case uses a real existing directory.
 						require.NoError(t, os.RemoveAll(filepath.Join(root, "manifest.json")))
 						if installed {
-							if kind == component.KindPDFRenderer {
-								officepreview.RegisteredRendererFixture(t, home, root, false)
-							} else {
-								// The slot is not a registration location (OF-1), so the
-								// packaged manifest is written directly — exactly what the
-								// renderer fixture does with register=false, and the same
-								// bytes the removed registered→packaged conversion produced.
-								// The old two-step flow staged an operator-REGISTERED
-								// manifest first, whose positive-control resolve now
-								// correctly refuses a registration outside the own folder
-								// (F1, f1-probe.log). Assertions are untouched.
-								officepreview.PackagedOfficeFixture(t, root)
-							}
+							// The slot is not a registration location (OF-1), so the
+							// packaged manifest is written directly: the renderer
+							// fixture with register=false.
+							officepreview.RegisteredRendererFixture(t, home, root, false)
 							_, problem := resolver.Resolve(kind)
 							require.Nil(t, problem, "instrument: populated slot is a genuinely verified component")
 						}
@@ -108,14 +96,10 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 	}
 	t.Run("registered_roots_and_links", func(t *testing.T) {
 		own := t89OwnFolder(t)
-		for _, kind := range []component.Kind{component.KindOffice, component.KindPDFRenderer} {
+		for _, kind := range []component.Kind{component.KindPDFRenderer} {
 			t.Run(string(kind), func(t *testing.T) {
 				home, root := t.TempDir(), filepath.Join(own, "protected-"+string(kind))
-				if kind == component.KindOffice {
-					officepreview.TrustedOffice(t, home, root)
-				} else {
-					officepreview.RegisteredRendererFixture(t, home, root, true)
-				}
+				officepreview.RegisteredRendererFixture(t, home, root, true)
 				officeProtectedMount(t, root, home)
 				alias := filepath.Join(t.TempDir(), "alias")
 				require.NoError(t, os.Symlink(root, alias))
@@ -178,7 +162,7 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 	})
 	if runtime.GOOS == "darwin" {
 		t.Run("case_and_unicode_identity", func(t *testing.T) {
-			// §3.9 fixture move (sanctioned class): TrustedOffice stages an
+			// §3.9 fixture move (sanctioned class): the renderer fixture stages an
 			// operator-registered manifest and verifies it by resolving it. That
 			// resolve enforces the own-folder rule on LINUX only — production
 			// OwnFolder returns "" on every other platform (own_folder.go), so
@@ -192,7 +176,7 @@ func TestOfficePreviewProtectsEveryProgramFolder(t *testing.T) {
 				home := t.TempDir()
 				parent := own
 				root, alias := filepath.Join(parent, names[0]), filepath.Join(parent, names[1])
-				officepreview.TrustedOffice(t, home, root)
+				officepreview.RegisteredRendererFixture(t, home, root, true)
 				a, err := os.Stat(root)
 				require.NoError(t, err)
 				b, err := os.Stat(alias)

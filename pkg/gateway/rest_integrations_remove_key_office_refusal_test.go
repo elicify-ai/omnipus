@@ -92,10 +92,10 @@ func sec02RunChild(t *testing.T) {
 func sec02Child(t *testing.T) {
 	api, _, _ := newSearchSettingsAPI(t)
 
-	// A registered LibreOffice the published configuration knows nothing
+	// A registered PDF renderer the published configuration knows nothing
 	// about; the §3.2 check reads the registry fresh at check time.
 	root := officepreview.OwnRoot(t)
-	officepreview.TrustedOffice(t, api.homePath, root)
+	trustedRendererFixture(t, api.homePath, root)
 	resolved, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	entry := officeAllowancePattern(resolved)
@@ -144,7 +144,7 @@ func sec02Child(t *testing.T) {
 		"SEC-OFFICE-02: the §3.2 check must still run on the removal path and refuse the new overlap, not skip it")
 	fmt.Println("SEC02-REFUSAL: " + removalErr.Error())
 	assert.Equal(t,
-		officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", resolved),
+		officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", resolved),
 		removalErr.Error(),
 		"the removal must carry the exact §3.2 refusal, not a generic failure")
 

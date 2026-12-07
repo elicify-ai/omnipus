@@ -115,7 +115,7 @@ func TestLibrarySourceLocator_RetryRouteParity(t *testing.T) {
 		f.seedLibraryFile(t, "report.pdf", changed)
 		// The version check happens at the read, before the renderer step, so
 		// any non-nil service reaches it (the nil-service 503 answers earlier).
-		officePdfUseShared(t, officepreview.Service(t, false, false))
+		officePdfUseShared(t, officepreview.Service(t, false))
 
 		w := f.retry(t, f.sid)
 		require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
@@ -129,7 +129,7 @@ func TestLibrarySourceLocator_RetryRouteParity(t *testing.T) {
 		f.record(t, "report.pdf", content) // bytes match — only the renderer is missing
 		// A service with NO components registered: the renderer step finds it
 		// not ready (and no real-program fixture is needed for that).
-		svc := officepreview.Service(t, false, false)
+		svc := officepreview.Service(t, false)
 		require.NotEqual(t, "ready", svc.ComponentStatus().Renderer,
 			"instrument: the renderer component is absent in this fixture")
 		previous := preview.Shared()
@@ -213,7 +213,7 @@ func TestLibrarySourceLocator_RetryOversizedSourceIs409(t *testing.T) {
 	f.seedLibraryFile(t, "report.pdf", grown)
 	// The shared read happens after the service/admission steps, so any
 	// non-nil service reaches it (the parity suite's changed row's shape).
-	officePdfUseShared(t, officepreview.Service(t, false, false))
+	officePdfUseShared(t, officepreview.Service(t, false))
 
 	w := f.retry(t, f.sid)
 	require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
