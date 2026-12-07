@@ -5,8 +5,6 @@
 package component
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -122,9 +120,4 @@ func absClean(p string) string {
 		return filepath.Clean(p)
 	}
 	return abs
-}
-
-func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }
