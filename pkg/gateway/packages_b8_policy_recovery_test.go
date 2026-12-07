@@ -65,8 +65,13 @@ func TestB8Recovery_ReverseIntentAndPersistedPolicy(t *testing.T) {
 					require.Equal(t, policy == "person", calls[0].GuardPresent)
 					if policy == "person" {
 						require.Equal(t, omnpkg.UndoParts{b8ProbePart(it.Target): sha256hex([]byte("imported"))}, calls[0].Approved, "original approved parts persisted, not recaptured")
-						wantMarks := omnpkg.UndoMarks{}
+						// Ruling 169 / U2d-f: omitempty decodes no marks as nil;
+						// every independently expected nonempty set stays exact.
+						var wantMarks omnpkg.UndoMarks
 						for n := i + 1; n < 3; n++ {
+							if wantMarks == nil {
+								wantMarks = omnpkg.UndoMarks{}
+							}
 							wantMarks[b8ProbePart(fmt.Sprintf("w%d", n))] = []string{sha256hex([]byte("before"))}
 						}
 						require.Equal(t, wantMarks, calls[0].Marks, "higher-index own inverse marks survive into each next step")
