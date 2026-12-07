@@ -123,9 +123,9 @@ func TestB3SkillPlanNameNotRewritable(t *testing.T) {
 	b := newSkillBundle()
 	b.add("notes", map[string]string{"SKILL.md": "---\n\"name\": notes\ndescription: d\n---\n"})
 	_, err := planSkills(t, h, b)
-	if omnpkg.CodeOf(err) == omnpkg.CodeInvalidElement {
-		t.Skip("the install check refuses a quoted key before the rename; covered in pkg/skills")
-	}
+	// Brief8 item11 / B3 D3-9: the quoted-key rename refusal has its own
+	// specified code. A different product result must fail, never skip.
+	require.Error(t, err)
 	require.Equal(t, omnpkg.CodeElementNotCreatable, omnpkg.CodeOf(err))
 	require.Contains(t, err.Error(), "reason=name_not_rewritable")
 }
