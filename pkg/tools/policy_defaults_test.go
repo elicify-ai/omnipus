@@ -214,5 +214,6 @@ func TestPolicyDefaults_NilCfgIsLogged(t *testing.T) {
 	buf.Reset()
 	kept, _ := FilterToolsByPolicy([]Tool{newMockTool("one", ""), newMockTool("two", "")}, "", nil)
 	assert.Empty(t, kept)
+	assert.Contains(t, buf.String(), "level=ERROR")
 	assert.Equal(t, 1, strings.Count(buf.String(), "FilterToolsByPolicy called with nil cfg"), "logged once per call, not per tool")
 }

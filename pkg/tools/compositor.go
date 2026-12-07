@@ -183,7 +183,8 @@ func resolveEffectivePolicyWith(
 	// allow → allow; × no agent entry → allow (the global side alone decides).
 	// Because the global side is never empty under god mode, neither the
 	// no-coverage Error/fail-closed branch nor the g == "" branch below can
-	// fire here. This is the single resolution-time hook for the tool-policy
+	// fire here, except for an always-ask tool, which never receives the
+	// floor (the exception below). This is the single resolution-time hook for the tool-policy
 	// half of god mode, so both ResolveEffectivePolicy and FilterToolsByPolicy
 	// honor it identically. The override stays non-destructive: only the local
 	// g is replaced — cfg.Policies / cfg.GlobalPolicies are NOT mutated, so
