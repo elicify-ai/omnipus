@@ -20,7 +20,7 @@ import (
 func l4SurvivorMarkIDs(te *TaskExecutor, sid string) []uint64 {
 	redirectStopsMu.Lock()
 	defer redirectStopsMu.Unlock()
-	ids := []uint64{}
+	ids := make([]uint64, 0, len(redirectStops[redirectStopKey{te: te, sessionID: sid}]))
 	for _, mark := range redirectStops[redirectStopKey{te: te, sessionID: sid}] {
 		ids = append(ids, mark.id)
 	}

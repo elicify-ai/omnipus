@@ -8,6 +8,7 @@ package agent
 // beginHandoff's in-flight wait; make settle(false) drop the instruction.
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,7 +305,7 @@ func l4WindowFaultRecord(t *testing.T, recordPath string) (func() error, *os.Pat
 	require.NoError(t, os.Rename(recordPath, backup))
 	faulted := false
 	restore := func() error {
-		if _, err := os.Stat(backup); os.IsNotExist(err) {
+		if _, err := os.Stat(backup); errors.Is(err, os.ErrNotExist) {
 			return nil
 		} else if err != nil {
 			return err

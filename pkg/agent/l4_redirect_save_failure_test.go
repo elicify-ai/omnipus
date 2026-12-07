@@ -54,7 +54,7 @@ func l4F4BlockTranscript(path string) (func() error, error) {
 	}
 	var pathErr *os.PathError
 	if !errors.As(err, &pathErr) {
-		return restore, fmt.Errorf("instrument: append to obstruction must fail with PathError, got %v", err)
+		return restore, fmt.Errorf("instrument: append to obstruction must fail with PathError, got %w", err)
 	}
 	return restore, nil
 }

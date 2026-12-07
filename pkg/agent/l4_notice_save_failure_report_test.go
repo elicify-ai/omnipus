@@ -143,7 +143,8 @@ func TestL4NoticeSaveFailure_ReportsExactlyOnceBeforeAnyTranscriptRead(t *testin
 	}
 	t.Logf("M11 REPORT ORACLE REACHED: report_count=%d repair=turn_end transcript_helper_reads=0", len(reportIndexes))
 	require.Equal(t, 1, len(reportIndexes), "M11 / CA F4 15:07Z: exactly one save-failure report before any transcript read")
-	report := captured[reportIndexes[0]].Payload.(ErrorPayload)
+	report, ok := captured[reportIndexes[0]].Payload.(ErrorPayload)
+	require.True(t, ok, "M11 instrument: the captured save-failure report must have ErrorPayload type")
 	require.Equal(t, wu22NotSavedNotice, report.Message, "M11 / amendment 4.2: existing exact could-not-save notice")
 	// CA 20:20Z a5836b48: require one session_save report and error end, not an implementation-specific Code.
 	require.Equal(t, sid, report.SessionID, "M11 / F4: report addresses the actual answering session")

@@ -288,8 +288,8 @@ func reRedirectToEnd(t *testing.T, start reStart, wantKind task.RunKind, wantOcc
 	// there is no goal loop, no Judge, no restart. Which end is asserted by
 	// the caller against the control.
 	require.Eventually(t, func() bool {
-		cur, err := al.taskStore.Get(tk.ID)
-		return err == nil && task.IsTerminal(cur.Status)
+		cur, readErr := al.taskStore.Get(tk.ID)
+		return readErr == nil && task.IsTerminal(cur.Status)
 	}, 30*time.Second, 100*time.Millisecond, "the redirected run reaches an end within the bounded wait")
 	waitExecutorRunsDone(t, al.taskExecutor)
 
@@ -440,8 +440,8 @@ func TestRedirectEnd_RefusedAnsweringTurnEndsTheTaskAsTheStopDid(t *testing.T) {
 		"the redirect is accepted; its answering turn is the part that cannot start")
 
 	require.Eventually(t, func() bool {
-		cur, err := al.taskStore.Get(tk.ID)
-		return err == nil && task.IsTerminal(cur.Status)
+		cur, readErr := al.taskStore.Get(tk.ID)
+		return readErr == nil && task.IsTerminal(cur.Status)
 	}, 30*time.Second, 100*time.Millisecond,
 		"the held task ends when the answering turn cannot start — never left in progress with nothing running it")
 	final, err := al.taskStore.Get(tk.ID)

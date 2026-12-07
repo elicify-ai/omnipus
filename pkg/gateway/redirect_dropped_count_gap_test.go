@@ -48,18 +48,21 @@ func TestRedirectDropCount_ARealWaitingInstructionReachesTheGatewayCount(t *test
 	// A plain Stop with no waiting redirect is the zero-count control. The
 	// provider deliberately ignores cancellation until endCall below, so its
 	// real turn still keeps any following redirect in its waiting phase.
-	_, _, _, _, before, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	report, cascaded, _, _, before, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	_, _ = report, cascaded
 	require.NoError(t, err, "arrange: the plain-Stop count control is accepted")
 	require.Equal(t, 0, before, "M5a control: no queued or redirected instruction was discarded")
 
 	require.NoError(t, al.RedirectSessionTurn(context.Background(), sid, ho14DropInstruction, sv22User, "web"),
 		"arrange: public redirect admission registered its real waiting instruction")
-	_, _, _, _, dropped, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	report, cascaded, _, _, dropped, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	_, _ = report, cascaded
 	require.NoError(t, err, "M5a: the later real web Stop is accepted")
 	require.Equal(t, 1, dropped,
 		"M5a / FR-036 / HO-14: the gateway counts the one real dropped redirect as discarded input, even when stopping the old turn is also non-idle")
 
-	_, _, _, _, repeated, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	report, cascaded, _, _, repeated, err := handler.requestScopedStopCounted(wc, sid, false, nil)
+	_, _ = report, cascaded
 	require.NoError(t, err, "M5a: the repeated Stop is accepted")
 	require.Equal(t, 0, repeated, "M5a: the same waiting instruction is not counted twice")
 	p.endCall(0)

@@ -43,12 +43,11 @@ func (panicProvider2) GetDefaultModel() string { return "panic-1931" }
 // Both fixtures' errors (the recovered panic — revive_support.go wraps it as
 // a plain fmt.Errorf with no catalogue code — and r1CompletionProvider's
 // fmt.Errorf) are uncoded, so the catalogue sentence is that of code
-// `unknown`, quoted byte-exact from the contract
-// contracts/components/schemas/LLMError.yaml x-user-messages `unknown`
-// (U+2019 apostrophes, em dash).
+// `unknown`. CA 7 Dec 23:05Z (coordination f07f53d4) requires reading its
+// contract-generated sentence from the catalogue, never a hand copy. The
+// oracle remains code unknown; choosing another code's sentence must fail C-a.
 const (
 	wantL3Open      = "Your instruction did not finish."
-	wantL3Reason    = "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
 	wantL3SendAgain = "Send it again."
 )
 
@@ -56,6 +55,7 @@ const (
 // notice is L-3 on the redirected chat's own route, never L-0.
 func redirectTurnEndL3(t *testing.T, out bus.OutboundMessage, sid string) {
 	t.Helper()
+	wantL3Reason := UserMessageForCode(CodeUnknown)
 	require.Equal(t, [3]string{connInst, chat1931, sid}, [3]string{out.Channel, out.ChatID, out.SessionID},
 		"the L-3 notice goes to the chat that typed the redirect, on the redirect's session")
 	require.Contains(t, out.Content, wantL3Open, "FR-034 case 3: the line opens with L-3's fixed sentence")

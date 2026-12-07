@@ -459,8 +459,8 @@ func TestHO3_RefusedRestartEndsTheHeldTaskAsStoppedNotHanging(t *testing.T) {
 		"the redirect is accepted; its restart is the part that gets refused")
 
 	require.Eventually(t, func() bool {
-		cur, err := al.taskStore.Get(tk.ID)
-		return err == nil && cur.Status == task.StatusFailed
+		cur, readErr := al.taskStore.Get(tk.ID)
+		return readErr == nil && cur.Status == task.StatusFailed
 	}, 20*time.Second, 100*time.Millisecond,
 		"HO-3: the task ends when the redirect's restart is refused — never left in progress with nothing running it")
 	final, err := al.taskStore.Get(tk.ID)
