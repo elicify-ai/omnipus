@@ -133,7 +133,7 @@ func opencodeR5AssertCauseLogged(t *testing.T, output *bytes.Buffer, cause error
 // that never happened. Byte-exact per be-report.md "New, byte-exact".
 func opencodeR5AssertUnsavedWarning(t *testing.T, text string) {
 	t.Helper()
-	const want = "I couldn't save the refusal above, so it may be missing after a reload. Copy your message before reloading."
+	const want = "I couldn't save the refusal above, so it may be missing after a reload. Copy what you wrote before reloading."
 	assert.Equal(t, want, text, "SFH-R5-1: show the exact approved task-chat save warning separately (#1993: the refusal only)")
 }
 
