@@ -191,14 +191,13 @@ func TestBrowserSessions_PlantedCookieRecovery(t *testing.T) {
 			"row 5b: exactly the budget's compares ran when verification really runs")
 	})
 
-	// D-14 rows 6 and 6b (a candidate's sign-in expires BETWEEN the two
-	// compares) need the two compares to straddle the 24-hour boundary — only
-	// a controlled clock can hold the first compare before it and release the
-	// second after it. BLOCKED, never skipped: required by the explicit
-	// ambiguity rule / D-14 rows 6 and 6b.
+	// Q12: the store clock hook exists, but does not control this decision.
+	// Team B 7 Dec 11:36Z rejects a wall-clock boundary substitute: keep this loud
+	// until the backend exposes the planted re-send clock itself.
 	t.Run("D-14 row 6: expiry during verify", func(t *testing.T) {
-		t.Fatal("BLOCKED: controlled-clock seam for the sign-in store not implemented — " +
-			"required by the explicit ambiguity rule / D-14 rows 6 and 6b (order 6)")
+		t.Fatal("BLOCKED: planted re-send clock not controllable — middleware/planted_cookie.go:390 passes " +
+			"private plantedResendNow (time.Now), not BrowserSessionNow; a planted re-send clock hook is missing — " +
+			"required by the expiry-during-verification decision point in D-14 rows 6 and 6b / FR-086 (order 6); owner: backend lead")
 	})
 
 	t.Run("D-14 row 7: two copies of the same genuine value are one candidate", func(t *testing.T) {

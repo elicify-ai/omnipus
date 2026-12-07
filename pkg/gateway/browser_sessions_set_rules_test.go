@@ -191,15 +191,8 @@ func TestBrowserSessions_EvictsLeastRecentlyUsed(t *testing.T) {
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, eleventh, "", nil, false), "the 11th sign-in")
 	})
 
-	// D-5 row 5 (two LIVE sign-ins share the oldest last use with different
-	// sign-in times; the earlier-signed-in one ends) needs the two last uses
-	// to be equal while both browsers stay live — only a controlled clock can
-	// make two real requests land on the same instant. BLOCKED, never
-	// skipped: required by FR-078's tie rule / D-5 row 5.
-	t.Run("D-5 row 5: equal oldest last use, different sign-in times", func(t *testing.T) {
-		t.Fatal("BLOCKED: controlled-clock seam for the sign-in store not implemented — " +
-			"required by FR-078 (tie rule) / D-5 row 5")
-	})
+	// Q12: controlled-clock requests give the two oldest uses the same instant.
+	t.Run("D-5 row 5: equal oldest last use, different sign-in times", bsQ12EqualUseTie)
 
 	t.Run("D-5 row 6: expired entries are pruned before eviction", func(t *testing.T) {
 		f := newBSFixture(t)

@@ -101,19 +101,8 @@ func TestChangePassword_RacesSignIn(t *testing.T) {
 			"the new password was never stored (the change failed): got %d", login.Code)
 	})
 
-	// The variant "instead the write of the sign-in file fails" — the
-	// password still changes, A, B and the script answer 401, and A's and B's
-	// entries stay in browser_sessions.json until the next successful write —
-	// needs a fault that fails ONLY the sign-in file's write while config.json
-	// still saves. Every filesystem fault strong enough to fail the atomic
-	// rename destroys or covers the file whose contents the variant then
-	// asserts. The spec prescribes the write-failure seam for exactly this
-	// (integration tests: "failed saves through the write-failure seam",
-	// FR-099). BLOCKED, never skipped.
-	t.Run("sign-in file write fails — the password still changes", func(t *testing.T) {
-		t.Fatal("BLOCKED: write-failure seam failing only the browser_sessions.json write not implemented — " +
-			"required by FR-099 / the scenario 'A password change ends every sign-in' (order 32)")
-	})
+	// Q12: fail only the sign-in-file write with the FR-099 hook.
+	t.Run("sign-in file write fails — the password still changes", bsQ12PasswordWriteFailure)
 
 	t.Run("race order: C's sign-in holds the lock first, then the change ends it", func(t *testing.T) {
 		// The scenario outline's first example order, serialized: C signs in
@@ -149,14 +138,6 @@ func TestChangePassword_RacesSignIn(t *testing.T) {
 			"no sign-in entry remains after the change — C's refused sign-in stored none")
 	})
 
-	// The barrier-driven interleavings themselves — a sign-in that has passed
-	// its password check but not yet minted while the change clears the set,
-	// and the reverse — need a seam that holds the session registry lock
-	// between another operation's steps (the scenario's "test barriers"). No
-	// HTTP-level lever can force those two interleavings deterministically.
-	// BLOCKED, never skipped: required by C-1 item 2 / order 32.
-	t.Run("both interleavings with barriers never let a sign-in survive", func(t *testing.T) {
-		t.Fatal("BLOCKED: registry-lock barrier seam (hold the session registry lock between another operation's steps) not implemented — " +
-			"required by C-1 item 2 / the scenario outline 'A sign-in racing a password change never survives it' (order 32)")
-	})
+	// Q12 row 63 fits the write-hold plus registry-acquisition hooks (CA/lead yes).
+	t.Run("both interleavings with barriers never let a sign-in survive", bsQ12PasswordRace)
 }

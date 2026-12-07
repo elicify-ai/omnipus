@@ -165,15 +165,8 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 		})
 	}
 
-	// Expiry needs the sign-in to reach issued_at + 24 h while its socketless
-	// grants stay live — only a controlled clock reaches that instant. The
-	// expiry check closes sockets at least once a second; grant revocation at
-	// expiry rides the same moment. BLOCKED, never skipped: required by the
-	// scenario outline's expiry cause / D-5.
-	t.Run("expiry at 24 h", func(t *testing.T) {
-		t.Fatal("BLOCKED: controlled-clock seam for the sign-in store not implemented — " +
-			"required by the expiry cause of 'Every way a sign-in ends revokes its preview links' (order 15)")
-	})
+	// Q12: only sign-in time advances; both fresh preview tokens retain their TTL.
+	t.Run("expiry at 24 h", bsQ12PreviewExpiry)
 
 	// The mail stores cannot be minted in this fixture: both mail mints
 	// resolve a real mail integration for the agent/workspace pair

@@ -258,12 +258,7 @@ func TestBrowserSessions_Audit(t *testing.T) {
 		})
 	})
 
-	t.Run("expired ends are audited too", func(t *testing.T) {
-		// BLOCKED: expiry only happens 24 h after issue; without the
-		// controlled-clock seam the test cannot reach the moment. Required by
-		// spec FR-088 (cause expiry) and the audit scenario's expiry step.
-		t.Fatal("BLOCKED: controlled-clock seam for the sign-in store not implemented — required by FR-088 (cause expiry) / D-5")
-	})
+	t.Run("expired ends are audited too", bsQ12AuditExpiry)
 
 	t.Run("no auditor configured writes nothing", func(t *testing.T) {
 		f := newBSFixture(t) // no auditor wired

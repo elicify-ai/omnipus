@@ -239,10 +239,7 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		t.Fatal("BLOCKED: controllable large-reply seam (fill the socket buffer deterministically) not implemented — " +
 			"required by the blocked-writer row of 'An established socket is closed through its own writer' (order 13)")
 	})
-	t.Run("the file write held at a test barrier for 30 s", func(t *testing.T) {
-		t.Fatal("BLOCKED: write-failure/barrier seam holding browser_sessions.json's write for 30 s not implemented — " +
-			"required by the file-write-barrier row (the connection closes by 15 s while the write is held; order 13)")
-	})
+	t.Run("the file write held at a test barrier for 30 s", bsQ12HeldWrite)
 	t.Run("a chat socket with a ping in progress", func(t *testing.T) {
 		t.Fatal("BLOCKED: ping-timing seam (hold a ping mid-flight) not implemented — " +
 			"required by the ping-in-progress row (order 13)")
@@ -251,19 +248,9 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		t.Fatal("BLOCKED: controllable frame-source seam (queue 64 frames while the reader pauses) not implemented — " +
 			"required by the full-buffer row (the terminal request still goes first; order 13)")
 	})
-	t.Run("expiry at 24 h closes an idle socket", func(t *testing.T) {
-		t.Fatal("BLOCKED: controlled-clock seam for the sign-in store not implemented — " +
-			"required by the expiry cause and 'Expiry closes an idle socket without a new request' (order 13)")
-	})
-	// The checkpoint-1 lock oracle, via the seam the backend announced:
-	// middleware.SetBrowserSessionRegistryLockHookForTest(fn func()) (restore func())
-	// records every registry-lock acquisition with its goroutine; the
-	// assertion is that no socket-I/O goroutine holds or acquires it, on this
-	// file's whole close matrix.
-	t.Run("lock hooks: no registry-lock acquisition on socket-I/O goroutines", func(t *testing.T) {
-		t.Fatal("BLOCKED: middleware.SetBrowserSessionRegistryLockHookForTest not implemented (announced by team-lead, not on origin) — " +
-			"required by 'no write to B's connection happened outside its writer goroutine' and the lock-hooks oracle (order 13)")
-	})
+	t.Run("expiry at 24 h closes an idle socket", bsQ12IdleSocketExpiry)
+	// Q12: record real acquisition goroutine stacks across all six end causes.
+	t.Run("lock hooks: no registry-lock acquisition on socket-I/O goroutines", bsQ12SocketLocks)
 	t.Run("an agent's running turn continues when its viewer is ended", func(t *testing.T) {
 		t.Fatal("BLOCKED: controllable mid-turn agent seam (a real streaming turn in the fixture) not implemented — " +
 			"required by the scenario 'An agent's running turn continues when its viewer is ended' (order 13)")
