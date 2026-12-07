@@ -13,9 +13,9 @@ import (
 )
 
 // A native process-edge candidate: any attempt by doctor to start it writes
-// a marker immediately. It never enters the test suite or an Office runtime.
+// a marker immediately. It never enters the test suite or a renderer runtime.
 func init() {
-	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "office-doctor-candidate" {
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") != "renderer-doctor-candidate" {
 		return
 	}
 	if os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "candidate-started"), []byte("started"), 0600) != nil {
@@ -24,7 +24,7 @@ func init() {
 	os.Exit(0)
 }
 
-func officeDoctorComponent(t *testing.T, home string, kind component.Kind) (string, string) {
+func rendererDoctorComponent(t *testing.T, home string, kind component.Kind) (string, string) {
 	t.Helper()
 	// §3.9 fixture move (sanctioned): the doctor's resolver program path is
 	// the default (the running program), so a Linux doctor judges the
@@ -46,7 +46,7 @@ func officeDoctorComponent(t *testing.T, home string, kind component.Kind) (stri
 	// Copy rather than link: the product candidate is wholly test-owned.
 	raw, err := os.ReadFile(self)
 	require.NoError(t, err)
-	candidate := "office-doctor-candidate"
+	candidate := "renderer-doctor-candidate"
 	if strings.HasSuffix(self, ".exe") {
 		candidate += ".exe"
 	}
@@ -83,7 +83,7 @@ func officeDoctorComponent(t *testing.T, home string, kind component.Kind) (stri
 	return root, dependency
 }
 
-func officeDoctorWarnings(warnings []warning, code string) []string {
+func rendererDoctorWarnings(warnings []warning, code string) []string {
 	var matched []string
 	for _, w := range warnings {
 		if w.code == code {
@@ -93,9 +93,9 @@ func officeDoctorWarnings(warnings []warning, code string) []string {
 	return matched
 }
 
-func officeDoctorRequireProblem(t *testing.T, warnings []warning, code, name, reason string) {
+func rendererDoctorRequireProblem(t *testing.T, warnings []warning, code, name, reason string) {
 	t.Helper()
-	matched := officeDoctorWarnings(warnings, code)
+	matched := rendererDoctorWarnings(warnings, code)
 	if len(matched) == 0 {
 		t.Fatalf("BLOCKED: doctor %s diagnostic for %s not implemented — required by office-preview AD-4 / architect Retry ruling 2026-11-01 Part 3", reason, name)
 	}

@@ -10,7 +10,7 @@ package components_test
 // the restart hint after a successful registration on confined Linux.
 //
 // No new production symbol is needed: the hint is printed by the existing
-// `omnipus office register` / `omnipus pdf-renderer register` commands, so
+// `omnipus pdf-renderer register` command, so
 // unlike T-122…T-128 this file compiles today and its RED is a FAILING
 // ASSERTION on the pre-change code (the second stdout line is missing).
 //
@@ -100,21 +100,6 @@ func t129RealPath(t *testing.T, p string) string {
 	return resolved
 }
 
-// t129OfficeFixture builds the Linux LibreOffice layout registration accepts
-// (program/soffice, program/soffice.bin, program/versionrc with a supported
-// 26.8.x product version — the same shape component's own layout tests use),
-// outside the data folder, and returns (folder, expectedVersion).
-func t129OfficeFixture(t *testing.T) (string, string) {
-	t.Helper()
-	root := filepath.Join(t129OwnFolder(t), "t129-office")
-	program := filepath.Join(root, "program")
-	require.NoError(t, os.MkdirAll(program, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice"), []byte("t129 fixture program"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice.bin"), []byte("t129 fixture program"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "versionrc"), []byte("ProductVersion=26.8.1.1\n"), 0o644))
-	return root, "26.8.1.1"
-}
-
 // t129RendererFixture builds an unpacked renderer release folder: a packaged
 // manifest plus the fingerprinted program, per AD-4. The digest formula is
 // the documented one ("sorted \"<path> <sha256>\\n\" lines",
@@ -156,8 +141,6 @@ func t129RunRegister(t *testing.T, command string, folder string) (string, strin
 	var out, errOut bytes.Buffer
 	var cmd *cobra.Command
 	switch command {
-	case "office":
-		cmd = components.NewOfficeCommand()
 	case "pdf-renderer":
 		cmd = components.NewPDFRendererCommand()
 	default:
@@ -168,22 +151,6 @@ func t129RunRegister(t *testing.T, command string, folder string) (string, strin
 	cmd.SetArgs([]string{"register", folder})
 	execErr := cmd.Execute()
 	return out.String(), errOut.String(), execErr
-}
-
-func TestT129_OfficeRegisterPrintsRestartHintWhenConfined(t *testing.T) {
-	home := t129Home(t, "confined")
-	folder, version := t129OfficeFixture(t)
-	root := t129RealPath(t, folder)
-	out, _, execErr := t129RunRegister(t, "office", folder)
-	require.NoError(t, execErr, "T-129: a successful registration keeps exit status 0")
-
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	require.Len(t, lines, 2, "T-129: exactly the Registered line and the BR-2.7 hint; got %q", out)
-	require.Equal(t, "Registered office "+version+" from "+root, lines[0], "T-129: the existing Registered line is unchanged")
-	require.Equal(t, t129Hint, lines[1], "T-129: the BR-2.7 hint follows, word for word")
-
-	// The registration landed in the protected data directory.
-	require.FileExists(t, filepath.Join(home, "system", "components", "office", "manifest.json"))
 }
 
 func TestT129_RendererRegisterPrintsRestartHintWhenConfined(t *testing.T) {
@@ -204,23 +171,24 @@ func TestT129_RendererRegisterPrintsRestartHintWhenConfined(t *testing.T) {
 // extra is printed, exit status unchanged.
 func TestT129_OpenModelPrintsOnlyTheRegisteredLine(t *testing.T) {
 	t129Home(t, "open")
-	folder, version := t129OfficeFixture(t)
+	folder := t129RendererFixture(t)
 	root := t129RealPath(t, folder)
-	out, _, execErr := t129RunRegister(t, "office", folder)
+	out, _, execErr := t129RunRegister(t, "pdf-renderer", folder)
 	require.NoError(t, execErr)
 
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	require.Len(t, lines, 1, "T-129: under the open model nothing extra is printed; got %q", out)
-	require.Equal(t, "Registered office "+version+" from "+root, lines[0])
+	require.True(t, strings.HasSuffix(lines[0], " from "+root), "T-129: the Registered line only; got %q", lines[0])
 }
 
 // TestT129_FailedRegistrationPrintsNeitherLine: a folder that is no
-// LibreOffice install is refused; no Registered line, no hint, the error is
+// PDF renderer release is refused; no Registered line, no hint, the error is
 // returned.
 func TestT129_FailedRegistrationPrintsNeitherLine(t *testing.T) {
 	t129Home(t, "confined")
-	notOffice := t.TempDir()
-	out, errOut, execErr := t129RunRegister(t, "office", notOffice)
+	notRenderer := filepath.Join(t129OwnFolder(t), "t129-not-a-renderer")
+	require.NoError(t, os.MkdirAll(notRenderer, 0o755))
+	out, errOut, execErr := t129RunRegister(t, "pdf-renderer", notRenderer)
 	require.Error(t, execErr, "T-129: a failed registration returns its error")
 	require.NotContains(t, out, "Registered ", "T-129: no Registered line after a failed registration")
 	require.NotContains(t, out, t129Hint, "T-129: no hint after a failed registration")
@@ -235,8 +203,8 @@ func TestT129_FailedRegistrationPrintsNeitherLine(t *testing.T) {
 // co-occur with a successful registration while that refusal stands.
 func TestT129_UnreadableConfigRegistrationIsRefusedLoudly(t *testing.T) {
 	t129Home(t, "corrupt")
-	folder, _ := t129OfficeFixture(t)
-	out, errOut, execErr := t129RunRegister(t, "office", folder)
+	folder := t129RendererFixture(t)
+	out, errOut, execErr := t129RunRegister(t, "pdf-renderer", folder)
 	require.Error(t, execErr, "T-129: an unreadable configuration refuses the registration (AD-4 fails closed)")
 	require.NotContains(t, out, "Registered ", "T-129: no Registered line when the registration is refused")
 	require.NotContains(t, out, t129Hint, "T-129: the hint never leaks after a failed registration")

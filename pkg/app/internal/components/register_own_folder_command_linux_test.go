@@ -44,18 +44,6 @@ func t130CmdWorld(t *testing.T) (base, own string) {
 	return base, own
 }
 
-// t130CmdOfficeFixture lays out a valid 26.8.1.1 LibreOffice (metadata-only
-// version probe) at root — valid except for its location, so only the
-// own-folder rule can refuse it.
-func t130CmdOfficeFixture(t *testing.T, root string) {
-	t.Helper()
-	program := filepath.Join(root, "program")
-	require.NoError(t, os.MkdirAll(program, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice"), []byte("t130 command fixture"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice.bin"), []byte("t130 command fixture"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "versionrc"), []byte("ProductVersion=26.8.1.1\n"), 0o644))
-}
-
 // t130CmdRendererFixture lays out an unpacked renderer release (its own
 // packaged manifest plus the fingerprinted program, AD-4) at root — valid
 // except for its location.
@@ -87,27 +75,13 @@ func TestT130_CommandReturnsThePrefixedOwnFolderRefusal(t *testing.T) {
 	base, own := t130CmdWorld(t)
 	home := t129Home(t, "confined")
 
-	officeRoot := filepath.Join(base, "elsewhere", "opt", "libreoffice26.8")
-	t130CmdOfficeFixture(t, officeRoot)
-	want := "office not registered: LibreOffice folder " + filepath.Clean(officeRoot) +
-		" is outside Omnipus's own folder (" + own +
-		"); on Linux, Omnipus accepts only a LibreOffice inside that folder. Re-run the Omnipus installer, which puts LibreOffice in " +
-		own + "/office, or put LibreOffice in a new folder inside " + own + " and register that folder"
-	out, _, execErr := t129RunRegister(t, "office", officeRoot)
-	require.EqualError(t, execErr, want,
-		"T-130: the command's returned error must be the prefixed OF-3 text word for word; got %q", execErr)
-	require.NotContains(t, out, "Registered ", "T-130: no Registered line after the refusal")
-	require.NotContains(t, out, t129Hint, "T-130: no restart line after the refusal")
-	require.NoFileExists(t, filepath.Join(component.RegisteredDir(home, component.KindOffice), "manifest.json"),
-		"T-130: a refused registration writes nothing")
-
 	rendererRoot := filepath.Join(base, "elsewhere", "usr", "lib", "pdfium")
 	t130CmdRendererFixture(t, rendererRoot)
-	want = "pdf-renderer not registered: PDF renderer folder " + filepath.Clean(rendererRoot) +
+	want := "pdf-renderer not registered: PDF renderer folder " + filepath.Clean(rendererRoot) +
 		" is outside Omnipus's own folder (" + own +
 		"); on Linux, Omnipus accepts only a PDF renderer inside that folder. Re-run the Omnipus installer, which puts the renderer in " +
 		own + "/pdfium, or unpack the renderer release in a new folder inside " + own + " and register that folder"
-	out, _, execErr = t129RunRegister(t, "pdf-renderer", rendererRoot)
+	out, _, execErr := t129RunRegister(t, "pdf-renderer", rendererRoot)
 	require.EqualError(t, execErr, want,
 		"T-130: the command's returned error must be the prefixed OF-3 text word for word; got %q", execErr)
 	require.NotContains(t, out, "Registered ", "T-130: no Registered line after the refusal")
