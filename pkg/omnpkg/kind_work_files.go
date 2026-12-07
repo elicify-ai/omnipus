@@ -167,6 +167,11 @@ const workPayloadMaxBytes int64 = 2 << 30
 // (OwnedSourceID(ws, "work"), D6-3).
 const workFilesLocalID = "work"
 
+// workFilesKindLabel is the one group heading of work-files rows: the export
+// review and the import preview read it, so one element has one name on both
+// screens (CA ruling 134).
+const workFilesKindLabel = "Work files"
+
 type workFilesKind struct{}
 
 func init() { RegisterKind(workFilesKind{}) }
@@ -182,7 +187,7 @@ func (workFilesKind) Info() KindInfo {
 		WritePhase:    PhaseBeforeAgents,
 		PublishPhase:  PhaseBeforeAgents,
 		LabelOne:      "work files",
-		LabelMany:     "Work files",
+		LabelMany:     workFilesKindLabel,
 		IncludeOption: IncludeFiles,
 		FreeTextNoun:  "work files",
 	}
@@ -288,7 +293,7 @@ func (workFilesKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 		capt.Elements = append(capt.Elements, BundleElement{Element: el, Files: files})
 		capt.LeftOut = append(capt.LeftOut, workLeftOutRows(el.Ref, tree.LeftOut)...)
 		capt.Rows = append(capt.Rows, ItemRow{
-			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: "Work files", SourceID: ref.ID,
+			Ref: el.Ref, Kind: ElementTypeWorkFiles, KindLabel: workFilesKindLabel, SourceID: ref.ID,
 			Name: el.Name, Action: RowActionExport, Owner: el.Owner, Bytes: el.Bytes,
 			FileCount: len(files), Counts: map[string]int{"files": len(files)},
 		})
@@ -414,7 +419,7 @@ func (workFilesKind) Plan(_ context.Context, h Host, els []ManifestElement, _ Pa
 		ws, _, _ := splitOwned(el.SourceID)
 		set := workSet{files: elementWorkFiles(el.Files, workspacesPrefix+ws+"/work/", "")}
 		it, row, err := planWorkItem(h, el, set, ItemRow{
-			KindLabel: "work files", Name: el.Name, FileCount: len(set.files),
+			KindLabel: workFilesKindLabel, Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"files": len(set.files)},
 		})
 		if err != nil {
