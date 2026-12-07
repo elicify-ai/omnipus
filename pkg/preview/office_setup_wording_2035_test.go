@@ -79,6 +79,10 @@ func TestConvertOffice_NotSetUpCarriesSpecItem5Sentence(t *testing.T) {
 // verbatim, so the equality holds for the tool result too, which prefixes
 // only "preview_document: ".
 func TestPreviewDocument_MissingOfficeResult_IsSpecItem2Sentence(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	svc := newMissingOfficeService(t)
 	ctx := context.Background()
 	adm, err := svc.Admit(ctx, true)
@@ -100,6 +104,12 @@ func TestPreviewDocument_MissingOfficeResult_IsSpecItem2Sentence(t *testing.T) {
 // TestPreviewDocument_MissingOfficeResult_SameSentenceForEachOfficeExt pins
 // the equivalence class: every Office extension gets the SAME one sentence.
 func TestPreviewDocument_MissingOfficeResult_SameSentenceForEachOfficeExt(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	for _, ext := range []string{".docx", ".xlsx", ".pptx"} {
+		prev := officeChromeFormats[ext]
+		officeChromeFormats[ext] = false
+		t.Cleanup(func() { officeChromeFormats[ext] = prev })
+	}
 	svc := newMissingOfficeService(t)
 	ctx := context.Background()
 	for _, ext := range []string{".docx", ".xlsx", ".pptx"} {

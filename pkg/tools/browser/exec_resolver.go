@@ -398,6 +398,9 @@ type pipeLaunchResult struct {
 	browser *chromedp.Browser
 }
 
+// chromeStartObserver is test-only (nil in production): called with "probe" or "launch" just before each Chrome start.
+var chromeStartObserver func(kind string)
+
 // launchManagedPipe is the real managed-Chrome launcher: it starts Chrome
 // under --remote-debugging-pipe via cdppipe (NO TCP port; EC-3/CRIT-001) and
 // returns a chromedp root context ready for child contexts, the teardown
@@ -418,9 +421,14 @@ func launchManagedPipe(ctx context.Context, execPath string, cfg pipeLaunchConfi
 		// allocator (chromedp.Browser.Process() is nil here). cdppipe wires
 		// the fd 3/4 ExtraFiles AFTER this hook, so it is safe to only read
 		// cmd here.
-		ModifyCmd: func(cmd *exec.Cmd) { captured = cmd },
-		Logf:      func(f string, a ...any) { logger.DebugCF("browser", fmt.Sprintf(f, a...), nil) },
-		Errf:      func(f string, a ...any) { logger.WarnCF("browser", fmt.Sprintf(f, a...), nil) },
+		ModifyCmd: func(cmd *exec.Cmd) {
+			if chromeStartObserver != nil {
+				chromeStartObserver("launch")
+			}
+			captured = cmd
+		},
+		Logf: func(f string, a ...any) { logger.DebugCF("browser", fmt.Sprintf(f, a...), nil) },
+		Errf: func(f string, a ...any) { logger.WarnCF("browser", fmt.Sprintf(f, a...), nil) },
 	})
 	if err != nil {
 		return nil, err
@@ -478,6 +486,29 @@ type execPathCachesResolve struct {
 	cfg                BrowserConfig
 	pathResolved       string
 	rejectedPathChrome string
+	// startCheck, when set, runs before the resolver executes a candidate
+	// (its --version probe); refused keeps a refusal from discoverPathChrome.
+	// nil for the browser tools: their resolution is unchanged.
+	startCheck func(execPath string) error
+	refused    error
+}
+
+// startCheckError is a startCheck refusal carried out of resolveChecked
+// unchanged. It is never cached, so the next resolution checks again.
+type startCheckError struct{ err error }
+
+func (r *startCheckError) Error() string { return r.err.Error() }
+func (r *startCheckError) Unwrap() error { return r.err }
+
+// checkStart runs startCheck for a binary the resolver is about to execute.
+func (ep *execPathCachesResolve) checkStart(execPath string) error {
+	if ep.startCheck == nil {
+		return nil
+	}
+	if err := ep.startCheck(execPath); err != nil {
+		return &startCheckError{err: err}
+	}
+	return nil
 }
 
 // resolve returns the path to the Chromium binary chromedp should launch.
@@ -513,7 +544,16 @@ type execPathCachesResolve struct {
 // lock held; the only state it touches is this struct's own mu-guarded
 // caches.
 func (e *execPathCaches) resolve(ctx context.Context, cfg BrowserConfig) (string, error) {
-	ep := &execPathCachesResolve{e: e, ctx: ctx, cfg: cfg}
+	return e.resolveChecked(ctx, cfg, nil)
+}
+
+// resolveChecked is resolve with startCheck run on every binary right before
+// the resolver executes it (the --version probes). A refusal stops the
+// resolution and comes back as *startCheckError; it is not cached. A path
+// returned without being executed (configured, cached or packaged) is not
+// checked here: the caller checks the binary it then launches.
+func (e *execPathCaches) resolveChecked(ctx context.Context, cfg BrowserConfig, startCheck func(execPath string) error) (string, error) {
+	ep := &execPathCachesResolve{e: e, ctx: ctx, cfg: cfg, startCheck: startCheck}
 
 	if ep.cfg.ExecPath != "" {
 		info, err := os.Stat(ep.cfg.ExecPath)
@@ -634,6 +674,9 @@ func (e *execPathCaches) resolve(ctx context.Context, cfg BrowserConfig) (string
 	}
 
 	ep.discoverPathChrome()
+	if ep.refused != nil {
+		return "", ep.refused
+	}
 
 	// Step 3 (ADR-052 D2 — package Chrome): inspect the runtime-computed
 	// package root. When cfg.PreferPackaged is true the package Chrome
@@ -701,6 +744,10 @@ func (ep *execPathCachesResolve) discoverPathChrome() {
 			if !ep.cfg.TrustPathChrome {
 				ep.pathResolved = path
 				break
+			}
+			if err := ep.checkStart(path); err != nil {
+				ep.refused = err
+				return
 			}
 			if ok, reason := probeChromiumBinary(ep.ctx, path); !ok {
 				logger.WarnCF("browser", "chromium candidate on PATH did not execute successfully — skipping",
@@ -783,6 +830,9 @@ func (ep *execPathCachesResolve) resolveManagedChrome() (string, error) {
 	// is the single, no-fallback managed binary, and on macOS its first
 	// execution after download pays Gatekeeper's whole-bundle signature
 	// verification (see that constant's doc comment).
+	if err := ep.checkStart(managedPath); err != nil {
+		return "", err
+	}
 	if ok, reason := probeChromiumBinaryWithTimeout(ep.ctx, managedPath, managedChromiumProbeTimeout); !ok {
 		probeErr := fmt.Errorf(
 			"managed chromium binary %s did not execute successfully (--version probe failed: %s); the install may be corrupt — remove %s and retry",

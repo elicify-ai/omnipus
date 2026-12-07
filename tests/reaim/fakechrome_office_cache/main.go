@@ -54,8 +54,8 @@ func main() {
 		panic(err)
 	}
 	f := &fixture{out: os.NewFile(4, "cdp-out")}
-	if err := json.Unmarshal(data, &f.script); err != nil {
-		panic(err)
+	if parseErr := json.Unmarshal(data, &f.script); parseErr != nil {
+		panic(parseErr)
 	}
 	f.log, err = os.OpenFile(f.script.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/docextract"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/preview/protocol"
 )
 
@@ -61,6 +62,12 @@ type OfficeRenderRequest struct {
 	// inclusive range to picture, or a document failure (a range past the
 	// end). The renderer pictures only that range.
 	Select func(pageCount int) (first, last int, err error)
+	// WriteRoots reads the write authorities in force now (AD-4). The
+	// renderer calls it before every Chrome start, the version probe
+	// included, and passes the result to CheckProgramStart, so an authority
+	// that appears during the call is seen by the next start (#2054 AD-4
+	// shape 1).
+	WriteRoots func() []component.WriteRoot
 }
 
 // OfficeRenderResult is a finished Office render.
@@ -178,6 +185,7 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 				}
 				return res.First, res.Last, nil
 			},
+			WriteRoots: func() []component.WriteRoot { return s.writeRoots(req.CallerWriteRoots) },
 		})
 	}
 	if err == nil && (out == nil || len(out.Pages) != res.Last-res.First+1 || res.PageCount != out.PageCount) {

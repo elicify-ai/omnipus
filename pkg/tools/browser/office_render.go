@@ -31,6 +31,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 )
 
 // OfficeRenderer draws Office files for preview_document (#2054 stage 2): it
@@ -184,12 +185,29 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	}
 	bc.Headless = true
 	bc.ExtensionID, bc.ExtensionDir = "", ""
-	execPath, err := r.execPath.resolve(ctx, bc)
+	// AD-4 (#2054 shape 1): every Chrome start of this call, the resolver's
+	// version probe included, first passes the preview's start-time writer
+	// check; a refusal is returned unchanged and nothing is started.
+	execPath, err := r.execPath.resolveChecked(ctx, bc, func(path string) error {
+		return officeChromeStartCheck(req, path)
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		var refused *startCheckError
+		if errors.As(err, &refused) {
+			return nil, refused.err
+		}
 		return nil, &preview.BrowserMissingError{Detail: err.Error()}
+	}
+	// Pin one absolute program: a bare exec_path such as "chrome" was checked
+	// as the file in the working folder, but launched as-is the system would
+	// search PATH and could run a different, unchecked file. The absolute path
+	// is what the check below covers and exactly what is launched.
+	execPath, err = filepath.Abs(execPath)
+	if err != nil {
+		return nil, &preview.BrowserMissingError{Detail: fmt.Sprintf("browser path: %v", err)}
 	}
 
 	profile, err := officeRenderProfileDir(bc.ProfileDir)
@@ -209,6 +227,12 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	if launch == nil {
 		launch = launchManagedPipe
 	}
+	// The resolver hands back a configured, cached or packaged path without
+	// running it, and an authority may have appeared while a probe ran:
+	// check the binary about to be launched, with the authorities read now.
+	if refusal := officeChromeStartCheck(req, execPath); refusal != nil {
+		return nil, refusal
+	}
 	started, err := launch(ctx, execPath, pipeLaunchConfig{args: args, env: cmdline.Env, userDataDir: profile})
 	if err != nil {
 		return nil, fmt.Errorf("the browser did not start: %w", err)
@@ -221,6 +245,62 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	defer stopOnCall()
 
 	return r.render(ctx, tab, req, format)
+}
+
+// officeChromeProgram names the built-in Chrome in the AD-4 refusal text.
+const officeChromeProgram = "The built-in browser for Office previews"
+
+// officeChromeStartCheck is the preview's one start-time writer check
+// (preview.CheckProgramStart) for a Chrome binary about to be started for
+// an Office preview, with the write authorities read now (req.WriteRoots).
+// A request without WriteRoots comes from outside the preview service and
+// has no agent authorities to check against.
+func officeChromeStartCheck(req preview.OfficeRenderRequest, execPath string) error {
+	var roots []component.WriteRoot
+	if req.WriteRoots != nil {
+		roots = req.WriteRoots()
+	}
+	for _, root := range chromeProgramRoots(execPath) {
+		if err := preview.CheckProgramStart(officeChromeProgram, root, roots); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// chromeProgramRoots are the folders the writer check covers for a Chrome
+// binary: the folder it is run from and, when the binary is a symlink (a
+// Chrome on PATH), the folder of the file it resolves to. On macOS the folder
+// is the enclosing .app bundle, whose frameworks the binary loads. A binary
+// that cannot be resolved keeps the first only; its start then fails on its
+// own.
+func chromeProgramRoots(execPath string) []string {
+	roots := []string{chromeBundleRoot(execPath)}
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		if root := chromeBundleRoot(resolved); root != roots[0] {
+			roots = append(roots, root)
+		}
+	}
+	return roots
+}
+
+// chromeBundleRoot is the nearest enclosing ".app" folder of execPath, else
+// the folder execPath is in. The suffix is matched in any letter case: macOS
+// volumes are usually case-insensitive, so "Google Chrome.APP" names the same
+// bundle as "Google Chrome.app", and matching only the lowercase spelling
+// would check the MacOS folder alone and miss its sibling resources.
+func chromeBundleRoot(execPath string) string {
+	dir := filepath.Dir(execPath)
+	for d := dir; ; {
+		if strings.EqualFold(filepath.Ext(d), ".app") {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir
+		}
+		d = parent
+	}
 }
 
 // officeRenderProfileDir makes a fresh, private Chrome profile next to the
