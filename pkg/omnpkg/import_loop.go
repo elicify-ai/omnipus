@@ -269,6 +269,7 @@ func (l *ImportLoop) writeKind(ctx context.Context, k ItemKind, idx []int) error
 				l.items[i].OwnerTarget = id
 			}
 		}
+		l.passChainRevision(i)
 		l.items[i].State = ItemStateApplying
 		l.seq++
 		l.started[i] = l.seq
@@ -310,6 +311,30 @@ func (l *ImportLoop) writeKind(ctx context.Context, k ItemKind, idx []int) error
 		return fmt.Errorf("omnpkg: checkpoint after write: %w", err)
 	}
 	return nil
+}
+
+// passChainRevision hands a workspace's last item the last chain revision
+// (B6 D6-10, D6-11, B6R-03; B8 W-03; base W9; request R5): the
+// WrittenFingerprint of the same workspace's latest earlier completed item
+// (phase 30, the first link). Nothing is filled when no such item exists;
+// the kind then refuses as before.
+func (l *ImportLoop) passChainRevision(i int) {
+	it := &l.items[i]
+	if it.Kind != ElementTypeWorkspace || it.Phase != PhaseLast {
+		return
+	}
+	best := -1
+	for j, e := range l.items {
+		if j == i || e.Kind != it.Kind || e.Ref != it.Ref || e.Phase >= it.Phase || e.WrittenFingerprint == "" || !committed(e) {
+			continue
+		}
+		if best < 0 || e.Phase > l.items[best].Phase {
+			best = j
+		}
+	}
+	if best >= 0 {
+		it.TargetRevision = l.items[best].WrittenFingerprint
+	}
 }
 
 // settleWritten marks a successfully written item written unless its kind
