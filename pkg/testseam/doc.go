@@ -4,7 +4,8 @@
 
 // Package testseam holds the test-build-only observation and fault points
 // that the connected-programs (#1960 S1) acceptance tests use on real product
-// paths (seam requests H43, H44, H45).
+// paths (seam requests H43, H44, H45), and the signed-in browsers (#1519)
+// tests use for their two cross-package barriers (B1, B2).
 //
 // A normal build (no build tag) compiles only seams_off.go: every function is
 // an empty pass-through (the input value comes straight back), so a release

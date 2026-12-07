@@ -22,3 +22,9 @@ func BackgroundPipeReader(_, _ string, r *io.PipeReader) io.Reader { return r }
 
 // BeforeCheckLaunch marks the start of a program account-check launch. No-op.
 func BeforeCheckLaunch(string, int64) {}
+
+// BeforeBrowserSessionTouch marks a sign-in's last-use store. No-op.
+func BeforeBrowserSessionTouch(string) {}
+
+// BeforeConfigFileWrite marks a config.json writer between read and write. No-op.
+func BeforeConfigFileWrite(string) {}

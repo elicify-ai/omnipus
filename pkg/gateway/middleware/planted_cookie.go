@@ -267,8 +267,10 @@ func distinctSessionCookieValues(r *http.Request) []string {
 // entry for an unprefixed value), and the request's compares are priced
 // BEFORE any is spent — over plantedResendMaxComparisons means clear only
 // with no compare at all (FR-093). It returns nil — clear only — when no
-// value verifies, when more than one distinct value verifies, when the
-// sign-in has expired (clock read AFTER the bcrypt work) or was ended, or on
+// valid value verifies, when more than one distinct valid value verifies
+// (a verified value whose sign-in has expired at the decision point, the
+// clock read once AFTER all the bcrypt work, is not valid: D-14 rows 6 and
+// 6b), when the one valid sign-in was ended, or on
 // a cross-site subresource request (the same request ResolveUserFromCookie
 // refuses to evaluate, FR-094). It never mints.
 func genuineSessionResend(r *http.Request, users []config.UserConfig, now func() time.Time) *http.Cookie {
@@ -287,10 +289,11 @@ func genuineSessionResend(r *http.Request, users []config.UserConfig, now func()
 		return nil
 	}
 	type proof struct {
-		value string
-		entry config.BrowserSessionEntry
+		value   string
+		entry   config.BrowserSessionEntry
+		expires time.Time
 	}
-	var genuine *proof
+	var verified []proof
 	for _, value := range candidates {
 		for _, set := range sets {
 			if config.BrowserSessionCandidates(set.sessions, value) == 0 {
@@ -300,24 +303,36 @@ func genuineSessionResend(r *http.Request, users []config.UserConfig, now func()
 			if idx < 0 {
 				continue
 			}
-			if genuine != nil {
-				return nil // two different values verify: no single genuine sign-in
+			e := set.sessions[idx]
+			issuedAt, err := e.IssuedTime()
+			if err != nil {
+				break // an unreadable issue time is never valid
 			}
-			genuine = &proof{value: value, entry: set.sessions[idx]}
+			verified = append(verified, proof{
+				value: value, entry: e, expires: issuedAt.Add(SessionCookieMaxAge * time.Second),
+			})
 			break
 		}
+	}
+	// The decision point (FR-086, D-14 rows 6 and 6b): the clock is read once,
+	// after every compare, and a verified candidate whose sign-in has expired
+	// by then is not valid. Exactly one valid candidate is re-sent; none or
+	// more than one means clear only.
+	decidedAt := now()
+	var genuine *proof
+	for i := range verified {
+		if !verified[i].expires.After(decidedAt) {
+			continue
+		}
+		if genuine != nil {
+			return nil // two different values verify: no single genuine sign-in
+		}
+		genuine = &verified[i]
 	}
 	if genuine == nil {
 		return nil
 	}
-	issuedAt, err := genuine.entry.IssuedTime()
-	if err != nil {
-		return nil
-	}
-	expires := issuedAt.Add(SessionCookieMaxAge * time.Second)
-	if !expires.After(now()) {
-		return nil
-	}
+	expires := genuine.expires
 	if BrowserSessions.IsEnded(genuine.entry.ID) {
 		return nil
 	}

@@ -166,3 +166,57 @@ func BeforeCheckLaunch(entryID string, generation int64) {
 		h.fn(entryID, generation)
 	}
 }
+
+// ---- #1519 B1: browser sign-in last-use store barrier -----------------------
+
+type browserTouchHook struct{ fn func(signInID string) }
+
+var browserTouchBarrier atomic.Pointer[browserTouchHook]
+
+// SetBeforeBrowserSessionTouch registers fn, called on the request goroutine
+// in middleware.ResolveBrowserSession after a sign-in has been authenticated
+// and just before its last use is stored (BrowserSessions.Touch). Blocking in
+// fn pauses that request before its last-use store, so an eviction can run
+// meanwhile (signed-in-browsers spec FR-091, scenario "A use racing an
+// eviction is ordered by the eviction snapshot"). signInID is the sign-in's
+// id, never a cookie value. restore puts back the previous registration; call
+// it in t.Cleanup.
+func SetBeforeBrowserSessionTouch(fn func(signInID string)) (restore func()) {
+	prev := browserTouchBarrier.Swap(&browserTouchHook{fn: fn})
+	return func() { browserTouchBarrier.Store(prev) }
+}
+
+// BeforeBrowserSessionTouch calls the registered last-use barrier, if any.
+func BeforeBrowserSessionTouch(signInID string) {
+	if h := browserTouchBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(signInID)
+	}
+}
+
+// ---- #1519 B2: config.json writer barrier between read and write ------------
+
+type configWriteHook struct{ fn func(path string) }
+
+var configWriteBarrier atomic.Pointer[configWriteHook]
+
+// SetBeforeConfigFileWrite registers fn, called inside every config.json
+// writer that carries a change (config.updateConfigLocked: the config writer
+// lock is held, the file has been read and the change applied, nothing is
+// written yet). Blocking in fn holds that writer between its read and its
+// write, as the config watcher's SearXNG repair and the reload's web-search
+// role migration do (signed-in-browsers spec FR-100, R2-CRIT-001, scenario
+// "No config.json writer can bring a removed sign-in back", order 10). path
+// is the config.json path, so a test can match its own file; fn never sees
+// the document. restore puts back the previous registration; call it in
+// t.Cleanup.
+func SetBeforeConfigFileWrite(fn func(path string)) (restore func()) {
+	prev := configWriteBarrier.Swap(&configWriteHook{fn: fn})
+	return func() { configWriteBarrier.Store(prev) }
+}
+
+// BeforeConfigFileWrite calls the registered config writer barrier, if any.
+func BeforeConfigFileWrite(path string) {
+	if h := configWriteBarrier.Load(); h != nil && h.fn != nil {
+		h.fn(path)
+	}
+}

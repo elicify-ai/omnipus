@@ -26,6 +26,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // ConfigWrite is the result of one UpdateConfigFile call. Bytes is the
@@ -177,6 +178,10 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		if err = change(doc); err != nil {
 			return nil, err
 		}
+		// No-op outside the s1seams test build: a test may hold this writer
+		// between its read and its write (signed-in-browsers FR-100,
+		// R2-CRIT-001, order 10).
+		testseam.BeforeConfigFileWrite(path)
 	}
 
 	var effects func() error

@@ -64,6 +64,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // SessionCookieName is the name of the HttpOnly auth cookie issued at login.
@@ -353,6 +354,10 @@ func ResolveBrowserSession(r *http.Request, users []config.UserConfig) (*Browser
 	if m == nil {
 		return nil, ErrSessionNotFound
 	}
+	// No-op outside the s1seams test build: a test may pause here, after
+	// authentication and before the last-use store (FR-091, row 5 of the
+	// eviction-snapshot scenario).
+	testseam.BeforeBrowserSessionTouch(m.ID)
 	BrowserSessions.Touch(m.ID, BrowserSessionNow())
 	if m.Legacy {
 		// FR-076: the migrated entry has no label of its own; derive it from

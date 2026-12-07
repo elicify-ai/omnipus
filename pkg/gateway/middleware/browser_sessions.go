@@ -777,6 +777,11 @@ func (b *BrowserSessionStore) SweepExpired() {
 	}
 	// Only ids still expired in the set or the socket registry are kept, so
 	// the record shrinks as writes prune the entries.
+	//
+	// Known limit, accepted (CA 2026-12-06 Q3, addendum 7 Dec 14:18Z): after
+	// a restart, an expired sign-in not yet pruned may get its expiry event a
+	// second time, because this dedupe record (and endedAudited) lives in
+	// memory only.
 	b.expirySwept = swept
 	b.sockMu.Unlock()
 	if len(ids) == 0 {
