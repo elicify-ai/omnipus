@@ -139,6 +139,7 @@ func newBSFixtureMut(t *testing.T, mutate func(cfg *config.Config)) *bsFixture {
 	resetAuthLimitersForTest(t)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	f := &bsFixture{t: t, home: t.TempDir(), mutate: mutate}
+	bsWriteBaseConfig(t, f.home)
 	f.startAPI()
 	var compares atomic.Int64
 	f.compares = &compares
