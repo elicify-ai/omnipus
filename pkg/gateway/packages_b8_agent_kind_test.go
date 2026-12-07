@@ -46,6 +46,37 @@ func b8AgentJournalItem(t *testing.T, journal omnpkg.JournalFile) omnpkg.Journal
 	return found[0]
 }
 
+// Ruling 169 / I5: an entity may have several phase items, but a ref/phase
+// pair is unique. The record's single raw before-image belongs to phase 20.
+func b8AgentJournalPhaseItem(t *testing.T, journal omnpkg.JournalFile, phase int) omnpkg.JournalItem {
+	t.Helper()
+	seen := map[string]map[int]bool{}
+	var found, before []omnpkg.JournalItem
+	for _, item := range journal.Items {
+		if seen[item.Ref] == nil {
+			seen[item.Ref] = map[int]bool{}
+		}
+		require.False(t, seen[item.Ref][item.Phase], "duplicate journal ref/phase: %s phase %d", item.Ref, item.Phase)
+		seen[item.Ref][item.Phase] = true
+		if item.Ref == "agent:"+specSourceID && item.Kind == "agent" {
+			if item.Before != "" {
+				before = append(before, item)
+			}
+			if item.Phase == phase {
+				found = append(found, item)
+			}
+		}
+	}
+	require.Len(t, found, 1, "exactly one existing-agent item at phase %d", phase)
+	if len(before) > 0 {
+		require.Len(t, before, 1, "CA155 Q6: one private raw-agent before-image")
+		if phase == omnpkg.PhaseAgentsPending {
+			require.Equal(t, before[0], found[0], "the raw before-image belongs to the record-writing phase")
+		}
+	}
+	return found[0]
+}
+
 // CA155 Q3: registering a kind must not give an Add row a second journal
 // protocol. Use the same signed-in route as the existing-agent rows.
 func TestB8AgentKind_AddStaysOnLandedPath(t *testing.T) {
@@ -100,9 +131,12 @@ func TestB8AgentKind_JoinReceiptAndPersonUndo(t *testing.T) {
 				journal, err := omnpkg.ReadJournal(dir)
 				require.NoError(t, err)
 				require.Empty(t, journal.IDs(), "an existing agent must never be treated as newly created")
-				item := b8AgentJournalItem(t, journal)
+				item := b8AgentJournalPhaseItem(t, journal, omnpkg.PhaseAgentsPending)
+				joined := b8AgentJournalPhaseItem(t, journal, omnpkg.PhaseAgentsJoined)
 				require.Equal(t, mode, item.Action)
 				require.Equal(t, b8LiveAgentID, item.Target)
+				require.Equal(t, mode, joined.Action)
+				require.Equal(t, b8LiveAgentID, joined.Target)
 				if mode == "replace" {
 					require.NotEmpty(t, item.Before, "CA155 Q6: exact raw before-image is durable")
 					imagePath := filepath.Join(dir, "private", item.Before)
