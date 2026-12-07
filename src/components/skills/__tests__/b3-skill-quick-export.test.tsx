@@ -8,10 +8,11 @@
 //     Built-in rows have no button.
 //   - B3S-30 / Screen text: aria-label "Export <skill name>", visible text "Export".
 //   - D3-1: only a folder under skills/ that is not built-in is exportable;
-//     a workspace's own skills are not (Skills screen source `global` only).
+//     a workspace's own skills are not (Skills & Tools source `global` only).
 //   - Scenario B3-S-15.
-// The button is rendered directly (its parent Skills screen row is not the
-// unit here); the router is replaced by a navigate spy at its hook.
+// The first two sections render the real button directly. CA ruling 170 moves
+// the final section to its actual Skills & Tools row-action host, not the whole
+// page. The router is replaced only at the external navigation edge.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 
@@ -27,23 +28,10 @@ vi.mock('@/store/ui', () => ({
     selector ? selector({ addToast: () => {} }) : { addToast: () => {} },
 }))
 
-// The Skills screen's own reads, for the mount case only (CA 10:17Z: FE2
-// mounts the button on today's Skills screen, <= 5 lines).
-vi.mock('@/lib/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/api')>()
-  return {
-    ...actual,
-    fetchSkills: vi.fn().mockResolvedValue([]),
-    fetchMcpServers: vi.fn().mockResolvedValue([]),
-    fetchTools: vi.fn().mockResolvedValue([]),
-  }
-})
-
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Skill } from '@/lib/api/generated/openapi-types'
-import { fetchSkills } from '@/lib/api'
 import { SkillQuickExportButton } from '../SkillQuickExportButton'
-import { SkillsScreen } from '@/components/screens/SkillsScreen'
+import { SkillRowActions } from '../SkillRowActions'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 type Source = 'builtin' | 'global' | 'workspace' | undefined
@@ -106,7 +94,7 @@ describe('Skill Quick Export click (B3S-27, B3-S-15)', () => {
   })
 })
 
-describe('Skill Quick Export on the Skills screen rows (B3S-27, B3-S-15)', () => {
+describe('Skill Quick Export on the Skills & Tools row actions (B3S-27, B3-S-15, CA170)', () => {
   const skill = (id: string, source: Skill['source']): Skill => ({
     has_local_changes: false,
     id,
@@ -117,13 +105,26 @@ describe('Skill Quick Export on the Skills screen rows (B3S-27, B3-S-15)', () =>
     verified: false,
     version: '0.0.0',
     revision: 'a'.repeat(64),
+    category: 'research',
+    trust_approved: false,
   })
 
-  it('self-hosted: only the row of your own skill has the Export button, and it opens Choose with that skill', async () => {
-    vi.mocked(fetchSkills).mockResolvedValue([skill('plan', 'builtin'), skill('notes', 'global'), skill('team-recap', 'workspace')])
+  function renderRows() {
+    const rows = [skill('plan', 'builtin'), skill('notes', 'global'), skill('team-recap', 'workspace')]
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-    render(<QueryClientProvider client={client}><SkillsScreen /></QueryClientProvider>)
-    await screen.findByText('notes')
+    render(
+      <QueryClientProvider client={client}>
+        {rows.map((row) => <SkillRowActions key={row.id} skill={row} skills={rows} trust="ask" disabled={false} />)}
+      </QueryClientProvider>,
+    )
+  }
+
+  it('self-hosted: only the row of your own skill has the Export button, and it opens Choose with that skill', async () => {
+    renderRows()
+    await screen.findByRole('button', { name: 'More actions for notes' })
+    for (const name of ['plan', 'notes', 'team-recap']) {
+      expect(screen.getByRole('button', { name: `More actions for ${name}` })).toBeInTheDocument()
+    }
 
     expect(screen.getByRole('button', { name: 'Export notes' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Export plan' })).toBeNull()
@@ -132,5 +133,16 @@ describe('Skill Quick Export on the Skills screen rows (B3S-27, B3-S-15)', () =>
     expect(navigateSpy.mock.calls).toEqual([
       [{ to: '/export-import', search: { wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:notes' } }],
     ])
+  })
+
+  it('platform: actual rows are mounted but none offers Export or navigates', async () => {
+    act(() => rememberIdentityMode('platform'))
+    renderRows()
+    await screen.findByRole('button', { name: 'More actions for notes' })
+    for (const name of ['plan', 'notes', 'team-recap']) {
+      expect(screen.getByRole('button', { name: `More actions for ${name}` })).toBeInTheDocument()
+    }
+    expect(screen.queryAllByRole('button', { name: /^Export / })).toEqual([])
+    expect(navigateSpy.mock.calls).toEqual([])
   })
 })
