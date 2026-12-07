@@ -14,7 +14,6 @@ package gateway
 
 import (
 	"errors"
-	"slices"
 	"sort"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
@@ -125,33 +124,33 @@ func (w *packageWorkspaceAccess) combinedRevision(id string) string {
 	return st.Combined
 }
 
-// JoinTeam is the landed join without a publish (CA ruling 156 H4). The
-// membership is read before the join: done only when the agent was not on
-// the team and the join landed it.
-func (w *packageWorkspaceAccess) JoinTeam(workspaceID, agentID string) (omnpkg.WriteResult, error) {
-	none := omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}
+// JoinTeam is the landed join without a publish (CA rulings 156 H4, 159
+// Q4). Whether the agent was already a member is decided inside the join's
+// workspace lock hold: added only when this call put it on the team.
+func (w *packageWorkspaceAccess) JoinTeam(workspaceID, agentID string) (bool, error) {
 	if err := w.deps().needsRunning(); err != nil {
-		return none, err
+		return false, err
 	}
-	rec, err := workspace.LoadRecord(w.deps().home, workspaceID)
-	if err != nil {
-		return none, err
-	}
-	member := slices.Contains(rec.CoreTeam, agentID)
-	joined, err := systools.JoinWorkspaceTeam(w.membership(), workspaceID, agentID)
-	if !joined || member {
-		if err == nil && !joined {
+	joined, added, err := systools.JoinWorkspaceTeamAdded(w.membership(), workspaceID, agentID)
+	if !joined {
+		if err == nil {
 			err = errors.New("workspace import: the agent was removed from the team before the join completed")
 		}
-		return none, err
+		return false, err
 	}
-	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: w.combinedRevision(workspaceID)}, err
+	return added, err
 }
 
 // LeaveTeam is the landed leave (LeaveWorkspaceTeam): the membership and
-// every delegation line with the agent. It runs at boot too.
-func (w *packageWorkspaceAccess) LeaveTeam(workspaceID, agentID string) (omnpkg.WriteResult, error) {
-	res, err := systools.LeaveWorkspaceTeam(w.membership(), workspaceID, agentID)
+// every delegation line with the agent. It runs at boot too. Under person
+// undo the guard runs inside the leave's workspace lock hold, before its
+// first write (CA ruling 159 Q4, base U2a).
+func (w *packageWorkspaceAccess) LeaveTeam(workspaceID, agentID string, guard *omnpkg.UndoGuard) (omnpkg.WriteResult, error) {
+	var check func(member bool) error
+	if guard != nil {
+		check = func(member bool) error { return omnpkg.AgentTeamGuard(guard, agentID, workspaceID, member) }
+	}
+	res, err := systools.LeaveWorkspaceTeamChecked(w.membership(), workspaceID, agentID, check)
 	if res.MembershipRemoved {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: w.combinedRevision(workspaceID)}, err
 	}

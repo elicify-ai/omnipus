@@ -92,6 +92,43 @@ func JoinWorkspaceTeam(o WorkspaceMembershipOptions, wsID, agentID string) (join
 	return joined, err
 }
 
+// JoinWorkspaceTeamAdded is JoinWorkspaceTeam that also reports added: the
+// membership read and the decision to write it ran in this call's one
+// LockID(wsID) hold, and the agent was not on the team before it (the
+// package import's join, epic #1094 CA ruling 159 Q4). An agent already on
+// the team is joined but not added.
+func JoinWorkspaceTeamAdded(o WorkspaceMembershipOptions, wsID, agentID string) (joined, added bool, err error) {
+	unlock := workspacepkg.LockID(wsID)
+	defer unlock()
+	return joinWorkspaceLocked(o, wsID, agentID)
+}
+
+// LeaveWorkspaceTeamChecked is LeaveWorkspaceTeam with check called inside
+// the same LockID(wsID) hold, after the membership read and before the
+// first write (the package import's person-undo guard, epic #1094 CA
+// ruling 159 Q4, as the workspace delete's removeRecord stage). member
+// reports whether agentID is on the team now (false when the workspace is
+// gone). A check error is returned as it is, with nothing written.
+func LeaveWorkspaceTeamChecked(o WorkspaceMembershipOptions, wsID, agentID string, check func(member bool) error) (LeaveResult, error) {
+	unlock := workspacepkg.LockID(wsID)
+	defer unlock()
+	if check != nil {
+		w, err := readMembershipWorkspace(o.Home, wsID)
+		switch {
+		case errors.Is(err, ErrWorkspaceNotFound):
+			err = check(false)
+		case err != nil:
+			return LeaveResult{FailedStage: LeaveStageReadWorkspace}, fmt.Errorf("read workspace %s: %w", wsID, err)
+		default:
+			err = check(teamContains(w.CoreTeam, agentID))
+		}
+		if err != nil {
+			return LeaveResult{}, err
+		}
+	}
+	return leaveWorkspaceLocked(o, wsID, agentID)
+}
+
 // joinWorkspaceLocked is the join's body. The caller holds
 // workspacepkg.LockID(wsID); the lock pool is not reentrant, so nothing here
 // takes it. wrote reports whether a membership write was attempted (the agent

@@ -102,10 +102,22 @@ func (agentKind) Undo(ctx context.Context, h Host, it JournalItem) error {
 	return h.Checkpoint(&it)
 }
 
-// undoAgentJoin leaves every workspace the done receipts name (ruling 156
-// H4). Under person undo the team part is checked and marked absent first;
-// LeaveTeam takes the workspace lock itself.
+// undoAgentJoin leaves every workspace the done receipts name (CA rulings
+// 156 H4, 159 Q4). Under person undo LeaveTeam checks and marks the team
+// part inside its own workspace lock hold (AgentTeamGuard). A planned join
+// without a done receipt (a crash between the join and its receipt, limit
+// L-O) is not left: it is listed by name as an unverified addition
+// ("team:<workspace id>"), so a member someone else added is never removed.
 func undoAgentJoin(h Host, it JournalItem) error {
+	unfinished, err := agentUnfinishedJoins(h, &it)
+	if err != nil {
+		return fmt.Errorf("omnpkg: %s: read join receipts: %w", it.Ref, err)
+	}
+	for _, ws := range unfinished {
+		if kerr := h.Run().KeepUnverified(agentTeamEntry + ws); kerr != nil {
+			return fmt.Errorf("omnpkg: %s: list unfinished join of %s: %w", it.Ref, ws, kerr)
+		}
+	}
 	joined, err := agentJoinedWorkspaces(h, &it)
 	if err != nil || len(joined) == 0 {
 		return err
@@ -115,26 +127,36 @@ func undoAgentJoin(h Host, it JournalItem) error {
 		return fmt.Errorf("omnpkg: %s: no workspace access", it.Ref)
 	}
 	for _, ws := range joined {
-		if g := h.Run().Guard; g != nil {
-			part := agentTeamPart(it.Target, ws)
-			live := UndoParts{}
-			member, err := isTeamMember(h.Home(), ws, it.Target)
-			if err != nil {
-				return fmt.Errorf("omnpkg: %s: read team of %s: %w", it.Ref, ws, err)
-			}
-			if member {
-				live[part] = "member"
-			}
-			if err := CheckUndoParts(g.Approved, g.Marks, live, []string{part}); err != nil {
-				return err
-			}
-			if err := g.Mark(map[string]string{part: UndoEndAbsent}); err != nil {
-				return fmt.Errorf("omnpkg: %s: mark undo parts: %w", it.Ref, err)
-			}
-		}
-		if _, err := wa.LeaveTeam(ws, it.Target); err != nil {
+		if _, err := wa.LeaveTeam(ws, it.Target, h.Run().Guard); err != nil {
 			return fmt.Errorf("omnpkg: %s: leave workspace %s: %w", it.Ref, ws, err)
 		}
+	}
+	return nil
+}
+
+// AgentTeamGuard is the person-undo check of one team leave (CA ruling 159
+// Q4): WorkspaceAccess.LeaveTeam calls it inside its workspace lock hold
+// with whether agentID is on workspaceID's team now. The team part
+// "agent:<id>/team:<workspace id>" must still be approved (or already
+// marked absent); it is then marked absent before the leave writes. A
+// difference returns an error wrapping ErrChangedSinceApproval.
+func AgentTeamGuard(g *UndoGuard, agentID, workspaceID string, member bool) error {
+	if g == nil {
+		return nil
+	}
+	part := agentTeamPart(agentID, workspaceID)
+	live := UndoParts{}
+	if member {
+		live[part] = "member"
+	}
+	if err := CheckUndoParts(g.Approved, g.Marks, live, []string{part}); err != nil {
+		return err
+	}
+	if g.Mark == nil {
+		return fmt.Errorf("omnpkg: undo guard of %s: no mark function", part)
+	}
+	if err := g.Mark(map[string]string{part: UndoEndAbsent}); err != nil {
+		return fmt.Errorf("omnpkg: mark undo part %s: %w", part, err)
 	}
 	return nil
 }

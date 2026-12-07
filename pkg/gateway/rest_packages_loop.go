@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -181,7 +180,7 @@ func packageAgentRow(el omnpkg.ManifestElement, plan *packageAgentPlan, newID, w
 	}
 	row := omnpkg.ItemRow{Ref: packageAgentRef(el.SourceID), Kind: omnpkg.ElementTypeAgent, KindLabel: packageAgentKindLabel,
 		SourceID: el.SourceID, Name: el.Name, Action: omnpkg.RowActionAdd, AgentKind: kind, OpenTarget: "agent",
-		Renamed: plan.Name != el.Name}
+		Renamed: plan.Name != el.Name, TargetChoices: plan.TargetChoices, Details: plan.NotTargetNotes}
 	if newID == "" {
 		row.ProposedName, row.Bytes = plan.Name, el.Bytes
 		return row
@@ -208,20 +207,15 @@ func (k *packageKinds) agentItems() map[string]bool {
 	return out
 }
 
-// setAgentJoinTargets gives the agent kind the workspace each replaced or
-// merged agent joins in phase 40, the one an added agent of the same bundle
-// would join (CA ruling 155 Q5): its bundle workspace, else def (the
-// apply's destination; "" in a replan, which writes nothing).
-func (k *packageKinds) setAgentJoinTargets(refs map[string]bool, def string) {
-	if k == nil || len(refs) == 0 {
+// setDestination gives the agent kind the import's destination workspace,
+// the value the journal records as workspace_id (CA ruling 159 Q2): every
+// replaced or merged agent joins it in phase 40. "" in a replan, which
+// writes nothing.
+func (k *packageKinds) setDestination(workspaceID string) {
+	if k == nil || k.host == nil {
 		return
 	}
-	run := k.host.Run()
-	run.JoinTargets = make(map[string]string, len(refs))
-	for ref := range refs {
-		src := strings.TrimPrefix(ref, omnpkg.ElementTypeAgent+":")
-		run.JoinTargets[ref] = k.joinTarget(src, def)
-	}
+	k.host.Run().DestinationWorkspaceID = workspaceID
 }
 
 // empty reports a bundle whose only elements are agents (J6: everything runs
