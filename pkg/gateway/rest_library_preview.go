@@ -450,6 +450,11 @@ func (p *libraryPreviewRoutes) handleMintPreviewToken(w http.ResponseWriter, r *
 		entryRel = scopeRoot + "/" + cleanEntry
 	}
 
+	if hook := browserSignInAdmitHook; hook != nil {
+		if m := browserSessionFromContext(r.Context()); m != nil {
+			hook(browserSignInAdmitPreviewMint, m.ID)
+		}
+	}
 	token, grant, mintErr := p.tokens.MintWithEntry(sessionKey, req.WorkspaceId, scopeRoot, scope, entryRel)
 	if mintErr != nil {
 		writeMintError(w, req.WorkspaceId, mintErr)

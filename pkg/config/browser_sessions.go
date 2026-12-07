@@ -329,10 +329,18 @@ var systemTable = []struct{ token, name, kind string }{
 // maxBrowserLabelLen is BrowserSession.label's contract maxLength.
 const maxBrowserLabelLen = 64
 
+// maxUserAgentReadLen is how much of the User-Agent header DescribeUserAgent
+// reads (spec Dataset D-16: only the first 512 bytes; a token that crosses
+// byte 512 is not recognised, rows 14 to 14b).
+const maxUserAgentReadLen = 512
+
 // DescribeUserAgent derives a sign-in's label and device kind from a
 // User-Agent header with the fixed table. The raw User-Agent is never stored
 // (FR-076, T8): only these two values are.
 func DescribeUserAgent(ua string) (label, deviceKind string) {
+	if len(ua) > maxUserAgentReadLen {
+		ua = ua[:maxUserAgentReadLen]
+	}
 	browser := ""
 	for _, b := range browserTable {
 		if strings.Contains(ua, b.token) {

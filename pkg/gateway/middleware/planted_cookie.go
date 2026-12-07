@@ -215,9 +215,13 @@ func WithPlantedCookieSessionUsers(users func() []config.UserConfig) PlantedCook
 	return func(o *plantedCookieGuardOptions) { o.sessionUsers = users }
 }
 
-// plantedResendNow is the clock the genuine-session re-send reads. Tests
-// replace it to control time; production keeps time.Now.
-var plantedResendNow = time.Now
+// plantedResendNow is the clock the genuine-session re-send reads at its
+// decision point (after the compares). It is the sign-in clock,
+// BrowserSessionNow (time.Now in production), so the expiry-during-verify
+// rows of Dataset D-14 (rows 6 and 6b, FR-086) are driven by the same
+// SetBrowserSessionClockForTest as every other sign-in decision. Tests in
+// this package may still replace it directly.
+var plantedResendNow = BrowserSessionNow
 
 // plantedResendMaxComparisons bounds the bcrypt work one planted-cookie
 // request can cause before authentication and rate limiting (security review

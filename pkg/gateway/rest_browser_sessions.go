@@ -448,6 +448,26 @@ var browserSignInEndedRefusal = wsAuthRefusal{
 // (C-1 item 5, CA checkpoint 1).
 const browserSignInEndedWriteWait = 2 * time.Second
 
+// Points at which browserSignInAdmitHook runs.
+const (
+	// browserSignInAdmitSocket: a WebSocket upgrade authenticated by the
+	// sign-in, before its socket is registered (FR-095, order 14).
+	browserSignInAdmitSocket = "socket_register"
+	// browserSignInAdmitPreviewMint: a preview mint authenticated by the
+	// sign-in, before its grant is published (FR-095 item 6, order 15).
+	browserSignInAdmitPreviewMint = "preview_mint"
+)
+
+// browserSignInAdmitHook, when set, runs after a request has been
+// authenticated by a browser sign-in and before that sign-in's socket is
+// registered or its preview grant is published — the window a concurrent
+// end must win (spec FR-095, "A socket registration racing the end is
+// refused" and "A preview mint racing the end is refused"). point is one of
+// the browserSignInAdmit* constants, signInID the sign-in's id (never a
+// cookie value). A test may block in it; it holds no lock. A var only so
+// tests can drive that window; always nil in production.
+var browserSignInAdmitHook func(point, signInID string)
+
 // admitBrowserSessionSocket registers a socket authenticated by a browser
 // sign-in, re-checking the published sign-in set under the socket registry
 // lock (FR-095). closeFn is the socket's close handle for any later end
@@ -462,6 +482,9 @@ func admitBrowserSessionSocket(
 ) (unregister func(), ok bool) {
 	if m == nil {
 		return func() {}, true
+	}
+	if hook := browserSignInAdmitHook; hook != nil {
+		hook(browserSignInAdmitSocket, m.ID)
 	}
 	unregister, ok = middleware.BrowserSessions.RegisterSocket(m.ID, m.User.Username, m.ExpiresAt, closeFn)
 	if !ok {

@@ -1025,6 +1025,16 @@ func (a *restAPI) refreshConfigAndRewireServices(configPath string, snapshots ..
 	return nil
 }
 
+// putConfigAfterReadHook, when set, runs inside a Settings save (PUT
+// /config) after config.json has been read under its writer lock and before
+// the merged document is written: the read-before-the-end, write-after-it
+// window of the scenario "No config.json writer can bring a removed sign-in
+// back" (signed-in-browsers spec FR-100, R2-CRIT-001, order 10). No
+// arguments, so it sees no config content. A test may block in it; ending a
+// sign-in takes neither configMu nor the config.json lock. A var only so
+// tests can drive that window; always nil in production.
+var putConfigAfterReadHook func()
+
 func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// Read the raw body once so we can decode it into two shapes: a RawMessage
 	// map for the existing deep-merge persistence path, and a fully-typed
@@ -1113,6 +1123,9 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// (e.g., updating gateway.port must not delete gateway.users).
 	var changed []configKeyPath
 	if _, err := a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, removingRetiredToolLoadingKeys(func(m map[string]any) error {
+		if hook := putConfigAfterReadHook; hook != nil {
+			hook()
+		}
 		// #1519 C-3 / C-7: the effective retention and Performance values
 		// before the merge — the baseline checkConfigEffectUnchanged compares.
 		effectBefore, effectErr := storedConfigEffect(m)

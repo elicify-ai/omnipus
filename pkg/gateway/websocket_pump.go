@@ -90,6 +90,9 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 				// reset the TCP connection with no close frame (browser
 				// sees code 1006) instead of the deadline firing and
 				// tearing the connection down cleanly within wsWriteWait.
+				if hook := wsWriterBeforeWriteHook; hook != nil {
+					hook(wsWriterChat, wsWriterPing)
+				}
 				if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
 					slog.Debug("ws: SetWriteDeadline failed for ping", "error", err)
 					return
@@ -99,6 +102,9 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 					return
 				}
 				continue
+			}
+			if hook := wsWriterBeforeWriteHook; hook != nil {
+				hook(wsWriterChat, wsWriterFrame)
 			}
 			if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
 				slog.Debug("ws: SetWriteDeadline failed", "error", err)
@@ -113,6 +119,25 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 		}
 	}
 }
+
+// Arguments of wsWriterBeforeWriteHook.
+const (
+	wsWriterChat    = "chat"       // the chat socket's writePump
+	wsWriterBrowser = "browser-ws" // the live-browser socket's writePump
+	wsWriterPing    = "ping"       // a keepalive ping
+	wsWriterFrame   = "frame"      // a queued text frame
+)
+
+// wsWriterBeforeWriteHook, when set, runs on a socket's own writer goroutine
+// right before it writes a ping or a queued frame (socket is wsWriterChat or
+// wsWriterBrowser, kind wsWriterPing or wsWriterFrame; no ids, no content).
+// A test blocks in it to hold the writer mid-ping or to let the 64-frame
+// send buffer fill, then ends the sign-in and checks that the terminal
+// request still goes out first and the socket closes within 15 s (spec
+// FR-084, C-1 "Ending is ordered" item 5; the ping-in-progress and
+// full-buffer rows of order 13). It holds no lock. A var only so tests can
+// drive that window; always nil in production.
+var wsWriterBeforeWriteHook func(socket, kind string)
 
 // wsPingMsg is a nil sentinel enqueued by pingPump to signal writePump to send a WebSocket ping.
 // Using a sentinel through sendCh ensures all writes go through the single writer goroutine,

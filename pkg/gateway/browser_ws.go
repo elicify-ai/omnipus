@@ -1065,6 +1065,13 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 		}
 		// One writer owns every transport write, including keepalive pings. Neither
 		// the attachment mutex nor the latest-state mutex is held across I/O.
+		if hook := wsWriterBeforeWriteHook; hook != nil {
+			kind := wsWriterFrame
+			if pending.data == nil {
+				kind = wsWriterPing
+			}
+			hook(wsWriterBrowser, kind)
+		}
 		if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
 			slog.Debug("browser-ws: SetWriteDeadline failed", "error", err)
 			return

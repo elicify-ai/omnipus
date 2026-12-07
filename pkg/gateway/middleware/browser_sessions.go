@@ -116,6 +116,10 @@ type BrowserSessionStore struct {
 	sockMu   sync.Mutex
 	sockets  map[string]map[uint64]browserSocket
 	nextSock uint64
+	// expirySwept holds the ids the expiry check has already ended (under
+	// sockMu), so each expired id is revoked, closed and audited once even
+	// while it waits in the set for the next write to prune it (FR-088).
+	expirySwept map[string]struct{}
 
 	memMu  sync.Mutex
 	labels map[string][2]string
@@ -202,6 +206,7 @@ func (b *BrowserSessionStore) resetLocked() {
 		}
 	}
 	b.sockets = map[string]map[uint64]browserSocket{}
+	b.expirySwept = map[string]struct{}{}
 	b.sockMu.Unlock()
 
 	b.memMu.Lock()
@@ -725,29 +730,54 @@ func (b *BrowserSessionStore) ensureSweeper() {
 	})
 }
 
-// SweepExpired closes the sockets (and revokes the preview grants) of every
-// sign-in with a live socket whose 24-hour mark has passed, so an idle
-// socket closes without a new request (FR-084). It works under the socket
-// registry's own lock and never takes the registry lock, so a slow file
-// write cannot delay it. Expiry needs no write (C-1 item 4): the entry is
-// refused by its issue time and the next write prunes it. Exported so a
-// test can drive it with a controlled clock.
+// SweepExpired ends by expiry every sign-in whose 24-hour mark has passed,
+// with or without a live socket (FR-084, FR-088). For each such id, once, it
+// revokes the preview grants, closes the sockets and writes one
+// browser_sign_in.ended entry with cause expiry: an idle socket closes
+// without a new request, and a sign-in without a socket is audited too. It
+// reads the published view and works under the socket registry's own lock;
+// it never takes the registry lock, so a slow file write cannot delay it.
+// Expiry needs no write (C-1 item 4): the entry is refused by its issue time
+// and the next write prunes it. Ids already ended by another cause are
+// skipped. Exported so a test can drive it with a controlled clock.
 func (b *BrowserSessionStore) SweepExpired() {
 	now := BrowserSessionNow()
+	v := b.published()
 	var ids []string
 	var events []BrowserSessionAuditEvent
 	b.sockMu.Lock()
+	swept := map[string]struct{}{}
+	add := func(username, id string) {
+		if _, dup := swept[id]; dup {
+			return
+		}
+		swept[id] = struct{}{}
+		if _, done := b.expirySwept[id]; done {
+			return
+		}
+		ids = append(ids, id)
+		events = append(events, BrowserSessionAuditEvent{
+			Event: BrowserSignInEndedEvent, Username: username, ID: id, Cause: EndCauseExpiry, Saved: true,
+		})
+	}
+	for name, set := range v.sets {
+		for _, e := range set {
+			if _, gone := v.ended[e.ID]; !gone && e.ExpiredAt(now) {
+				add(name, e.ID)
+			}
+		}
+	}
 	for id, set := range b.sockets {
 		for _, s := range set {
 			if !now.Before(s.expiresAt) {
-				ids = append(ids, id)
-				events = append(events, BrowserSessionAuditEvent{
-					Event: BrowserSignInEndedEvent, Username: s.username, ID: id, Cause: EndCauseExpiry, Saved: true,
-				})
+				add(s.username, id)
 				break
 			}
 		}
 	}
+	// Only ids still expired in the set or the socket registry are kept, so
+	// the record shrinks as writes prune the entries.
+	b.expirySwept = swept
 	b.sockMu.Unlock()
 	if len(ids) == 0 {
 		return
