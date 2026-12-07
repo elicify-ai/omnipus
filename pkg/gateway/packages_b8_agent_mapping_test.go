@@ -23,12 +23,28 @@ func b8AgentRecordBundle(t *testing.T, record map[string]any, extra ...b8BundleE
 	t.Helper()
 	name, ok := record["name"].(string)
 	require.True(t, ok, "fixture: record has its explicit input name")
-	parts, doc := b2GatewayPartsFor(t, []string{specSourceID}, []string{name}, 2)
+	parts, doc := b2GatewayPartsFor(t, []string{specSourceID}, []string{name}, 3)
 	files, ok := doc["files"].(map[string]any)
 	require.True(t, ok)
 	elements, ok := doc["elements"].([]map[string]any)
 	require.True(t, ok)
 	require.Len(t, elements, 1)
+	// Ruling 169 / K3 / BASE-01/02: independently render format 3 refs.
+	elements[0]["ref"] = "agent:" + specSourceID
+	agentRequires := []string{}
+	if rawSkills, given := record["skills"]; given {
+		assigned, valid := rawSkills.([]string)
+		require.True(t, valid, "fixture: explicit assigned skill names")
+		for _, assignedName := range assigned {
+			for _, addition := range extra {
+				if addition.Element.Type == "skill" && addition.Element.SourceID == assignedName {
+					agentRequires = append(agentRequires, "skill:"+assignedName)
+					break
+				}
+			}
+		}
+	}
+	elements[0]["requires"] = agentRequires
 	replaced, agentBytes := 0, 0
 	for i := 1; i < len(parts); i++ {
 		if parts[i].name == agentRecordPath(specSourceID) {
@@ -56,7 +72,13 @@ func b8AgentRecordBundle(t *testing.T, record map[string]any, extra ...b8BundleE
 			size += len(body)
 		}
 		el := addition.Element
-		elements = append(elements, map[string]any{"type": el.Type, "schema": 1, "source_id": el.SourceID, "name": el.Name, "files": paths, "bytes": size})
+		element := map[string]any{"type": el.Type, "schema": 1, "ref": el.Type + ":" + el.SourceID,
+			"source_id": el.SourceID, "name": el.Name, "files": paths, "bytes": size,
+			"requires": append([]string{}, el.Requires...)}
+		if el.Owner != "" {
+			element["owner"] = el.Owner
+		}
+		elements = append(elements, element)
 		counts[el.Type]++
 	}
 	doc["elements"] = elements
