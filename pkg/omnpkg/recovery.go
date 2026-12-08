@@ -85,12 +85,73 @@ const (
 )
 
 // recoveryFailedMessage is the audit message for a failed recovery: the
-// error kind, never its text (which can name a path or a value).
+// error kind, never its text (which can name a path or a value). When the
+// failed step is the undo of a committing import that could not be proven
+// complete, the message also names the step that caused the undo and that
+// the undo failed (CA ruling 173 addendum, item 2).
 func recoveryFailedMessage(err error) string {
+	msg := RecoveryFailedMessage
 	if errors.Is(err, ErrNeedsRunningGateway) {
-		return RecoveryNeedsRunningMessage
+		msg = RecoveryNeedsRunningMessage
 	}
-	return RecoveryFailedMessage
+	var u *unprovenUndoError
+	if errors.As(err, &u) && u.step != "" {
+		msg += " (cause: the " + u.step + " failed; then the undo failed)"
+	}
+	return msg
+}
+
+// Recovery steps whose failure leaves a committing import unproven (CA
+// ruling 173 rows C and D). The audit names them, never the error text.
+const (
+	recoveryStepPresent = "present check"
+	recoveryStepRejoin  = "re-join"
+)
+
+// recoveryStepError marks an error as the failure of one named recovery
+// step (recoveryStepPresent, recoveryStepRejoin).
+type recoveryStepError struct {
+	step string
+	err  error
+}
+
+func (e *recoveryStepError) Error() string { return e.err.Error() }
+func (e *recoveryStepError) Unwrap() error { return e.err }
+
+// recoveryStep is the named step err failed in, or "" when err is not a
+// named step's failure (for example no Host to ask Present).
+func recoveryStep(err error) string {
+	var s *recoveryStepError
+	if errors.As(err, &s) {
+		return s.step
+	}
+	return ""
+}
+
+// unprovenUndoError is a failed undo of a committing import that recovery
+// could not prove complete: both the undo's failure and the cause that
+// started the undo stay matchable with errors.Is (CA ruling 173 addendum,
+// item 2). step names the cause's recovery step, or is "".
+type unprovenUndoError struct {
+	undo, cause error
+	step        string
+}
+
+func (e *unprovenUndoError) Error() string {
+	return e.undo.Error() + "; undo started because the import could not be proven complete: " + e.cause.Error()
+}
+
+func (e *unprovenUndoError) Unwrap() []error { return []error{e.undo, e.cause} }
+
+// recoveryRolledBackMessage is the audit message of a rolled-back import.
+// An undo started because a named step left a committing import unproven
+// names that step and its error kind (CA ruling 173 addendum, item 1; CA
+// ruling 119 addendum A: state and error kind only).
+func recoveryRolledBackMessage(step string) string {
+	if step == "" {
+		return RecoveryRolledBackMessage
+	}
+	return RecoveryRolledBackMessage + ": a step failed (" + step + "), so the import could not be proven complete"
 }
 
 // RecoveryReport is what one RecoverImports run did. Failed holds the staging
@@ -213,7 +274,7 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
-	rollbackAgents(dir, stagingID, j, published, ops, rep, fail)
+	rollbackAgents(dir, stagingID, j, published, RecoveryRolledBackMessage, ops, rep, fail)
 }
 
 // agentsPublished asks the store, for each agent ID in order, whether it is
@@ -233,10 +294,10 @@ func agentsPublished(ids []string, ops RecoveryOps, fail func(error)) (published
 
 // rollbackAgents is recoverList's undo of every listed agent in reverse
 // order (published[i] says whether ids[i] is published), continuing past
-// failures; then the journal is closed as rolled_back. recoverItems also
-// runs it for a journal with items once the items are undone (CA ruling
-// 166).
-func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+// failures; then the journal is closed as rolled_back with the audit
+// message given. recoverItems also runs it for a journal with items once the
+// items are undone (CA ruling 166).
+func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, message string, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	ids := j.IDs()
 	pendingIDs, err := ops.PendingIDs()
 	if err != nil {
@@ -273,7 +334,7 @@ func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, ops 
 		fail(errors.Join(errs...))
 		return
 	}
-	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+	finishJournal(dir, stagingID, j, JournalRolledBack, message, ops, rep)
 	rep.RolledBack = append(rep.RolledBack, stagingID)
 }
 
@@ -300,9 +361,11 @@ func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, ops 
 // so far and is kept for the next start (J3). Nothing is reported as rolled
 // back while an item may still be live. When the undo of an unproven
 // committing journal fails, the failure names the cause that started the
-// undo too.
+// undo too; when it succeeds, its one audit line names the cause's step
+// (CA ruling 173 addendum, items 1 and 2).
 func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	var published []bool
+	rolledBack := RecoveryRolledBackMessage
 	if j.State == JournalCommitting || j.State == JournalCommitted {
 		if err := itemKindsRegistered(j.Items); err != nil {
 			fail(err)
@@ -349,9 +412,11 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 			return
 		}
 		if unproven != nil {
+			step := recoveryStep(unproven)
+			rolledBack = recoveryRolledBackMessage(step)
 			failUndo := fail
 			fail = func(err error) {
-				failUndo(errors.Join(err, fmt.Errorf("undo started because the import could not be proven complete: %w", unproven)))
+				failUndo(&unprovenUndoError{undo: err, cause: unproven, step: step})
 			}
 		}
 	}
@@ -359,7 +424,7 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 		return
 	}
 	if len(j.IDs()) == 0 {
-		finishJournal(dir, stagingID, *j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+		finishJournal(dir, stagingID, *j, JournalRolledBack, rolledBack, ops, rep)
 		rep.RolledBack = append(rep.RolledBack, stagingID)
 		return
 	}
@@ -379,7 +444,7 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 			return
 		}
 	}
-	rollbackAgents(dir, stagingID, *j, published, ops, rep, fail)
+	rollbackAgents(dir, stagingID, *j, published, rolledBack, ops, rep, fail)
 }
 
 // keepRecovered closes a complete import as done (K5). A journal of one agent
@@ -394,7 +459,7 @@ func keepRecovered(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *R
 		message = RecoveryFinishedMessage
 		if j.WorkspaceID != "" {
 			if err := ops.Join(j.WorkspaceID, ids[0]); err != nil {
-				return fmt.Errorf("re-join agent %s: %w", ids[0], err)
+				return &recoveryStepError{step: recoveryStepRejoin, err: fmt.Errorf("re-join agent %s: %w", ids[0], err)}
 			}
 		}
 	}
@@ -431,7 +496,7 @@ func itemsNotComplete(ctx context.Context, dir string, j JournalFile, ops Recove
 			k, _ := KindOf(it.Kind) // itemKindsRegistered ran first
 			present, err := k.Present(ctx, h, it)
 			if err != nil {
-				return fmt.Errorf("check item %s is present: %w", it.Ref, err)
+				return &recoveryStepError{step: recoveryStepPresent, err: fmt.Errorf("check item %s is present: %w", it.Ref, err)}
 			}
 			if !present {
 				missing = append(missing, it.Ref+" (not present)")
