@@ -67,6 +67,33 @@ func (o *r13CA173JoinOps) Join(ws, id string) error {
 	return o.r13RecoveryOps.Join(ws, id)
 }
 
+// CA173 addendum 03:49Z, items 1/2, and CA119 addendum A: preserve the
+// outcome, name the failed operations and their error kind, never raw errors.
+// The ruling fixes no complete sentence; operation names are case-insensitive.
+func r13CA173RequireCauseAudit(t *testing.T, o *r13RecoveryOps, j omnpkg.JournalFile, state omnpkg.JournalState, prefix string, operations []string, faults ...error) r13RecoveryAudit {
+	t.Helper()
+	require.Len(t, o.audits, 1, "one audit for the touched journal, not a second cause-only entry")
+	audit := o.audits[0]
+	require.Equal(t, string(state), audit.state)
+	require.Equal(t, strings.Join(o.ids, ","), audit.agents)
+	require.Equal(t, j.StagingID, audit.staging)
+	require.Nil(t, audit.leftovers)
+	require.True(t, strings.HasPrefix(audit.message, prefix), "preserve the outcome wording %q in %q", prefix, audit.message)
+	for _, operation := range operations {
+		require.Contains(t, strings.ToLower(audit.message), operation, "CA173: audit names this cause or failed reverse step")
+	}
+	// Existing recoveryFailedMessage vocabulary for these ordinary store
+	// errors, not ErrNeedsRunningGateway; derived before the RED run.
+	require.Contains(t, audit.message, "a step failed", "audit names the error kind, not only the rollback outcome")
+	for _, fault := range faults {
+		require.NotContains(t, audit.message, fault.Error(), "CA119: no raw store error text")
+	}
+	for _, private := range append([]string{o.dir, o.Home(), j.Items[0].Ref}, o.ids...) {
+		require.NotContains(t, audit.message, private, "CA119: state and error kind only, no paths or record values")
+	}
+	return audit
+}
+
 func TestR13Recovery_C1PresentErrorUndoesCommittingInSamePass(t *testing.T) {
 	o, kind, base, j := r13CA173Fixture(t, omnpkg.JournalCommitting, 2)
 	presentFault := errors.New("CA173 C1: store cannot read Present")
@@ -84,7 +111,7 @@ func TestR13Recovery_C1PresentErrorUndoesCommittingInSamePass(t *testing.T) {
 	r13RequireItemProgress(t, o, want, files)
 	baseRecoveryAssertFiles(t, o, files)
 	r13RequireNoAgents(t, o)
-	require.Equal(t, []r13RecoveryAudit{{string(omnpkg.JournalRolledBack), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryRolledBackMessage, nil}}, o.audits)
+	r13CA173RequireCauseAudit(t, o, j, omnpkg.JournalRolledBack, omnpkg.RecoveryRolledBackMessage, []string{"present"}, presentFault)
 	require.Equal(t, omnpkg.RecoveryReport{}, omnpkg.RecoverImports(context.Background(), base, o))
 	require.Len(t, o.audits, 1)
 }
@@ -101,6 +128,7 @@ func TestR13Recovery_C2PresentErrorAttemptsUndoAndRetriesFailedInverse(t *testin
 	require.Empty(t, first.Finished)
 	require.Empty(t, first.RolledBack)
 	require.ErrorIs(t, errors.Join(first.Errors...), undoFault, "failure must include the actual reverse-step fault, not only Present")
+	require.ErrorIs(t, errors.Join(first.Errors...), presentFault, "CA173 addendum item 2: failed undo preserves the cause that started it")
 	want := j
 	want.State = omnpkg.JournalRollbackIncomplete
 	got, err := omnpkg.ReadJournal(o.dir)
@@ -114,7 +142,7 @@ func TestR13Recovery_C2PresentErrorAttemptsUndoAndRetriesFailedInverse(t *testin
 		require.False(t, o.pending[id])
 	}
 	baseRecoveryAssertFiles(t, o, map[string]string{"one": "imported:one"})
-	require.Equal(t, []r13RecoveryAudit{{string(omnpkg.JournalRollbackIncomplete), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryFailedMessage, nil}}, o.audits)
+	firstAudit := r13CA173RequireCauseAudit(t, o, j, omnpkg.JournalRollbackIncomplete, omnpkg.RecoveryFailedMessage, []string{"present", "undo"}, presentFault, undoFault)
 
 	// Release ONLY the inverse fault: no journal repair and Present still
 	// errors. J3 must resume reverse rather than try completing the import.
@@ -129,7 +157,7 @@ func TestR13Recovery_C2PresentErrorAttemptsUndoAndRetriesFailedInverse(t *testin
 	baseRecoveryAssertFiles(t, o, map[string]string{"one": "before:one"})
 	r13RequireNoAgents(t, o)
 	require.Equal(t, []r13RecoveryAudit{
-		{string(omnpkg.JournalRollbackIncomplete), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryFailedMessage, nil},
+		firstAudit, // The first pass's validated cause/undo audit must not change on retry.
 		{string(omnpkg.JournalRolledBack), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryRolledBackMessage, nil},
 	}, o.audits)
 	require.Equal(t, omnpkg.RecoveryReport{}, omnpkg.RecoverImports(context.Background(), base, o))
@@ -170,6 +198,64 @@ func TestR13Recovery_C3CommittedKeepsWithoutAskingErroringPresent(t *testing.T) 
 	require.Len(t, o.audits, 1)
 }
 
+// CA173 addendum item 3/J3: a missing Host must not turn a committing
+// journal into a partially reversed import; only the next start has that edge.
+func TestR13Recovery_C4CommittingWithoutHostKeepsAllUntilNextStart(t *testing.T) {
+	o, kind, base, j := r13CA173Fixture(t, omnpkg.JournalCommitting, 2)
+	ops := r13NoHostRecoveryOps{o, o, o}
+	_, carriesHost := any(ops).(omnpkg.Host)
+	_, carriesHosts := any(ops).(omnpkg.RecoveryHosts)
+	require.False(t, carriesHost, "instrument: interface projection must not promote the embedded store's Host")
+	require.False(t, carriesHosts, "instrument: no alternate HostFor route")
+	require.Equal(t, omnpkg.ItemStateWritten, j.Items[0].State, "instrument: complete-state committing item must ask Present")
+
+	first := omnpkg.RecoverImports(context.Background(), base, ops)
+	require.Equal(t, []string{j.StagingID}, first.Failed)
+	require.Empty(t, first.Finished)
+	require.Empty(t, first.RolledBack)
+	require.Len(t, first.Errors, 1)
+	require.Contains(t, first.Errors[0].Error(), "carry no Host", "dependency failure must identify the missing Host")
+	require.Empty(t, kind.presentCalls, "Present cannot be dispatched without its Host")
+	require.Empty(t, o.events, "CA173 C4: neither item nor agent inverse may run without the Host")
+	require.Empty(t, kind.probe.calls)
+	require.Empty(t, o.observations)
+	require.Empty(t, o.queries)
+	want := j
+	want.State = omnpkg.JournalRollbackIncomplete
+	got, err := omnpkg.ReadJournal(o.dir)
+	require.NoError(t, err)
+	require.Equal(t, want, got, "J3: retryable state, every original item field retained")
+	baseRecoveryAssertFiles(t, o, map[string]string{"one": "imported:one"})
+	for _, id := range o.ids {
+		require.True(t, o.published[id])
+		require.True(t, o.alive[id])
+		require.True(t, o.members[id])
+		require.False(t, o.pending[id])
+	}
+	require.Equal(t, []r13RecoveryAudit{{string(omnpkg.JournalRollbackIncomplete), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryFailedMessage, nil}}, o.audits)
+
+	// Restore only the dependency: identical journal, kinds, files and stores.
+	// rollback_incomplete resumes the inverse, never forward completeness.
+	second := omnpkg.RecoverImports(context.Background(), base, o)
+	require.Equal(t, omnpkg.RecoveryReport{RolledBack: []string{j.StagingID}}, second)
+	require.Empty(t, kind.presentCalls, "J3: dependency return must not retry forward completion")
+	events := []string{"item:one", "published:r13-agent-two", "published:r13-agent-one"}
+	require.Equal(t, events, o.events)
+	items := append([]omnpkg.JournalItem(nil), j.Items...)
+	items[0].State = omnpkg.ItemStateUndone
+	files := map[string]string{"one": "before:one"}
+	r13RequireItemProgress(t, o, items, files)
+	baseRecoveryAssertFiles(t, o, files)
+	r13RequireNoAgents(t, o)
+	require.Equal(t, []r13RecoveryAudit{
+		{string(omnpkg.JournalRollbackIncomplete), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryFailedMessage, nil},
+		{string(omnpkg.JournalRolledBack), strings.Join(o.ids, ","), j.StagingID, omnpkg.RecoveryRolledBackMessage, nil},
+	}, o.audits)
+	require.Equal(t, omnpkg.RecoveryReport{}, omnpkg.RecoverImports(context.Background(), base, o))
+	require.Equal(t, events, o.events, "settled undo is not run twice")
+	require.Len(t, o.audits, 2, "one entry per touched start, none for the no-op start")
+}
+
 func TestR13Recovery_D1FailedRejoinUndoesCommittingInSamePass(t *testing.T) {
 	o, _, base, j := r13GapFixture(t, omnpkg.JournalCommitting, 1, "one")
 	o.members[o.ids[0]] = false
@@ -187,7 +273,7 @@ func TestR13Recovery_D1FailedRejoinUndoesCommittingInSamePass(t *testing.T) {
 	r13RequireItemProgress(t, o, want, map[string]string{"one": "before:one"})
 	baseRecoveryAssertFiles(t, o, map[string]string{"one": "before:one"})
 	r13RequireNoAgents(t, o)
-	require.Equal(t, []r13RecoveryAudit{{string(omnpkg.JournalRolledBack), o.ids[0], j.StagingID, omnpkg.RecoveryRolledBackMessage, nil}}, o.audits)
+	r13CA173RequireCauseAudit(t, o, j, omnpkg.JournalRolledBack, omnpkg.RecoveryRolledBackMessage, []string{"re-join"}, joinFault)
 	require.Equal(t, omnpkg.RecoveryReport{}, omnpkg.RecoverImports(context.Background(), base, ops))
 	require.Len(t, ops.attempts, 1)
 }
