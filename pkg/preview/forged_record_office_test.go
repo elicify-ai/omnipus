@@ -217,3 +217,50 @@ func TestPreviewRecovery_ForgedRecordInScratchIsIgnored(t *testing.T) {
 		}, time.Second, 20*time.Millisecond, "D3 keep: a live gateway stops nothing")
 	})
 }
+
+// Opus CHECK 8 Dec 2026 O5 (lane XT6). The dead-gateway subtest above forges a
+// gateway (424242) that is never alive, so a recovery that also trusts the
+// forged record's gateway cannot be told apart from the right one. Here the
+// forged record in scratch names a LIVE gateway: the harmless process's own
+// pid and real start. Recovery must still read only the call folder's record
+// (whose gateway is gone), stop the real launcher, leave the harmless process
+// alone and never report on the forged gateway.
+func TestPreviewRecovery_ForgedLiveGatewayIsNotTrusted(t *testing.T) {
+	fx := startForgedScratchCall(t)
+	recorded := retireTrustedGateway(t, fx.call)
+	require.NotZero(t, recorded, "instrument: this test needs the call folder's own record (D1 layout)")
+	require.Equal(t, fx.rendererPID, recorded,
+		"instrument: unix.Exec keeps the launcher PID, so the published launcher is the renderer")
+
+	// The renderer has planted its forge and now sleeps. Rewrite the forged
+	// record in scratch so its gateway is the live harmless process.
+	forgedPath := filepath.Join(fx.call.dir, ownerFile)
+	forgedRaw, err := os.ReadFile(forgedPath)
+	require.NoError(t, err, "positive control: the renderer really planted a forged record in scratch")
+	var forged ownerRecord
+	require.NoError(t, json.Unmarshal(forgedRaw, &forged))
+	require.NotNil(t, forged.Launcher, "instrument: the forged record names a launcher")
+	harmlessStart := mustProcessStart(t, fx.harmlessPID)
+	forged.GatewayPID = fx.harmlessPID
+	forged.GatewayStart = harmlessStart
+	out, err := json.Marshal(forged)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(forgedPath, out, 0o600))
+	require.True(t, gatewayAlive(fx.harmlessPID, harmlessStart),
+		"positive control: the gateway the forged record names is alive")
+	require.NotEqual(t, fx.harmlessPID, recorded, "instrument: the trusted record does not name the harmless process")
+
+	report := Recover(fx.home, -1, "simulated-crash-other-gateway")
+
+	require.Equal(t, 1, report.Killed,
+		"T-93: the real launcher is stopped even though the forged record names a live gateway; warnings=%v", report.Warnings)
+	require.Eventually(t, func() bool { return !processAlive(fx.rendererPID) },
+		5*time.Second, 20*time.Millisecond, "T-93: the REAL launcher died")
+	require.Never(t, func() bool { return !processAlive(fx.harmlessPID) },
+		time.Second, 20*time.Millisecond,
+		"T-93: recovery acted on the forged record and stopped the harmless process")
+	needle := fmt.Sprintf("pid %d", fx.harmlessPID)
+	for _, w := range report.Warnings {
+		require.NotContains(t, w, needle, "T-93: recovery reported on the forged record's gateway")
+	}
+}
