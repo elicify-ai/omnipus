@@ -102,9 +102,14 @@ func workSetMatches(set workSet, it *JournalItem) bool {
 	return set.fingerprint() == planned
 }
 
-// workOwnerAction is the action the person chose for the owner workspace:
-// its decision when there is one, else the import's mode.
-func workOwnerAction(run *RunContext, ownerRef string) string {
+// ownerAction is the resolved action of a matched owner, from the inputs the
+// owner's own plan uses: its explicit decision when there is one, else the
+// import's mode (matchAgent and matchWorkspace read the same two inputs, and
+// refuse a decision whose action differs from the mode). The work-file and
+// memory kinds share it (CA ruling 180 item 1); an owner being added has a
+// fresh target and stays add, which each caller decides by the target
+// existing.
+func ownerAction(run *RunContext, ownerRef string) string {
 	if d, ok := run.Decisions[ownerRef]; ok && d.Action != "" {
 		return d.Action
 	}

@@ -237,7 +237,10 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 
 // Check: owner and id prefix, one kb/<n>.json that is strict with folder =
 // the id suffix and markers a non-empty subset of the two names (marker),
-// notes only under work/<folder>/ (B6W-08).
+// notes only under work/<folder>/ (B6W-08), and no notes at all while the
+// bundle holds work_files of the same workspace: those notes are listed by
+// work_files, and a path is listed by exactly one element (D6-3, CA ruling
+// 179 item 1). Such a bundle is refused here, before any write.
 func (knowledgeKind) Check(el ManifestElement, m *Manifest, payload PayloadSource) error {
 	if el.Schema > 1 {
 		return newErr(CodeElementSchemaTooNew, "type", el.Type, "schema", strconv.Itoa(el.Schema))
@@ -261,6 +264,9 @@ func (knowledgeKind) Check(el ManifestElement, m *Manifest, payload PayloadSourc
 			}
 			descPath = f
 		case strings.HasPrefix(f, notesPrefix) && workCarriable(strings.TrimPrefix(f, workspacesPrefix+ws+"/work/")):
+			if bundleHasWorkFiles(m, ws) {
+				return invalidElement(el, "path", f)
+			}
 		default:
 			return invalidElement(el, "path", f)
 		}
@@ -280,6 +286,20 @@ func (knowledgeKind) Check(el ManifestElement, m *Manifest, payload PayloadSourc
 		return invalidElement(el, InvalidReasonMarker, descPath)
 	}
 	return nil
+}
+
+// bundleHasWorkFiles reports whether m holds the work_files element of
+// workspace ws.
+func bundleHasWorkFiles(m *Manifest, ws string) bool {
+	if m == nil {
+		return false
+	}
+	for _, e := range m.Elements {
+		if e.Type == ElementTypeWorkFiles && e.SourceID == OwnedSourceID(ws, workFilesLocalID) {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeKB(raw []byte) (kbDescriptor, error) {

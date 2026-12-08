@@ -62,12 +62,14 @@ func (l *ImportLoop) refChains() (refs []string, chains map[string][]int, last m
 // kind's ChangeChecker. An owner whose parts cannot be read, or a failed
 // checkpoint, leaves no baseline: the decide pass then keeps that owner
 // (final_state_not_recorded). A baseline is never recomputed at undo time.
+//
+// An owner whose own items ended unchanged still gets a baseline when it owns
+// an item the decide pass judges (CA ruling 182 item 1): the same function
+// reads it, on the owner's last item of any state.
 func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
-	refs, _, last := l.refChains()
 	var errs []error
 	var set []int
-	for _, ref := range refs {
-		i := last[ref]
+	for _, i := range l.baselineOwners() {
 		it := l.items[i]
 		if !l.ownerKind(it.Kind) {
 			continue
@@ -94,6 +96,40 @@ func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
 		errs = append(errs, fmt.Errorf("omnpkg: checkpoint baseline: %w", err))
 	}
 	return errs
+}
+
+// baselineOwners lists the positions that take a baseline: the last item of
+// every undoable chain, then, for an owner that is an item of this loop but
+// whose own items are all not undoable (a merge that changed nothing), the
+// owner's last item (highest phase, any state) when it owns an undoable item.
+// TakeBaseline keeps only owner kinds.
+func (l *ImportLoop) baselineOwners() []int {
+	refs, _, last := l.refChains()
+	out := make([]int, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, last[ref])
+	}
+	seen := map[string]bool{}
+	for _, it := range l.items {
+		o := it.Owner
+		if !undoable(it.State) || o == "" || o == it.Ref || seen[o] {
+			continue
+		}
+		seen[o] = true
+		if _, judged := last[o]; judged {
+			continue
+		}
+		j := -1
+		for k, own := range l.items {
+			if own.Ref == o && (j < 0 || own.Phase > l.items[j].Phase) {
+				j = k
+			}
+		}
+		if j >= 0 {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 // DecidePerson is the decide pass of person undo (U2): read-only on the
@@ -185,6 +221,51 @@ func (l *ImportLoop) contain() {
 			}
 		}
 	}
+	l.containTeams()
+}
+
+// containTeams keeps every agent of SetUndoAgents that sits on the core team
+// of a kept workspace of this loop (CA ruling 186 item 2): the agent's delete
+// would take its entry out of that record, and a kept workspace is kept as it
+// is (U2b, U2c). The reason is holds_changed_item, holding the workspace's
+// bundle ref (KeptOwnerHolds). A record that cannot be read keeps the agent.
+func (l *ImportLoop) containTeams() {
+	for _, it := range l.items {
+		if it.Kind != ElementTypeWorkspace || it.State != ItemStateKept || it.Target == "" {
+			continue
+		}
+		for ref, id := range l.undoAgents {
+			if _, kept := l.keptOwners[ref]; kept {
+				continue
+			}
+			if member, err := isTeamMember(l.h.Home(), it.Target, id); err == nil && !member {
+				continue
+			}
+			l.keptOwners[ref] = UndoKeptHoldsChangedItem
+			l.keptHolds[ref] = it.Ref
+		}
+	}
+}
+
+// SetUndoAgents gives person undo the import's agents (bundle ref, e.g.
+// "agent:<source id>", to the agent's ID on this install), before
+// DecidePerson, so containment can keep an agent on a kept workspace's team.
+func (l *ImportLoop) SetUndoAgents(agents map[string]string) {
+	l.undoAgents = make(map[string]string, len(agents))
+	for ref, id := range agents {
+		l.undoAgents[ref] = id
+	}
+}
+
+// KeptOwnerHolds is, for each owner in KeptOwners that containment kept for
+// sitting on a kept workspace's team, the bundle ref of that workspace (the
+// holds of holds_changed_item). Other kept owners are not listed.
+func (l *ImportLoop) KeptOwnerHolds() map[string]string {
+	out := make(map[string]string, len(l.keptHolds))
+	for k, v := range l.keptHolds {
+		out[k] = v
+	}
+	return out
 }
 
 // hasBaseline reports that an item of ref carries the owner's Baseline

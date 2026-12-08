@@ -101,11 +101,28 @@ func PlanKindsInto(ctx context.Context, h Host, plan *ImportPlan, kinds []ItemKi
 			}
 			plan.JoinTargets[ref] = ws
 		}
+		capTargetChoices(kp.Rows)
 		plan.Items = append(plan.Items, kp.Items...)
 		plan.Rows = append(plan.Rows, kp.Rows...)
 		plan.Kinds = append(plan.Kinds, KindPlanOf{Type: info.Type, Plan: kp})
 	}
 	return nil
+}
+
+// MaxTargetChoices is the most target_choices one row carries (D8-1,
+// PackageItemRow maxItems 20, B8-S-37).
+const MaxTargetChoices = 20
+
+// capTargetChoices keeps the first MaxTargetChoices choices of every row, in
+// the kind's order (D8-1: the loop collects at most 20 into the rows). The
+// kind has already checked any target_id against its full candidate list, so
+// a pick beyond the shown prefix stays valid.
+func capTargetChoices(rows []ItemRow) {
+	for i := range rows {
+		if len(rows[i].TargetChoices) > MaxTargetChoices {
+			rows[i].TargetChoices = rows[i].TargetChoices[:MaxTargetChoices:MaxTargetChoices]
+		}
+	}
 }
 
 func mergeRenames(dst *ImportRenames, src ImportRenames) error {
@@ -151,6 +168,8 @@ type ImportLoop struct {
 	markErr      error             // a failed mark write: the act pass stops
 	callMarks    int               // marks written during the current guarded call
 	keptOwners   map[string]string // owners outside the loop kept by containment
+	keptHolds    map[string]string // kept owner outside the loop -> the kept item ref it holds (team containment)
+	undoAgents   map[string]string // agent bundle ref -> agent ID here, for team containment (SetUndoAgents)
 	cleaned      map[string]bool   // owners whose cleaners ran
 	chain        map[string]string // workspace ID -> last chain link a join recorded (W9)
 }
@@ -170,7 +189,7 @@ func NewImportLoop(h Host, kinds []ItemKind, payload PayloadSource, items []Jour
 	}
 	l := &ImportLoop{h: h, kinds: map[string]ItemKind{}, payload: payload, checkpoint: checkpoint,
 		items: append([]JournalItem(nil), items...), targets: map[string]string{}, started: map[int]int{}, failed: -1,
-		marks: UndoMarks{}, keptOwners: map[string]string{}, cleaned: map[string]bool{}}
+		marks: UndoMarks{}, keptOwners: map[string]string{}, keptHolds: map[string]string{}, cleaned: map[string]bool{}}
 	for _, k := range kinds {
 		l.kinds[k.Info().Type] = k
 	}
