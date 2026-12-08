@@ -109,10 +109,11 @@ func b8WorkElement(owner string, files map[string][]byte) b8BundleElement {
 	return out
 }
 
+// The containment/owner fixtures also include this owner's work_files.
+// D6-3 / CA179: notes belong to that element; this helper is descriptor-only.
 func b8KnowledgeElement(owner string) b8BundleElement {
 	base := "omnipus/workspaces/" + owner + "/"
 	return b8BundleElement{Element: omnpkg.ManifestElement{Type: "knowledge", SourceID: owner + "/kb", Owner: "workspace:" + owner, Name: "Knowledge"}, Files: map[string][]byte{
-		base + "kb/1.json":                []byte(`{"folder":"kb","markers":[".obsidian"]}`),
-		base + "work/kb/imported-note.md": []byte("imported knowledge note\n"),
+		base + "kb/1.json": []byte(`{"folder":"kb","markers":[".obsidian"]}`),
 	}}
 }

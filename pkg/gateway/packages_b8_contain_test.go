@@ -26,7 +26,9 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 			f := newB8GatewayFixture(t, false)
 			bundle := b8ExtendedBundle(t, []string{specSourceID}, []string{"Imported Writer"},
 				b8WorkspaceElement(t, "b8-ws", "Imported Studio", []string{specSourceID}),
-				b8WorkElement("b8-ws", map[string][]byte{"imported.txt": []byte("imported work\n")}),
+				b8WorkElement("b8-ws", map[string][]byte{
+					"imported.txt": []byte("imported work\n"), "kb/imported-note.md": []byte("imported knowledge note\n"),
+				}),
 				b8KnowledgeElement("b8-ws"))
 			b8UploadBundle(t, f, bundle)
 			applied := b8Apply(t, f, f.first, "new", nil, nil)
