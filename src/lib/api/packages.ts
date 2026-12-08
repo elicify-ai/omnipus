@@ -216,10 +216,17 @@ function errorBodyParts(err: ApiError): ErrorBodyParts {
   return out
 }
 
-/** The UI text for a failed package or list call (spec "UI text for codes"). */
-export function packageErrorMessage(err: unknown, side: 'import' | 'export'): string {
+/**
+ * The UI text for a failed package or list call (spec "UI text for codes").
+ * `step: 'read'` marks a read (the review read): an answer with no code there
+ * proves nothing about who answered (often a proxy), so it shows the
+ * read-failed text, never the raw body (CA rulings 132 and 192; B1 line 633).
+ * Other steps keep their own handling of an uncoded answer.
+ */
+export function packageErrorMessage(err: unknown, side: 'import' | 'export', step?: 'read'): string {
   if (!isApiError(err)) return PACKAGE_TEXT.readFailed
   if (err.status === 0) return PACKAGE_TEXT.readFailed
+  if (step === 'read' && !err.code) return PACKAGE_TEXT.readFailed
   const parts = errorBodyParts(err)
   return packageErrorTextFor(err.code ?? '', parts.error ?? err.userMessage, {
     side,

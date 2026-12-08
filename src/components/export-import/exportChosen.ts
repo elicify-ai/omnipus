@@ -38,6 +38,8 @@ export interface SearchHit { // not-wire-format: page state
   kind: string
   /** For an agent: the workspace it is in. */
   where?: string
+  /** The first eight characters of the item ID, only when another offered item of the same kind has the same name (FR-016). */
+  idPrefix?: string
   status: HitStatus
 }
 
@@ -177,14 +179,18 @@ function comesWith(catalog: PackageCatalog, sel: ExportSelection, ref: string): 
 /** The Add to export search: exportable items that can be chosen, by part of the name (any case) and kind. */
 export function searchHits(catalog: PackageCatalog, sel: ExportSelection, query: string, kind: string): SearchHit[] {
   const q = query.trim().toLowerCase()
-  return catalog.items
-    .filter((i) => i.exportable && rootEligible(catalog, i))
+  const offered = catalog.items.filter((i) => i.exportable && rootEligible(catalog, i))
+  // Counted over every offered item, not only the matches, so a label does not change while typing.
+  const sameName = new Map<string, number>()
+  for (const i of offered) sameName.set(`${i.kind}:${i.name}`, (sameName.get(`${i.kind}:${i.name}`) ?? 0) + 1)
+  return offered
     .filter((i) => kind === 'all' || i.kind === kind)
     .filter((i) => q === '' || i.name.toLowerCase().includes(q))
     .map((i) => {
       const via = sel.roots.includes(i.ref) ? undefined : comesWith(catalog, sel, i.ref)
       const status: HitStatus = sel.roots.includes(i.ref) ? { state: 'chosen' } : via !== undefined ? { state: 'comes_with', with: via } : { state: 'free' }
       const ws = i.kind === AGENT ? workspaceOf(catalog, i.ref) : undefined
-      return { ref: i.ref, name: i.name, kind: i.kind, ...(ws ? { where: ws.name } : {}), status }
+      const twin = (sameName.get(`${i.kind}:${i.name}`) ?? 0) > 1
+      return { ref: i.ref, name: i.name, kind: i.kind, ...(ws ? { where: ws.name } : {}), ...(twin ? { idPrefix: i.id.slice(0, 8) } : {}), status }
     })
 }
