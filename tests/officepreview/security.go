@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +33,7 @@ func OwnRoot(t *testing.T) string {
 	if own == "" {
 		return t.TempDir()
 	}
+	ownfolderlock.LockOwnFolder(t)
 	// The own folder of a test binary does not exist yet — the packaged
 	// layout below share/omnipus ships with the product, not with a test
 	// run. Create it (inside the test's own build/scratch tree, including

@@ -44,6 +44,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/app/internal/components"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
@@ -81,6 +82,7 @@ func t129Home(t *testing.T, model string) string {
 // Assertions are untouched; only the fixture roots relocate.
 func t129OwnFolder(t *testing.T) string {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	resolved, err := filepath.EvalSymlinks(self)
