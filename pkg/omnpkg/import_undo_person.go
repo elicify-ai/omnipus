@@ -442,11 +442,11 @@ func (l *ImportLoop) undoOne(ctx context.Context, i int, person bool, errs *[]er
 		*errs = append(*errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
 		return nil
 	}
-	if !person && unprovableInPlaceMerge(it) {
+	if unprovableInPlaceMerge(it) {
 		// P2 (spec-base line 450), CA ruling 169 item 5 and ruling 173
-		// addendum 2: the automatic undo never calls the inverse of an
-		// in-place merge left applying. No marker can prove who wrote it,
-		// so it is kept as it is and reported as unverified_item:<ref>.
+		// addenda 2 and 3: no undo, automatic or person, calls the inverse
+		// of an in-place merge left applying. No marker can prove who wrote
+		// it, so it is kept as it is and reported as unverified_item:<ref>.
 		l.items[i].State, l.items[i].KeptReason = ItemStateKept, UndoKeptUnverifiedItem
 		if serr := l.save(); serr != nil {
 			*errs = append(*errs, fmt.Errorf("omnpkg: checkpoint kept %s: %w", it.Ref, serr))
