@@ -589,6 +589,11 @@ func TestB6HostUpdateConfigS2APreservation(t *testing.T) {
 		f := newB6LiveHostFixture(t)
 		const secret = "https://synthetic.invalid/host-s2a-stored-webhook"
 		const extra = "synthetic-host-s2a-extra-value"
+		// CA178 D3 / Q39 A, C-2: settle the one writer's self-heal before
+		// freezing this fixture. The oracle below still permits only log_level
+		// to change, not another heal or typed serialization of the controls.
+		_, err := config.UpdateConfigFile(f.api.configPath(), nil)
+		require.NoError(t, err, "G1 fixture: settle the one writer's canonical healed layout")
 		var raw map[string]any
 		require.NoError(t, json.Unmarshal(b6HostRead(t, f.api.configPath()), &raw), "G1 fixture: decode actual config")
 		gateway, ok := raw["gateway"].(map[string]any)
