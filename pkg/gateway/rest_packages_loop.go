@@ -85,6 +85,14 @@ func (a *restAPI) planKindsWith(ctx context.Context, actor, op, mode, stagingDir
 func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, stagingDir string, agents map[string]string,
 	decisions map[string]omnpkg.Decision, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool,
 ) (*packageKinds, error) {
+	return a.planKindsOf(ctx, packageImportKinds(), actor, op, mode, stagingDir, agents, decisions, m, src, preview)
+}
+
+// planKindsOf is planKindsDecided over the given kinds only (a subset of the
+// import kinds, in their order).
+func (a *restAPI) planKindsOf(ctx context.Context, kinds []omnpkg.ItemKind, actor, op, mode, stagingDir string, agents map[string]string,
+	decisions map[string]omnpkg.Decision, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool,
+) (*packageKinds, error) {
 	plan := &omnpkg.ImportPlan{}
 	for ref, id := range agents {
 		plan.SetTarget(ref, id)
@@ -116,7 +124,7 @@ func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, staging
 	if stagingDir == "" {
 		defer k.close()
 	}
-	if err := omnpkg.PlanKindsInto(ctx, host, plan, packageImportKinds(), m.Elements, src, preview); err != nil {
+	if err := omnpkg.PlanKindsInto(ctx, host, plan, kinds, m.Elements, src, preview); err != nil {
 		k.close()
 		return nil, err
 	}
