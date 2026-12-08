@@ -57,13 +57,15 @@ func TestR3T8_LatchedTranscriptSaveFailureIsAnnouncedOnceAndNeverFailsTheRun(t *
 	// save failure is saved — the once-only announcement observed through
 	// what it saves. The row's text is the contract's catalogue sentence for
 	// code transcript_save_failed (LLMError.yaml x-user-messages, founder
-	// approved 2026-11-18), byte-exact opening.
+	// approved 2026-11-18), the whole catalogue sentence.
 	entries, err := al.GetSessionStore().ReadTranscript(sessionID)
 	require.NoError(t, err)
+	wantSaveNotice := UserMessageForCode(CodeTranscriptSaveFailed)
+	require.NotEmpty(t, wantSaveNotice, "R3-T8 instrument: transcript_save_failed has a catalogue sentence")
 	rows := 0
 	for _, e := range entries {
 		if e.Type == session.EntryTypeSystem && e.Status == "error" &&
-			strings.Contains(e.Content, "This turn finished, but I couldn't save its final state.") {
+			strings.Contains(e.Content, wantSaveNotice) {
 			rows++
 		}
 	}
