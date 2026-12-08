@@ -1,0 +1,4 @@
+{"level":"debug","component":"b5h-instrument","phase":"review","time":"2026-12-08T18:22:59Z","caller":"/workspace/wt/a-1094-int-1/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"capture","time":"2026-12-08T18:22:59Z","caller":"/workspace/wt/a-1094-int-1/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"scanner-upload-refusal","time":"2026-12-08T18:22:59Z","caller":"/workspace/wt/a-1094-int-1/pkg/logger/logger.go:504","message":"phase captured"}
+{"level":"debug","component":"b5h-instrument","phase":"final","time":"2026-12-08T18:23:00Z","caller":"/workspace/wt/a-1094-int-1/pkg/logger/logger.go:504","message":"phase captured"}
