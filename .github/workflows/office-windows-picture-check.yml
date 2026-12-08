@@ -9,7 +9,10 @@ name: Office Windows picture check
 #      browser (same tests).
 #   3. W8: the Windows-only preview tests (renderer sandbox and recovery) in
 #      pkg/preview.
-# It never skips: a missing test or a skipped test is red, like any failure.
+# The Verdict step is red on: a missing exit file, a nonzero exit, an empty or
+# missing log, a FAIL line, a SKIP line, "no tests to run", or no PASS line at
+# all. It does NOT pin the number of PASS lines: a single renamed or deleted
+# test is not caught. Expected counts: 7 platform tests, 3 W8 tests.
 #
 # Out of scope (founder choice C): the Windows picture check. The TestWinCheck_
 # tests and their file stay in the repo unchanged, but this workflow no longer
