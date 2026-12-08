@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -540,6 +541,22 @@ func resized[S ~[]E, E any](_ S, n int) S { return make(S, n) }
 type packageWarning struct {
 	Code, ElementSourceID, Message string
 	Items                          []string
+}
+
+// appendWarningsOnce appends add to dst, leaving out a rename warning
+// (skill_renamed, connector_renamed) equal in code and items to one already
+// there: a renamed skill is told once (B3S-16, CA ruling 187), whether the
+// kind's plan or an agent mapping reports it.
+func appendWarningsOnce(dst []packageWarning, add ...packageWarning) []packageWarning {
+	for _, w := range add {
+		if w.Code == omnpkg.WarnSkillRenamed || w.Code == omnpkg.WarnConnectorRenamed {
+			if slices.ContainsFunc(dst, func(d packageWarning) bool { return d.Code == w.Code && slices.Equal(d.Items, w.Items) }) {
+				continue
+			}
+		}
+		dst = append(dst, w)
+	}
+	return dst
 }
 
 func warningsFromEngine(ws []omnpkg.Warning) []packageWarning {

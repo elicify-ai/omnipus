@@ -344,6 +344,35 @@ func (u *packageUndoRun) decideAgent(g *packageUndoAgent) {
 	g.approved = live
 }
 
+// cascadeSessionMarks is marks plus, for each approved session part
+// agent:<id>/session:<sid> of the agent, an absent end when this undo's
+// workspace guard already marked the workspace part session:<sid> absent:
+// the workspace cascade removed that session, which belonged to the agent
+// alone, so its absence is this undo's own step, not a person's change
+// (U2a, U2f, D8-11, CA ruling 186). A session still live keeps the normal
+// comparison with its approved state. The marks are not written.
+func cascadeSessionMarks(id string, approved omnpkg.UndoParts, marks omnpkg.UndoMarks) omnpkg.UndoMarks {
+	prefix := packageAgentPart(id, "session:")
+	var out omnpkg.UndoMarks
+	for p := range approved {
+		sid, ok := strings.CutPrefix(p, prefix)
+		if !ok || !slices.Contains(marks[partSessionPrefix+sid], omnpkg.UndoEndAbsent) {
+			continue
+		}
+		if out == nil {
+			out = make(omnpkg.UndoMarks, len(marks)+1)
+			for k, v := range marks {
+				out[k] = v
+			}
+		}
+		out[p] = append(slices.Clone(out[p]), omnpkg.UndoEndAbsent)
+	}
+	if out == nil {
+		return marks
+	}
+	return out
+}
+
 // heldBy is the ref of a kept item that owner holds (holds_changed_item).
 func (u *packageUndoRun) heldBy(owner string) string {
 	for _, it := range u.loop.Items() {
@@ -442,7 +471,7 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("read agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
 		return
 	}
-	if u.settleAgent(g, omnpkg.CheckUndoParts(g.approved, guard.Marks, live, scope)) {
+	if u.settleAgent(g, omnpkg.CheckUndoParts(g.approved, cascadeSessionMarks(id, g.approved, guard.Marks), live, scope)) {
 		return
 	}
 	ends := make(map[string]string, len(live))

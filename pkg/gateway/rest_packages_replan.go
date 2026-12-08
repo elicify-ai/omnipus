@@ -242,7 +242,7 @@ func (p *packageApplyRun) replanPreview() (*gen.PackageImportPreview, error) {
 		// does not have yet.
 		needsWorkspace = true
 	}
-	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, nil)
+	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, p.kinds.planWarnings(), nil)
 	if err != nil {
 		return nil, err
 	}
