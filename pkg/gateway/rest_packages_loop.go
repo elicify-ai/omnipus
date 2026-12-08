@@ -353,6 +353,10 @@ func (k *packageKinds) joinTarget(sourceID, def string) string {
 	return def
 }
 
+// packageTargetChoicesMax is the most target_choices one wire row carries
+// (spec-b8 D8-1, "target_choices (at most 20)").
+const packageTargetChoicesMax = 20
+
 // packageItemRowWire is the generated row of an omnpkg row (contract
 // PackageItemRow); optional fields are set only when they carry a value.
 func packageItemRowWire(r omnpkg.ItemRow) gen.PackageItemRow {
@@ -423,11 +427,16 @@ func packageItemRowWire(r omnpkg.ItemRow) gen.PackageItemRow {
 		out.Files = &files
 	}
 	if len(r.TargetChoices) > 0 {
+		// D8-1 (spec-b8 B8-S-37, CA ruling 162): a row lists at most
+		// packageTargetChoicesMax choices, the first ones in the kind's
+		// order. The plan keeps every candidate, so a target picked beyond
+		// the shown ones stays valid.
+		shown := r.TargetChoices[:min(len(r.TargetChoices), packageTargetChoicesMax)]
 		choices := make([]struct {
 			Id   string `json:"id"`
 			Name string `json:"name"`
-		}, len(r.TargetChoices))
-		for i, c := range r.TargetChoices {
+		}, len(shown))
+		for i, c := range shown {
 			choices[i].Id, choices[i].Name = c.ID, c.Name
 		}
 		out.TargetChoices = &choices
