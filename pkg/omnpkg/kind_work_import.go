@@ -426,7 +426,7 @@ func copyPayload(w *os.File, payload PayloadSource, pkg string) (string, error) 
 // regular files at the same path are written over, kind_work_overwrite.go),
 // else merge, which only adds (Q2 A). The item follows its owner, never
 // matched alone (B6R table).
-func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (JournalItem, ItemRow, error) {
+func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow, preview bool) (JournalItem, ItemRow, error) {
 	ws, _, ok := splitOwned(el.SourceID)
 	ownerRef := ElementTypeWorkspace + ":" + ws
 	if !ok || (el.Owner != "" && el.Owner != ownerRef) {
@@ -471,8 +471,21 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 	it := JournalItem{
 		Ref: ref, Kind: el.Type, Target: target, Action: action, State: ItemStatePlanned,
 		Phase: PhaseBeforeAgents, Owner: ownerRef, OwnerTarget: target, Identity: identity,
-		Fingerprint: workItemFingerprint(set, action, over), Receipts: workReceiptsName(el.Type, ref),
+		Fingerprint: workItemFingerprint(set, action, over), Receipts: workReceiptsName(el.Type, ref) + "-" + identity,
 		Executable: set.executableRels(),
+	}
+	if !preview {
+		// W1: the receipt plan is written at Plan time, before the first
+		// side effect, as the memory kind does (CA ruling 173 addendum 6).
+		// The name carries the minted Identity, so a replan never reads an
+		// older plan.
+		entries, err := workPlanCandidates(h.Home(), target, set)
+		if err != nil {
+			return JournalItem{}, ItemRow{}, err
+		}
+		if err := run.Receipts(&it).Plan(entries); err != nil {
+			return JournalItem{}, ItemRow{}, err
+		}
 	}
 	row.Ref, row.Kind, row.SourceID, row.Owner, row.Action = ref, el.Type, el.SourceID, ownerRef, action
 	row.WorkspaceID, row.Bytes = target, el.Bytes
@@ -589,15 +602,6 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 	}
 
 	log := h.Run().Receipts(it)
-	planned, err := log.Planned()
-	if err != nil {
-		return err
-	}
-	if planned == nil {
-		if err = log.Plan(workCandidates(wsRoot, set)); err != nil {
-			return err
-		}
-	}
 	it.State = ItemStateApplying
 	if err = h.Checkpoint(it); err != nil {
 		return err
@@ -690,17 +694,40 @@ func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, pa
 	return nil
 }
 
+// workPlanCandidates opens the target's folder at Plan time for
+// workCandidates; a folder that is not there yet (add) or not a real folder
+// (refused at Write) has no path taken.
+func workPlanCandidates(home, target string, set workSet) ([]string, error) {
+	wsRoot, err := openWorkspaceDir(home, target)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errWorkCollision) {
+		return workCandidates(nil, set), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer wsRoot.Close()
+	return workCandidates(wsRoot, set), nil
+}
+
 // workCandidates is the plan of the ReceiptLog (W1, W5): the folders and
-// files not present when the step starts. Candidates, never proof.
+// files not present when the item is planned. Candidates, never proof. A nil
+// wsRoot has no path taken.
 func workCandidates(wsRoot *os.Root, set workSet) []string {
+	free := func(rel string) bool {
+		if wsRoot == nil {
+			return true
+		}
+		taken, err := pathTaken(wsRoot, path.Join("work", rel))
+		return err == nil && !taken
+	}
 	var out []string
 	for _, d := range set.dirs {
-		if taken, err := pathTaken(wsRoot, path.Join("work", d)); err == nil && !taken {
+		if free(d) {
 			out = append(out, workEntry(workEntryDir, "", d))
 		}
 	}
 	for _, f := range set.files {
-		if taken, err := pathTaken(wsRoot, path.Join("work", f.rel)); err == nil && !taken {
+		if free(f.rel) {
 			out = append(out, workEntry(workEntryFile, "", f.rel))
 		}
 	}
