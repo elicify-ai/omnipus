@@ -482,6 +482,23 @@ func (s *Store) CreateState(id string, agent *config.AgentConfig, soul string) (
 // persisted entity+SOUL state. The comparison and delete share one lock, so a
 // stale caller cannot delete a newer record between validation and removal.
 func (s *Store) DeleteState(id, expectedRevision string) (result MutationResult, err error) {
+	return s.DeleteStateGuarded(id, expectedRevision, nil)
+}
+
+// DeleteStateGuarded is DeleteState with beforeDelete run inside the same
+// hold of the agent's store lock, after the revision comparison and before
+// the record is removed, the pattern of RestoreExact's beforeWrite (person
+// undo U2a: check, marks and the delete cascade in one hold; CA ruling 197).
+// A stale revision refuses before beforeDelete runs. An error from
+// beforeDelete is returned (wrapped, errors.Is keeps matching) and the record
+// stays. A nil beforeDelete is DeleteState.
+//
+// Lock order: this store lock for id first; beforeDelete may then take only
+// locks that are never held while this lock is requested (the session store,
+// the task store, workspace LockID, the journal file). It must not take this
+// store's lock for id again (the lock is not reentrant): it reads the record
+// with PeekRevision or Get, which take no lock.
+func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete func() error) (result MutationResult, err error) {
 	result.PersistenceStatus = PersistenceNone
 	result.ActivationStatus = ActivationNotAttempted
 	if err = ValidateAgentID(id); err != nil {
@@ -504,6 +521,12 @@ func (s *Store) DeleteState(id, expectedRevision string) (result MutationResult,
 		result.Revision = current.Revision
 		if current.Revision != expectedRevision {
 			return fmt.Errorf("%w: expected %s, current %s", ErrRevisionConflict, expectedRevision, current.Revision)
+		}
+		if beforeDelete != nil {
+			if guardErr := beforeDelete(); guardErr != nil {
+				result.ErrorStage = "before_delete"
+				return guardErr
+			}
 		}
 		if removeErr := s.removeFile(entityPath); removeErr != nil {
 			result.PersistenceStatus = PersistenceNone

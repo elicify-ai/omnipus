@@ -192,10 +192,23 @@ func resolveTeam(h Host, b wsBundle, payload PayloadSource) (wsTeam, error) {
 		t.joiners = append(t.joiners, ref)
 		t.members = append(t.members, id)
 	}
+	// addWarning keeps the IDs in Items (for machines) and names the
+	// members by display name in the text (CA ruling 196 item 2).
 	addWarning := func(code string, items []string) {
-		if len(items) > 0 {
-			t.warnings = append(t.warnings, Warning{Code: code, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: items})
+		if len(items) == 0 {
+			return
 		}
+		var names []string
+		omnipus := false
+		for _, src := range items {
+			if code == WarnMemberNotAllowed && coreagent.CoreAgentID(src) == coreagent.IDOmnipus {
+				omnipus = true
+				continue
+			}
+			names = append(names, memberName(h, payload, src, builtin[src]))
+		}
+		t.warnings = append(t.warnings, Warning{Code: code, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: items,
+			Message: workspaceWarningMessage(code, names, omnipus)})
 	}
 	addWarning(WarnMemberNotAvailable, notAvail)
 	addWarning(WarnMemberNotAllowed, notAllowed)
@@ -259,7 +272,8 @@ func resolveTeam(h Host, b wsBundle, payload PayloadSource) (wsTeam, error) {
 		lines = append(lines, e)
 	}
 	if lowered {
-		t.warnings = append(t.warnings, Warning{Code: WarnDelegationDepthLowered, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: []string{strconv.Itoa(ceiling)}})
+		t.warnings = append(t.warnings, Warning{Code: WarnDelegationDepthLowered, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: []string{strconv.Itoa(ceiling)},
+			Message: delegationDepthMessage(ceiling)})
 	}
 	team := map[string]bool{}
 	for _, id := range t.members {
@@ -852,3 +866,95 @@ func (workspaceKind) Present(_ context.Context, h Host, it JournalItem) (bool, e
 
 // Publish is a no-op: Write publishes (B6 kind table).
 func (workspaceKind) Publish(context.Context, Host, *JournalItem) error { return nil }
+
+// workspaceWarningMessage is the plain text of a workspace member warning
+// (CA rulings 191 item 1 and 196 item 2; texts of spec-b6 "Warnings"): it
+// names the team members by display name (memberName); the warning's items
+// keep their IDs for machines. Omnipus left out as not allowed gets its own
+// sentence (spec-b6: "Omnipus is a member only of your default workspace.").
+func workspaceWarningMessage(code string, names []string, omnipus bool) string {
+	list := nameList(names)
+	verb, they, their := "are", "they are", "their"
+	if len(names) == 1 {
+		verb, they, their = "is", "it is", "its"
+	}
+	switch code {
+	case WarnMemberNotAvailable:
+		return list + " " + verb + " not on this install, so " + they + " left out with " + their + " delegation lines."
+	case WarnMemberNotAllowed:
+		var out []string
+		if omnipus {
+			out = append(out, "Omnipus is a member only of your default workspace.")
+		}
+		if len(names) > 0 {
+			out = append(out, list+" can't be a member of this workspace, so "+they+" left out with "+their+
+				" delegation lines.")
+		}
+		return strings.Join(out, " ")
+	case WarnMemberUnaccounted:
+		return list + " " + verb + " not part of this import, so " + they + " left out with " + their + " delegation lines."
+	case WarnHeartbeatsOff:
+		return "Heartbeats are off for " + list + ". Turn them on in the Team panel."
+	}
+	return ""
+}
+
+// delegationDepthMessage is the text of delegation_depth_lowered (spec-b6
+// "Warnings"), with "1 step" or "N steps".
+func delegationDepthMessage(ceiling int) string {
+	steps := strconv.Itoa(ceiling) + " steps"
+	if ceiling == 1 {
+		steps = "1 step"
+	}
+	return "Some delegation lines go deeper than this install allows, so they now stop after " + steps + "."
+}
+
+// maxWarningNames is how many names a member warning text lists; the rest
+// are counted ("and 3 more").
+const maxWarningNames = 5
+
+// nameList joins names for a sentence: "A", "A and B", "A, B and C", and
+// past maxWarningNames "A, B, C, D, E and 3 more".
+func nameList(names []string) string {
+	if len(names) > maxWarningNames {
+		return strings.Join(names[:maxWarningNames], ", ") + " and " + strconv.Itoa(len(names)-maxWarningNames) + " more"
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// memberName is the display name of core_team member src for a warning
+// text: a built-in by its name in this install's agent list, else by its
+// shipped name; another member by the name in its bundled agent record;
+// the ID when no name is found.
+func memberName(h Host, payload PayloadSource, src string, builtin bool) string {
+	if builtin {
+		if cfg := h.RunningConfig(); cfg != nil {
+			for i := range cfg.Agents.List {
+				if cfg.Agents.List[i].ID == src && strings.TrimSpace(cfg.Agents.List[i].Name) != "" {
+					return cfg.Agents.List[i].Name
+				}
+			}
+		}
+		if ca := coreagent.ByID(coreagent.CoreAgentID(src)); ca != nil && ca.Name != "" {
+			return ca.Name
+		}
+		return src
+	}
+	if payload != nil {
+		if raw, err := readCapped(payload, agentRecordPath(src), workspaceMetaMaxBytes, false); err == nil && len(raw) > 0 {
+			var rec struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(raw, &rec) == nil && strings.TrimSpace(rec.Name) != "" {
+				return rec.Name
+			}
+		}
+	}
+	return src
+}
