@@ -16,6 +16,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CaretDown, CaretRight, Plus, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
+import { fetchAgents, type Agent } from '@/lib/api'
 import { createPackageExportPlan, getPackageCatalog, packageErrorAgentId, packageErrorMessage, packageErrorText, type PackageCatalog } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
@@ -28,7 +29,8 @@ import { SearchField } from '@/components/ui/search-field'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { BusyNotice, InlineError, StepHeading } from './shared'
 import { EXPORT_PICK_TEXT, showMoreText } from './ExportPickScreen'
-import { canExport, startSelection, toRequest, type ExportSelection } from './exportSelection'
+import { canExport, startSelection, toRequest, type ExportSelection, type PreselectProblem } from './exportSelection'
+import { isBuiltInAgent } from './ExportChooseStep'
 import {
   MAX_CHOSEN,
   addBack,
@@ -127,6 +129,20 @@ export interface ExportChosenScreenProps {
 function kindWord(catalog: PackageCatalog, kind: string): string {
   const one = catalog.kinds.find((k) => k.kind === kind)?.label_one ?? kind
   return one.charAt(0).toUpperCase() + one.slice(1)
+}
+
+/**
+ * The notice for a preselect that cannot be used (CA rulings 193 and 194).
+ * Null while the agents list that decides an absent agent is still loading.
+ */
+function preselectNotice(problem: PreselectProblem | undefined, agents: Agent[] | undefined, agentsFailed: boolean): string | null {
+  if (problem?.kind === 'refused') return problem.reason ?? EXPORT_PICK_TEXT.preselectGone
+  if (problem?.kind !== 'absent_agent') return EXPORT_PICK_TEXT.preselectGone
+  // The agents list could not be read: nothing tells built-in from deleted, so the generic notice.
+  if (agentsFailed) return EXPORT_PICK_TEXT.preselectGone
+  if (!agents) return null
+  const agent = agents.find((a) => a.id === problem.id)
+  return agent && isBuiltInAgent(agent) ? packageErrorText.core_agent_not_exportable : packageErrorText.agent_not_found
 }
 
 function TypeIcon({ kind }: { kind: string }) {
@@ -352,6 +368,9 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
   // Only the catalog's own rows: no memory row is made up on the page (CA ruling 83 C-4).
   const catalog = catalogQuery.data
   const start = useMemo(() => (catalog ? startSelection(catalog, { preselect }) : undefined), [catalog, preselect])
+  // The app's agents query, read only for a preselected agent the catalog does not list (CA ruling 194).
+  const absentAgent = start?.preselectProblem?.kind === 'absent_agent' && !initialSelection
+  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, enabled: absentAgent })
 
   // null until the person changes something: until then the entry point's start state.
   const [chosen, setChosen] = useState<ExportSelection | null>(initialSelection ?? null)
@@ -397,6 +416,8 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
   const exportable = canExport(cat, sel)
   const roots = sel.roots.map((ref) => cat.items.find((i) => i.ref === ref)).filter((i): i is PackageCatalog['items'][number] => i !== undefined)
 
+  const preselectText = preselectNotice(start.preselectProblem, agentsQuery.data, agentsQuery.isError)
+
   // The refusal text; an answer that names one agent (details.agent_id) is
   // prefixed with that agent's name (B2A-03, B2-S-007), as on the old Choose step.
   let refusalText: string | null = null
@@ -421,10 +442,9 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
           <CalloutDescription>{notice}</CalloutDescription>
         </Callout>
       )}
-      {start.preselectMissing && !initialSelection && (
+      {start.preselectMissing && !initialSelection && preselectText !== null && (
         <Callout variant="info">
-          {/* A built-in agent is still on this install: it gets the B1 built-in refusal, not the gone notice (B7U-12). */}
-          <CalloutDescription>{start.preselectBuiltIn ? packageErrorText.core_agent_not_exportable : EXPORT_PICK_TEXT.preselectGone}</CalloutDescription>
+          <CalloutDescription>{preselectText}</CalloutDescription>
         </Callout>
       )}
       <div className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-medium)] border border-[var(--color-border)] p-[var(--space-3)]">
