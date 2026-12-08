@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +23,7 @@ import (
 // (decision OF is Linux-scoped) and this is an ordinary staging folder.
 func functionalOwnFolder(t *testing.T) string {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	resolved, err := filepath.EvalSymlinks(self)

@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +34,7 @@ import (
 // the command resolves).
 func t130CmdWorld(t *testing.T) (base, own string) {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	resolved, err := filepath.EvalSymlinks(self)

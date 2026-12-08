@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,6 +27,7 @@ func init() {
 
 func rendererDoctorComponent(t *testing.T, home string, kind component.Kind) (string, string) {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	// §3.9 fixture move (sanctioned): the doctor's resolver program path is
 	// the default (the running program), so a Linux doctor judges the
 	// recorded root against that own folder; the fixture root lives inside

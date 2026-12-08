@@ -34,12 +34,14 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
 // t130OwnFolder returns the default program path's OWN, creating it.
 func t130OwnFolder(t *testing.T) string {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	resolved, err := filepath.EvalSymlinks(self)

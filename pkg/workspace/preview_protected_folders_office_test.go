@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +46,7 @@ func officeProtectedMount(t *testing.T, target, home string) {
 // Assertions are untouched; only the fixture roots relocate.
 func t89OwnFolder(t *testing.T) string {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	resolved, err := filepath.EvalSymlinks(self)
