@@ -174,7 +174,28 @@ type packageRecoveryOps struct {
 	sessions func() (systools.AgentSessionStore, error)
 }
 
-var _ omnpkg.RecoveryHosts = (*packageRecoveryOps)(nil)
+var (
+	_ omnpkg.RecoveryHosts       = (*packageRecoveryOps)(nil)
+	_ omnpkg.AgentGuardedRemover = (*packageRecoveryOps)(nil)
+)
+
+// RemoveAgentGuarded is omnpkg.AgentGuardedRemover for start-up recovery of a
+// person undo (CA rulings 196 item 3, 197): the live undo's one-hold removal
+// (removeAgentGuarded) with the shared session store. No session runs before
+// the roster, so none is stopped.
+func (o *packageRecoveryOps) RemoveAgentGuarded(agentID, revision string, check func(live omnpkg.UndoParts) error) error {
+	if err := agentstore.ValidateAgentID(agentID); err != nil {
+		return err
+	}
+	if o.sessions == nil {
+		return errors.New("no session store for removing an agent under the undo guard")
+	}
+	store, err := o.sessions()
+	if err != nil {
+		return fmt.Errorf("open the shared session store: %w", err)
+	}
+	return removeAgentGuarded(o.home, store, nil, agentID, revision, check)
+}
 
 // HostFor is the Host for the undo of the journal in dir (CA ruling 116):
 // the Host deps of o with dir as the journal folder and one new RunContext.

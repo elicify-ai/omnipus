@@ -1317,6 +1317,31 @@ func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions Agent
 		return res
 	}
 
+	runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, &res)
+
+	// FR-037: if any owned-data cleanup step failed, STOP — the record must
+	// remain VISIBLE so the same Delete can retry, and the result must say the
+	// agent is only partly deleted rather than claim success.
+	if len(res.Warnings) > 0 {
+		res.CleanupFailed = true
+		return res
+	}
+
+	// Step 3 (LAST): remove the authoritative entity record and any SOUL bytes
+	// it owns. Unrelated files in the agent home are deliberately preserved;
+	// DeleteState removes only the entity and applicable SOUL bytes owned by
+	// this resource.
+	res.Deletion, res.DeletionErr = agentstore.New(omnipusHome).DeleteState(agentID, revision)
+	return res
+}
+
+// runAgentDeleteCleanup runs the cleanup steps of the delete cascade, in
+// order, into res: the agent's own sessions (stopped first), its task
+// assignments, its workspace references and its end-of-chat summary files.
+// A failed step is a warning in res.Warnings; it never touches the record.
+// RunAgentDeleteCascade and RunAgentDeleteCascadeGuarded share it, so the two
+// cannot drift on the order.
+func runAgentDeleteCleanup(omnipusHome, agentID string, sessions AgentSessionStore, stopSession func(sessionID string) string, res *AgentDeleteCascadeResult) {
 	// Step 1a: delete every session in the SHARED session store
 	// ($OMNIPUS_HOME/sessions/) that belongs SOLELY to this agent, together
 	// with its uploads. See cascadeDeleteAgentSessions's doc comment for why a
@@ -1349,20 +1374,51 @@ func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions Agent
 	// directory and never a claimed success.
 	w = cascadeDeleteAgentCarryForwardFiles(omnipusHome, agentID)
 	res.Warnings = append(res.Warnings, w...)
+}
 
-	// FR-037: if any owned-data cleanup step failed, STOP — the record must
-	// remain VISIBLE so the same Delete can retry, and the result must say the
-	// agent is only partly deleted rather than claim success.
-	if len(res.Warnings) > 0 {
-		res.CleanupFailed = true
+// errAgentDeleteCleanupFailed stops DeleteStateGuarded when a cleanup step of
+// the guarded cascade left a warning: the record stays for a retry (FR-037).
+var errAgentDeleteCleanupFailed = errors.New("agent delete cleanup failed")
+
+// RunAgentDeleteCascadeGuarded is RunAgentDeleteCascade in ONE hold of the
+// agent store lock (person undo U2a, CA ruling 197): inside
+// agentstore.DeleteStateGuarded, after the revision comparison, it calls
+// check (the undo's read of the live parts, comparison and marks), then the
+// same cleanup steps (runAgentDeleteCleanup), then removes the record. A
+// stale revision returns agentstore.ErrRevisionConflict before check runs; an
+// error from check is DeletionErr with nothing removed; a cleanup warning
+// keeps the record (CleanupFailed, Deletion and DeletionErr zero).
+//
+// Lock order (one direction only, so no cycle): the agent store lock for
+// agentID (entity mutex and sidecar flock) first; then, one at a time and
+// each released before the next, the session store (list, Stop,
+// DeleteSession), the task store (per-task Update), workspace LockID(wsID)
+// per workspace (core_team and delegation edges) and plain files (summaries,
+// and the undo journal written by check). None of those paths takes an agent
+// store lock while it holds its own, and the cleanup reads agent records only
+// through lock-free reads (PeekRevision, Get). Stop waits for a running turn
+// of the agent for a bounded time (AwaitStoppedTurns): a turn that blocks on
+// this agent's store lock meanwhile is reported still running, the cleanup
+// fails, the record stays, and the turn goes on once the hold ends.
+func RunAgentDeleteCascadeGuarded(omnipusHome, agentID, revision string, sessions AgentSessionStore, stopSession func(sessionID string) string, check func() error) AgentDeleteCascadeResult {
+	res := AgentDeleteCascadeResult{Warnings: make([]string, 0, 3)}
+	deletion, err := agentstore.New(omnipusHome).DeleteStateGuarded(agentID, revision, func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
+		runAgentDeleteCleanup(omnipusHome, agentID, sessions, stopSession, &res)
+		if len(res.Warnings) > 0 {
+			res.CleanupFailed = true
+			return errAgentDeleteCleanupFailed
+		}
+		return nil
+	})
+	if res.CleanupFailed {
 		return res
 	}
-
-	// Step 3 (LAST): remove the authoritative entity record and any SOUL bytes
-	// it owns. Unrelated files in the agent home are deliberately preserved;
-	// DeleteState removes only the entity and applicable SOUL bytes owned by
-	// this resource.
-	res.Deletion, res.DeletionErr = agentstore.New(omnipusHome).DeleteState(agentID, revision)
+	res.Deletion, res.DeletionErr = deletion, err
 	return res
 }
 
