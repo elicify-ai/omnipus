@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // agentFieldRule is what Replace does with one stored agent field (B8R-08a).
@@ -32,8 +33,9 @@ const (
 	// agentFieldUnion keeps every target entry and adds the bundle's missing
 	// ones (skills by skill key, MCP assignments by server id).
 	agentFieldUnion
-	// agentFieldTighten accepts a bundle tool policy only when no tool's
-	// effective policy gets less restrictive (target-relative, B8R-08a).
+	// agentFieldTighten accepts a bundle tool or skill policy only when no
+	// tool's or skill's effective policy gets less restrictive
+	// (target-relative, B8R-08a; skills by CA ruling 175 line 6).
 	agentFieldTighten
 )
 
@@ -73,6 +75,7 @@ var agentFieldRules = map[string]agentFieldRule{
 	"skills":                           agentFieldUnion,
 	"tools.mcp.servers":                agentFieldUnion,
 	"tools.builtin.policies":           agentFieldTighten,
+	"tools.skills.policies":            agentFieldTighten,
 }
 
 // Agent match reasons (B8R-08b): why a live agent with the bundle agent's
@@ -175,6 +178,12 @@ func replaceAgentRecord(target, bundle config.AgentConfig, present map[string]an
 				return config.AgentConfig{}, unionErr
 			}
 		case agentFieldTighten:
+			if key == agentSkillPoliciesField {
+				if policies, changed := tightenSkillPolicies(target, bundle); changed {
+					setPath(out, key, policies)
+				}
+				continue
+			}
 			policies, tightenErr := tightenPolicies(target, bundle, effective, tools)
 			if tightenErr != nil {
 				return config.AgentConfig{}, tightenErr
@@ -508,4 +517,88 @@ func policyLoosens(current, candidate map[string]config.ToolPolicy, names []stri
 		}
 	}
 	return false, nil
+}
+
+// agentSkillPoliciesField is the stored path of the agent's own skill
+// permissions (config.AgentSkillsCfg).
+const agentSkillPoliciesField = "tools.skills.policies"
+
+// tightenSkillPolicies is the target-relative tighten rule for the agent's
+// skill permissions (CA ruling 175 line 6, the B8R-08a tool-policy rule): the
+// bundle's entries, sorted by key, are tried one at a time against the
+// target's current map; an entry is accepted only if no skill's effective
+// permission gets less restrictive (deny over ask over allow), else it is
+// dropped. Target-only entries are kept; an entry whose value is not allow,
+// ask or deny is dropped. The effective permission is the one skill
+// resolver, tools.ResolveSkillDecision (no third layer), read with the
+// global value at its loosest (allow, which is also the God Mode floor): the
+// agent value is then the whole permission layer, so an entry accepted here
+// loosens no skill under any global value the install has now or later.
+// changed is false when the result equals the target's map; the caller then
+// leaves the stored field exactly as it was.
+func tightenSkillPolicies(target, bundle config.AgentConfig) (policies map[string]config.ToolPolicy, changed bool) {
+	current := map[string]config.ToolPolicy{}
+	if target.Tools != nil && target.Tools.Skills != nil {
+		for k, v := range target.Tools.Skills.Policies {
+			current[k] = v
+		}
+	}
+	if bundle.Tools == nil || bundle.Tools.Skills == nil || len(bundle.Tools.Skills.Policies) == 0 {
+		return current, false
+	}
+	incoming := bundle.Tools.Skills.Policies
+	keys := make([]string, 0, len(incoming))
+	for k := range incoming {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		val := incoming[key]
+		if _, valid := policyRank(string(val)); !valid || key == "" {
+			continue
+		}
+		if have, has := current[key]; has && have == val {
+			continue
+		}
+		candidate := make(map[string]config.ToolPolicy, len(current)+1)
+		for k, v := range current {
+			candidate[k] = v
+		}
+		candidate[key] = val
+		if skillPolicyLoosens(current, candidate) {
+			continue
+		}
+		current, changed = candidate, true
+	}
+	return current, changed
+}
+
+// skillPolicyLoosens reports whether any skill's effective permission under
+// candidate is less restrictive than under current. Skill keys are looked up
+// exactly (tools.SkillPolicyValues), so only keys in either map can differ.
+func skillPolicyLoosens(current, candidate map[string]config.ToolPolicy) bool {
+	for _, m := range []map[string]config.ToolPolicy{current, candidate} {
+		for key := range m {
+			if skillPermissionRank(key, current[key]) > skillPermissionRank(key, candidate[key]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// skillPermissionRank is the restriction rank (allow 0, ask 1, deny 2) of the
+// skill resolver's outcome for an agent value over the loosest global value.
+func skillPermissionRank(key string, agent config.ToolPolicy) int {
+	d := tools.ResolveSkillDecision(tools.SkillDecisionInput{
+		Key: key, Granted: true, Verified: true,
+		Global: config.ToolPolicyAllow, Agent: agent,
+	})
+	switch {
+	case d.Outcome == tools.SkillOutcomeDeny:
+		return 2
+	case d.PermissionOpen:
+		return 1
+	}
+	return 0
 }
