@@ -620,7 +620,8 @@ func (k connectorKind) Plan(_ context.Context, h Host, els []ManifestElement, pa
 			row.SecretNames = append(ConnectorSecretNames(p.rec), removed...)
 			row.Details = []string{connectorDetailAdded}
 			if row.Renamed {
-				kp.Warnings = append(kp.Warnings, Warning{Code: WarnConnectorRenamed, Ref: ref, Items: []string{p.rec.Name, final}})
+				kp.Warnings = append(kp.Warnings, Warning{Code: WarnConnectorRenamed, Ref: ref, Items: []string{p.rec.Name, final},
+					Message: connectorRenamedMessage(p.rec.Name, final)})
 			}
 		case ItemActionReplace:
 			live := alloc.servers[m.Target]
@@ -1230,3 +1231,9 @@ var (
 	_ BatchWriter   = connectorKind{}
 	_ ChangeChecker = connectorKind{}
 )
+
+// connectorRenamedMessage is the text of connector_renamed (CA ruling 191
+// item 1).
+func connectorRenamedMessage(name, final string) string {
+	return "A connector named \"" + name + "\" already exists here, so this one is added as \"" + final + "\"."
+}

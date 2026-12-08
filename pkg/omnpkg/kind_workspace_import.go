@@ -194,7 +194,8 @@ func resolveTeam(h Host, b wsBundle, payload PayloadSource) (wsTeam, error) {
 	}
 	addWarning := func(code string, items []string) {
 		if len(items) > 0 {
-			t.warnings = append(t.warnings, Warning{Code: code, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: items})
+			t.warnings = append(t.warnings, Warning{Code: code, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: items,
+				Message: workspaceWarningMessage(code, len(items), 0)})
 		}
 	}
 	addWarning(WarnMemberNotAvailable, notAvail)
@@ -259,7 +260,8 @@ func resolveTeam(h Host, b wsBundle, payload PayloadSource) (wsTeam, error) {
 		lines = append(lines, e)
 	}
 	if lowered {
-		t.warnings = append(t.warnings, Warning{Code: WarnDelegationDepthLowered, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: []string{strconv.Itoa(ceiling)}})
+		t.warnings = append(t.warnings, Warning{Code: WarnDelegationDepthLowered, ElementSourceID: b.el.SourceID, Ref: b.ref, Items: []string{strconv.Itoa(ceiling)},
+			Message: workspaceWarningMessage(WarnDelegationDepthLowered, 0, ceiling)})
 	}
 	team := map[string]bool{}
 	for _, id := range t.members {
@@ -852,3 +854,37 @@ func (workspaceKind) Present(_ context.Context, h Host, it JournalItem) (bool, e
 
 // Publish is a no-op: Write publishes (B6 kind table).
 func (workspaceKind) Publish(context.Context, Host, *JournalItem) error { return nil }
+
+// workspaceWarningMessage is the plain text of a workspace plan warning (CA
+// ruling 191 item 1; texts after spec-b6 "Warnings"): n is the number of
+// team members the warning lists, ceiling the depth delegation lines now
+// stop at. The names are the warning's items.
+func workspaceWarningMessage(code string, n, ceiling int) string {
+	members, they, their := strconv.Itoa(n)+" team members are", "they are", "their"
+	if n == 1 {
+		members, they, their = "1 team member is", "it is", "its"
+	}
+	switch code {
+	case WarnMemberNotAvailable:
+		return members + " not on this install, so " + they + " left out with " + their + " delegation lines."
+	case WarnMemberNotAllowed:
+		return members + " not allowed on the team of this workspace, so " + they + " left out with " + their +
+			" delegation lines."
+	case WarnMemberUnaccounted:
+		return members + " not part of this import, so " + they + " left out with " + their + " delegation lines."
+	case WarnHeartbeatsOff:
+		return "Heartbeats arrive turned off for " + strconv.Itoa(n) + " team " + pluralMember(n) +
+			". Turn them on in the Team panel."
+	case WarnDelegationDepthLowered:
+		return "Some delegation lines go deeper than this install allows, so they now stop after " +
+			strconv.Itoa(ceiling) + " steps."
+	}
+	return ""
+}
+
+func pluralMember(n int) string {
+	if n == 1 {
+		return "member"
+	}
+	return "members"
+}

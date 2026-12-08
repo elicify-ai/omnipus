@@ -258,7 +258,8 @@ func (k skillKind) Plan(_ context.Context, h Host, els []ManifestElement, payloa
 				row.TargetID, row.TargetName, row.ProposedName = m.Target, m.Target, m.Target
 				row.Details = []string{skillDetailMerged}
 				if skills.PackageRevision(ps.files) != parts[skills.SkillPartRevision] {
-					kp.Warnings = append(kp.Warnings, Warning{Code: skillWarnKeptYours, Ref: ref, Items: []string{m.Target}})
+					kp.Warnings = append(kp.Warnings, Warning{Code: skillWarnKeptYours, Ref: ref, Items: []string{m.Target},
+						Message: skillKeptYoursMessage(m.Target)})
 				}
 			}
 			it.Action, row.Action = m.Action, m.Action
@@ -280,7 +281,8 @@ func (k skillKind) Plan(_ context.Context, h Host, els []ManifestElement, payloa
 			row.ProposedName, row.Renamed = final, final != ps.el.SourceID
 			if row.Renamed {
 				row.Details = append(row.Details, skillDetailRenamed)
-				kp.Warnings = append(kp.Warnings, Warning{Code: WarnSkillRenamed, Ref: ref, Items: []string{ps.el.SourceID, final}})
+				kp.Warnings = append(kp.Warnings, Warning{Code: WarnSkillRenamed, Ref: ref, Items: []string{ps.el.SourceID, final},
+					Message: skillRenamedMessage(ps.el.SourceID, final)})
 			}
 			if detail != "" {
 				row.Details = append(row.Details, detail)
@@ -788,3 +790,15 @@ func (skillKind) Changed(_ context.Context, h Host, it JournalItem) (bool, strin
 }
 
 var _ ChangeChecker = skillKind{}
+
+// skillRenamedMessage is the text of skill_renamed (CA ruling 191 item 1).
+func skillRenamedMessage(name, final string) string {
+	return "A skill named \"" + name + "\" is already installed here, so this one is added as \"" + final +
+		"\". The imported agents use \"" + final + "\"."
+}
+
+// skillKeptYoursMessage is the text of skill_kept_yours (CA ruling 191 item 1).
+func skillKeptYoursMessage(name string) string {
+	return "The skill \"" + name + "\" installed here differs from the one in the package. It is kept as it is, " +
+		"and the imported agents use it."
+}
