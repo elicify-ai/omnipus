@@ -229,7 +229,10 @@ func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops R
 		// a done import whose closing failed) and the error kind only.
 		ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, recoveryFailedMessage(err), RecoveryLeftovers(j.Items))
 	}
-	if len(j.Items) > 0 {
+	if len(j.Items) > 0 || j.UndoPolicy == UndoPerson {
+		// A person undo is never finished forward: it continues through
+		// recoverItems and the per-agent check of rollbackAgents, also when
+		// no item of another kind was kept (CA ruling 191 item 3, S-22d).
 		// spec-base "item-only journals are valid": a version-2 journal of
 		// other kinds may name no agent. A journal with items is decided by
 		// its state and its items, never by agent publication alone (CA
@@ -274,7 +277,7 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
-	rollbackAgents(dir, stagingID, j, published, RecoveryRolledBackMessage, ops, rep, fail)
+	rollbackAgents(dir, stagingID, &j, published, RecoveryRolledBackMessage, ops, rep, fail)
 }
 
 // agentsPublished asks the store, for each agent ID in order, whether it is
@@ -296,8 +299,11 @@ func agentsPublished(ids []string, ops RecoveryOps, fail func(error)) (published
 // order (published[i] says whether ids[i] is published), continuing past
 // failures; then the journal is closed as rolled_back with the audit
 // message given. recoverItems also runs it for a journal with items once the
-// items are undone (CA ruling 166).
-func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, message string, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+// items are undone (CA ruling 166). For a person undo each agent first
+// passes personAgentStep, the same per-agent check as the live undo (CA
+// ruling 191 item 3, S-22d); an agent it keeps is not removed. j holds the
+// kept agents and the marks written.
+func rollbackAgents(dir, stagingID string, j *JournalFile, published []bool, message string, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	ids := j.IDs()
 	pendingIDs, err := ops.PendingIDs()
 	if err != nil {
@@ -311,6 +317,16 @@ func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, mess
 	var errs []error
 	for i := len(ids) - 1; i >= 0; i-- {
 		id := ids[i]
+		if j.UndoPolicy == UndoPerson {
+			remove, err := personAgentStep(dir, j, id, published[i], ops)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("undo check of agent %s: %w", id, err))
+				continue
+			}
+			if !remove {
+				continue
+			}
+		}
 		if published[i] {
 			remover, ok := ops.(PublishedRemover)
 			if !ok {
@@ -334,7 +350,7 @@ func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, mess
 		fail(errors.Join(errs...))
 		return
 	}
-	finishJournal(dir, stagingID, j, JournalRolledBack, message, ops, rep)
+	finishJournal(dir, stagingID, *j, JournalRolledBack, message, ops, rep)
 	rep.RolledBack = append(rep.RolledBack, stagingID)
 }
 
@@ -444,7 +460,7 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 			return
 		}
 	}
-	rollbackAgents(dir, stagingID, *j, published, rolledBack, ops, rep, fail)
+	rollbackAgents(dir, stagingID, j, published, rolledBack, ops, rep, fail)
 }
 
 // keepRecovered closes a complete import as done (K5). A journal of one agent
