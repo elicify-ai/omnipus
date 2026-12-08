@@ -51,10 +51,11 @@ func b8RunPostDigestPhase(t *testing.T, phase int, changed bool) {
 	var decisions []gen.PackageImportDecision
 	if phase >= 40 {
 		mode = "merge"
-		// Merge normally skips an existing skill; explicitly replace it so the
-		// later-phase rollback has a real earlier owned write to restore.
-		target := "b8-notes"
-		decisions = []gen.PackageImportDecision{{Ref: "skill:B8-Notes", Action: "replace", TargetId: &target}}
+		// CA181: Merge permits merge/add, not replace. Keep the person's skill
+		// under a non-clashing slug so the import owns a real earlier addition.
+		personSkill := filepath.Join(f.api.homePath, "skills", "b8-person-notes")
+		require.NoError(t, os.Rename(oldSkill, personSkill))
+		oldSkill = personSkill
 	}
 	order := omnpkg.OrderWorkspace - 1
 	if phase == 10 {
@@ -99,7 +100,11 @@ func b8RunPostDigestPhase(t *testing.T, phase int, changed bool) {
 	require.Equal(t, mode, string(workspaceRow.Action))
 	require.NotNil(t, workspaceRow.TargetId)
 	require.Equal(t, f.ws, *workspaceRow.TargetId)
-	require.Equal(t, "replace", string(skillRow.Action), "fixture must own a real earlier skill replacement")
+	if phase >= 40 {
+		require.Equal(t, "add", string(skillRow.Action), "fixture must own a real earlier skill addition")
+	} else {
+		require.Equal(t, "replace", string(skillRow.Action), "fixture must own a real earlier skill replacement")
+	}
 	got := b8Apply(t, f, f.first, mode, preview.PlanDigest, decisions)
 	require.Equal(t, 1, observed, "the row must execute past digest verification")
 	if !changed {

@@ -41,7 +41,11 @@ func b8ExtendedBundle(t *testing.T, ids, names []string, extra ...b8BundleElemen
 			files[path] = map[string]any{"sha256": sha256hex(body), "size": len(body)}
 			size += len(body)
 		}
-		row := map[string]any{"type": el.Type, "schema": 1, "source_id": el.SourceID, "name": el.Name, "files": paths, "bytes": size}
+		ref := el.Ref
+		if ref == "" {
+			ref = el.Type + ":" + el.SourceID
+		}
+		row := map[string]any{"ref": ref, "type": el.Type, "schema": 1, "source_id": el.SourceID, "name": el.Name, "files": paths, "bytes": size}
 		if el.Owner != "" {
 			row["owner"] = el.Owner
 		}
