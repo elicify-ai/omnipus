@@ -5,9 +5,11 @@ package omnpkg_test
 // Oracle: spec-b5-memory.md B5-19, B5-09/11/14/16/17/18; DB5-1 rows 9/10,
 // DB5-2 row 9, DB5-3. No expected values are copied from a product run.
 // This is an engine integration test, not a claim about HTTP/audit rendering.
-// The unexported gateway part is a separate, deliberately failing subtest.
+// The gateway companion TestB5GatewayMemorySideChannels covers real HTTP and
+// audit rendering. This file retains the live whole-flow IN_OPEN instruments.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -364,8 +366,38 @@ func TestB5HMemorySideChannels(t *testing.T) {
 		f.check("upload-refusal")
 	})
 
-	t.Run("gateway_audit_and_HTTP_error_answers_BLOCKED", func(t *testing.T) {
-		t.Fatal("BLOCKED: real gateway package audit entries and HTTP error/result answers cannot be observed through the exported omnpkg Host/ImportLoop API — required by B5-19/DB5-3. restAPI.packageAuditDetails, packageApplyRun.undo and writePackageErr are gateway-internal; packages_undo_unverified_fixture_test.go is absent on 3d6ca4407. Need a gateway-package test fixture handed the real memory kind (or an exported handler/audit observer seam); do not substitute a test-written audit entry or synthesized HTTP answer. Engine capture/upload/preview/result/disk-journal/log/no-open and partial-note undo are separate subtests above")
+	t.Run("scanner_failure_is_value_free_through_real_upload_Check", func(t *testing.T) {
+		f := b5hPrepare(t)
+		dec := decodePackagePlain(t, f.bundle)
+		name := b5hPrefix + "memories/a.md"
+		// An oversized front-matter line reaches the quiet parser through Check;
+		// the archive stays valid, so no unrelated checksum error can pass this.
+		oldSize := len(dec.Payload[name])
+		dec.Payload[name] = bytes.Replace(dec.Payload[name], []byte("---\n"),
+			[]byte("---\nprivate_line: CANARY_CONF"+strings.Repeat("x", bufio.MaxScanTokenSize+1)+"\n"), 1)
+		f.manifest.Files[name] = omnpkg.FileInfo{SHA256: sha256hex(dec.Payload[name]), Size: int64(len(dec.Payload[name]))}
+		for i := range f.manifest.Elements {
+			if f.manifest.Elements[i].Type == omnpkg.ElementTypeAgentMemory {
+				f.manifest.Elements[i].Bytes += int64(len(dec.Payload[name]) - oldSize)
+			}
+		}
+		payload := map[string][]byte{}
+		for path, raw := range dec.Payload {
+			if path != "manifest.json" {
+				payload[path] = raw
+			}
+		}
+		body := buildPackage(t, f.manifest, payload)
+		up, err := omnpkg.StageUpload(context.Background(), bytes.NewReader(body), f.target.dir,
+			omnpkg.StageOptions{ContentLength: int64(len(body)), Ledger: omnpkg.NewDiskLedger(f.target.Home())})
+		require.Nil(t, up)
+		var pe *omnpkg.PackageError
+		require.ErrorAs(t, err, &pe)
+		require.Equal(t, omnpkg.CodeInvalidElement, pe.Code)
+		require.Equal(t, b5hMemoryRef, pe.Detail["element"])
+		require.Equal(t, name, pe.Detail["file"])
+		b5hErrorSample(t, f.dir, "scanner-upload-refusal", err)
+		f.check("scanner-upload-refusal")
 	})
 }
 

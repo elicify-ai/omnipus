@@ -26,7 +26,9 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 			f := newB8GatewayFixture(t, false)
 			bundle := b8ExtendedBundle(t, []string{specSourceID}, []string{"Imported Writer"},
 				b8WorkspaceElement(t, "b8-ws", "Imported Studio", []string{specSourceID}),
-				b8WorkElement("b8-ws", map[string][]byte{"imported.txt": []byte("imported work\n")}),
+				b8WorkElement("b8-ws", map[string][]byte{
+					"imported.txt": []byte("imported work\n"), "kb/imported-note.md": []byte("imported knowledge note\n"),
+				}),
 				b8KnowledgeElement("b8-ws"))
 			b8UploadBundle(t, f, bundle)
 			applied := b8Apply(t, f, f.first, "new", nil, nil)
@@ -53,8 +55,8 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 			require.Equal(t, f.id, undone.StagingId)
 			if laterTask {
 				require.Equal(t, beforeRecord, fileBytes(t, record), "later task keeps its owner, not merely the task file")
-				require.Equal(t, "imported work\n", string(fileBytes(t, work)), "containment keeps the owner's remaining import additions")
-				require.Equal(t, "imported knowledge note\n", string(fileBytes(t, knowledge)), "containment includes knowledge additions")
+				require.NoFileExists(t, work, "S-22c: a kept owner does not keep its unchanged imported work addition")
+				require.NoFileExists(t, knowledge, "S-22c: a kept owner does not keep its unchanged imported knowledge addition")
 				require.FileExists(t, filepath.Join(f.api.homePath, "tasks", "b8-later-task.json"))
 				refs := make([]string, 0, len(undone.KeptItems))
 				for _, kept := range undone.KeptItems {
@@ -115,7 +117,19 @@ func TestB8Contain_ApplyingWorkspaceReplaceKeptUnverified(t *testing.T) {
 	before := b6TargetSnapshot(t, f)
 	it := omnpkg.JournalItem{Ref: "workspace:source", Kind: "workspace", Target: f.id, Action: "replace", State: omnpkg.ItemStateApplying, Phase: 30, WrittenFingerprint: f.combinedRev}
 	var saved []omnpkg.JournalItem
-	loop := omnpkg.NewImportLoop(h, nil, nil, []omnpkg.JournalItem{it}, func(items []omnpkg.JournalItem) error { saved = items; return nil })
+	// CA175 row 15: give the host the same durable checkpoint capability as
+	// a real apply. No inverse or assertion is replaced to hide not_built.
+	dir := filepath.Join(t.TempDir(), "journal")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	journal := omnpkg.JournalFile{Version: 2, StagingID: "b8-applying-workspace", State: omnpkg.JournalRollingBack, Mode: "replace", UndoPolicy: omnpkg.UndoAutomatic, Items: []omnpkg.JournalItem{it}}
+	persist := func(items []omnpkg.JournalItem) error {
+		saved = items
+		journal.Items = items
+		return omnpkg.WriteJournal(dir, journal)
+	}
+	require.NoError(t, persist([]omnpkg.JournalItem{it}))
+	loop := omnpkg.NewImportLoop(h, nil, nil, []omnpkg.JournalItem{it}, persist)
+	h.checkpoint = func() error { return persist(loop.Items()) }
 	require.Empty(t, loop.Undo(packageCtx(t), func(int) bool { return true }))
 	require.Equal(t, before, b6TargetSnapshot(t, f), "record, instructions, task, chat, binding and private stores untouched")
 	require.Len(t, saved, 1)

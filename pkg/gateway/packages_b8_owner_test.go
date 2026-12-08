@@ -28,10 +28,13 @@ func TestB8Owner_ExistingWorkspaceFilesAndKnowledge(t *testing.T) {
 				b6Write(t, filepath.Join(work, filepath.FromSlash(rel)), []byte(body))
 			}
 			knowledge := b8KnowledgeElement("b8-owner")
-			knowledge.Files["omnipus/workspaces/b8-owner/work/kb/clash.md"] = []byte("incoming knowledge\n")
+			// CA179 / D6-3: when work_files travels, it alone carries the notes.
 			bundle := b8ExtendedBundle(t, []string{specSourceID}, []string{"Imported Writer"},
 				b8WorkspaceElement(t, "b8-owner", "B8 destination", []string{specSourceID}),
-				b8WorkElement("b8-owner", map[string][]byte{"clash.txt": []byte("incoming work\n"), "new.txt": []byte("added work\n")}), knowledge)
+				b8WorkElement("b8-owner", map[string][]byte{
+					"clash.txt": []byte("incoming work\n"), "new.txt": []byte("added work\n"),
+					"kb/clash.md": []byte("incoming knowledge\n"), "kb/imported-note.md": []byte("imported knowledge note\n"),
+				}), knowledge)
 			b8UploadBundle(t, f, bundle)
 			p := b8Preview(t, b8Replan(t, f, f.first, mode, nil))
 			owner := b8Row(t, p.Items, "workspace:b8-owner")
@@ -44,27 +47,28 @@ func TestB8Owner_ExistingWorkspaceFilesAndKnowledge(t *testing.T) {
 			applied := b8Apply(t, f, f.first, mode, p.PlanDigest, nil)
 			require.Equal(t, http.StatusOK, applied.Code, "real mixed Apply; body=%s", applied.Body)
 			result := decodeApplyResult(t, applied)
-			for _, tc := range []struct{ ref, path, local, incoming string }{
-				{"work_files:b8-owner/work", "clash.txt", "local work\n", "incoming work\n"},
-				{"knowledge:b8-owner/kb", "clash.md", "local knowledge\n", "incoming knowledge\n"},
+			filesRow := b8Row(t, result.Items, "work_files:b8-owner/work")
+			if mode == "replace" {
+				require.NotNil(t, filesRow.Overwrites)
+				require.Equal(t, []string{"clash.txt", "kb/clash.md"}, *filesRow.Overwrites, "D6-3: both actual overwritten paths belong to work_files")
+				require.NotNil(t, filesRow.OverwriteCount)
+				require.Equal(t, 2, *filesRow.OverwriteCount)
+			} else {
+				require.Nil(t, filesRow.Overwrites)
+				require.Nil(t, filesRow.OverwriteCount)
+			}
+			knowledgeRow := b8Row(t, result.Items, "knowledge:b8-owner/kb")
+			require.Nil(t, knowledgeRow.Overwrites, "D6-3: the descriptor never overwrites a note")
+			require.Nil(t, knowledgeRow.OverwriteCount)
+			for _, tc := range []struct{ path, local, incoming string }{
+				{"clash.txt", "local work\n", "incoming work\n"},
+				{"kb/clash.md", "local knowledge\n", "incoming knowledge\n"},
 			} {
-				row := b8Row(t, result.Items, tc.ref)
-				path := tc.path
-				if tc.ref == "knowledge:b8-owner/kb" {
-					path = "kb/" + path
-				}
 				want := tc.local
 				if mode == "replace" {
 					want = tc.incoming
-					require.NotNil(t, row.Overwrites)
-					require.Equal(t, []string{tc.path}, *row.Overwrites, "actual overwritten paths, descriptor never a target file")
-					require.NotNil(t, row.OverwriteCount)
-					require.Equal(t, 1, *row.OverwriteCount)
-				} else {
-					require.Nil(t, row.Overwrites)
-					require.Nil(t, row.OverwriteCount)
 				}
-				require.Equal(t, want, string(fileBytes(t, filepath.Join(work, path))))
+				require.Equal(t, want, string(fileBytes(t, filepath.Join(work, tc.path))))
 			}
 			require.Equal(t, "added work\n", string(fileBytes(t, filepath.Join(work, "new.txt"))))
 			require.Equal(t, "imported knowledge note\n", string(fileBytes(t, filepath.Join(work, "kb", "imported-note.md"))))

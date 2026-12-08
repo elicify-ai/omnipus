@@ -15,6 +15,7 @@ package omnpkg
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
@@ -1019,6 +1020,57 @@ func TestB5QuietParserContract(t *testing.T) {
 	}
 }
 
+// B5-19 / DB5-3: this internal companion checks actual capture metadata and
+// quiet Check. TestB5HMemorySideChannels owns the whole-engine Linux open
+// watchers; gateway TestB5GatewayMemorySideChannels owns real HTTP/audit/undo.
+// Payload absence is deliberately NOT used as a claim about file opens.
 func TestB5CompleteSideChannelAndOpenWatcher_BLOCKED(t *testing.T) {
-	t.Fatal("BLOCKED: complete capture/apply/rollback side-channel and no-open test seam is unavailable in this three-file internal-package scope — required by B5-19/DB5-3: ljOpenWatch is Linux-only in external package omnpkg_test; no portable internal watcher or item-aware audit/rollback harness. Partial Check log capture is tested separately; payload absence alone is not a no-open proof")
+	logPath := b5LogCapture(t)
+	h := newB5Host(t)
+	h.b5Agent(t, "w1", "Writer")
+	room := b5AgentRoom(t, h.homeDirs["w1"])
+	note := strings.Replace(b5Note("n1", "CANARY_NOTE_TITLE", "w1", "s1", "CANARY_NOTE_BODY"),
+		"confidence: 0.900000", "confidence: CANARY_CONF", 1)
+	b5WriteFile(t, room, "memories/n1.md", note)
+	b5WriteFile(t, room, "retros/2026-12-05/day_retro.md", "CANARY_RETRO\n")
+	k := memoryKind{}
+	capture, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
+	require.NoError(t, err)
+	require.Len(t, capture.Elements, 1)
+	require.Len(t, capture.Rows, 1)
+	require.Equal(t, map[string]int{"notes": 1, "retrospectives": 1, "summaries": 0}, capture.Rows[0].Counts)
+	require.Equal(t, 2, capture.Rows[0].FileCount)
+	require.Len(t, capture.Disclosures, 1)
+	require.Equal(t, "memory_copied", capture.Disclosures[0].Code)
+	require.Equal(t, []string{"agent_memory:agent:w1"}, capture.Disclosures[0].Refs)
+	payload := b5Payload{}
+	for _, file := range capture.Elements[0].Files {
+		r, openErr := file.Open()
+		require.NoError(t, openErr)
+		body, readErr := io.ReadAll(r)
+		require.NoError(t, readErr)
+		require.NoError(t, r.Close())
+		payload[file.Path] = body
+	}
+	manifest := &Manifest{Elements: []ManifestElement{
+		{Type: ElementTypeAgent, Ref: "agent:w1", SourceID: "w1", Schema: 1}, capture.Elements[0].Element,
+	}}
+	require.NoError(t, k.Check(capture.Elements[0].Element, manifest, payload), "real Check accepts malformed confidence quietly")
+	metadata, err := json.Marshal([]any{capture.Rows, capture.Disclosures, capture.LeftOut, capture.NeedsSecret, manifest})
+	require.NoError(t, err)
+	for _, canary := range []string{"CANARY_NOTE_TITLE", "CANARY_NOTE_BODY", "CANARY_CONF", "CANARY_RETRO"} {
+		require.Contains(t, b5CaptureBytes(t, capture.Elements[0]), canary, "disclosed payload must really carry every canary")
+		require.NotContains(t, string(metadata), canary, "no free text in real metadata")
+		require.NotContains(t, string(fileBytesB5(t, logPath)), canary, "no free text in native logs")
+		control, marshalErr := json.Marshal(map[string]string{"accidental_value": canary})
+		require.NoError(t, marshalErr)
+		require.Contains(t, string(control), canary, "same byte scanner detects a deliberate leak")
+	}
+}
+
+func fileBytesB5(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return raw
 }

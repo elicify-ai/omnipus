@@ -22,8 +22,8 @@ func b8WorkspaceRevision(t *testing.T, home, id string) string {
 }
 
 // B8T-27 / W9 / D8-7: the real chain-aware join and self-edge writer must
-// use the previous RETURNED combined revision. This covers the phase-40
-// boundary, not the still-missing full phase-30 -> 40 -> 60 gateway hook.
+// use the previous RETURNED combined revision. CA168 keeps WorkspaceAccess's
+// obsolete JoinWorkspaceTeam stub not_built: call the chained gateway core.
 func TestB8Chain_JoinUsesReturnedCombinedRevision(t *testing.T) {
 	for _, point := range []string{"unchanged", "before_first_join", "between_joins"} {
 		t.Run(point, func(t *testing.T) {
@@ -36,7 +36,8 @@ func TestB8Chain_JoinUsesReturnedCombinedRevision(t *testing.T) {
 			require.NoError(t, workspace.SaveRecord(api.homePath, workspace.Workspace{ID: ws, Name: "Studio", Status: "active", CoreTeam: []string{}}))
 			require.NoError(t, workspace.WriteInstructions(api.homePath, ws, "initial instructions\n"))
 			previous := b8WorkspaceRevision(t, api.homePath, ws)
-			access := api.newPackageHost("alice", &omnpkg.RunContext{}).Workspaces()
+			access, ok := api.newPackageHost("alice", &omnpkg.RunContext{}).Workspaces().(*packageWorkspaceAccess)
+			require.True(t, ok, "fixture: the concrete gateway workspace access exposes the real chained join")
 			for i, id := range []string{first, second} {
 				outside := (point == "before_first_join" && i == 0) || (point == "between_joins" && i == 1)
 				if outside {
@@ -47,9 +48,12 @@ func TestB8Chain_JoinUsesReturnedCombinedRevision(t *testing.T) {
 					require.NotEqual(t, previous, b8WorkspaceRevision(t, api.homePath, ws), "instrument: instructions-only edit changes combined authority")
 				}
 				before := b2WriteImage(t, api.homePath)
-				out, err := access.JoinWorkspaceTeam(packageCtx(t), ws, id, previous)
-				if omnpkg.CodeOf(err) == omnpkg.CodeNotBuilt {
-					t.Fatal("BLOCKED: chain-aware JoinWorkspaceTeam not implemented - required by B8T-27 / D8-7 / W9 / R-B8-2")
+				added, revision, err := access.joinTeamChained(ws, id, previous)
+				// Adapt the chained core's real added/revision receipt to the old
+				// assertion carrier; no reread supplies authority for the next join.
+				out := omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone, Revision: revision}
+				if added {
+					out.Persistence = omnpkg.PersistenceDone
 				}
 				if outside {
 					var refused *omnpkg.PackageError
