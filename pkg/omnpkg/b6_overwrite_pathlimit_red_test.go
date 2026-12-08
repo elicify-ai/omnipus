@@ -98,10 +98,25 @@ func oplPrivate(t *testing.T, c oeCase) *oplPrivateProbe {
 	return p
 }
 
-func (p *oplPrivateProbe) untouched(t *testing.T) {
+func (p *oplPrivateProbe) untouched(t *testing.T, allowedPlan ...omnpkg.JournalItem) {
 	t.Helper()
 	names, err := p.store.List("")
 	require.NoError(t, err)
+	require.LessOrEqual(t, len(allowedPlan), 1, "instrument: permit at most this item's own plan")
+	if len(allowedPlan) == 1 {
+		// CA173 addendum 7 O1: only the successful 512 caller permits its
+		// W1 plan. Its sole payload path collides; knowledge's folders also
+		// pre-exist, so there are exactly zero addition candidates.
+		it := allowedPlan[0]
+		require.NotEmpty(t, it.Identity, "W1: plan belongs to a minted item")
+		require.NotEmpty(t, it.Receipts, "W1: item names its own receipt log")
+		require.Contains(t, it.Receipts, it.Identity, "CA173.6: receipt name isolates this Identity")
+		name := it.Receipts + ".plan"
+		assert.Equal(t, []string{name}, p.creates, "O-118b/CA173 O1: only the own plan Create, never a saved copy or another file")
+		assert.Equal(t, []string{name}, names, "O-118b/CA173 O1: exactly the own plan filename")
+		assert.Equal(t, map[string]string{name: "[]"}, oeTree(t, p.dir), "O-118b/CA173 O1: only the empty candidate list, no saved-copy or other bytes")
+		return
+	}
 	assert.Empty(t, p.creates, "O-118b: refusal precedes every private Create, including saved copies")
 	assert.Empty(t, names, "O-118b: no private saved copy or other file")
 	assert.Empty(t, oeTree(t, p.dir), "O-118b: private folder has no file bytes")
@@ -147,7 +162,10 @@ func TestB6OverwritePathLimit512AllowedAndListed(t *testing.T) {
 		_, preview := c.plan(t, true)
 		it, applying := c.plan(t, false)
 		oplUnchanged(t, c.h.Home(), before)
-		private.untouched(t)
+		private.untouched(t, it)
+		planned, err := c.h.Run().Receipts(&it).Planned()
+		require.NoError(t, err)
+		require.Equal(t, []string{}, planned, "CA173 O1: the only incoming path already exists, so Plan has no addition candidate")
 		require.NoError(t, c.kind.Write(context.Background(), c.h, &it, c.payload), "O-118b: 512 is allowed")
 		assert.Equal(t, "new at 512", oeRead(t, c.path(rel)), "O-118b: normal overwrite at the inclusive boundary")
 		oeWantDisclosure(t, preview, []string{rel})

@@ -463,7 +463,15 @@ func undoAddonUnverified(t *testing.T, automatic bool, count int) (undoAddonUnve
 	require.NotContains(t, s.ref, "/", "ruling 80: ref is unambiguously split from room path")
 	require.NotEmpty(t, s.room, "fixture records the existing owner's real room")
 	for _, path := range paths {
-		require.Equal(t, undoAddonStrayBytes, string(fileBytes(t, filepath.Join(s.room, filepath.FromSlash(path)))), "instrument: actual unverified file exists before Undo")
+		name := filepath.Join(s.room, filepath.FromSlash(path))
+		if automatic {
+			// CA173 O3: this caller has not applied yet. The real pre-Write
+			// hook checks these exact seeded bytes after its own apply Plan;
+			// undoAddonStraysRemain still checks retention after the Undo.
+			require.NoFileExists(t, name, "instrument: automatic fixture does not seed before its actual apply Plan")
+		} else {
+			require.Equal(t, undoAddonStrayBytes, string(fileBytes(t, name)), "instrument: actual unverified file exists before Undo")
+		}
 	}
 	if !automatic {
 		require.Len(t, s.f.ids, 1, "fixture: exactly one real verified imported agent")

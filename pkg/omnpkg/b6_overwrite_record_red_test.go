@@ -188,7 +188,16 @@ func TestB6OverwriteRecordMissingRecordErrorsWithoutUndo(t *testing.T) {
 				h := oreReopen(t, c, private, closeDisk)
 				names, err := h.RunCtx.Private.List("")
 				require.NoError(t, err)
-				require.Empty(t, names, "instrument: no write ever saved a typed result record")
+				// CA173 addendum 7 O2: W1's own candidate plan is not a
+				// typed result record. Exclude only this exact filename;
+				// every other private file still makes the instrument fail.
+				var resultNames []string
+				for _, name := range names {
+					if name != it.Receipts+".plan" {
+						resultNames = append(resultNames, name)
+					}
+				}
+				require.Empty(t, resultNames, "instrument: no write ever saved a typed result record")
 				row, err := oreResult(t, c, h, it, private)
 				require.Error(t, err, "O-121: missing record is an error, never guessed counts or a successful preview fallback")
 				assert.Empty(t, row.TargetName, "O-121: no invented write-time title")
