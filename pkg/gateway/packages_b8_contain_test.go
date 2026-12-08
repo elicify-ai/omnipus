@@ -115,7 +115,19 @@ func TestB8Contain_ApplyingWorkspaceReplaceKeptUnverified(t *testing.T) {
 	before := b6TargetSnapshot(t, f)
 	it := omnpkg.JournalItem{Ref: "workspace:source", Kind: "workspace", Target: f.id, Action: "replace", State: omnpkg.ItemStateApplying, Phase: 30, WrittenFingerprint: f.combinedRev}
 	var saved []omnpkg.JournalItem
-	loop := omnpkg.NewImportLoop(h, nil, nil, []omnpkg.JournalItem{it}, func(items []omnpkg.JournalItem) error { saved = items; return nil })
+	// CA175 row 15: give the host the same durable checkpoint capability as
+	// a real apply. No inverse or assertion is replaced to hide not_built.
+	dir := filepath.Join(t.TempDir(), "journal")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	journal := omnpkg.JournalFile{Version: 2, StagingID: "b8-applying-workspace", State: omnpkg.JournalRollingBack, Mode: "replace", UndoPolicy: omnpkg.UndoAutomatic, Items: []omnpkg.JournalItem{it}}
+	persist := func(items []omnpkg.JournalItem) error {
+		saved = items
+		journal.Items = items
+		return omnpkg.WriteJournal(dir, journal)
+	}
+	require.NoError(t, persist([]omnpkg.JournalItem{it}))
+	loop := omnpkg.NewImportLoop(h, nil, nil, []omnpkg.JournalItem{it}, persist)
+	h.checkpoint = func() error { return persist(loop.Items()) }
 	require.Empty(t, loop.Undo(packageCtx(t), func(int) bool { return true }))
 	require.Equal(t, before, b6TargetSnapshot(t, f), "record, instructions, task, chat, binding and private stores untouched")
 	require.Len(t, saved, 1)
