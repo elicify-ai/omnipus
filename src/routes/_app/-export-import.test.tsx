@@ -92,9 +92,45 @@ describe('/export-import — URL validation (Dataset D3)', () => {
     expect(search.wizard).toBeUndefined()
   })
 
-  it('D3-11 scope=everything is treated as agents', () => {
-    const search = realValidateSearch()({ scope: 'everything' })
-    expect(search.scope).toBe('agents')
+  // D3-11 was "scope=everything is treated as agents" (B1 knew one scope).
+  // Superseded by base r7 S12 and B7U-11: the route accepts the four
+  // contract scopes; only an unknown value still falls back to agents.
+  it.each([
+    ['agents', 'agents'],
+    ['pick', 'pick'],
+    ['workspace', 'workspace'],
+    ['everything', 'everything'],
+    ['bogus', 'agents'],
+    ['', 'agents'],
+  ])('D3-11 (r7 S12, B7U-11) scope=%j is read as %j', (given, expected) => {
+    const search = realValidateSearch()({ scope: given })
+    expect(search.scope).toBe(expected)
+  })
+
+  it.each([
+    [{ wizard: 'import', mode: 'replace' }, 'replace'],
+    [{ wizard: 'import', mode: 'new' }, undefined],
+    [{ wizard: 'import', mode: 'merge' }, undefined],
+    [{ wizard: 'import', mode: '' }, undefined],
+    [{ wizard: 'export', mode: 'replace' }, undefined],
+    [{ mode: 'replace' }, undefined],
+  ])('B7U-11 / R-B7-13: %j keeps mode %j (only import, only replace)', (given, expected) => {
+    const search = realValidateSearch()(given)
+    expect(search.mode).toBe(expected)
+  })
+
+  it('B7S-01 the two Settings addresses validate to themselves', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'everything' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'everything' })
+    expect(realValidateSearch()({ wizard: 'import', mode: 'replace' }))
+      .toEqual({ wizard: 'import', mode: 'replace' })
+  })
+
+  it('B6W-21 / B3S-27 quick-export addresses keep scope and preselect', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' })
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' })
   })
 
   it('D3-8 plan_id=expired survives validation; the page decides with the server', () => {
@@ -114,8 +150,8 @@ describe('/export-import — the page (US-1, landing)', () => {
   it('an export wizard address opens the export Choose step', () => {
     mockSearch = { wizard: 'export' }
     renderPage()
-    // B2A-01: the Choose step's note is the 50-agent cap.
-    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
+    // B2A-01: the Choose step's note is the agent cap (500 since founder Q125, base r7 I28).
+    expect(screen.getByText('A bundle can hold up to 500 agents.')).toBeInTheDocument()
   })
 
   it('a forged ?wizard=import&step=result with no tab record claims nothing (D3-9a)', () => {
@@ -330,7 +366,7 @@ describe('/export-import — the header menu button (visual-QA finding F2)', () 
     // The wizard steps have no PageHeader (the ruling), so no title and no
     // page-header container is asserted here — the button's spot is proven
     // against the step's first content marker instead.
-    const note = screen.getByText('A bundle can hold up to 50 agents.')
+    const note = screen.getByText('A bundle can hold up to 500 agents.')
     expect(
       button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
       'the menu button must sit above the Choose step content (the same spot the PageHeader states carry it)',

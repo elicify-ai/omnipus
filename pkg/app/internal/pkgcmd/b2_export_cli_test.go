@@ -3,8 +3,8 @@
 // RED tests for the B2 export command line (epic #1094, slice B2): B2A-08.
 //
 // Oracle: export-import-b1-spec.md revision 7, row B2A-08 ("`omnipus export`
-// accepts `--agent` 1 to 50 times (ID, else unique name); it refuses none,
-// more than 50 and the same agent twice before any package request, and
+// accepts `--agent` 1 to 500 times (founder Q125) (ID, else unique name); it refuses none,
+// more than 500 and the same agent twice before any package request, and
 // streams the bundle to the output file", FR-053) and the traceability table
 // naming this file. The gateway is the package's httptest fake
 // (fixtures_test.go::fakeGateway); every expected order, count and body below
@@ -70,7 +70,7 @@ func b2AgentFlags(ids ...string) []string {
 }
 
 // TestB2ExportCLIMultiAgentSelection is B2A-08: `omnipus export` accepts
-// `--agent` 1 to 50 times; none, more than 50 and the same agent twice are
+// `--agent` 1 to 500 times; none, more than 500 and the same agent twice are
 // refused BEFORE any package request; the happy selection sends one export
 // request carrying every ID in flag order and streams the bundle to the
 // output file.
@@ -119,15 +119,15 @@ func TestB2ExportCLIMultiAgentSelection(t *testing.T) {
 		require.NoFileExists(t, out)
 	})
 
-	t.Run("fifty_one_agents_are_refused_before_any_request", func(t *testing.T) {
-		f := newFakeGateway(t).withRoster(b2CLIRoster(51)...).
+	t.Run("five_hundred_and_one_agents_are_refused_before_any_request", func(t *testing.T) {
+		f := newFakeGateway(t).withRoster(b2CLIRoster(501)...).
 			serveExportError(400, "export_selection_invalid", "the CLI must refuse before any request")
 		out := filepath.Join(dir, "over.omnpkg")
-		args := append([]string{"export"}, b2AgentFlags(b2CLIIds(51)...)...)
+		args := append([]string{"export"}, b2AgentFlags(b2CLIIds(501)...)...)
 		args = append(args, "-o", out)
 		_, stderr, err := runCommand(t, exportCmd(f, Options{Token: "tok"}), "", args...)
 		require.GreaterOrEqual(t, exitCodeOf(t, err), 1,
-			"B2A-08: more than 50 --agent flags are refused; stderr=%s", stderr)
+			"B2A-08: more than 500 --agent flags are refused; stderr=%s", stderr)
 		require.Equal(t, 0, f.counts().exports, "B2A-08: the limit refusal precedes any package request")
 		require.NoFileExists(t, out)
 	})
@@ -154,16 +154,16 @@ func TestB2ExportCLIMultiAgentSelection(t *testing.T) {
 		require.Contains(t, stdout, "Writer", "the command names what it exported")
 	})
 
-	t.Run("fifty_agents_the_upper_boundary_sent_as_one_request", func(t *testing.T) {
+	t.Run("five_hundred_agents_the_upper_boundary_sent_as_one_request", func(t *testing.T) {
 		pkg := buildPackage(t, pkgFixture{})
-		f := newFakeGateway(t).withRoster(b2CLIRoster(50)...).serveExportPackage(pkg)
-		out := filepath.Join(dir, "fifty.omnpkg")
-		args := append([]string{"export"}, b2AgentFlags(b2CLIIds(50)...)...)
+		f := newFakeGateway(t).withRoster(b2CLIRoster(500)...).serveExportPackage(pkg)
+		out := filepath.Join(dir, "five-hundred.omnpkg")
+		args := append([]string{"export"}, b2AgentFlags(b2CLIIds(500)...)...)
 		args = append(args, "-o", out)
 		_, stderr, err := runCommand(t, exportCmd(f, Options{Token: "tok"}), "", args...)
-		require.Equal(t, 0, exitCodeOf(t, err), "B2A-08: 50 agents, the upper boundary, export; stderr=%s", stderr)
+		require.Equal(t, 0, exitCodeOf(t, err), "B2A-08: 500 agents, the upper boundary, export; stderr=%s", stderr)
 		require.Equal(t, 1, f.counts().exports, "still one package request")
-		require.Equal(t, b2CLIIds(50), b2ExportBodyIDs(t, f), "all fifty IDs, in flag order")
+		require.Equal(t, b2CLIIds(500), b2ExportBodyIDs(t, f), "all five hundred IDs, in flag order")
 		written, readErr := os.ReadFile(out)
 		require.NoError(t, readErr)
 		require.Equal(t, pkg, written, "the output file holds the gateway's bytes")

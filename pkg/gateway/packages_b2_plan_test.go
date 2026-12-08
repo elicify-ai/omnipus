@@ -5,10 +5,10 @@ package gateway
 // lines 1745-1855; Chief Architect ruling
 // decisions/2026-11-29-ca-1094-b2-trim.md):
 //
-//	B2A-02 the review accepts 1 to 50 distinct agent IDs and returns per-agent
+//	B2A-02 the review accepts 1 to 500 (founder Q125) distinct agent IDs and returns per-agent
 //	       elements, bundle-wide and per-agent left_out rows, per-agent
 //	       needs_secrets and one disclosure; no plan_digest, no size_bytes;
-//	B2A-03 review and export refuse 0, more than 50 or duplicate IDs with 400
+//	B2A-03 review and export refuse 0, more than 500 or duplicate IDs with 400
 //	       export_selection_invalid; an agent-specific refusal carries
 //	       details.agent_id;
 //	B2A-04 an agent.json over 1 MiB is refused with 422 agent_file_unreadable,
@@ -116,7 +116,7 @@ func b2IncompressibleSeeded(n int, seed uint64) []byte {
 }
 
 // TestPackagesB2PlanReviewAcceptsSeveralAgents is B2A-02: the review accepts 3
-// and 50 distinct agent IDs (the boundaries beyond the landed 1), returns one
+// and 500 distinct agent IDs (the boundaries beyond the landed 1), returns one
 // element per agent in name order (B2A-05's rule), per-agent needs_secrets
 // rows, left_out rows and exactly one disclosure, and carries no plan_digest
 // and no size_bytes.
@@ -167,18 +167,18 @@ func TestPackagesB2PlanReviewAcceptsSeveralAgents(t *testing.T) {
 	require.True(t, isList, "B2A-02: the review carries disclosures")
 	b1WantFreeTextDisclosure(t, disclosures)
 
-	// The upper boundary: 50 distinct agents review as one bundle.
-	ids := make([]string, 0, 50)
-	for i := 0; i < 50; i++ {
+	// The upper boundary: 500 distinct agents review as one bundle (founder Q125).
+	ids := make([]string, 0, 500)
+	for i := 0; i < 500; i++ {
 		id := fmtB2AgentID(i)
 		b2SeedNamedAgent(t, api, id, fmt.Sprintf("Bulk agent %02d", i))
 		ids = append(ids, id)
 	}
 	got50 := callPackagePlanCreate(t, api, b2PlanBody(ids...))
-	require.Equal(t, http.StatusCreated, got50.Code, "B2A-02: 50 agents, the upper boundary, review; body=%.300s", got50.Body)
+	require.Equal(t, http.StatusCreated, got50.Code, "B2A-02: 500 agents, the upper boundary, review; body=%.300s", got50.Body)
 	elements50, isList := b2JSON(t, got50.Body)["elements"].([]any)
-	require.True(t, isList, "B2A-02: the 50-agent review lists elements")
-	require.Len(t, elements50, 50)
+	require.True(t, isList, "B2A-02: the 500-agent review lists elements")
+	require.Len(t, elements50, 500)
 }
 
 func fmtB2AgentID(i int) string {
@@ -186,11 +186,12 @@ func fmtB2AgentID(i int) string {
 	id := []byte("b2dd0000-0000-4000-8000-000000000000")
 	id[2] = hex[i%16]
 	id[3] = hex[(i/16)%16]
+	id[4] = hex[(i/256)%16] // 500 agents need a third digit (founder Q125)
 	return string(id)
 }
 
 // TestPackagesB2SelectionRefusals is B2A-03: review and export refuse 0, more
-// than 50 and duplicate IDs with 400 export_selection_invalid, and an
+// than 500 and duplicate IDs with 400 export_selection_invalid, and an
 // agent-specific refusal carries details.agent_id.
 func TestPackagesB2SelectionRefusals(t *testing.T) {
 	api := packageAPI(t)
@@ -216,10 +217,10 @@ func TestPackagesB2SelectionRefusals(t *testing.T) {
 		requirePackageStatus(t, callPackagePlanCreate(t, api, b2PlanBody(alpha, alpha)),
 			http.StatusBadRequest, "export_selection_invalid")
 	})
-	t.Run("fifty_one_ids", func(t *testing.T) {
-		ids := make([]string, 0, 51)
+	t.Run("five_hundred_and_one_ids", func(t *testing.T) {
+		ids := make([]string, 0, 501)
 		ids = append(ids, alpha, beta)
-		for i := 0; i < 49; i++ {
+		for i := 0; i < 499; i++ {
 			id := fmtB2AgentID(i + 2)
 			b2SeedNamedAgent(t, api, id, fmt.Sprintf("Bulk agent %02d", i))
 			ids = append(ids, id)
@@ -332,7 +333,7 @@ func TestPackagesB2SynchronousExportAndCap(t *testing.T) {
 	t.Run("bundle_over_64mib_is_refused_before_the_audit_entry", func(t *testing.T) {
 		api := packageAPI(t)
 		audits := b2RecordAudit(t)
-		// 50 agents, the review's upper boundary, whose prompt files alone
+		// 50 agents (well inside the 500 limit), whose prompt files alone
 		// (700 KiB each, incompressible) push the bundle past 67,108,864 bytes
 		// while every file stays under the 1 MiB per-file cap.
 		ids := make([]string, 0, 50)

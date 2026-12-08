@@ -70,6 +70,7 @@ func packageAPI(t *testing.T) *restAPI {
 	t.Helper()
 	api := newTestRestAPIWithHome(t)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
+	t.Setenv("OMNIPUS_HOME", api.homePath)
 	// ARCH-RULING-T5-A-D: the harness uses the reconciled ceiling. Seeded agents
 	// ride it. There is no per-agent backfill and no production bypass.
 	cfg := api.agentLoop.GetConfig()
@@ -119,13 +120,27 @@ func packageRouteMux(t *testing.T, api *restAPI) *http.ServeMux {
 	return mux
 }
 
+// packageDeadlineRecorder supplies connection capabilities for route tests, not
+// deadline enforcement (CA ruling 144a). Real-server tests cover deadline timing;
+// unsupported-connection tests deliberately keep a plain ResponseRecorder.
+type packageDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+}
+
+func newPackageDeadlineRecorder() *packageDeadlineRecorder {
+	return &packageDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+}
+
+func (*packageDeadlineRecorder) SetReadDeadline(time.Time) error  { return nil }
+func (*packageDeadlineRecorder) SetWriteDeadline(time.Time) error { return nil }
+
 // serveRegisteredPackage sends req through that registrar. The config snapshot
 // is what withAuth reads; the bearer on req is the test token.
 func serveRegisteredPackage(t *testing.T, api *restAPI, req *http.Request) packageHTTP {
 	t.Helper()
 	cfg := api.agentLoop.GetConfig()
 	req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	packageRouteMux(t, api).ServeHTTP(w, req)
 	return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 }
@@ -528,9 +543,9 @@ func unknownElementPackage(t *testing.T) []byte {
 	m := omnpkg.Manifest{
 		Format: omnpkg.FormatName, FormatVersion: omnpkg.FormatVersion, Scope: omnpkg.ScopeCustom,
 		Elements: []omnpkg.ManifestElement{{
-			Type: "skill", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
+			Type: "future-widget", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
 		}},
-		Counts:           map[string]int{"skill": 1},
+		Counts:           map[string]int{"future-widget": 1},
 		Files:            map[string]omnpkg.FileInfo{path: {SHA256: sha256hex(body), Size: int64(len(body))}},
 		SourceBuild:      "v0.1.1-test",
 		CreatedAt:        time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC),
@@ -553,9 +568,9 @@ func mixedUnknownElementPackage(t *testing.T) []byte {
 	const path = "skills/writing/SKILL.md"
 	body := []byte("# writing\n")
 	m.Elements = append(m.Elements, omnpkg.ManifestElement{
-		Type: "skill", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
+		Type: "future-widget", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
 	})
-	m.Counts["skill"] = 1
+	m.Counts["future-widget"] = 1
 	m.Files[path] = omnpkg.FileInfo{SHA256: sha256hex(body), Size: int64(len(body))}
 	raw, err = json.Marshal(m)
 	require.NoError(t, err)

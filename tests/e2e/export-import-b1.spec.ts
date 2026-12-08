@@ -161,7 +161,7 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       // preselect here, so ticking exactly this run's seeded agent (run-unique
       // name, W03) must show "1 chosen".
       await page.getByRole('button', { name: 'Start export' }).click();
-      await expect(page.getByText('A bundle can hold up to 50 agents.')).toBeVisible();
+      await expect(page.getByText('A bundle can hold up to 500 agents.')).toBeVisible();
       await expectA11yClean(page);
       await page.getByRole('checkbox', { name: new RegExp(AGENT_NAME) }).check();
       await expect(page.getByText('1 chosen', { exact: true })).toBeVisible();

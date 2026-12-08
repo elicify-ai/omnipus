@@ -96,7 +96,7 @@ func applyIterationsRefusal(t *testing.T, present bool, v any, reason string, gl
 	require.Equal(t, iterationsField, packageErrField(er), "body=%s", got.Body)
 	require.Contains(t, er.Error, reason, "body=%s", got.Body)
 	require.Equal(t, agentsBefore, agentEntityNames(t, api.homePath), "no partial agent")
-	require.Equal(t, auditBefore, len(auditJSONLLines(t, api.homePath)), "a pre-commit refusal writes no audit entry")
+	requireOneRefusedApplyAudit(t, api.homePath, auditBefore, omnpkg.CodeElementNotCreatable)
 	state, err := api.packageRegistry().State(prev.StagingId)
 	require.NoError(t, err)
 	require.Equal(t, omnpkg.StagingReady, state)

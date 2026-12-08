@@ -120,7 +120,7 @@ test('B2 visual F1: the export review scrolls — the mouse wheel brings the Dow
       await closeSidebar(page);
 
       await page.getByRole('button', { name: 'Start export' }).click();
-      await expect(page.getByText('A bundle can hold up to 50 agents.')).toBeVisible();
+      await expect(page.getByText('A bundle can hold up to 500 agents.')).toBeVisible();
       for (const name of agentNames) {
         await page.getByRole('checkbox', { name: new RegExp(name) }).check();
       }

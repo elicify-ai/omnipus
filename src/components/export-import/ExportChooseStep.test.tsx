@@ -111,7 +111,7 @@ describe('Export Choose — the own-agent checkbox list (US-2.1, B2A-01)', () =>
     expect(screen.getByText('External worker')).toBeInTheDocument()
     expect(screen.getByText('Worker')).toBeInTheDocument()
     expect(screen.getByText('Main')).toBeInTheDocument()
-    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
+    expect(screen.getByText('A bundle can hold up to 500 agents.')).toBeInTheDocument()
     // Nothing chosen yet: the start hint, not a count.
     expect(screen.getByText('Choose at least one agent to continue.')).toBeInTheDocument()
   })
