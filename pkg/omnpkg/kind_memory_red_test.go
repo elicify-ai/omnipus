@@ -1024,7 +1024,7 @@ func TestB5QuietParserContract(t *testing.T) {
 // quiet Check. TestB5HMemorySideChannels owns the whole-engine Linux open
 // watchers; gateway TestB5GatewayMemorySideChannels owns real HTTP/audit/undo.
 // Payload absence is deliberately NOT used as a claim about file opens.
-func TestB5CompleteSideChannelAndOpenWatcher_BLOCKED(t *testing.T) {
+func TestB5CompleteSideChannelAndOpenWatcher(t *testing.T) {
 	logPath := b5LogCapture(t)
 	h := newB5Host(t)
 	h.b5Agent(t, "w1", "Writer")
