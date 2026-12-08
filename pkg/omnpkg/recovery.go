@@ -284,19 +284,23 @@ func rollbackAgents(dir, stagingID string, j JournalFile, published []bool, ops 
 // or says committing and every agent is published and every item is Present
 // as its kind checks it (K5 line 493, I5 line 33). A kept import with one
 // agent re-joins it idempotently as S1a does. A committed journal is never
-// undone (K5): when its import is not complete the recovery fails without
-// touching anything and the journal stays committed for the next start (how
-// such a journal is closed is not ruled yet; CA ruling 169).
+// undone (K5): when its import is not complete, or its re-join fails, the
+// recovery fails without touching anything and the journal stays committed
+// for the next start (CA rulings 169, 173).
 //
-// Every other journal, a committing one that is not complete included, is
-// undone: the items first (undoJournalItems: reverse phase order through each
+// Every other journal is undone in the same pass, a committing one that
+// recovery cannot prove complete included: an item not Present, a Present
+// that returns an error, or a failed re-join of its one agent (CA ruling 173
+// rows C and D; K5, J4, FR-062). The undo runs the items first (undoJournalItems: reverse phase order through each
 // kind's Undo, an applying item without a marker kept as unverified_item,
 // P2; a planned item untouched, P3), then every agent as recoverList does
 // (J2). An item of a kind this build does not register, operations that carry
 // no Host when one is needed, or a failed step fail the recovery before any
 // agent is undone: the journal becomes rollback_incomplete with the progress
 // so far and is kept for the next start (J3). Nothing is reported as rolled
-// back while an item may still be live.
+// back while an item may still be live. When the undo of an unproven
+// committing journal fails, the failure names the cause that started the
+// undo too.
 func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	var published []bool
 	if j.State == JournalCommitting || j.State == JournalCommitted {
@@ -304,19 +308,35 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 			fail(err)
 			return
 		}
+		// unproven is why a committing journal is undone though its
+		// completeness could not be decided (CA ruling 173 rows C and D).
+		var unproven error
 		missing, err := itemsNotComplete(ctx, dir, *j, ops)
-		if err != nil {
-			fail(err)
-			return
-		}
-		if len(missing) == 0 {
+		switch {
+		case err != nil:
+			// Only a committing journal asks Present, so only it can get
+			// here; a committed one would still be kept (K5).
+			if j.State == JournalCommitted {
+				fail(err)
+				return
+			}
+			unproven = err
+		case len(missing) == 0:
 			var ok bool
 			if published, ok = agentsPublished(j.IDs(), ops, fail); !ok {
 				return
 			}
 			if !slices.Contains(published, false) {
-				keepRecovered(dir, stagingID, *j, ops, rep, fail)
-				return
+				jerr := keepRecovered(dir, stagingID, *j, ops, rep)
+				if jerr == nil {
+					return
+				}
+				if j.State == JournalCommitted {
+					fail(jerr)
+					return
+				}
+				unproven = jerr
+				break
 			}
 			for i, id := range j.IDs() {
 				if !published[i] {
@@ -327,6 +347,12 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 		if j.State == JournalCommitted {
 			fail(fmt.Errorf("journal is committed but the import is not complete: %s", strings.Join(missing, ", ")))
 			return
+		}
+		if unproven != nil {
+			failUndo := fail
+			fail = func(err error) {
+				failUndo(errors.Join(err, fmt.Errorf("undo started because the import could not be proven complete: %w", unproven)))
+			}
 		}
 	}
 	if !undoJournalItems(ctx, dir, j, ops, fail) {
@@ -357,22 +383,24 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 }
 
 // keepRecovered closes a complete import as done (K5). A journal of one agent
-// re-joins it to its workspace first, the idempotent re-join of S1a; a failed
-// re-join fails the recovery and keeps everything for the next start, since
-// a kept import is never undone.
-func keepRecovered(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+// re-joins it to its workspace first, the idempotent re-join of S1a. A failed
+// re-join closes nothing and is returned: recoverItems then keeps a
+// committed journal for the next start, since a committed import is never
+// undone, and undoes a committing one in the same pass (CA ruling 173 row D;
+// J4).
+func keepRecovered(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport) error {
 	message := RecoveryClosedMessage
 	if ids := j.IDs(); len(ids) == 1 {
 		message = RecoveryFinishedMessage
 		if j.WorkspaceID != "" {
 			if err := ops.Join(j.WorkspaceID, ids[0]); err != nil {
-				fail(fmt.Errorf("re-join agent %s: %w", ids[0], err))
-				return
+				return fmt.Errorf("re-join agent %s: %w", ids[0], err)
 			}
 		}
 	}
 	finishJournal(dir, stagingID, j, JournalDone, message, ops, rep)
 	rep.Finished = append(rep.Finished, stagingID)
+	return nil
 }
 
 // itemsNotComplete names every item of j that is not complete. An item is
@@ -381,7 +409,8 @@ func keepRecovered(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *R
 // journal is judged by the item states only. Present runs on the recovery
 // Host with the staging folder's private store, as the undo does; operations
 // that carry no Host when Present must be asked, or a failed Present, are an
-// error.
+// error, which recoverItems treats as not proven complete: the committing
+// journal is undone in the same pass (CA ruling 173 row C).
 func itemsNotComplete(ctx context.Context, dir string, j JournalFile, ops RecoveryOps) ([]string, error) {
 	var missing []string
 	for _, it := range j.Items {
