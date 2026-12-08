@@ -68,8 +68,8 @@ func TestPackageStagingIDs_ValidateBeforeJournalRead(t *testing.T) {
 					if method == http.MethodGet {
 						api.handlePackageImportGet(w, tc.id)
 					} else {
-						path := "/api/v1/packages/import/" + url.PathEscape(tc.id) + "/undo"
-						r := httptest.NewRequest(http.MethodPost, path, nil).WithContext(packageCtx(t))
+						urlPath := "/api/v1/packages/import/" + url.PathEscape(tc.id) + "/undo"
+						r := httptest.NewRequest(http.MethodPost, urlPath, nil).WithContext(packageCtx(t))
 						require.Equal(t, "/api/v1/packages/import/"+tc.id+"/undo", r.URL.Path, "the raw handler receives exactly the adversarial ID, not a mux-normalized substitute")
 						api.handlePackageImportUndo(w, r)
 					}

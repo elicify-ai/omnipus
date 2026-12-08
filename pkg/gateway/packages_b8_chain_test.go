@@ -36,7 +36,8 @@ func TestB8Chain_JoinUsesReturnedCombinedRevision(t *testing.T) {
 			require.NoError(t, workspace.SaveRecord(api.homePath, workspace.Workspace{ID: ws, Name: "Studio", Status: "active", CoreTeam: []string{}}))
 			require.NoError(t, workspace.WriteInstructions(api.homePath, ws, "initial instructions\n"))
 			previous := b8WorkspaceRevision(t, api.homePath, ws)
-			access := api.newPackageHost("alice", &omnpkg.RunContext{}).Workspaces().(*packageWorkspaceAccess)
+			access, ok := api.newPackageHost("alice", &omnpkg.RunContext{}).Workspaces().(*packageWorkspaceAccess)
+			require.True(t, ok, "fixture: the concrete gateway workspace access exposes the real chained join")
 			for i, id := range []string{first, second} {
 				outside := (point == "before_first_join" && i == 0) || (point == "between_joins" && i == 1)
 				if outside {

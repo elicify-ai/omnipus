@@ -58,9 +58,10 @@ func b8RunPostDigestPhase(t *testing.T, phase int, changed bool) {
 		oldSkill = personSkill
 	}
 	order := omnpkg.OrderWorkspace - 1
-	if phase == 10 {
+	switch phase {
+	case 10:
 		order = omnpkg.OrderSkill - 1
-	} else if phase == 20 || phase == 40 {
+	case 20, 40:
 		order = omnpkg.OrderAgent - 1
 	}
 	var importedSkill string

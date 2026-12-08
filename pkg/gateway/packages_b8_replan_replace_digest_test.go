@@ -50,7 +50,7 @@ func TestB8Replan_ReplaceDecisionBindsApplyDigest(t *testing.T) {
 			f := newB8GatewayFixture(t, false)
 			kind := &b8DecisionDigestKind{b8ProbeKind: newB8ProbeKind()}
 			packageT5.Kinds = []omnpkg.ItemKind{kind}
-			elements := []b8BundleElement{}
+			elements := make([]b8BundleElement, 0, 2)
 			for _, id := range []string{"w1", "w2"} {
 				b6Write(t, b8ProbePath(f.api.homePath, id), []byte("before"))
 				elements = append(elements, b8BundleElement{Element: omnpkg.ManifestElement{Type: b8ProbeType, SourceID: id, Name: id}, Files: map[string][]byte{"omnipus/b8-probe/" + id + ".md": []byte("widget payload\n")}})
