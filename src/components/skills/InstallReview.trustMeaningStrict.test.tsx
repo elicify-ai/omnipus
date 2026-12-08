@@ -52,7 +52,7 @@ const UPLOAD: UploadFilesResponse = { files: [{
   size: new TextEncoder().encode(MARKDOWN).length, content_type: 'text/markdown',
 }] }
 // Only S-27's full sentence is specified byte-for-byte (:1482).
-const DENY_REASON = 'Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.'
+const DENY_REASON = 'Unverified skills are set to Deny. Choose Ask or Allow to install this skill.'
 // :192-193 say proceeds / reviewed approval, not a negated install or approval.
 // Match negation attached to those verbs, not e.g. "not verified" elsewhere.
 const NEGATED_ACTION = /\b(?:(?:does|do|will|would|can)\s+not|doesn['’]t|don['’]t|won['’]t|wouldn['’]t|can['’]t|cannot|never|not)\s+(?:(?:be|ever|also|[a-z]+ly)\s+)*(?:install(?:s|ed|ing)?|approv(?:e|es|ed|ing|al))\b/i

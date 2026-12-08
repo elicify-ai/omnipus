@@ -61,7 +61,7 @@ const CATALOG: SkillSearchResult = {
 }
 // S-27, spec :1481: this required Deny explanation legitimately names all
 // three labels. Its CURRENT choice is Deny, not a static three-choice legend.
-const DENY_REASON = 'Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.'
+const DENY_REASON = 'Unverified skills are set to Deny. Choose Ask or Allow to install this skill.'
 const SOURCE = 'media://trust-card-pomoclaw-source'
 const MARKDOWN = '---\nname: pomoclaw\ndescription: Pomodoro helper.\nmetadata:\n  category: research\n---\n'
 const UPLOAD: UploadFilesResponse = { files: [{

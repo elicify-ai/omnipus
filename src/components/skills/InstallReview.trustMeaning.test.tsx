@@ -53,7 +53,7 @@ const UPLOAD: UploadFilesResponse = { files: [{
   size: new TextEncoder().encode(MARKDOWN).length, content_type: 'text/markdown',
 }] }
 // S-27 :1482 is deliberately exact; unlike the effect prose its bytes ARE specified.
-const DENY_REASON = 'Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.'
+const DENY_REASON = 'Unverified skills are set to Deny. Choose Ask or Allow to install this skill.'
 function reviewFixture(verified: boolean): Review {
   return {
     review_id: 'rvw-meaning-pomoclaw', name: 'pomoclaw', version: '2.1.0',

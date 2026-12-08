@@ -62,7 +62,7 @@ const REVIEW: Review = {
   has_local_changes_to_replace: false, expires_at: '2030-01-01T00:00:00Z',
 }
 // S-27 alone prescribes its whole sentence; effect prose is semantic.
-const DENY_REASON = 'Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.'
+const DENY_REASON = 'Unverified skills are set to Deny. Choose Ask or Allow to install this skill.'
 let client: QueryClient
 let releaseRead: () => void
 let heldGets: number
