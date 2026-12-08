@@ -163,7 +163,7 @@ describe('CA ruling 172: replacement frontend responsibilities', () => {
     renderReal(<ExportDownloadStep planId={PLAN_ID} onStale={onStale} onExportAnother={vi.fn()} onDone={vi.fn()} />)
 
     const alert = await screen.findByRole('alert')
-    expect(within(alert).getByText('Service unavailable.')).toBeInTheDocument()
+    expect(within(alert).getByText('Omnipus could not be reached. Check the connection and try again.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Change choice' })).toBeEnabled()
     expect(screen.queryByRole('link', { name: 'Download file' })).not.toBeInTheDocument()
     expect(sentRequests(), 'one initial read, not an automatic retry').toEqual([{ method: 'GET', path: PLAN_PATH }])

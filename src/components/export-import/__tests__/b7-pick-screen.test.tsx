@@ -82,7 +82,8 @@ const CATALOG: PackageCatalog = {
   items: [
     item('agent:writer', 'Writer', { agent_kind: 'main', requires: ['skill:pdf', 'mcp_server:files'] }),
     item('agent:helper', 'Helper', { agent_kind: 'worker', requires: ['skill:pdf'] }),
-    item('agent:omnipus', 'Omnipus', { exportable: false, reason: 'Built-in agents are not exported.' }),
+    // CA 194: built-ins are absent; keep the disabled-row scenario with an own agent.
+    item('agent:unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
     item('skill:pdf', 'pdf'),
     item('skill:csv', 'csv'),
     item('mcp_server:files', 'files'),
@@ -144,7 +145,8 @@ describe('loading and errors (B7U-12)', () => {
   })
 
   it('an install with nothing of its own says so and offers no Export', async () => {
-    mockCatalog.mockResolvedValue({ ...CATALOG, items: [CATALOG.items[2]] })
+    // CA 194: an install with only built-ins has no catalog items.
+    mockCatalog.mockResolvedValue({ ...CATALOG, items: [] })
     renderScreen()
     expect(await screen.findByText('You have nothing of your own to export yet.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Export/ })).toBeNull()
@@ -185,8 +187,8 @@ describe('a normal export (Q4 B)', () => {
   it('a row that cannot be exported is off and shows its reason', async () => {
     renderScreen()
     await loaded()
-    expect(box('Omnipus')).toBeDisabled()
-    expect(screen.getByText('Built-in agents are not exported.')).toBeInTheDocument()
+    expect(box('Unavailable writer')).toBeDisabled()
+    expect(screen.getByText('This agent has no prompt, so it cannot be exported.')).toBeInTheDocument()
   })
 
   it('no Main label (CA ruling 56)', async () => {

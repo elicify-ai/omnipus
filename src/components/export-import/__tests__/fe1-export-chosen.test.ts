@@ -67,7 +67,8 @@ const CATALOG = {
     item('agent:researcher', 'Researcher', { agent_kind: 'main', requires: ['skill:pdf', 'connector:github'] }),
     item('agent:writer', 'Writer', { agent_kind: 'worker', requires: ['skill:pdf'] }),
     item('agent:planner', 'Planner', { agent_kind: 'main', requires: ['skill:scraper', 'connector:db'] }),
-    item('agent:omnipus', 'Omnipus', { exportable: false, reason: 'Built-in agents are not exported.' }),
+    // CA 194: built-ins are absent; retain the listed nonexportable class with an own agent.
+    item('agent:unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
     item('skill:pdf', 'summarise-pdf'),
     item('skill:scraper', 'old-scraper'),
     item('connector:github', 'github-tools'),
@@ -133,6 +134,7 @@ describe('chosenParts: what comes with a chosen item', () => {
 
   it('an item that cannot be exported does not come with anything', () => {
     expect(chosenParts(CATALOG, pick(['agent:omnipus']), 'agent:omnipus')).toEqual([])
+    expect(chosenParts(CATALOG, pick(['agent:unavailable']), 'agent:unavailable')).toEqual([])
   })
 })
 
@@ -172,7 +174,7 @@ describe('addChosen, removeChosen and the 500 limit (ruling 68)', () => {
   })
 
   it('never adds an item that cannot be exported or an owned part', () => {
-    const sel = addChosen(CATALOG, empty, ['agent:omnipus', 'work_files:research/root', 'skill:none'])
+    const sel = addChosen(CATALOG, empty, ['agent:omnipus', 'agent:unavailable', 'work_files:research/root', 'skill:none'])
     expect(sel.roots).toEqual([])
   })
 
@@ -232,6 +234,7 @@ describe('searchHits: the Add to export dialog', () => {
   it('never offers an owned part or an item that cannot be exported', () => {
     const all = searchHits(CATALOG, empty, '', 'all').map((h) => h.ref)
     expect(all).not.toContain('agent:omnipus')
+    expect(all).not.toContain('agent:unavailable')
     expect(all.some((r) => r.startsWith('work_files:') || r.startsWith('agent_memory:') || r.startsWith('knowledge:'))).toBe(false)
   })
 
