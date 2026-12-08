@@ -146,10 +146,16 @@ func memoryCheckNote(el ManifestElement, payload PayloadSource, f, rel string) e
 }
 
 // memoryInvalid is the B5-11 refusal: invalid_element naming the element
-// type, the memory ref and the package path.
+// type, the memory ref and the package path. A bundle written before format 3
+// carries no ref (the reader fills one for agent elements only), so the ref is
+// the one the element must carry, "<type>:<source_id>" (CA ruling 180 item 2).
 func memoryInvalid(el ManifestElement, reason, file string) *PackageError {
+	ref := el.Ref
+	if ref == "" {
+		ref = elementRef(el)
+	}
 	return newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory,
-		"element", el.Ref, "file", file, "reason", reason)
+		"element", ref, "file", file, "reason", reason)
 }
 
 // memoryTooLarge is the reader's cap-row refusal for one memory file

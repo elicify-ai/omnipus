@@ -455,7 +455,7 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow, preview 
 	action := ItemActionAdd
 	if workspace.Exists(h.Home(), target) {
 		action = ItemActionMerge
-		if workOwnerAction(run, ownerRef) == ItemActionReplace {
+		if ownerAction(run, ownerRef) == ItemActionReplace {
 			action = ItemActionReplace
 		}
 	}
