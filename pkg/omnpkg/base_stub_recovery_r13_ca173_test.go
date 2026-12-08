@@ -112,6 +112,7 @@ func TestR13Recovery_C1PresentErrorUndoesCommittingInSamePass(t *testing.T) {
 	baseRecoveryAssertFiles(t, o, files)
 	r13RequireNoAgents(t, o)
 	r13CA173RequireCauseAudit(t, o, j, omnpkg.JournalRolledBack, omnpkg.RecoveryRolledBackMessage, []string{"present"}, presentFault)
+	require.Contains(t, strings.ToLower(o.audits[0].message), "present check", "CA173 addendum 3: name the full cause step")
 	require.Equal(t, omnpkg.RecoveryReport{}, omnpkg.RecoverImports(context.Background(), base, o))
 	require.Len(t, o.audits, 1)
 }
@@ -143,6 +144,7 @@ func TestR13Recovery_C2PresentErrorAttemptsUndoAndRetriesFailedInverse(t *testin
 	}
 	baseRecoveryAssertFiles(t, o, map[string]string{"one": "imported:one"})
 	firstAudit := r13CA173RequireCauseAudit(t, o, j, omnpkg.JournalRollbackIncomplete, omnpkg.RecoveryFailedMessage, []string{"present", "undo"}, presentFault, undoFault)
+	require.Contains(t, strings.ToLower(firstAudit.message), "present check", "CA173 addendum 3: name the full cause step")
 
 	// Release ONLY the inverse fault: no journal repair and Present still
 	// errors. J3 must resume reverse rather than try completing the import.
