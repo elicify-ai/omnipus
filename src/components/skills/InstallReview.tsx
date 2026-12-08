@@ -150,7 +150,7 @@ export function InstallReview({
       )}
       {blocked && (
         <p id={blockedId} className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-          Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.
+          Unverified skills are set to Deny. Choose Ask or Allow to install this skill.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
