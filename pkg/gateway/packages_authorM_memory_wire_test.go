@@ -16,6 +16,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 type authorMMemoryPayload map[string][]byte
@@ -97,6 +98,9 @@ func TestB5MemoryRowsNeverAdvertiseOverwritesOnWire(t *testing.T) {
 	el := omnpkg.ManifestElement{Type: omnpkg.ElementTypeAgentMemory, Schema: 1,
 		SourceID: "workspace:studio", Ref: "agent_memory:workspace:studio", Owner: "workspace:studio", Name: "Studio",
 		Files: []string{prefix + "n1.md", prefix + "n2.md"}}
+	// CA195 / CA175: Replace targets a stored owner, not only its memory folder.
+	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "here-studio", Name: "Studio", Status: "active"}))
+	require.FileExists(t, filepath.Join(home, "workspaces", "here-studio.json"), "fixture: real matching stored Replace target")
 	kind, ok := omnpkg.KindOf(omnpkg.ElementTypeAgentMemory)
 	require.True(t, ok, "the real memory kind is registered")
 	plan, err := kind.Plan(context.Background(), h, []omnpkg.ManifestElement{el}, payload, false)
