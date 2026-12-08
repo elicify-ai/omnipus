@@ -147,12 +147,8 @@ func (r *resolver) roots() ([]ElementRef, error) {
 		return nil, fmt.Errorf("omnpkg: resolve everything: no host")
 	}
 	var out []ElementRef
-	if cfg := r.h.RunningConfig(); cfg != nil {
-		for _, a := range cfg.Agents.List {
-			if a.ID != "" && !r.h.IsCoreAgent(a.ID) {
-				out = append(out, ElementRef{Type: ElementTypeAgent, ID: a.ID})
-			}
-		}
+	for _, a := range customAgents(r.h) {
+		out = append(out, ElementRef{Type: ElementTypeAgent, ID: a.ID})
 	}
 	if len(out) > MaxBundleAgents {
 		return nil, selectionErr(SelectionReasonTooManyAgents, "count", strconv.Itoa(len(out)), "limit", strconv.Itoa(MaxBundleAgents))
