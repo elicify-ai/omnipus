@@ -1,17 +1,15 @@
-// CA ruling 172 items 4–6 (7 Dec 2026), lead R2 brief rows 2–4.
-// Independent oracles: one deliberate Retry after an uncoded 503; successful
-// Review read -> fresh 404 -> actual picker and expired notice, no export;
-// three chosen agents -> exactly one whole plan request in CHOSEN order.
-// /workspace/logs/1094/fe-map/report-1.md lines 43–45 maps the retired duties.
+// CA ruling 172 items 4–6 and addendum 23:34Z (coord 0c0f84ca), lead R2 brief 4.
+// Independent oracles: one deliberate Retry after an uncoded 503; pick ->
+// successful plan POST -> Download's single GET 404 -> picker and notice,
+// no export; three agents -> one whole plan request in CHOSEN order; and
+// D1 = A: the wizard keeps the same choice after GET 409 plan_stale.
+// /workspace/logs/1094/fe-map/report-1.md lines 30, 43–45 maps the retired duties.
 //
-// Real: picker, wizard, review, download, selection rules and API transport.
+// Real: picker, wizard, download, selection rules and API transport.
 // Doubles: fetch (process edge) and router navigation (external host only).
-// Row 3 enters through the real Review address: today's picker goes directly
-// to Download. No step component or package API function is mocked here.
-// Original brief status before the 22:57Z lead amendment:
-// Row 1 / retired test 2 remains on HOLD and is deliberately not added.
-// The lead then RELEASED row 1 under addendum 25d3a3dc; its new it block
-// below verifies the corrected picker outcome, without changing rows 2–4.
+// Rows 3 and 5 use the ordinary picker, with no address preselection or Review.
+// Row 1 was released by the lead under addendum 25d3a3dc; rows 1, 2 and 4
+// retain their assertions. Proof-of-failability/mutations are deferred to CHECK.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -185,47 +183,55 @@ describe('CA ruling 172: replacement frontend responsibilities', () => {
     expectNoDownloadRequest()
   })
 
-  it('real wizard: successful Review then a fresh 404 returns to pick with the expired notice and no export request', async () => {
-    let reads = 0
-    fetchSpy.mockImplementation(async (url, init) => {
-      const path = pathOf(url)
-      if (path === PLAN_PATH && (init?.method ?? 'GET') === 'GET') {
-        reads += 1
-        return reads === 1
-          ? jsonResponse(200, plan())
-          : jsonResponse(404, { code: 'plan_not_found', error: 'The review expired. Check your choice and review again.' })
-      }
-      if (path === CATALOG_PATH && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, CATALOG)
-      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
+  for (const code of ['plan_not_found', undefined]) {
+    it(`real wizard: pick and successful plan creation, then Download 404 (${code ?? 'uncoded'}) returns to pick with the expired notice and no export request`, async () => {
+      let reads = 0
+      fetchSpy.mockImplementation(async (url, init) => {
+        const path = pathOf(url)
+        if (path === PLAN_PATH && (init?.method ?? 'GET') === 'GET') {
+          reads += 1
+          return jsonResponse(404, { ...(code ? { code } : {}), error: 'The plan no longer exists.' })
+        }
+        if (path === PLAN_CREATE_PATH && init?.method === 'POST') return jsonResponse(200, plan())
+        if (path === CATALOG_PATH && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, CATALOG)
+        throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
+      })
+      // Ruling 172 addendum: enter the way a person does, not through the
+      // unsupported Review address. The choice lives only in wizard memory.
+      renderReal(<ExportWizard search={{ wizard: 'export' }} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Add to export' }))
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('checkbox', { name: /Writer/ }))
+      expect(within(dialog).getByText('1 selected')).toBeInTheDocument()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 item' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
+      expect(sentRequests(), 'choosing alone only loads the catalog').toEqual([{ method: 'GET', path: CATALOG_PATH }])
+      expect(reads, 'Download has not been reached before Export').toBe(0)
+      expectNoDownloadRequest()
+
+      const exportButton = screen.getByRole('button', { name: /^Export$/ })
+      expect(exportButton).toBeEnabled()
+      fireEvent.click(exportButton)
+      expect(await screen.findByText(EXPIRED_NOTICE)).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Add to export' })).toBeEnabled()
+      expect(screen.getByRole('heading', { name: /^Export$/ })).toBeInTheDocument()
+      expect(within(screen.getByRole('list', { name: 'Chosen items' })).getByText('Writer')).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Download file' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Download$/ })).not.toBeInTheDocument()
+      // Initial picker catalog -> create plan -> Download read -> remounted
+      // picker catalog. The two Download observers share one plan query key.
+      expect(sentRequests()).toEqual([
+        { method: 'GET', path: CATALOG_PATH },
+        { method: 'POST', path: PLAN_CREATE_PATH },
+        { method: 'GET', path: PLAN_PATH },
+        { method: 'GET', path: CATALOG_PATH },
+      ])
+      expect(reads, 'Download performed exactly one plan read').toBe(1)
+      expectNoDownloadRequest()
     })
-    // A real Review reload address; preselection is an actual entry-point
-    // choice, not a synthetic initialSelection injected into the picker.
-    renderReal(<ExportWizard search={{ wizard: 'export', step: 'review', plan_id: PLAN_ID, preselect: 'agent:a-writer' }} />)
-
-    expect(await screen.findByText('omnipus/agents/a-writer/SOUL.md')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /^Review$/ })).toBeInTheDocument()
-    const download = screen.getByRole('button', { name: /^Download$/ })
-    expect(download).toBeEnabled()
-    expect(sentRequests()).toEqual([{ method: 'GET', path: PLAN_PATH }])
-    expect(reads, 'successful Review used the first read').toBe(1)
-    expectNoDownloadRequest()
-
-    fireEvent.click(download)
-    expect(await screen.findByText(EXPIRED_NOTICE)).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Add to export' })).toBeEnabled()
-    expect(screen.getByRole('heading', { name: /^Export$/ })).toBeInTheDocument()
-    expect(within(screen.getByRole('list', { name: 'Chosen items' })).getByText('Writer')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Download file' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Download$/ })).not.toBeInTheDocument()
-    expect(sentRequests()).toEqual([
-      { method: 'GET', path: PLAN_PATH },
-      { method: 'GET', path: PLAN_PATH },
-      { method: 'GET', path: CATALOG_PATH },
-    ])
-    expect(reads, 'Download performed a new read rather than reusing Review').toBe(2)
-    expectNoDownloadRequest()
-  })
+  }
 
   it('current pick screen: three agents send one full plan request in chosen order, not sorted order', async () => {
     fetchSpy.mockImplementation(async (url, init) => {
@@ -264,6 +270,53 @@ describe('CA ruling 172: replacement frontend responsibilities', () => {
     expect(onPlan.mock.calls[0]).toEqual([PLAN_ID, {
       scope: 'pick', roots: ['agent:a-writer', 'agent:a-coder', 'agent:a-helper'], exclude: [], owned: {},
     }])
+    expectNoDownloadRequest()
+  })
+
+  it('choice kept after stale: real pick-to-Download wizard returns from 409 plan_stale with the same three agents, notice and no export request', async () => {
+    fetchSpy.mockImplementation(async (url, init) => {
+      const path = pathOf(url)
+      if (path === CATALOG_PATH && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, CATALOG)
+      if (path === PLAN_CREATE_PATH && init?.method === 'POST') return jsonResponse(200, plan())
+      if (path === PLAN_PATH && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(409, { code: 'plan_stale', error: 'The chosen items changed.' })
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
+    })
+    // No preselect or injected initialSelection can restore a lost choice:
+    // only ExportWizard carrying view.selection can satisfy the assertions.
+    renderReal(<ExportWizard search={{ wizard: 'export' }} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to export' }))
+    const dialog = await screen.findByRole('dialog')
+    for (const name of [/Writer/, /Coder/, /Helper/]) {
+      fireEvent.click(within(dialog).getByRole('checkbox', { name }))
+    }
+    expect(within(dialog).getByText('3 selected')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add 3 items' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Chosen (3)' })).toBeInTheDocument()
+    expect(sentRequests(), 'a real choice, but no plan before Export').toEqual([{ method: 'GET', path: CATALOG_PATH }])
+    expectNoDownloadRequest()
+
+    const exportButton = screen.getByRole('button', { name: /^Export$/ })
+    expect(exportButton).toBeEnabled()
+    fireEvent.click(exportButton)
+    expect(await screen.findByText(EXPIRED_NOTICE)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Add to export' })).toBeEnabled()
+    expect(screen.getByRole('heading', { name: /^Export$/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Chosen (3)' })).toBeInTheDocument()
+    const chosen = screen.getByRole('list', { name: 'Chosen items' })
+    expect(within(chosen).getAllByRole('listitem').map((item) =>
+      within(item).getByText(/^(Writer|Coder|Helper)$/).textContent,
+    ), 'D1 = A: the complete choice remains in chosen order').toEqual(['Writer', 'Coder', 'Helper'])
+    expect(screen.queryByRole('link', { name: 'Download file' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Download$/ })).not.toBeInTheDocument()
+    expect(sentRequests(), 'one create and one failed plan read, then the picker reload; no resends').toEqual([
+      { method: 'GET', path: CATALOG_PATH },
+      { method: 'POST', path: PLAN_CREATE_PATH },
+      { method: 'GET', path: PLAN_PATH },
+      { method: 'GET', path: CATALOG_PATH },
+    ])
     expectNoDownloadRequest()
   })
 })
