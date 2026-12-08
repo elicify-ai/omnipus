@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -231,7 +232,7 @@ func TestB5MemoryChildUnverifiedUsesOwnerForm(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "unproven temporary", string(raw))
 	_, err = os.Stat(final)
-	require.True(t, os.IsNotExist(err), "the final name never existed")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "the final name never existed")
 }
 
 // ---------------------------------------------------------------------------
@@ -324,7 +325,7 @@ func TestB5PlanReceiptsAndTemporaryNames(t *testing.T) {
 
 	// The plan is written, nothing else: the target room does not exist yet.
 	_, statErr := os.Stat(b5TargetRoom(h, "new-w"))
-	require.True(t, os.IsNotExist(statErr), "B5-13: Plan writes nothing")
+	require.True(t, errors.Is(statErr, fs.ErrNotExist), "B5-13: Plan writes nothing")
 
 	// B5-14/B5-RM-02: the plan file is immutable. A second Plan is either
 	// refused (PrivateStore.Create fails when that receipt name exists) or
@@ -445,7 +446,7 @@ func TestB5WriteWorkspaceRoomAndSummaryRenames(t *testing.T) {
 	require.NoError(t, err, "B5-15: the summary is renamed to the new agent id")
 	require.Equal(t, "End-of-chat summary.\n", string(summary), "B5-15: summary content unchanged")
 	_, err = os.Stat(filepath.Join(room, "carry-forward", "w.md"))
-	require.True(t, os.IsNotExist(err), "the source-named summary file does not remain")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "the source-named summary file does not remain")
 }
 
 // B5-RM-02 / B5-S-21: Merge only adds what is missing; a present file key is
@@ -774,7 +775,7 @@ func TestB5WriteRefusedCreateIsDurableAndNeverRemoved(t *testing.T) {
 			"B5-RM-03: the refused name is listed, not an incomplete undo")
 		for _, gone := range []string{"memories/n1.md", "memories/n2.md"} {
 			_, gerr := os.Stat(filepath.Join(room, filepath.FromSlash(gone)))
-			require.True(t, os.IsNotExist(gerr), "%s removed by the undo", gone)
+			require.True(t, errors.Is(gerr, fs.ErrNotExist), "%s removed by the undo", gone)
 		}
 		raw3, e3 := os.ReadFile(competitor)
 		require.NoError(t, e3)
@@ -818,7 +819,7 @@ func TestB5UndoByEvidence(t *testing.T) {
 		require.NoError(t, os.WriteFile(final, []byte("EDITED BY THE AGENT"), 0o600))
 		require.NoError(t, k.Undo(context.Background(), h, it), "CA ruling 1: automatic undo removes owned files even if edited")
 		_, err := os.Stat(final)
-		require.True(t, os.IsNotExist(err), "the receipted addition is removed")
+		require.True(t, errors.Is(err, fs.ErrNotExist), "the receipted addition is removed")
 	})
 
 	t.Run("crash after the link, before the chunk: same file removes both", func(t *testing.T) {
@@ -833,7 +834,7 @@ func TestB5UndoByEvidence(t *testing.T) {
 			"B5-RM-03: os.SameFile(final, tmp) proves this import linked it")
 		for _, p := range []string{tmp, final} {
 			_, err := os.Stat(p)
-			require.True(t, os.IsNotExist(err), "%s removed", p)
+			require.True(t, errors.Is(err, fs.ErrNotExist), "%s removed", p)
 		}
 	})
 
@@ -855,7 +856,7 @@ func TestB5UndoByEvidence(t *testing.T) {
 		require.NoError(t, err, "the temporary file is kept and listed unverified_addition")
 		require.Equal(t, "half-written temporary", string(raw))
 		_, err = os.Stat(final)
-		require.True(t, os.IsNotExist(err), "the final name never existed")
+		require.True(t, errors.Is(err, fs.ErrNotExist), "the final name never existed")
 	})
 
 	t.Run("another writer made the final name: nothing is removed", func(t *testing.T) {
@@ -943,7 +944,7 @@ func TestB5UndoByEvidence(t *testing.T) {
 		require.NoError(t, k.Undo(context.Background(), h, it), "B5-18: undo is idempotent")
 		final := filepath.Join(b5TargetRoom(h, "new-w"), "memories", "n1.md")
 		_, err := os.Stat(final)
-		require.True(t, os.IsNotExist(err))
+		require.True(t, errors.Is(err, fs.ErrNotExist))
 		require.NotEmpty(t, h.checkpoints[before:], "the undo checkpoints (W6)")
 		require.Equal(t, ItemStateUndone, h.checkpoints[len(h.checkpoints)-1].State,
 			"B5-RM-03: the undo checkpoints undone, persisted through Host.Checkpoint")
@@ -983,7 +984,7 @@ func TestB5UndoMergeRemovesOnlyReceiptedAdditions(t *testing.T) {
 	}
 	for _, gone := range []string{"n11.md", "n12.md"} {
 		_, err := os.Stat(filepath.Join(person, "memories", gone))
-		require.True(t, os.IsNotExist(err), "%s removed (done entry, CA ruling 1)", gone)
+		require.True(t, errors.Is(err, fs.ErrNotExist), "%s removed (done entry, CA ruling 1)", gone)
 	}
 }
 
@@ -1046,7 +1047,7 @@ func TestB5CleanOwnedRemovesWholeRoom(t *testing.T) {
 		require.NoError(t, cleaner.CleanOwned(context.Background(), h, ElementRef{Type: ElementTypeAgent, ID: "new-w"}, "new-w", nil))
 
 		_, err := os.Stat(room)
-		require.True(t, os.IsNotExist(err), "B5-18: the whole .omnipus room is removed, including what the agent wrote since")
+		require.True(t, errors.Is(err, fs.ErrNotExist), "B5-18: the whole .omnipus room is removed, including what the agent wrote since")
 		_, err = os.Stat(filepath.Join(home, "non-room-folder"))
 		require.NoError(t, err, "only the room is removed, not the owner home")
 	})
@@ -1235,7 +1236,7 @@ func TestB5GuardChecksMarksThenRemoves(t *testing.T) {
 		require.NoError(t, k.Undo(context.Background(), h, it), "B5-28(b): unchanged parts pass the guard")
 		for _, name := range []string{"n1.md", "n2.md"} {
 			_, err = os.Stat(filepath.Join(room, "memories", name))
-			require.True(t, os.IsNotExist(err), "U2a: %s removed only after Mark", name)
+			require.True(t, errors.Is(err, fs.ErrNotExist), "U2a: %s removed only after Mark", name)
 		}
 		require.Positive(t, markCalls, "the Mark seam was reached")
 		require.Len(t, markedEnds, len(approved), "B5-28(b): every approved part was marked before removal")
@@ -1293,7 +1294,7 @@ func TestB5GuardChecksMarksThenRemoves(t *testing.T) {
 		require.NoError(t, k.Undo(context.Background(), h, it),
 			"B5-28(c): a marked absence is this undo's own progress")
 		_, err = os.Stat(filepath.Join(room, "memories", "n2.md"))
-		require.True(t, os.IsNotExist(err), "the rest is removed and the undo completes")
+		require.True(t, errors.Is(err, fs.ErrNotExist), "the rest is removed and the undo completes")
 
 		// the same state with n1 removed but UNMARKED is an outside removal
 		h2 := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoPerson)
@@ -1343,7 +1344,7 @@ func TestB5MergeUsesRegisteredCustomHome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, trap, string(raw), "the stray default home is untouched")
 	_, err = os.Stat(filepath.Join(decoy, "memories", "n2.md"))
-	require.True(t, os.IsNotExist(err), "no addition at the fixed default path")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "no addition at the fixed default path")
 }
 
 // B5-27/28: do not invent the unspecified sorted-line encoding. Require hex,
@@ -1524,7 +1525,7 @@ func TestB5RollbackListsUnverifiedAdditionAndRestarts(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "uncertain temporary bytes", string(raw), "pass %d: kept, never deleted", start)
 		_, err = os.Stat(final)
-		require.True(t, os.IsNotExist(err))
+		require.True(t, errors.Is(err, fs.ErrNotExist))
 		journal, err := os.ReadFile(filepath.Join(h.home, "authorM-undo-items.json"))
 		require.NoError(t, err)
 		require.NotContains(t, string(journal), "uncertain temporary bytes", "B5-19: no payload in the journal")

@@ -135,12 +135,172 @@ func TestB8SkillReplace_TargetChangedBeforeStep(t *testing.T) {
 	}
 }
 
-// No production test-only control may be invented. These rows remain loud
-// until the lead supplies a genuine step-signal boundary in the real path.
-func TestB8SkillReplace_CaptureToPipelineControlRequired(t *testing.T) {
-	t.Fatal("BLOCKED: deterministic control after CaptureForReplace checkpoint and before ApplyChange takes its own lock not implemented - required by B3-S-R7 / B3T-R2; save R2 there, assert typed target_changed/no-write and automatic inverse leaves R2; no timer and no production test-only seam")
+// A Host checkpoint is the existing durable step signal. The competing edit
+// uses the real skills pipeline before the recording Host acknowledges it.
+type b8SkillStepHost struct {
+	*fakeHost
+	beforeCheckpoint func(*omnpkg.JournalItem)
 }
 
+func (h *b8SkillStepHost) Checkpoint(it *omnpkg.JournalItem) error {
+	if h.beforeCheckpoint != nil {
+		h.beforeCheckpoint(it)
+	}
+	return h.fakeHost.Checkpoint(it)
+}
+
+func b8SkillStepEdit(t *testing.T, h *b8SkillStepHost, slug, revision string) string {
+	t.Helper()
+	out, err := skills.ApplyChange(skillsDir(h.fakeHost), skills.ChangeRequest{
+		Kind: skills.KindEdit, Slug: slug, Path: "SKILL.md",
+		Content: []byte(b8WP6Md(slug, "person saved revision R2")),
+		Expect:  skills.Expectation{Revision: revision},
+		Actor:   skills.ChangeActor{Kind: "person", Tool: "b8-checkpoint-competitor"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, skills.PersistenceComplete, out.PersistenceStatus)
+	require.NotEqual(t, revision, out.Revision, "instrument: R2 differs from the pre-edit revision")
+	return out.Revision
+}
+
+// B3-S-R7 / B3T-R2: a refused replace owns no bytes, even though its
+// before-image is already durable. Automatic undo must not restore it.
+func TestB8SkillReplace_CaptureToPipelineControlRequired(t *testing.T) {
+	h := &b8SkillStepHost{fakeHost: newFakeHost(t)}
+	private, _ := oeDirStore(t, filepath.Join(t.TempDir(), "private"))
+	h.RunCtx.Private = private
+	old := newSkillBundle()
+	old.add("b8-notes", map[string]string{"old.md": "original note\n"})
+	first, err := writeOneSkill(t, h.fakeHost, old)
+	require.NoError(t, err)
+	h.RunCtx.Mode = omnpkg.ItemActionReplace
+	incoming := newSkillBundle()
+	incoming.add("b8-notes", map[string]string{"new.md": "incoming note\n"})
+	plan, err := planSkills(t, h, incoming)
+	require.NoError(t, err)
+	require.Len(t, plan.Items, 1)
+	it := plan.Items[0]
+	require.Equal(t, omnpkg.ItemActionReplace, it.Action)
+	root := filepath.Join(skillsDir(h.fakeHost), "b8-notes")
+	signals := 0
+	var r2 map[string]string
+	h.beforeCheckpoint = func(cp *omnpkg.JournalItem) {
+		if cp.Ref != it.Ref || cp.State != omnpkg.ItemStateApplying {
+			return
+		}
+		signals++
+		require.Equal(t, 1, signals, "instrument: exactly the post-capture applying signal")
+		require.NotEmpty(t, cp.Before, "B3-S-R7: capture completed before the edit")
+		b8SkillStepEdit(t, h, it.Target, first.WrittenFingerprint)
+		r2 = oeTree(t, root)
+	}
+	err = skillKindUnderTest(t).Write(context.Background(), h, &it, incoming.p)
+	var pe *omnpkg.PackageError
+	require.ErrorAs(t, err, &pe)
+	require.Equal(t, omnpkg.CodeTargetChanged, pe.Code)
+	require.Equal(t, "b8-notes", pe.Detail["target"])
+	require.Equal(t, 1, signals, "instrument: real capture-to-write window was reached")
+	require.Equal(t, omnpkg.ItemStateRefused, it.State)
+	require.Equal(t, r2, oeTree(t, root), "B3-S-R7: refusal wrote nothing of the incoming skill")
+	require.NoFileExists(t, filepath.Join(root, "new.md"))
+	h.RunCtx.Op, h.RunCtx.UndoPolicy = omnpkg.RunOpUndo, omnpkg.UndoAutomatic
+	start := len(h.Checkpoints)
+	loop := omnpkg.NewImportLoop(h, []omnpkg.ItemKind{skillKindUnderTest(t)}, nil, []omnpkg.JournalItem{it}, func([]omnpkg.JournalItem) error { return nil })
+	require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }))
+	require.Equal(t, omnpkg.ItemStateRefused, loop.Items()[0].State, "refused item never becomes undone")
+	require.Equal(t, r2, oeTree(t, root), "B3-S-R7: automatic inverse restores nothing over R2")
+	generation, err := skills.ReadGeneration(root)
+	require.NoError(t, err)
+	require.Equal(t, first.Identity, generation, "B3-S-R7: the competing edit keeps G1")
+	for _, cp := range h.Checkpoints[start:] {
+		require.NotEqual(t, omnpkg.ItemStateUndone, cp.State)
+	}
+}
+
+// B3-S-R10 / B3T-17: after a successful Add or Replace, R1 belongs to the
+// import, R2 does not. Person and automatic inverses intentionally differ.
 func TestB8SkillReplace_ReturnToCheckpointControlRequired(t *testing.T) {
-	t.Fatal("BLOCKED: deterministic control after ApplyChange returns R1 and before the kind's written checkpoint not implemented - required by B3-S-R10 / B3T-17 for BOTH Add and Replace; save R2 there, assert WrittenFingerprint remains R1, person inverse keeps R2 and automatic inverse restores/removes; no post-checkpoint substitute or production test-only seam")
+	for _, action := range []string{omnpkg.ItemActionAdd, omnpkg.ItemActionReplace} {
+		for _, policy := range []string{omnpkg.UndoPerson, omnpkg.UndoAutomatic} {
+			t.Run(action+"/"+policy, func(t *testing.T) { b8SkillReturnCheckpointCase(t, action, policy) })
+		}
+	}
+}
+
+func b8SkillReturnCheckpointCase(t *testing.T, action, policy string) {
+	t.Helper()
+	h := &b8SkillStepHost{fakeHost: newFakeHost(t)}
+	private, _ := oeDirStore(t, filepath.Join(t.TempDir(), "private"))
+	h.RunCtx.Private = private
+	root := filepath.Join(skillsDir(h.fakeHost), "b8-notes")
+	var original map[string]string
+	if action == omnpkg.ItemActionReplace {
+		old := newSkillBundle()
+		old.add("b8-notes", map[string]string{"old.md": "original before-image\n"})
+		_, err := writeOneSkill(t, h.fakeHost, old)
+		require.NoError(t, err)
+		original = oeTree(t, root)
+		h.RunCtx.Mode = omnpkg.ItemActionReplace
+	}
+	incoming := newSkillBundle()
+	incoming.add("b8-notes", map[string]string{"new.md": "import revision R1\n"})
+	plan, err := planSkills(t, h, incoming)
+	require.NoError(t, err)
+	require.Len(t, plan.Items, 1)
+	it := plan.Items[0]
+	require.Equal(t, action, it.Action)
+	r1 := it.Fingerprint // Spec relationship: the imported content's revision, not a post-write reread.
+	require.NotEmpty(t, r1)
+	signals := 0
+	var r2 string
+	var competing map[string]string
+	h.beforeCheckpoint = func(cp *omnpkg.JournalItem) {
+		if cp.Ref != it.Ref || cp.State != omnpkg.ItemStateWritten {
+			return
+		}
+		signals++
+		require.Equal(t, 1, signals, "instrument: before acknowledgement of the written checkpoint")
+		live, revErr := skills.ContentRevision(root)
+		require.NoError(t, revErr)
+		require.Equal(t, r1, live, "instrument: real ApplyChange published the incoming R1")
+		r2 = b8SkillStepEdit(t, h, it.Target, r1)
+		competing = oeTree(t, root)
+	}
+	require.NoError(t, skillKindUnderTest(t).Write(context.Background(), h, &it, incoming.p))
+	require.Equal(t, 1, signals, "instrument: returned-call-to-checkpoint edit occurred")
+	require.Equal(t, omnpkg.ItemStateWritten, it.State)
+	require.Equal(t, r1, it.WrittenFingerprint, "B3-S-R10: record the pipeline's R1, never the competing R2")
+	require.NotEqual(t, r2, it.WrittenFingerprint)
+	require.Equal(t, r1, h.Checkpoints[len(h.Checkpoints)-1].WrittenFingerprint)
+	require.Equal(t, competing, oeTree(t, root))
+
+	h.RunCtx.Op, h.RunCtx.UndoPolicy = omnpkg.RunOpUndo, policy
+	dir := t.TempDir()
+	journal := omnpkg.JournalFile{Version: omnpkg.JournalVersionItems, State: omnpkg.JournalRollingBack, UndoPolicy: policy, Items: []omnpkg.JournalItem{it}}
+	require.NoError(t, omnpkg.WriteJournal(dir, journal))
+	loop := omnpkg.NewImportLoop(h, []omnpkg.ItemKind{skillKindUnderTest(t)}, nil, journal.Items, func(items []omnpkg.JournalItem) error {
+		journal.Items = items
+		return omnpkg.WriteJournal(dir, journal)
+	})
+	if policy == omnpkg.UndoPerson {
+		require.Empty(t, loop.DecidePerson(context.Background()))
+		journal.Items = loop.Items()
+		require.NoError(t, omnpkg.WriteJournal(dir, journal), "W7: the keep decision is durable before act")
+		require.Empty(t, loop.UndoPerson(context.Background()))
+		require.Equal(t, omnpkg.ItemStateKept, loop.Items()[0].State)
+		require.Equal(t, omnpkg.UndoKeptChangedSinceImport, loop.Items()[0].KeptReason)
+		require.Equal(t, []string{"changed_since_import:" + it.Ref}, omnpkg.RecoveryLeftovers(loop.Items()))
+		require.Equal(t, competing, oeTree(t, root), "B3-S-R10: person undo keeps all of R2")
+	} else {
+		require.Empty(t, loop.Undo(context.Background(), func(int) bool { return true }))
+		require.Equal(t, omnpkg.ItemStateUndone, loop.Items()[0].State)
+		if action == omnpkg.ItemActionReplace {
+			require.Equal(t, original, oeTree(t, root), "B3-S-R10: automatic inverse restores the exact original skill")
+		} else {
+			require.NoDirExists(t, root, "B3-S-R10: automatic inverse removes the imported Add, including R2")
+		}
+	}
+	saved, err := omnpkg.ReadJournal(dir)
+	require.NoError(t, err)
+	require.Equal(t, loop.Items(), saved.Items, "the real inverse/keep outcome is durable")
 }

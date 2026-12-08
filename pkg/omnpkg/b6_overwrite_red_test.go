@@ -638,8 +638,8 @@ func TestB6OverwriteAutomaticUndoRestoresSavedBytes(t *testing.T) {
 }
 
 // Oracle: O-PLAN. A named old copy that cannot be read is an undo failure,
-// never a successful undone checkpoint. The aggregate outcome has its own
-// loud placeholder below because this head has no generic file-kind runner.
+// never a successful undone checkpoint. The recovery row below checks the
+// aggregate outcome through the real startup recovery and import loop.
 func TestB6OverwriteUnreadableBeforeImageFailsUndo(t *testing.T) {
 	oeKinds(t, func(t *testing.T, kind string) {
 		c := oeNew(t, kind, omnpkg.ItemActionReplace, map[string]string{"a.txt": "old"}, map[string]string{"a.txt": "new"})
@@ -668,9 +668,108 @@ func TestB6OverwriteUnreadableBeforeImageFailsUndo(t *testing.T) {
 	})
 }
 
+type oeRecoveryAudit struct {
+	outcome, agents, staging, message string
+	leftovers                         []string
+}
+
+// Only the Host/private-storage edges are decorated. RecoverImports still
+// opens the real DirStore, runs the registered kind and persists its journal.
+// A root process cannot reliably simulate ErrPermission using chmod.
+type oeRecoveryOps struct {
+	*baseGateNoAgentRecoveryOps
+	dir          string
+	deniedBefore string
+	openAttempts int
+	audits       []oeRecoveryAudit
+}
+
+func (o *oeRecoveryOps) Run() *omnpkg.RunContext {
+	run := o.fakeHost.Run()
+	if run.Op == omnpkg.RunOpRecover && o.deniedBefore != "" {
+		if _, wrapped := run.Private.(*oeStore); !wrapped {
+			run.Private = &oeStore{PrivateStore: run.Private, onOpen: func(name string) error {
+				if name == o.deniedBefore {
+					o.openAttempts++
+					return fs.ErrPermission
+				}
+				return nil
+			}}
+		}
+	}
+	return run
+}
+
+func (o *oeRecoveryOps) Checkpoint(it *omnpkg.JournalItem) error {
+	if err := o.fakeHost.Checkpoint(it); err != nil {
+		return err
+	}
+	journal, err := omnpkg.ReadJournal(o.dir)
+	if err != nil {
+		return err
+	}
+	for i := range journal.Items {
+		if journal.Items[i].Ref == it.Ref && journal.Items[i].Phase == it.Phase {
+			journal.Items[i] = *it
+			return omnpkg.WriteJournal(o.dir, journal)
+		}
+	}
+	return fmt.Errorf("test: checkpoint names an unplanned item %s", it.Ref)
+}
+
+func (o *oeRecoveryOps) Audit(outcome, agents, staging, message string, leftovers []string) {
+	o.audits = append(o.audits, oeRecoveryAudit{outcome, agents, staging, message, append([]string(nil), leftovers...)})
+}
+
+func oeStartRecovery(t *testing.T, c oeCase, dir, stagingID string, it omnpkg.JournalItem) *oeRecoveryOps {
+	t.Helper()
+	require.NoError(t, omnpkg.WriteJournal(dir, omnpkg.JournalFile{
+		Version: omnpkg.JournalVersionItems, State: omnpkg.JournalStarted,
+		StagingID: stagingID, Mode: omnpkg.ItemActionReplace,
+		UndoPolicy: omnpkg.UndoAutomatic, Items: []omnpkg.JournalItem{oeRoundTrip(t, it)},
+	}))
+	boot := wiHost(t, "s1")
+	boot.HomeDir = c.h.Home()
+	return &oeRecoveryOps{baseGateNoAgentRecoveryOps: &baseGateNoAgentRecoveryOps{fakeHost: boot}, dir: dir}
+}
+
 // Oracle: O-PLAN, automatic undo ends rollback_incomplete on unreadable copy.
 func TestB6OverwriteUnreadableCopyRollbackIncompleteOutcome(t *testing.T) {
-	t.Fatal("BLOCKED: generic automatic file-kind rollback outcome runner not implemented at this head — required by O-PLAN: unreadable saved content ends rollback_incomplete, never silently")
+	oeKinds(t, func(t *testing.T, kind string) {
+		c := oeNew(t, kind, omnpkg.ItemActionReplace, map[string]string{"a.txt": "old"}, map[string]string{"a.txt": "new"})
+		it, _ := c.plan(t, false)
+		base := t.TempDir()
+		const stagingID = "overwrite-unreadable"
+		dir := filepath.Join(base, stagingID)
+		disk, closeDisk := oeDirStore(t, filepath.Join(dir, "private"))
+		c.h.RunCtx.Private = disk
+		require.NoError(t, c.kind.Write(context.Background(), c.h, &it, c.payload))
+		require.Equal(t, "new", oeRead(t, c.path("a.txt")), "instrument: overwrite really happened")
+		require.NotEmpty(t, it.Before, "instrument: production saved the original bytes")
+		require.Equal(t, omnpkg.ItemStateWritten, it.State)
+		ops := oeStartRecovery(t, c, dir, stagingID, it)
+		ops.deniedBefore = it.Before
+		closeDisk()
+
+		report := omnpkg.RecoverImports(context.Background(), base, ops)
+		require.Equal(t, []string{stagingID}, report.Failed, "O-PLAN: failed restore remains unfinished")
+		require.Empty(t, report.RolledBack)
+		require.Empty(t, report.Finished)
+		require.Len(t, report.Errors, 1)
+		require.ErrorIs(t, report.Errors[0], fs.ErrPermission, "O-PLAN: preserve the saved-copy error")
+		require.Positive(t, ops.openAttempts, "instrument: recovery tried opening the saved copy")
+		saved, err := omnpkg.ReadJournal(dir)
+		require.NoError(t, err)
+		require.Equal(t, omnpkg.JournalRollbackIncomplete, saved.State)
+		require.Len(t, saved.Items, 1)
+		require.Equal(t, omnpkg.ItemStateWritten, saved.Items[0].State, "failed inverse cannot checkpoint undone")
+		require.Equal(t, "new", oeRead(t, c.path("a.txt")), "O-PLAN: unreadable old bytes were not restored or deleted")
+		for _, cp := range ops.Checkpoints {
+			require.NotEqual(t, omnpkg.ItemStateUndone, cp.State, "O-PLAN: no false successful inverse checkpoint")
+		}
+		require.Empty(t, ops.calls, "item-only recovery touches no agents")
+		require.Equal(t, []oeRecoveryAudit{{outcome: "rollback_incomplete", staging: stagingID, message: omnpkg.RecoveryFailedMessage}}, ops.audits)
+	})
 }
 
 // Oracle: O-107/O-RECEIPTS. A failed done creation models the named window:
@@ -728,5 +827,46 @@ func TestB6OverwriteCrashBeforeDoneKeepsRenamedFile(t *testing.T) {
 // Oracle: O-107. Do not manufacture a leftover by formatting a string from
 // the test's own fixture; a real generic recovery result must produce it.
 func TestB6OverwriteCrashLeftoverReportsUnverifiedItemRef(t *testing.T) {
-	t.Fatal("BLOCKED: generic file-kind recovery leftover reporter not implemented at this head — required by O-107: renamed-but-unrecorded overwrite is reported as unverified_item:<ref>, never a new unverified_overwrite value")
+	oeKinds(t, func(t *testing.T, kind string) {
+		c := oeNew(t, kind, omnpkg.ItemActionReplace, map[string]string{"a.txt": "original"}, map[string]string{"a.txt": "renamed import bytes"})
+		it, _ := c.plan(t, false)
+		base := t.TempDir()
+		const stagingID = "overwrite-unrecorded"
+		dir := filepath.Join(base, stagingID)
+		disk, closeDisk := oeDirStore(t, filepath.Join(dir, "private"))
+		crashed := errors.New("test: crash before durable done")
+		attempts := 0
+		c.h.RunCtx.Private = &oeStore{PrivateStore: disk, onCreate: func(name string) error {
+			if strings.HasPrefix(name, it.Receipts+".done-") {
+				attempts++
+				require.Equal(t, "renamed import bytes", oeRead(t, c.path("a.txt")), "instrument: actual rename before crash")
+				return crashed
+			}
+			return nil
+		}}
+		require.ErrorIs(t, c.kind.Write(context.Background(), c.h, &it, c.payload), crashed)
+		require.Positive(t, attempts, "instrument: done receipt fault was reached")
+		require.NotEmpty(t, c.h.Checkpoints)
+		acknowledged := c.h.Checkpoints[len(c.h.Checkpoints)-1]
+		require.Equal(t, omnpkg.ItemStateApplying, acknowledged.State)
+		require.NotEmpty(t, acknowledged.Before)
+		done, err := c.h.RunCtx.Receipts(&acknowledged).Completed()
+		require.NoError(t, err)
+		require.Empty(t, done, "instrument: saved bytes exist without durable overwrite ownership")
+		ops := oeStartRecovery(t, c, dir, stagingID, acknowledged)
+		closeDisk()
+
+		report := omnpkg.RecoverImports(context.Background(), base, ops)
+		require.Equal(t, omnpkg.RecoveryReport{RolledBack: []string{stagingID}}, report)
+		require.Equal(t, "renamed import bytes", oeRead(t, c.path("a.txt")), "O-107: recovery keeps the unrecorded overwrite")
+		require.NotEmpty(t, ops.Checkpoints, "instrument: real recovery persisted its item outcome")
+		kept := ops.Checkpoints[len(ops.Checkpoints)-1]
+		require.Equal(t, omnpkg.ItemStateKept, kept.State)
+		require.Equal(t, omnpkg.UndoKeptUnverifiedItem, kept.KeptReason)
+		require.Equal(t, it.Ref, kept.Ref)
+		wantLeftovers := []string{"unverified_item:" + c.el.Ref}
+		require.Equal(t, wantLeftovers, omnpkg.RecoveryLeftovers([]omnpkg.JournalItem{kept}), "O-107: exact named leftover from recovered item")
+		require.Equal(t, []oeRecoveryAudit{{outcome: "rolled_back", staging: stagingID, message: omnpkg.RecoveryRolledBackMessage, leftovers: wantLeftovers}}, ops.audits, "O-105/O-107: recovery audit carries the same exact leftover")
+		require.Empty(t, ops.calls, "item-only recovery touches no agents")
+	})
 }

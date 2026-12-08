@@ -69,9 +69,11 @@ func TestR13Recovery_O5PersonDecisionsApprovedAndMarksSurvive(t *testing.T) {
 			require.NoError(t, os.WriteFile(baseRecoveryPath(o, "done"), []byte("before:done"), 0o600))
 			require.NoError(t, os.WriteFile(baseRecoveryPath(o, "kept"), []byte("outside:kept"), 0o600))
 			require.NoError(t, os.WriteFile(baseRecoveryPath(o, "outside"), []byte("outside:unmarked"), 0o600))
+			guarded := r13NewGuardedAgentOps(o)
+			j.AgentBaselines = guarded.baselines()
 			r13SaveJournal(t, o.dir, j)
 			omnpkg.BaseStubKindsForTest(t, r13PersonRestoreKind{baseKind})
-			rep := omnpkg.RecoverImports(context.Background(), base, o)
+			rep := omnpkg.RecoverImports(context.Background(), base, guarded)
 			require.Equal(t, omnpkg.RecoveryReport{RolledBack: []string{j.StagingID}}, rep)
 			require.Equal(t, []string{"item:outside", "item:pending", "published:r13-agent-two", "published:r13-agent-one"}, o.events, "persisted kept/done decisions are not dispatched again")
 			require.Equal(t, []string{omnpkg.UndoPerson, omnpkg.UndoPerson}, baseKind.policies)
@@ -86,7 +88,10 @@ func TestR13Recovery_O5PersonDecisionsApprovedAndMarksSurvive(t *testing.T) {
 				baseRecoveryPart("done"):    []string{baseRecoveryHash([]byte("before:done"))},
 				baseRecoveryPart("pending"): []string{baseRecoveryHash([]byte("before:pending"))},
 			}
-			for _, obs := range o.observations {
+			removalParts := []string{"agent:r13-agent-two/revision", "agent:r13-agent-one/revision"}
+			require.Len(t, o.observations, len(removalParts), "ruling 202: one snapshot per planned agent removal")
+			for i, obs := range o.observations {
+				marks[removalParts[i]] = []string{omnpkg.UndoEndAbsent}
 				require.Equal(t, omnpkg.UndoPerson, obs.journal.UndoPolicy)
 				require.Equal(t, marks, obs.journal.UndoMarks, "old and new own-progress marks persist, outside edit is never marked")
 			}

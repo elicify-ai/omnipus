@@ -92,6 +92,12 @@ func sorted(in ...string) []string {
 }
 
 func TestBaseInterfaceShape(t *testing.T) {
+	baseInterfaceKindAndHost(t)
+	baseInterfaceSelectionAndJournal(t)
+	baseInterfaceRowsAndContracts(t)
+}
+
+func baseInterfaceKindAndHost(t *testing.T) {
 	t.Run("ItemKind_S3", func(t *testing.T) {
 		require.Equal(t, sorted(
 			"Info func() omnpkg.KindInfo",
@@ -219,7 +225,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, "instructions_unreadable", omnpkg.WorkspaceReasonInstructionsUnreadable)
 		var _ *config.Config // keeps the config import tied to the Host signature above
 	})
+}
 
+func baseInterfaceSelectionAndJournal(t *testing.T) {
 	t.Run("Selection_S5", func(t *testing.T) {
 		require.Equal(t, sorted(
 			"Scope string", "AgentIDs []string", "Roots []omnpkg.ElementRef",
@@ -340,7 +348,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Contains(t, fieldSet(t, reflect.TypeOf(omnpkg.LeftOutItem{})), "Ref string json:ref,omitempty")
 		require.Equal(t, 3, omnpkg.FormatVersionItems, "S1: landing 1 writes format 3")
 	})
+}
 
+func baseInterfaceRowsAndContracts(t *testing.T) {
 	t.Run("ItemRow_S10_mirrors_PackageItemRow", func(t *testing.T) {
 		// Every wire member of PackageItemRow has an engine field (names in
 		// Go form) so the gateway mapping is total.

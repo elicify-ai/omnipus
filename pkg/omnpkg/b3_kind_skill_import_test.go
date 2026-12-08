@@ -7,6 +7,8 @@ package omnpkg_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,7 +206,7 @@ func TestB3SkillWriteNeedsExecutableList(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, omnpkg.ItemStatePlanned, it.State, "refused before anything was written")
 	_, statErr := os.Stat(filepath.Join(skillsDir(h), "tools"))
-	require.True(t, os.IsNotExist(statErr))
+	require.True(t, errors.Is(statErr, fs.ErrNotExist))
 }
 
 func TestB3SkillUndoAdd(t *testing.T) {
@@ -218,7 +220,7 @@ func TestB3SkillUndoAdd(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(skillsDir(h), "notes", "extra.md"), []byte("edit"), 0o644))
 		require.NoError(t, k.Undo(context.Background(), h, *it))
 		_, statErr := os.Stat(filepath.Join(skillsDir(h), "notes"))
-		require.True(t, os.IsNotExist(statErr))
+		require.True(t, errors.Is(statErr, fs.ErrNotExist))
 		require.Equal(t, []string{"notes"}, h.RemovedGrants, "grants removed as the REST delete does")
 		require.Equal(t, omnpkg.ItemStateUndone, lastCheckpoint(t, h, it.Ref).State)
 		require.NoError(t, k.Undo(context.Background(), h, *it), "idempotent")
@@ -301,7 +303,7 @@ func TestB3SkillUndoAdd(t *testing.T) {
 			require.Equal(t, omnpkg.UndoEndAbsent, v)
 		}
 		_, statErr := os.Stat(filepath.Join(skillsDir(h), "notes"))
-		require.True(t, os.IsNotExist(statErr))
+		require.True(t, errors.Is(statErr, fs.ErrNotExist))
 	})
 }
 

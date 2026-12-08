@@ -7,6 +7,8 @@ package omnpkg
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -251,7 +253,7 @@ func TestMemoryImportUndoKeepsNamesAboveRefusal(t *testing.T) {
 	require.Equal(t, []string{"unverified_addition:agent_memory:agent:w/memories/" + b5TmpName(it, 2)}, loop.UnverifiedAdditions(),
 		"B5-RM-03: the refused name is listed; higher names were never attempted")
 	_, err := os.Stat(filepath.Join(mem, "n1.md"))
-	require.True(t, os.IsNotExist(err), "the receipted n1 is removed")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "the receipted n1 is removed")
 	for _, keep := range []string{b5TmpName(it, 2), b5TmpName(it, 3), "n3.md"} {
 		_, err := os.Stat(filepath.Join(mem, keep))
 		require.NoError(t, err, "DB5-5 row 11: %s is never removed", keep)
