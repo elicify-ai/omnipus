@@ -7,7 +7,9 @@
 #      <prefix>/share/omnipus/pdfium, macOS <prefix>/pdfium) and the bundled
 #      Chrome where the platform carries one;
 #   2. the installed renderer answers a real request (its packaged manifest
-#      and file fingerprints are checked by renderer-smoke.py);
+#      and file fingerprints are checked by renderer-smoke.py), and the
+#      installed binary's own doctor has no pdf-renderer warning
+#      (WARN-PREVIEW-000/001) for this prefix;
 #   3. the opt-out: an unknown option (--without-office, gone since
 #      5 Dec 2026, Q3) is refused and changes nothing;
 #      --without-pdf-renderer removes pdfium/;
@@ -81,6 +83,29 @@ python3 "$here/renderer-smoke.py" "$pdfium" || die "renderer smoke failed"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# ── 2b. The installed binary's own lookup accepts the layout ─────────────────
+# #2054 Stage 3 item 4 (CA ruling 6 Dec 23:50Z): the installed binary's own
+# doctor pdf-renderer rows (WARN-PREVIEW-000 / WARN-PREVIEW-001,
+# pkg/app/internal/doctor/preview.go) must be clean for this prefix. Runs
+# before step 3, which removes pdfium/. doctor exits 1 on ANY warning, so the
+# output is read, not the exit code: other rows (e.g. WARN-PREVIEW-003/004)
+# depend on the machine, not the install. A fresh OMNIPUS_HOME keeps an
+# operator registration from standing in for the packaged slot.
+step "installed binary's doctor: pdf-renderer rows (WARN-PREVIEW-000/001)"
+doctor_home="$work/doctor-home"
+mkdir -p "$doctor_home"
+doctor_status=0
+doctor_out="$(env -u OMNIPUS_CONFIG OMNIPUS_HOME="$doctor_home" "$prefix/bin/omnipus" doctor 2>&1)" || doctor_status=$?
+printf '%s\n' "$doctor_out"
+renderer_rows="$(grep -E 'WARN-PREVIEW-00[01]:' <<<"$doctor_out" || true)"
+[ -z "$renderer_rows" ] || die "the installed binary's doctor reports a pdf-renderer problem: $renderer_rows"
+if [ "$doctor_status" -eq 0 ]; then
+  grep -q "all checks passed" <<<"$doctor_out" || die "omnipus doctor exited 0 without 'all checks passed'"
+else
+  grep -q "warning(s) found" <<<"$doctor_out" || die "omnipus doctor exited $doctor_status without its warning list"
+fi
+echo "install-check: installed doctor has no pdf-renderer warning"
 
 # ── 3. Opt-outs on re-run ────────────────────────────────────────────────────
 step "re-run with an unknown option (--without-office) is refused"
