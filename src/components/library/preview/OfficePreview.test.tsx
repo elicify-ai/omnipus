@@ -110,6 +110,7 @@ function renderPane(entry: LibraryEntry) {
 const api = () => import('@/lib/api')
 
 beforeEach(async () => {
+  vi.clearAllMocks()
   useUiStore.setState({ toasts: [] })
   // The renderer-path rows mount OfficeRenderFrame, whose effect reads the
   // byte fetch: hand it a small buffer so the chain never crashes on an
