@@ -61,6 +61,8 @@ export const EXPORT_CHOSEN_TEXT = {
   addBack: 'Add back',
   /** Screen-reader name of each Add back button: names the part, so several Left out rows stay distinguishable. */
   addBackLabel: (part: string, owner: string) => `Add back ${part} of ${owner}`,
+  /** Two offered items of one kind with the same name: the first eight ID characters tell them apart (FR-016). */
+  nameWithId: (name: string, idPrefix: string) => `${name} (${idPrefix})`,
   removeItem: (name: string) => `Remove ${name} from export`,
   removePart: (part: string, owner: string) => `Remove ${part} of ${owner} from export`,
   partOf: (part: string, owner: string) => `${part} of ${owner}`,
@@ -222,7 +224,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <span className="w-4 shrink-0" aria-hidden="true" />
           <span className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', muted)}>
             <TypeIcon kind={h.kind} />
-            <span>{h.name}</span>{' '}
+            <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
             <span className={caption}>{where}</span>{' '}
             <span className="rounded-[var(--radius-small)] border border-[var(--color-border)] px-[var(--space-1)] text-[length:var(--type-caption-size)]">
               {h.status.state === 'chosen' ? EXPORT_CHOSEN_TEXT.alreadyChosen : EXPORT_CHOSEN_TEXT.comesWithItem(h.status.with)}
@@ -237,7 +239,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
         <Checkbox id={id} checked={picked.includes(h.ref)} onCheckedChange={(c) => toggle(h.ref, c === true)} />
         <Label htmlFor={id} className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
           <TypeIcon kind={h.kind} />
-          <span>{h.name}</span>{' '}
+          <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
           <span className={caption}>{where}</span>
         </Label>
       </li>
