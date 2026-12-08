@@ -9,14 +9,12 @@ export function exportItem(ref: string, name: string, extra: Partial<ExportCatal
   return { ref, kind: ref.slice(0, colon), id: ref.slice(colon + 1), name, exportable: true, requires: [], ...extra }
 }
 
-// The original B1 roster, in its specified alphabetical display order. Built-ins
-// are present in the network answer, so filtering them is actually exercised.
+// CA rulings 193/194: built-ins never appear in the catalog. An ordinary
+// own agent may be listed as nonexportable, with its own plain reason.
 export const ownAgentCatalogItems: ExportCatalogItem[] = [
   exportItem('agent:a-coder', 'Coder', { agent_kind: 'external_worker' }),
   exportItem('agent:a-helper', 'Helper', { agent_kind: 'worker' }),
-  exportItem('agent:a-judge', 'Judge', { exportable: false, reason: 'Built-in agents are not exported.' }),
-  exportItem('agent:mia', 'Mia', { exportable: false, reason: 'Built-in agents are not exported.' }),
-  exportItem('agent:a-planner', 'Planner', { exportable: false, reason: 'Built-in agents are not exported.' }),
+  exportItem('agent:a-unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
   exportItem('agent:a-writer', 'Writer', { agent_kind: 'main' }),
 ]
 

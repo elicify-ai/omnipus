@@ -58,7 +58,8 @@ function catalogWith(extra: Item[] = []): PackageCatalog {
       item('workspace:research', 'Research', { requires: ['agent:planner'] }),
       item('agent:researcher', 'Researcher', { agent_kind: 'main', requires: ['skill:pdf', 'connector:github'] }),
       item('agent:planner', 'Planner', { agent_kind: 'main', requires: ['skill:scraper'] }),
-      item('agent:omnipus', 'Omnipus', { exportable: false, reason: 'Built-in agents are not exported.' }),
+      // CA 194: built-ins are absent; a listed own agent can carry its own refusal reason.
+      item('agent:unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
       item('skill:pdf', 'summarise-pdf'),
       item('skill:scraper', 'old-scraper'),
       item('connector:github', 'github-tools'),
@@ -145,7 +146,7 @@ describe('Add to export dialog', () => {
     fireEvent.change(within(dialog).getByLabelText('Search'), { target: { value: 'zzz' } })
     expect(within(dialog).getByText('Nothing matches “zzz”')).toBeTruthy()
     // The search field has its own icon button with the same name; this is the text button.
-    fireEvent.click(within(dialog).getByText('Clear search'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear search' }))
     expect(within(dialog).getByRole('checkbox', { name: /Planner/ })).toBeTruthy()
   })
 })
