@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -108,6 +109,13 @@ type packageT5Seams struct {
 	// proves it would see a leak (spec "Review never opens secret files").
 	PlanOpenSecretFile func()
 
+	// RestoreExactBeforeWrite is called by the gateway's agent RestoreExact
+	// inside the store's lock hold before each file is published, after the
+	// caller's own beforeWrite (B8T-08 / B8R-12a / DB8-5, CA ruling 169
+	// item 2, #1519 hooks rule): an error stops the restore before that
+	// file, as a partial publication. nil changes nothing.
+	RestoreExactBeforeWrite func(id, file string, live agentstore.RawState) error
+
 	// Kinds replaces omnpkg.Kinds() for the import loop (base S9), so the
 	// loop's phases, journal and undo are tested with recording kinds that
 	// are never registered. nil means the registered kinds.
@@ -125,7 +133,7 @@ func packageSeamsBlocked() bool {
 		s.EnsureMain != nil || s.WriteWorkspace != nil || s.SaveDelegation != nil ||
 		s.AfterMembershipWrite != nil || s.PublishRename != nil || s.DiscardPending != nil ||
 		s.CreatePendingFault != "" || s.RecoveryLeave != nil || s.SyncDir != nil || s.Now != nil ||
-		s.PlanOpenSecretFile != nil || s.Kinds != nil
+		s.PlanOpenSecretFile != nil || s.Kinds != nil || s.RestoreExactBeforeWrite != nil
 }
 
 // packageImportKinds is the kinds the import loop runs (packageT5.Kinds in

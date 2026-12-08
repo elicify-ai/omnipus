@@ -101,11 +101,28 @@ func PlanKindsInto(ctx context.Context, h Host, plan *ImportPlan, kinds []ItemKi
 			}
 			plan.JoinTargets[ref] = ws
 		}
+		capTargetChoices(kp.Rows)
 		plan.Items = append(plan.Items, kp.Items...)
 		plan.Rows = append(plan.Rows, kp.Rows...)
 		plan.Kinds = append(plan.Kinds, KindPlanOf{Type: info.Type, Plan: kp})
 	}
 	return nil
+}
+
+// MaxTargetChoices is the most target_choices one row carries (D8-1,
+// PackageItemRow maxItems 20, B8-S-37).
+const MaxTargetChoices = 20
+
+// capTargetChoices keeps the first MaxTargetChoices choices of every row, in
+// the kind's order (D8-1: the loop collects at most 20 into the rows). The
+// kind has already checked any target_id against its full candidate list, so
+// a pick beyond the shown prefix stays valid.
+func capTargetChoices(rows []ItemRow) {
+	for i := range rows {
+		if len(rows[i].TargetChoices) > MaxTargetChoices {
+			rows[i].TargetChoices = rows[i].TargetChoices[:MaxTargetChoices:MaxTargetChoices]
+		}
+	}
 }
 
 func mergeRenames(dst *ImportRenames, src ImportRenames) error {

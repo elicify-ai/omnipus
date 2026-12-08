@@ -474,6 +474,14 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow, preview 
 		Fingerprint: workItemFingerprint(set, action, over), Receipts: workReceiptsName(el.Type, ref) + "-" + identity,
 		Executable: set.executableRels(),
 	}
+	if action == ItemActionReplace {
+		// CA ruling 66 (never a silent overwrite of an unnamed file): the
+		// plan digest binds the overwrite list through the row's target
+		// revision, so a file that is taken, or changed, after the preview
+		// changes the digest and the apply refuses with plan_digest_mismatch
+		// before any write. Same digest as the fingerprint's overwrite part.
+		it.TargetRevision = overwriteDigest(over)
+	}
 	if !preview {
 		// W1: the receipt plan is written at Plan time, before the first
 		// side effect, as the memory kind does (CA ruling 173 addendum 6).

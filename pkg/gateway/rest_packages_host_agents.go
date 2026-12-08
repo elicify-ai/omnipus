@@ -55,6 +55,17 @@ func (p *packageAgentAccess) AddAssignments(id, expectedRevision string, skills 
 }
 
 func (p *packageAgentAccess) RestoreExact(id, expectedRevision string, img agentstore.RawState, beforeWrite func(file string, live agentstore.RawState) error) (agentstore.MutationResult, error) {
+	if hook := packageT5.RestoreExactBeforeWrite; hook != nil {
+		guard := beforeWrite
+		beforeWrite = func(file string, live agentstore.RawState) error {
+			if guard != nil {
+				if err := guard(file, live); err != nil {
+					return err
+				}
+			}
+			return hook(id, file, live)
+		}
+	}
 	return p.store().RestoreExact(id, expectedRevision, img, beforeWrite)
 }
 

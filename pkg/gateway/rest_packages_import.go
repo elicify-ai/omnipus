@@ -95,7 +95,11 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err != nil {
 		return nil, err
 	}
-	plans, err := a.planPackageAgents(els, payload, true, omnpkg.ImportRenames{})
+	renames, err := a.uploadPreviewRenames(r, dir, m)
+	if err != nil {
+		return nil, err
+	}
+	plans, err := a.planPackageAgents(els, payload, true, renames)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +112,42 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	}
 	a.rememberPreview(stagingID, snaps)
 	return buildPackagePreview(m, stagingID, els, plans, unfinished)
+}
+
+// uploadPreviewRenames is the skill part of the base S7 rename map the
+// upload preview maps its agents with: the skill kind planned as a preview
+// (nothing written, no agent IDs, no mode, so every skill row adds), as the
+// apply in mode new plans it. An agent then names a bundled skill by the slug
+// the import allocates for it, never the person's own skill of the same name
+// (spec-b3 B3S-16, CA ruling 179 item 3). Only the skill kind runs: for every
+// other kind the upload stays the check and agent dry run it was (their rows
+// come with the replan). A bundle with no skill element plans nothing.
+func (a *restAPI) uploadPreviewRenames(r *http.Request, dir string, m *omnpkg.Manifest) (omnpkg.ImportRenames, error) {
+	var kinds []omnpkg.ItemKind
+	for _, k := range packageImportKinds() {
+		if k.Info().Type == omnpkg.ElementTypeSkill {
+			kinds = append(kinds, k)
+		}
+	}
+	hasSkill := false
+	for _, el := range m.Elements {
+		hasSkill = hasSkill || el.Type == omnpkg.ElementTypeSkill
+	}
+	if len(kinds) == 0 || !hasSkill {
+		return omnpkg.ImportRenames{}, nil
+	}
+	_, src, err := openStagedPayload(dir)
+	if err != nil {
+		return omnpkg.ImportRenames{}, err
+	}
+	k, err := a.planKindsOf(r.Context(), kinds, a.packageActor(r), omnpkg.RunOpPreview, "", "", nil, nil, m, src, true)
+	if cerr := src.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("close staged payload: %w", cerr))
+	}
+	if err != nil {
+		return omnpkg.ImportRenames{}, err
+	}
+	return omnpkg.ImportRenames{Skills: k.plan.Renames.Skills}, nil
 }
 
 // planPackageAgents plans every agent element of a bundle in manifest order
@@ -249,6 +289,7 @@ func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string
 			Detail: map[string]string{"reason": "the prompt is empty"}}
 	}
 	in := packageCreateInput(&rec, name, soul)
+	in.ImportSkills = importSkillSlugs(renames)
 	built, refusal := a.buildAgentCreate(in)
 	if refusal != nil {
 		return nil, notCreatable(refusal.Field, refusal.Msg)
@@ -267,6 +308,25 @@ func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string
 		AgentMD:  string(payload[packageAgentPath(el.SourceID, omnpkg.AgentInstructionsNm)]),
 		Warnings: warningsFromEngine(mapped.Warnings),
 	}, nil
+}
+
+// importSkillSlugs are the final slugs of the bundle's own skills (the
+// values of the base S7 rename map: an added skill's allocated slug, a
+// replaced or merged skill's target). The import's skill phase installs them
+// before its agents are created (execute: phase 10, then createPending), so
+// the create's skill check accepts them (spec-b3 B3S-16, CA ruling 179
+// item 3). nil when the bundle has no skills.
+func importSkillSlugs(renames omnpkg.ImportRenames) map[string]bool {
+	if len(renames.Skills) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(renames.Skills))
+	for _, final := range renames.Skills {
+		if final != "" {
+			out[final] = true
+		}
+	}
+	return out
 }
 
 // elementPayload is the view of payload restricted to the files el declares.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skillname"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // ImportTarget is the target-install lookup edge for the import-side field
@@ -99,9 +100,10 @@ func (im *importMapper) warn(code, msg string, items []string) {
 // max_tool_iterations checks against the target).
 //
 // renames is the merged rename map of every kind's plan (base S7); callers
-// with no renames pass ImportRenames{} (CA answer 1, 3 Dec). Interface
-// commit: the map is accepted and not applied yet, which equals the result
-// for empty maps (base logic applies it).
+// with no renames pass ImportRenames{} (CA answer 1, 3 Dec). It is applied
+// to the record's skill list and MCP assignment list before the target
+// filter (CA ruling 156 H3), so the agent binds the final allocated names,
+// never the bundle's pre-allocation ones.
 func MapAgentForImport(record []byte, sourceID string, target ImportTarget, renames ImportRenames) (*AgentPlan, error) {
 	var probe map[string]any
 	if err := json.Unmarshal(record, &probe); err != nil || probe == nil {
@@ -145,7 +147,8 @@ func MapAgentForImport(record []byte, sourceID string, target ImportTarget, rena
 			}
 		}
 	}
-	im.mapSkills(rec)
+	bundled := applyImportRenames(rec, renames)
+	im.mapSkills(rec, bundled)
 	im.mapModel(rec, legacyFallbacks)
 	im.mapTools(rec, string(typed.Type))
 	out, err := json.Marshal(rec)
@@ -235,30 +238,86 @@ func (im *importMapper) checkMaxToolIterations(record []byte, sourceID string) e
 	return nil
 }
 
-// mapSkills keeps the skills installed on the target and drops the rest,
-// before the create rule (which refuses unknown skills) runs.
-func (im *importMapper) mapSkills(rec map[string]any) {
+// applyImportRenames rewrites the record's skill names (renames.Skills, keyed
+// by the bundle slug's skill key) and MCP assignment server ids
+// (renames.Connectors, keyed by the exact bundle name) to the names the
+// import allocated (base S7, CA ruling 156 H3). An entry with no rename, or
+// of the wrong type, is left as it is for the filters that follow. bundled
+// holds the final slugs of the skills this import brings itself (every key
+// in renames.Skills, renamed or not): mapSkills keeps them without the
+// installed check (B3S-16, CA ruling 179 item 3).
+func applyImportRenames(rec map[string]any, renames ImportRenames) (bundled map[string]bool) {
+	if list, ok := rec["skills"].([]any); ok && len(renames.Skills) > 0 {
+		for i, item := range list {
+			if slug, isString := item.(string); isString {
+				if final, renamed := renames.Skills[skills.SkillKey(slug)]; renamed && final != "" {
+					list[i] = final
+					if bundled == nil {
+						bundled = map[string]bool{}
+					}
+					bundled[final] = true
+				}
+			}
+		}
+	}
+	if len(renames.Connectors) == 0 {
+		return bundled
+	}
+	tools, ok := rec["tools"].(map[string]any)
+	if !ok {
+		return bundled
+	}
+	mcp, ok := tools["mcp"].(map[string]any)
+	if !ok {
+		return bundled
+	}
+	servers, ok := mcp["servers"].([]any)
+	if !ok {
+		return bundled
+	}
+	for _, item := range servers {
+		if m, isMap := item.(map[string]any); isMap {
+			if id, isString := m["id"].(string); isString {
+				if final, renamed := renames.Connectors[id]; renamed && final != "" {
+					m["id"] = final
+				}
+			}
+		}
+	}
+	return bundled
+}
+
+// mapSkills keeps the skills this import brings itself (bundled, already
+// under their final slug: no installed check, never dropped, no warning here;
+// a rename is told once by the skill kind's skill_renamed, B3S-16, CA ruling
+// 179 item 3) and the other skills installed on the target, and drops the
+// rest, before the create rule (which refuses unknown skills) runs.
+func (im *importMapper) mapSkills(rec map[string]any, bundled map[string]bool) {
 	list, ok := rec["skills"].([]any)
 	if !ok {
 		return
 	}
-	var kept, dropped []string
+	var kept, local, dropped []string
 	for _, item := range list {
 		slug, isString := item.(string)
 		switch {
 		case !isString:
 			dropped = append(dropped, fmt.Sprint(item))
-		case skillname.Valid(slug) && im.target.InstalledSkill(slug):
+		case bundled[slug] && skillname.Valid(slug):
 			kept = append(kept, slug)
+		case skillname.Valid(slug) && im.target.InstalledSkill(slug):
+			kept, local = append(kept, slug), append(local, slug)
 		default:
 			dropped = append(dropped, slug)
 		}
 	}
 	if len(kept) > 0 {
 		rec["skills"] = kept
-		im.warn(WarnSkillBoundLocal, "Bound to the skill of the same name installed here.", kept)
 	} else {
 		delete(rec, "skills")
+	}
+	if len(local) > 0 {
+		im.warn(WarnSkillBoundLocal, "Bound to the skill of the same name installed here.", local)
 	}
 	if len(dropped) > 0 {
 		im.warn(WarnSkillDropped, "Left out: not installed here.", dropped)
