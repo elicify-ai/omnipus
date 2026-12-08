@@ -7,6 +7,8 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { ApiError } from '@/lib/api-error'
+import type { Agent } from '@/lib/api/generated/openapi-types'
+import { Agent as AgentSchema, PackageCatalog as PackageCatalogSchema } from '@/lib/api/generated/schemas'
 import { exportCatalog, exportItem } from '../../../tests/helpers/export-chosen-fixture'
 
 let mockSearch: Record<string, string | undefined> = {}
@@ -266,6 +268,86 @@ describe('Export Choose — unusable preselect (D3-5…7, US-3.3)', () => {
     expect(within(chosen()).getByText('research')).toBeInTheDocument()
     expect(screen.queryByText('That item is no longer on this install.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled()
+  })
+})
+
+describe('Export Choose — preselected agent classification (CA ruling 193 item 2)', () => {
+  // Same ID in all three cases: neither an ID whitelist nor catalog absence
+  // alone can distinguish the core and non-core cases. Only network answers
+  // change; the actual route, wizard, Chosen screen and selection stay real.
+  const id = 'a-preselect'
+  const builtInText = 'Built-in agents are on every install and cannot be exported.'
+
+  afterEach(() => { vi.restoreAllMocks() })
+
+  function renderPreselectedAgent(catalog: ReturnType<typeof exportCatalog>, type: Agent['type']) {
+    const agent: Agent = {
+      revision: 'a'.repeat(64),
+      id,
+      name: 'Candidate',
+      type,
+      locked: type === 'core',
+      figure: 'Robot',
+      role: 'writer',
+      status: 'active',
+      soul: '',
+      max_tool_iterations: 30,
+      max_tool_iterations_source: 'global',
+      max_tool_iterations_override_ignored: false,
+      needs_model: false,
+      memory_enabled: true,
+    }
+    AgentSchema.parse(agent)
+    PackageCatalogSchema.parse(catalog)
+    mockCatalog.mockResolvedValue(catalog)
+    mockSearch = { wizard: 'export', step: 'choose', preselect: `agent:${id}` }
+    // GET /agents is the public network boundary regardless of which API
+    // module the screen imports; the real response parser stays in place.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const path = new URL(typeof url === 'string' || url instanceof URL ? String(url) : url.url, window.location.origin).pathname
+      if (path === '/api/v1/agents' && (init?.method ?? 'GET') === 'GET') {
+        return new Response(JSON.stringify([agent]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
+    })
+    renderPage()
+  }
+
+  function expectNothingChosen() {
+    expect(screen.getByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Chosen items' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
+    expect(mockPlanCreate).toHaveBeenCalledTimes(0)
+    expect(navigateSpy).toHaveBeenCalledTimes(0)
+  }
+
+  it('(a) a listed nonexportable agent shows its catalog reason, never the built-in sentence', async () => {
+    // PackageCatalog.items.reason is plain text supplied by the catalog, not
+    // a proxy for core type (PackageCatalog description; ruling 193 item 2).
+    const reason = 'This agent has no prompt, so it cannot be exported.'
+    renderPreselectedAgent(exportCatalog([
+      exportItem(`agent:${id}`, 'Candidate', { exportable: false, reason, agent_kind: 'main' }),
+    ]), 'Main')
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(builtInText)).toBeNull()
+    expectNothingChosen()
+  })
+
+  it('(b) an absent catalog agent marked core by the agents list shows core_agent_not_exportable text', async () => {
+    // Built-ins are absent from PackageCatalog; Agent.type supplies core.
+    renderPreselectedAgent(exportCatalog([]), 'core')
+    expect(await screen.findByText(builtInText)).toBeInTheDocument()
+    expect(screen.queryByText('This agent no longer exists.')).toBeNull()
+    expectNothingChosen()
+  })
+
+  it('(c) an absent catalog agent not marked core shows agent_not_found text', async () => {
+    // Same absent ID as (b), but Agent.type is Main: ruling 193 requires the
+    // exact agent_not_found text, not the general B7 gone-item notice.
+    renderPreselectedAgent(exportCatalog([]), 'Main')
+    expect(await screen.findByText('This agent no longer exists.')).toBeInTheDocument()
+    expect(screen.queryByText(builtInText)).toBeNull()
+    expectNothingChosen()
   })
 })
 
