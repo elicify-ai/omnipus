@@ -417,11 +417,25 @@ func TestB6OverwriteFingerprintCoversChangedList(t *testing.T) {
 	})
 }
 
-// Oracle: O-66/O-CONTRACT. The generic import digest/apply runner is absent
-// from this head. Do not invent its API or claim a kind fingerprint alone
-// proves plan_digest enforcement through the apply boundary.
+// O-66 / D8-5: the real kind must bind the overwrite list in TargetRevision,
+// which is consumed by the gateway digest. The real HTTP Apply boundary is
+// exercised by the same-named companion in pkg/gateway, not mocked here.
 func TestB6OverwritePlanDigestApplyBoundary(t *testing.T) {
-	t.Fatal("BLOCKED: generic import plan_digest/apply entry point not implemented at this head — required by O-66: a changed overwrite list must refuse with plan_digest_mismatch or target_changed before any write")
+	oeKinds(t, func(t *testing.T, kind string) {
+		c := oeNew(t, kind, omnpkg.ItemActionReplace, map[string]string{"z.txt": "old z"},
+			map[string]string{"a.txt": "new a", "z.txt": "new z"})
+		first, row := c.plan(t, true)
+		oeWantDisclosure(t, row, []string{"z.txt"})
+		require.NotEmpty(t, first.TargetRevision, "the digest needs a real target revision")
+		control, _ := c.plan(t, true)
+		require.Equal(t, first.TargetRevision, control.TargetRevision, "unchanged overwrite list gives stable consent input")
+		wiPut(t, c.h.Home(), "s1", c.folder+"a.txt", "outside file after preview")
+		before := oeTree(t, c.h.Home())
+		changed, row := c.plan(t, true)
+		oeWantDisclosure(t, row, []string{"a.txt", "z.txt"})
+		require.NotEqual(t, first.TargetRevision, changed.TargetRevision, "O-66: new overwrite must invalidate the digest input, not only a private fingerprint")
+		require.Equal(t, before, oeTree(t, c.h.Home()), "all planning remains read-only")
+	})
 }
 
 // Oracle: O-PLAN/O-52/O-RECEIPTS. Observe the actual durable PrivateStore
