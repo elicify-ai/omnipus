@@ -106,8 +106,10 @@ func genFile(t *testing.T, seed uint64, path string, size int64) BundleFile {
 // generation, two hash passes and compression: CPU-heavy, so it runs only
 // when OMNPKG_LJ_REAL_SIZE=1 (its own heavy job, never inside a gate).
 func TestLJBundleCapRealSizeFiles(t *testing.T) {
+	// CA176: CI twin TestLJBundleCapAtTheRealCap exercises checkExport's
+	// same size refusal using sparse files, without generating an 8 GiB bundle.
 	if os.Getenv("OMNPKG_LJ_REAL_SIZE") != "1" {
-		t.Skip("CPU-heavy real-size run; set OMNPKG_LJ_REAL_SIZE=1 in its own heavy job")
+		t.Skip("CPU-heavy real-size run; CI twin TestLJBundleCapAtTheRealCap proves checkExport's size refusal with sparse files; set OMNPKG_LJ_REAL_SIZE=1 in its own heavy job")
 	}
 	withOnlyKinds(t)
 	const each = int64(300) << 20
