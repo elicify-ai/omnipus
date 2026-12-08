@@ -109,7 +109,7 @@ func TestLockOwnFolder_StillHeldWhenLaterCleanupRuns(t *testing.T) {
 		if err == nil {
 			_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
 			t.Errorf("the lock was NOT held when the helper's cleanup ran: another program could enter the own folder now")
-		} else if err != unix.EWOULDBLOCK {
+		} else if !errors.Is(err, unix.EWOULDBLOCK) {
 			t.Errorf("non-blocking flock failed with %v, want EWOULDBLOCK (lock held)", err)
 		}
 	})
@@ -175,7 +175,7 @@ func holderCount() int {
 
 func requireHeld(t *testing.T, path, when string) {
 	t.Helper()
-	if err := tryLockFromSeparateOpen(t, path); err != unix.EWOULDBLOCK {
+	if err := tryLockFromSeparateOpen(t, path); !errors.Is(err, unix.EWOULDBLOCK) {
 		t.Errorf("%s: want the lock still held (EWOULDBLOCK), got %v", when, err)
 	}
 }
