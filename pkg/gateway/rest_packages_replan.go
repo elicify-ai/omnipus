@@ -79,9 +79,20 @@ func (a *restAPI) handlePackageImportReplan(w http.ResponseWriter, r *http.Reque
 		writePackageErr(w, "replan", err)
 		return
 	}
+	// Past the route's review ceiling (DLJ-9, CA rulings 144 and 151 Q3)
+	// the operation's context has ended: the replan stops as a failure
+	// instead of answering a plan it finished too late.
+	if err := run.ctx.Err(); err != nil {
+		writePackageErr(w, "replan", fmt.Errorf("replan past its time limit: %w", err))
+		return
+	}
 	prev, err := run.replanPreview()
 	if err != nil {
 		writePackageErr(w, "replan", err)
+		return
+	}
+	if err := run.ctx.Err(); err != nil {
+		writePackageErr(w, "replan", fmt.Errorf("replan past its time limit: %w", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, prev)
