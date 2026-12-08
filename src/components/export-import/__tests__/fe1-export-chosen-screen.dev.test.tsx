@@ -58,7 +58,8 @@ function catalogWith(extra: Item[] = []): PackageCatalog {
       item('workspace:research', 'Research', { requires: ['agent:planner'] }),
       item('agent:researcher', 'Researcher', { agent_kind: 'main', requires: ['skill:pdf', 'connector:github'] }),
       item('agent:planner', 'Planner', { agent_kind: 'main', requires: ['skill:scraper'] }),
-      item('agent:omnipus', 'Omnipus', { exportable: false, reason: 'Built-in agents are not exported.' }),
+      // CA 194: built-ins are absent; a listed own agent can carry its own refusal reason.
+      item('agent:unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
       item('skill:pdf', 'summarise-pdf'),
       item('skill:scraper', 'old-scraper'),
       item('connector:github', 'github-tools'),

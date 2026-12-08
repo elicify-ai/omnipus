@@ -74,7 +74,8 @@ const CATALOG: PackageCatalog = {
   items: [
     item('agent:writer', 'Writer', { agent_kind: 'main', requires: ['skill:pdf', 'mcp_server:files'] }),
     item('agent:helper', 'Helper', { agent_kind: 'worker', requires: ['skill:pdf'] }),
-    item('agent:omnipus', 'Omnipus', { exportable: false, reason: 'Built-in agents are not exported.' }),
+    // CA 194: built-ins are absent; a listed own agent can carry its own refusal reason.
+    item('agent:unavailable', 'Unavailable writer', { agent_kind: 'main', exportable: false, reason: 'This agent has no prompt, so it cannot be exported.' }),
     item('skill:pdf', 'pdf'),
     item('skill:csv', 'csv'),
     item('mcp_server:files', 'files'),
@@ -165,12 +166,13 @@ describe('start states (B7U-03, CA rulings 30, 53 and 54, Q4 B)', () => {
     const sel = start({ scope: 'everything' })
     expect(tickedSet(sel)).toEqual([...ROOT_ELIGIBLE, ...OWNED])
     expect(ticked(sel, 'agent:omnipus')).toBe(false)
+    expect(ticked(sel, 'agent:unavailable')).toBe(false)
     expect(canExport(CATALOG, sel)).toBe(true)
     expect(toRequest(CATALOG, sel)).toEqual({ scope: 'everything', agent_ids: [], exclude: [] })
   })
 
   it('a preselect the catalog does not hold, or cannot export, is reported and ticks nothing', () => {
-    for (const preselect of ['agent:gone', 'agent:omnipus', 'agent_memory:agent:writer', 'nonsense']) {
+    for (const preselect of ['agent:gone', 'agent:omnipus', 'agent:unavailable', 'agent_memory:agent:writer', 'nonsense']) {
       const r = startSelection(CATALOG, { scope: 'pick', preselect })
       expect(r.preselectMissing, preselect).toBe(true)
       expect(tickedSet(r.selection), preselect).toEqual([])
@@ -328,8 +330,8 @@ describe('tick events, Pick (B7U-11 table)', () => {
   })
 
   it('a row that cannot be exported never ticks', () => {
-    const sel = tickRow(CATALOG, start({ scope: 'pick' }), 'agent:omnipus')
-    expect(rowState(CATALOG, sel, 'agent:omnipus')).toEqual({ ticked: false, disabled: true, derived: false })
+    const sel = tickRow(CATALOG, start({ scope: 'pick' }), 'agent:unavailable')
+    expect(rowState(CATALOG, sel, 'agent:unavailable')).toEqual({ ticked: false, disabled: true, derived: false })
     expect(canExport(CATALOG, sel)).toBe(false)
   })
 })
@@ -354,7 +356,7 @@ describe('the pick list tree (founder v2.2 feedback, CA ruling 54)', () => {
       '  Helper [agent:helper]',
       '    pdf [skill:pdf]',
       '    Memory [agent_memory:agent:helper]',
-      '  Omnipus [agent:omnipus]',
+      '  Unavailable writer [agent:unavailable]',
       'Skills',
       '  pdf [skill:pdf]',
       '  csv [skill:csv]',
@@ -364,8 +366,8 @@ describe('the pick list tree (founder v2.2 feedback, CA ruling 54)', () => {
   })
 
   it('a row that cannot be exported carries its reason', () => {
-    const omnipus = buildTree(CATALOG)[1].children.find((n) => n.ref === 'agent:omnipus')
-    expect(omnipus?.reason).toBe('Built-in agents are not exported.')
+    const unavailable = buildTree(CATALOG)[1].children.find((n) => n.ref === 'agent:unavailable')
+    expect(unavailable?.reason).toBe('This agent has no prompt, so it cannot be exported.')
   })
 
   it('a heading group is unchecked, mixed or checked from its rows; ticking it ticks every row, unticking unticks them', () => {
@@ -386,6 +388,7 @@ describe('the pick list tree (founder v2.2 feedback, CA ruling 54)', () => {
     const sel = tickGroup(CATALOG, start({ scope: 'pick' }), noWorkspace)
     expect(groupState(CATALOG, sel, noWorkspace)).toBe('checked')
     expect(ticked(sel, 'agent:omnipus')).toBe(false)
+    expect(ticked(sel, 'agent:unavailable')).toBe(false)
   })
 
   it('search keeps the matching rows with the groups above them, ignoring letter case', () => {
