@@ -168,6 +168,8 @@ type ImportLoop struct {
 	markErr      error             // a failed mark write: the act pass stops
 	callMarks    int               // marks written during the current guarded call
 	keptOwners   map[string]string // owners outside the loop kept by containment
+	keptHolds    map[string]string // kept owner outside the loop -> the kept item ref it holds (team containment)
+	undoAgents   map[string]string // agent bundle ref -> agent ID here, for team containment (SetUndoAgents)
 	cleaned      map[string]bool   // owners whose cleaners ran
 	chain        map[string]string // workspace ID -> last chain link a join recorded (W9)
 }
@@ -187,7 +189,7 @@ func NewImportLoop(h Host, kinds []ItemKind, payload PayloadSource, items []Jour
 	}
 	l := &ImportLoop{h: h, kinds: map[string]ItemKind{}, payload: payload, checkpoint: checkpoint,
 		items: append([]JournalItem(nil), items...), targets: map[string]string{}, started: map[int]int{}, failed: -1,
-		marks: UndoMarks{}, keptOwners: map[string]string{}, cleaned: map[string]bool{}}
+		marks: UndoMarks{}, keptOwners: map[string]string{}, keptHolds: map[string]string{}, cleaned: map[string]bool{}}
 	for _, k := range kinds {
 		l.kinds[k.Info().Type] = k
 	}
