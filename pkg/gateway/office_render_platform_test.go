@@ -124,8 +124,8 @@ func TestOfficeRendererPlatform_WindowsPreviewKeepsDOCXText(t *testing.T) {
 	if !result.OfficeText {
 		t.Error("Windows preview did not mark the result as Office text")
 	}
-	if result.RenderReason != "browser_missing" {
-		t.Errorf("Windows preview RenderReason = %q; want %q", result.RenderReason, "browser_missing")
+	if result.RenderReason != "platform_unsupported" {
+		t.Errorf("Windows preview RenderReason = %q; want %q", result.RenderReason, "platform_unsupported")
 	}
 	assertWindowsOfficeUnavailableSentence(t, result.RenderDetail)
 	if !strings.Contains(result.DocText, paragraph) {
