@@ -84,6 +84,7 @@ func TestR3T6_StopWhileTheTurnRunsWithdrawsBeforeTheWaitingMessage(t *testing.T)
 	cfg.Sandbox.ToolPolicies[gate.Name()] = "allow"
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{gate.Name(): config.ToolPolicyAllow}})
 	f.al.RegisterTool(gate)
+	offerToolLevels(f.al.GetConfig(), gate.Name())
 	t.Cleanup(gate.letGo)
 
 	var hookCalls atomic.Int32
