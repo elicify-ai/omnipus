@@ -333,6 +333,8 @@ Method: case-insensitive sweep for `soffice|libreoffice` over the tree at `f5fa9
 | `docs/internal/specs/library-improvements-requirements-2026-08-21.md`, `docs/internal/specs/t11-documents-and-3p-agents-spec.md`, `docs/internal/specs/t11-documents-and-3p-agents-spec-full.md` | Historical founder quotes and rejected alternatives | Unchanged (history) |
 | `tests/officepreview/CLOSED-ENV-PINS.md` | Documents the closed-environment pins for the real tests | Retired with the rig (renderer pins keep a home) |
 
+Correction, 8 Dec 2026 (Chief Architect, 00:09Z): the Stage 3 sweep edits `elicify-office/SKILL.md` and `knowledge/docx-edit.md`, `xlsx-create.md` and `pptx-edit.md`, so their recorded checksums in `docs/internal/specs/adr-090-document-package-inventory.json` change in the same change (R2.11); the "no further change expected" in the `adr-090-document-package-inventory.json` row above no longer holds.
+
 ### C.6 Files that mention only the `office_` artifacts/routes (no LibreOffice name)
 
 | File | What it does | Stage 3 action |
