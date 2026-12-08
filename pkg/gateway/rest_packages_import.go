@@ -95,7 +95,7 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err != nil {
 		return nil, err
 	}
-	renames, err := a.uploadPreviewRenames(r, dir, m)
+	renames, kindWarnings, err := a.uploadPreviewRenames(r, dir, m)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 		snaps[els[i].SourceID] = previewSnapshotOf(plan)
 	}
 	a.rememberPreview(stagingID, snaps)
-	return buildPackagePreview(m, stagingID, els, plans, unfinished)
+	return buildPackagePreview(m, stagingID, els, plans, kindWarnings, unfinished)
 }
 
 // uploadPreviewRenames is the skill part of the base S7 rename map the
@@ -121,8 +121,10 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 // the import allocates for it, never the person's own skill of the same name
 // (spec-b3 B3S-16, CA ruling 179 item 3). Only the skill kind runs: for every
 // other kind the upload stays the check and agent dry run it was (their rows
-// come with the replan). A bundle with no skill element plans nothing.
-func (a *restAPI) uploadPreviewRenames(r *http.Request, dir string, m *omnpkg.Manifest) (omnpkg.ImportRenames, error) {
+// come with the replan). A bundle with no skill element plans nothing. The
+// skill kind's plan warnings (skill_renamed, B3T-08, CA ruling 187) are
+// returned for the preview.
+func (a *restAPI) uploadPreviewRenames(r *http.Request, dir string, m *omnpkg.Manifest) (omnpkg.ImportRenames, []packageWarning, error) {
 	var kinds []omnpkg.ItemKind
 	for _, k := range packageImportKinds() {
 		if k.Info().Type == omnpkg.ElementTypeSkill {
@@ -134,20 +136,20 @@ func (a *restAPI) uploadPreviewRenames(r *http.Request, dir string, m *omnpkg.Ma
 		hasSkill = hasSkill || el.Type == omnpkg.ElementTypeSkill
 	}
 	if len(kinds) == 0 || !hasSkill {
-		return omnpkg.ImportRenames{}, nil
+		return omnpkg.ImportRenames{}, nil, nil
 	}
 	_, src, err := openStagedPayload(dir)
 	if err != nil {
-		return omnpkg.ImportRenames{}, err
+		return omnpkg.ImportRenames{}, nil, err
 	}
 	k, err := a.planKindsOf(r.Context(), kinds, a.packageActor(r), omnpkg.RunOpPreview, "", "", nil, nil, m, src, true)
 	if cerr := src.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("close staged payload: %w", cerr))
 	}
 	if err != nil {
-		return omnpkg.ImportRenames{}, err
+		return omnpkg.ImportRenames{}, nil, err
 	}
-	return omnpkg.ImportRenames{Skills: k.plan.Renames.Skills}, nil
+	return omnpkg.ImportRenames{Skills: k.plan.Renames.Skills}, k.planWarnings(), nil
 }
 
 // planPackageAgents plans every agent element of a bundle in manifest order
@@ -515,7 +517,7 @@ func (a *restAPI) liveAgentNames() []string {
 // manifest's needs_secrets (source IDs) and every element of a type this
 // install does not import as skipped (FR-006).
 func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.ManifestElement, plans []*packageAgentPlan,
-	unfinished []omnpkg.UnfinishedImport,
+	kindWarnings []packageWarning, unfinished []omnpkg.UnfinishedImport,
 ) (*gen.PackageImportPreview, error) {
 	prev := &gen.PackageImportPreview{StagingId: stagingID, ExpiresAt: packageNow().Add(omnpkg.StagingReadyTTL).UTC()}
 	rawManifest, err := json.Marshal(m)
@@ -542,14 +544,14 @@ func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.Mani
 		}
 	}
 	prev.WillAdd = resized(prev.WillAdd, len(els))
-	var warnings []packageWarning
+	warnings := appendWarningsOnce(nil, kindWarnings...)
 	for i, el := range els {
 		prev.WillAdd[i].Type = omnpkg.ElementTypeAgent
 		prev.WillAdd[i].SourceId = el.SourceID
 		prev.WillAdd[i].SourceName = el.Name
 		prev.WillAdd[i].ProposedName = plans[i].Name
 		prev.WillAdd[i].Renamed = plans[i].Name != strings.TrimSpace(el.Name)
-		warnings = append(warnings, plans[i].Warnings...)
+		warnings = appendWarningsOnce(warnings, plans[i].Warnings...)
 	}
 	for _, u := range unfinished {
 		warnings = append(warnings, packageWarning{
@@ -568,6 +570,10 @@ func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.Mani
 		if len(wn.Items) > 0 {
 			items := append([]string(nil), wn.Items...)
 			prev.Warnings[i].Items = &items
+		}
+		if wn.Ref != "" {
+			ref := wn.Ref
+			prev.Warnings[i].Ref = &ref
 		}
 	}
 	return prev, nil

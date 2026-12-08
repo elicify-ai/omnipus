@@ -293,6 +293,9 @@ func (u *packageUndoRun) decide() error {
 	for _, it := range u.j.Items {
 		plan.SetTarget(it.Ref, it.Target)
 	}
+	// Containment needs the import's agents before it decides (CA ruling
+	// 186 item 2): an agent on a kept workspace's core team is kept.
+	u.loop.SetUndoAgents(undoAgentRefs(u.j))
 	for _, err := range u.loop.DecidePerson(u.ctx) {
 		// The item is kept (changed_since_import); the cause is only logged.
 		slog.Warn("packages: undo check failed; the item is kept", "staging_id", u.id, "error", err)
@@ -311,13 +314,44 @@ func (u *packageUndoRun) decide() error {
 		}
 		u.decideAgent(g)
 	}
-	owners := u.loop.KeptOwners()
-	for _, g := range u.agents {
-		if reason, ok := owners[g.ref()]; ok && g.kept == "" {
-			g.kept, g.approved, g.holds = reason, nil, u.heldBy(g.ref())
-		}
-	}
+	u.keepOwnedAgents()
 	return nil
+}
+
+// undoAgentRefs maps each agent of the journal by its bundle ref (g.ref():
+// agent:<source id>, or agent:<new id> without a source ID) to its ID on
+// this install, for SetUndoAgents.
+func undoAgentRefs(j omnpkg.JournalFile) map[string]string {
+	bases := agentBaselines(j)
+	out := make(map[string]string, len(j.IDs()))
+	for _, id := range j.IDs() {
+		base, ok := bases[id]
+		if !ok {
+			base = omnpkg.AgentBaseline{NewID: id}
+		}
+		g := &packageUndoAgent{base: base}
+		out[g.ref()] = id
+	}
+	return out
+}
+
+// keepOwnedAgents keeps every agent still undecided that the loop keeps as
+// an owner (KeptOwners). Its holds is the kept workspace whose core team it
+// sits on (KeptOwnerHolds, CA ruling 186 item 2), otherwise the kept item it
+// owns.
+func (u *packageUndoRun) keepOwnedAgents() {
+	owners, teamHolds := u.loop.KeptOwners(), u.loop.KeptOwnerHolds()
+	for _, g := range u.agents {
+		reason, ok := owners[g.ref()]
+		if !ok || g.kept != "" {
+			continue
+		}
+		holds := teamHolds[g.ref()]
+		if holds == "" {
+			holds = u.heldBy(g.ref())
+		}
+		g.kept, g.approved, g.holds = reason, nil, holds
+	}
 }
 
 // decideAgent compares an agent's live parts with its baseline (U2, U2g).
@@ -342,6 +376,35 @@ func (u *packageUndoRun) decideAgent(g *packageUndoAgent) {
 		return
 	}
 	g.approved = live
+}
+
+// cascadeSessionMarks is marks plus, for each approved session part
+// agent:<id>/session:<sid> of the agent, an absent end when this undo's
+// workspace guard already marked the workspace part session:<sid> absent:
+// the workspace cascade removed that session, which belonged to the agent
+// alone, so its absence is this undo's own step, not a person's change
+// (U2a, U2f, D8-11, CA ruling 186). A session still live keeps the normal
+// comparison with its approved state. The marks are not written.
+func cascadeSessionMarks(id string, approved omnpkg.UndoParts, marks omnpkg.UndoMarks) omnpkg.UndoMarks {
+	prefix := packageAgentPart(id, "session:")
+	var out omnpkg.UndoMarks
+	for p := range approved {
+		sid, ok := strings.CutPrefix(p, prefix)
+		if !ok || !slices.Contains(marks[partSessionPrefix+sid], omnpkg.UndoEndAbsent) {
+			continue
+		}
+		if out == nil {
+			out = make(omnpkg.UndoMarks, len(marks)+1)
+			for k, v := range marks {
+				out[k] = v
+			}
+		}
+		out[p] = append(slices.Clone(out[p]), omnpkg.UndoEndAbsent)
+	}
+	if out == nil {
+		return marks
+	}
+	return out
 }
 
 // heldBy is the ref of a kept item that owner holds (holds_changed_item).
@@ -408,6 +471,9 @@ func (u *packageUndoRun) act() {
 		u.stopped = true
 		u.errs = append(u.errs, err)
 	}
+	// The kind pass can keep more owners (a workspace kept while it ran):
+	// an agent on its core team stays (CA ruling 186 item 2).
+	u.keepOwnedAgents()
 	for i := len(u.agents) - 1; i >= 0 && !u.stopped; i-- {
 		if g := u.agents[i]; g.kept == "" {
 			u.undoAgent(g)
@@ -442,7 +508,7 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("read agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
 		return
 	}
-	if u.settleAgent(g, omnpkg.CheckUndoParts(g.approved, guard.Marks, live, scope)) {
+	if u.settleAgent(g, omnpkg.CheckUndoParts(g.approved, cascadeSessionMarks(id, g.approved, guard.Marks), live, scope)) {
 		return
 	}
 	ends := make(map[string]string, len(live))

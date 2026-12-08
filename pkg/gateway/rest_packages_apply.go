@@ -426,6 +426,9 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 			return err
 		}
 		renames = p.kinds.plan.Renames
+		// The kinds' plan warnings (skill_renamed, B3T-08, CA ruling 187)
+		// come first, as in the preview and the replan answer.
+		p.warnings = appendWarningsOnce(p.warnings, p.kinds.planWarnings()...)
 	}
 	// An agent the agent kind replaces or merges into is its item (target:
 	// the existing agent); only the others take the landed add path.
@@ -455,7 +458,7 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 				g.needsSecrets = append(g.needsSecrets, s)
 			}
 		}
-		p.warnings = append(p.warnings, g.plan.Warnings...)
+		p.warnings = appendWarningsOnce(p.warnings, g.plan.Warnings...)
 		if w, ok := p.a.importedProgramWarning(g.plan.Create.Agent, el.SourceID); ok {
 			p.warnings = append(p.warnings, w)
 		}

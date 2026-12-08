@@ -46,6 +46,19 @@ type packageKinds struct {
 	private *omnpkg.DirStore
 }
 
+// planWarnings is every kind's plan warnings in kind order (B3T-08, CA
+// ruling 187); nil without kind plans.
+func (k *packageKinds) planWarnings() []packageWarning {
+	if k == nil || k.plan == nil {
+		return nil
+	}
+	var out []packageWarning
+	for _, kp := range k.plan.Kinds {
+		out = append(out, warningsFromEngine(kp.Plan.Warnings)...)
+	}
+	return out
+}
+
 // planPackageKinds runs every registered kind's Plan over the bundle's
 // elements (S9 allocation steps 2, 3 and 5) for the preview: no agent IDs are
 // minted, so a kind sees only the targets of the kinds planned before it. It

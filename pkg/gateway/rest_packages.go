@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -540,12 +541,43 @@ func resized[S ~[]E, E any](_ S, n int) S { return make(S, n) }
 type packageWarning struct {
 	Code, ElementSourceID, Message string
 	Items                          []string
+	// Ref is the bundle ref of the item the warning is about (warnings[].ref
+	// of the preview); empty when it is about none.
+	Ref string
+}
+
+// appendWarningsOnce appends add to dst, leaving out a warning already told
+// (CA rulings 187, 189): a code is told once per bundle ref, and a rename
+// warning (skill_renamed, connector_renamed) once per code and items, so a
+// renamed skill is told once whether the kind's plan or an agent mapping
+// (which carries no ref) reports it (B3S-16).
+func appendWarningsOnce(dst []packageWarning, add ...packageWarning) []packageWarning {
+	for _, w := range add {
+		if slices.ContainsFunc(dst, func(d packageWarning) bool { return sameWarning(d, w) }) {
+			continue
+		}
+		dst = append(dst, w)
+	}
+	return dst
+}
+
+// sameWarning reports whether b repeats a for appendWarningsOnce.
+func sameWarning(a, b packageWarning) bool {
+	switch {
+	case a.Code != b.Code:
+		return false
+	case b.Ref != "" && a.Ref == b.Ref:
+		return true
+	case b.Code == omnpkg.WarnSkillRenamed || b.Code == omnpkg.WarnConnectorRenamed:
+		return slices.Equal(a.Items, b.Items)
+	}
+	return false
 }
 
 func warningsFromEngine(ws []omnpkg.Warning) []packageWarning {
 	out := make([]packageWarning, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items})
+		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items, Ref: w.Ref})
 	}
 	return out
 }
