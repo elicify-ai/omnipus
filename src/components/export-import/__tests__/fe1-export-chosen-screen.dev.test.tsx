@@ -146,7 +146,7 @@ describe('Add to export dialog', () => {
     fireEvent.change(within(dialog).getByLabelText('Search'), { target: { value: 'zzz' } })
     expect(within(dialog).getByText('Nothing matches “zzz”')).toBeTruthy()
     // The search field has its own icon button with the same name; this is the text button.
-    fireEvent.click(within(dialog).getByText('Clear search'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear search' }))
     expect(within(dialog).getByRole('checkbox', { name: /Planner/ })).toBeTruthy()
   })
 })
