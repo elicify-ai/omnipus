@@ -485,6 +485,29 @@ func (s *Store) DeleteState(id, expectedRevision string) (result MutationResult,
 	return s.DeleteStateGuarded(id, expectedRevision, nil)
 }
 
+// removeGuardedFiles removes the SOUL.md and AGENT.md beside soulPath that
+// are still present, inside the hold of a guarded delete whose beforeDelete
+// passed (DeleteStateGuarded, CA ruling 203). A missing file is fine. A
+// failed removal sets the stage and a partial persistence and is returned.
+func (s *Store) removeGuardedFiles(soulPath string, result *MutationResult) error {
+	for _, f := range []struct{ path, field, stage string }{
+		{soulPath, "soul", "remove_soul"},
+		{agentMDPathBeside(soulPath), "agent_md", "remove_agent_md"},
+	} {
+		err := s.removeFile(f.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			result.PersistenceStatus = PersistencePartial
+			result.ErrorStage = f.stage
+			return fmt.Errorf("delete %s: %w", f.field, err)
+		}
+		result.ChangedFields = append(result.ChangedFields, f.field)
+	}
+	return nil
+}
+
 // ErrorStageBeforeDelete is the MutationResult.ErrorStage of
 // DeleteStateGuarded when beforeDelete refused: nothing was removed.
 const ErrorStageBeforeDelete = "before_delete"
@@ -502,6 +525,15 @@ const ErrorStageBeforeDelete = "before_delete"
 // remove, but the caller's guard decides every other part (CA ruling 198:
 // an absent record removes nothing by itself). The answer is then
 // beforeDelete's error, or the not-found error when it returned nil.
+//
+// With a non-nil beforeDelete that passed, the same hold also removes the
+// agent's SOUL.md and AGENT.md still present, with or without the record
+// (CA ruling 203): beforeDelete has then checked each of them against its
+// approved hash (an edited file refuses before anything is removed), so
+// what is left is the import's own unchanged file. A failed removal is an
+// error (stage remove_soul or remove_agent_md): the agent is not removed
+// while a part of it is left. DeleteState (nil beforeDelete) removes the
+// record and SOUL.md only, as before, and never touches AGENT.md.
 //
 // Lock order: this store lock for id first; beforeDelete may then take only
 // locks that are never held while this lock is requested (the session store,
@@ -525,6 +557,9 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 				if guardErr := beforeDelete(); guardErr != nil {
 					result.ErrorStage = ErrorStageBeforeDelete
 					return guardErr
+				}
+				if leftErr := s.removeGuardedFiles(soulPath, &result); leftErr != nil {
+					return leftErr
 				}
 			}
 			return readErr
@@ -560,6 +595,12 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 				return fmt.Errorf("delete soul: %w; entity is gone so reads report not-found and no readable revision exists", removeErr)
 			}
 			result.ChangedFields = append(result.ChangedFields, "soul")
+		}
+		if beforeDelete != nil {
+			if leftErr := s.removeGuardedFiles(soulPath, &result); leftErr != nil {
+				result.Revision = ""
+				return leftErr
+			}
 		}
 		result.PersistenceStatus = PersistenceComplete
 		result.Revision = revisionFor(nil, nil)
