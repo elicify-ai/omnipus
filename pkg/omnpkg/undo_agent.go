@@ -131,9 +131,12 @@ type AgentGuardedRemover interface {
 // through AgentGuardedRemover with AgentRemovalCheck (check, marks and
 // removal in one hold of the agent store lock, revision-checked; U2a, CA
 // ruling 196 item 3); a revision or part difference keeps it
-// (changed_during_undo). Only an agent no longer published returns remove
-// true: nothing live is left to compare, and rollbackAgents' existing path
-// removes what is left of the import. An error (no remover, a failed marks
+// (changed_during_undo). An agent no longer published with a baseline
+// goes through the same guarded removal (CA ruling 198: an absent record
+// removes nothing by itself; the remover checks every other part and keeps
+// a changed one). Only an agent no longer published without a baseline
+// returns remove true, and rollbackAgents' existing path removes what is
+// left of the import. An error (no remover, a failed marks
 // write or removal) returns with the journal kept for the next start.
 func personAgentStep(dir string, j *JournalFile, id string, published bool, ops RecoveryOps) (remove bool, err error) {
 	ref, base := personAgentRef(j, id)
@@ -147,10 +150,10 @@ func personAgentStep(dir string, j *JournalFile, id string, published bool, ops 
 			return false, keepRecoveredAgent(dir, j, id, ref, UndoKeptHoldsChangedItem)
 		}
 	}
-	if !published {
-		return true, nil
-	}
 	if base == nil || base.Parts == nil {
+		if !published {
+			return true, nil
+		}
 		return false, keepRecoveredAgent(dir, j, id, ref, UndoKeptFinalStateMissing)
 	}
 	remover, ok := ops.(AgentGuardedRemover)
