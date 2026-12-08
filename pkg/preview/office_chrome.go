@@ -31,6 +31,12 @@ import (
 // browser_missing) for "no usable built-in Chrome on this machine".
 const ReasonBrowserMissing = "browser_missing"
 
+// ReasonPlatformUnsupported is the contract value
+// (MediaPreview.unavailable_reason platform_unsupported) for "Office page
+// pictures are not drawn on this operating system in this version" (Windows,
+// #2054 Windows C). The model still receives the text.
+const ReasonPlatformUnsupported = "platform_unsupported"
+
 // OfficeRenderRequest is one Office render.
 type OfficeRenderRequest struct {
 	// Name is the file's base name, Ext ".docx", ".xlsx" or ".pptx".
@@ -87,6 +93,26 @@ func (e *BrowserMissingError) Error() string {
 		return "no browser"
 	}
 	return "no browser (" + e.Detail + ")"
+}
+
+// PlatformUnsupportedError is returned by an OfficeRenderer that never draws
+// pages on this operating system (the Windows stand-in, #2054 Windows C).
+// Detail is the plain sentence shown with the text. It unwraps to a
+// *BrowserMissingError with the same Detail (no built-in browser can be used
+// on this operating system), so a caller that only knows BrowserMissingError
+// still treats the preview as text only; previewOfficeChrome checks this
+// type first so the reason is platform_unsupported, not browser_missing.
+type PlatformUnsupportedError struct{ Detail string }
+
+func (e *PlatformUnsupportedError) Error() string {
+	if e.Detail == "" {
+		return "Office page pictures are not available on this operating system"
+	}
+	return e.Detail
+}
+
+func (e *PlatformUnsupportedError) Unwrap() error {
+	return &BrowserMissingError{Detail: e.Detail}
 }
 
 // officeRendererHolder wraps the interface so atomic.Pointer can hold it,
@@ -183,7 +209,10 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 			return nil, f
 		}
 		var missing *BrowserMissingError
-		if errors.As(err, &missing) {
+		var unsupported *PlatformUnsupportedError
+		if errors.As(err, &unsupported) {
+			res.RenderReason, res.RenderDetail = ReasonPlatformUnsupported, unsupported.Error()
+		} else if errors.As(err, &missing) {
 			res.RenderReason, res.RenderDetail = ReasonBrowserMissing, missing.Error()
 		} else {
 			logger.WarnCF("preview", "Office page pictures failed",
