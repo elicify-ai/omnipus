@@ -16,7 +16,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CaretDown, CaretRight, Plus, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
-import { createPackageExportPlan, getPackageCatalog, packageErrorMessage, type PackageCatalog } from '@/lib/api/packages'
+import { createPackageExportPlan, getPackageCatalog, packageErrorAgentId, packageErrorMessage, type PackageCatalog } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -397,6 +397,16 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
   const exportable = canExport(cat, sel)
   const roots = sel.roots.map((ref) => cat.items.find((i) => i.ref === ref)).filter((i): i is PackageCatalog['items'][number] => i !== undefined)
 
+  // The refusal text; an answer that names one agent (details.agent_id) is
+  // prefixed with that agent's name (B2A-03, B2-S-007), as on the old Choose step.
+  let refusalText: string | null = null
+  if (plan.isError) {
+    const base = packageErrorMessage(plan.error, 'export')
+    const refusedId = packageErrorAgentId(plan.error)
+    const refused = refusedId ? cat.items.find((i) => i.kind === 'agent' && i.id === refusedId) : undefined
+    refusalText = refused ? `${refused.name}: ${base}` : base
+  }
+
   function change(next: ExportSelection, undoLabel?: string) {
     plan.reset()
     setRemoved(undoLabel !== undefined ? { label: undoLabel, before: sel } : null)
@@ -505,7 +515,7 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
         )}
       </div>
       <p className={cn('m-0', muted)}>{EXPORT_PICK_TEXT.keysNote}</p>
-      <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export') : null} />
+      <InlineError text={refusalText} />
       {busy && <BusyNotice>{EXPORT_PICK_TEXT.preparing}</BusyNotice>}
       <div className="flex flex-wrap items-center gap-[var(--space-2-5)]">
         <Button disabled={!exportable || busy} onClick={() => plan.mutate(sel)}>
