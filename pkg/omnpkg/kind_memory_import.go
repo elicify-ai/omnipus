@@ -47,6 +47,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 const (
@@ -295,6 +297,23 @@ func memoryOwnerHomeDir(h Host, ownerType, target string) (string, error) {
 	return "", err
 }
 
+// memoryOwnerMatched reports whether the owner's planned target already
+// exists here: a matched owner (replace or merge) targets an existing agent
+// or workspace, an added one a fresh ID that does not exist yet. An agent
+// exists when its stored record does (AgentHomeDir answers for any valid ID).
+func memoryOwnerMatched(h Host, ownerType, target string) (bool, error) {
+	if ownerType == ElementTypeWorkspace {
+		return workspace.Exists(h.Home(), target), nil
+	}
+	if _, err := h.AgentRecord(target); err != nil {
+		if CodeOf(err) == CodeAgentNotFound {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // openMemoryOwnerHome opens the owner home as a root without following a
 // link below $OMNIPUS_HOME; create makes the missing folders 0700 (an added
 // owner's home). Missing → fs.ErrNotExist.
@@ -414,9 +433,17 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 	if !ok || target == "" {
 		return JournalItem{}, ItemRow{}, fmt.Errorf("omnpkg: %s: owner %s is not planned", ref, ownerRef)
 	}
+	// B5-RM-01: memory follows its owner's resolved action (explicit decision
+	// first, else the mode, CA ruling 180 item 1); a matched owner replaced
+	// or merged gives merge for both modes, an added owner (fresh target)
+	// gives add.
 	action := ItemActionAdd
-	if d, has := run.Decisions[ownerRef]; has && (d.Action == ItemActionReplace || d.Action == ItemActionMerge) {
-		action = ItemActionMerge // B5-RM-01: the same rule for both modes
+	matched, err := memoryOwnerMatched(h, owner.Type, target)
+	if err != nil {
+		return JournalItem{}, ItemRow{}, err
+	}
+	if a := ownerAction(run, ownerRef); matched && (a == ItemActionReplace || a == ItemActionMerge) {
+		action = ItemActionMerge
 	}
 	identity, err := newWorkIdentity()
 	if err != nil {
@@ -772,7 +799,24 @@ func (memoryKind) Write(ctx context.Context, h Host, it *JournalItem, payload Pa
 	if files == nil || memoryFingerprint(lines) != it.Fingerprint {
 		return fmt.Errorf("omnpkg: %s: the receipt plan does not hold the planned files", it.Ref)
 	}
-	home, err := openMemoryOwnerHome(h, owner.Type, target, it.Action == ItemActionAdd)
+	// A merged owner must still exist (else target_changed), but its home
+	// folder may not exist yet: a workspace or agent made without files has
+	// only its record, so the folders are made as for an added owner (CA
+	// ruling 180 item 1, the Write path).
+	create := it.Action == ItemActionAdd
+	if it.Action == ItemActionMerge {
+		matched, merr := memoryOwnerMatched(h, owner.Type, target)
+		if merr != nil {
+			return fmt.Errorf("omnpkg: %s: owner: %w", it.Ref, merr)
+		}
+		if !matched {
+			it.State = ItemStateRefused
+			_ = h.Checkpoint(it) // best effort: a refused step owns nothing either way
+			return newErr(CodeTargetChanged, "target", target)
+		}
+		create = true
+	}
+	home, err := openMemoryOwnerHome(h, owner.Type, target, create)
 	if err != nil {
 		if it.Action == ItemActionMerge && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errWorkCollision)) {
 			it.State = ItemStateRefused
