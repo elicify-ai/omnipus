@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skillname"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // ImportTarget is the target-install lookup edge for the import-side field
@@ -99,9 +100,10 @@ func (im *importMapper) warn(code, msg string, items []string) {
 // max_tool_iterations checks against the target).
 //
 // renames is the merged rename map of every kind's plan (base S7); callers
-// with no renames pass ImportRenames{} (CA answer 1, 3 Dec). Interface
-// commit: the map is accepted and not applied yet, which equals the result
-// for empty maps (base logic applies it).
+// with no renames pass ImportRenames{} (CA answer 1, 3 Dec). It is applied
+// to the record's skill list and MCP assignment list before the target
+// filter (CA ruling 156 H3), so the agent binds the final allocated names,
+// never the bundle's pre-allocation ones.
 func MapAgentForImport(record []byte, sourceID string, target ImportTarget, renames ImportRenames) (*AgentPlan, error) {
 	var probe map[string]any
 	if err := json.Unmarshal(record, &probe); err != nil || probe == nil {
@@ -145,6 +147,7 @@ func MapAgentForImport(record []byte, sourceID string, target ImportTarget, rena
 			}
 		}
 	}
+	applyImportRenames(rec, renames)
 	im.mapSkills(rec)
 	im.mapModel(rec, legacyFallbacks)
 	im.mapTools(rec, string(typed.Type))
@@ -233,6 +236,47 @@ func (im *importMapper) checkMaxToolIterations(record []byte, sourceID string) e
 			"above this install's limit of "+strconv.Itoa(limit))
 	}
 	return nil
+}
+
+// applyImportRenames rewrites the record's skill names (renames.Skills, keyed
+// by the bundle slug's skill key) and MCP assignment server ids
+// (renames.Connectors, keyed by the exact bundle name) to the names the
+// import allocated (base S7, CA ruling 156 H3). An entry with no rename, or
+// of the wrong type, is left as it is for the filters that follow.
+func applyImportRenames(rec map[string]any, renames ImportRenames) {
+	if list, ok := rec["skills"].([]any); ok && len(renames.Skills) > 0 {
+		for i, item := range list {
+			if slug, isString := item.(string); isString {
+				if final, renamed := renames.Skills[skills.SkillKey(slug)]; renamed && final != "" {
+					list[i] = final
+				}
+			}
+		}
+	}
+	if len(renames.Connectors) == 0 {
+		return
+	}
+	tools, ok := rec["tools"].(map[string]any)
+	if !ok {
+		return
+	}
+	mcp, ok := tools["mcp"].(map[string]any)
+	if !ok {
+		return
+	}
+	servers, ok := mcp["servers"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range servers {
+		if m, isMap := item.(map[string]any); isMap {
+			if id, isString := m["id"].(string); isString {
+				if final, renamed := renames.Connectors[id]; renamed && final != "" {
+					m["id"] = final
+				}
+			}
+		}
+	}
 }
 
 // mapSkills keeps the skills installed on the target and drops the rest,
