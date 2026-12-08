@@ -31,6 +31,8 @@ export interface StartResult { // not-wire-format: page state
   selection: ExportSelection
   /** The preselected item is not in the catalog or cannot be exported. */
   preselectMissing: boolean
+  /** The preselected item is an agent the catalog holds but cannot export: a built-in agent (B1 preselect table, agent:mia). */
+  preselectBuiltIn: boolean
 }
 
 export interface RowState { // not-wire-format: page state
@@ -135,17 +137,20 @@ export function startSelection(
   address: { scope?: string; preselect?: string },
 ): StartResult {
   if (address.scope === 'everything') {
-    return { selection: { scope: 'everything', roots: [], exclude: [], owned: {} }, preselectMissing: false }
+    return { selection: { scope: 'everything', roots: [], exclude: [], owned: {} }, preselectMissing: false, preselectBuiltIn: false }
   }
-  if (!address.preselect) return { selection: startPick(), preselectMissing: false }
+  if (!address.preselect) return { selection: startPick(), preselectMissing: false, preselectBuiltIn: false }
   const it = itemOf(catalog, address.preselect)
-  if (!it || !it.exportable || !rootEligible(catalog, it)) return { selection: startPick(), preselectMissing: true }
+  if (!it || !it.exportable || !rootEligible(catalog, it)) {
+    const builtIn = it !== undefined && it.kind === AGENT && !it.exportable && it.owner === undefined
+    return { selection: startPick(), preselectMissing: true, preselectBuiltIn: builtIn }
+  }
   const owned: Record<string, boolean> = {}
   // Opened from a workspace's page: its own parts come too (ruling 53 R2).
   if (it.kind === WORKSPACE) {
     for (const part of catalog.items) if (part.owner === it.ref) owned[part.ref] = true
   }
-  return { selection: { scope: 'pick', roots: [it.ref], exclude: [], owned }, preselectMissing: false }
+  return { selection: { scope: 'pick', roots: [it.ref], exclude: [], owned }, preselectMissing: false, preselectBuiltIn: false }
 }
 
 export function rowState(catalog: PackageCatalog, sel: ExportSelection, ref: string): RowState {

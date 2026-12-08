@@ -16,7 +16,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CaretDown, CaretRight, Plus, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
-import { createPackageExportPlan, getPackageCatalog, packageErrorAgentId, packageErrorMessage, type PackageCatalog } from '@/lib/api/packages'
+import { createPackageExportPlan, getPackageCatalog, packageErrorAgentId, packageErrorMessage, packageErrorText, type PackageCatalog } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -423,7 +423,8 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
       )}
       {start.preselectMissing && !initialSelection && (
         <Callout variant="info">
-          <CalloutDescription>{EXPORT_PICK_TEXT.preselectGone}</CalloutDescription>
+          {/* A built-in agent is still on this install: it gets the B1 built-in refusal, not the gone notice (B7U-12). */}
+          <CalloutDescription>{start.preselectBuiltIn ? packageErrorText.core_agent_not_exportable : EXPORT_PICK_TEXT.preselectGone}</CalloutDescription>
         </Callout>
       )}
       <div className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-medium)] border border-[var(--color-border)] p-[var(--space-3)]">
