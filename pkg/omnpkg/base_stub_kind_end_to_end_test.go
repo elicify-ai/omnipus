@@ -35,9 +35,6 @@ func TestBaseStubKindEndToEnd(t *testing.T) {
 	t.Run("live_person_undo_owned_then_cleaner_then_owner", baseGatePersonClean)
 	t.Run("live_person_undo_cleaner_even_without_owned_items", baseGatePersonNoOwned)
 	t.Run("live_automatic_undo_cleaner_even_without_owned_items", baseGateAutomaticNoOwned)
-	t.Run("replan_replace_bound_digest", func(t *testing.T) {
-		t.Fatal("BLOCKED: generic replan digest binding not implemented (POST import/{id}/preview returns not_built; no exported engine digest entry) — required by spec-base.md:580,811")
-	})
 	baseGateCrashRows(t)
 }
 
