@@ -413,7 +413,7 @@ func checkOwnedPrefix(el ManifestElement, m *Manifest) (string, error) {
 // Plan plans one phase-10 item per element: it follows its owner workspace
 // (add into a new one, merge into an existing one), never matched alone
 // (B6R table, D6-10).
-func (workFilesKind) Plan(_ context.Context, h Host, els []ManifestElement, _ PayloadSource, _ bool) (KindPlan, error) {
+func (workFilesKind) Plan(_ context.Context, h Host, els []ManifestElement, _ PayloadSource, preview bool) (KindPlan, error) {
 	var kp KindPlan
 	for _, el := range els {
 		ws, _, _ := splitOwned(el.SourceID)
@@ -421,7 +421,7 @@ func (workFilesKind) Plan(_ context.Context, h Host, els []ManifestElement, _ Pa
 		it, row, err := planWorkItem(h, el, set, ItemRow{
 			KindLabel: workFilesKindLabel, Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"files": len(set.files)},
-		})
+		}, preview)
 		if err != nil {
 			return KindPlan{}, err
 		}

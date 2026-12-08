@@ -335,7 +335,7 @@ func kbNotesPrefix(ws, folder string) (prefix, relBase string) {
 
 // Plan plans one phase-10 item per knowledge base: folder, markers and the
 // notes the element carries; it follows its owner like work_files.
-func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payload PayloadSource, _ bool) (KindPlan, error) {
+func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payload PayloadSource, preview bool) (KindPlan, error) {
 	var kp KindPlan
 	for _, el := range els {
 		ws, folder, ok := splitOwned(el.SourceID)
@@ -351,7 +351,7 @@ func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payl
 		it, row, err := planWorkItem(h, el, set, ItemRow{
 			KindLabel: knowledgeKindLabel, Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"notes": len(set.files)},
-		})
+		}, preview)
 		if err != nil {
 			return KindPlan{}, err
 		}

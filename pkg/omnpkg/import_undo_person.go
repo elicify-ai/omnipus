@@ -450,6 +450,9 @@ func (l *ImportLoop) undoOne(ctx context.Context, i int, person bool, errs *[]er
 		l.items[i].State, l.items[i].KeptReason = ItemStateKept, UndoKeptUnverifiedItem
 		if serr := l.save(); serr != nil {
 			*errs = append(*errs, fmt.Errorf("omnpkg: checkpoint kept %s: %w", it.Ref, serr))
+			if person {
+				return errStopUndo
+			}
 		}
 		return nil
 	}

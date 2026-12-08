@@ -18,8 +18,8 @@ const undoAddonVerifiedWorkName = "verified-control.md"
 
 // The existing owner is a fixture dependency, not an imported workspace. Bind
 // its source ref to the already-existing target without planning any owner
-// writes/removal. All work-files methods (including Plan, Write, Changed and
-// Undo), the gateway and the ImportLoop remain the registered production ones.
+// writes/removal. The work-files wrapper below forwards to every registered
+// production method; the gateway and the ImportLoop remain real.
 // This does not claim coverage of workspace matching or workspace import.
 type undoAddonExistingOwner struct {
 	omnpkg.ItemKind
@@ -45,6 +45,32 @@ func (k undoAddonExistingOwner) Plan(_ context.Context, h omnpkg.Host, els []omn
 	return omnpkg.KindPlan{}, nil
 }
 
+// The owner dependency plans no items, so its Write is never scheduled. Use
+// packageT5.Kinds' existing Write boundary on the work item instead: the apply's
+// own Plan has finished, but the real work-files Write has not started. Preserve
+// both optional production interfaces; otherwise person Undo or result readback
+// would silently stop exercising the real kind. No synthetic owner journal item.
+type undoAddonAfterPlanWork struct {
+	omnpkg.ItemKind
+	omnpkg.ChangeChecker
+	omnpkg.ResultReporter
+	t     *testing.T
+	ws    string
+	room  string
+	paths []string
+}
+
+func (k undoAddonAfterPlanWork) Write(ctx context.Context, h omnpkg.Host, it *omnpkg.JournalItem, payload omnpkg.PayloadSource) error {
+	undoAddonPlanUnprovenFiles(k.t, h, it, k.ws, k.paths)
+	for _, path := range k.paths {
+		name := filepath.Join(k.room, filepath.FromSlash(path))
+		require.NoFileExists(k.t, name, "instrument: unproven file is still absent AFTER the actual apply Plan")
+		b2ForeignFile(k.t, name, undoAddonStrayBytes)
+		require.Equal(k.t, undoAddonStrayBytes, string(fileBytes(k.t, name)), "instrument: actual unverified file exists before the real Write and Undo")
+	}
+	return k.ItemKind.Write(ctx, h, it, payload)
+}
+
 // oracle: CA78/80/123. The plan is durable BEFORE the unproven files exist,
 // with no corresponding done entry. A real apply then creates a distinct
 // verified file and (person mode) an agent; automatic mode fails later at the
@@ -57,19 +83,23 @@ func undoAddonRealUnverified(t *testing.T, automatic bool, paths []string) undoA
 	require.True(t, ok, "instrument: workspace dependency is registered")
 	work, ok := omnpkg.KindOf(omnpkg.ElementTypeWorkFiles)
 	require.True(t, ok, "instrument: use the real registered work-files kind, not a fake Undo")
-	packageT5.Kinds = []omnpkg.ItemKind{undoAddonExistingOwner{ItemKind: owner, id: f.ws}, work}
+	checker, ok := work.(omnpkg.ChangeChecker)
+	require.True(t, ok, "instrument: preserve the real work-files person-Undo footprint")
+	reporter, ok := work.(omnpkg.ResultReporter)
+	require.True(t, ok, "instrument: preserve the real work-files result readback")
+	room := filepath.Join(f.api.homePath, "workspaces", f.ws)
+	packageT5.Kinds = []omnpkg.ItemKind{
+		undoAddonExistingOwner{ItemKind: owner, id: f.ws},
+		undoAddonAfterPlanWork{ItemKind: work, ChangeChecker: checker, ResultReporter: reporter,
+			t: t, ws: f.ws, room: room, paths: paths},
+	}
 
 	got := callPackageImport(t, f.api, undoAddonUnverifiedBundle(t, f.ws, paths))
 	require.Equal(t, http.StatusCreated, got.Code, "fixture: stage an actual agents/work-files bundle; body=%s", got.Body)
 	f.id = decodePreview(t, got.Body).StagingId
-	room := filepath.Join(f.api.homePath, "workspaces", f.ws)
 	// Existing-owner planning opens the real workspace room, not just its record.
-	// Only the empty room exists now; unproven files still follow the plan receipt.
+	// Unproven files are seeded only by the actual apply's pre-Write hook above.
 	require.NoError(t, os.MkdirAll(room, 0o700), "instrument: existing owner's real workspace room exists before planning")
-	undoAddonPlanUnprovenFiles(t, f, paths)
-	for _, path := range paths {
-		b2ForeignFile(t, filepath.Join(room, filepath.FromSlash(path)), undoAddonStrayBytes)
-	}
 	verified := filepath.Join(room, "work", undoAddonVerifiedWorkName)
 	require.NoFileExists(t, verified, "instrument: only the upcoming real write can create the verified control")
 	if automatic {
@@ -90,31 +120,35 @@ func undoAddonRealUnverified(t *testing.T, automatic bool, paths []string) undoA
 	return undoAddonUnverifiedSetup{f: f, room: room, ref: "workspace:" + f.ws}
 }
 
-func undoAddonPlanUnprovenFiles(t *testing.T, f *undoRouteFixture, paths []string) {
+func undoAddonPlanUnprovenFiles(t *testing.T, h omnpkg.Host, it *omnpkg.JournalItem, ws string, paths []string) {
 	t.Helper()
-	m, _, _, src, err := readStagedPackageAll(filepath.Join(f.dir(), packageFileInStaging))
-	require.NoError(t, err, "instrument: open the real staged bundle")
-	defer func() { require.NoError(t, src.Close()) }()
-	k, err := f.api.planKindsWith(context.Background(), "undo-route-user", omnpkg.RunOpApply, "new", f.dir(), nil, m, src, false)
-	require.NoError(t, err, "instrument: real work-files Plan for an existing owner")
-	defer k.close()
-	require.Len(t, k.plan.Items, 1, "fixture dependency introduces no removable workspace item")
-	it := k.plan.Items[0]
+	require.Equal(t, omnpkg.RunOpApply, h.Run().Op, "CA173 O3: inspect the actual non-preview apply, never a fixture-created plan")
+	plan, ok := h.Run().Targets.(*omnpkg.ImportPlan)
+	require.True(t, ok, "instrument: actual apply still exposes its real merged plan")
+	require.Len(t, plan.Items, 1, "fixture dependency introduces no removable workspace item")
+	require.Equal(t, plan.Items[0].Identity, it.Identity, "instrument: inspect the Identity the actual Write uses")
+	require.Equal(t, plan.Items[0].Receipts, it.Receipts, "instrument: inspect that same apply's receipt log")
+	require.NotEmpty(t, it.Identity)
+	require.Contains(t, it.Receipts, it.Identity, "CA173.6: receipt name isolates this apply Identity")
+	require.Equal(t, omnpkg.ItemStateApplying, it.State, "instrument: loop reached Write after applying checkpoint")
 	require.Equal(t, omnpkg.ElementTypeWorkFiles, it.Kind)
-	require.Equal(t, "work_files:"+f.ws+"/work", it.Ref, "CA123: exercise a real owned ref containing a slash")
-	require.Equal(t, "workspace:"+f.ws, it.Owner)
-	require.Equal(t, f.ws, it.Target, "instrument: the owner predates this import")
+	require.Equal(t, "work_files:"+ws+"/work", it.Ref, "CA123: exercise a real owned ref containing a slash")
+	require.Equal(t, "workspace:"+ws, it.Owner)
+	require.Equal(t, ws, it.Target, "instrument: the owner predates this import")
 	entries := make([]string, 0, 1+len(paths))
 	entries = append(entries, "f\t\t"+undoAddonVerifiedWorkName)
 	for _, path := range paths {
 		require.True(t, strings.HasPrefix(path, "work/"), "fixture paths use CA123's owner-relative work folder")
 		entries = append(entries, "f\t\t"+strings.TrimPrefix(path, "work/"))
 	}
-	log := k.host.Run().Receipts(&it)
-	require.NoError(t, log.Plan(entries), "instrument: persist the candidate paths BEFORE seeding unproven files")
+	log := h.Run().Receipts(it)
+	// CA173 addendum 7 O3: the real non-preview Plan supplies this receipt.
+	// W1/CA173.6 specify membership, not order (lead R2 disposition, 8 Dec).
+	// Exact multiset equality still rejects missing, extra or duplicate entries;
+	// a membership/count difference is a product finding, never repaired here.
 	planned, err := log.Planned()
 	require.NoError(t, err)
-	require.Equal(t, entries, planned, "instrument: reopen actual durable candidate receipt")
+	require.ElementsMatch(t, entries, planned, "CA173 O3: real Plan persists exactly the bundle candidates, with no extras or duplicates, BEFORE seeding unproven files")
 	done, err := log.Completed()
 	require.NoError(t, err)
 	require.Empty(t, done, "instrument: no done entry can authorize removal of an unproven file")
