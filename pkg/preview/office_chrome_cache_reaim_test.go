@@ -17,8 +17,9 @@ import (
 
 // TestOfficePreview_ChromePageCacheKeysSourceVersionAndReusesPictures is the
 // proposed Chrome-path replacement for the intent of
-// TestOfficePreview_PageCacheKeysTheConvertedPDF. The original test is kept
-// unchanged until the owner decides what to do with this production gap.
+// TestOfficePreview_PageCacheKeysTheConvertedPDF. The original test (in
+// gatefix_cache_office_test.go) was deleted in 84146cc91 (Stage 3, delete row
+// 27); this test replaces and continues it.
 //
 // Oracles: the re-aim dispatch requires content/version-keyed pictures and a
 // repeat cache hit; office-preview-spec.md AD-9 / FR-022 / T-24 requires a

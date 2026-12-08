@@ -281,6 +281,8 @@ Method: case-insensitive sweep for `soffice|libreoffice` over the tree at `f5fa9
 | `.github/workflows/release.yml` | Calls office-components, downloads/unpacks the components into the release | Office lines removed |
 | `.github/workflows/pr.yml` | "Office preview real programs" job; hands real-LibreOffice tests to it; installs the host libraries | LibreOffice half removed; renderer half stays |
 
+Correction (8 Dec 2026, Chief Architect 01:12Z, coord 0bf58e1a): the host-libs check script and its list were not deleted; they were renamed and kept (`scripts/check-chrome-host-libs-sync.sh`, `scripts/check-chrome-host-libs-sync.test.sh`, `scripts/office-pack/chrome-host-libs.env`), per the Chief Architect ruling of 6 Dec 2026.
+
 ### C.4 Tests and test helpers
 
 | File(s) | What they do | Stage 3 action |
@@ -308,6 +310,10 @@ Method: case-insensitive sweep for `soffice|libreoffice` over the tree at `f5fa9
 | `src/components/library/preview/LibraryPdfPreview.test.tsx`, `src/components/library/preview/LibraryPdfPreview.office-wording-2035.test.tsx`, `src/components/library/preview/libraryPreviewKind.test.ts` | SPA preview tests incl. office wording | Stage 1 rewrites the office branch; stage 3 removes any remaining office-pdf wording |
 | `src/lib/api/library.office-pdf.test.ts` | SPA office-pdf client tests | Deleted with the client (stage 3, after stage 1 stops using it) |
 | `scripts/check-office-host-libs-sync.test.sh`, `scripts/release/check-release-contents_test.bats`, `scripts/install_test.bats` | The scripts' own test packs | Updated with their scripts (R3.7–R3.9); the host-libs sync script and its test are renamed and kept |
+
+Correction (8 Dec 2026, Chief Architect 01:12Z, coord 0bf58e1a): `pkg/documentruntime/office_readiness_office_test.go` is kept, not deleted (round-3 list: KEEP; it asserts that LibreOffice is absent). Row 38, `tests/officepreview/workbook.go` `StaleWorkbook`, is KEEP: four new Chrome-path tests use it.
+
+Correction (8 Dec 2026, Chief Architect 01:12Z, coord 0bf58e1a): row 41, `pkg/preview/office_integration_test.go`, and `pkg/preview/turn_repeat_preview_office_test.go` are left as empty files (a build tag and a package line) on purpose: rule R1 (no delete yet), recorded on the Chief Architect's debt list.
 
 ### C.5 Docs and records
 
