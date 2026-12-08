@@ -62,12 +62,14 @@ func (l *ImportLoop) refChains() (refs []string, chains map[string][]int, last m
 // kind's ChangeChecker. An owner whose parts cannot be read, or a failed
 // checkpoint, leaves no baseline: the decide pass then keeps that owner
 // (final_state_not_recorded). A baseline is never recomputed at undo time.
+//
+// An owner whose own items ended unchanged still gets a baseline when it owns
+// an item the decide pass judges (CA ruling 182 item 1): the same function
+// reads it, on the owner's last item of any state.
 func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
-	refs, _, last := l.refChains()
 	var errs []error
 	var set []int
-	for _, ref := range refs {
-		i := last[ref]
+	for _, i := range l.baselineOwners() {
 		it := l.items[i]
 		if !l.ownerKind(it.Kind) {
 			continue
@@ -94,6 +96,40 @@ func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
 		errs = append(errs, fmt.Errorf("omnpkg: checkpoint baseline: %w", err))
 	}
 	return errs
+}
+
+// baselineOwners lists the positions that take a baseline: the last item of
+// every undoable chain, then, for an owner that is an item of this loop but
+// whose own items are all not undoable (a merge that changed nothing), the
+// owner's last item (highest phase, any state) when it owns an undoable item.
+// TakeBaseline keeps only owner kinds.
+func (l *ImportLoop) baselineOwners() []int {
+	refs, _, last := l.refChains()
+	out := make([]int, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, last[ref])
+	}
+	seen := map[string]bool{}
+	for _, it := range l.items {
+		o := it.Owner
+		if !undoable(it.State) || o == "" || o == it.Ref || seen[o] {
+			continue
+		}
+		seen[o] = true
+		if _, judged := last[o]; judged {
+			continue
+		}
+		j := -1
+		for k, own := range l.items {
+			if own.Ref == o && (j < 0 || own.Phase > l.items[j].Phase) {
+				j = k
+			}
+		}
+		if j >= 0 {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 // DecidePerson is the decide pass of person undo (U2): read-only on the
