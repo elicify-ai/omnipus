@@ -571,6 +571,10 @@ func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.Mani
 			items := append([]string(nil), wn.Items...)
 			prev.Warnings[i].Items = &items
 		}
+		if wn.Ref != "" {
+			ref := wn.Ref
+			prev.Warnings[i].Ref = &ref
+		}
 	}
 	return prev, nil
 }
