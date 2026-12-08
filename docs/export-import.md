@@ -139,7 +139,12 @@ If Omnipus stops in the middle of an import, the next start settles it (see [If 
 
 If an import fails and Omnipus cannot even record that the undo has started, nothing is undone yet. The import is reported as failed, never as finished, with "The import did not finish. Omnipus will undo it the next time it starts." The audit log records it once. Restart Omnipus to undo it.
 
-**A small window during undo.** Before it removes anything, the undo checks each item once more, right before the removal. Task files have no lock, so a task created in the same few milliseconds as that removal can still be removed with it. Any other change made after the import is kept and listed.
+**A small window during undo.** Before it removes anything, the undo checks each item once more, right before the removal. A change made in the short moment between that check and the removal can still be removed with the item. This covers:
+
+- a task created in those few milliseconds;
+- the chats of an agent the undo removes: a chat that gets a new message just after the check, before the chat is deleted, is deleted with the agent.
+
+Any other change made after the import is kept and listed.
 
 ## Backup and restore
 

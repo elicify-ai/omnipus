@@ -100,6 +100,11 @@ func (a *restAPI) packageAgentParts(id string) (omnpkg.UndoParts, error) {
 // (PeekRevision), so it runs inside the one-hold removal (removeAgentGuarded).
 // absentOK leaves the revision part out for a missing record instead of
 // failing (the one-hold removal: the check then decides, CA ruling 198).
+// SOUL.md and AGENT.md are parts of their own (agent:<id>/SOUL.md,
+// agent:<id>/AGENT.md: the hash of the file, left out when it is missing;
+// spec-base U2f, B8R-08d), so with the record gone each file left is still
+// checked against its approved hash before the hold removes it (CA ruling
+// 203).
 func agentUndoParts(home string, store systools.AgentSessionStore, id string, absentOK bool) (omnpkg.UndoParts, error) {
 	parts := omnpkg.UndoParts{}
 	rev, err := agentstore.New(home).PeekRevision(id)
@@ -108,6 +113,15 @@ func agentUndoParts(home string, store systools.AgentSessionStore, id string, ab
 		parts[packageAgentPart(id, "revision")] = rev
 	case !absentOK || !errors.Is(err, entity.ErrNotFound):
 		return nil, fmt.Errorf("read the agent revision: %w", err)
+	}
+	for _, name := range []string{omnpkg.AgentSoulName, omnpkg.AgentInstructionsNm} {
+		h, hashErr := fileHash(filepath.Join(home, "agents", id, name))
+		switch {
+		case hashErr == nil:
+			parts[packageAgentPart(id, name)] = h
+		case !errors.Is(hashErr, fs.ErrNotExist):
+			return nil, fmt.Errorf("read the agent %s: %w", name, hashErr)
+		}
 	}
 	if store == nil {
 		return nil, errors.New("session store unavailable")
@@ -578,8 +592,12 @@ func (u *packageUndoRun) ownsItems(ref string) bool {
 // runs on the other parts, so an absence this undo did not mark keeps the
 // agent and its files (changed_during_undo); one it marked (own progress)
 // lets the cleanup of the unchanged parts run, and the agent counts as
-// removed because it is gone. The import's own files go after the record,
-// outside the hold, only when nothing refused; files a person added stay.
+// removed because it is gone. SOUL.md and AGENT.md are checked parts and go
+// in the same hold (DeleteStateGuarded), with or without the record; an
+// edited one refuses and stays with its bytes (CA ruling 203). The agent
+// counts as removed only when the removal left no part: a failed removal is
+// an error. removeImportedFiles then only clears the emptied folder, outside
+// the hold, when nothing refused; files a person added stay.
 // Lock order: see RunAgentDeleteCascadeGuarded.
 func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop func(sessionID string) string,
 	id, revision string, check func(live omnpkg.UndoParts) error,
@@ -606,12 +624,11 @@ func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop f
 		return res.DeletionErr
 	}
 	if res.DeletionErr != nil && !errors.Is(res.DeletionErr, entity.ErrNotFound) {
-		// The record still there: nothing was removed (a revision refusal)
-		// or the removal failed. A record gone with a partial SOUL removal
-		// counts as removed.
-		if _, statErr := os.Stat(filepath.Join(agentstore.New(home).Dir(), id+".json")); !errors.Is(statErr, fs.ErrNotExist) {
-			return res.DeletionErr
-		}
+		// A revision refusal (nothing removed) or a failed removal of the
+		// record, SOUL.md or AGENT.md: the agent is not removed while a part
+		// of it is left (CA ruling 203); the journal keeps the rest for the
+		// next start, whose guard accepts the parts already marked.
+		return res.DeletionErr
 	}
 	return removeImportedFiles(home, id)
 }
