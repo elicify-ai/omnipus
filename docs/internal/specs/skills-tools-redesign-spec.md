@@ -824,7 +824,7 @@ A person decides what happens to unverified skills — skills Omnipus cannot con
 **Acceptance Scenarios**:
 
 1. **Given** the Skills tab, **When** it opens, **Then** "Unverified skills" is the first block, with Allow / Ask / Deny badges and one line per choice always visible.
-2. **Given** trust = Deny, **When** the person reviews an unverified install, **Then** "Install skill" is disabled with "Unverified skills are set to Deny above. Choose Ask or Allow to install this skill."
+2. **Given** trust = Deny, **When** the person reviews an unverified install, **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
 3. **Given** trust = Deny, **When** `install_skill` or the install endpoint installs an unverified skill, **Then** it is refused with "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed."
 4. **Given** trust = Ask and an unverified skill whose own permission is Allow and whose current revision has no trust approval, **When** an agent in a chat loads it, **Then** a trust card appears naming the skill, saying it is unverified, with "Approve this version" and Deny and no time choice, also with Auto-approve on (ST-Q2 A).
 5. **Given** trust = Allow, **When** chosen, **Then** a warning callout reads "Allow turns off the check for unverified skills. Choose Ask to turn it back on."
@@ -1479,7 +1479,7 @@ It checked the start-up conversion of the global and per-agent `Skill` values. W
 
 - **Given** trust Deny and an uploaded `my-skill.zip` that is unverified
 - **When** the install review opens
-- **Then** "Install skill" is disabled with "Unverified skills are set to Deny above. Choose Ask or Allow to install this skill."
+- **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
 
 #### Scenario: S-28 Trust Deny refuses an unverified install from an agent tool
 
