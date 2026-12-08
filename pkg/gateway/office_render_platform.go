@@ -13,7 +13,7 @@ import (
 // Windows C): the built-in Chrome launcher cannot start there yet, because it
 // hands the DevTools pipe over through cmd.ExtraFiles. On Windows the gateway
 // installs windowsOfficeRenderer, so an Office preview keeps its text and
-// carries the browser_missing reason with the sentence below. The Library
+// carries the platform_unsupported reason with the sentence below. The Library
 // viewers run in the person's browser and are not affected.
 
 // officeRendererSupported reports whether agent Office page pictures can be
@@ -29,5 +29,5 @@ const windowsOfficeUnavailableDetail = "Office page pictures are not available o
 type windowsOfficeRenderer struct{}
 
 func (windowsOfficeRenderer) RenderOffice(context.Context, preview.OfficeRenderRequest) (*preview.OfficeRenderResult, error) {
-	return nil, &preview.BrowserMissingError{Detail: windowsOfficeUnavailableDetail}
+	return nil, &preview.PlatformUnsupportedError{Detail: windowsOfficeUnavailableDetail}
 }
