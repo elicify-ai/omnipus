@@ -534,6 +534,9 @@ const agentSkillPoliciesField = "tools.skills.policies"
 // global value at its loosest (allow, which is also the God Mode floor): the
 // agent value is then the whole permission layer, so an entry accepted here
 // loosens no skill under any global value the install has now or later.
+// Named effect (CA ruling 179 item 2): when the install already denies a
+// skill, an entry that would only loosen the agent's own value is dropped,
+// and the agent keeps its stricter value.
 // changed is false when the result equals the target's map; the caller then
 // leaves the stored field exactly as it was.
 func tightenSkillPolicies(target, bundle config.AgentConfig) (policies map[string]config.ToolPolicy, changed bool) {
