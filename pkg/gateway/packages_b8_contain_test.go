@@ -55,8 +55,8 @@ func TestB8Contain_NewWorkspaceWithImportedWorkFile(t *testing.T) {
 			require.Equal(t, f.id, undone.StagingId)
 			if laterTask {
 				require.Equal(t, beforeRecord, fileBytes(t, record), "later task keeps its owner, not merely the task file")
-				require.Equal(t, "imported work\n", string(fileBytes(t, work)), "containment keeps the owner's remaining import additions")
-				require.Equal(t, "imported knowledge note\n", string(fileBytes(t, knowledge)), "containment includes knowledge additions")
+				require.NoFileExists(t, work, "S-22c: a kept owner does not keep its unchanged imported work addition")
+				require.NoFileExists(t, knowledge, "S-22c: a kept owner does not keep its unchanged imported knowledge addition")
 				require.FileExists(t, filepath.Join(f.api.homePath, "tasks", "b8-later-task.json"))
 				refs := make([]string, 0, len(undone.KeptItems))
 				for _, kept := range undone.KeptItems {
