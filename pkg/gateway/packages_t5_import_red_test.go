@@ -171,6 +171,14 @@ func TestPackagesImport_Route(t *testing.T) {
 	// from 256 MiB to omnpkg.CapDecodedBytes and the body cap from 64 MiB to
 	// omnpkg.CapBundleBytes; the second frame is built from RLE blocks, so
 	// its decoded size costs about 1 MiB of upload.
+	// Small-size CI companion: TestOpenBoundedDecodedCapSmallSize in
+	// pkg/omnpkg exercises the same openBounded decoded refusal at a small
+	// cap, not the route. The route cap cannot be lowered without a product
+	// change: constant omnpkg.CapDecodedBytes is passed directly to
+	// openBounded at pkg/omnpkg/reader.go:166 and pkg/omnpkg/extract.go:75;
+	// there is no decoded-cap seam like SetUploadBodyCapForTest. CA176
+	// condition 2 and CA204 item 3c therefore still require this route's own
+	// env-enabled manual run on the final head, with its receipt and exit.
 	t.Run("FR-008 valid package plus a second frame over the decoded cap is package_too_large decoded", func(t *testing.T) {
 		if os.Getenv("OMNIPUS_RUN_DECODED_CAP_TEST") != "1" {
 			t.Skip("manual/nightly only: set OMNIPUS_RUN_DECODED_CAP_TEST=1; " +
