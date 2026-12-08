@@ -19,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,6 +57,7 @@ func t131DoctorPlantOperatorManifest(t *testing.T, home string, kind component.K
 // them; as root the lock cannot hold and the row fails loudly (T-131 runs
 // as a non-root user).
 func TestT131_DoctorWarnsRegisteredOutsideOwnFolder(t *testing.T) {
+	ownfolderlock.LockOwnFolder(t)
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: T-131(c) runs as a non-root user — required by office-preview spec §3.9 T-131; as root the mode-000 roots cannot prove the doctor opened nothing inside them")
 	}
