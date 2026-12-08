@@ -24,7 +24,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 )
 
@@ -115,15 +114,17 @@ func newBootPackageHost(deps packageHostDeps) *packageHost {
 // addendum: the in-memory boot config and config.json change in the same
 // step). fn runs once, on a clone of cfg, and never when config.json cannot
 // be read or parsed (CA ruling 113). Only the keys fn changed are written
-// into config.json, atomically, with the version stamped as the runtime
-// writer does; then the same changes are set in place on cfg (the object
+// into config.json, through the one config.json writer
+// (config.UpdateConfigFile, Skills & Tools C-19), with the version stamped
+// as the runtime writer does; then the same changes are set in place on cfg (the object
 // the rest of boot keeps using), at the finest JSON object level, so an
 // unchanged neighbour keeps its resolved secrets. The runtime writer's
 // refusal checks (program access, dedicated writers) need the running
 // gateway and do not run here; recovery only writes undo steps.
 //
 // Persistence: none when nothing was written; unknown when the write failed
-// and config.json no longer has its old bytes; done when written, also when
+// and config.json no longer has its old bytes; done when config.json holds
+// the change (the writer skips a write that changes no byte), also when
 // setting the change on cfg then failed (that error is returned too, as the
 // runtime writer does when its in-memory refresh fails).
 func bootConfigWriter(configPath string, cfg *config.Config) func(func(*config.Config) error) (omnpkg.WriteResult, error) {
@@ -132,38 +133,45 @@ func bootConfigWriter(configPath string, cfg *config.Config) func(func(*config.C
 		if cfg == nil {
 			return none, errors.New("boot config writer: no boot config")
 		}
-		raw, err := os.ReadFile(configPath)
+		// The one config.json writer (Skills & Tools C-19, CA ruling 175
+		// addendum): it reads and parses the stored document under the
+		// file's locks and refuses an unparsable one before change runs,
+		// so fn never runs on a file it could not read (CA ruling 113).
+		var raw []byte
+		var next *config.Config
+		var before, after map[string]any
+		_, err := config.UpdateConfigFile(configPath, func(m map[string]any) error {
+			b, rerr := os.ReadFile(configPath)
+			if rerr != nil {
+				// A missing config.json reaches change as an empty document.
+				return fmt.Errorf("read config: %w", rerr)
+			}
+			clone, cerr := cfg.Clone()
+			if cerr != nil {
+				return cerr
+			}
+			b0, merr := packageConfigMap(clone)
+			if merr != nil {
+				return merr
+			}
+			if ferr := fn(clone); ferr != nil {
+				return ferr
+			}
+			a0, merr := packageConfigMap(clone)
+			if merr != nil {
+				return merr
+			}
+			patchConfigMap(m, b0, a0)
+			stampConfigVersion(m)
+			raw, next, before, after = b, clone, b0, a0
+			return nil
+		})
 		if err != nil {
-			return none, fmt.Errorf("read config: %w", err)
-		}
-		var m map[string]any
-		if err = json.Unmarshal(raw, &m); err != nil {
-			return none, fmt.Errorf("parse config: %w", err)
-		}
-		next, err := cfg.Clone()
-		if err != nil {
-			return none, err
-		}
-		before, err := packageConfigMap(next)
-		if err != nil {
-			return none, err
-		}
-		if err = fn(next); err != nil {
-			return none, err
-		}
-		after, err := packageConfigMap(next)
-		if err != nil {
-			return none, err
-		}
-		patchConfigMap(m, before, after)
-		if v, ok := m["version"].(float64); !ok || int(v) < config.CurrentVersion {
-			m["version"] = config.CurrentVersion
-		}
-		out, err := json.MarshalIndent(m, "", "  ")
-		if err != nil {
-			return none, fmt.Errorf("serialize config: %w", err)
-		}
-		if err = fileutil.WriteFileAtomic(configPath, out, 0o600); err != nil {
+			// Nothing was written when change never finished, or when
+			// config.json still holds the bytes read before the write.
+			if raw == nil {
+				return none, err
+			}
 			if now, rerr := os.ReadFile(configPath); rerr == nil && bytes.Equal(now, raw) {
 				return none, err
 			}

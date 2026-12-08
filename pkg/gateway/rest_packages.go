@@ -22,10 +22,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -108,6 +110,13 @@ type packageT5Seams struct {
 	// proves it would see a leak (spec "Review never opens secret files").
 	PlanOpenSecretFile func()
 
+	// RestoreExactBeforeWrite is called by the gateway's agent RestoreExact
+	// inside the store's lock hold before each file is published, after the
+	// caller's own beforeWrite (B8T-08 / B8R-12a / DB8-5, CA ruling 169
+	// item 2, #1519 hooks rule): an error stops the restore before that
+	// file, as a partial publication. nil changes nothing.
+	RestoreExactBeforeWrite func(id, file string, live agentstore.RawState) error
+
 	// Kinds replaces omnpkg.Kinds() for the import loop (base S9), so the
 	// loop's phases, journal and undo are tested with recording kinds that
 	// are never registered. nil means the registered kinds.
@@ -125,7 +134,7 @@ func packageSeamsBlocked() bool {
 		s.EnsureMain != nil || s.WriteWorkspace != nil || s.SaveDelegation != nil ||
 		s.AfterMembershipWrite != nil || s.PublishRename != nil || s.DiscardPending != nil ||
 		s.CreatePendingFault != "" || s.RecoveryLeave != nil || s.SyncDir != nil || s.Now != nil ||
-		s.PlanOpenSecretFile != nil || s.Kinds != nil
+		s.PlanOpenSecretFile != nil || s.Kinds != nil || s.RestoreExactBeforeWrite != nil
 }
 
 // packageImportKinds is the kinds the import loop runs (packageT5.Kinds in
@@ -532,12 +541,43 @@ func resized[S ~[]E, E any](_ S, n int) S { return make(S, n) }
 type packageWarning struct {
 	Code, ElementSourceID, Message string
 	Items                          []string
+	// Ref is the bundle ref of the item the warning is about (warnings[].ref
+	// of the preview); empty when it is about none.
+	Ref string
+}
+
+// appendWarningsOnce appends add to dst, leaving out a warning already told
+// (CA rulings 187, 189): a code is told once per bundle ref, and a rename
+// warning (skill_renamed, connector_renamed) once per code and items, so a
+// renamed skill is told once whether the kind's plan or an agent mapping
+// (which carries no ref) reports it (B3S-16).
+func appendWarningsOnce(dst []packageWarning, add ...packageWarning) []packageWarning {
+	for _, w := range add {
+		if slices.ContainsFunc(dst, func(d packageWarning) bool { return sameWarning(d, w) }) {
+			continue
+		}
+		dst = append(dst, w)
+	}
+	return dst
+}
+
+// sameWarning reports whether b repeats a for appendWarningsOnce.
+func sameWarning(a, b packageWarning) bool {
+	switch {
+	case a.Code != b.Code:
+		return false
+	case b.Ref != "" && a.Ref == b.Ref:
+		return true
+	case b.Code == omnpkg.WarnSkillRenamed || b.Code == omnpkg.WarnConnectorRenamed:
+		return slices.Equal(a.Items, b.Items)
+	}
+	return false
 }
 
 func warningsFromEngine(ws []omnpkg.Warning) []packageWarning {
 	out := make([]packageWarning, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items})
+		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items, Ref: w.Ref})
 	}
 	return out
 }

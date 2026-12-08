@@ -46,6 +46,19 @@ type packageKinds struct {
 	private *omnpkg.DirStore
 }
 
+// planWarnings is every kind's plan warnings in kind order (B3T-08, CA
+// ruling 187); nil without kind plans.
+func (k *packageKinds) planWarnings() []packageWarning {
+	if k == nil || k.plan == nil {
+		return nil
+	}
+	var out []packageWarning
+	for _, kp := range k.plan.Kinds {
+		out = append(out, warningsFromEngine(kp.Plan.Warnings)...)
+	}
+	return out
+}
+
 // planPackageKinds runs every registered kind's Plan over the bundle's
 // elements (S9 allocation steps 2, 3 and 5) for the preview: no agent IDs are
 // minted, so a kind sees only the targets of the kinds planned before it. It
@@ -85,6 +98,14 @@ func (a *restAPI) planKindsWith(ctx context.Context, actor, op, mode, stagingDir
 func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, stagingDir string, agents map[string]string,
 	decisions map[string]omnpkg.Decision, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool,
 ) (*packageKinds, error) {
+	return a.planKindsOf(ctx, packageImportKinds(), actor, op, mode, stagingDir, agents, decisions, m, src, preview)
+}
+
+// planKindsOf is planKindsDecided over the given kinds only (a subset of the
+// import kinds, in their order).
+func (a *restAPI) planKindsOf(ctx context.Context, kinds []omnpkg.ItemKind, actor, op, mode, stagingDir string, agents map[string]string,
+	decisions map[string]omnpkg.Decision, m *omnpkg.Manifest, src omnpkg.PayloadSource, preview bool,
+) (*packageKinds, error) {
 	plan := &omnpkg.ImportPlan{}
 	for ref, id := range agents {
 		plan.SetTarget(ref, id)
@@ -116,7 +137,7 @@ func (a *restAPI) planKindsDecided(ctx context.Context, actor, op, mode, staging
 	if stagingDir == "" {
 		defer k.close()
 	}
-	if err := omnpkg.PlanKindsInto(ctx, host, plan, packageImportKinds(), m.Elements, src, preview); err != nil {
+	if err := omnpkg.PlanKindsInto(ctx, host, plan, kinds, m.Elements, src, preview); err != nil {
 		k.close()
 		return nil, err
 	}
@@ -353,6 +374,10 @@ func (k *packageKinds) joinTarget(sourceID, def string) string {
 	return def
 }
 
+// packageTargetChoicesMax is the most target_choices one wire row carries
+// (spec-b8 D8-1, "target_choices (at most 20)").
+const packageTargetChoicesMax = 20
+
 // packageItemRowWire is the generated row of an omnpkg row (contract
 // PackageItemRow); optional fields are set only when they carry a value.
 func packageItemRowWire(r omnpkg.ItemRow) gen.PackageItemRow {
@@ -423,11 +448,16 @@ func packageItemRowWire(r omnpkg.ItemRow) gen.PackageItemRow {
 		out.Files = &files
 	}
 	if len(r.TargetChoices) > 0 {
+		// D8-1 (spec-b8 B8-S-37, CA ruling 162): a row lists at most
+		// packageTargetChoicesMax choices, the first ones in the kind's
+		// order. The plan keeps every candidate, so a target picked beyond
+		// the shown ones stays valid.
+		shown := r.TargetChoices[:min(len(r.TargetChoices), packageTargetChoicesMax)]
 		choices := make([]struct {
 			Id   string `json:"id"`
 			Name string `json:"name"`
-		}, len(r.TargetChoices))
-		for i, c := range r.TargetChoices {
+		}, len(shown))
+		for i, c := range shown {
 			choices[i].Id, choices[i].Name = c.ID, c.Name
 		}
 		out.TargetChoices = &choices

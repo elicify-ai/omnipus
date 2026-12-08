@@ -145,15 +145,15 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 	// digest (D8-4, D8-5) is compared with the plan prepare made, before
 	// the first write. Every refusal here leaves the staging ready.
 	err := run.prepare(req.WorkspaceId, decisions)
-	items := []string(nil)
 	if err == nil {
-		items = run.items()
 		err = run.checkPlanDigest(req.PlanDigest)
 	}
 	if err != nil {
 		run.close()
 		a.abortPackageApply(stagingID)
-		a.auditApplyRefused(actor, stagingID, mode, items, err)
+		// Refused before any write: nothing was touched, so the entry
+		// names no items (CA ruling 178 D1, ruling 175 line 21).
+		a.auditApplyRefused(actor, stagingID, mode, nil, err)
 		writePackageErr(w, "apply", err)
 		return
 	}
@@ -162,7 +162,8 @@ func (a *restAPI) applyPackageImport(w http.ResponseWriter, r *http.Request) {
 
 // auditApplyRefused writes the one package_import entry of an apply refused
 // before anything was kept (security review condition 2): the actor, the
-// staging ID as the operation, the mode, the items when they are known and
+// staging ID as the operation, the mode, the items when a write was
+// attempted (CA ruling 178 D1: a refusal before any write names none) and
 // the refusal's error code as the result. It carries no error message, path
 // or value. With audit logging off it writes nothing.
 func (a *restAPI) auditApplyRefused(actor, stagingID, mode string, items []string, err error) {
@@ -425,6 +426,9 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 			return err
 		}
 		renames = p.kinds.plan.Renames
+		// The kinds' plan warnings (skill_renamed, B3T-08, CA ruling 187)
+		// come first, as in the preview and the replan answer.
+		p.warnings = appendWarningsOnce(p.warnings, p.kinds.planWarnings()...)
 	}
 	// An agent the agent kind replaces or merges into is its item (target:
 	// the existing agent); only the others take the landed add path.
@@ -454,7 +458,7 @@ func (p *packageApplyRun) prepare(workspaceID *string, decisions []omnpkg.Decisi
 				g.needsSecrets = append(g.needsSecrets, s)
 			}
 		}
-		p.warnings = append(p.warnings, g.plan.Warnings...)
+		p.warnings = appendWarningsOnce(p.warnings, g.plan.Warnings...)
 		if w, ok := p.a.importedProgramWarning(g.plan.Create.Agent, el.SourceID); ok {
 			p.warnings = append(p.warnings, w)
 		}

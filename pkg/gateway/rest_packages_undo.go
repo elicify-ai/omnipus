@@ -85,19 +85,30 @@ func agentBaselines(j omnpkg.JournalFile) map[string]omnpkg.AgentBaseline {
 }
 
 // packageAgentPart names one footprint part of an agent.
-func packageAgentPart(id, key string) string { return "agent:" + id + "/" + key }
+func packageAgentPart(id, key string) string { return omnpkg.AgentUndoPart(id, key) }
 
 // packageAgentParts is an agent's footprint parts (U2b, U2f): its revision
 // (record, SOUL.md and AGENT.md) and each session that belongs to it alone,
 // which the delete cascade would remove, with its last change. A session
 // started or continued later is a change, so the agent is kept.
 func (a *restAPI) packageAgentParts(id string) (omnpkg.UndoParts, error) {
-	rev, err := agentstore.New(a.homePath).PeekRevision(id)
-	if err != nil {
+	return agentUndoParts(a.homePath, a.deleteCascadeStore(), id, false)
+}
+
+// agentUndoParts is packageAgentParts over home and the shared session store,
+// for the live undo and start-up recovery alike. It takes no agent store lock
+// (PeekRevision), so it runs inside the one-hold removal (removeAgentGuarded).
+// absentOK leaves the revision part out for a missing record instead of
+// failing (the one-hold removal: the check then decides, CA ruling 198).
+func agentUndoParts(home string, store systools.AgentSessionStore, id string, absentOK bool) (omnpkg.UndoParts, error) {
+	parts := omnpkg.UndoParts{}
+	rev, err := agentstore.New(home).PeekRevision(id)
+	switch {
+	case err == nil:
+		parts[packageAgentPart(id, "revision")] = rev
+	case !absentOK || !errors.Is(err, entity.ErrNotFound):
 		return nil, fmt.Errorf("read the agent revision: %w", err)
 	}
-	parts := omnpkg.UndoParts{packageAgentPart(id, "revision"): rev}
-	store := a.deleteCascadeStore()
 	if store == nil {
 		return nil, errors.New("session store unavailable")
 	}
@@ -109,9 +120,36 @@ func (a *restAPI) packageAgentParts(id string) (omnpkg.UndoParts, error) {
 		if len(m.AgentIDs) != 1 {
 			continue // a shared session is never deleted by the cascade
 		}
-		parts[packageAgentPart(id, "session:"+m.ID)] = m.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		parts[packageAgentPart(id, "session:"+m.ID)] = agentSessionPartValue(m)
 	}
 	return parts, nil
+}
+
+// agentSessionPartValue is the footprint value of one session of an agent:
+// its last change.
+func agentSessionPartValue(m *session.UnifiedMeta) string {
+	return m.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
+// sessionsUnchangedSince returns the session check of the guarded cascade:
+// every session of agent id alone that the cascade is about to stop and
+// delete must be one the footprint check read (checked), with the same last
+// change. A session continued or started after the check is a
+// *omnpkg.PartChangedError (ErrChangedSinceApproval): nothing is deleted and
+// the agent is kept (CA ruling 197).
+func sessionsUnchangedSince(id string, checked *omnpkg.UndoParts) func([]*session.UnifiedMeta) error {
+	return func(metas []*session.UnifiedMeta) error {
+		for _, m := range metas {
+			if len(m.AgentIDs) != 1 {
+				continue // a shared session is never deleted by the cascade
+			}
+			p := packageAgentPart(id, "session:"+m.ID)
+			if want, ok := (*checked)[p]; !ok || want != agentSessionPartValue(m) {
+				return &omnpkg.PartChangedError{Part: p}
+			}
+		}
+		return nil
+	}
 }
 
 // packageUndoStagingID extracts and validates the staging ID of an undo path.
@@ -293,6 +331,9 @@ func (u *packageUndoRun) decide() error {
 	for _, it := range u.j.Items {
 		plan.SetTarget(it.Ref, it.Target)
 	}
+	// Containment needs the import's agents before it decides (CA ruling
+	// 186 item 2): an agent on a kept workspace's core team is kept.
+	u.loop.SetUndoAgents(undoAgentRefs(u.j))
 	for _, err := range u.loop.DecidePerson(u.ctx) {
 		// The item is kept (changed_since_import); the cause is only logged.
 		slog.Warn("packages: undo check failed; the item is kept", "staging_id", u.id, "error", err)
@@ -311,13 +352,44 @@ func (u *packageUndoRun) decide() error {
 		}
 		u.decideAgent(g)
 	}
-	owners := u.loop.KeptOwners()
-	for _, g := range u.agents {
-		if reason, ok := owners[g.ref()]; ok && g.kept == "" {
-			g.kept, g.approved, g.holds = reason, nil, u.heldBy(g.ref())
-		}
-	}
+	u.keepOwnedAgents()
 	return nil
+}
+
+// undoAgentRefs maps each agent of the journal by its bundle ref (g.ref():
+// agent:<source id>, or agent:<new id> without a source ID) to its ID on
+// this install, for SetUndoAgents.
+func undoAgentRefs(j omnpkg.JournalFile) map[string]string {
+	bases := agentBaselines(j)
+	out := make(map[string]string, len(j.IDs()))
+	for _, id := range j.IDs() {
+		base, ok := bases[id]
+		if !ok {
+			base = omnpkg.AgentBaseline{NewID: id}
+		}
+		g := &packageUndoAgent{base: base}
+		out[g.ref()] = id
+	}
+	return out
+}
+
+// keepOwnedAgents keeps every agent still undecided that the loop keeps as
+// an owner (KeptOwners). Its holds is the kept workspace whose core team it
+// sits on (KeptOwnerHolds, CA ruling 186 item 2), otherwise the kept item it
+// owns.
+func (u *packageUndoRun) keepOwnedAgents() {
+	owners, teamHolds := u.loop.KeptOwners(), u.loop.KeptOwnerHolds()
+	for _, g := range u.agents {
+		reason, ok := owners[g.ref()]
+		if !ok || g.kept != "" {
+			continue
+		}
+		holds := teamHolds[g.ref()]
+		if holds == "" {
+			holds = u.heldBy(g.ref())
+		}
+		g.kept, g.approved, g.holds = reason, nil, holds
+	}
 }
 
 // decideAgent compares an agent's live parts with its baseline (U2, U2g).
@@ -408,6 +480,9 @@ func (u *packageUndoRun) act() {
 		u.stopped = true
 		u.errs = append(u.errs, err)
 	}
+	// The kind pass can keep more owners (a workspace kept while it ran):
+	// an agent on its core team stays (CA ruling 186 item 2).
+	u.keepOwnedAgents()
 	for i := len(u.agents) - 1; i >= 0 && !u.stopped; i-- {
 		if g := u.agents[i]; g.kept == "" {
 			u.undoAgent(g)
@@ -430,36 +505,27 @@ func (u *packageUndoRun) fail(step, ref, agentID string, err error, leftovers ..
 func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 	id := g.base.NewID
 	guard := u.loop.Guard(g.approved)
-	scope := []string{packageAgentPart(id, "")}
 	if u.ownsItems(g.ref()) {
 		err := u.loop.CleanOwner(u.ctx, omnpkg.ElementRef{Type: omnpkg.ElementTypeAgent, ID: g.base.SourceID}, id, guard)
 		if u.settleAgent(g, err) {
 			return
 		}
 	}
-	live, err := u.a.packageAgentParts(id)
-	if err != nil {
-		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("read agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
-		return
-	}
-	if u.settleAgent(g, omnpkg.CheckUndoParts(g.approved, guard.Marks, live, scope)) {
-		return
-	}
-	ends := make(map[string]string, len(live))
-	for p := range live {
-		ends[p] = omnpkg.UndoEndAbsent
-	}
-	if err = guard.Mark(ends); err != nil {
+	// U2a in one hold of the agent store lock: read the live parts, check
+	// them, write the marks, run the cascade and remove the record
+	// (removeAgentGuarded, CA ruling 197).
+	stop := func(sessionID string) string { return u.a.stopBeforeDeleteFor(u.ctx, sessionID, u.actor) }
+	err := removeAgentGuarded(u.a.homePath, u.a.deleteCascadeStore(), stop, id,
+		g.approved[packageAgentPart(id, "revision")], omnpkg.AgentRemovalCheck(id, g.approved, guard))
+	switch {
+	case errors.Is(err, omnpkg.ErrUndoMarksNotWritten):
 		u.stopped = true
 		u.fail(packageUndoStepRemove, g.ref(), id, err)
 		return
-	}
-	err = u.removeAgent(id, g.approved[packageAgentPart(id, "revision")])
-	if errors.Is(err, agentstore.ErrRevisionConflict) {
+	case errors.Is(err, omnpkg.ErrChangedSinceApproval) || errors.Is(err, agentstore.ErrRevisionConflict):
 		u.settleAgent(g, omnpkg.ErrChangedSinceApproval)
 		return
-	}
-	if err != nil {
+	case err != nil:
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("remove agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
 		return
 	}
@@ -497,25 +563,57 @@ func (u *packageUndoRun) ownsItems(ref string) bool {
 	return false
 }
 
-// removeAgent runs the landed delete cascade once with the approved
-// revision (no retry: a moved revision is a late change), then removes the
-// import's own files. A record already gone counts as removed.
-func (u *packageUndoRun) removeAgent(id, rev string) error {
-	res := systools.RunAgentDeleteCascade(u.a.homePath, id, rev, u.a.deleteCascadeStore(), func(sessionID string) string {
-		return u.a.stopBeforeDeleteFor(u.ctx, sessionID, u.actor)
-	})
+// removeAgentGuarded is omnpkg.AgentGuardedRemover's contract for the live
+// undo and start-up recovery (spec-base U2a; CA rulings 196 item 3, 197): in
+// ONE hold of the agent store lock (systools.RunAgentDeleteCascadeGuarded,
+// agentstore.DeleteStateGuarded) it compares the record with the approved
+// revision, reads the live parts (agentUndoParts, no agent store lock), calls
+// check (CheckAgentUndo and the marks), runs the delete cascade with the
+// shared session store and stop, and removes the record. Nothing is removed
+// when the revision moved (agentstore.ErrRevisionConflict) or check refused
+// (its error unchanged: ErrChangedSinceApproval, ErrUndoMarksNotWritten). The
+// cascade compares the sessions it is about to delete with those check read
+// (sessionsUnchangedSince); a session continued meanwhile keeps the agent.
+// A missing record removes nothing by itself (CA ruling 198): check still
+// runs on the other parts, so an absence this undo did not mark keeps the
+// agent and its files (changed_during_undo); one it marked (own progress)
+// lets the cleanup of the unchanged parts run, and the agent counts as
+// removed because it is gone. The import's own files go after the record,
+// outside the hold, only when nothing refused; files a person added stay.
+// Lock order: see RunAgentDeleteCascadeGuarded.
+func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop func(sessionID string) string,
+	id, revision string, check func(live omnpkg.UndoParts) error,
+) error {
+	if sessions == nil {
+		return errors.New("session store unavailable")
+	}
+	var checked omnpkg.UndoParts
+	res := systools.RunAgentDeleteCascadeGuarded(home, id, revision, sessions, stop, func() error {
+		live, err := agentUndoParts(home, sessions, id, true)
+		if err != nil {
+			return fmt.Errorf("read agent %s: %w", id, err)
+		}
+		checked = live
+		return check(live)
+	}, sessionsUnchangedSince(id, &checked))
 	if res.CleanupFailed {
 		return fmt.Errorf("delete cascade cleanup failed: %s", strings.Join(res.Warnings, "; "))
 	}
+	if res.DeletionErr != nil && res.Deletion.ErrorStage == agentstore.ErrorStageBeforeDelete {
+		// check or the session comparison refused inside the hold: nothing
+		// was removed, also when the record was already missing (CA ruling
+		// 198: an absence this undo did not mark keeps the import's files).
+		return res.DeletionErr
+	}
 	if res.DeletionErr != nil && !errors.Is(res.DeletionErr, entity.ErrNotFound) {
-		if errors.Is(res.DeletionErr, agentstore.ErrRevisionConflict) {
+		// The record still there: nothing was removed (a revision refusal)
+		// or the removal failed. A record gone with a partial SOUL removal
+		// counts as removed.
+		if _, statErr := os.Stat(filepath.Join(agentstore.New(home).Dir(), id+".json")); !errors.Is(statErr, fs.ErrNotExist) {
 			return res.DeletionErr
 		}
-		if _, statErr := os.Stat(filepath.Join(agentstore.New(u.a.homePath).Dir(), id+".json")); !errors.Is(statErr, fs.ErrNotExist) {
-			return fmt.Errorf("delete the agent record: %w", res.DeletionErr)
-		}
 	}
-	return removeImportedFiles(u.a.homePath, id)
+	return removeImportedFiles(home, id)
 }
 
 // rows builds the answer's removed and kept rows: the kind items (newest

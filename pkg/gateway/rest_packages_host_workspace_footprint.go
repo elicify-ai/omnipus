@@ -38,7 +38,7 @@ const (
 	partTaskPrefix            = "task:"
 	partBindingPrefix         = "binding:"
 	partCronPrefix            = "cron:"
-	partSessionPrefix         = "session:"
+	partSessionPrefix         = omnpkg.WorkspaceSessionPart
 	partMailboxPrefix         = "mailbox:"
 	partCredentialPrefix      = "cred:"
 	partMailStatePrefix       = "mailstate:"
