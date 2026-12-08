@@ -59,6 +59,8 @@ export const EXPORT_CHOSEN_TEXT = {
   undo: 'Undo',
   leftOut: (label: string) => `Left out: ${label}`,
   addBack: 'Add back',
+  /** Screen-reader name of each Add back button: names the part, so several Left out rows stay distinguishable. */
+  addBackLabel: (part: string, owner: string) => `Add back ${part} of ${owner}`,
   removeItem: (name: string) => `Remove ${name} from export`,
   removePart: (part: string, owner: string) => `Remove ${part} of ${owner} from export`,
   partOf: (part: string, owner: string) => `${part} of ${owner}`,
@@ -162,19 +164,16 @@ function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
           </li>
         ))}
       </ul>
-      {left.map((p) => {
-        const id = `left-out-${p.ownerName}-${p.ref}`.replace(/[^A-Za-z0-9_-]/g, '-')
-        return (
-          <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
-            <span id={id} className={caption}>
-              {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
-            </span>
-            <Button variant="ghost" size="sm" disabled={busy} aria-describedby={id} onClick={() => onAddBack(p)}>
-              {EXPORT_CHOSEN_TEXT.addBack}
-            </Button>
-          </div>
-        )
-      })}
+      {left.map((p) => (
+        <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
+          <span className={caption}>
+            {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
+          </span>
+          <Button variant="ghost" size="sm" disabled={busy} aria-label={EXPORT_CHOSEN_TEXT.addBackLabel(p.name, p.ownerName)} onClick={() => onAddBack(p)}>
+            {EXPORT_CHOSEN_TEXT.addBack}
+          </Button>
+        </div>
+      ))}
     </>
   )
 }
