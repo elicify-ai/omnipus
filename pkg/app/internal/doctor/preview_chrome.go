@@ -5,6 +5,8 @@
 package doctor
 
 import (
+	"runtime"
+
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
@@ -16,6 +18,14 @@ import (
 // disk the runtime would use (exec path, package Chrome, a trusted PATH
 // Chrome, an earlier managed download) and never launches or downloads one.
 func checkOfficePictureChrome(cfg *config.Config) []warning {
+	return checkOfficePictureChromeFor(runtime.GOOS, cfg)
+}
+
+// checkOfficePictureChromeFor is checkOfficePictureChrome for the given
+// runtime.GOOS value, so tests can check the line for every operating system.
+// The line does not depend on goos yet.
+func checkOfficePictureChromeFor(goos string, cfg *config.Config) []warning {
+	_ = goos
 	bc, err := browser.OfficeRenderBrowserConfig(cfg)
 	if err != nil {
 		return []warning{{
