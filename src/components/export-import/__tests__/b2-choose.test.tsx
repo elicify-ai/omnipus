@@ -1,78 +1,26 @@
-// RED tests for the B2 export Choose step (epic #1094, slice B2). The
-// traceability table names this file for B2A-01, the Choose-list half of
-// B2A-23, and the page half of B2A-03 ("the page prefixes that agent's name").
-//
-// Oracle: the delta spec addition (export-import-b1-spec.md lines 1745-1855),
-// rows B2A-01 / B2A-03 / B2A-23, plus the kept r7 rows those rows cite:
-//   - B2A-01: "The Choose step is a checkbox list of the person's own agents
-//     (the B1 list); it allows 1 to 50, shows the count and the 50-agent note;
-//     Quick Export preselects one agent."
-//   - B2A-03: "an agent-specific refusal carries details.agent_id and the page
-//     prefixes that agent's name."
-//   - B2A-23: "The changed screens (Choose list, ...) meet the B1
-//     Accessibility and Keyboard rules."
-//   - r7 user-facing texts (lines 1033-1037): Choose note "A bundle can hold
-//     up to 50 agents.", hint "Choose at least one agent to continue.", count
-//     "<n> chosen"; r7 scenario B2-S-002 (lines 1114-1117): at 50 every
-//     unticked checkbox is disabled; r7 line 1137: the refusal shows
-//     "<B's name>: " + the code's text with the ticks kept; r7 accessibility
-//     row (line 817): the agent list is a group of checkboxes with the group
-//     label "Agents to export".
-// Every expected string below is quoted from those rows, never read off the
-// screen. The delta keeps the behaviours but carries no texts table, so the
-// exact strings are r7-derived; GREEN's contract step (B2A-24) confirms or
-// amends them — a different wording is a test-side reconciliation, not a
-// silent edit.
-//
-// The B1 list itself (own agents only, sorted by name, filter field, built-in
-// and unusable preselect refusals) is already tested by ExportChooseStep.test.tsx
-// and is not repeated here; those rows stay the guards for what B2 keeps.
-//
-// Test classes (same convention as b2-preview-result.test.tsx):
-//   [RED]        fails on the base for the stated reason (B2 has no code yet).
-//   [guard]      passes on the base and fails on an implementation that loses
-//                what B1 already does or shows text where the spec says none.
-//   [guard*]     a guard from GREEN on; today it shares the [RED] first-red,
-//                because it must act through the checkboxes that do not exist
-//                yet (the refusal-without-agent_id row).
-//   [instrument] passes on the base; proves a probe can see what it claims to.
-//
-// Limits (jsdom has no layout engine): axe keeps the existing file's rule set
-// (WCAG A/AA, colour contrast and the page-landmark rule off). axe-core is
-// imported through the copy npm installs as a dependency of
-// @axe-core/playwright; if it cannot be imported the axe rows fail with
-// "BLOCKED:" — never skip.
+// CA ruling 177: B2A-01/03/23 on the real Chosen screen (wireframe B).
+// Same intents: several own agents, exact count and request, Quick Export,
+// cap, named refusal, labelled collection and axe. Ruling 83 C-6 makes the
+// cap 500 chosen items; the old 50-agent cap and permanent note are superseded.
+// Real route/wizard/controls; only catalog and plan network calls are mocked.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react'
 import { ApiError } from '@/lib/api-error'
+import { exportCatalog, exportItem } from '../../../../tests/helpers/export-chosen-fixture'
 
 let mockSearch: Record<string, string | undefined> = {}
-
-const { navigateSpy, mockAgents, mockWorkspaces, mockPlanCreate } = vi.hoisted(() => ({
-  navigateSpy: vi.fn(),
-  mockAgents: vi.fn(),
-  mockWorkspaces: vi.fn(),
-  mockPlanCreate: vi.fn(),
+const { navigateSpy, mockCatalog, mockPlanCreate } = vi.hoisted(() => ({
+  navigateSpy: vi.fn(), mockCatalog: vi.fn(), mockPlanCreate: vi.fn(),
 }))
-
-vi.mock('@tanstack/react-router', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
-  return {
-    ...actual,
-    createFileRoute: () => (opts: Record<string, unknown>) => ({ ...opts, useSearch: () => mockSearch }),
-    useNavigate: () => navigateSpy,
-  }
-})
-
-vi.mock('@/lib/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/api')>()),
-  fetchAgents: mockAgents,
-  fetchWorkspaces: mockWorkspaces,
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  createFileRoute: () => (opts: Record<string, unknown>) => ({ ...opts, useSearch: () => mockSearch }),
+  useNavigate: () => navigateSpy,
 }))
-
 vi.mock('@/lib/api/packages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api/packages')>()),
+  getPackageCatalog: mockCatalog,
   createPackageExportPlan: mockPlanCreate,
 }))
 
@@ -80,112 +28,55 @@ import { Route } from '@/routes/_app/export-import'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 import { useUiStore } from '@/store/ui'
 
-// The B1 list's texts, kept by B2 verbatim where B2 does not change them.
 const NO_PROMPT_TEXT = 'This agent has no prompt, so it cannot be exported.'
-
-// The r7 texts B2 changes or adds on this step (quoted, lines 1033-1037).
-// Founder Q125 (3 Dec, base r7 I28): the agent cap is 500, not r7's 50.
+// Independent oracle: ruling 83 line 284/286; roots/exclude maxItems 500.
 const CAP = 500
-// The cap row renders CAP + 2 boxes and reads every box's state and name; at
-// 500 that exceeds the default 30 s test timeout in jsdom (measured: timed out
-// at 30 s on runner-b). Only this row gets the longer limit; no assertion changes.
+// Kept from the original row, not widened by this rewrite.
 const CAP_TEST_TIMEOUT_MS = 180_000
-const CAP_NOTE = 'A bundle can hold up to 500 agents.'
-const NONE_HINT = 'Choose at least one agent to continue.'
+const CAP_NOTE = '500 chosen, the most one export can hold. Remove some to add others, or use Back up everything to export it all.'
 
-interface RosterAgent {
-  id: string
-  name: string
-  type: string
-  locked: boolean
-  description: string
-}
-
-// The default roster: three own agents and two built-ins that must never be
-// offered. Sorted by name the own agents are Coder, Helper, Writer.
-const roster: RosterAgent[] = [
-  { id: 'a-coder', name: 'Coder', type: 'subagent_3p', locked: false, description: 'codes things' },
-  { id: 'a-helper', name: 'Helper', type: 'Subagent', locked: false, description: 'helps out' },
-  { id: 'a-judge', name: 'Judge', type: 'system', locked: false, description: 'judges' },
-  { id: 'a-planner', name: 'Planner', type: 'Subagent', locked: true, description: 'plans' },
-  { id: 'mia', name: 'Mia', type: 'core', locked: true, description: '' },
-  { id: 'a-writer', name: 'Writer', type: 'Main', locked: false, description: 'writes things' },
-]
-
-// r7 scenario B2-S-002's roster size: more than CAP own agents, so the cap can
-// be reached with boxes left over to check the disabling against.
-function capRoster(): RosterAgent[] {
-  const out: RosterAgent[] = []
-  for (let i = 0; i < CAP + 2; i++) {
-    out.push({
-      id: `a-cap-${String(i).padStart(3, '0')}`,
-      name: `Cap agent ${String(i).padStart(3, '0')}`,
-      type: 'Subagent',
-      locked: false,
-      description: `cap roster ${i}`,
-    })
-  }
-  return out
+function capRoster(n = CAP + 2) {
+  return Array.from({ length: n }, (_, i) => exportItem(`agent:a-cap-${String(i).padStart(3, '0')}`, `Cap agent ${String(i).padStart(3, '0')}`, { agent_kind: 'worker' }))
 }
 
 beforeEach(() => {
   mockSearch = { wizard: 'export' }
   navigateSpy.mockReset()
-  mockAgents.mockReset().mockResolvedValue(roster)
-  mockWorkspaces.mockReset().mockResolvedValue([])
+  mockCatalog.mockReset().mockResolvedValue(exportCatalog())
   mockPlanCreate.mockReset()
   rememberIdentityMode('local')
   useUiStore.setState({ addToast: vi.fn() as unknown as () => void })
 })
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  sessionStorage.clear()
-})
+afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear() })
 
 function renderPage() {
   const Component = (Route as unknown as { component: React.ComponentType }).component
   return render(<Component />)
 }
-
-// The control's accessible name (aria-label or wrapping label), so the rows
-// survive markup changes the same way ExportChooseStep.test.tsx's do.
-function accessibleName(el: Element): string {
-  const labelled = el.getAttribute('aria-label')
-  if (labelled) return labelled
-  const label = el.closest('label')
-  return (label?.textContent ?? '').replace(/\s+/g, ' ').trim()
+async function openList() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to export' }))
+  return screen.findByRole('dialog', { name: 'Add to export' })
 }
-
-async function openList(from: RosterAgent[] = roster) {
-  mockAgents.mockResolvedValue(from)
-  renderPage()
-  // The list has loaded once any agent row is on screen.
-  return screen.findAllByRole('checkbox')
-}
-
-async function tick(name: RegExp) {
-  const box = screen.getByRole('checkbox', { name })
-  await act(async () => {
-    fireEvent.click(box)
-  })
+async function tick(dialog: HTMLElement, name: RegExp) {
+  const box = within(dialog).getByRole('checkbox', { name })
+  await act(async () => { fireEvent.click(box) })
   return box
 }
+async function addPicked(dialog: HTMLElement, n: number) {
+  fireEvent.click(within(dialog).getByRole('button', { name: n === 1 ? 'Add 1 item' : `Add ${n} items` }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+const chosen = () => screen.getByRole('list', { name: 'Chosen items' })
+const chosenAgentNames = () => within(chosen()).getAllByRole('listitem').map((r) => within(r).getByText(/^(Coder|Helper|Writer|Cap agent \d{3})$/).textContent)
 
 type AxeApi = typeof import('axe-core')
-
-// axe in jsdom: WCAG A and AA rules, colour contrast and the page-landmark
-// rule off (see the limits in the header). Returns one line per violation.
 async function axeViolations(root: Element): Promise<string[]> {
   let axe: AxeApi
   try {
     const loaded: unknown = await import('axe-core')
     axe = ((loaded as { default?: AxeApi }).default ?? loaded) as AxeApi
   } catch (err) {
-    throw new Error(
-      `BLOCKED: axe-core cannot be imported (${String(err)}) - required by spec B2A-23 and FR-046 ("Vitest axe"); declare axe-core as a devDependency`,
-      { cause: err },
-    )
+    throw new Error(`BLOCKED: axe-core cannot be imported (${String(err)}) - required by spec B2A-23 and FR-046 ("Vitest axe"); declare axe-core as a devDependency`, { cause: err })
   }
   const results = await axe.run(root, {
     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
@@ -194,162 +85,184 @@ async function axeViolations(root: Element): Promise<string[]> {
   return results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
 }
 
-describe('B2A-01: the Choose step is a checkbox list of the own agents, 1 to 50', () => {
+describe('B2A-01: the Choose step adds own items to Chosen, up to 500 (ruling 83)', () => {
   it('[RED] every own agent is offered as a checkbox and several ticks coexist', async () => {
-    await openList()
-    const boxes = screen.getAllByRole('checkbox')
-    const names = boxes.map(accessibleName)
-    // The B1 list's membership rule (B2A-01: "the person's own agents (the
-    // B1 list)"): the built-ins are absent, each own agent exactly once.
-    expect(names.some((l) => l.includes('Mia')), 'built-in Mia is not listed').toBe(false)
-    expect(names.some((l) => l.includes('Planner')), 'locked Planner is not listed').toBe(false)
-    expect(names.some((l) => l.includes('Judge')), 'system Judge is not listed').toBe(false)
-    for (const own of ['Coder', 'Helper', 'Writer']) {
-      expect(names.filter((l) => l.includes(own)), `${own} is listed exactly once`).toHaveLength(1)
-    }
-    // 1 to 50 means several: ticking a second agent keeps the first.
-    await tick(/Coder/)
-    expect(screen.getByRole('checkbox', { name: /Coder/ })).toBeChecked()
-    await tick(/Writer/)
-    expect(screen.getByRole('checkbox', { name: /Writer/ })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: /Coder/ })).toBeChecked()
+    renderPage()
+    const dialog = await openList()
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(3)
+    for (const name of ['Mia', 'Planner', 'Judge']) expect(within(dialog).queryByText(name)).toBeNull()
+    for (const own of ['Coder', 'Helper', 'Writer']) expect(within(dialog).getAllByRole('checkbox', { name: new RegExp(own) })).toHaveLength(1)
+    await tick(dialog, /Coder/)
+    expect(within(dialog).getByRole('checkbox', { name: /Coder/ })).toBeChecked()
+    await tick(dialog, /Writer/)
+    expect(within(dialog).getByRole('checkbox', { name: /Writer/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /Coder/ })).toBeChecked()
+    await addPicked(dialog, 2)
+    expect(chosenAgentNames()).toEqual(['Coder', 'Writer'])
   })
 
-  it('[RED] the step shows the 50-agent note in place of the one-agent note', async () => {
-    await openList()
+  it('[RED] the step permits 50 agents instead of imposing the old one-agent or 50-agent cap', async () => {
+    mockCatalog.mockResolvedValue(exportCatalog(capRoster(50)))
+    renderPage()
+    const dialog = await openList()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Select all 50 matches' }))
+    expect(within(dialog).getByRole('button', { name: 'Add 50 items' })).toBeEnabled()
+    await addPicked(dialog, 50)
+    expect(screen.getByRole('heading', { name: 'Chosen (50)' })).toBeInTheDocument()
+    expect(chosenAgentNames()).toEqual(capRoster(50).map((i) => i.name))
+    expect(screen.getByRole('button', { name: 'Add to export' })).toBeEnabled()
+    expect(screen.queryByText('A bundle holds one agent in this version.')).toBeNull()
+  })
+
+  it('[RED] the step shows how many agents are chosen (Chosen (n))', async () => {
+    renderPage()
+    let dialog = await openList()
+    await tick(dialog, /Coder/)
+    expect(within(dialog).getByText('1 selected')).toBeInTheDocument()
+    await addPicked(dialog, 1)
+    expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
+    dialog = await openList()
+    await tick(dialog, /Helper/)
+    await tick(dialog, /Writer/)
+    await addPicked(dialog, 2)
+    expect(screen.getByRole('heading', { name: 'Chosen (3)' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Chosen (1)' })).toBeNull()
+    expect(chosenAgentNames()).toEqual(['Coder', 'Helper', 'Writer'])
+  })
+
+  it('[RED] with nothing ticked, Export is unavailable with the hint "Add at least one item."', async () => {
+    renderPage()
+    await screen.findByText('Nothing chosen yet')
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
+    expect(screen.getByText('Add at least one item.')).toBeInTheDocument()
+    expect(screen.queryByText('Choose an agent to continue.')).toBeNull()
+    const dialog = await openList()
+    expect(within(dialog).getByRole('button', { name: 'Add 0 items' })).toBeDisabled()
+  })
+
+  it('[RED] at CAP chosen items adding is unavailable; removal restores room (B2-S-002)', async () => {
+    mockCatalog.mockResolvedValue(exportCatalog(capRoster()))
+    renderPage()
+    let dialog = await openList()
+    // CAP+2 cannot be added: the limit applies to all matches, not just the
+    // first 25 visible rows. This is the new twin of disabling unticked boxes.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Select all 502 matches' }))
+    expect(within(dialog).getByText('502 selected, including matches not shown yet')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Add 502 items' })).toBeDisabled()
+    expect(within(dialog).getByText('One export holds at most 500 chosen items. 0 are chosen, so you can add 500 more. Select fewer, or use Back up everything to export it all.')).toBeInTheDocument()
+    await tick(dialog, /Cap agent 000/)
+    expect(within(dialog).getByRole('button', { name: 'Add 501 items' })).toBeDisabled()
+    await tick(dialog, /Cap agent 001/)
+    expect(within(dialog).getByRole('button', { name: 'Add 500 items' })).toBeEnabled()
+    await addPicked(dialog, CAP)
+    expect(chosenAgentNames()).toEqual(capRoster().slice(2).map((i) => i.name))
+    expect(screen.getByRole('heading', { name: 'Chosen (500)' })).toBeInTheDocument()
     expect(screen.getByText(CAP_NOTE)).toBeInTheDocument()
-    expect(screen.queryByText('A bundle holds one agent in this version.'), 'the B1 one-agent note is gone').toBeNull()
-  })
-
-  it('[RED] the step shows how many agents are chosen ("<n> chosen")', async () => {
-    await openList()
-    await tick(/Coder/)
-    expect(screen.getByText('1 chosen')).toBeInTheDocument()
-    await tick(/Helper/)
-    await tick(/Writer/)
-    expect(screen.getByText('3 chosen')).toBeInTheDocument()
-    expect(screen.queryByText('1 chosen'), 'the count tracks the ticks').toBeNull()
-  })
-
-  it('[RED] with nothing ticked, Review is unavailable with the hint "Choose at least one agent to continue."', async () => {
-    await openList()
-    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
-    expect(screen.getByText(NONE_HINT)).toBeInTheDocument()
-    expect(screen.queryByText('Choose an agent to continue.'), 'the B1 singular hint is gone').toBeNull()
-  })
-
-  it('[RED] at CAP ticked agents every unticked checkbox is unavailable (B2-S-002)', async () => {
-    const boxes = await openList(capRoster())
-    expect(boxes).toHaveLength(CAP + 2)
-    // Tick the first CAP (roster and DOM order agree: cap-000 … cap-499).
-    await act(async () => {
-      for (const box of boxes.slice(0, CAP)) fireEvent.click(box)
-    })
-    const state = boxes.map((b) => ({ checked: (b as HTMLInputElement).checked, disabled: (b as HTMLInputElement).disabled }))
-    expect(state.filter((s) => s.checked), `exactly ${CAP} are ticked`).toHaveLength(CAP)
-    for (const [i, s] of state.entries()) {
-      if (!s.checked) {
-        expect(s.disabled, `the unticked box ${accessibleName(boxes[i])} is unavailable at the cap`).toBe(true)
-      } else {
-        expect(s.disabled, `the ticked box ${accessibleName(boxes[i])} stays available`).toBe(false)
-      }
-    }
-    expect(screen.getByText(`${CAP} chosen`)).toBeInTheDocument()
-    expect(screen.getByText(CAP_NOTE), 'the cap note is on screen at the cap').toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add to export' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled()
+    expect(within(chosen()).getAllByRole('button', { name: /^Remove / }).every((b) => !(b as HTMLButtonElement).disabled)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cap agent 002 from export' }))
+    expect(screen.getByRole('heading', { name: 'Chosen (499)' })).toBeInTheDocument()
+    expect(screen.queryByText(CAP_NOTE)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add to export' })).toBeEnabled()
+    dialog = await openList()
+    await tick(dialog, /Cap agent 002/)
+    await addPicked(dialog, 1)
+    expect(chosenAgentNames()).toEqual([...capRoster().slice(3).map((i) => i.name), 'Cap agent 002'])
+    expect(screen.getByRole('button', { name: 'Add to export' })).toBeDisabled()
   }, CAP_TEST_TIMEOUT_MS)
 
-  it('[RED] Review asks the plan for every ticked agent (scope agents, both ids)', async () => {
-    await openList()
-    await tick(/Coder/)
-    await tick(/Writer/)
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  it('[RED] Export asks the plan for every ticked agent (scope pick, both ids in chosen order)', async () => {
+    mockPlanCreate.mockRejectedValue(new ApiError(422, 'refused', { code: 'agent_prompt_missing' }))
+    renderPage()
+    const dialog = await openList()
+    await tick(dialog, /Writer/)
+    await tick(dialog, /Coder/)
+    await addPicked(dialog, 2)
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitForPlanCall()
-    const call = mockPlanCreate.mock.calls[0][0] as { scope: string; agent_ids: string[] }
-    expect(call.scope).toBe('agents')
-    expect(call.agent_ids, 'both ticked ids travel (order-free)').toEqual(expect.arrayContaining(['a-coder', 'a-writer']))
-    expect(call.agent_ids, 'the request carries exactly the ticked agents').toHaveLength(2)
+    expect(mockPlanCreate).toHaveBeenCalledTimes(1)
+    expect(mockPlanCreate).toHaveBeenCalledWith({ scope: 'pick', agent_ids: ['a-writer', 'a-coder'], roots: [], exclude: [], types: [] })
   })
 
   it('[RED] Quick Export preselects its agent and more agents may be ticked (B2-S-009)', async () => {
     mockSearch = { wizard: 'export', preselect: 'agent:a-writer' }
     renderPage()
-    const writer = await screen.findByRole('checkbox', { name: /Writer/ })
-    expect(writer).toBeChecked()
-    await tick(/Coder/)
-    expect(screen.getByRole('checkbox', { name: /Writer/ })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: /Coder/ })).toBeChecked()
+    await screen.findByRole('button', { name: 'Remove Writer from export' })
+    expect(chosenAgentNames()).toEqual(['Writer'])
+    const dialog = await openList()
+    expect(within(dialog).getByText('Already chosen')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('checkbox', { name: /Writer/ })).toBeNull()
+    await tick(dialog, /Coder/)
+    await addPicked(dialog, 1)
+    expect(chosenAgentNames()).toEqual(['Writer', 'Coder'])
   })
 })
 
 describe('B2A-03 (page half): an agent-specific refusal is prefixed with that agent\'s name', () => {
   async function reviewWriterAndHelper(rejectWith: () => ApiError) {
-    await openList()
-    await tick(/Helper/)
-    await tick(/Writer/)
     mockPlanCreate.mockRejectedValue(rejectWith())
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    renderPage()
+    const dialog = await openList()
+    await tick(dialog, /Helper/)
+    await tick(dialog, /Writer/)
+    await addPicked(dialog, 2)
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
     await waitForPlanCall()
   }
 
-  it('[RED] the refusal text is prefixed with the named agent\'s name and the ticks are kept', async () => {
+  it('[RED] the refusal text is prefixed with the named agent\'s name and the chosen items are kept', async () => {
     await reviewWriterAndHelper(() => refusal('a-helper'))
-    expect(
-      await screen.findByText(`Helper: ${NO_PROMPT_TEXT}`),
-      'the page prefixes the refused agent\'s name (B2A-03, r7 line 1137)',
-    ).toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: /Helper/ })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: /Writer/ })).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Review' }), 'the step stays on Choose').toBeInTheDocument()
+    expect(await screen.findByText(`Helper: ${NO_PROMPT_TEXT}`), 'B2A-03: identify which of several agents was refused').toBeInTheDocument()
+    expect(chosenAgentNames()).toEqual(['Helper', 'Writer'])
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled()
+    expect(navigateSpy).not.toHaveBeenCalled()
   })
 
   it('[guard*] a refusal without details.agent_id shows the plain text, not a prefix', async () => {
     await reviewWriterAndHelper(() => refusal(''))
     expect(await screen.findByText(NO_PROMPT_TEXT)).toBeInTheDocument()
-    expect(screen.queryByText(`Helper: ${NO_PROMPT_TEXT}`), 'no name is prefixed without details.agent_id').toBeNull()
-    expect(screen.queryByText(`Writer: ${NO_PROMPT_TEXT}`), 'the prefix names the refused agent, not any ticked one').toBeNull()
+    expect(screen.queryByText(`Helper: ${NO_PROMPT_TEXT}`)).toBeNull()
+    expect(screen.queryByText(`Writer: ${NO_PROMPT_TEXT}`)).toBeNull()
+    expect(chosenAgentNames()).toEqual(['Helper', 'Writer'])
   })
 })
 
 describe('B2A-23 (Choose list): the changed screen meets the accessibility rules', () => {
-  it('[RED] the agent list is one group labelled "Agents to export" holding the checkboxes', async () => {
-    await openList()
-    const group = screen.getByRole('group', { name: 'Agents to export' })
-    const boxes = screen.getAllByRole('checkbox')
-    for (const box of boxes) {
-      expect(group.contains(box), `${accessibleName(box)} is inside the labelled group`).toBe(true)
-    }
-    expect(boxes.length, 'the group holds exactly the own-agent rows').toBe(3)
+  it('[RED] the agent list is labelled Matches in Add to export, and the added list is labelled Chosen items', async () => {
+    renderPage()
+    const dialog = await openList()
+    const list = within(dialog).getByRole('list', { name: 'Matches' })
+    const boxes = within(dialog).getAllByRole('checkbox')
+    expect(boxes).toHaveLength(3)
+    for (const box of boxes) expect(list).toContainElement(box)
+    await tick(dialog, /Writer/)
+    await addPicked(dialog, 1)
+    expect(chosenAgentNames()).toEqual(['Writer'])
   })
 
-  it('[guard] axe finds no violation on the Choose step with the list rendered (the same harness on the surface that exists today)', async () => {
-    const { container } = renderPage()
-    // The Review button is on the step both before and after the rewrite, so
-    // the row runs on today's surface and on the checkbox list alike.
-    await screen.findByRole('button', { name: 'Review' })
-    expect(await axeViolations(container), 'axe violations on the Choose step').toEqual([])
+  it('[guard] axe finds no violation on the Choose step with the list rendered (including the Add dialog)', async () => {
+    renderPage()
+    const dialog = await openList()
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(3)
+    // The portal is outside RTL's container; body includes the real dialog.
+    expect(await axeViolations(document.body), 'axe violations on Add to export').toEqual([])
+    await tick(dialog, /Writer/)
+    await addPicked(dialog, 1)
+    expect(await axeViolations(document.body), 'axe violations on Chosen').toEqual([])
   }, 30_000)
 
   it('[instrument] axe reports image-alt for an image without alternative text', async () => {
     const { container } = render(<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />)
     const violations = await axeViolations(container)
-    expect(violations.filter((line) => line.startsWith('image-alt')), 'axe sees a missing alt text in this jsdom setup').toHaveLength(1)
+    expect(violations.filter((line) => line.startsWith('image-alt')), 'axe detects a missing alt text').toHaveLength(1)
   }, 30_000)
 })
 
-// Helpers below the tests so the case table reads first.
-
-async function waitForPlanCall() {
-  await waitFor(() => expect(mockPlanCreate).toHaveBeenCalled())
-}
-
-// An agent-state refusal of the shape the page receives: the code's mapped
-// text plus, for the agent-specific form, details.agent_id naming the agent
-// (B2A-03; the Go side pins the same detail: packages_b2_plan_test.go).
+async function waitForPlanCall() { await waitFor(() => expect(mockPlanCreate).toHaveBeenCalledTimes(1)) }
 function refusal(agentID: string): ApiError {
-  const details = agentID ? { agent_id: agentID } : {}
   return new ApiError(422, 'refused', {
     code: 'agent_prompt_missing',
-    body: JSON.stringify({ code: 'agent_prompt_missing', error: 'agent refused', details }),
+    body: JSON.stringify({ code: 'agent_prompt_missing', error: 'agent refused', details: agentID ? { agent_id: agentID } : {} }),
   })
 }

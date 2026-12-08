@@ -16,7 +16,8 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CaretDown, CaretRight, Plus, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
-import { createPackageExportPlan, getPackageCatalog, packageErrorMessage, type PackageCatalog } from '@/lib/api/packages'
+import { fetchAgents, type Agent } from '@/lib/api'
+import { createPackageExportPlan, getPackageCatalog, packageErrorAgentId, packageErrorMessage, packageErrorText, type PackageCatalog } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -24,11 +25,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { IconButton } from '@/components/ui/icon-button'
 import { Label } from '@/components/ui/label'
 import { QueryErrorState } from '@/components/ui/query-error-state'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/search-field'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { BusyNotice, InlineError, StepHeading } from './shared'
 import { EXPORT_PICK_TEXT, showMoreText } from './ExportPickScreen'
-import { canExport, startSelection, toRequest, type ExportSelection } from './exportSelection'
+import { canExport, startSelection, toRequest, type ExportSelection, type PreselectProblem } from './exportSelection'
+import { isBuiltInAgent } from './ExportChooseStep'
 import {
   MAX_CHOSEN,
   addBack,
@@ -59,6 +61,10 @@ export const EXPORT_CHOSEN_TEXT = {
   undo: 'Undo',
   leftOut: (label: string) => `Left out: ${label}`,
   addBack: 'Add back',
+  /** Screen-reader name of each Add back button: names the part, so several Left out rows stay distinguishable. */
+  addBackLabel: (part: string, owner: string) => `Add back ${part} of ${owner}`,
+  /** Two offered items of one kind with the same name: the first eight ID characters tell them apart (FR-016). */
+  nameWithId: (name: string, idPrefix: string) => `${name} (${idPrefix})`,
   removeItem: (name: string) => `Remove ${name} from export`,
   removePart: (part: string, owner: string) => `Remove ${part} of ${owner} from export`,
   partOf: (part: string, owner: string) => `${part} of ${owner}`,
@@ -125,6 +131,20 @@ function kindWord(catalog: PackageCatalog, kind: string): string {
   return one.charAt(0).toUpperCase() + one.slice(1)
 }
 
+/**
+ * The notice for a preselect that cannot be used (CA rulings 193 and 194).
+ * Null while the agents list that decides an absent agent is still loading.
+ */
+function preselectNotice(problem: PreselectProblem | undefined, agents: Agent[] | undefined, agentsFailed: boolean): string | null {
+  if (problem?.kind === 'refused') return problem.reason ?? EXPORT_PICK_TEXT.preselectGone
+  if (problem?.kind !== 'absent_agent') return EXPORT_PICK_TEXT.preselectGone
+  // The agents list could not be read: nothing tells built-in from deleted, so the generic notice.
+  if (agentsFailed) return EXPORT_PICK_TEXT.preselectGone
+  if (!agents) return null
+  const agent = agents.find((a) => a.id === problem.id)
+  return agent && isBuiltInAgent(agent) ? packageErrorText.core_agent_not_exportable : packageErrorText.agent_not_found
+}
+
 function TypeIcon({ kind }: { kind: string }) {
   const I = itemTypeIcon(kind)
   return I ? <I size={16} className="shrink-0 text-[var(--color-muted)]" aria-hidden="true" /> : null
@@ -162,19 +182,16 @@ function PartRows({ catalog, parts, busy, onRemove, onAddBack }: PartsProps) {
           </li>
         ))}
       </ul>
-      {left.map((p) => {
-        const id = `left-out-${p.ownerName}-${p.ref}`.replace(/[^A-Za-z0-9_-]/g, '-')
-        return (
-          <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
-            <span id={id} className={caption}>
-              {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
-            </span>
-            <Button variant="ghost" size="sm" disabled={busy} aria-describedby={id} onClick={() => onAddBack(p)}>
-              {EXPORT_CHOSEN_TEXT.addBack}
-            </Button>
-          </div>
-        )
-      })}
+      {left.map((p) => (
+        <div key={`${p.ownerName}/${p.ref}`} className={cn(row, 'flex-wrap')}>
+          <span className={caption}>
+            {EXPORT_CHOSEN_TEXT.leftOut(EXPORT_CHOSEN_TEXT.partOf(p.name, p.ownerName))}
+          </span>
+          <Button variant="ghost" size="sm" disabled={busy} aria-label={EXPORT_CHOSEN_TEXT.addBackLabel(p.name, p.ownerName)} onClick={() => onAddBack(p)}>
+            {EXPORT_CHOSEN_TEXT.addBack}
+          </Button>
+        </div>
+      ))}
     </>
   )
 }
@@ -223,7 +240,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <span className="w-4 shrink-0" aria-hidden="true" />
           <span className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', muted)}>
             <TypeIcon kind={h.kind} />
-            <span>{h.name}</span>{' '}
+            <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
             <span className={caption}>{where}</span>{' '}
             <span className="rounded-[var(--radius-small)] border border-[var(--color-border)] px-[var(--space-1)] text-[length:var(--type-caption-size)]">
               {h.status.state === 'chosen' ? EXPORT_CHOSEN_TEXT.alreadyChosen : EXPORT_CHOSEN_TEXT.comesWithItem(h.status.with)}
@@ -238,7 +255,7 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
         <Checkbox id={id} checked={picked.includes(h.ref)} onCheckedChange={(c) => toggle(h.ref, c === true)} />
         <Label htmlFor={id} className={cn('flex flex-1 flex-wrap items-center gap-x-[var(--space-2)]', rowText)}>
           <TypeIcon kind={h.kind} />
-          <span>{h.name}</span>{' '}
+          <span>{h.idPrefix ? EXPORT_CHOSEN_TEXT.nameWithId(h.name, h.idPrefix) : h.name}</span>{' '}
           <span className={caption}>{where}</span>
         </Label>
       </li>
@@ -256,15 +273,16 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <Label htmlFor="export-add-search" className="text-[length:var(--type-caption-size)] font-semibold text-[var(--color-muted)]">
             {EXPORT_PICK_TEXT.searchLabel}
           </Label>
-          <Input
+          {/* The kit SearchField (base and B2 component tables): its own Clear while there is text, and one Escape clears the text before it closes the dialog. */}
+          <SearchField
             id="export-add-search"
             value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
+            onValueChange={(v) => {
+              setQuery(v)
               setLimit(PAGE)
             }}
             placeholder={EXPORT_PICK_TEXT.searchPlaceholder}
-            autoComplete="off"
+            aria-label={EXPORT_PICK_TEXT.searchLabel}
           />
           <SegmentedControl
             aria-label={EXPORT_CHOSEN_TEXT.kindLabel}
@@ -286,16 +304,12 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
             <div className="flex flex-col items-start gap-[var(--space-2)] py-[var(--space-3)]">
               <p className={cn('m-0 font-semibold', rowText)}>{noMatch(query.trim())}</p>
               <p className={cn('m-0', muted)}>{EXPORT_CHOSEN_TEXT.noMatchHint}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setQuery('')
-                  setKind('all')
-                }}
-              >
-                {EXPORT_PICK_TEXT.clearSearch}
-              </Button>
+              {/* With text, the SearchField's own Clear is the one clear button; without text only the Kind filter can be reset. */}
+              {query === '' && kind !== 'all' && (
+                <Button variant="outline" size="sm" onClick={() => setKind('all')}>
+                  {EXPORT_PICK_TEXT.clearSearch}
+                </Button>
+              )}
             </div>
           ) : (
             <>
@@ -354,6 +368,9 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
   // Only the catalog's own rows: no memory row is made up on the page (CA ruling 83 C-4).
   const catalog = catalogQuery.data
   const start = useMemo(() => (catalog ? startSelection(catalog, { preselect }) : undefined), [catalog, preselect])
+  // The app's agents query, read only for a preselected agent the catalog does not list (CA ruling 194).
+  const absentAgent = start?.preselectProblem?.kind === 'absent_agent' && !initialSelection
+  const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, enabled: absentAgent })
 
   // null until the person changes something: until then the entry point's start state.
   const [chosen, setChosen] = useState<ExportSelection | null>(initialSelection ?? null)
@@ -399,6 +416,18 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
   const exportable = canExport(cat, sel)
   const roots = sel.roots.map((ref) => cat.items.find((i) => i.ref === ref)).filter((i): i is PackageCatalog['items'][number] => i !== undefined)
 
+  const preselectText = preselectNotice(start.preselectProblem, agentsQuery.data, agentsQuery.isError)
+
+  // The refusal text; an answer that names one agent (details.agent_id) is
+  // prefixed with that agent's name (B2A-03, B2-S-007), as on the old Choose step.
+  let refusalText: string | null = null
+  if (plan.isError) {
+    const base = packageErrorMessage(plan.error, 'export')
+    const refusedId = packageErrorAgentId(plan.error)
+    const refused = refusedId ? cat.items.find((i) => i.kind === 'agent' && i.id === refusedId) : undefined
+    refusalText = refused ? `${refused.name}: ${base}` : base
+  }
+
   function change(next: ExportSelection, undoLabel?: string) {
     plan.reset()
     setRemoved(undoLabel !== undefined ? { label: undoLabel, before: sel } : null)
@@ -413,9 +442,9 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
           <CalloutDescription>{notice}</CalloutDescription>
         </Callout>
       )}
-      {start.preselectMissing && !initialSelection && (
+      {start.preselectMissing && !initialSelection && preselectText !== null && (
         <Callout variant="info">
-          <CalloutDescription>{EXPORT_PICK_TEXT.preselectGone}</CalloutDescription>
+          <CalloutDescription>{preselectText}</CalloutDescription>
         </Callout>
       )}
       <div className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-medium)] border border-[var(--color-border)] p-[var(--space-3)]">
@@ -507,7 +536,7 @@ export function ExportChosenScreen({ preselect, notice, initialSelection, onPlan
         )}
       </div>
       <p className={cn('m-0', muted)}>{EXPORT_PICK_TEXT.keysNote}</p>
-      <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export') : null} />
+      <InlineError text={refusalText} />
       {busy && <BusyNotice>{EXPORT_PICK_TEXT.preparing}</BusyNotice>}
       <div className="flex flex-wrap items-center gap-[var(--space-2-5)]">
         <Button disabled={!exportable || busy} onClick={() => plan.mutate(sel)}>
