@@ -174,8 +174,19 @@ func TestWindowsExtractTextAndAllocationBombInside512MiBJob(t *testing.T) {
 			}
 			program := protocolProgram{self: self, target: self, args: []string{arg}, call: c, maxInput: protocol.MaxInputPDF}
 			result, _, runErr := program.run(ctx, req, input, nil)
+			t.Logf("DIAG-A mode=%s runErr=%v resultNil=%t ctxErr=%v unconfined-return-ignored dir=%s", mode, runErr, result == nil, ctx.Err(), c.dir)
+			if entries, dirErr := os.ReadDir(c.dir); dirErr != nil {
+				t.Logf("DIAG-A mode=%s ReadDir(%s) error: %v", mode, c.dir, dirErr)
+			} else {
+				for _, e := range entries {
+					info, infoErr := e.Info()
+					t.Logf("DIAG-A mode=%s dir entry %q isDir=%t info=%v infoErr=%v", mode, e.Name(), e.IsDir(), info, infoErr)
+				}
+			}
+			t.Logf("DIAG-A mode=%s not reachable from the test: target exit status and child stdout/stderr (launcher process handle is internal to protocolProgram.run)", mode)
 			require.NoError(t, ctx.Err(), "T-79: memory budget, not the safety deadline, must end the bomb")
 			raw, readErr := os.ReadFile(filepath.Join(c.dir, "windows-job-receipt.json"))
+			t.Logf("DIAG-A mode=%s receipt path=%s readErr=%v rawLen=%d raw=%q", mode, filepath.Join(c.dir, "windows-job-receipt.json"), readErr, len(raw), raw)
 			require.NoError(t, readErr, "actual target must reach and query its job")
 			var receipt officeWindowsJobReceipt
 			require.NoError(t, json.Unmarshal(raw, &receipt))

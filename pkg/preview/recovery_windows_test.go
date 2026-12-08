@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 )
 
 // T-99 / §3.4 D4, D7 (FR-051, B-64): Windows recovery. The converter has no
@@ -54,6 +56,20 @@ func TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps(t *testing.T) {
 	var report RecoveryReport
 	recoverOne(dir, os.Getpid(), mustWindowsProcessStart(t, os.Getpid()), &report)
 
+	recordedExe := launcherProc.Path
+	queriedExe, queryExeErr := processExecutable(launcherPID)
+	queriedStart, queryStartErr := processStart(launcherPID)
+	t.Logf("DIAG-B report=%+v warnings=%q killed=%d removed=%d", report, report.Warnings, report.Killed, report.Removed)
+	t.Logf("DIAG-B recorded launcher pid=%d start=%q executable=%q", launcherPID, launcherStart, recordedExe)
+	t.Logf("DIAG-B queried now: alive=%t executable=%q exeErr=%v start=%q startErr=%v", processAlive(launcherPID), queriedExe, queryExeErr, queriedStart, queryStartErr)
+	t.Logf("DIAG-B executableMatches(recorded, queried)=%t equalFold=%t", executableMatches(recordedExe, queriedExe), strings.EqualFold(recordedExe, queriedExe))
+	if h, openErr := openProcess(launcherPID); openErr != nil {
+		t.Logf("DIAG-B openProcess(%d) error: %v", launcherPID, openErr)
+	} else {
+		_ = windows.CloseHandle(h)
+		t.Logf("DIAG-B openProcess(%d) ok (PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE|SYNCHRONIZE)", launcherPID)
+	}
+	t.Logf("DIAG-B not reachable from the test: killPID returns no error (TerminateProcess result is discarded inside product code)")
 	require.Eventually(t, func() bool { return !processAlive(launcherPID) },
 		10*time.Second, 20*time.Millisecond,
 		"T-99: the verified launcher (its job, target included) is stopped by recovery")
