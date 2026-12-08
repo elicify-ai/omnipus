@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/require"
@@ -57,9 +58,10 @@ type b5GatewayLaterNoteFault struct {
 	omnpkg.ItemKind
 	omnpkg.ChangeChecker
 	omnpkg.ResultReporter
-	t        *testing.T
-	room     string
-	observed *int
+	t           *testing.T
+	room        string
+	observed    *int
+	journalPath func() string
 }
 
 func (k b5GatewayLaterNoteFault) Write(ctx context.Context, h omnpkg.Host, it *omnpkg.JournalItem, payload omnpkg.PayloadSource) error {
@@ -77,6 +79,9 @@ func (k b5GatewayLaterNoteFault) Write(ctx context.Context, h omnpkg.Host, it *o
 	done, readErr := h.Run().Receipts(it).Completed()
 	require.NoError(k.t, readErr)
 	require.Equal(k.t, []string{"memories/a.md", "refused:" + filepath.Base(foreign)}, done, "real durable ownership evidence, never manufactured receipts")
+	// CA184: the real journal exists here; complete automatic rollback
+	// retires it before the HTTP answer (CA182). Keep the same leak detector.
+	b5GatewayClean(k.t, "actual pre-retirement journal", fileBytes(k.t, k.journalPath()))
 	return err
 }
 
@@ -122,7 +127,9 @@ func TestB5GatewayMemorySideChannels(t *testing.T) {
 				all := append([]omnpkg.ItemKind(nil), omnpkg.Kinds()...)
 				for i := range all {
 					if all[i].Info().Type == omnpkg.ElementTypeAgentMemory {
-						all[i] = b5GatewayLaterNoteFault{kind, checker, reporter, t, room, &observed}
+						all[i] = b5GatewayLaterNoteFault{kind, checker, reporter, t, room, &observed, func() string {
+							return b2JournalPath(f.api.homePath, f.id)
+						}}
 					}
 				}
 				packageT5.Kinds = all
@@ -166,9 +173,7 @@ func TestB5GatewayMemorySideChannels(t *testing.T) {
 				requirePackageStatus(t, apply, http.StatusInternalServerError, omnpkg.CodeImportRolledBack)
 				require.NoFileExists(t, filepath.Join(room, "memories", "a.md"), "real automatic inverse removes the first owned note")
 				require.NoFileExists(t, filepath.Join(room, "memories", "b.md"))
-				j, err := omnpkg.ReadJournal(filepath.Dir(b2JournalPath(f.api.homePath, f.id)))
-				require.NoError(t, err)
-				require.Equal(t, omnpkg.JournalRolledBack, j.State)
+				require.NoDirExists(t, filepath.Dir(b2JournalPath(f.api.homePath, f.id)), "CA182: complete automatic rollback retires the staging folder")
 			} else {
 				require.Equal(t, http.StatusOK, apply.Code, "real apply; body=%s", apply.Body)
 				for _, name := range []string{"a", "b"} {
@@ -195,9 +200,20 @@ func TestB5GatewayMemorySideChannels(t *testing.T) {
 				require.NoFileExists(t, filepath.Join(room, "memories", "b.md"))
 				require.NoFileExists(t, filepath.Join(room, "carry-forward", summaries[0].Name()))
 			}
-			b5GatewayClean(t, "actual durable journal", fileBytes(t, b2JournalPath(f.api.homePath, f.id)))
+			if finish != "later_note_automatic_rollback" {
+				b5GatewayClean(t, "actual durable journal", fileBytes(t, b2JournalPath(f.api.homePath, f.id)))
+			}
 			b5GatewayClean(t, "actual package audit file", []byte(readAudit(t, f.api.homePath)))
-			imports := applyAuditEntries(t, f.api.homePath)
+			// CA183: operation=import includes both Apply and person Undo;
+			// neither event may hide a missing or duplicated entry of the other.
+			var imports, undos []audit.Entry
+			for _, entry := range applyAuditEntries(t, f.api.homePath) {
+				if entry.Details["request"] == "undo" {
+					undos = append(undos, entry)
+				} else {
+					imports = append(imports, entry)
+				}
+			}
 			require.Len(t, imports, 1, "actual import outcome, not a test-written audit entry")
 			require.Equal(t, f.id, imports[0].Details["staging_id"])
 			want := "success"
@@ -205,6 +221,14 @@ func TestB5GatewayMemorySideChannels(t *testing.T) {
 				want = "rolled_back"
 			}
 			require.Equal(t, want, imports[0].Details["outcome"])
+			if finish == "success_and_person_undo" {
+				require.Len(t, undos, 1, "CA183: the real person Undo has its own audit entry")
+				require.Equal(t, "undo", undos[0].Details["request"])
+				require.Equal(t, "undone", undos[0].Details["outcome"])
+				require.Equal(t, f.id, undos[0].Details["staging_id"])
+			} else {
+				require.Len(t, undos, 0, "CA183: automatic rollback is not a person Undo request")
+			}
 			b5GatewayCheckLogs(t, logPath)
 		})
 	}
