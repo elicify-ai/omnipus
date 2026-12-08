@@ -114,7 +114,7 @@ export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }:
       <section className="flex flex-col gap-[var(--space-3)]">
         <QueryErrorState
           layout="fill"
-          message={packageErrorMessage(query.error, 'export')}
+          message={packageErrorMessage(query.error, 'export', 'read')}
           onRetry={() => void query.refetch()}
           testId="export-download-error"
         />

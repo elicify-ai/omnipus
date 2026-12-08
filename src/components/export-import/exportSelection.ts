@@ -31,6 +31,29 @@ export interface StartResult { // not-wire-format: page state
   selection: ExportSelection
   /** The preselected item is not in the catalog or cannot be exported. */
   preselectMissing: boolean
+  /** Why a missing preselect cannot be used; undefined when nothing is missing (CA rulings 193 and 194). */
+  preselectProblem?: PreselectProblem
+}
+
+/**
+ * Why a preselect cannot be used (CA rulings 193 and 194; PackageCatalog
+ * lists no built-in item, and lists an item it cannot export with a reason):
+ * - refused: an agent the catalog lists with exportable false; its reason is shown.
+ * - absent_agent: an `agent:<id>` the catalog does not list; the agents list decides
+ *   between a built-in agent and one that no longer exists.
+ * - gone: anything else (another kind, a malformed address such as `agent:`, an owned part).
+ */
+export type PreselectProblem = // not-wire-format: page state
+  | { kind: 'refused'; reason?: string }
+  | { kind: 'absent_agent'; id: string }
+  | { kind: 'gone' }
+
+function preselectProblem(catalog: PackageCatalog, preselect: string): PreselectProblem {
+  const it = itemOf(catalog, preselect)
+  if (it && it.kind === AGENT && it.owner === undefined && !it.exportable) return { kind: 'refused', reason: it.reason }
+  const agentId = /^agent:(.+)$/.exec(preselect)?.[1]
+  if (!it && agentId !== undefined) return { kind: 'absent_agent', id: agentId }
+  return { kind: 'gone' }
 }
 
 export interface RowState { // not-wire-format: page state
@@ -139,7 +162,9 @@ export function startSelection(
   }
   if (!address.preselect) return { selection: startPick(), preselectMissing: false }
   const it = itemOf(catalog, address.preselect)
-  if (!it || !it.exportable || !rootEligible(catalog, it)) return { selection: startPick(), preselectMissing: true }
+  if (!it || !it.exportable || !rootEligible(catalog, it)) {
+    return { selection: startPick(), preselectMissing: true, preselectProblem: preselectProblem(catalog, address.preselect) }
+  }
   const owned: Record<string, boolean> = {}
   // Opened from a workspace's page: its own parts come too (ruling 53 R2).
   if (it.kind === WORKSPACE) {
