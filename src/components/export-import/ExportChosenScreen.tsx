@@ -24,7 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { IconButton } from '@/components/ui/icon-button'
 import { Label } from '@/components/ui/label'
 import { QueryErrorState } from '@/components/ui/query-error-state'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/search-field'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { BusyNotice, InlineError, StepHeading } from './shared'
 import { EXPORT_PICK_TEXT, showMoreText } from './ExportPickScreen'
@@ -257,15 +257,16 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
           <Label htmlFor="export-add-search" className="text-[length:var(--type-caption-size)] font-semibold text-[var(--color-muted)]">
             {EXPORT_PICK_TEXT.searchLabel}
           </Label>
-          <Input
+          {/* The kit SearchField (base and B2 component tables): its own Clear while there is text, and one Escape clears the text before it closes the dialog. */}
+          <SearchField
             id="export-add-search"
             value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
+            onValueChange={(v) => {
+              setQuery(v)
               setLimit(PAGE)
             }}
             placeholder={EXPORT_PICK_TEXT.searchPlaceholder}
-            autoComplete="off"
+            aria-label={EXPORT_PICK_TEXT.searchLabel}
           />
           <SegmentedControl
             aria-label={EXPORT_CHOSEN_TEXT.kindLabel}
@@ -287,16 +288,12 @@ function AddDialog({ catalog, sel, open, onOpenChange, onAdd }: AddDialogProps) 
             <div className="flex flex-col items-start gap-[var(--space-2)] py-[var(--space-3)]">
               <p className={cn('m-0 font-semibold', rowText)}>{noMatch(query.trim())}</p>
               <p className={cn('m-0', muted)}>{EXPORT_CHOSEN_TEXT.noMatchHint}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setQuery('')
-                  setKind('all')
-                }}
-              >
-                {EXPORT_PICK_TEXT.clearSearch}
-              </Button>
+              {/* With text, the SearchField's own Clear is the one clear button; without text only the Kind filter can be reset. */}
+              {query === '' && kind !== 'all' && (
+                <Button variant="outline" size="sm" onClick={() => setKind('all')}>
+                  {EXPORT_PICK_TEXT.clearSearch}
+                </Button>
+              )}
             </div>
           ) : (
             <>
