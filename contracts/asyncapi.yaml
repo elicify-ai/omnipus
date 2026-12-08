@@ -2547,9 +2547,13 @@ components:
             - renderer_failed
             - storage_failed
             - browser_missing
+            - platform_unsupported
           description: >
             Present iff outcome is "unavailable". browser_missing: no usable
             built-in Chrome on this machine for Office page pictures (text only).
+            platform_unsupported: Office page pictures are not drawn on this
+            operating system in this version (Windows, #2054 Windows C); the
+            model received text only (no Retry).
     RoomEntry:
       title: RoomEntry
       description: >
