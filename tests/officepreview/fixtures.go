@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/preview/extracttext"
 	"github.com/elicify-ai/omnipus/pkg/preview/launcher"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/elicify-ai/omnipus/tests/officepreview/realprograms"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +50,7 @@ func init() {
 // packaged slots, and "absent" stays absent).
 func Service(t *testing.T, renderer bool) *preview.Service {
 	t.Helper()
+	ownfolderlock.LockOwnFolder(t)
 	rendererRoot := realprograms.Roots(t, renderer)
 	self, err := os.Executable()
 	require.NoError(t, err)
