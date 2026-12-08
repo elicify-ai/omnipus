@@ -92,18 +92,23 @@ func packageAgentPart(id, key string) string { return omnpkg.AgentUndoPart(id, k
 // which the delete cascade would remove, with its last change. A session
 // started or continued later is a change, so the agent is kept.
 func (a *restAPI) packageAgentParts(id string) (omnpkg.UndoParts, error) {
-	return agentUndoParts(a.homePath, a.deleteCascadeStore(), id)
+	return agentUndoParts(a.homePath, a.deleteCascadeStore(), id, false)
 }
 
 // agentUndoParts is packageAgentParts over home and the shared session store,
 // for the live undo and start-up recovery alike. It takes no agent store lock
 // (PeekRevision), so it runs inside the one-hold removal (removeAgentGuarded).
-func agentUndoParts(home string, store systools.AgentSessionStore, id string) (omnpkg.UndoParts, error) {
+// absentOK leaves the revision part out for a missing record instead of
+// failing (the one-hold removal: the check then decides, CA ruling 198).
+func agentUndoParts(home string, store systools.AgentSessionStore, id string, absentOK bool) (omnpkg.UndoParts, error) {
+	parts := omnpkg.UndoParts{}
 	rev, err := agentstore.New(home).PeekRevision(id)
-	if err != nil {
+	switch {
+	case err == nil:
+		parts[packageAgentPart(id, "revision")] = rev
+	case !absentOK || !errors.Is(err, entity.ErrNotFound):
 		return nil, fmt.Errorf("read the agent revision: %w", err)
 	}
-	parts := omnpkg.UndoParts{packageAgentPart(id, "revision"): rev}
 	if store == nil {
 		return nil, errors.New("session store unavailable")
 	}
@@ -115,9 +120,36 @@ func agentUndoParts(home string, store systools.AgentSessionStore, id string) (o
 		if len(m.AgentIDs) != 1 {
 			continue // a shared session is never deleted by the cascade
 		}
-		parts[packageAgentPart(id, "session:"+m.ID)] = m.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		parts[packageAgentPart(id, "session:"+m.ID)] = agentSessionPartValue(m)
 	}
 	return parts, nil
+}
+
+// agentSessionPartValue is the footprint value of one session of an agent:
+// its last change.
+func agentSessionPartValue(m *session.UnifiedMeta) string {
+	return m.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
+// sessionsUnchangedSince returns the session check of the guarded cascade:
+// every session of agent id alone that the cascade is about to stop and
+// delete must be one the footprint check read (checked), with the same last
+// change. A session continued or started after the check is a
+// *omnpkg.PartChangedError (ErrChangedSinceApproval): nothing is deleted and
+// the agent is kept (CA ruling 197).
+func sessionsUnchangedSince(id string, checked *omnpkg.UndoParts) func([]*session.UnifiedMeta) error {
+	return func(metas []*session.UnifiedMeta) error {
+		for _, m := range metas {
+			if len(m.AgentIDs) != 1 {
+				continue // a shared session is never deleted by the cascade
+			}
+			p := packageAgentPart(id, "session:"+m.ID)
+			if want, ok := (*checked)[p]; !ok || want != agentSessionPartValue(m) {
+				return &omnpkg.PartChangedError{Part: p}
+			}
+		}
+		return nil
+	}
 }
 
 // packageUndoStagingID extracts and validates the staging ID of an undo path.
@@ -539,30 +571,44 @@ func (u *packageUndoRun) ownsItems(ref string) bool {
 // check (CheckAgentUndo and the marks), runs the delete cascade with the
 // shared session store and stop, and removes the record. Nothing is removed
 // when the revision moved (agentstore.ErrRevisionConflict) or check refused
-// (its error unchanged: ErrChangedSinceApproval, ErrUndoMarksNotWritten). A
-// record already gone counts as removed. The import's own files go after the
-// record, outside the hold; files a person added stay. Lock order: see
-// RunAgentDeleteCascadeGuarded.
+// (its error unchanged: ErrChangedSinceApproval, ErrUndoMarksNotWritten). The
+// cascade compares the sessions it is about to delete with those check read
+// (sessionsUnchangedSince); a session continued meanwhile keeps the agent.
+// A missing record removes nothing by itself (CA ruling 198): check still
+// runs on the other parts, so an absence this undo did not mark keeps the
+// agent and its files (changed_during_undo); one it marked (own progress)
+// lets the cleanup of the unchanged parts run, and the agent counts as
+// removed because it is gone. The import's own files go after the record,
+// outside the hold, only when nothing refused; files a person added stay.
+// Lock order: see RunAgentDeleteCascadeGuarded.
 func removeAgentGuarded(home string, sessions systools.AgentSessionStore, stop func(sessionID string) string,
 	id, revision string, check func(live omnpkg.UndoParts) error,
 ) error {
 	if sessions == nil {
 		return errors.New("session store unavailable")
 	}
+	var checked omnpkg.UndoParts
 	res := systools.RunAgentDeleteCascadeGuarded(home, id, revision, sessions, stop, func() error {
-		live, err := agentUndoParts(home, sessions, id)
+		live, err := agentUndoParts(home, sessions, id, true)
 		if err != nil {
 			return fmt.Errorf("read agent %s: %w", id, err)
 		}
+		checked = live
 		return check(live)
-	})
+	}, sessionsUnchangedSince(id, &checked))
 	if res.CleanupFailed {
 		return fmt.Errorf("delete cascade cleanup failed: %s", strings.Join(res.Warnings, "; "))
 	}
+	if res.DeletionErr != nil && res.Deletion.ErrorStage == agentstore.ErrorStageBeforeDelete {
+		// check or the session comparison refused inside the hold: nothing
+		// was removed, also when the record was already missing (CA ruling
+		// 198: an absence this undo did not mark keeps the import's files).
+		return res.DeletionErr
+	}
 	if res.DeletionErr != nil && !errors.Is(res.DeletionErr, entity.ErrNotFound) {
-		// The record still there: nothing was removed (a check, revision or
-		// marks refusal) or the removal failed. A record gone with a partial
-		// SOUL removal counts as removed.
+		// The record still there: nothing was removed (a revision refusal)
+		// or the removal failed. A record gone with a partial SOUL removal
+		// counts as removed.
 		if _, statErr := os.Stat(filepath.Join(agentstore.New(home).Dir(), id+".json")); !errors.Is(statErr, fs.ErrNotExist) {
 			return res.DeletionErr
 		}

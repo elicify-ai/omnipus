@@ -485,6 +485,10 @@ func (s *Store) DeleteState(id, expectedRevision string) (result MutationResult,
 	return s.DeleteStateGuarded(id, expectedRevision, nil)
 }
 
+// ErrorStageBeforeDelete is the MutationResult.ErrorStage of
+// DeleteStateGuarded when beforeDelete refused: nothing was removed.
+const ErrorStageBeforeDelete = "before_delete"
+
 // DeleteStateGuarded is DeleteState with beforeDelete run inside the same
 // hold of the agent's store lock, after the revision comparison and before
 // the record is removed, the pattern of RestoreExact's beforeWrite (person
@@ -492,6 +496,12 @@ func (s *Store) DeleteState(id, expectedRevision string) (result MutationResult,
 // A stale revision refuses before beforeDelete runs. An error from
 // beforeDelete is returned (wrapped, errors.Is keeps matching) and the record
 // stays. A nil beforeDelete is DeleteState.
+//
+// A missing record (entity.ErrNotFound) still runs beforeDelete in the hold
+// when it is non-nil: there is no revision to compare and no record to
+// remove, but the caller's guard decides every other part (CA ruling 198:
+// an absent record removes nothing by itself). The answer is then
+// beforeDelete's error, or the not-found error when it returned nil.
 //
 // Lock order: this store lock for id first; beforeDelete may then take only
 // locks that are never held while this lock is requested (the session store,
@@ -511,6 +521,12 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 		soulPath := s.soulPath(id)
 		current, _, _, readErr := readStateFiles(entityPath, soulPath, id)
 		if readErr != nil {
+			if beforeDelete != nil && errors.Is(readErr, entity.ErrNotFound) {
+				if guardErr := beforeDelete(); guardErr != nil {
+					result.ErrorStage = ErrorStageBeforeDelete
+					return guardErr
+				}
+			}
 			return readErr
 		}
 		_, soulStatErr := os.Stat(soulPath)
@@ -524,7 +540,7 @@ func (s *Store) DeleteStateGuarded(id, expectedRevision string, beforeDelete fun
 		}
 		if beforeDelete != nil {
 			if guardErr := beforeDelete(); guardErr != nil {
-				result.ErrorStage = "before_delete"
+				result.ErrorStage = ErrorStageBeforeDelete
 				return guardErr
 			}
 		}
