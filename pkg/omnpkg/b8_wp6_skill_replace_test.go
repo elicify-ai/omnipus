@@ -328,7 +328,7 @@ func TestWP6WriteReplace(t *testing.T) {
 	require.Contains(t, b8WP6Read(t, h, "notes", "SKILL.md"), "name: notes\n")
 	require.Equal(t, "new b", b8WP6Read(t, h, "notes", "ref/b.md"))
 	_, err := os.Stat(filepath.Join(b8WP6Root(h), "notes", "ref", "a.md"))
-	require.True(t, os.IsNotExist(err), "the folder is replaced as a whole")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "the folder is replaced as a whole")
 	require.Equal(t, b8WP6Rev(t, h, "notes"), it.WrittenFingerprint)
 	require.Equal(t, "skill-1.before", it.Before)
 	var sawApplying bool
@@ -567,7 +567,7 @@ func TestWP6PersonUndoMissingFolder(t *testing.T) {
 	h.run.UndoPolicy, h.run.Guard = omnpkg.UndoPerson, g
 	require.ErrorIs(t, b8WP6Kind(t).Undo(context.Background(), h, *it), omnpkg.ErrChangedSinceApproval)
 	_, statErr := os.Stat(filepath.Join(b8WP6Root(h), "notes"))
-	require.True(t, os.IsNotExist(statErr))
+	require.True(t, errors.Is(statErr, fs.ErrNotExist))
 }
 
 // B3-S-R15, U2d: resumed after the restore took effect: undone, no outside edit;

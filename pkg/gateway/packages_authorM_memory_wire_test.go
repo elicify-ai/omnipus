@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,5 +135,5 @@ func TestB5MemoryRowsNeverAdvertiseOverwritesOnWire(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, mine, stillMine, "Replace and Undo both preserve the existing note")
 	_, err = os.Stat(filepath.Join(room, "n2.md"))
-	require.True(t, os.IsNotExist(err), "Undo removes only the addition")
+	require.True(t, errors.Is(err, fs.ErrNotExist), "Undo removes only the addition")
 }

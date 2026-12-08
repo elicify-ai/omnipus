@@ -11,6 +11,8 @@ package omnpkg_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +37,7 @@ func b8WP6SkillBeforeLeft(t *testing.T, h *b8WP6Host) []string {
 		{filepath.Join(h.home, "private"), "scratch-"},
 	} {
 		ents, err := os.ReadDir(loc.dir)
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		require.NoError(t, err)
