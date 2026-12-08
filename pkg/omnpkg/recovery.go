@@ -301,8 +301,10 @@ func agentsPublished(ids []string, ops RecoveryOps, fail func(error)) (published
 // message given. recoverItems also runs it for a journal with items once the
 // items are undone (CA ruling 166). For a person undo each agent first
 // passes personAgentStep, the same per-agent check as the live undo (CA
-// ruling 191 item 3, S-22d); an agent it keeps is not removed. j holds the
-// kept agents and the marks written.
+// ruling 191 item 3, S-22d), which keeps it or removes a published one in
+// one hold of the agent store (AgentGuardedRemover, CA ruling 196 item 3);
+// never through PublishedRemover. j holds the kept agents and the marks
+// written.
 func rollbackAgents(dir, stagingID string, j *JournalFile, published []bool, message string, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	ids := j.IDs()
 	pendingIDs, err := ops.PendingIDs()

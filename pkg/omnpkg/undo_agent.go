@@ -2,8 +2,10 @@ package omnpkg
 
 // undo_agent.go — the one per-agent check of person undo for an agent the
 // import added (epic #1094 U2a, U2c, U2f, D8-11; CA rulings 186, 191 item
-// 3; spec S-22d). The live undo (the gateway) and start-up recovery
-// (rollbackAgents) both call CheckAgentUndo, so a late edit keeps the agent
+// 3 and 196 item 3; spec S-22d, U2a). The live undo (the gateway) and
+// start-up recovery (rollbackAgents) both remove the agent through
+// AgentGuardedRemover with AgentRemovalCheck (CheckAgentUndo, then the
+// marks), in one hold of the agent store, so a late edit keeps the agent
 // whether or not the gateway restarted between the decision and the reverse
 // step.
 
@@ -12,6 +14,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 )
 
 // WorkspaceSessionPart is the prefix of a workspace footprint part that
@@ -63,14 +67,51 @@ func CheckAgentUndo(id string, approved UndoParts, marks UndoMarks, live UndoPar
 	return CheckUndoParts(approved, AgentSessionMarks(id, approved, marks), live, []string{AgentUndoPart(id, "")})
 }
 
-// AgentUndoPartsReader is the store edge that reads an added agent's live
-// footprint parts for start-up recovery of a person undo (the same parts the
-// live undo reads: agent:<id>/revision and one agent:<id>/session:<sid> per
-// session of the agent alone). The gateway's RecoveryOps implements it;
-// recovery of a person undo through ops that do not fails and keeps the
-// journal for the next start, so no agent is removed unchecked.
-type AgentUndoPartsReader interface {
-	AgentUndoParts(agentID string) (UndoParts, error)
+// ErrUndoMarksNotWritten marks an AgentRemovalCheck error from the marks
+// write (U2a step 2): nothing was removed and the undo stops as
+// rollback_incomplete (L-R). A check difference matches
+// ErrChangedSinceApproval instead.
+var ErrUndoMarksNotWritten = errors.New("omnpkg: undo marks not written")
+
+// AgentRemovalCheck is the U2a steps 1 and 2 of one added agent decided
+// undo, for the one-hold removal (AgentGuardedRemover): CheckAgentUndo of
+// the live parts against approved with the guard's marks, then the absent
+// marks of every live part through guard.Mark (synced). The live undo and
+// start-up recovery pass it; it is the one shared check (CA rulings 191
+// item 3, 196 item 3).
+func AgentRemovalCheck(id string, approved UndoParts, guard *UndoGuard) func(live UndoParts) error {
+	return func(live UndoParts) error {
+		if err := CheckAgentUndo(id, approved, guard.Marks, live); err != nil {
+			return err
+		}
+		ends := make(map[string]string, len(live))
+		for p := range live {
+			ends[p] = UndoEndAbsent
+		}
+		if err := guard.Mark(ends); err != nil {
+			return fmt.Errorf("%w: %w", ErrUndoMarksNotWritten, err)
+		}
+		return nil
+	}
+}
+
+// AgentGuardedRemover is the store edge that removes an added agent decided
+// undo under U2a (spec-base U2a; CA ruling 196 item 3): inside ONE hold of
+// the agent store lock it (1) reads the agent's live footprint parts
+// (agent:<id>/revision and one agent:<id>/session:<sid> per session of the
+// agent alone), (2) calls check(live), which compares and writes the marks,
+// and (3) only when check returned nil runs the delete cascade and removes
+// the record with revision (the approved agent:<id>/revision), refusing
+// before any destructive step when the record moved. check's error is
+// returned unchanged with nothing removed. A record whose revision differs
+// returns an error matching ErrChangedSinceApproval or
+// agentstore.ErrRevisionConflict. A missing record counts as removed; the
+// import's own files go after the record, files a person added stay. The
+// gateway implements it for the live undo and for its RecoveryOps; recovery
+// of a person undo through ops that do not fails and keeps the journal for
+// the next start, so no agent is removed unchecked.
+type AgentGuardedRemover interface {
+	RemoveAgentGuarded(agentID, revision string, check func(live UndoParts) error) error
 }
 
 // personAgentStep is start-up recovery's per-agent step of a person undo,
@@ -86,12 +127,14 @@ type AgentUndoPartsReader interface {
 //     marks and no scope), so the baseline parts are the approved parts.
 //
 // A newly kept agent is written to the journal as a kept agent item before
-// it returns. For an agent that stays removable and is published, every
-// live part is marked absent and the journal written (synced) before the
-// removal, as the live undo marks before its delete cascade. An agent no
-// longer published has nothing live to compare; the removal path then only
-// removes what is left of the import. An error (no reader, a failed read or
-// write) removes nothing; the journal stays for the next start.
+// it returns. A published agent that stays removable is removed here,
+// through AgentGuardedRemover with AgentRemovalCheck (check, marks and
+// removal in one hold of the agent store lock, revision-checked; U2a, CA
+// ruling 196 item 3); a revision or part difference keeps it
+// (changed_during_undo). Only an agent no longer published returns remove
+// true: nothing live is left to compare, and rollbackAgents' existing path
+// removes what is left of the import. An error (no remover, a failed marks
+// write or removal) returns with the journal kept for the next start.
 func personAgentStep(dir string, j *JournalFile, id string, published bool, ops RecoveryOps) (remove bool, err error) {
 	ref, base := personAgentRef(j, id)
 	for _, it := range j.Items {
@@ -110,36 +153,42 @@ func personAgentStep(dir string, j *JournalFile, id string, published bool, ops 
 	if base == nil || base.Parts == nil {
 		return false, keepRecoveredAgent(dir, j, id, ref, UndoKeptFinalStateMissing)
 	}
-	reader, ok := ops.(AgentUndoPartsReader)
+	remover, ok := ops.(AgentGuardedRemover)
 	if !ok {
-		return false, errors.New("these recovery operations cannot read the agent's parts, so the undo check cannot run")
+		return false, errors.New("these recovery operations cannot remove an agent under the undo guard, so it is not removed")
 	}
-	live, err := reader.AgentUndoParts(id)
-	if err != nil {
-		return false, fmt.Errorf("read the agent's parts: %w", err)
+	guard := &UndoGuard{Approved: base.Parts, Marks: j.UndoMarks, Mark: journalMark(dir, j)}
+	err = remover.RemoveAgentGuarded(id, base.Parts[AgentUndoPart(id, "revision")], AgentRemovalCheck(id, base.Parts, guard))
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, ErrChangedSinceApproval) || errors.Is(err, agentstore.ErrRevisionConflict):
+		return false, keepRecoveredAgent(dir, j, id, ref, UndoKeptChangedDuringUndo)
 	}
-	if err := CheckAgentUndo(id, base.Parts, j.UndoMarks, live); err != nil {
-		if errors.Is(err, ErrChangedSinceApproval) {
-			return false, keepRecoveredAgent(dir, j, id, ref, UndoKeptChangedDuringUndo)
+	return false, fmt.Errorf("remove agent %s: %w", id, err)
+}
+
+// journalMark is the UndoGuard.Mark of start-up recovery: j's marks plus
+// ends, written to the journal (synced) and only then kept in j.
+func journalMark(dir string, j *JournalFile) func(ends map[string]string) error {
+	return func(ends map[string]string) error {
+		next := make(UndoMarks, len(j.UndoMarks)+len(ends))
+		for p, e := range j.UndoMarks {
+			next[p] = slices.Clone(e)
 		}
-		return false, err
-	}
-	next := make(UndoMarks, len(j.UndoMarks)+len(live))
-	for p, ends := range j.UndoMarks {
-		next[p] = slices.Clone(ends)
-	}
-	for p := range live {
-		if !containsEnd(next[p], UndoEndAbsent) {
-			next[p] = append(next[p], UndoEndAbsent)
+		for p, h := range ends {
+			if !containsEnd(next[p], h) {
+				next[p] = append(next[p], h)
+			}
 		}
+		saved := j.UndoMarks
+		j.UndoMarks = next
+		if err := WriteJournal(dir, *j); err != nil {
+			j.UndoMarks = saved
+			return err
+		}
+		return nil
 	}
-	saved := j.UndoMarks
-	j.UndoMarks = next
-	if err := WriteJournal(dir, *j); err != nil {
-		j.UndoMarks = saved
-		return false, fmt.Errorf("write undo marks: %w", err)
-	}
-	return true, nil
 }
 
 // personAgentRef is the bundle ref (agent:<source_id>) of added agent id and
