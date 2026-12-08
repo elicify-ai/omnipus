@@ -145,7 +145,10 @@ func TestPackageLongOpBodyCeilingCutsSlowReaderAndFreesSlot(t *testing.T) {
 
 	// Keep the first transport alive until AFTER this probe: closing it first
 	// would artificially free the slot and manufacture a passing slot check.
-	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	// 5 s is a test-setup limit only (CA ruling 207): the export itself takes
+	// 334-358 ms under -race, so 400 ms failed on a shared CI runner. The 2 s
+	// ceiling, the cutoff check and the slot checks are unchanged.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	r := pinRouteRequest(api, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":["`+specSourceID+`"]}`)).WithContext(
 		putConfigSnapshot(ctx, api.agentLoop.GetConfig()))
