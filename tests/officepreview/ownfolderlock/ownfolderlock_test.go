@@ -4,6 +4,7 @@ package ownfolderlock
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,45 @@ func lockPathOfThisBinary(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(resolved), "..", ".omnipus-own.lock"))
+}
+
+// After the last holder ends, this process lets go of the lock. This is
+// checked inside the process, from the lock code's own state, and NOT by
+// taking the shared lock file: another test program waiting on that file
+// would win it at release, and this test would fail by chance.
+// It is the FIRST test in the file on purpose: a lock code that never lets go
+// would block every later test, and this test names that fault before any hang.
+func TestLockOwnFolder_ReleasedAfterTheLastHolderEnds(t *testing.T) {
+	path := lockPathOfThisBinary(t)
+	var handle *os.File
+	t.Run("holder", func(t *testing.T) {
+		LockOwnFolder(t)
+		requireHeld(t, path, "while the holding subtest runs")
+		mu.Lock()
+		handle = held
+		mu.Unlock()
+	})
+	if handle == nil {
+		t.Fatal("while holding, the lock code kept no open lock file")
+	}
+	mu.Lock()
+	n, h, env, inh := holders, held, os.Getenv(heldEnv), inherited
+	mu.Unlock()
+	if n != 0 {
+		t.Errorf("holders = %d after the only holder ended, want 0", n)
+	}
+	if h != nil {
+		t.Errorf("the lock code still keeps the lock file open after the last holder ended")
+	}
+	if env != "" {
+		t.Errorf("%s = %q after the last holder ended, want it unset", heldEnv, env)
+	}
+	if inh {
+		t.Errorf("the inherited flag is still set after the last holder ended")
+	}
+	if _, err := handle.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("the lock file handle was not closed after the last holder ended (Stat error: %v)", err)
+	}
 }
 
 // A helper that is called twice in one test (or by a test and its subtest)
@@ -164,19 +204,4 @@ func TestLockOwnFolder_ThreeOverlappingHoldersKeepTheLockUntilTheLastEnds(t *tes
 		t.Errorf("holders = %d after the second ended, want 1", n)
 	}
 	requireHeld(t, path, "after the second holder ended, the first still inside the folder")
-}
-
-// After the last holder ends, the file lock is free again for other programs.
-func TestLockOwnFolder_ReleasedAfterTheLastHolderEnds(t *testing.T) {
-	path := lockPathOfThisBinary(t)
-	t.Run("holder", func(t *testing.T) {
-		LockOwnFolder(t)
-		requireHeld(t, path, "while the holding subtest runs")
-	})
-	if n := holderCount(); n != 0 {
-		t.Errorf("holders = %d after the only holder ended, want 0", n)
-	}
-	if err := tryLockFromSeparateOpen(t, path); err != nil {
-		t.Errorf("the lock was not released after the last holder ended: %v", err)
-	}
 }
