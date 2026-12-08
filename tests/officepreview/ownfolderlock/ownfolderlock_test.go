@@ -109,3 +109,74 @@ func TestLockOwnFolder_InheritingChildRunsInsideParentsTurn(t *testing.T) {
 		t.Fatalf("child exited but did not run the locked body: %v", err)
 	}
 }
+
+// tryLockFromSeparateOpen reports the result of a non-blocking exclusive flock
+// taken from a new open file: nil means the lock was free (and is released
+// again at once), EWOULDBLOCK means somebody holds it.
+func tryLockFromSeparateOpen(t *testing.T, path string) error {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatalf("open the lock file: %v", err)
+	}
+	defer f.Close()
+	err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == nil {
+		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	}
+	return err
+}
+
+func holderCount() int {
+	mu.Lock()
+	defer mu.Unlock()
+	return holders
+}
+
+func requireHeld(t *testing.T, path, when string) {
+	t.Helper()
+	if err := tryLockFromSeparateOpen(t, path); err != unix.EWOULDBLOCK {
+		t.Errorf("%s: want the lock still held (EWOULDBLOCK), got %v", when, err)
+	}
+}
+
+// Three overlapping holders in one process (a test, its subtest and that
+// subtest's subtest): the count is 3, and the file lock stays held after the
+// innermost and after the middle holder end, until only the outer one is left.
+func TestLockOwnFolder_ThreeOverlappingHoldersKeepTheLockUntilTheLastEnds(t *testing.T) {
+	path := lockPathOfThisBinary(t)
+	LockOwnFolder(t)
+	t.Run("second", func(t *testing.T) {
+		LockOwnFolder(t)
+		t.Run("third", func(t *testing.T) {
+			LockOwnFolder(t)
+			if n := holderCount(); n != 3 {
+				t.Errorf("holders = %d with three live holders, want 3", n)
+			}
+			requireHeld(t, path, "with three holders live")
+		})
+		if n := holderCount(); n != 2 {
+			t.Errorf("holders = %d after the third ended, want 2", n)
+		}
+		requireHeld(t, path, "after the third (innermost) holder ended")
+	})
+	if n := holderCount(); n != 1 {
+		t.Errorf("holders = %d after the second ended, want 1", n)
+	}
+	requireHeld(t, path, "after the second holder ended, the first still inside the folder")
+}
+
+// After the last holder ends, the file lock is free again for other programs.
+func TestLockOwnFolder_ReleasedAfterTheLastHolderEnds(t *testing.T) {
+	path := lockPathOfThisBinary(t)
+	t.Run("holder", func(t *testing.T) {
+		LockOwnFolder(t)
+		requireHeld(t, path, "while the holding subtest runs")
+	})
+	if n := holderCount(); n != 0 {
+		t.Errorf("holders = %d after the only holder ended, want 0", n)
+	}
+	if err := tryLockFromSeparateOpen(t, path); err != nil {
+		t.Errorf("the lock was not released after the last holder ended: %v", err)
+	}
+}
