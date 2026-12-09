@@ -7,7 +7,7 @@
 // sees on the screen; no row reads the implementation for its expected value.
 import type { ComponentType, ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, within, act } from '@testing-library/react'
+import { render, screen, within, act, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   PackageImportPreviewSchema,
@@ -156,5 +156,61 @@ describe('#1094 CA230: a skill-only (zero-agent) import on the wizard screens', 
     const section = heading.closest('section') as HTMLElement
     expect(within(section).queryByText(/was added to/), 'no " was added to General." with an empty name').toBeNull()
     expect(within(section).getByRole('button', { name: 'Import another' })).toBeInTheDocument()
+  })
+})
+
+// Open Team (lead and CA decision, 9 Dec 16:40Z and 16:45Z): the wizard opens
+// the workspace of created[0]. The contract makes created agents only, and the
+// apply builder lists only ADDED agents there: an agent the import replaced or
+// merged into keeps its preview row (kind agent, target_id, no workspace_id,
+// no new_id). So the button is hidden exactly when no created row exists, and
+// stays for an import that added an agent.
+describe('#1094 CA230: Open Team on the Result', () => {
+  const undoUntil = () => new Date(Date.now() + 7 * 24 * 3600_000).toISOString()
+
+  function resultWithUndo(result: PackageImportResult, onOpenTeam = vi.fn()) {
+    withClient(
+      <ImportResultWithUndo result={result} stagingId="S" workspaceName="General" onOpenTeam={onOpenTeam}
+        onImportAnother={vi.fn()} onOpenChat={vi.fn()} onStartOver={vi.fn()} onUndone={vi.fn()} />,
+    )
+    return onOpenTeam
+  }
+
+  it('skill-only import: no Open Team button, Import another stays', () => {
+    resultWithUndo(skillOnlyResult())
+    expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Import another' })).toBeInTheDocument()
+  })
+
+  it('replace-only import: no created row, so no Open Team button (it had no workspace to open)', () => {
+    const result: PackageImportResult = {
+      mode: 'replace', created: [], warnings: [], needs_secrets: [], activation: 'active', undo_until: undoUntil(),
+      items: [{
+        ref: 'agent:writer', kind: 'agent', kind_label: 'Agents', source_id: 'writer', name: 'Writer',
+        action: 'replace', agent_kind: 'main', target_id: 'existing-writer', target_name: 'Writer',
+      }],
+    }
+    PackageImportResultSchema.parse(result)
+    resultWithUndo(result)
+    expect(screen.getByText('Agents'), 'instrument: the replaced agent row renders').toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Import another' })).toBeInTheDocument()
+  })
+
+  it('new agent: Open Team shows and opens the Team, as before', () => {
+    fetchAgentSpy.mockReturnValue(new Promise(() => {}))
+    const result: PackageImportResult = {
+      mode: 'new',
+      created: [{ type: 'agent', source_id: 'writer', new_id: 'new-writer', name: 'Writer (imported)', workspace_id: 'ws-general' }],
+      warnings: [], needs_secrets: [], activation: 'active', undo_until: undoUntil(),
+      items: [{
+        ref: 'agent:writer', kind: 'agent', kind_label: 'Agents', source_id: 'writer', name: 'Writer', action: 'add',
+        agent_kind: 'main', new_id: 'new-writer', workspace_id: 'ws-general', final_name: 'Writer (imported)',
+      }],
+    }
+    PackageImportResultSchema.parse(result)
+    const onOpenTeam = resultWithUndo(result)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Team' }))
+    expect(onOpenTeam).toHaveBeenCalledTimes(1)
   })
 })
