@@ -100,13 +100,20 @@ func AgentElements(m *Manifest) []ManifestElement {
 }
 
 // SkippedElements lists the elements of a type this install does not import,
-// in manifest order (FR-006, FR-021).
+// in manifest order (FR-006, FR-021): neither an agent nor a type with a
+// registered kind (KindOf). An element of a registered kind (a skill, a
+// connector, agent memory, a workspace, work files, knowledge) is imported
+// by its kind and is never also skipped.
 func SkippedElements(m *Manifest) []ManifestElement {
 	var out []ManifestElement
 	for _, el := range m.Elements {
-		if el.Type != ElementTypeAgent {
-			out = append(out, el)
+		if el.Type == ElementTypeAgent {
+			continue
 		}
+		if _, ok := KindOf(el.Type); ok {
+			continue
+		}
+		out = append(out, el)
 	}
 	return out
 }

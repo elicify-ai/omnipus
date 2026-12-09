@@ -95,6 +95,9 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err != nil {
 		return nil, err
 	}
+	if len(els) == 0 {
+		return a.stageUploadWithoutAgents(r, stagingID, unfinished)
+	}
 	renames, kindWarnings, err := a.uploadPreviewRenames(r, dir, m)
 	if err != nil {
 		return nil, err
@@ -112,6 +115,30 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	}
 	a.rememberPreview(stagingID, snaps)
 	return buildPackagePreview(m, stagingID, els, plans, kindWarnings, unfinished)
+}
+
+// stageUploadWithoutAgents is the preview of a staged bundle with zero agents
+// and items of other kinds (base spec I36, DBASE-3, CA ruling 230 option A).
+// The agents-only will_add list would be empty, so the preview is the mode
+// New replan of the bundle: every item row, needs_target_workspace and the
+// plan_digest, planned exactly as the apply in mode New plans it. It writes
+// nothing (the replan plans as a preview), then marks the staging ready.
+func (a *restAPI) stageUploadWithoutAgents(r *http.Request, stagingID string, unfinished []omnpkg.UnfinishedImport) (*gen.PackageImportPreview, error) {
+	run := &packageApplyRun{a: a, stagingID: stagingID, actor: a.packageActor(r),
+		mode: string(gen.PackageImportApplyRequestModeNew), ctx: r.Context(), replan: true}
+	defer run.close()
+	if err := run.prepare(nil, nil); err != nil {
+		return nil, err
+	}
+	prev, err := run.replanPreview(unfinished)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.packageRegistry().MarkReady(stagingID); err != nil {
+		return nil, err
+	}
+	a.rememberPreview(stagingID, map[string]packagePreviewSnapshot{})
+	return prev, nil
 }
 
 // uploadPreviewRenames is the skill part of the base S7 rename map the
@@ -175,9 +202,12 @@ func (a *restAPI) planPackageAgents(els []omnpkg.ManifestElement, payload map[st
 // readStagedPackage reads a staged package (path is its package.omnpkg; the
 // upload unpacked and checked it, large files DLJ-6, A5): the manifest, the
 // element checks (omnpkg.ValidateElements) over the agent files read through
-// the checked DiskPayloadSource, and the agent elements in manifest order (1
+// the checked DiskPayloadSource, and the agent elements in manifest order (0
 // to 50, slice B2), selected by type (FR-006: an unknown element may come
-// first). Files of other elements stay in the staging folder.
+// first). Zero agents is legal when the bundle carries items of other kinds
+// (base spec I36, DBASE-3; the format checks refuse a bundle with no
+// supported element as no_supported_element). Files of other elements stay
+// in the staging folder.
 func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement, map[string][]byte, error) {
 	m, src, err := openStagedPayload(filepath.Dir(path))
 	if err != nil {
@@ -191,13 +221,7 @@ func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement,
 	if err := omnpkg.ValidateElements(m, payload); err != nil {
 		return nil, nil, nil, err
 	}
-	els := omnpkg.AgentElements(m)
-	if len(els) == 0 {
-		// The upload's checks refuse a package without an agent element;
-		// reaching this is an engine defect, not a client error.
-		return nil, nil, nil, errors.New("staged package has no agent element after the format checks")
-	}
-	return m, els, payload, nil
+	return m, omnpkg.AgentElements(m), payload, nil
 }
 
 // readStagedPackageAll reads a staged package like readStagedPackage (the
