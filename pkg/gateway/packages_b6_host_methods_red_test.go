@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -141,6 +142,7 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 	}
 	controlPath := filepath.Join(f.api.homePath, "entities", "agents", "host-grant-control.json")
 	controlBefore := b6HostRead(t, controlPath)
+	beforeRemoval := time.Now().UTC()
 	wr, err := f.host.RemoveSkillGrants(slug)
 	assert.NoError(t, err)                                  // HC:59-61: real existing delete editor must run, not not_built.
 	assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // HC:60,73-82: changed grant records actually persisted.
@@ -154,6 +156,11 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 	for _, want := range expected {
 		stored, readErr := agentstore.New(f.api.homePath).Get(want.ID)
 		require.NoError(t, readErr)                         // HC:59-61: reopen the real store, not a cached roster or fake Host.
+		if want.ID != originals[2].ID {
+			require.NotNil(t, stored.UpdatedAt, "CA232: changed agent %s must have updated_at", want.ID)
+			assert.False(t, stored.UpdatedAt.Before(beforeRemoval), "CA232: agent %s updated_at must not predate grant removal", want.ID)
+			want.UpdatedAt = stored.UpdatedAt
+		}
 		assert.Equal(t, want, *stored, "agent %s", want.ID) // HC:59-61 / existing editor: exact remainder, including binding generations and other fields.
 	}
 	assert.Equal(t, controlBefore, b6HostRead(t, controlPath)) // Existing editor: an agent without this key is not written.
