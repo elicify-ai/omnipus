@@ -48,9 +48,9 @@ const baseCatalogExample = `{
              {"type":"chat_history","label":"Chat history","description":"Past chats.","available":false,"unavailable_reason":"Chat history comes in a later version.","owner_kinds":["agent"],"default_on":false}]
 }`
 
-// Faults/recording are scoped to a unique test home. No global current-test
-// switch, production hook, registry replacement, or test parallelism. Entries
-// are retained for the process lifetime; no unregister/cleanup mutation.
+// Faults/recording are scoped to a unique test home in T14's isolated child.
+// Only that child registers probe kinds; the shared gateway test process keeps
+// its real registry unchanged. No production hook or registry replacement.
 var baseCatalogProbeHomes = struct {
 	sync.Mutex
 	byHome map[string]*baseCatalogProbeState
@@ -69,7 +69,7 @@ type baseCatalogProbeKind struct {
 	variant     string
 }
 
-func init() {
+func baseCatalogRegisterProbeKinds() {
 	for i, variant := range []string{baseCatalogRoot, baseCatalogOwned, baseCatalogBlank} {
 		base := newGWLoopKind(10)
 		base.info = omnpkg.KindInfo{
@@ -228,6 +228,11 @@ func baseCatalogRequireWholeError(t *testing.T, res packageHTTP) {
 // The single parent permits exactly one gateway test symbol to run. No t.Parallel:
 // fixtures use their own homes and real environment-backed bearer authentication.
 func TestBaseCatalogT14(t *testing.T) {
+	if os.Getenv(baseCatalogChildEnv) != "1" {
+		baseCatalogRunIsolated(t)
+		return
+	}
+	baseCatalogRegisterProbeKinds()
 	schema := baseCatalogSchema(t)
 	t.Run("contract_instrument", func(t *testing.T) { baseCatalogInstrument(t, schema) })
 	t.Run("registered_get_strict_nonnull_catalog_not_stub", func(t *testing.T) {
