@@ -63,21 +63,29 @@ func undoObligationsLogs(t *testing.T) func() []map[string]any {
 
 // Mutate once at the durable intent sync: the real decision has completed,
 // but neither kind nor agent removal has begun. Never alter the guard/marks.
-func undoObligationsAtIntent(t *testing.T, f *b8GatewayFixture, edit func()) *int {
+// Compose later observers here because the directory-sync seam holds one hook.
+func undoObligationsAtIntent(t *testing.T, f *b8GatewayFixture, edit func(), observers ...func(string) error) *int {
 	t.Helper()
 	dir := filepath.Dir(b2JournalPath(f.api.homePath, f.id))
 	calls := new(int)
 	t.Cleanup(fileutil.SetDirSyncFaultForTest(func(syncDir string) error {
-		if syncDir != dir || *calls != 0 {
+		if syncDir != dir {
 			return nil
 		}
-		j, err := omnpkg.ReadJournal(dir)
-		if err != nil {
-			return err
+		if *calls == 0 {
+			j, err := omnpkg.ReadJournal(dir)
+			if err != nil {
+				return err
+			}
+			if j.State == omnpkg.JournalRollingBack && j.UndoPolicy == omnpkg.UndoPerson && len(j.UndoMarks) == 0 {
+				(*calls)++
+				edit()
+			}
 		}
-		if j.State == omnpkg.JournalRollingBack && j.UndoPolicy == omnpkg.UndoPerson && len(j.UndoMarks) == 0 {
-			(*calls)++
-			edit()
+		for _, observe := range observers {
+			if err := observe(syncDir); err != nil {
+				return err
+			}
 		}
 		return nil
 	}))
@@ -142,27 +150,31 @@ func undoObligationsRetained(t *testing.T, f *b8GatewayFixture, id string, grant
 	}
 }
 
-// Observe the real kept-agent checkpoint, then fail ONLY the subsequent agent
-// record write. The latch survives recovery retiring the staging before audit.
-// Earlier grant writes are allowed; this cannot manufacture a first-pass fault.
-func undoObligationsFailGrantWrite(t *testing.T, f *b8GatewayFixture, id string) *int {
+// Observe the real kept-agent checkpoint at journal directory sync, then fail
+// ONLY the subsequent agent record write. The latch survives recovery retiring
+// the staging before audit. Earlier grant writes cannot trigger this fault.
+func undoObligationsFailGrantWrite(t *testing.T, f *b8GatewayFixture, id string) (*int, func(string) error) {
 	t.Helper()
-	journalPath := b2JournalPath(f.api.homePath, f.id)
+	journalDir := filepath.Dir(b2JournalPath(f.api.homePath, f.id))
 	recordPath := filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".json")
 	keptCheckpoint := false
 	calls := new(int)
-	t.Cleanup(fileutil.SetWriteFaultForTest(func(path string, data []byte) error {
-		if path == journalPath {
-			var j omnpkg.JournalFile
-			if err := json.Unmarshal(data, &j); err != nil {
-				return err
-			}
-			for _, item := range j.Items {
-				if item.Kind == "agent" && item.Target == id && item.State == omnpkg.ItemStateKept {
-					keptCheckpoint = true
-				}
+	observeKept := func(syncDir string) error {
+		if syncDir != journalDir || keptCheckpoint {
+			return nil
+		}
+		j, err := omnpkg.ReadJournal(journalDir)
+		if err != nil {
+			return err
+		}
+		for _, item := range j.Items {
+			if item.Kind == "agent" && item.Target == id && item.State == omnpkg.ItemStateKept {
+				keptCheckpoint = true
 			}
 		}
+		return nil
+	}
+	t.Cleanup(fileutil.SetWriteFaultForTest(func(path string, data []byte) error {
 		if path != recordPath || !keptCheckpoint {
 			return nil
 		}
@@ -173,7 +185,7 @@ func undoObligationsFailGrantWrite(t *testing.T, f *b8GatewayFixture, id string)
 		(*calls)++
 		return errors.New(undoObligationsGrantFault)
 	}))
-	return calls
+	return calls, observeKept
 }
 
 func undoObligationsGrantError(t *testing.T, rows []map[string]any) {
@@ -255,10 +267,10 @@ func TestPackageUndoObligations(t *testing.T) {
 	t.Run("live_post_agent_grant_failure_has_one_warning_and_Error", func(t *testing.T) {
 		logs := undoObligationsLogs(t)
 		f, id := undoRaceWithKinds(t, true, false)
+		faults, observeKept := undoObligationsFailGrantWrite(t, f, id)
 		calls := undoObligationsAtIntent(t, f, func() {
 			require.NoError(t, os.WriteFile(filepath.Join(f.api.homePath, "agents", id, "SOUL.md"), []byte(undoObligationsSoul), 0o600))
-		})
-		faults := undoObligationsFailGrantWrite(t, f, id)
+		}, observeKept)
 		answer := undoRaceAnswer(t, undoRaceCall(t, f, http.MethodPost, "/api/v1/packages/import/"+f.id+"/undo", nil))
 		require.Equal(t, 1, *calls)
 		undoObligationsKept(t, answer, id)
@@ -285,7 +297,9 @@ func TestPackageUndoObligations(t *testing.T) {
 			f, id := undoRaceWithKinds(t, true, false)
 			faults := new(int)
 			if failGrant {
-				faults = undoObligationsFailGrantWrite(t, f, id)
+				var observeKept func(string) error
+				faults, observeKept = undoObligationsFailGrantWrite(t, f, id)
+				t.Cleanup(fileutil.SetDirSyncFaultForTest(observeKept))
 			}
 			undoObligationsIntent(t, f)
 			require.NoError(t, os.WriteFile(filepath.Join(f.api.homePath, "agents", id, "SOUL.md"), []byte(undoObligationsSoul), 0o600))
