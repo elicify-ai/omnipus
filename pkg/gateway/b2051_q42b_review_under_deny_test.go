@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,11 @@ func TestB2051Q42BReviewedInstallUnderDenyRefused(t *testing.T) {
 		"upload_id": ref, "review_id": review.ReviewId, "category": "research",
 	})
 	require.Equal(t, http.StatusConflict, w.Code, "C-13: retrying the failed Deny review is refused: %s", w.Body.String())
+	// C-13 fixes the repeated reason, not the HTTP error's prefix/punctuation.
+	var retry gen.ErrorResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &retry), "C-13: retry returns a JSON error")
+	require.Contains(t, retry.Error, strings.TrimSuffix(c3DenyInstallRefusal, "."), "C-13: retry retains the original S-28 Deny refusal")
+	require.NotContains(t, retry.Error, "The skill changed after review", "C-13: a failed review must not turn into a stale-review refusal")
 	q42bNotPublished(t, api, q42bSkillName)
 }
 
@@ -359,6 +365,11 @@ func TestB2051Q42BTrustChangedToDenyDuringReviewRefusesInstall(t *testing.T) {
 				"upload_id": ref, "review_id": review.ReviewId, "category": "research",
 			})
 			require.Equal(t, http.StatusConflict, w.Code, "C-13: retrying the failed Deny review is refused: %s", w.Body.String())
+			// C-13 fixes the repeated reason, not the HTTP error's prefix/punctuation.
+			var retry gen.ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &retry), "C-13: retry returns a JSON error")
+			require.Contains(t, retry.Error, strings.TrimSuffix(c3DenyInstallRefusal, "."), "C-13: retry retains the original S-28 Deny refusal")
+			require.NotContains(t, retry.Error, "The skill changed after review", "C-13: a failed review must not turn into a stale-review refusal")
 			q42bNotPublished(t, api, q42bSkillName)
 		})
 	}
