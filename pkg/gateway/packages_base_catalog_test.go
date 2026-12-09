@@ -453,6 +453,13 @@ func baseCatalogOptions(t *testing.T, schema *jsonschema.Schema) {
 			}
 			require.Equal(t, []string{"memory", "knowledge", "files"}, types, "spec 2.1: not a mirrored implementation constant")
 			require.Equal(t, omnpkg.EverythingDefaultTypes, types, "the same server default drives scope choices")
+		} else {
+			// S5/R4: types absent means none, except for Everything.
+			defaultCount := 0
+			if scope.DefaultTypes != nil {
+				defaultCount = len(*scope.DefaultTypes)
+			}
+			require.Equal(t, 0, defaultCount, "S5/R4: non-Everything scope %s must tick no include options", scope.Scope)
 		}
 	}
 	require.Equal(t, 1, everything, "Everything scope appears exactly once")
