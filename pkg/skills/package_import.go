@@ -630,6 +630,11 @@ func UnpackBeforeImage(r io.Reader, dir string) (BeforeImageMeta, error) {
 		if hdr.Typeflag != tar.TypeReg {
 			return meta, corrupt("%q is not a regular file", name)
 		}
+		// A backslash separates components on Windows; refuse it on every
+		// platform so the name stays Windows-safe (§7.2).
+		if strings.Contains(name, `\`) {
+			return meta, corrupt("'%s' is not a portable file name (contains a backslash)", name)
+		}
 		if r := validateRelPath(name, true); r != nil {
 			return meta, corrupt("%s", r.reason)
 		}
