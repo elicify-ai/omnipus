@@ -86,7 +86,7 @@ func withBootCredentials(store *credentials.Store) bootRecoveryOption {
 func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.Config,
 	hostDeps packageHostDeps, auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
-) (removedAgents []string) {
+) (removedAgents []string, agentsWritten bool) {
 	ops := &packageRecoveryOps{pass: pass, home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
@@ -104,7 +104,14 @@ func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.
 		slog.Log(ctx, level, "packages: start-up recovery", "pass", pass, "finished", rep.Finished, "rolled_back", rep.RolledBack,
 			"orphans_removed", rep.OrphansRemoved, "failed", rep.Failed)
 	}
-	return ops.removed
+	// CA ruling 229: any stored agent record a Host of this pass wrote (a
+	// grant removed, a record put back).
+	for _, h := range ops.hosts {
+		if h.agentsWritten.Load() {
+			agentsWritten = true
+		}
+	}
+	return ops.removed, agentsWritten
 }
 
 // recoverImportsBeforeRoster runs start-up recovery on this gateway's home
@@ -135,7 +142,7 @@ func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	removed := recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
+	removed, agentsWritten := recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
 		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
@@ -143,14 +150,15 @@ func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 		}
 		return nil, errors.New("no live session store")
 	})
-	// CA ruling 223: pass 2 runs after the first roster load, so agents it
-	// removed are still in memory; the normal delete's steps follow, once for
-	// the pass. Pass 1 runs before the roster, which then loads from disk.
+	// CA rulings 223 and 229: pass 2 runs after the first roster load, so
+	// agent records it removed or wrote are stale in memory; the gateway
+	// reloads once for the pass (after the normal delete's steps for removed
+	// agents). Pass 1 runs before the roster, which then loads from disk.
 	// The audit entries are already written (lead 07:50Z, no reorder): a
 	// failed or unconfirmed reload is logged at Error.
-	if pass == 2 && len(removed) > 0 {
-		if msg := reloadAfterAgentsRemoved(a, removed); msg != "" {
-			logsafeError("packages: start-up recovery removed agents but the gateway reload did not activate",
+	if pass == 2 && (len(removed) > 0 || agentsWritten) {
+		if msg := reloadAfterAgentsChanged(a, removed); msg != "" {
+			logsafeError("packages: start-up recovery changed agents but the gateway reload did not activate",
 				"pass", pass, "agent_ids", removed, "message", msg)
 		}
 	}

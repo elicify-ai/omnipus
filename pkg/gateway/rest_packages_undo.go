@@ -513,7 +513,7 @@ func (u *packageUndoRun) act() {
 		}
 	}
 	u.secondGrantPass()
-	u.forgetRemovedAgents()
+	u.reloadAfterUndo()
 }
 
 // secondGrantPass is CA ruling 226 point 3 for the live undo: once every
@@ -533,45 +533,58 @@ func (u *packageUndoRun) secondGrantPass() {
 	}
 }
 
-// forgetRemovedAgents is CA ruling 223 for the live undo: after an undo that
-// removed at least one agent, the same steps the normal delete runs
-// (rest_agents.go, deleteAgent): each removed agent's allowances end, the
-// roster check is told the shrink is intended, and the gateway reloads once
-// for the whole undo. A failed or unconfirmed reload is logged at Error and
-// is the answer's one reload_failed warning (CA ruling 225), never a
-// different status; the agents stay removed.
-func (u *packageUndoRun) forgetRemovedAgents() {
+// reloadAfterUndo is CA rulings 223 and 229 for the live undo: after an undo
+// that wrote any stored agent record (an agent removed, an agent put back or
+// changed, or a skill grant removed from any agent) the gateway reloads once
+// for the whole undo, so the live agent list shows the records as stored.
+// For removed agents it first runs the normal delete's steps (rest_agents.go,
+// deleteAgent): each removed agent's allowances end and the roster check is
+// told the shrink is intended. A failed or unconfirmed reload is logged at
+// Error and is the answer's one reload_failed warning (CA rulings 225, 229),
+// never a different status; what the undo stored stays.
+func (u *packageUndoRun) reloadAfterUndo() {
 	ids := make([]string, 0, len(u.removed))
 	for _, row := range u.removed {
 		if row.NewId != nil {
 			ids = append(ids, *row.NewId)
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && !u.host.agentsWritten.Load() {
 		return
 	}
-	if msg := reloadAfterAgentsRemoved(u.a, ids); msg != "" {
-		logsafeError("packages: undo removed agents but the gateway reload did not activate", "staging_id", u.id,
+	if msg := reloadAfterAgentsChanged(u.a, ids); msg != "" {
+		logsafeError("packages: undo changed agents but the gateway reload did not activate", "staging_id", u.id,
 			"agent_ids", ids, "message", msg)
 		u.warnings = append(u.warnings, packageWarning{Code: packageCodeReloadFailed, Message: msg})
 	}
 }
 
-// reloadAfterAgentsRemoved runs the normal delete's steps after agents ids
-// were removed from storage (EndAgentAllowances each, forgetRosterBaseline,
-// one triggerReloadAndWaitOutcome) and returns "" when the reload confirmed,
-// otherwise the normal delete's activation message for that outcome.
-func reloadAfterAgentsRemoved(a *restAPI, ids []string) string {
+// reloadAfterAgentsChanged reloads the gateway once after an undo wrote
+// stored agent records, the removed ids among them. For removed agents it
+// runs the normal delete's steps first (EndAgentAllowances each,
+// forgetRosterBaseline). It returns "" when the reload confirmed; otherwise,
+// when agents were removed, the normal delete's activation message for that
+// outcome (CA ruling 225), else packageUndoReloadFailedMessage (CA ruling
+// 229).
+func reloadAfterAgentsChanged(a *restAPI, ids []string) string {
 	for _, id := range ids {
 		a.agentLoop.EndAgentAllowances(id)
 	}
-	forgetRosterBaseline(a.homePath)
+	if len(ids) > 0 {
+		forgetRosterBaseline(a.homePath)
+	}
 	confirmed, err := a.triggerReloadAndWaitOutcome()
 	switch {
 	case err != nil:
-		logsafeError("packages: reload after removing agents failed", "agent_ids", ids, "error", err)
+		logsafeError("packages: reload after an undo changed agents failed", "agent_ids", ids, "error", err)
+		if len(ids) == 0 {
+			return packageUndoReloadFailedMessage
+		}
 		return agentDeleteActivationFailedMessage
 	case !confirmed:
+		if len(ids) == 0 {
+			return packageUndoReloadFailedMessage
+		}
 		return agentDeleteActivationUnconfirmedMessage
 	}
 	return ""
@@ -956,6 +969,9 @@ const (
 	// reload after removing agents failed or was not confirmed (CA ruling
 	// 225); its message is the normal delete's activation message.
 	packageCodeReloadFailed = "reload_failed"
+	// packageUndoReloadFailedMessage is the reload_failed message when the
+	// undo removed no agent but wrote agent records (CA ruling 229).
+	packageUndoReloadFailedMessage = "The undo finished, but Omnipus could not refresh its agent list. Restart Omnipus to see the final state."
 	// packageCodeSkillGrantNotRemoved is the undo answer's warning when the
 	// second grant pass failed (CA ruling 226 point 3); Items are the skills.
 	packageCodeSkillGrantNotRemoved = "skill_grant_not_removed"
