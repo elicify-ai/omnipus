@@ -214,6 +214,12 @@ func replayBootSkillAudit(report skills.SyncReport, l *audit.Logger) error {
 type skillGrantEditor struct {
 	store *agentstore.Store
 	cfg   *config.Config
+	// skip names stored agents RemoveGrant leaves alone. Only a person undo
+	// sets it (packageHost.grantSkip, CA ruling 226): the agents it is about
+	// to remove under its guard keep the grant until their record goes, so
+	// the undo never writes an agent record before checking it. nil for every
+	// other caller.
+	skip map[string]bool
 
 	mu      sync.Mutex
 	changed map[string]map[string]struct{}
@@ -240,6 +246,9 @@ func (e *skillGrantEditor) RemoveGrant(name string) error {
 	}
 	var errs []error
 	for _, a := range agents {
+		if e.skip[a.ID] {
+			continue
+		}
 		changed, err := e.store.RemoveSkillGrant(a.ID, name)
 		if err != nil {
 			errs = append(errs, err)

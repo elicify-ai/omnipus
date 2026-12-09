@@ -367,6 +367,16 @@ func (u *packageUndoRun) decide() error {
 		u.decideAgent(g)
 	}
 	u.keepOwnedAgents()
+	// CA ruling 226: the kind pass's skill removal leaves the agents this
+	// undo decided to remove and approved alone; they lose the grant with
+	// their record (secondGrantPass covers any that end up kept).
+	skip := map[string]bool{}
+	for _, g := range u.agents {
+		if g.kept == "" && g.approved != nil {
+			skip[g.base.NewID] = true
+		}
+	}
+	u.host.grantSkip = skip
 	return nil
 }
 
@@ -502,6 +512,69 @@ func (u *packageUndoRun) act() {
 			u.undoAgent(g)
 		}
 	}
+	u.secondGrantPass()
+	u.forgetRemovedAgents()
+}
+
+// secondGrantPass is CA ruling 226 point 3 for the live undo: once every
+// agent was settled, the skills the kind pass removed with the skip list
+// lose their grant from every stored agent, so a kept agent holds no grant
+// to a removed skill. It runs only when the undo is complete: an unfinished
+// one is continued by start-up recovery, which runs its own second pass when
+// it settles, and a write here would move the revision of an agent still to
+// be removed. A failure is one answer warning (skill_grant_not_removed).
+func (u *packageUndoRun) secondGrantPass() {
+	if u.stopped || len(u.errs) > 0 {
+		return
+	}
+	if failed := u.host.removeSkippedGrants(); len(failed) > 0 {
+		u.warnings = append(u.warnings, packageWarning{Code: packageCodeSkillGrantNotRemoved,
+			Message: packageUndoSkillGrantMessage, Items: failed})
+	}
+}
+
+// forgetRemovedAgents is CA ruling 223 for the live undo: after an undo that
+// removed at least one agent, the same steps the normal delete runs
+// (rest_agents.go, deleteAgent): each removed agent's allowances end, the
+// roster check is told the shrink is intended, and the gateway reloads once
+// for the whole undo. A failed or unconfirmed reload is logged at Error and
+// is the answer's one reload_failed warning (CA ruling 225), never a
+// different status; the agents stay removed.
+func (u *packageUndoRun) forgetRemovedAgents() {
+	ids := make([]string, 0, len(u.removed))
+	for _, row := range u.removed {
+		if row.NewId != nil {
+			ids = append(ids, *row.NewId)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if msg := reloadAfterAgentsRemoved(u.a, ids); msg != "" {
+		logsafeError("packages: undo removed agents but the gateway reload did not activate", "staging_id", u.id,
+			"agent_ids", ids, "message", msg)
+		u.warnings = append(u.warnings, packageWarning{Code: packageCodeReloadFailed, Message: msg})
+	}
+}
+
+// reloadAfterAgentsRemoved runs the normal delete's steps after agents ids
+// were removed from storage (EndAgentAllowances each, forgetRosterBaseline,
+// one triggerReloadAndWaitOutcome) and returns "" when the reload confirmed,
+// otherwise the normal delete's activation message for that outcome.
+func reloadAfterAgentsRemoved(a *restAPI, ids []string) string {
+	for _, id := range ids {
+		a.agentLoop.EndAgentAllowances(id)
+	}
+	forgetRosterBaseline(a.homePath)
+	confirmed, err := a.triggerReloadAndWaitOutcome()
+	switch {
+	case err != nil:
+		logsafeError("packages: reload after removing agents failed", "agent_ids", ids, "error", err)
+		return agentDeleteActivationFailedMessage
+	case !confirmed:
+		return agentDeleteActivationUnconfirmedMessage
+	}
+	return ""
 }
 
 func (u *packageUndoRun) fail(step, ref, agentID string, err error, leftovers ...string) {
@@ -537,7 +610,11 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 		u.fail(packageUndoStepRemove, g.ref(), id, err)
 		return
 	case errors.Is(err, omnpkg.ErrChangedSinceApproval) || errors.Is(err, agentstore.ErrRevisionConflict):
-		u.settleAgent(g, omnpkg.ErrChangedSinceApproval)
+		if !errors.Is(err, omnpkg.ErrChangedSinceApproval) {
+			// The record's revision moved before the check ran.
+			err = &omnpkg.PartChangedError{Part: packageAgentPart(id, "revision")}
+		}
+		u.settleAgent(g, err)
 		return
 	case err != nil:
 		u.fail(packageUndoStepRemove, g.ref(), id, fmt.Errorf("remove agent %s: %w", id, err), omnpkg.LeftoverAgentRecord)
@@ -557,6 +634,7 @@ func (u *packageUndoRun) settleAgent(g *packageUndoAgent, err error) bool {
 	case err == nil:
 		return false
 	case errors.Is(err, omnpkg.ErrChangedSinceApproval):
+		u.logChangedPart(g, err)
 		g.kept, g.approved = omnpkg.UndoKeptChangedDuringUndo, nil
 		if werr := u.writeJournal(omnpkg.JournalRollingBack, u.loop.UndoMarks()); werr != nil {
 			u.stopped = true
@@ -566,6 +644,31 @@ func (u *packageUndoRun) settleAgent(g *packageUndoAgent, err error) bool {
 		u.fail(packageUndoStepRemove, g.ref(), g.base.NewID, err, omnpkg.LeftoverAgentRecord)
 	}
 	return true
+}
+
+// logChangedPart logs which part kept agent g during the undo (CA ruling 224
+// point 1): the part the guard named, the hash the decision approved and the
+// live one ("absent" when the part is gone, "unreadable" when the parts could
+// not be read). Hashes and timestamps only, never content.
+func (u *packageUndoRun) logChangedPart(g *packageUndoAgent, err error) {
+	var changed *omnpkg.PartChangedError
+	part := ""
+	if errors.As(err, &changed) {
+		part = changed.Part
+	}
+	approved, ok := g.approved[part]
+	if !ok {
+		approved = "absent"
+	}
+	live := "unreadable"
+	if parts, perr := agentUndoParts(u.a.homePath, u.a.deleteCascadeStore(), g.base.NewID, true); perr == nil {
+		live = "absent"
+		if v, found := parts[part]; found {
+			live = v
+		}
+	}
+	logsafeWarn("packages: undo keeps an agent: a part changed during the undo", "staging_id", u.id,
+		"agent_id", g.base.NewID, "part", part, "approved", approved, "live", live)
 }
 
 func (u *packageUndoRun) ownsItems(ref string) bool {
@@ -844,6 +947,15 @@ const (
 	// until the frontend voice check gives the wording, as for the apply.
 	packageUndoAuditOffMessage    = "Auditing is off on this install, so this undo was not written to the audit log."
 	packageUndoAuditFailedMessage = "The undo is complete, but the audit log could not be written."
+
+	// packageCodeReloadFailed is the undo answer's warning when the gateway
+	// reload after removing agents failed or was not confirmed (CA ruling
+	// 225); its message is the normal delete's activation message.
+	packageCodeReloadFailed = "reload_failed"
+	// packageCodeSkillGrantNotRemoved is the undo answer's warning when the
+	// second grant pass failed (CA ruling 226 point 3); Items are the skills.
+	packageCodeSkillGrantNotRemoved = "skill_grant_not_removed"
+	packageUndoSkillGrantMessage    = "The undo removed these skills, but an agent it kept may still list them. Remove them from that agent's skills."
 )
 
 // packageUndoStepIntent is details.failed_step when the undo-intent

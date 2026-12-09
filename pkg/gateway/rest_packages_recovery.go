@@ -86,7 +86,7 @@ func withBootCredentials(store *credentials.Store) bootRecoveryOption {
 func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.Config,
 	hostDeps packageHostDeps, auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
-) {
+) (removedAgents []string) {
 	ops := &packageRecoveryOps{pass: pass, home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
@@ -104,6 +104,7 @@ func recoverImportsWith(ctx context.Context, pass int, home string, cfg *config.
 		slog.Log(ctx, level, "packages: start-up recovery", "pass", pass, "finished", rep.Finished, "rolled_back", rep.RolledBack,
 			"orphans_removed", rep.OrphansRemoved, "failed", rep.Failed)
 	}
+	return ops.removed
 }
 
 // recoverImportsBeforeRoster runs start-up recovery on this gateway's home
@@ -134,7 +135,7 @@ func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
+	removed := recoverImportsWith(ctx, pass, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
 		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
@@ -142,6 +143,17 @@ func (a *restAPI) recoverImportsPass(ctx context.Context, pass int) error {
 		}
 		return nil, errors.New("no live session store")
 	})
+	// CA ruling 223: pass 2 runs after the first roster load, so agents it
+	// removed are still in memory; the normal delete's steps follow, once for
+	// the pass. Pass 1 runs before the roster, which then loads from disk.
+	// The audit entries are already written (lead 07:50Z, no reorder): a
+	// failed or unconfirmed reload is logged at Error.
+	if pass == 2 && len(removed) > 0 {
+		if msg := reloadAfterAgentsRemoved(a, removed); msg != "" {
+			logsafeError("packages: start-up recovery removed agents but the gateway reload did not activate",
+				"pass", pass, "agent_ids", removed, "message", msg)
+		}
+	}
 	return nil
 }
 
@@ -172,6 +184,9 @@ type packageRecoveryOps struct {
 	// sessions returns the one shared session store, for removing an agent an
 	// unfinished import already published (B2A-16).
 	sessions func() (systools.AgentSessionStore, error)
+	// removed are the agents this pass removed (RemoveAgentGuarded,
+	// RemovePublished), for the reload of pass 2 (CA ruling 223).
+	removed []string
 }
 
 var (
@@ -194,7 +209,11 @@ func (o *packageRecoveryOps) RemoveAgentGuarded(agentID, revision string, check 
 	if err != nil {
 		return fmt.Errorf("open the shared session store: %w", err)
 	}
-	return removeAgentGuarded(o.home, store, nil, agentID, revision, check)
+	if err = removeAgentGuarded(o.home, store, nil, agentID, revision, check); err != nil {
+		return err
+	}
+	o.removed = append(o.removed, agentID)
+	return nil
 }
 
 // HostFor is the Host for the undo of the journal in dir (CA ruling 116):
@@ -204,11 +223,62 @@ func (o *packageRecoveryOps) HostFor(dir string) omnpkg.Host {
 	deps.journalDir = dir
 	deps.run = &omnpkg.RunContext{}
 	h := newBootPackageHost(deps)
+	// A journal this cannot read gets no skip list: the grant pass then runs
+	// as before the ruling, and RecoverImports reports the unreadable journal.
+	if j, err := omnpkg.ReadJournal(dir); err == nil && j.UndoPolicy == omnpkg.UndoPerson {
+		h.grantSkip, h.grantSkipped = recoveryGrantSkip(j)
+	}
 	if o.hosts == nil {
 		o.hosts = map[string]*packageHost{}
 	}
 	o.hosts[filepath.Base(dir)] = h
 	return h
+}
+
+// recoveryGrantSkip is CA ruling 226 for start-up recovery of a person
+// undo: the agents recovery will try to remove under the guard (the ones
+// personAgentStep approves: a baseline with parts, no kept agent item and no
+// kept item it owns) are skipped by the skill removal's grant pass, and the
+// skills the undo already removed (undone adds; their grant pass ran before
+// the interruption) join the second pass that Audit runs when the undo is
+// settled.
+func recoveryGrantSkip(j omnpkg.JournalFile) (skip map[string]bool, removedSkills []string) {
+	skip = map[string]bool{}
+	for _, base := range j.AgentBaselines {
+		if base.Parts == nil || recoveryAgentKept(j, base) {
+			continue
+		}
+		skip[base.NewID] = true
+	}
+	for _, it := range j.Items {
+		if it.Kind == omnpkg.ElementTypeSkill && it.Action == omnpkg.ItemActionAdd && it.State == omnpkg.ItemStateUndone {
+			removedSkills = append(removedSkills, it.Target)
+		}
+	}
+	return skip, removedSkills
+}
+
+// recoveryAgentKept reports that the journal already keeps agent base: a
+// kept agent item for it, or a kept item its ref owns (holds_changed_item).
+// The ref is personAgentRef's: agent:<source id>, else agent:<new id>.
+func recoveryAgentKept(j omnpkg.JournalFile, base omnpkg.AgentBaseline) bool {
+	src := j.AgentSources[base.NewID]
+	if src == "" {
+		src = base.SourceID
+	}
+	if src == "" {
+		src = base.NewID
+	}
+	ref := omnpkg.ElementTypeAgent + ":" + src
+	for _, it := range j.Items {
+		if it.State != omnpkg.ItemStateKept {
+			continue
+		}
+		if (it.Kind == omnpkg.ElementTypeAgent && it.Target == base.NewID) || (it.Owner == ref && it.Ref != ref) {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *packageRecoveryOps) store() *agentstore.Store { return agentstore.New(o.home) }
@@ -291,8 +361,11 @@ func (o *packageRecoveryOps) RemovePublished(agentID string) error {
 	if err != nil {
 		return fmt.Errorf("open the shared session store: %w", err)
 	}
-	_, err = removeImportedAgent(o.home, agentID, store, nil)
-	return err
+	if _, err = removeImportedAgent(o.home, agentID, store, nil); err != nil {
+		return err
+	}
+	o.removed = append(o.removed, agentID)
+	return nil
 }
 
 // RemoveImportedFiles is omnpkg.ImportedFilesRemover: an agent an unfinished
@@ -324,13 +397,29 @@ func (o *packageRecoveryOps) PendingIDs() ([]string, error) {
 // in details.leftovers, capped by ListLeftovers, and their full number in
 // details.leftover_count (CA rulings 105, 109, 80). No leftovers add
 // neither key.
+//
+// A person undo settled as rolled_back first runs its second grant pass (CA
+// ruling 226 point 3, removeSkippedGrants); a skill whose grant could not be
+// removed is one more leftover, skill_grant:<slug> (logged at Error). An
+// unsettled journal skips it: the next start continues the undo, and a write
+// now would move the revision of an agent still to be removed.
 func (o *packageRecoveryOps) Audit(outcome, agentID, stagingID, message string, leftovers []string) {
+	if h := o.hosts[stagingID]; h != nil && outcome == string(omnpkg.JournalRolledBack) {
+		for _, slug := range h.removeSkippedGrants() {
+			leftovers = append(leftovers, packageLeftoverSkillGrant+slug)
+		}
+	}
 	listed, count := omnpkg.ListLeftovers(leftovers)
 	err := o.writeAudit(agentID, outcome, stagingID, message, listed, count)
 	if err != nil {
 		slog.Error("packages: audit of a recovered import failed", "agent_id", agentID, "staging_id", stagingID, "error", err)
 	}
 }
+
+// packageLeftoverSkillGrant prefixes the recovery leftover of a removed
+// skill whose grant a kept agent may still hold (CA ruling 80 code-prefix
+// form): skill_grant:<slug>.
+const packageLeftoverSkillGrant = "skill_grant:"
 
 // packageRecoveryAuditWrite writes one recovery audit entry for agentID
 // with the given details (outcome, staging_id, message, and the leftovers
