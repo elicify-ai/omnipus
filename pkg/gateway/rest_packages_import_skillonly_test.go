@@ -120,7 +120,7 @@ func TestPackageImportSkillOnly(t *testing.T) {
 		f.id = preview.StagingId
 		replanned := b8Preview(t, b8Replan(t, f, f.first, "new", nil))
 		require.NotNil(t, replanned.Items)
-		var refs []string
+		refs := make([]string, 0, len(*replanned.Items))
 		for _, row := range *replanned.Items {
 			refs = append(refs, row.Ref)
 		}
