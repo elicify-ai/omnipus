@@ -155,7 +155,7 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 	}
 	for _, want := range expected {
 		stored, readErr := agentstore.New(f.api.homePath).Get(want.ID)
-		require.NoError(t, readErr)                         // HC:59-61: reopen the real store, not a cached roster or fake Host.
+		require.NoError(t, readErr) // HC:59-61: reopen the real store, not a cached roster or fake Host.
 		if want.ID != originals[2].ID {
 			require.NotNil(t, stored.UpdatedAt, "CA232: changed agent %s must have updated_at", want.ID)
 			assert.False(t, stored.UpdatedAt.Before(beforeRemoval), "CA232: agent %s updated_at must not predate grant removal", want.ID)
