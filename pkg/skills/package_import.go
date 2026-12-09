@@ -84,9 +84,9 @@ func ValidatePackageSkill(slug string, instruction []byte, files []PackageSkillF
 	}
 	md.content = instruction
 	entries["SKILL.md"] = md
-	if r := validateState(slug, entries); r != nil {
+	if r := validateState(slug, entries, stagedMetadata); r != nil {
 		file := ""
-		if validateInstruction(slug, instruction) != "" || int64(len(instruction)) > MaxSkillMarkdownBytes {
+		if validateInstructionFor(slug, instruction, stagedMetadata) != "" || int64(len(instruction)) > MaxSkillMarkdownBytes {
 			file = "SKILL.md"
 		} else if big := firstOverFileLimit(entries); big != "" {
 			file = big
@@ -115,7 +115,7 @@ var ErrNameNotRewritable = errors.New("name_not_rewritable")
 // result does not pass, it returns ErrNameNotRewritable.
 func RenameForImport(instruction []byte, slug string) ([]byte, error) {
 	out := rewriteFrontmatterName(instruction, slug)
-	if reason := validateInstruction(slug, out); reason != "" {
+	if reason := validateInstructionFor(slug, out, stagedMetadata); reason != "" {
 		return nil, fmt.Errorf("skill %q: %w: %s", slug, ErrNameNotRewritable, reason)
 	}
 	return out, nil
@@ -398,7 +398,7 @@ func canRestoreDir(dir, slug string) error {
 		md.content = b
 		entries["SKILL.md"] = md
 	}
-	if r := validateState(slug, entries); r != nil {
+	if r := validateState(slug, entries, stagedMetadata); r != nil {
 		return fail("", r.reason)
 	}
 	secrets, r := loadSecrets()
