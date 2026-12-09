@@ -2543,6 +2543,14 @@ jobs:
         run: |
           mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
 
+      - name: Setup Python for the Office inspector tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Office inspector test packages
+        run: bash scripts/office-preview-real/python-test-deps.sh
+
       - name: State which Office preview tests belong to the dedicated job
         run: bash scripts/office-preview-real/notice.sh
 
