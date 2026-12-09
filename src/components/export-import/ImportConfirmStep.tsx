@@ -30,7 +30,7 @@
 // the git history of ImportPasswordPrompt.tsx). A changed plan (plan_digest_mismatch, the replan codes) is
 // refused before any write: the text, a fresh plan, and Import again on purpose.
 import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { isApiError } from '@/lib/api-error'
@@ -38,6 +38,7 @@ import {
   applyPackageImport,
   classifyApplyOutcome,
   hasUnknownPackageCode,
+  invalidateAfterPackageImportChange,
   isSessionRefusal,
   packageErrorMessage,
   packageErrorText,
@@ -154,6 +155,14 @@ export function ImportConfirmStep({
 }: ImportConfirmStepProps) {
   const navigate = useNavigate()
   const openTeam = useOpenTeam()
+  const queryClient = useQueryClient()
+  // A committed import (its answer, or the read-back of a lost one) changes the
+  // Export screen's catalog and agents list: they are refetched, not served
+  // from the 30 s cache (CA ruling, #1094 line 290).
+  const applied = (result: PackageImportResult, wsName: string) => {
+    invalidateAfterPackageImportChange(queryClient)
+    onApplied(result, wsName)
+  }
   const [mode, setMode] = useState<ImportMode>(initialMode ?? 'new')
   // The person's per-item choices (target_choices), one per ref; a new mode drops them.
   const [decisions, setDecisions] = useState<Record<string, PackageImportDecision>>({})
@@ -235,7 +244,7 @@ export function ImportConfirmStep({
         ...(places.length > 0 ? { places } : {}),
       })
     },
-    onSuccess: (result, { wsName }) => onApplied(result, wsName),
+    onSuccess: (result, { wsName }) => applied(result, wsName),
     onError: (err) => {
       const kind = classifyApplyOutcome(err)
       if (kind === 'cleanup_pending') {
@@ -337,7 +346,7 @@ export function ImportConfirmStep({
           workspaceId={workspaceId}
           workspaceName={workspaceName}
           openTeam={openTeam}
-          onApplied={onApplied}
+          onApplied={applied}
           onStartOver={() => {
             clearImportRecord()
             goToFile()
