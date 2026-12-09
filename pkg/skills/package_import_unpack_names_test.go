@@ -47,10 +47,9 @@ func TestUnpackBeforeImageValidSingleFile(t *testing.T) {
 
 // D3-13 requires regular-file entries and the authoring path contract of
 // validateRelPath; skills-spec-r15.md §7.2 requires portable, contained
-// authoring names. The OM-2 brief additionally requires NO residual writes
-// on refusal: the entire parent tree, not just the marker, stays unchanged.
-// This includes removal of the new target itself, even when empty. These
-// assertions deliberately stay red if the caller currently owns cleanup.
+// authoring names. CA ruling 219 permits caller-owned scratch on refusal:
+// only the target folder and earlier valid entries may remain; the refused
+// entry is not created and everything outside the target stays unchanged.
 // The ordered case checks state AFTER return, not absence of transient I/O.
 func TestUnpackBeforeImageRefusalsLeaveParentUnchanged(t *testing.T) {
 	const content = "original file bytes\n"
@@ -106,7 +105,7 @@ func unpackNamesAssertRefusal(t *testing.T, entries []unpackNamesEntry) {
 	}
 	// Keep checking state even when the error assertion fails: a generic
 	// I/O error must not conceal a write outside target.
-	unpackNamesAssertTree(t, parent, before)
+	unpackNamesAssertRefusalTree(t, parent, before, entries)
 	unpackNamesAssertMarker(t, marker)
 }
 
@@ -248,6 +247,34 @@ func unpackNamesSnapshot(t *testing.T, parent string) map[string]unpackNamesTree
 		t.Fatalf("snapshot entire parent tree %q: %v", parent, err)
 	}
 	return tree
+}
+
+// CA ruling 219: the complete parent tree may differ only by caller-owned
+// scratch, containing at most the earlier valid entries, never the refused
+// entry. A duplicate may leave the first file at that name, with its exact
+// original bytes and mode. No other observed entry becomes an expectation.
+func unpackNamesAssertRefusalTree(t *testing.T, parent string, before map[string]unpackNamesTreeEntry, entries []unpackNamesEntry) {
+	t.Helper()
+	got := unpackNamesSnapshot(t, parent)
+	want := make(map[string]unpackNamesTreeEntry, len(before)+len(entries))
+	for name, entry := range before {
+		want[name] = entry
+	}
+	if _, exists := got["target"]; exists {
+		want["target"] = unpackNamesTreeEntry{mode: before["."].mode}
+		// Scratch and each earlier valid file are optional after refusal;
+		// their permitted values come only from the original fixtures.
+		for i := 0; i+1 < len(entries); i++ {
+			entry := entries[i]
+			name := "target/" + entry.name
+			if _, exists := got[name]; exists {
+				want[name] = unpackNamesTreeEntry{mode: before["marker.txt"].mode, body: entry.body}
+			}
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("refusal changed parent beyond allowed scratch: got %#v; want %#v", got, want)
+	}
 }
 
 func unpackNamesAssertTree(t *testing.T, parent string, want map[string]unpackNamesTreeEntry) {
