@@ -818,6 +818,10 @@ func (u *packageUndoRun) answer(w http.ResponseWriter) {
 		list := resizedElems(res.Warnings, len(u.warnings))
 		for i, wn := range u.warnings {
 			list[i].Code, list[i].Message = wn.Code, wn.Message
+			if len(wn.Items) > 0 { // skill_grant_not_removed names its skills (CA 226)
+				items := slices.Clone(wn.Items)
+				list[i].Items = &items
+			}
 		}
 		res.Warnings = &list
 	}
