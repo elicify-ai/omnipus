@@ -1925,6 +1925,9 @@ jobs:
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
+      # Cut check (BASE-19, CA ruling 208): TestBaseNoStubAtCut in pkg/gateway
+      # skips unless this is set, so the CI run at the cut proves no stub remains.
+      OMNIPUS_CUT_CHECK: "1"
       # OPENROUTER_API_KEY is required by tests that boot a real gateway via
       # testutil.StartTestGateway (the test_harness override hook was removed
       # 2026-05-10; tests now hit real OpenRouter for any LLM-driven path).
