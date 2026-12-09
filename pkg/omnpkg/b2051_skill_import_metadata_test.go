@@ -132,3 +132,31 @@ func TestB2051SkillImportNonStringMetadataRefused(t *testing.T) {
 		})
 	}
 }
+
+// CHECK F1: valid nested metadata must not be blamed for an oversize payload.
+func TestB2051SkillImportNestedMetadataOversizeFileRefused(t *testing.T) {
+	const slug = "metadata-notes"
+	const oversizedFile = "big.bin"
+	h := newFakeHost(t)
+	b := newSkillBundle()
+	b.add(slug, map[string]string{
+		"SKILL.md":    b2051ImportMetadataInstruction(`"Imported Notes"`, `"research"`),
+		oversizedFile: strings.Repeat("x", int(skills.MaxSkillFileBytes)+1),
+	})
+
+	kp, err := planSkills(t, h, b)
+	require.Error(t, err, "the bundle must be refused at one byte above the per-file limit")
+	require.Equal(t, &omnpkg.PackageError{
+		Code: omnpkg.CodeInvalidElement,
+		Detail: map[string]string{
+			"element_type": omnpkg.ElementTypeSkill,
+			"element":      slug,
+			"reason":       "too_large",
+			"file":         "omnipus/skills/" + slug + "/" + oversizedFile,
+		},
+	}, err, "the refusal must name the oversize payload, not the valid nested-metadata SKILL.md")
+	require.Empty(t, kp.Items, "the refused bundle must not offer an installation step")
+	require.Empty(t, h.Checkpoints, "refusal must precede any installation checkpoint")
+	_, statErr := os.Stat(skillsDir(h))
+	require.ErrorIs(t, statErr, os.ErrNotExist, "an oversize bundle must leave nothing installed under any slug")
+}
