@@ -296,20 +296,13 @@ func TestPkgCmd_UsageLookupsExitCodes(t *testing.T) {
 		assert.Equal(t, "ws-unknown", applyBody(t, f.last(f.applies).body)["workspace_id"])
 	})
 
-	t.Run("D10 row 14: --mode replace is refused with import_mode_not_available", func(t *testing.T) {
-		f := newFakeGateway(t).withWorkspaces(
-			map[string]any{"id": fixtureResearchWorkspaceID, "name": "Research", "status": "active"},
-		).servePreview(previewBody(t, nil)).
-			scriptApply([]applyReply{{status: 422, body: `{"code":"import_mode_not_available","error":"only new mode is available"}`}}, false)
-		file := defaultImportSetup(t, dir)
-		_, stderr, err := runCommand(t, importCmd(f, Options{Token: "tok"}), "",
-			"import", file, "--workspace", "Research", "--yes", "--mode", "replace")
-		require.Equal(t, 1, exitCodeOf(t, err))
-		assert.Contains(t, stderr, "import_mode_not_available", "FR-030: only new is available")
-		require.NotEmpty(t, f.applies, "the CLI must send the user's mode, not silently rewrite it to new")
-		body := applyBody(t, f.last(f.applies).body)
-		assert.Equal(t, "replace", body["mode"], "the apply request carries the requested mode")
-	})
+	// Brief8 item10 expressly replaces this named obsolete unavailable-mode
+	// pin. B8R-29 now requires both real replan-to-apply command paths.
+	for _, mode := range []string{"replace", "merge"} {
+		t.Run("D10 row 14: --mode "+mode+" replans and applies the exact digest", func(t *testing.T) {
+			b8CLIReplaceMergeFlow(t, mode)
+		})
+	}
 
 	t.Run("damaged package surfaces checksum_mismatch at upload, nothing applied", func(t *testing.T) {
 		f := newFakeGateway(t).servePreviewError(422, "checksum_mismatch", "omnipus/agents/x/SOUL.md changed")

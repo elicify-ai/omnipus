@@ -60,6 +60,12 @@ type agentCreateInput struct {
 	// per-skill values by omnpkg's mapSkillToolPolicy, plus the package's own
 	// per-skill values; Skills & Tools C-21 row). Keys are skill keys of Skills.
 	SkillPolicies map[string]config.ToolPolicy
+	// ImportSkills are the skill slugs a package import installs in its
+	// skill phase before it creates its agents (package import only: the
+	// final slugs of the bundle's own skills, base S7 rename map, spec-b3
+	// B3S-16, CA ruling 179 item 3). The skill check accepts them as if
+	// installed. nil for every other create.
+	ImportSkills map[string]bool
 }
 
 // agentCreateRefusalError is a create-rule refusal. The REST adapter writes it
@@ -178,7 +184,7 @@ func (b *agentCreateBuild) validateCreateFields() (createFields, *agentCreateRef
 	var out createFields
 	// Referential validation: reject unknown skill IDs before doing any work.
 	if b.in.Skills != nil && len(*b.in.Skills) > 0 {
-		if errMsg := b.a.validateSkillIDs(*b.in.Skills); errMsg != "" {
+		if errMsg := b.a.validateSkillIDsWith(*b.in.Skills, b.in.ImportSkills); errMsg != "" {
 			return out, createRefusal(http.StatusBadRequest, errMsg)
 		}
 	}

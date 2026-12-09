@@ -17,12 +17,16 @@ import {
   PACKAGE_TEXT,
   type PackageImportRemovedAgent,
   type PackageImportResult,
+  type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import { StepHeading } from './shared'
 import { MessageList, SecretList, SeveralAgentsNotice } from './ImportPreviewStep'
+import { ItemRows } from './ItemRows'
+import { toItemMessages, toItemRows } from './itemRowsAdapter'
+import { undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
 
 interface ImportResultStepProps {
   result: PackageImportResult
@@ -30,12 +34,23 @@ interface ImportResultStepProps {
   onOpenTeam: () => void
   onImportAnother: () => void
   onOpenChat: (agentId: string) => void
+  /** Starts "Undo this import" (one plain confirm, no password: CA ruling 55). */
+  onUndo?: () => void
 }
 
 type Lookup = 'loading' | 'main' | 'other' | 'failed'
 
-export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAnother, onOpenChat }: ImportResultStepProps) {
+/** Undo is offered while undo_until has not passed (B8R-22, Q139). */
+function undoOffered(undoUntil: string | undefined): undoUntil is string {
+  if (!undoUntil) return false
+  const until = Date.parse(undoUntil)
+  return !Number.isNaN(until) && until > Date.now()
+}
+
+export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAnother, onOpenChat, onUndo }: ImportResultStepProps) {
   const queryClient = useQueryClient()
+  // Every kind is in items (base 2.2); an answer without them keeps the landed form.
+  const items = result.items && result.items.length > 0 ? result.items : undefined
   const several = result.created.length > 1
   // The chat action and its lookup belong to a one-agent import only.
   const created = several ? undefined : result.created[0]
@@ -93,8 +108,22 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
           <CalloutDescription>{result.activation_message}</CalloutDescription>
         </Callout>
       )}
-      {result.warnings.length > 0 && <MessageList rows={result.warnings} />}
+      {items ? (
+        <ItemRows status="ready" tense="done" rows={toItemRows(items, 'done')} warnings={toItemMessages(result.warnings)} />
+      ) : (
+        result.warnings.length > 0 && <MessageList rows={result.warnings} />
+      )}
       <SecretList secrets={result.needs_secrets} />
+      {onUndo && undoOffered(result.undo_until) && (
+        <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-3)]">
+          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+            {undoUntilText(result.undo_until)}
+          </p>
+          <Button variant="outline" onClick={onUndo}>
+            Undo this import
+          </Button>
+        </div>
+      )}
       {active && lookup === 'failed' && (
         <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Open it from the Team.</p>
       )}
@@ -183,6 +212,34 @@ export function ImportUndoneResult({ removed, onStartOver }: ImportUndoneResultP
       )}
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button onClick={onStartOver}>Start over</Button>
+      </div>
+    </section>
+  )
+}
+
+interface ImportUndoOutcomeProps {
+  result: PackageImportUndoResult
+  onStartOver: () => void
+}
+
+/**
+ * The outcome of "Undo this import" (B8R-27): what was put back, every kept
+ * item named (never hidden), and the removed and restored rows. Focus goes to
+ * the heading.
+ */
+export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProps) {
+  const kept = result.kept_items.map((item) => item.name)
+  return (
+    <section className="flex flex-col gap-[var(--space-3)]">
+      <StepHeading>Import undone</StepHeading>
+      <Callout variant={kept.length > 0 ? 'warning' : 'info'}>
+        <CalloutDescription>{undoOutcomeText(result.removed_items.length, kept)}</CalloutDescription>
+      </Callout>
+      {result.removed_items.length > 0 && (
+        <ItemRows status="ready" tense="done" rows={toItemRows(result.removed_items, 'done')} />
+      )}
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button onClick={onStartOver}>{ITEM_ROWS_TEXT.startOver}</Button>
       </div>
     </section>
   )

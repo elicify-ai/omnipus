@@ -288,6 +288,13 @@ func (a *restAPI) installedSkillIDs() map[string]struct{} {
 // (to avoid false rejections in environments where the skills directory hasn't
 // been populated yet — the agent loop's runtime filter is the final gate).
 func (a *restAPI) validateSkillIDs(ids []string) string {
+	return a.validateSkillIDsWith(ids, nil)
+}
+
+// validateSkillIDsWith is validateSkillIDs that also accepts the slugs in
+// pending: skills a package import installs before it creates the agent
+// (agentCreateInput.ImportSkills). A nil pending is validateSkillIDs.
+func (a *restAPI) validateSkillIDsWith(ids []string, pending map[string]bool) string {
 	if len(ids) == 0 {
 		return ""
 	}
@@ -299,7 +306,7 @@ func (a *restAPI) validateSkillIDs(ids []string) string {
 		return ""
 	}
 	for _, id := range ids {
-		if _, ok := installed[id]; !ok {
+		if _, ok := installed[id]; !ok && !pending[id] {
 			return fmt.Sprintf("unknown skill id: %q", id)
 		}
 	}

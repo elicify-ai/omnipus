@@ -1,163 +1,165 @@
-// ExportDownloadStep — the bundle download (spec "Export · Download").
+// ExportDownloadStep — the export's last screen (#1094, spec-base Part 3
+// "Download step", BASE-24, K27; wireframe v2 screen 3; FE1's plan D1 = A).
 //
-// On arrival it re-reads the review straight from the server (never a cached
-// copy): a review the server no longer holds goes back to Choose with the
-// expired notice and sends no export. Otherwise one export request — never
-// resent (retry off here, both transport replay layers off in the client) —
-// and the browser saves the returned bundle. "Download again" saves the bytes
-// already held; it sends nothing.
-import { useEffect, useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import {
-  exportPackage,
-  getPackageExportPlan,
-  isSessionRefusal,
-  packageErrorMessage,
-  PACKAGE_TEXT,
-  refreshSession,
-  type PackageDownload,
-} from '@/lib/api/packages'
+// The pick screen has already made the plan (createPackageExportPlan with the
+// person's choice). This step reads that plan once to show its file name, its
+// size estimate and what is left out, then offers a plain link to
+// GET /packages/export/plan/{plan_id}/file that opens in a new tab: no
+// `download` attribute, no scripted fetch, no copy of the file in the page.
+// The server streams the file and answers 409 plan_stale before any byte when
+// the plan is unknown, expired or changed. A plan that is gone, stale or past
+// its expiry time, and the Change choice button, all lead back to the pick
+// screen through onStale (the parent keeps the ticks).
+import { useEffect, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { isApiError } from '@/lib/api'
+import type { PackageExportPlan } from '@/lib/api/generated/openapi-types'
+import { exportPlanFileUrl, getPackageExportPlan, packageErrorMessage } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
-import { Callout, CalloutDescription } from '@/components/ui/callout'
+import { QueryErrorState } from '@/components/ui/query-error-state'
 import { Spinner } from '@/components/ui/spinner'
-import { BusyNotice, formatBytes, StepHeading } from './shared'
-import { isPlanGone } from './ExportReviewStep'
+import { BusyNotice, StepHeading } from './shared'
+import { sizeText } from './importErrors'
 
-/** Hands the bundle to the browser's download (an object URL on a temporary link). */
-function saveBundle(download: PackageDownload): void {
-  if (typeof URL.createObjectURL !== 'function') return
-  const url = URL.createObjectURL(download.blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = download.fileName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
-}
+const bodyText = 'text-[length:var(--type-body-compact-size)]'
 
-/**
- * The agents to export: every agent the review lists, in the order they were
- * chosen when that order names exactly the reviewed agents, otherwise in the
- * review's own order (a reload keeps only the review, not the chosen order).
- */
-function exportIds(reviewed: string[], chosenIds: string[] | undefined): string[] {
-  if (!chosenIds || chosenIds.length !== reviewed.length || new Set(chosenIds).size !== chosenIds.length) {
-    return reviewed
-  }
-  const reviewedSet = new Set(reviewed)
-  return chosenIds.every((id) => reviewedSet.has(id)) ? chosenIds : reviewed
-}
-
-interface ExportDownloadStepProps {
+interface ExportDownloadStepProps { // not-wire-format: React props
+  /** The plan the pick screen made with createPackageExportPlan. */
   planId: string
-  /** The agents chosen on Choose, in chosen order (absent after a reload). */
-  chosenIds?: string[]
-  onBackToReview: () => void
-  onExpired: () => void
+  /** Back to the pick screen: the plan is stale, expired or gone, or the person pressed Change choice. */
+  onStale: () => void
   onExportAnother: () => void
   onDone: () => void
 }
 
-type Phase = 'checking' | 'creating' | 'saved' | 'failed'
+/** The plan can no longer be downloaded: the server no longer holds it (404) or says it is stale (409). */
+function isPlanUnusable(err: unknown): boolean {
+  return isApiError(err) && (err.status === 404 || err.code === 'plan_stale')
+}
 
-export function ExportDownloadStep({ planId, chosenIds, onBackToReview, onExpired, onExportAnother, onDone }: ExportDownloadStepProps) {
-  const [phase, setPhase] = useState<Phase>('checking')
-  const [errorText, setErrorText] = useState<string | null>(null)
-  const started = useRef(false)
-  // Tracks mounting apart from the one-shot start, so StrictMode's
-  // mount-unmount-mount keeps the answer of the single request.
-  const mounted = useRef(false)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
+/** True when the plan's own expiry time has passed on this clock. */
+function planExpired(plan: PackageExportPlan): boolean {
+  const expires = Date.parse(plan.expires_at)
+  return Number.isNaN(expires) || Date.now() >= expires
+}
 
-  const exportMutation = useMutation({
-    mutationFn: (agentIds: string[]) => exportPackage(agentIds),
-    retry: false,
-    onSuccess: (download) => {
-      setPhase('saved')
-      saveBundle(download)
-    },
-    onError: (err) => {
-      setPhase('failed')
-      if (isSessionRefusal(err)) {
-        setErrorText(PACKAGE_TEXT.sessionExport)
-        void refreshSession()
-      } else {
-        setErrorText(packageErrorMessage(err, 'export'))
-      }
-    },
-  })
-  const { mutate } = exportMutation
-
-  useEffect(() => {
-    if (started.current) return
-    started.current = true
-    getPackageExportPlan(planId).then(
-      (plan) => {
-        if (!mounted.current) return
-        const reviewed = plan.elements.map((element) => element.source_id)
-        if (reviewed.length === 0) {
-          onExpired()
-          return
-        }
-        setPhase('creating')
-        mutate(exportIds(reviewed, chosenIds))
-      },
-      (err: unknown) => {
-        if (!mounted.current) return
-        if (isPlanGone(err)) {
-          onExpired()
-          return
-        }
-        setPhase('failed')
-        setErrorText(packageErrorMessage(err, 'export'))
-      },
-    )
-    // One re-read and one export per arrival at this step.
-  }, [])
-
-  const download = exportMutation.data
-
+/** "Left out of the file": the server's own messages, in its order, with the names concerned. */
+function LeftOutBox({ rows }: { rows: PackageExportPlan['left_out'] }) {
+  if (rows.length === 0) return null
   return (
-    <section className="flex flex-col gap-[var(--space-3)]">
-      <StepHeading>Download</StepHeading>
-      {(phase === 'checking' || phase === 'creating') && (
-        <div className="flex items-center gap-[var(--space-2)]">
+    <section
+      aria-labelledby="export-left-out-heading"
+      className="flex flex-col gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-4)]"
+    >
+      <h3 id="export-left-out-heading" className={`${bodyText} font-medium text-[var(--color-secondary)]`}>
+        Left out of the file
+      </h3>
+      <ul className="flex list-disc flex-col gap-[var(--space-2)] pl-[var(--space-4)]">
+        {rows.map((row, index) => (
+          <li key={`${row.type}-${row.reason}-${row.ref ?? row.source_id ?? ''}-${index}`} data-testid="left-out-row" className={bodyText}>
+            <span>{row.message}</span>
+            {row.items && row.items.length > 0 && (
+              <ul className="mt-[var(--space-1)] flex flex-wrap gap-[var(--space-2)]">
+                {row.items.map((item) => (
+                  <li key={item} className="text-[var(--color-muted)]">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function ExportDownloadStep({ planId, onStale, onExportAnother, onDone }: ExportDownloadStepProps) {
+  const query = useQuery({
+    queryKey: ['package-export-plan', planId],
+    queryFn: () => getPackageExportPlan(planId),
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+
+  const plan = query.data
+  const unusable = (query.isError && isPlanUnusable(query.error)) || (plan !== undefined && planExpired(plan))
+  // onStale once per plan, never on every render.
+  const leftFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (unusable && leftFor.current !== planId) {
+      leftFor.current = planId
+      onStale()
+    }
+  }, [unusable, planId, onStale])
+
+  if (unusable) return null
+
+  if (query.isPending) {
+    return (
+      <section className="flex flex-col gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-4)]">
+        <div role="status" className="flex items-center gap-[var(--space-2)]">
           <Spinner decorative />
-          <BusyNotice>{phase === 'checking' ? 'Checking the review…' : 'Creating the bundle…'}</BusyNotice>
+          <BusyNotice>Preparing your file…</BusyNotice>
         </div>
-      )}
-      {phase === 'saved' && download && (
-        <>
-          <Callout variant="success">
-            <CalloutDescription>{`Saved ${download.fileName} (${formatBytes(download.blob.size)}).`}</CalloutDescription>
-          </Callout>
-          <div className="flex flex-wrap gap-[var(--space-2)]">
-            <Button variant="outline" onClick={() => saveBundle(download)}>
-              Download again
-            </Button>
-            <Button variant="outline" onClick={onExportAnother}>
-              Export another
-            </Button>
-            <Button onClick={onDone}>Done</Button>
-          </div>
-        </>
-      )}
-      {phase === 'failed' && (
-        <>
-          <Callout variant="error">
-            <CalloutDescription>{errorText}</CalloutDescription>
-          </Callout>
-          <div className="flex flex-wrap gap-[var(--space-2)]">
-            <Button onClick={onBackToReview}>Back to review</Button>
-          </div>
-        </>
-      )}
+        <p className={`${bodyText} text-[var(--color-muted)]`}>
+          A large file can take a few minutes before your browser shows the download.
+        </p>
+      </section>
+    )
+  }
+
+  if (query.isError) {
+    return (
+      <section className="flex flex-col gap-[var(--space-3)]">
+        <QueryErrorState
+          layout="fill"
+          message={packageErrorMessage(query.error, 'export', 'read')}
+          onRetry={() => void query.refetch()}
+          testId="export-download-error"
+        />
+        <div className="flex flex-wrap gap-[var(--space-2)]">
+          <Button variant="outline" onClick={onStale}>
+            Change choice
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
+  // Neither pending nor failed: the query holds the plan.
+  if (plan === undefined) return null
+  const size = plan.size_estimate_bytes
+  return (
+    <section className="flex flex-col gap-[var(--space-4)]">
+      <div className="flex flex-col gap-[var(--space-1)]">
+        <StepHeading>Your file is ready</StepHeading>
+        <p className={`${bodyText} text-[var(--color-muted)]`}>
+          {typeof size === 'number' ? `${plan.file_name} · about ${sizeText(size)}` : plan.file_name}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button asChild>
+          <a href={exportPlanFileUrl(planId)} target="_blank" rel="noopener noreferrer">
+            Download file
+          </a>
+        </Button>
+        <Button variant="outline" onClick={onStale}>
+          Change choice
+        </Button>
+      </div>
+      <LeftOutBox rows={plan.left_out} />
+      <p className={`${bodyText} text-[var(--color-muted)]`}>
+        If nothing appears in your browser's download list after a few minutes, press Download file again.
+      </p>
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button variant="ghost" onClick={onExportAnother}>
+          Export another
+        </Button>
+        <Button variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+      </div>
     </section>
   )
 }

@@ -69,7 +69,7 @@
  * killed in a scratch clone).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
@@ -79,6 +79,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SETTINGS_SEARCH_INDEX, sectionInfo, type SettingsSectionId } from '@/components/settings/settingsSections'
 import type { IntegrationProvidersResponse } from '@/lib/api/generated/openapi-types'
+import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 // The REAL stylesheet the SPA ships, read from disk: vitest's `?raw` returns
 // '' for a .css import, and jsdom computes no CSS — the stylesheet-side
@@ -423,6 +424,7 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'keep-chat-history-for': ['Keep chat history for'],
   'keep-memory-for': ['Keep memory for'],
   'clear-all-chat-history': ['Clear all chat history'],
+  'backup-and-restore': ['Back up everything', 'Restore from a backup'], // #1094 B7S-01: the group's two buttons
   version: ['Version'],
 }
 
@@ -505,6 +507,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'keep-chat-history-for': 'control', // row 61: number field
   'keep-memory-for': 'control', // row 73: number field
   'clear-all-chat-history': 'control', // row 64 + badge corrections: the button
+  'backup-and-restore': 'control', // #1094 B7S-01: Back up everything, Restore from a backup
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
   'connected-programs': 'heading', // S1: Connected programs
@@ -1626,11 +1629,15 @@ function framesChangeVisibleProperty(body: string): boolean {
 
 beforeEach(() => {
   window.localStorage.setItem('omnipus_auth_username', 'row-jump-tester')
+  // The self-hosted edition, where every indexed row exists (Backup and
+  // restore is local-only, #1094 B7S-02); reset after each test.
+  rememberIdentityMode('local')
   stubMatchMedia(false)
   // jsdom does not implement scrollIntoView; the stub witnesses FR-075's
   // "the row scrolls into view" (which row it ran on is asserted per test).
   Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView
 })
+afterEach(() => rememberIdentityMode(undefined))
 
 describe('FR-075 witness metadata (CHECK R11-01)', () => {
   it('every WITNESS_PHRASES key has a WITNESS_KINDS entry', () => {
@@ -1894,6 +1901,37 @@ describe('FR-075 reach — every setting the search index names is reachable and
       await rowFor(
         entry.row,
         `RED (FR-075): the setting row the index names for "${entry.label}" (${entry.row}) must be reachable — the row must render in its opened section`,
+      ),
+      { entryRowId: entry.row, queryClient },
+    )
+  }, 20_000)
+})
+
+// The same reach outside the self-hosted edition (#1094 FE2, integrity pass
+// C1): the sweep above runs in the local edition, so a row that breaks only
+// in the platform edition, or while the edition is not yet known, would pass
+// there. Every indexed row except Backup and restore (local-only, B7S-02;
+// search does not offer it there) must be reached and marked the same way.
+// Additive: the cases above are unchanged.
+const ROW_ENTRIES_OUTSIDE_LOCAL = ROW_ENTRIES.filter((e) => e.row !== 'backup-and-restore')
+
+describe.each([
+  ['the platform edition', 'platform'],
+  ['an edition not yet known', undefined],
+] as const)('FR-075 reach in %s — every indexed row but Backup and restore is reachable and marks exactly its row', (_edition, mode) => {
+  beforeEach(() => rememberIdentityMode(mode))
+
+  it.each(ROW_ENTRIES_OUTSIDE_LOCAL)('search reaches "$label" and marks exactly that row', async (entry) => {
+    const queryClient = await openSettings()
+    await jumpViaEntry(entry.label)
+    expect(
+      await screen.findByRole('heading', { name: sectionInfo(entry.section).label, level: 2 }),
+      `FR-075: the search result for "${entry.label}" must open its own section (${sectionInfo(entry.section).label})`,
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        entry.row,
+        `RED (FR-075): the setting row the index names for "${entry.label}" (${entry.row}) must be reachable outside the self-hosted edition — the row must render in its opened section`,
       ),
       { entryRowId: entry.row, queryClient },
     )

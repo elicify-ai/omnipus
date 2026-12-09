@@ -25,8 +25,8 @@ func TestPackagesS1b_UnknownElementsSkippedOnlyAfterUniversalChecks(t *testing.T
 		schema       int
 		unknownFirst bool
 	}{
-		{"skill after agent", "skill", 1, false},
-		{"skill before agent", "skill", 1, true},
+		{"skill after agent", "future-widget", 1, false},
+		{"skill before agent", "future-widget", 1, true},
 		{"opaque future type and schema before agent", "future-widget", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,8 +65,7 @@ func TestPackagesS1b_UnknownElementsSkippedOnlyAfterUniversalChecks(t *testing.T
 			assert.Empty(t, skipped, "not a corrupted entity disguised as a skipped element")
 			require.Len(t, agents, 1, "only the supported agent is created")
 			assert.Equal(t, res.Created[0].NewId, agents[0].ID)
-			_, err = os.Stat(filepath.Join(api.homePath, "backups", ".staging", prev.StagingId))
-			assert.ErrorIs(t, err, os.ErrNotExist, "success removes staging including unknown files")
+			requireRetainedStaging(t, api.homePath, prev.StagingId)
 			_, err = os.Stat(filepath.Join(api.homePath, filepath.FromSlash(s1bOpaquePath)))
 			assert.ErrorIs(t, err, os.ErrNotExist, "unknown skill must not be installed")
 			s1bRequireNoOpaquePayload(t, api.homePath)

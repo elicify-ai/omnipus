@@ -23,10 +23,15 @@ import {
   PackageImportResult as PackageImportResultSchema,
   PackageExportPlan as PackageExportPlanSchema,
   PackageImportUndoneDetails as PackageImportUndoneDetailsSchema,
+  PackageImportUndoResult as PackageImportUndoResultSchema,
+  PackageImportState as PackageImportStateSchema,
+  PackageImportList as PackageImportListSchema,
+  PackageCatalog as PackageCatalogSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
-import { request, requestResponse, type RequestOptions } from './http'
+import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
+import { importErrorText } from '@/components/export-import/importErrors'
 
 export type {
   PackageImportPreview,
@@ -69,7 +74,7 @@ const DAMAGED = 'This bundle is damaged: a file does not match its record. Expor
 const UNSAFE = 'This bundle contains something unsafe and was refused.'
 const NOTHING_IMPORTABLE = 'This bundle contains nothing this version can import.'
 
-export const packageErrorText: Record<string, string> = {
+export const packageBaseErrorText: Record<string, string> = {
   not_a_package: 'This file is not an Omnipus bundle.',
   package_too_new: 'This bundle was made by a newer Omnipus. Update this install to import it.',
   element_schema_too_new: 'Part of this bundle was made by a newer Omnipus. Update this install to import it.',
@@ -80,7 +85,7 @@ export const packageErrorText: Record<string, string> = {
   unsafe_entry_type: UNSAFE,
   no_supported_element: NOTHING_IMPORTABLE,
   element_type_not_supported: NOTHING_IMPORTABLE,
-  too_many_agents: 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.',
+  too_many_agents: 'This bundle holds more than 500 agents. This version imports up to 500 agents per bundle.',
   invalid_element: 'The agent in this bundle is not valid.',
   external_worker_not_supported_yet: 'Third-party workers cannot be exported or imported yet.',
   too_many_staged_imports:
@@ -96,10 +101,15 @@ export const packageErrorText: Record<string, string> = {
   core_agent_not_exportable: 'Built-in agents are on every install and cannot be exported.',
   agent_prompt_missing: 'This agent has no prompt, so it cannot be exported.',
   agent_not_found: 'This agent no longer exists.',
-  export_selection_invalid: 'Choose between 1 and 50 agents.',
+  export_selection_invalid: 'Choose between 1 and 500 agents.',
   plan_not_found: 'The review expired. Check your choice and review again.',
   audit_failed: 'The export was stopped because the audit log could not be written. Nothing was downloaded.',
 }
+
+// One table per code (lead, 3 Dec): the landing 1 import texts live in
+// importErrors.ts (FE2) and are spread in here; the base table and those
+// texts share no code. importErrors.ts never imports this file.
+export const packageErrorText: Record<string, string> = { ...packageBaseErrorText, ...importErrorText }
 
 /** Texts the wizard shows for answers that carry no package code (spec "UI text for codes"). */
 export const PACKAGE_TEXT = {
@@ -107,14 +117,15 @@ export const PACKAGE_TEXT = {
     'Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again.',
   unknownUpload:
     'Omnipus did not confirm the upload. Choose the file again. If the upload did arrive, it can no longer be used after 30 minutes, and Omnipus will try to remove its temporary files at a later upload.',
-  unknownApply:
-    'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.',
   applyTooLarge: 'Omnipus refused the request as too large. Nothing was imported. Select Import again.',
   sessionApply: 'Your session needed refreshing. Nothing was imported. Select Import again.',
   sessionExport: 'Your session needed refreshing. Nothing was downloaded. Select Download again.',
   sessionUpload: 'Your session needed refreshing. Choose the file again.',
   sessionCancel: 'Your session needed refreshing. Select Cancel again.',
   readFailed: 'Omnipus could not be reached. Check the connection and try again.',
+  // CA ruling 128: the Outcome-unknown text after an Import answer with an
+  // unknown code; it follows the first sentence (packageServerErrorText).
+  importMayHaveFinished: 'The import may have finished: check the workspace Team before importing again.',
   // B2 (several agents per bundle): shown only when more than one agent is imported.
   addedOneAfterAnother:
     'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
@@ -205,10 +216,17 @@ function errorBodyParts(err: ApiError): ErrorBodyParts {
   return out
 }
 
-/** The UI text for a failed package or list call (spec "UI text for codes"). */
-export function packageErrorMessage(err: unknown, side: 'import' | 'export'): string {
+/**
+ * The UI text for a failed package or list call (spec "UI text for codes").
+ * `step: 'read'` marks a read (the review read): an answer with no code there
+ * proves nothing about who answered (often a proxy), so it shows the
+ * read-failed text, never the raw body (CA rulings 132 and 192; B1 line 633).
+ * Other steps keep their own handling of an uncoded answer.
+ */
+export function packageErrorMessage(err: unknown, side: 'import' | 'export', step?: 'read'): string {
   if (!isApiError(err)) return PACKAGE_TEXT.readFailed
   if (err.status === 0) return PACKAGE_TEXT.readFailed
+  if (step === 'read' && !err.code) return PACKAGE_TEXT.readFailed
   const parts = errorBodyParts(err)
   return packageErrorTextFor(err.code ?? '', parts.error ?? err.userMessage, {
     side,
@@ -217,6 +235,48 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export'): st
     check: parts.check,
     sizeBytes: parts.sizeBytes,
   })
+}
+
+/**
+ * The first sentence for an answer with an unknown code and no text of its own
+ * (CA ruling 128): the status number is always shown, never an empty message.
+ * The one place this wording lives; the voice check changes it here.
+ */
+export function unexplainedAnswerText(status: number): string {
+  return `Omnipus answered with an error it did not explain (status ${status}).`
+}
+
+// Codes packageErrorTextFor answers with its own text (the table plus the
+// three codes whose text it builds).
+const BUILT_TEXT_CODES: readonly string[] = ['element_not_creatable', 'agent_file_unreadable', 'export_too_large']
+
+/**
+ * True when the answer's body carried a code this client does not know
+ * (CA rulings 128 and 132): the code, not the status, decides. An answer with
+ * no code (a proxy 502/503/504, the uncoded 503) is false and stays in the
+ * Unknown class.
+ */
+export function hasUnknownPackageCode(err: unknown): boolean {
+  if (!isApiError(err) || err.status === 0 || !err.code) return false
+  if (BUILT_TEXT_CODES.includes(err.code)) return false
+  return !Object.prototype.hasOwnProperty.call(packageErrorText, err.code)
+}
+
+/**
+ * The text for an error answer the server actually sent, by the client map
+ * (FR-029: a code in the UI text table gets its text, an unknown code gets the
+ * server's `error` text). An answer with an unknown code and no `error` text
+ * gets unexplainedAnswerText (CA ruling 128): it proves nothing, so the
+ * sentence claims no outcome. Undefined when the answer carried no `error`
+ * text and no unknown code (network failure, abort, an uncoded or unreadable
+ * body; CA ruling 132), so a screen never shows a guessed reason.
+ */
+export function packageServerErrorText(err: unknown, side: 'import' | 'export'): string | undefined {
+  if (!isApiError(err) || err.status === 0) return undefined
+  const serverText = errorBodyParts(err).error
+  if (serverText) return packageErrorMessage(err, side)
+  if (!hasUnknownPackageCode(err)) return undefined
+  return unexplainedAnswerText(err.status)
 }
 
 /**
@@ -280,8 +340,16 @@ export type ApplyOutcomeClass = 'known_refusal' | 'cleanup_pending' | 'unknown'
 
 const APPLY_KNOWN_CODES: Record<number, readonly string[]> = {
   404: ['staging_not_found', 'workspace_not_found'],
-  409: ['import_in_progress', 'name_suffix_exhausted', 'default_workspace_missing'],
+  409: [
+    'import_in_progress',
+    'name_suffix_exhausted',
+    'default_workspace_missing',
+    'staging_busy',
+    'plan_digest_mismatch',
+    'target_changed',
+  ],
   500: ['import_rolled_back'],
+  507: ['insufficient_disk'],
 }
 
 export function classifyApplyOutcome(err: unknown): ApplyOutcomeClass {
@@ -363,13 +431,15 @@ export async function uploadPackageImport(file: File): Promise<PackageImportPrev
   )
 }
 
-export async function applyPackageImport(
-  stagingId: string,
-  body: PackageImportApplyRequest,
-): Promise<PackageImportResult> {
+// Replace and Merge send the preview's plan_digest in the body (D8-4). No
+// password token: CA ruling 55 removed the password step from the page.
+export async function applyPackageImport(stagingId: string, body: PackageImportApplyRequest): Promise<PackageImportResult> {
   return request<PackageImportResult>(
     `/packages/import/${encodeURIComponent(stagingId)}/apply`,
-    { method: 'POST', body: JSON.stringify(body) },
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
     PackageImportResultSchema as ZodType<PackageImportResult>,
     undefined,
     NO_REPLAY,
@@ -395,4 +465,118 @@ export function fileNameFromDisposition(header: string | null): string {
     if (plain && plain[1].trim() !== '') return plain[1].trim()
   }
   return 'agent.omnpkg'
+}
+
+// ---------------------------------------------------------------------------
+// Landing 1 (epic #1094, base r7 2.3): replan, apply consent, undo, readback
+// and the sorting of their answers.
+// ---------------------------------------------------------------------------
+
+export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
+export type PackageImportDecision = components['schemas']['PackageImportDecision']
+export type PackageImportState = components['schemas']['PackageImportState']
+export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
+export type PackageImportList = components['schemas']['PackageImportList']
+export type PackageImportSummary = components['schemas']['PackageImportSummary']
+export type PackageCatalog = components['schemas']['PackageCatalog']
+
+/** GET /packages/catalog (base 2.1, I32): what can be exported here, by kind, with the Include options. */
+export async function getPackageCatalog(): Promise<PackageCatalog> {
+  return request<PackageCatalog>('/packages/catalog', undefined, PackageCatalogSchema as ZodType<PackageCatalog>)
+}
+
+/**
+ * The plain download link of a reviewed plan, GET /packages/export/plan/{plan_id}/file
+ * (BASE-24, K27, B7U-09): the page opens it as a link and never fetches the file itself.
+ */
+export function exportPlanFileUrl(planId: string): string {
+  return `${BASE_URL}/api/v1/packages/export/plan/${encodeURIComponent(planId)}/file`
+}
+
+/**
+ * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
+ * - plan_changed: plan_digest_mismatch; back to Mode with a fresh replan and
+ *   the notice
+ * - replan: plan_digest_required, target_ambiguous, target_not_allowed; back
+ *   to Mode with a fresh replan and the code's text
+ * - undone: target_changed or import_rolled_back; the Result step with what
+ *   was undone
+ * - cleanup_pending: import_rollback_incomplete
+ * - refused: any other known refusal before a write (B1 rules)
+ * - unknown: classifyApplyOutcome found no known answer; never resent
+ */
+export type ApplyAnswerKind = 'replan' | 'plan_changed' | 'undone' | 'cleanup_pending' | 'refused' | 'unknown'
+
+/** The undo answers (B8R-22). `unknown` is read back with GET, never resent. */
+export type UndoAnswerKind = 'refused' | 'cleanup_pending' | 'unknown'
+
+const REPLAN_CODES: readonly string[] = ['plan_digest_required', 'target_ambiguous', 'target_not_allowed']
+const UNDONE_CODES: readonly string[] = ['target_changed', 'import_rolled_back']
+
+export function applyAnswerKind(err: unknown): ApplyAnswerKind {
+  const cls = classifyApplyOutcome(err)
+  if (cls === 'unknown') return 'unknown'
+  if (cls === 'cleanup_pending') return 'cleanup_pending'
+  const code = isApiError(err) ? err.code : undefined
+  if (code === 'plan_digest_mismatch') return 'plan_changed'
+  if (code !== undefined && REPLAN_CODES.includes(code)) return 'replan'
+  if (code !== undefined && UNDONE_CODES.includes(code)) return 'undone'
+  return 'refused'
+}
+
+const UNDO_REFUSED: Record<number, readonly string[]> = {
+  404: ['import_not_found'],
+  409: ['import_in_progress', 'import_already_undone'],
+}
+
+export function undoAnswerKind(err: unknown): UndoAnswerKind {
+  if (!isApiError(err)) return 'unknown'
+  if (err.status === 500 && err.code === 'import_rollback_incomplete') return 'cleanup_pending'
+  if (isSessionRefusal(err)) return 'refused'
+  const codes = UNDO_REFUSED[err.status]
+  if (codes && err.code !== undefined && codes.includes(err.code)) return 'refused'
+  return 'unknown'
+}
+
+/** Re-plans a staged upload for a mode and decisions; writes nothing (I15). */
+export async function replanPackageImport(stagingId: string, body: PackageImportPlanRequest): Promise<PackageImportPreview> {
+  return request<PackageImportPreview>(
+    `/packages/import/${encodeURIComponent(stagingId)}/preview`,
+    { method: 'POST', body: JSON.stringify(body) },
+    PackageImportPreviewSchema as ZodType<PackageImportPreview>,
+    undefined,
+    NO_REPLAY,
+  )
+}
+
+/**
+ * "Undo this import" (Q128): no body and no password token (CA ruling 55).
+ * Never resent; a lost answer is read back with getPackageImport.
+ */
+export async function undoPackageImport(stagingId: string): Promise<PackageImportUndoResult> {
+  return request<PackageImportUndoResult>(
+    `/packages/import/${encodeURIComponent(stagingId)}/undo`,
+    { method: 'POST' },
+    PackageImportUndoResultSchema as ZodType<PackageImportUndoResult>,
+    undefined,
+    NO_REPLAY,
+  )
+}
+
+/**
+ * The imports still inside the 7 days Undo is offered, newest first
+ * (GET /packages/imports, contract 093d3dd87, CA ruling on wireframe Q2).
+ * Writes nothing. The Earlier imports box takes it as its listImports prop.
+ */
+export async function listPackageImports(): Promise<PackageImportList> {
+  return request<PackageImportList>('/packages/imports', undefined, PackageImportListSchema as ZodType<PackageImportList>)
+}
+
+/** The readback of one import (I33): its state and, while committed, undo_until. Writes nothing. */
+export async function getPackageImport(stagingId: string): Promise<PackageImportState> {
+  return request<PackageImportState>(
+    `/packages/import/${encodeURIComponent(stagingId)}`,
+    undefined,
+    PackageImportStateSchema as ZodType<PackageImportState>,
+  )
 }
