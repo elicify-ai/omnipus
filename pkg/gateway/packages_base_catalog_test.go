@@ -229,6 +229,12 @@ func baseCatalogRequireWholeError(t *testing.T, res packageHTTP) {
 // fixtures use their own homes and real environment-backed bearer authentication.
 func TestBaseCatalogT14(t *testing.T) {
 	if os.Getenv(baseCatalogChildEnv) != "1" {
+		baseCatalogChildVerified = false
+		// Register before the executor so removing its call cannot pass silently.
+		// No T14 selection means no guard is registered.
+		t.Cleanup(func() {
+			require.True(t, baseCatalogChildVerified, "T14 isolation executor did not confirm all 30 child PASS witnesses")
+		})
 		baseCatalogRunIsolated(t)
 		return
 	}
