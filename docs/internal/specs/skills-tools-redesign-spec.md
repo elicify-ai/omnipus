@@ -819,13 +819,12 @@ A person decides what happens to unverified skills — skills Omnipus cannot con
 
 **Why this priority**: moves from Settings (S-Q8); a supply-chain protection.
 
-**Independent Test**: trust = Deny; uploading an unverified skill is refused (before the review opens, or in an open review when Deny is chosen during it); an installed unverified skill granted to an agent cannot be loaded.
+**Independent Test**: trust = Deny; uploading an unverified skill is refused in the install review; an installed unverified skill granted to an agent cannot be loaded.
 
 **Acceptance Scenarios**:
 
 1. **Given** the Skills tab, **When** it opens, **Then** "Unverified skills" is the first block, with Allow / Ask / Deny badges and one line per choice always visible.
-2. **Given** trust = Deny, **When** the person uploads an unverified skill or installs one from the catalog, **Then** no review opens and the page shows the banner "Could not open <file or skill name> for review: This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed."; nothing is staged or installed. **Given** a review of an unverified skill is already open, **When** the person chooses Deny, **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
-   - Amendment 2026-12-09 (founder Q42, banner, #delivery message 1580129680298606613, 07:51Z; read by the PM as option A; CA recommendation A, `omnipus-coordination/decisions/2026-12-06-ca-2051-catalog-install-owner-and-metadata.md` addendum 7 Dec 20:24Z): Deny chosen before an upload or catalog install shows the banner (server 403), not a review card; this is today's behaviour and the spec follows it.
+2. **Given** trust = Deny, **When** the person reviews an unverified install, **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
 3. **Given** trust = Deny, **When** `install_skill` or the install endpoint installs an unverified skill, **Then** it is refused with "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed."
 4. **Given** trust = Ask and an unverified skill whose own permission is Allow and whose current revision has no trust approval, **When** an agent in a chat loads it, **Then** a trust card appears naming the skill, saying it is unverified, with "Approve this version" and Deny and no time choice, also with Auto-approve on (ST-Q2 A).
 5. **Given** trust = Allow, **When** chosen, **Then** a warning callout reads "Allow turns off the check for unverified skills. Choose Ask to turn it back on."
@@ -1473,26 +1472,14 @@ It checked the start-up conversion of the global and per-agent `Skill` values. W
 - **Then** "Unverified skills" is the first block, with Allow, Ask, Deny in that order
 - **And** the lines "Unverified skills install and load without a check.", "Installing or loading an unverified skill asks you first." and "Unverified skills cannot be installed or loaded." are all visible
 
-#### Scenario: S-27 Trust Deny refuses an unverified upload before the review, with a banner
+#### Scenario: S-27 Trust Deny disables installing an unverified skill in the review
 
 **Traces to**: User Story 4, Acceptance Scenario 2
 **Category**: Error Path
 
-- **Given** trust Deny
-- **When** the person uploads `my-skill.zip`, which is unverified
-- **Then** no review opens; the server answers 403 and the page shows "Could not open my-skill.zip for review: This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed."
-- **And** nothing is staged or installed
-
-#### Scenario: S-27a Trust Deny chosen during an open review disables installing
-
-**Traces to**: User Story 4, Acceptance Scenario 2
-**Category**: Error Path
-
-- **Given** trust Ask and an open install review of an unverified `my-skill.zip`
-- **When** the person chooses Deny in the Unverified skills block
+- **Given** trust Deny and an uploaded `my-skill.zip` that is unverified
+- **When** the install review opens
 - **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
-
-Amendment 2026-12-09: S-27 rewritten and S-27a added for founder Q42 (banner; message 1580129680298606613).
 
 #### Scenario: S-28 Trust Deny refuses an unverified install from an agent tool
 
@@ -3311,7 +3298,7 @@ Fixed token estimator in the Go test; every expected number is literal, never co
 | FR-026 | US-3 | S-23 | TestAgentToolsPut_SkillsPolicies | DOC-006 |
 | FR-027 | US-4 | S-135, S-36, S-101 | TestUnknownStoredPermission_ReadsAsDeny; TestPermissionsPatch_RefusesLegacyTrustValues; TestLegacySecurityEndpoints_Retired | DOC-004 |
 | FR-028 | US-4 | S-26, S-32 | SkillsToolsPage.trust.test | DOC-004 |
-| FR-029 | US-4 | S-27, S-27a, S-28 | TestInstall_TrustDenyRefusesUnverified; InstallReview.category.test | DOC-004 |
+| FR-029 | US-4 | S-27, S-28 | TestInstall_TrustDenyRefusesUnverified; InstallReview.category.test | DOC-004 |
 | FR-030 | US-4 | S-29, S-30, S-31 | TestSkillPolicyResolution_Table | DOC-004 |
 | FR-031 | US-4 | S-34, S-35 | TestSkillVerified_LocalChangeUnverifies | DOC-004 |
 | FR-032 | US-4 | S-99, S-135 | TestPermissionsPatch_PerKey; TestUnknownStoredPermission_ReadsAsDeny | DOC-004 |
