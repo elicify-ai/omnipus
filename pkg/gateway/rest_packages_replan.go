@@ -86,7 +86,7 @@ func (a *restAPI) handlePackageImportReplan(w http.ResponseWriter, r *http.Reque
 		writePackageErr(w, "replan", fmt.Errorf("replan past its time limit: %w", err))
 		return
 	}
-	prev, err := run.replanPreview()
+	prev, err := run.replanPreview(nil)
 	if err != nil {
 		writePackageErr(w, "replan", err)
 		return
@@ -225,8 +225,9 @@ func (p *packageApplyRun) checkPlanDigest(sent *string) error {
 // replanPreview is the answer of a replan (PackageImportPreview): the
 // upload preview's fields for the same agents, plus the mode, every row with
 // its action and target fields (items), whether a destination workspace is
-// needed and the plan_digest.
-func (p *packageApplyRun) replanPreview() (*gen.PackageImportPreview, error) {
+// needed and the plan_digest. unfinished are the earlier imports that did
+// not finish (the upload's warning; nil for POST …/preview).
+func (p *packageApplyRun) replanPreview(unfinished []omnpkg.UnfinishedImport) (*gen.PackageImportPreview, error) {
 	els := make([]omnpkg.ManifestElement, 0, len(p.agents))
 	plans := make([]*packageAgentPlan, 0, len(p.agents))
 	needsWorkspace := false
@@ -242,7 +243,7 @@ func (p *packageApplyRun) replanPreview() (*gen.PackageImportPreview, error) {
 		// does not have yet.
 		needsWorkspace = true
 	}
-	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, p.kinds.planWarnings(), nil)
+	prev, err := buildPackagePreview(p.manifest, p.stagingID, els, plans, p.kinds.planWarnings(), unfinished)
 	if err != nil {
 		return nil, err
 	}
