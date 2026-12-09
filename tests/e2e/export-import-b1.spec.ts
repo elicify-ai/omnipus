@@ -252,7 +252,7 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       // shared.tsx::useOpenTeam); the panel renders the same member cards as
       // the Team tab (TeamListView's TeamAgentCard).
       await page.getByRole('button', { name: 'Open Team' }).click();
-      await expect(page.getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId(`team-card-${importedId}`).getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
 
       // ── US-3: the sheets — no Export on Mia, Export lands on Choose ticked. ──
       // A member card opens its sheet only through the card's actions menu
