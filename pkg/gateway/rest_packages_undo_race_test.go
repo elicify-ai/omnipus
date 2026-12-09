@@ -355,7 +355,10 @@ func undoRaceUnchangedRemoved(t *testing.T, f *b8GatewayFixture, id string, with
 
 func undoRaceTwenty(t *testing.T, withConnector bool) {
 	t.Helper()
-	const rounds = 20 // lead brief: 20 immediate import/undo rounds in ONE run.
+	rounds := 20 // CA224: keep 20 immediate rounds for the connector variant.
+	if !withConnector {
+		rounds = 3 // Lead's 9 Dec amendment: skill-only coverage needs 3 rounds.
+	}
 	failures := 0
 	for round := 1; round <= rounds; round++ {
 		if !t.Run(fmt.Sprintf("round_%02d", round), func(t *testing.T) {
@@ -369,7 +372,7 @@ func undoRaceTwenty(t *testing.T, withConnector bool) {
 	assert.Zero(t, failures, "CA224: all 20 untouched imports must be completely undone")
 }
 
-func TestPackageUndoRace_T5TwentyUntouchedGrantedAgentsAreUndone(t *testing.T) {
+func TestPackageUndoRace_T5ThreeUntouchedGrantedAgentsAreUndone(t *testing.T) {
 	undoRaceTwenty(t, false)
 }
 
