@@ -128,9 +128,15 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
         <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Open it from the Team.</p>
       )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-        <Button variant="outline" onClick={onOpenTeam}>
-          Open Team
-        </Button>
+        {/* Open Team opens the workspace of the first created (added) agent. A
+            skill-only import, or one that only replaced or merged agents, has no
+            created row (replaced rows carry target_id, no workspace_id), so the
+            button could not work and is hidden (CA ruling 230). */}
+        {result.created[0]?.workspace_id && (
+          <Button variant="outline" onClick={onOpenTeam}>
+            Open Team
+          </Button>
+        )}
         {active && newId && lookup === 'loading' && <Spinner label="Checking the new agent" />}
         {active && lookup === 'main' && newId && <Button onClick={() => onOpenChat(newId)}>Open chat</Button>}
         <Button variant="outline" onClick={onImportAnother}>
