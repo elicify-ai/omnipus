@@ -495,11 +495,17 @@ export const PACKAGE_IMPORTS_QUERY_KEY = ['package-imports'] as const
  * date, so a preselect of the new or removed agent is decided on fresh lists,
  * not the 30 s cache (CA ruling, #1094 line 290). The "Earlier imports" list
  * is out of date too, so its newest card and each card's Undo match the
- * server (OBS-4, CA ruling 230). Fire-and-forget.
+ * server (OBS-4, CA ruling 230). An open agent edit panel reads its agent
+ * from ['agent', id] and the installed skills from ['skills']; both change
+ * when an import adds or removes a skill grant, so both are refreshed too
+ * (#1094 V1, CA ruling 232 addendum). The panel still keeps unsaved edits and
+ * takes only a newer server answer. Fire-and-forget.
  */
 export function invalidateAfterPackageImportChange(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: ['packages', 'catalog'] })
   void client.invalidateQueries({ queryKey: ['agents'] })
+  void client.invalidateQueries({ queryKey: ['agent'] })
+  void client.invalidateQueries({ queryKey: ['skills'] })
   void client.invalidateQueries({ queryKey: PACKAGE_IMPORTS_QUERY_KEY })
 }
 
