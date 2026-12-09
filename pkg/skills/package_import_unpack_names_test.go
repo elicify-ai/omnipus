@@ -110,16 +110,16 @@ func TestUnpackBeforeImageRejectsMissingMetaFirst(t *testing.T) {
 		}
 		var buf bytes.Buffer
 		tw := tar.NewWriter(&buf)
-		if err := tw.WriteHeader(&tar.Header{
+		if headerErr := tw.WriteHeader(&tar.Header{
 			Name: "SKILL.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(raw)),
-		}); err != nil {
-			t.Fatalf("encode first SKILL.md header without .meta: %v", err)
+		}); headerErr != nil {
+			t.Fatalf("encode first SKILL.md header without .meta: %v", headerErr)
 		}
-		if _, err := tw.Write(raw); err != nil {
-			t.Fatalf("encode first SKILL.md body without .meta: %v", err)
+		if _, writeErr := tw.Write(raw); writeErr != nil {
+			t.Fatalf("encode first SKILL.md body without .meta: %v", writeErr)
 		}
-		if err := tw.Close(); err != nil {
-			t.Fatalf("finish archive without .meta: %v", err)
+		if closeErr := tw.Close(); closeErr != nil {
+			t.Fatalf("finish archive without .meta: %v", closeErr)
 		}
 		tr := tar.NewReader(bytes.NewReader(buf.Bytes()))
 		hdr, err := tr.Next()
@@ -136,8 +136,8 @@ func TestUnpackBeforeImageRejectsMissingMetaFirst(t *testing.T) {
 		if !bytes.Equal(body, raw) {
 			t.Fatalf("first fixture body = %q, want exact metadata bytes %q", body, raw)
 		}
-		if _, err := tr.Next(); !errors.Is(err, io.EOF) {
-			t.Fatalf("fixture end = %v, want EOF proving no .meta or other entry", err)
+		if _, tarErr := tr.Next(); !errors.Is(tarErr, io.EOF) {
+			t.Fatalf("fixture end = %v, want EOF proving no .meta or other entry", tarErr)
 		}
 		parent, target, marker, before := unpackNamesParent(t)
 		_, err = UnpackBeforeImage(bytes.NewReader(buf.Bytes()), target)
@@ -288,9 +288,9 @@ func unpackNamesSnapshot(t *testing.T, parent string) map[string]unpackNamesTree
 		entry := unpackNamesTreeEntry{mode: info.Mode()}
 		switch {
 		case info.Mode().IsRegular():
-			data, err := os.ReadFile(name)
-			if err != nil {
-				return err
+			data, readErr := os.ReadFile(name)
+			if readErr != nil {
+				return readErr
 			}
 			entry.body = string(data)
 		case info.Mode()&os.ModeSymlink != 0:
