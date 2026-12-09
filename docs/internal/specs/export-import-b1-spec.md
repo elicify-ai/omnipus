@@ -823,6 +823,8 @@ Stated limit: the review re-read and the export are two requests, and the export
 - **When** the person selects "Download"
 - **Then** the step shows "The export was stopped because the audit log could not be written. Nothing was downloaded."
 
+> **Update 9 Dec 2026 (CA ruling 217, R8):** the Download step no longer shows this text. The download is a plain link that opens a new tab, and the tab shows the server's plain error text (export-import-1094/spec-large-files-jobs.md line 240). The rule itself stays pinned on the server by TestPackageExportDownload "LJ-06 audit failure is 500 audit_failed and sends no bundle byte".
+
 ### Feature: Quick Export
 
 #### Scenario: Quick Export opens the wizard with the agent chosen
