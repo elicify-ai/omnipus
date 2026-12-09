@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -196,6 +197,149 @@ func TestB2051Q42BAskAndAllowReviewedInstallUnchanged(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join(api.homePath, "skills", q42bSkillName, "SKILL.md"))
 			require.NoError(t, err)
 			require.Equal(t, q42bMarkdown, string(body))
+		})
+	}
+}
+
+// q42bStagedPath saves the original path before cleanup can clear it. A real
+// staged payload is the positive control for the later absence assertion.
+func q42bStagedPath(t *testing.T, api *restAPI, review gen.SkillInstallReview) string {
+	t.Helper()
+	api.installReviews.mu.Lock()
+	rv := api.installReviews.byID[review.ReviewId]
+	var stageDir string
+	if rv != nil {
+		stageDir = rv.stageDir
+	}
+	api.installReviews.mu.Unlock()
+	require.NotNil(t, rv, "C-13: the returned review owns an actual staged copy")
+	require.NotEmpty(t, stageDir, "instrument: capture the stage path before cleanup")
+	body, err := os.ReadFile(filepath.Join(stageDir, "SKILL.md"))
+	require.NoError(t, err, "instrument: the staged file exists before cleanup")
+	require.Equal(t, q42bMarkdown, string(body), "instrument: this is the reviewed upload, not an empty directory")
+	return stageDir
+}
+
+func q42bNotListed(t *testing.T, api *restAPI) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	api.HandleSkills(w, httptest.NewRequest(http.MethodGet, "/api/v1/skills", nil))
+	require.Equal(t, http.StatusOK, w.Code, "C-13: GET skills remains healthy: %s", w.Body.String())
+	var listed []gen.Skill
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &listed))
+	ids := make([]string, 0, len(listed))
+	for _, skill := range listed {
+		ids = append(ids, skill.Id)
+	}
+	require.Contains(t, ids, "notes-helper", "instrument: the installed control is still listed")
+	require.NotContains(t, ids, q42bSkillName, "C-13: discarded staged content is not an installed skill")
+}
+
+func q42bReviewStatus(t *testing.T, api *restAPI, review gen.SkillInstallReview, want gen.SkillInstallReviewStatusState) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	api.HandleSkills(w, httptest.NewRequest(http.MethodGet, "/api/v1/skills/install/review/"+review.ReviewId, nil))
+	require.Equal(t, http.StatusOK, w.Code, "C-13/FR-068: the operation record remains readable: %s", w.Body.String())
+	var status gen.SkillInstallReviewStatus
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+	require.Equal(t, review.ReviewId, status.ReviewId, "C-13: status belongs to this review")
+	require.Equal(t, review.Revision, status.Revision, "C-13: status retains the reviewed revision")
+	require.Equal(t, want, status.State, "C-13: staged and terminal operation states must not be confused")
+}
+
+// C-13/FR-068 and CA Q42 B: opening a review under Deny does not change Cancel.
+func TestB2051Q42BDenyStagedReviewCancelDiscardsCopy(t *testing.T) {
+	api := newNativeSkillHarness(t, "deny", "allow").api
+	ref := q42bUpload(t, api)
+	review := q42bReview(t, api, map[string]any{"upload_id": ref})
+	stageDir := q42bStagedPath(t, api, review)
+	q42bNotPublished(t, api, q42bSkillName)
+
+	w := httptest.NewRecorder()
+	api.HandleSkills(w, httptest.NewRequest(http.MethodDelete, "/api/v1/skills/install/review/"+review.ReviewId, nil))
+	require.Equal(t, http.StatusNoContent, w.Code, "C-13: Cancel discards the Deny-staged review: %s", w.Body.String())
+	require.Empty(t, w.Body.String(), "C-13: DELETE 204 has no response body")
+	_, err := os.Stat(stageDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "C-13: Cancel removes the original stage folder, not merely its record")
+	q42bNotPublished(t, api, q42bSkillName)
+	q42bNotListed(t, api)
+	// The staged review is gone, but C-13 keeps its cancelled operation record
+	// for 15 minutes. A 404 expectation here would contradict that contract.
+	q42bReviewStatus(t, api, review, gen.SkillInstallReviewStatusStateCancelled)
+
+	w = uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+		"upload_id": ref, "review_id": review.ReviewId, "category": "research",
+	})
+	require.Equal(t, http.StatusConflict, w.Code, "C-13: a cancelled review cannot be submitted: %s", w.Body.String())
+	q42bNotPublished(t, api, q42bSkillName)
+}
+
+// C-13 specifies a 15-minute staging lifetime, not a sleep or the implementation's
+// own TTL constant. Observe just before, at and just after that independent limit.
+func TestB2051Q42BDenyStagedReviewExpiresAndDiscardsCopy(t *testing.T) {
+	api := newNativeSkillHarness(t, "deny", "allow").api
+	start := time.Date(2026, time.December, 9, 10, 0, 0, 0, time.UTC)
+	now := start
+	restore := api.setInstallReviewClock(func() time.Time { return now })
+	defer restore()
+	ref := q42bUpload(t, api)
+	review := q42bReview(t, api, map[string]any{"upload_id": ref})
+	stageDir := q42bStagedPath(t, api, review)
+	q42bNotPublished(t, api, q42bSkillName)
+
+	now = start.Add(15*time.Minute - time.Nanosecond)
+	q42bReviewStatus(t, api, review, gen.SkillInstallReviewStatusStateStaged)
+	require.DirExists(t, stageDir, "C-13: the review must not expire before its 15 minutes")
+
+	now = start.Add(15 * time.Minute)
+	q42bReviewStatus(t, api, review, gen.SkillInstallReviewStatusStateExpired)
+	_, err := os.Stat(stageDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "C-13: reaching 15 minutes removes the original stage folder")
+	q42bNotPublished(t, api, q42bSkillName)
+	q42bNotListed(t, api)
+
+	now = start.Add(15*time.Minute + time.Nanosecond)
+	w := uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+		"upload_id": ref, "review_id": review.ReviewId, "category": "research",
+	})
+	require.Equal(t, http.StatusGone, w.Code, "C-13: an expired Deny review cannot install: %s", w.Body.String())
+	var refusal gen.ErrorResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &refusal))
+	require.Equal(t, "This review expired. Open the skill again to review it.", refusal.Error, "C-13: exact expiry refusal")
+	q42bNotPublished(t, api, q42bSkillName)
+}
+
+// C-13 publish-time recheck, S-27 confirmation and S-28/C-3: the trust value
+// recorded when opening the review must not outlive a real permission change.
+func TestB2051Q42BTrustChangedToDenyDuringReviewRefusesInstall(t *testing.T) {
+	for _, trust := range []config.SkillTrustLevel{config.SkillTrustAllow, config.SkillTrustAsk} {
+		t.Run(string(trust)+" to deny", func(t *testing.T) {
+			api := newNativeSkillHarness(t, string(trust), "allow").api
+			t.Setenv("OMNIPUS_BEARER_TOKEN", permissionsTestBearer)
+			routes := routeTable{}
+			api.registerAdditionalEndpoints(routes)
+			w := getPermissions(t, api, routes)
+			require.Equal(t, http.StatusOK, w.Code, "instrument: read the real starting trust: %s", w.Body.String())
+			var before gen.PermissionSettings
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &before))
+			require.Equal(t, gen.ToolPolicy(trust), before.SkillTrust, "instrument: review starts under the requested Allow/Ask value")
+
+			ref := q42bUpload(t, api)
+			review := q42bReview(t, api, map[string]any{"upload_id": ref})
+			q42bNotPublished(t, api, q42bSkillName)
+			w = patchPermissions(t, api, routes, `{"skill_trust":"deny"}`)
+			require.Equal(t, http.StatusOK, w.Code, "C-2/C-13: trust changes through the registered PATCH route: %s", w.Body.String())
+			w = getPermissions(t, api, routes)
+			require.Equal(t, http.StatusOK, w.Code, "instrument: read back trust after PATCH: %s", w.Body.String())
+			var after gen.PermissionSettings
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &after))
+			require.Equal(t, gen.ToolPolicy("deny"), after.SkillTrust, "C-2/C-13: the stored trust really changed to Deny")
+
+			w = uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+				"upload_id": ref, "review_id": review.ReviewId, "category": "research",
+			})
+			q42bDenyRefusal(t, w)
+			q42bNotPublished(t, api, q42bSkillName)
 		})
 	}
 }
