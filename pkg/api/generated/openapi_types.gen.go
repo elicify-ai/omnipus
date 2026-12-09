@@ -24584,7 +24584,7 @@ type PackageImportUndoResult struct {
 	// StagingId The staged upload the import was applied from (the import's ID).
 	StagingId string `json:"staging_id"`
 
-	// Warnings Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both.
+	// Warnings Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them.
 	Warnings *[]struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`

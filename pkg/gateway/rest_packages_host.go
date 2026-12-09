@@ -52,6 +52,44 @@ type packageHost struct {
 	// absent, for the undo audit (CA ruling 114).
 	credsMu      sync.Mutex
 	credsDeleted map[string]bool
+	// grantSkip is set only by a person undo, live and at start-up recovery
+	// (CA ruling 226): the agents it decided to remove and approved.
+	// RemoveSkillGrants leaves their records alone; grantSkipped are the
+	// skill slugs whose grants were removed with that skip, for the undo's
+	// second pass after the agent pass. nil outside a person undo.
+	grantSkip    map[string]bool
+	grantMu      sync.Mutex
+	grantSkipped []string
+}
+
+// rememberSkippedGrant records slug for the second pass (once).
+func (h *packageHost) rememberSkippedGrant(slug string) {
+	h.grantMu.Lock()
+	defer h.grantMu.Unlock()
+	if !slices.Contains(h.grantSkipped, slug) {
+		h.grantSkipped = append(h.grantSkipped, slug)
+	}
+}
+
+// removeSkippedGrants is the person undo's second pass (CA ruling 226 point
+// 3): every skill whose grants RemoveSkillGrants removed with the skip list
+// loses its grant once more, from every stored agent, so an agent the undo
+// kept holds no grant to a removed skill. It returns the slugs whose removal
+// failed, each with its error logged at Error; a removed agent is simply no
+// longer there.
+func (h *packageHost) removeSkippedGrants() []string {
+	h.grantMu.Lock()
+	slugs := slices.Clone(h.grantSkipped)
+	h.grantMu.Unlock()
+	var failed []string
+	for _, slug := range slugs {
+		if err := newDeleteGrantEditor(h.deps().home).RemoveGrant(slug); err != nil {
+			logsafeError("packages: undo could not remove a removed skill's grant from a kept agent",
+				"skill", slug, "error", err)
+			failed = append(failed, slug)
+		}
+	}
+	return failed
 }
 
 var _ omnpkg.Host = (*packageHost)(nil)
@@ -371,8 +409,16 @@ func (h *packageHost) IsCoreAgent(id string) bool {
 // least one record was written and nothing failed; none when no record
 // held the grant and nothing failed, or when it failed before any write;
 // unknown when some records were written and others failed.
+//
+// Under a person undo (grantSkip set, CA ruling 226) the agents the undo is
+// about to remove keep the grant until their record goes, and slug is
+// remembered for the undo's second pass (removeSkippedGrants).
 func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
 	editor := newDeleteGrantEditor(h.deps().home)
+	if len(h.grantSkip) > 0 {
+		editor.skip = h.grantSkip
+		h.rememberSkippedGrant(slug)
+	}
 	err := editor.RemoveGrant(slug)
 	changed := len(editor.agentsChanged(slug)) > 0
 	switch {
