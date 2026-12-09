@@ -28,7 +28,7 @@ import (
 
 // Agents returns the agent services (CA ruling 155 Q3).
 func (h *packageHost) Agents() omnpkg.AgentAccess {
-	return &packageAgentAccess{d: h.d}
+	return &packageAgentAccess{d: h.d, h: h}
 }
 
 // packageAgentAccess is omnpkg.AgentAccess over the Host's deps. The store
@@ -36,6 +36,16 @@ func (h *packageHost) Agents() omnpkg.AgentAccess {
 // that need the running gateway answer ErrNeedsRunningGateway there.
 type packageAgentAccess struct {
 	d packageHostDeps
+	// h is the Host that handed these services out: a record write marks
+	// it (markAgentsWritten, CA ruling 229).
+	h *packageHost
+}
+
+// wrote marks the Host when a store write may have changed a record.
+func (p *packageAgentAccess) wrote(res agentstore.MutationResult, err error) {
+	if err != nil || res.PersistenceStatus != agentstore.PersistenceNone {
+		p.h.markAgentsWritten()
+	}
 }
 
 var _ omnpkg.AgentAccess = (*packageAgentAccess)(nil)
@@ -47,11 +57,15 @@ func (p *packageAgentAccess) ReadRaw(id string) (agentstore.RawState, error) {
 }
 
 func (p *packageAgentAccess) MutateStateWithAgentMD(id, expectedRevision string, mutate func(*config.AgentConfig) error, soul, agentMD *string) (agentstore.MutationResult, error) {
-	return p.store().MutateStateWithAgentMD(id, expectedRevision, mutate, soul, agentMD)
+	res, err := p.store().MutateStateWithAgentMD(id, expectedRevision, mutate, soul, agentMD)
+	p.wrote(res, err)
+	return res, err
 }
 
 func (p *packageAgentAccess) AddAssignments(id, expectedRevision string, skills map[string]string, mcp []string) (agentstore.MutationResult, error) {
-	return p.store().AddAssignments(id, expectedRevision, skills, mcp)
+	res, err := p.store().AddAssignments(id, expectedRevision, skills, mcp)
+	p.wrote(res, err)
+	return res, err
 }
 
 func (p *packageAgentAccess) RestoreExact(id, expectedRevision string, img agentstore.RawState, beforeWrite func(file string, live agentstore.RawState) error) (agentstore.MutationResult, error) {
@@ -66,7 +80,9 @@ func (p *packageAgentAccess) RestoreExact(id, expectedRevision string, img agent
 			return hook(id, file, live)
 		}
 	}
-	return p.store().RestoreExact(id, expectedRevision, img, beforeWrite)
+	res, err := p.store().RestoreExact(id, expectedRevision, img, beforeWrite)
+	p.wrote(res, err)
+	return res, err
 }
 
 // AgentFootprint is the person undo's agent footprint (packageAgentParts).

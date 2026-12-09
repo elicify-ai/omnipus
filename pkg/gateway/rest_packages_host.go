@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -60,6 +61,19 @@ type packageHost struct {
 	grantSkip    map[string]bool
 	grantMu      sync.Mutex
 	grantSkipped []string
+	// agentsWritten is set when this Host wrote a stored agent record: a
+	// grant removed, a record put back or changed (CA ruling 229). The undo
+	// then reloads the gateway once, so the live agent list shows the
+	// records as stored.
+	agentsWritten atomic.Bool
+}
+
+// markAgentsWritten records that a stored agent record was (or may have
+// been) written through this Host. Safe on a nil Host.
+func (h *packageHost) markAgentsWritten() {
+	if h != nil {
+		h.agentsWritten.Store(true)
+	}
 }
 
 // rememberSkippedGrant records slug for the second pass (once).
@@ -83,7 +97,12 @@ func (h *packageHost) removeSkippedGrants() []string {
 	h.grantMu.Unlock()
 	var failed []string
 	for _, slug := range slugs {
-		if err := newDeleteGrantEditor(h.deps().home).RemoveGrant(slug); err != nil {
+		editor := newDeleteGrantEditor(h.deps().home)
+		err := editor.RemoveGrant(slug)
+		if len(editor.agentsChanged(slug)) > 0 {
+			h.markAgentsWritten()
+		}
+		if err != nil {
 			logsafeError("packages: undo could not remove a removed skill's grant from a kept agent",
 				"skill", slug, "error", err)
 			failed = append(failed, slug)
@@ -421,6 +440,9 @@ func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error)
 	}
 	err := editor.RemoveGrant(slug)
 	changed := len(editor.agentsChanged(slug)) > 0
+	if changed {
+		h.markAgentsWritten()
+	}
 	switch {
 	case err == nil && changed:
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
