@@ -72,6 +72,7 @@ func TestUnpackBeforeImageRefusalsLeaveParentUnchanged(t *testing.T) {
 		{"hard_link", []unpackNamesEntry{{name: "link", kind: tar.TypeLink, linkname: "marker.txt"}}},
 		{"directory", []unpackNamesEntry{{name: "folder", kind: tar.TypeDir}}},
 		{"duplicate_name", []unpackNamesEntry{regular("SKILL.md"), regular("SKILL.md")}},
+		{"case_fold_duplicate", []unpackNamesEntry{regular("SKILL.md"), regular("skill.md")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,6 +90,64 @@ func TestUnpackBeforeImageRejectsBackslashSeparatorBeforeWriting(t *testing.T) {
 		unpackNamesAssertRefusal(t, []unpackNamesEntry{{
 			name: `a\..\b`, kind: tar.TypeReg, body: "original file bytes\n",
 		}})
+	})
+	t.Run("backslash_without_dots", func(t *testing.T) {
+		unpackNamesAssertRefusal(t, []unpackNamesEntry{{
+			name: `a\b`, kind: tar.TypeReg, body: "original file bytes\n",
+		}})
+	})
+}
+
+// D3-13 requires .meta first. Valid JSON under the wrong entry name keeps
+// the name check independent of JSON parsing and content-revision checks.
+func TestUnpackBeforeImageRejectsMissingMetaFirst(t *testing.T) {
+	t.Run("missing_meta", func(t *testing.T) {
+		raw, err := json.Marshal(BeforeImageMeta{
+			Generation: "missing-meta-test-generation", Revision: PackageRevision(nil),
+		})
+		if err != nil {
+			t.Fatalf("encode wrong-name metadata fixture: %v", err)
+		}
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		if err := tw.WriteHeader(&tar.Header{
+			Name: "SKILL.md", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(raw)),
+		}); err != nil {
+			t.Fatalf("encode first SKILL.md header without .meta: %v", err)
+		}
+		if _, err := tw.Write(raw); err != nil {
+			t.Fatalf("encode first SKILL.md body without .meta: %v", err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatalf("finish archive without .meta: %v", err)
+		}
+		tr := tar.NewReader(bytes.NewReader(buf.Bytes()))
+		hdr, err := tr.Next()
+		if err != nil {
+			t.Fatalf("decode first fixture header without .meta: %v", err)
+		}
+		if hdr.Name != "SKILL.md" || hdr.Typeflag != tar.TypeReg || hdr.Size != int64(len(raw)) {
+			t.Fatalf("first header = %#v, want regular SKILL.md with %d bytes", hdr, len(raw))
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("decode first fixture body without .meta: %v", err)
+		}
+		if !bytes.Equal(body, raw) {
+			t.Fatalf("first fixture body = %q, want exact metadata bytes %q", body, raw)
+		}
+		if _, err := tr.Next(); !errors.Is(err, io.EOF) {
+			t.Fatalf("fixture end = %v, want EOF proving no .meta or other entry", err)
+		}
+		parent, target, marker, before := unpackNamesParent(t)
+		_, err = UnpackBeforeImage(bytes.NewReader(buf.Bytes()), target)
+		if !errors.Is(err, ErrBeforeImageCorrupt) {
+			t.Errorf("first entry SKILL.md without .meta: error = %v, want refusal wrapping ErrBeforeImageCorrupt", err)
+		} else {
+			t.Logf("missing-meta refusal sentinel verified: %v", err)
+		}
+		unpackNamesAssertRefusalTree(t, parent, before, nil)
+		unpackNamesAssertMarker(t, marker)
 	})
 }
 
