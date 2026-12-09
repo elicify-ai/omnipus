@@ -486,15 +486,21 @@ export async function getPackageCatalog(): Promise<PackageCatalog> {
   return request<PackageCatalog>('/packages/catalog', undefined, PackageCatalogSchema as ZodType<PackageCatalog>)
 }
 
+/** The query key of the "Earlier imports" list (GET /packages/imports). */
+export const PACKAGE_IMPORTS_QUERY_KEY = ['package-imports'] as const
+
 /**
  * An import was applied or undone: the Export screen's catalog and the agents
  * list it reads for a preselect (ExportChosenScreen preselectNotice) are out of
  * date, so a preselect of the new or removed agent is decided on fresh lists,
- * not the 30 s cache (CA ruling, #1094 line 290). Fire-and-forget.
+ * not the 30 s cache (CA ruling, #1094 line 290). The "Earlier imports" list
+ * is out of date too, so its newest card and each card's Undo match the
+ * server (OBS-4, CA ruling 230). Fire-and-forget.
  */
 export function invalidateAfterPackageImportChange(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: ['packages', 'catalog'] })
   void client.invalidateQueries({ queryKey: ['agents'] })
+  void client.invalidateQueries({ queryKey: PACKAGE_IMPORTS_QUERY_KEY })
 }
 
 /**

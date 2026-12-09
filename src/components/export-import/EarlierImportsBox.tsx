@@ -9,7 +9,7 @@ import type {
   PackageImportSummary,
   PackageImportUndoResult,
 } from '@/lib/api/generated/openapi-types'
-import { invalidateAfterPackageImportChange, packageErrorMessage } from '@/lib/api/packages'
+import { invalidateAfterPackageImportChange, PACKAGE_IMPORTS_QUERY_KEY, packageErrorMessage } from '@/lib/api/packages'
 import { importErrorTextFor } from './importErrors'
 import { ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
 
@@ -21,8 +21,6 @@ import { ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
 // wireframe v2.3 screen 8), then POST /packages/import/{id}/undo. The two
 // requests come in as props (FE1's packages.ts holds them); nothing is sent
 // by itself. With no earlier import the box shows nothing.
-
-const QUERY_KEY = ['package-imports'] as const
 
 export interface EarlierImportsBoxProps { // not-wire-format: React props
   listImports: () => Promise<PackageImportList>
@@ -59,7 +57,7 @@ function rowLine(row: PackageImportSummary, now: Date): string {
 
 export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () => new Date() }: EarlierImportsBoxProps) {
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: QUERY_KEY, queryFn: listImports })
+  const query = useQuery({ queryKey: PACKAGE_IMPORTS_QUERY_KEY, queryFn: listImports })
   // The import the open question is about; null when no question is open.
   const [asking, setAsking] = useState<PackageImportSummary | null>(null)
   const [failures, setFailures] = useState<Record<string, string>>({})
@@ -68,8 +66,7 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
     retry: false,
     onSuccess: (result) => {
       onUndone?.(result)
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-      // The Export screen's catalog and agents list no longer hold the removed agents (CA ruling, #1094).
+      // This list, the Export screen's catalog and the agents list no longer hold the removed items (CA ruling, #1094).
       invalidateAfterPackageImportChange(queryClient)
     },
     onError: (err, id) => setFailures((f) => ({ ...f, [id]: undoFailureText(err) })),
