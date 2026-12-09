@@ -16,6 +16,10 @@ import (
 
 const baseCatalogChildEnv = "OMNIPUS_T14_CATALOG_CHILD"
 
+// The serial T14 parent resets this before installing its cleanup guard. Only
+// successful real child execution may set it; an absent executor must fail.
+var baseCatalogChildVerified bool
+
 // Source-derived witnesses, not captured product values: nine product leaves,
 // nineteen instrument leaves, the parent and its instrument container. Ruling
 // 215's process-isolation approval requires all of them, including under -race.
@@ -65,6 +69,7 @@ func baseCatalogRunIsolated(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	t.Logf("T14 isolated child output:\n%s", out)
 	require.NoError(t, baseCatalogChildError(out, err, ctx.Err()), "the isolated child must execute every unchanged T14 assertion")
+	baseCatalogChildVerified = true
 }
 
 func baseCatalogChildError(out []byte, runErr, contextErr error) error {
