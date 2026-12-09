@@ -9380,7 +9380,7 @@ export interface components {
             readonly stale_skill_grants?: string[];
             /**
              * Format: date-time
-             * @description ISO 8601 timestamp of the last successful PUT /agents/{id} update. Returned in list and detail responses.
+             * @description ISO 8601 timestamp of the last successful update of the agent, including a skill-grant removal by an undo or skill delete. Returned in list and detail responses.
              * @example 2026-06-19T12:34:56Z
              */
             updated_at?: string;
