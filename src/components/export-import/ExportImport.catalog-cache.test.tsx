@@ -19,6 +19,7 @@ import {
   type PackageImportList,
   type PackageImportPreview,
   type PackageImportResult,
+  type PackageImportState,
   type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { makeAgent } from '@/test/factories'
@@ -37,6 +38,7 @@ const UNDO_UNTIL = new Date(Date.now() + 7 * 24 * 3600_000).toISOString()
 const GONE_NOTICE = 'This agent no longer exists.' // CA brief, not product text import.
 const CATALOG_PATH = '/api/v1/packages/catalog'
 const AGENTS_PATH = '/api/v1/agents'
+const READBACK_PATH = `/api/v1/packages/import/${STAGING_ID}`
 const APPLY_PATH = `/api/v1/packages/import/${STAGING_ID}/apply`
 const UNDO_PATH = `/api/v1/packages/import/${STAGING_ID}/undo`
 
@@ -101,7 +103,7 @@ function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }
 
-function network(initiallyImported: boolean) {
+function network(initiallyImported: boolean, lostAnswer?: 'apply' | 'undo') {
   let hasImported = initiallyImported
   // Both V1 and V2 start with the separately cached agents snapshot missing N
   // (lead's 09:05Z precision); the catalog can have been loaded more recently.
@@ -118,6 +120,12 @@ function network(initiallyImported: boolean) {
       if (request.path === AGENTS_PATH) return json(agents)
       if (request.path === `/api/v1/agents/${NEW_ID}`) return json(makeAgent({ id: NEW_ID, name: NEW_NAME }))
       if (request.path === '/api/v1/workspaces') return json([WORKSPACE])
+      if (request.path === READBACK_PATH) {
+        const state: PackageImportState = hasImported
+          ? { state: 'committed', result: result(), undo_until: UNDO_UNTIL }
+          : { state: 'undone' }
+        return json(state)
+      }
       if (request.path === '/api/v1/packages/imports') {
         const list: PackageImportList = { imports: [{
           id: STAGING_ID, imported_at: new Date().toISOString(), undo_until: result().undo_until!,
@@ -129,11 +137,15 @@ function network(initiallyImported: boolean) {
     if (request.method === 'POST' && request.path === APPLY_PATH) {
       hasImported = true
       agents = [...agents, makeAgent({ id: NEW_ID, name: NEW_NAME })]
+      // The server committed; only its answer is lost (not a refused apply).
+      if (lostAnswer === 'apply') throw new TypeError('Failed to fetch')
       return json(result())
     }
     if (request.method === 'POST' && request.path === UNDO_PATH) {
       hasImported = false
       agents = agents.filter((agent) => agent.id !== NEW_ID)
+      // Likewise, GET must discover the completed Undo, never resend it.
+      if (lostAnswer === 'undo') throw new TypeError('Failed to fetch')
       return json(UNDONE)
     }
     unexpected.push(request)
@@ -166,8 +178,8 @@ function choose(id: string) {
   return <ExportChosenScreen preselect={`agent:${id}`} onPlan={vi.fn()} />
 }
 
-async function prime(withImported: boolean) {
-  network(withImported)
+async function prime(withImported: boolean, lostAnswer?: 'apply' | 'undo') {
+  network(withImported, lostAnswer)
   const view = await mount(choose(withImported ? NEW_ID : OLD_ID))
   expect(await screen.findByRole('heading', { name: 'Chosen (1)' }), 'instrument: catalog actually loaded an exportable row').toBeVisible()
   await waitFor(() => expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID])))
@@ -239,6 +251,36 @@ describe('#1094 catalog and agents freshness after import mutations', () => {
     expect(requests('GET', AGENTS_PATH), 'catalog refresh alone must not hide a stale agents query').toHaveLength(2)
   })
 
+  it('V1b: a lost Add as new answer read back as committed refreshes both caches so the new agent is Chosen (1)', async () => {
+    const cachedAt = await prime(false, 'apply')
+    const applied = vi.fn()
+    const confirm = await mount(<ImportConfirmStep stagingId={STAGING_ID} preview={preview()} onApplied={applied} onBack={vi.fn()} />)
+    const importButton = await screen.findByRole('button', { name: /^Import$/ })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    expect(screen.getByRole('combobox')).toHaveTextContent('General')
+    expect(requests('GET', CATALOG_PATH)).toHaveLength(1)
+    expect(requests('GET', AGENTS_PATH)).toHaveLength(1)
+    fireEvent.click(importButton)
+    await waitFor(() => expect(applied).toHaveBeenCalledTimes(1))
+    expect(applied).toHaveBeenCalledWith(result(), 'General')
+    expect(requests('POST', APPLY_PATH), 'instrument: lost answer must not resend apply').toEqual([
+      { method: 'POST', path: APPLY_PATH, body: { mode: 'new', workspace_id: WORKSPACE_ID } },
+    ])
+    expect(requests('GET', READBACK_PATH), 'instrument: success must come through the committed read-back').toEqual([
+      { method: 'GET', path: READBACK_PATH, body: null },
+    ])
+    confirm.unmount()
+
+    insideCacheWindow(cachedAt)
+    await mount(choose(NEW_ID))
+    expect(await screen.findByRole('heading', { name: 'Chosen (1)' }), 'CA: a read-back-confirmed import must be selectable inside the cache window').toBeVisible()
+    expect(screen.getByRole('button', { name: `Remove ${NEW_NAME} from export` })).toBeVisible()
+    expect(screen.queryByText(GONE_NOTICE, { exact: true })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID, NEW_ID])))
+    expect(requests('GET', CATALOG_PATH), 'committed read-back refreshes the cached catalog once').toHaveLength(2)
+    expect(requests('GET', AGENTS_PATH), 'committed read-back must also refresh the separate agents snapshot').toHaveLength(2)
+  })
+
   it.each(['Result', 'Earlier imports'] as const)('V2: %s Undo refreshes both caches and the removed agent is not chosen', async (surface) => {
     const cachedAt = await prime(true)
     const undone = vi.fn()
@@ -272,6 +314,45 @@ describe('#1094 catalog and agents freshness after import mutations', () => {
     await agentsSettled()
     expect(requests('GET', CATALOG_PATH), 'Undo must fetch the second catalog answer without N').toHaveLength(2)
     expect(requests('GET', AGENTS_PATH), 'Undo must invalidate agents too, independently of any earlier Result-mount refresh').toHaveLength(agentsBeforeUndo + 1)
+    expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID]))
+  })
+
+  it('V2c: a lost Result Undo answer read back as undone refreshes both caches and the removed agent is not chosen', async () => {
+    const cachedAt = await prime(true, 'undo')
+    const undone = vi.fn()
+    const undoView = await mount(
+      <ImportResultWithUndo result={result()} stagingId={STAGING_ID} workspaceName="General"
+        onOpenTeam={vi.fn()} onImportAnother={vi.fn()} onOpenChat={vi.fn()} onStartOver={vi.fn()} onUndone={undone} />,
+    )
+    const undoButton = await screen.findByRole('button', { name: 'Undo this import' })
+    // As in V2, Result's mount refresh is not evidence of Undo freshness.
+    await agentsSettled()
+    const agentsBeforeUndo = requests('GET', AGENTS_PATH).length
+    expect(requests('GET', CATALOG_PATH)).toHaveLength(1)
+    expect(client.getQueryData(['packages', 'catalog'])).toEqual(catalog(true))
+    expect(client.getQueryData<Agent[]>(['agents'])?.map((agent) => agent.id)).toEqual([OLD_ID])
+    fireEvent.click(undoButton)
+    const dialog = await screen.findByRole('alertdialog', { name: 'Undo this import?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo 1 item' }))
+    expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeVisible()
+    await waitFor(() => expect(undone).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('button', { name: 'Undo this import' })).not.toBeInTheDocument()
+    expect(requests('POST', UNDO_PATH), 'instrument: lost answer must not resend Undo').toEqual([
+      { method: 'POST', path: UNDO_PATH, body: null },
+    ])
+    expect(requests('GET', READBACK_PATH), 'instrument: the lost Undo answer must be read back').toEqual([
+      { method: 'GET', path: READBACK_PATH, body: null },
+    ])
+    undoView.unmount()
+
+    insideCacheWindow(cachedAt)
+    await mount(choose(NEW_ID))
+    expect(await screen.findByRole('heading', { name: 'Chosen (0)' }), 'CA: a read-back-confirmed Undo must not leave the removed agent chosen').toBeVisible()
+    expect(screen.queryByRole('button', { name: `Remove ${NEW_NAME} from export` })).not.toBeInTheDocument()
+    expect(await screen.findByText(GONE_NOTICE, { exact: true }), 'CA193/194: read-back confirmed this agent was removed').toBeVisible()
+    await agentsSettled()
+    expect(requests('GET', CATALOG_PATH), 'undone read-back must fetch the second catalog answer without N').toHaveLength(2)
+    expect(requests('GET', AGENTS_PATH), 'undone read-back must refresh agents after the pre-Undo baseline').toHaveLength(agentsBeforeUndo + 1)
     expect(screen.getByLabelText('Cached agent ids')).toHaveTextContent(JSON.stringify([OLD_ID]))
   })
 
