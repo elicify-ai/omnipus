@@ -35,6 +35,10 @@ func TestPackageDownloadDocumentNavigation_RejectsNearMatches(t *testing.T) {
 		{"T3_empty_id", http.MethodGet, "/api/v1/packages/export/plan//file"},
 		{"T3_slash_in_id", http.MethodGet, base + "/part/file"},
 		{"T3_encoded_slash_in_id", http.MethodGet, base + "%2Fpart/file"},
+		{"T3_embedded_path_zz", http.MethodGet, "/api/v1/zz" + base + "/file"},
+		{"T3_embedded_path_nested", http.MethodGet, "/api/v1/other/prefix" + base + "/file"},
+		{"T3_trailing_slash", http.MethodGet, base + "/file/"},
+		{"T3_double_slash_before_file", http.MethodGet, base + "//file"},
 		{"T5_unrelated_API", http.MethodGet, "/api/v1/agents"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
