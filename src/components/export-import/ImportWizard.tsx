@@ -377,11 +377,14 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       {view.kind === 'finished' && (
         <section className="flex flex-col gap-[var(--space-3)]">
           <StepHeading>Import finished</StepHeading>
-          <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
-            {(view.summary.count ?? 1) > 1
-              ? `${view.summary.count} agents were added to ${view.summary.workspace_name}.`
-              : `${view.summary.name} was added to ${view.summary.workspace_name}.`}
-          </p>
+          {/* A skill-only import adds no agent (created is agents only): no name, so no sentence (CA ruling 230). */}
+          {((view.summary.count ?? 1) > 1 || view.summary.name !== '') && (
+            <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
+              {(view.summary.count ?? 1) > 1
+                ? `${view.summary.count} agents were added to ${view.summary.workspace_name}.`
+                : `${view.summary.name} was added to ${view.summary.workspace_name}.`}
+            </p>
+          )}
           <div className="flex flex-wrap gap-[var(--space-2)]">
             {view.workspaceId && (
               <Button variant="outline" onClick={() => openTeam(view.workspaceId as string)}>
