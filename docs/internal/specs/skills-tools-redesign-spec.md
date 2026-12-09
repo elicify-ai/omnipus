@@ -1481,6 +1481,8 @@ It checked the start-up conversion of the global and per-agent `Skill` values. W
 - **When** the install review opens
 - **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
 
+Confirmed 2026-12-09 (founder Q42 B "Yes b review card", #delivery message 1580129922607878148; CA design lines coord d885e671): the review opens under Deny whether Deny was set before the upload or during the review; only installing is refused (S-28).
+
 #### Scenario: S-28 Trust Deny refuses an unverified install from an agent tool
 
 **Traces to**: User Story 4, Acceptance Scenario 3
