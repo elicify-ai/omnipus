@@ -340,9 +340,10 @@ export default defineConfig({
       // frame, which receives the file bytes by postMessage and draws them
       // with docx-preview / pptx-renderer. It shares nothing with the app
       // shell at runtime; it is a second entry only so it is built, hashed
-      // and embedded with the SPA.
+      // and embedded with the SPA. The app key stays `index`: it names the
+      // entry chunk (assets/index-<hash>.js), which e2e specs read from the shell.
       input: {
-        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
         'office-render': fileURLToPath(new URL('./office-render.html', import.meta.url)),
       },
       // Suppress INEFFECTIVE_DYNAMIC_IMPORT: store/ui, store/auth and

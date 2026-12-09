@@ -41,7 +41,7 @@ export type EditionMcpConfig = NonNullable<AgentToolsCfg['mcp']>
  * mounted here does not get its content from that list; the same `disabled`
  * and save rules apply.
  */
-export interface ToolsAndPermissionsSlotProps {
+export interface ToolsAndPermissionsSlotProps { // not-wire-format: React props passed to a compiled-in component, never sent between gateway and SPA
   /** The agent being edited. The slot is not mounted without one. */
   agentId: string
   /** The agent's current MCP config, or undefined when it has none. */
@@ -57,12 +57,12 @@ export interface ToolsAndPermissionsSlotProps {
 }
 
 /** What a module at src/editions/<name>/slots.tsx may export. */
-export interface EditionSlotModule {
+export interface EditionSlotModule { // not-wire-format: shape of a compiled-in module's exports, never sent between gateway and SPA
   connectorsScreen?: ComponentType
   toolsAndPermissions?: ComponentType<ToolsAndPermissionsSlotProps>
 }
 
-export interface EditionSlots {
+export interface EditionSlots { // not-wire-format: map of compiled-in components held in memory, never sent between gateway and SPA
   ConnectorsScreenSlot: ComponentType
   ToolsAndPermissionsSlot: ComponentType<ToolsAndPermissionsSlotProps>
 }

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -128,7 +129,7 @@ func TestRestToolResultsControlCharacterIDRefusedBeforeStore(t *testing.T) {
 
 	t.Run("the store is never reached", func(t *testing.T) {
 		_, statErr := os.Stat(filepath.Join(api.homePath, "tool_results"))
-		require.True(t, os.IsNotExist(statErr),
+		require.True(t, errors.Is(statErr, os.ErrNotExist),
 			"the refused request must stop before the store creates anything")
 	})
 }

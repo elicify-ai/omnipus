@@ -164,7 +164,7 @@ func TestOfficeRenderXlsx_OversizeIsTreatedLikeOtherFormats(t *testing.T) {
 	r := NewOfficeRenderer(func() (BrowserConfig, error) { return BrowserConfig{}, cfgErr }, http.NewServeMux())
 	big := make([]byte, preview.MaxInputBytes+1)
 
-	var texts []string
+	texts := make([]string, 0, 3)
 	for _, ext := range []string{".docx", ".pptx", ".xlsx"} {
 		_, err := r.RenderOffice(context.Background(), preview.OfficeRenderRequest{Ext: ext, Data: big})
 		require.ErrorIs(t, err, cfgErr, "%s over the limit takes the same path as under it", ext)

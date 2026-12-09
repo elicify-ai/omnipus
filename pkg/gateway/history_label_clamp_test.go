@@ -39,6 +39,7 @@ func TestHistoryPage_LongStoredSubagentStartLabel_ServableSpanRow(t *testing.T) 
 	sessions := filepath.Join(work, "sessions")
 	store, err := session.NewUnifiedStore(sessions)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	sid := "hist-label-clamp-poisoned"
 	_, err = store.GetOrCreateScheduledSession(sid, "mia")
 	require.NoError(t, err)
@@ -111,6 +112,7 @@ func TestHistoryPage_SupplementaryLabel_WithinBothValidatorsCaps(t *testing.T) {
 	sessions := filepath.Join(work, "sessions")
 	store, err := session.NewUnifiedStore(sessions)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	sid := "hist-label-clamp-astral"
 	_, err = store.GetOrCreateScheduledSession(sid, "mia")
 	require.NoError(t, err)
@@ -220,6 +222,7 @@ func TestHistoryProjectionFailure_ClassifiedAndCauseLogged(t *testing.T) {
 	sessions := filepath.Join(work, "sessions")
 	store, err := session.NewUnifiedStore(sessions)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	sid := "hist-label-clamp-classify"
 	_, err = store.GetOrCreateScheduledSession(sid, "mia")
 	require.NoError(t, err)

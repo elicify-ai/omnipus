@@ -64,6 +64,7 @@ func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 			sessions := filepath.Join(work, "sessions-"+tc.name)
 			store, err := session.NewUnifiedStore(sessions)
 			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			sid := "hist-canary-leak-" + tc.name
 			_, err = store.GetOrCreateScheduledSession(sid, "mia")
 			require.NoError(t, err)
@@ -161,6 +162,7 @@ func TestHistoryProjectionLog_FormatCheckClassNamesFrameType(t *testing.T) {
 	sessions := filepath.Join(work, "sessions")
 	store, err := session.NewUnifiedStore(sessions)
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	sid := "hist-frame-class"
 	_, err = store.GetOrCreateScheduledSession(sid, "mia")
 	require.NoError(t, err)
