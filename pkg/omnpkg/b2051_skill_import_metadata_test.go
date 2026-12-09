@@ -223,3 +223,40 @@ func TestB2051SkillInstallMetadataParity(t *testing.T) {
 		})
 	}
 }
+
+// CHECK F1: a file-count refusal applies to the whole skill, not SKILL.md.
+func TestB2051SkillImportNestedMetadataWholeSkillRefusal(t *testing.T) {
+	const slug = "metadata-notes"
+	files := map[string]string{
+		"SKILL.md": b2051ImportMetadataInstruction(`"Imported Notes"`, `"research"`),
+	}
+	for i := 0; i < skills.MaxSkillFiles; i++ {
+		files[fmt.Sprintf("tiny-%04d.txt", i)] = "x"
+	}
+	require.Len(t, files, skills.MaxSkillFiles+1, "fixture: one file beyond the whole-skill count limit")
+	for path, body := range files {
+		limit := skills.MaxSkillFileBytes
+		if path == "SKILL.md" {
+			limit = int64(skills.MaxSkillMarkdownBytes)
+		}
+		require.Less(t, int64(len(body)), limit, "fixture: %s must not trigger an instruction or per-file size refusal", path)
+	}
+	h := newFakeHost(t)
+	b := newSkillBundle()
+	b.add(slug, files)
+
+	kp, err := planSkills(t, h, b)
+	require.Error(t, err, "the bundle must be refused above the whole-skill file-count limit")
+	require.Equal(t, &omnpkg.PackageError{
+		Code: omnpkg.CodeInvalidElement,
+		Detail: map[string]string{
+			"element_type": omnpkg.ElementTypeSkill,
+			"element":      slug,
+			"reason":       "invalid_skill",
+		},
+	}, err, "a whole-skill refusal must omit the file key, not blame valid nested-metadata SKILL.md")
+	require.Empty(t, kp.Items, "the refused whole skill must not offer an installation step")
+	require.Empty(t, h.Checkpoints, "file-count refusal must happen before any installation checkpoint")
+	_, statErr := os.Stat(skillsDir(h))
+	require.ErrorIs(t, statErr, os.ErrNotExist, "a file-count refusal must leave nothing installed under any slug")
+}
