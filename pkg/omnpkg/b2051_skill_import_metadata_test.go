@@ -160,3 +160,66 @@ func TestB2051SkillImportNestedMetadataOversizeFileRefused(t *testing.T) {
 	_, statErr := os.Stat(skillsDir(h))
 	require.ErrorIs(t, statErr, os.ErrNotExist, "an oversize bundle must leave nothing installed under any slug")
 }
+
+// Ruling 214: null reserved metadata fields count as absent, as on install.
+func TestB2051SkillImportNullMetadataAccepted(t *testing.T) {
+	const slug = "metadata-notes"
+	instruction := b2051ImportMetadataInstruction("null", "null")
+	h := newFakeHost(t)
+	b := newSkillBundle()
+	b.add(slug, map[string]string{"SKILL.md": instruction})
+
+	kp, err := planSkills(t, h, b)
+	require.NoError(t, err, "ruling 214: null display_name and category must not refuse import")
+	require.Len(t, kp.Items, 1, "the null-metadata skill must remain in the import plan")
+	it := &kp.Items[0]
+	require.Equal(t, "skill:"+slug, it.Ref)
+	require.Equal(t, slug, it.Target)
+	require.Equal(t, omnpkg.ItemActionAdd, it.Action)
+	require.Equal(t, omnpkg.ItemStatePlanned, it.State)
+	require.NoError(t, skillKindUnderTest(t).Write(context.Background(), h, it, b.p),
+		"ruling 214: Write must install null reserved fields as it does absent fields")
+	require.Equal(t, omnpkg.ItemStateWritten, it.State)
+	got, err := os.ReadFile(filepath.Join(skillsDir(h), slug, "SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, []byte(instruction), got, "import must preserve both null fields and the nested metadata bytes")
+}
+
+func TestB2051SkillInstallMetadataParity(t *testing.T) {
+	const slug = "metadata-notes"
+	for _, tc := range []struct {
+		name        string
+		displayName string
+		category    string
+		refused     bool
+	}{
+		{name: "null_fields_accepted", displayName: "null", category: "null"},
+		{name: "numeric_display_name_refused", displayName: "42", category: `"research"`, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instruction := b2051ImportMetadataInstruction(tc.displayName, tc.category)
+			stagingHome := t.TempDir()
+			writeSkill(t, stagingHome, slug, map[string]string{"SKILL.md": instruction})
+			stagedDir := filepath.Join(stagingHome, "skills", slug)
+
+			err := skills.CheckStagedInstall(slug, stagedDir)
+			if tc.refused {
+				require.Error(t, err, "install must refuse the same numeric display_name that import refuses")
+				require.Equal(t, &skills.ChangeError{
+					Code: skills.ErrSaveCheckFailed,
+					Text: "the change to 'metadata-notes' was not saved: metadata.display_name must be a string",
+				}, err, "the exported install preflight must return its exact refusal type, code and text")
+				require.ErrorIs(t, err, skills.ErrSaveCheckFailed)
+			} else {
+				require.NoError(t, err, "ruling 214: install must accept null display_name and category as absent")
+			}
+			got, readErr := os.ReadFile(filepath.Join(stagedDir, "SKILL.md"))
+			require.NoError(t, readErr)
+			require.Equal(t, []byte(instruction), got, "install preflight must not normalize or rewrite staged metadata")
+			entries, readErr := os.ReadDir(stagedDir)
+			require.NoError(t, readErr)
+			require.Len(t, entries, 1, "preflight must not publish files into the staged skill")
+			require.Equal(t, "SKILL.md", entries[0].Name())
+		})
+	}
+}
