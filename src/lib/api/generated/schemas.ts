@@ -17659,7 +17659,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 403,
-        description: `C-3: skill trust is deny and the skill is unverified: &quot;This skill is unverified, and unverified skills are set to Deny in Skills &amp; Tools. Nothing was installed.&quot;
+        description: `The skill is blocked by registry moderation: &quot;skill &quot;&lt;slug&gt;&quot; is blocked by registry moderation&quot;. Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28).
 `,
         schema: ErrorResponse,
       },

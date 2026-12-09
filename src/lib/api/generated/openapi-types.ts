@@ -26443,7 +26443,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
-            /** @description C-3: skill trust is deny and the skill is unverified: "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed." */
+            /** @description The skill is blocked by registry moderation: "skill "<slug>" is blocked by registry moderation". Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28). */
             403: {
                 headers: {
                     [name: string]: unknown;
