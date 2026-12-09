@@ -85,11 +85,21 @@ func TestB2051Q42BReviewedInstallUnderDenyRefused(t *testing.T) {
 	// This prerequisite is deliberately under Deny: a review staged under Allow
 	// would not exercise the founder's newly reachable path.
 	review := q42bReview(t, api, map[string]any{"upload_id": ref})
+	stageDir := q42bStagedPath(t, api, review)
 	q42bNotPublished(t, api, q42bSkillName)
 	w := uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
 		"upload_id": ref, "review_id": review.ReviewId, "category": "research",
 	})
 	q42bDenyRefusal(t, w)
+	q42bNotPublished(t, api, q42bSkillName)
+	_, err := os.Stat(stageDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "C-13: the Deny refusal removes the original review stage folder")
+
+	// The POST /skills/install contract names 409 for an already-failed review.
+	w = uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+		"upload_id": ref, "review_id": review.ReviewId, "category": "research",
+	})
+	require.Equal(t, http.StatusConflict, w.Code, "C-13: retrying the failed Deny review is refused: %s", w.Body.String())
 	q42bNotPublished(t, api, q42bSkillName)
 }
 
@@ -326,6 +336,7 @@ func TestB2051Q42BTrustChangedToDenyDuringReviewRefusesInstall(t *testing.T) {
 
 			ref := q42bUpload(t, api)
 			review := q42bReview(t, api, map[string]any{"upload_id": ref})
+			stageDir := q42bStagedPath(t, api, review)
 			q42bNotPublished(t, api, q42bSkillName)
 			w = patchPermissions(t, api, routes, `{"skill_trust":"deny"}`)
 			require.Equal(t, http.StatusOK, w.Code, "C-2/C-13: trust changes through the registered PATCH route: %s", w.Body.String())
@@ -339,6 +350,15 @@ func TestB2051Q42BTrustChangedToDenyDuringReviewRefusesInstall(t *testing.T) {
 				"upload_id": ref, "review_id": review.ReviewId, "category": "research",
 			})
 			q42bDenyRefusal(t, w)
+			q42bNotPublished(t, api, q42bSkillName)
+			_, err := os.Stat(stageDir)
+			require.ErrorIs(t, err, os.ErrNotExist, "C-13: the Deny refusal removes the original review stage folder")
+
+			// The POST /skills/install contract names 409 for an already-failed review.
+			w = uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+				"upload_id": ref, "review_id": review.ReviewId, "category": "research",
+			})
+			require.Equal(t, http.StatusConflict, w.Code, "C-13: retrying the failed Deny review is refused: %s", w.Body.String())
 			q42bNotPublished(t, api, q42bSkillName)
 		})
 	}
