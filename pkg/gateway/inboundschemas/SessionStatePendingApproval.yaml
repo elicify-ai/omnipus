@@ -113,9 +113,10 @@ properties:
       (environment_setup, request_mount, send_email, browser_evaluate,
       set_config) [allow_once, deny, cancel]; always-ask tool
       [allow_once, deny, cancel]; skill permission card [allow_once,
-      allow_for, deny]; skill trust card [approve_version, deny]; skill
-      combined card [approve_version, approve_version_allow_for, deny];
-      unverified install card [allow_once, deny]. cancel is listed whenever
+      allow_for, deny, cancel]; skill trust card [approve_version, deny,
+      cancel]; skill combined card [approve_version,
+      approve_version_allow_for, deny, cancel]; unverified install card
+      [allow_once, deny, cancel]. cancel is listed whenever
       the card shows Cancel; it stores nothing.
   allow_durations:
     type: array
