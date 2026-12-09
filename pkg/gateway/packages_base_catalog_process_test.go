@@ -67,9 +67,14 @@ func baseCatalogRunIsolated(t *testing.T) {
 	// Preserve OMNIPUS_CUT_CHECK and all other parent environment settings.
 	cmd.Env = append(os.Environ(), baseCatalogChildEnv+"=1")
 	out, err := cmd.CombinedOutput()
-	t.Logf("T14 isolated child output:\n%s", out)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("T14 isolated child output:\n%s", out)
+		}
+	})
 	require.NoError(t, baseCatalogChildError(out, err, ctx.Err()), "the isolated child must execute every unchanged T14 assertion")
 	baseCatalogChildVerified = true
+	t.Logf("T14 isolated child receipt checked: %d PASS witnesses", len(baseCatalogChildPassNames))
 }
 
 func baseCatalogChildError(out []byte, runErr, contextErr error) error {

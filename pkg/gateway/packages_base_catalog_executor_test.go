@@ -33,7 +33,11 @@ func TestBaseCatalogExecutorCancelledContext(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestBaseCatalogExecutorCancelledContext$", "-test.v", "-test.count=1")
 	cmd.Env = append(os.Environ(), baseCatalogCancelledExecutorEnv+"=1")
 	out, err := cmd.CombinedOutput()
-	t.Logf("T14 cancelled-executor probe output:\n%s", out)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("T14 cancelled-executor probe output:\n%s", out)
+		}
+	})
 	require.NoError(t, ctx.Err(), "the probe parent must not time out or be cancelled")
 	require.ErrorContains(t, err, "exit status 1", "the real executor must reject the already-cancelled child command")
 	require.Contains(t, string(out), "T14 cancelled-context probe: context cancellation verified")
