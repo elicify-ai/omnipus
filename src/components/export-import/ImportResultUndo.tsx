@@ -12,12 +12,14 @@
 // and keeps Undo offered (CA ruling 45); 500 import_rollback_incomplete
 // finishes at the next start and hides it (B8R-22).
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { isApiError } from '@/lib/api-error'
 import {
   getPackageImport,
+  invalidateAfterPackageImportChange,
   packageErrorMessage,
   undoAnswerKind,
   undoPackageImport,
@@ -78,10 +80,18 @@ export function ImportResultWithUndo({
   const [phase, setPhase] = useState<Phase>({ kind: 'result', offered: true })
   const [asking, setAsking] = useState(false)
   const [sending, setSending] = useState(false)
+  const queryClient = useQueryClient()
+
+  // The undo removed the import's agents: the Export screen's catalog and
+  // agents list are refetched, not served from the 30 s cache (CA ruling, #1094).
+  const undone = () => {
+    invalidateAfterPackageImportChange(queryClient)
+    onUndone()
+  }
 
   const showState = (state: PackageImportState['state']) => {
     if (state === 'undone') {
-      onUndone()
+      undone()
       setPhase({ kind: 'undone' })
     } else if (state === 'committed') {
       setPhase({ kind: 'result', offered: true, notice: UNDO_READBACK_TEXT.notUndone })
@@ -107,7 +117,7 @@ export function ImportResultWithUndo({
   }
 
   const onApplied = (outcome: PackageImportUndoResult) => {
-    onUndone()
+    undone()
     setPhase({ kind: 'outcome', outcome })
   }
   const onFailed = (err: unknown) => {

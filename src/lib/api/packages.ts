@@ -28,6 +28,7 @@ import {
   PackageImportList as PackageImportListSchema,
   PackageCatalog as PackageCatalogSchema,
 } from './generated/schemas'
+import type { QueryClient } from '@tanstack/react-query'
 import type { ZodType } from 'zod'
 import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
@@ -483,6 +484,17 @@ export type PackageCatalog = components['schemas']['PackageCatalog']
 /** GET /packages/catalog (base 2.1, I32): what can be exported here, by kind, with the Include options. */
 export async function getPackageCatalog(): Promise<PackageCatalog> {
   return request<PackageCatalog>('/packages/catalog', undefined, PackageCatalogSchema as ZodType<PackageCatalog>)
+}
+
+/**
+ * An import was applied or undone: the Export screen's catalog and the agents
+ * list it reads for a preselect (ExportChosenScreen preselectNotice) are out of
+ * date, so a preselect of the new or removed agent is decided on fresh lists,
+ * not the 30 s cache (CA ruling, #1094 line 290). Fire-and-forget.
+ */
+export function invalidateAfterPackageImportChange(client: QueryClient): void {
+  void client.invalidateQueries({ queryKey: ['packages', 'catalog'] })
+  void client.invalidateQueries({ queryKey: ['agents'] })
 }
 
 /**
