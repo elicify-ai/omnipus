@@ -44,9 +44,10 @@ func undoObligationsLogs(t *testing.T) func() []map[string]any {
 		t.Helper()
 		raw := capture()
 		assert.NotContains(t, raw, undoObligationsPrivate, "CA224: diagnostics must not disclose raw record/SOUL content")
-		var rows []map[string]any // not-wire-format: captured server log observations.
+		lines := strings.Split(strings.TrimSpace(raw), "\n")
+		rows := make([]map[string]any, 0, len(lines)) // not-wire-format: captured server log observations.
 		controls := 0
-		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		for _, line := range lines {
 			var row map[string]any
 			require.NoError(t, json.Unmarshal([]byte(line), &row), "instrument: every captured structured log decodes")
 			if row["msg"] == "b6 log instrument control" && row["pass"] == float64(-1) {
