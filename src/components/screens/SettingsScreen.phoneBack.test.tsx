@@ -1,10 +1,16 @@
 // Phone Back stays on the list (FR-008; settings-redesign-spec.md,
-// "On a phone the list comes first"). Below 768 px the Settings back button
-// returns to the section list. The route rebuilds the same provider and model
-// as a new object on a new history entry (SettingsRoute); that is the same
-// address, not a request to open the section again. A different model is a
-// different address, so the section pane opens (the route then names Limits,
-// FR-004; this test only changes the prefill value).
+// "On a phone the list comes first"). Below 768 px the Settings button
+// returns to the section list and leaves that section in the address
+// (FR-002). A new object for the same navigation is not a new request.
+// A different model is a different address, so the section opens.
+// A later navigation is a new request even when it names the same section:
+// browser Forward opens it again, and a new history entry with the same
+// provider and model after Discard opens Limits again (SettingsRoute gives
+// each navigation its own prefill; FR-004). The tab can also commit after
+// Back, while the layout's load is still in flight (G-04). That same
+// navigation must not reopen the section. The test waits until the settings
+// match search names the tab. The router's location search is written
+// earlier, at the start of the load, and is not the commit.
 //
 // jsdom does not apply Tailwind's md: breakpoint. The phone contract asserted
 // here is the class pair this screen uses for that breakpoint: the list
@@ -76,6 +82,59 @@ function listWrap(rowTestId: string) {
   return wrap
 }
 
+/** Search of the committed settings match. Location search is set earlier. */
+function committedSettingsSearch(router: {
+  state: { matches: ReadonlyArray<{ routeId: string; search: unknown }> }
+}): { tab?: string; provider?: string; model?: string } {
+  const match = router.state.matches.find((item) => item.routeId === '/_app/settings')
+  const search = match?.search
+  if (search === null || typeof search !== 'object') return {}
+  const tab = Reflect.get(search, 'tab')
+  const provider = Reflect.get(search, 'provider')
+  const model = Reflect.get(search, 'model')
+  return {
+    tab: typeof tab === 'string' ? tab : undefined,
+    provider: typeof provider === 'string' ? provider : undefined,
+    model: typeof model === 'string' ? model : undefined,
+  }
+}
+
+async function openPhone(
+  path: string,
+  prepare?: (transport: ReturnType<typeof transportG1>) => void,
+) {
+  vi.stubGlobal('WebSocket', class {
+    static OPEN = 1
+    static CLOSED = 3
+    readyState = 0
+    onopen = null
+    onmessage = null
+    onerror = null
+    onclose = null
+    send() {}
+    close() { this.readyState = 3 }
+  })
+  vi.stubGlobal('Worker', class {
+    onmessage = null
+    onerror = null
+    postMessage() {}
+    terminate() {}
+  })
+  const transport = transportG1()
+  prepare?.(transport)
+  vi.stubGlobal('innerWidth', PHONE_WIDTH_PX)
+  window.history.replaceState({}, '', `/#${path}`)
+  const history = createHashHistory()
+  histories.push(history)
+  const client = clientG1()
+  clients.push(client)
+  const router = createRouter({ routeTree, history })
+  await act(async () => { await router.load() })
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+  await screen.findByRole('heading', { name: 'Settings' })
+  return { router, history, transport }
+}
+
 describe('FR-008 — phone Settings back stays on the list', () => {
   it('Back stays on the list when the same provider and model arrive as a new object, and a tap on that row still opens it', async () => {
     const api = mountPhone({
@@ -141,59 +200,94 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     // G-04 opens /settings with no provider or model, taps Providers, then
     // Settings. The link shows the section at once, while the layout's
     // beforeLoad is still reading app state. The tab is written into the
-    // route only when that read finishes. Back in that window must keep
-    // the list when the tab then lands.
-    vi.stubGlobal('WebSocket', class {
-      static OPEN = 1
-      static CLOSED = 3
-      readyState = 0
-      onopen = null
-      onmessage = null
-      onerror = null
-      onclose = null
-      send() {}
-      close() { this.readyState = 3 }
-    })
-    vi.stubGlobal('Worker', class {
-      onmessage = null
-      onerror = null
-      postMessage() {}
-      terminate() {}
-    })
+    // settings match only when that read finishes. Back in that window must
+    // keep the list when the tab then lands.
     const waiting: Array<(value: Response) => void> = []
     let hold = false
-    const transport = transportG1()
-    transport.on('GET', '/state', () => {
-      if (!hold) return jsonG1(SIGNED_IN)
-      return new Promise<Response>((resolve) => { waiting.push(resolve) })
+    const { router } = await openPhone('/settings', (transport) => {
+      transport.on('GET', '/state', () => {
+        if (!hold) return jsonG1(SIGNED_IN)
+        return new Promise<Response>((resolve) => { waiting.push(resolve) })
+      })
     })
-    vi.stubGlobal('innerWidth', PHONE_WIDTH_PX)
-    window.history.replaceState({}, '', '/#/settings')
-    const history = createHashHistory()
-    histories.push(history)
-    const client = clientG1()
-    clients.push(client)
-    const router = createRouter({ routeTree, history })
-    await act(async () => { await router.load() })
-    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
-    await screen.findByRole('heading', { name: 'Settings' })
     await screen.findByTestId('provider-row-openrouter')
     expect(contentEl(), 'FR-008: with no tab, the phone list shows first').toHaveClass('hidden')
 
     hold = true
     await userEvent.click(screen.getByTestId('settings-nav-providers'))
     expect(waiting.length, 'Providers must leave the layout load in flight').toBeGreaterThan(0)
+    expect(committedSettingsSearch(router).tab, 'the tab must not be committed while the load is held').toBeUndefined()
     expect(contentEl(), 'choosing Providers shows the section before the tab commits').not.toHaveClass('hidden')
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(contentEl(), 'FR-008: Settings back shows the list').toHaveClass('hidden')
+    expect(committedSettingsSearch(router).tab, 'Back must happen before the tab commits').toBeUndefined()
 
     hold = false
     await act(async () => {
       for (const resolve of waiting.splice(0)) resolve(jsonG1(SIGNED_IN))
     })
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)) })
+    await waitFor(() => expect(committedSettingsSearch(router).tab, 'the delayed navigation must commit the section').toBe('providers'))
+    expect(router.state.isLoading, 'the delayed navigation must finish loading').toBe(false)
     expect(contentEl(), 'FR-008: the tab landing after Back must not reopen the section').toHaveClass('hidden')
     expect(listWrap('settings-nav-providers'), 'FR-008: the list stays shown').toHaveClass('block')
     expect(screen.getByTestId('settings-nav-providers'), 'FR-002: Providers stays the current row').toHaveAttribute('aria-current', 'page')
+  })
+
+  it('browser Forward after a settled Settings back opens that section again', async () => {
+    const { router } = await openPhone('/settings')
+    await screen.findByTestId('provider-row-openrouter')
+    expect(contentEl(), 'premise: the phone list shows first').toHaveClass('hidden')
+
+    await userEvent.click(screen.getByTestId('settings-nav-providers'))
+    await waitFor(() => expect(committedSettingsSearch(router).tab).toBe('providers'))
+    expect(router.state.isLoading, 'premise: Providers has finished loading').toBe(false)
+    expect(contentEl(), 'premise: the settled Providers navigation opened the section').not.toHaveClass('hidden')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(contentEl(), 'FR-008: Settings back shows the list').toHaveClass('hidden')
+
+    await act(async () => { router.history.back() })
+    await waitFor(() => expect(committedSettingsSearch(router).tab, 'browser Back returns to the address with no section').toBeUndefined())
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'browser Back to the bare address stays on the list').toHaveClass('hidden')
+
+    await act(async () => { router.history.forward() })
+    await waitFor(() => expect(committedSettingsSearch(router).tab, 'browser Forward must commit the section address').toBe('providers'))
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'browser Forward to the section address must open that section').not.toHaveClass('hidden')
+    expect(contentEl()).toHaveClass('block')
+    expect(listWrap('settings-nav-providers'), 'the list hides once Forward opens the section').toHaveClass('hidden')
+  })
+
+  it('a repeated Limits prefill after Discard and Settings back opens the new unsaved row', async () => {
+    const { router, transport } = await openPhone('/settings?provider=openrouter&model=acme%2Fm1')
+    expect(await screen.findByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()
+    expect(contentEl(), 'premise: the prefill navigation opened Limits').not.toHaveClass('hidden')
+    expect(screen.getByRole('textbox', { name: 'Override 1 provider' })).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+    expect(screen.getByRole('button', { name: /Model overrides/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByTestId('context-overrides-empty')).toHaveTextContent(/^No overrides\./)
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(contentEl(), 'FR-008: Settings back shows the list').toHaveClass('hidden')
+
+    await act(async () => { router.history.push('/settings?provider=openrouter&model=acme%2Fm1') })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.provider, 'the repeated prefill must commit').toBe('openrouter')
+      expect(search.model).toBe('acme/m1')
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'a new prefill navigation must open Limits, not leave the row behind the list').not.toHaveClass('hidden')
+    expect(contentEl()).toHaveClass('block')
+    expect(listWrap('settings-nav-limits')).toHaveClass('hidden')
+    expect(screen.getByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Model overrides/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('textbox', { name: 'Override 1 provider' })).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+    expect(transport.writes()).toEqual([])
   })
 })
