@@ -152,11 +152,13 @@ func a6ProviderErr(status int) error {
 //
 // The check does not depend on the log level: the log is captured at DEBUG, so
 // a fix that merely logs the "immutable" error at a lower level still fails.
-// A fix that swallows the error silently cannot be seen through the log; the
-// record checks below cannot see a refused write either. Seam gap (reported):
-// the executor holds a concrete *session.LifecycleStore, so a call counter
-// cannot be attached without turning that field into the existing
-// session.LifecycleMutator interface.
+// Round 4 (CA ruling 17:59Z): no new seam. The cover is the stored record plus
+// the DEBUG log. The stored-record check (state failed, reason execution_error)
+// cannot go red on a restored second call, because the store REFUSES that
+// write and the record stays as it was; the DEBUG-log check is the one that
+// goes red. A fix that swallows the refusal with no log at all is an accepted
+// gap, covered by the checker's diff read. Mutant for the checker: put the
+// second transition call back; the DEBUG-log check must go red.
 func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T) {
 	one := 1
 	for _, tc := range []struct {
@@ -242,15 +244,30 @@ func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 // executor/loop object is shared across the boots, so an "already sent" set kept
 // on it would not be caught; the review must check the fix keeps it on disk.
 // The channel observed is the existing owner-wake observer (asyncNotifier).
+//
+// Round 4 (CA ruling 17:59Z): the existing notifier route is reused as is; "the
+// owner's chat" is where the routine already reports: its SourceChannel and
+// SourceChatID, else its task chat (channel "system", chat "task:<id>", the
+// fallback wakeOwnerAttemptsExhausted already uses). CA 18:05Z: the case
+// without a source chat waits for the #1604 notification centre and is OPEN
+// (no test here; see the report). The
+// delivered content must CARRY the ruled line word for word; whether an agent
+// turn follows is not part of A7, so the test neither requires nor forbids one.
 func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
+	a7MissedFire(t, "webchat", "owner-chat-1")
+}
+
+func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
+	t.Helper()
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 	var mu sync.Mutex
 	var notices []string
 	var wrongChat []string
+	wantChannel, wantChat := srcChannel, srcChat
 	al.asyncNotifier.registerObserver(func(ev AsyncNotifyEvent) {
 		mu.Lock()
 		notices = append(notices, ev.Content)
-		if ev.Channel != "webchat" || ev.ChatID != "owner-chat-1" {
+		if ev.Channel != wantChannel || ev.ChatID != wantChat {
 			wrongChat = append(wrongChat, ev.Channel+":"+ev.ChatID)
 		}
 		mu.Unlock()
@@ -269,7 +286,7 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 				continue
 			}
 			any++
-			if c == wantLine && !strings.Contains(c, "\n") {
+			if strings.Contains(c, wantLine) { // carries the line word for word
 				matching++
 			}
 		}
@@ -299,12 +316,17 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	tsk := &task.Task{
 		Title: "renewal-burn-sweep", Prompt: "audit renewals", Action: task.ActionLLM, Status: task.StatusNext,
 		AgentID: "native-agent", WorkspaceID: "default",
-		SourceChannel: "webchat", SourceChatID: "owner-chat-1",
+		SourceChannel: srcChannel, SourceChatID: srcChat,
 		Trigger: &task.Trigger{Type: task.TriggerRecurring,
 			Config: task.TriggerConfig{Rrule: &rule, DtstartMs: &dtstart, Tz: &tzName}},
 	}
 	if err := store.Create(tsk); err != nil {
 		t.Fatalf("create task: %v", err)
+	}
+	if srcChannel == "" {
+		mu.Lock()
+		wantChannel, wantChat = "system", "task:"+tsk.ID
+		mu.Unlock()
 	}
 	s1.OnTaskUpserted(tsk)
 	missed := time.UnixMilli(armedInstantLocked(t, s1, tsk.ID))
@@ -342,7 +364,7 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	boot(task.New(tasksDir))
 	mu.Lock()
 	if len(wrongChat) > 0 {
-		t.Errorf("the notice went somewhere other than the owner's chat webchat:owner-chat-1: %v", wrongChat)
+		t.Errorf("the notice went somewhere other than %s:%s: %v", wantChannel, wantChat, wrongChat)
 	}
 	mu.Unlock()
 	if m, any := count(); m != 1 || any != 1 {
@@ -392,6 +414,19 @@ func TestHonest2181_B10_AgentInThisWorkspaceThatCannotTakeMessagesSaysSo(t *test
 	inst.AgentType = string(config.AgentTypeWorker)
 	if inst.IsChatTarget() {
 		t.Fatal("BLOCKED: the fixture agent is still a chat target")
+	}
+	// Round 4 (Opus re-check): a worker in BOTH the registry and the config, so
+	// a fix that reads either source (the gateway eligibility check reads the
+	// config) sees the same thing.
+	cfgFound := false
+	for i := range f.al.GetConfig().Agents.List {
+		if f.al.GetConfig().Agents.List[i].ID == addrReceiver {
+			f.al.GetConfig().Agents.List[i].Type = config.AgentTypeWorker
+			cfgFound = true
+		}
+	}
+	if !cfgFound {
+		t.Fatalf("BLOCKED: %s is not in the config agent list", addrReceiver)
 	}
 	f.deps.eligible = map[string]bool{} // a worker owns no eligible main
 	_, err := f.r.SendPeer(context.Background(), f.peerReq())
