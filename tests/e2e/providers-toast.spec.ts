@@ -7,7 +7,7 @@
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, ValidateTokenResponse, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
 
 // Same shared JSON as the Vitest fixture. Follow onboarding-stubs.ts's Node
@@ -77,6 +77,8 @@ test('a refused provider save paints its toast above the open Sheet and preserve
         status = 400
       } else if (method === 'GET') {
         switch (path) {
+          // #1604 S1-R7-2: the sign-in guard asks who is signed in on the first check of a page load.
+          case '/api/v1/auth/validate': body = { username: 'admin' } satisfies ValidateTokenResponse; break
           case '/api/v1/state':
             body = { onboarding_complete: true, identity: { mode: 'platform', edition: 'hosted', signed_in: true } } satisfies AppState
             break
