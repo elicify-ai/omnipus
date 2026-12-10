@@ -126,6 +126,12 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	for _, pattern := range strings.Fields(generic) {
 		rows = append(rows, pgLiveMuxRow{pattern, "generic", "Generic S113 refusal/state probe; program ownership protected separately by I3/S127 and the typed writer allowlist."})
 	}
+	// Notification centre (#1604 line): GET/PATCH of the signed-in user's own
+	// notification switches (HandleNotificationPreferences, behind withAuth).
+	// It stores per-kind notify/popup booleans and never reads, writes or
+	// returns a program token or credential, so no program writer exists here;
+	// the generic S113 request/refusal probe is the right and sufficient row.
+	rows = append(rows, pgLiveMuxRow{"/api/v1/notification-preferences", "generic", "Notification-centre preference switches (per-user notify/popup booleans); handler touches no program token or credential, so no writer exemption; generic S113 request/refusal probe."})
 	for _, pattern := range []string{"/api/v1/programs", "/api/v1/programs/", "/api/v1/credentials", "/api/v1/credentials/", "/api/v1/secret-requests/"} {
 		rows = append(rows, pgLiveMuxRow{pattern, "payload", "S113 route-specific valid method/payload rows in pgSweepTarget/pgConcreteProgramsPayloads and the prepared secret-request fixture; no generic-only writer exemption."})
 	}
