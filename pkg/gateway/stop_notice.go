@@ -19,7 +19,7 @@ func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body,
 		// No authenticated recipient: do not replace it with a broadcast or
 		// widen the audience of this Stop. Its original outcome still returns
 		// through the calling Stop path; keep the operational trace.
-		slog.Warn("ws: Stop notice has no recipient", "session_id", sessionID, "class", class, "message", body)
+		logsafeWarn("ws: Stop notice has no recipient", "session_id", sessionID, "class", class, "message", body)
 		return
 	}
 	if sessionID == "" {
@@ -32,7 +32,7 @@ func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body,
 		return
 	}
 	if h.notifStore == nil {
-		slog.Error("ws: Stop notification store unavailable; no centre entry",
+		logsafeError("ws: Stop notification store unavailable; no centre entry",
 			"session_id", sessionID, "recipient", wc.userID, "class", class, "message", body)
 		return
 	}
