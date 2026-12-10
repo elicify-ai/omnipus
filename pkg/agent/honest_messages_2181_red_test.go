@@ -28,9 +28,11 @@ import (
 )
 
 // A4 (goal_outcome.go taskGoalOutcomeInput): the outcome line a blocked task
-// leaves in the owner's chat quotes the WHOLE routine prompt with %q. The issue
-// asks for the task title and a one-line reason instead.
-func TestHonest2181_A4_BlockedOutcomeLineQuotesTitleNotWholePrompt(t *testing.T) {
+// leaves in the owner's chat quotes the WHOLE routine prompt with %q. CA ruling
+// (round 2): the line is exactly `Routine "<title>" stopped: Blocked: <reason>`,
+// no word "error". The title comes from the task record the run already has
+// (rec.OwnerID -> task store), not from a goal.Goal field.
+func TestHonest2181_A4_BlockedOutcomeLineIsRoutineTitleStoppedBlockedReason(t *testing.T) {
 	const reason = "the report is saved; the judge window cannot show the earlier calls"
 	worker := newClaimingWorker(turnClaimBlocked(reason))
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
@@ -44,17 +46,16 @@ func TestHonest2181_A4_BlockedOutcomeLineQuotesTitleNotWholePrompt(t *testing.T)
 	waitForGoalOutcomeEntry(t, store, final.SessionID)
 	e := requireOneGoalOutcome(t, store, final.SessionID, rec.GoalID)
 
-	if rec.Prompt == "" {
-		t.Fatal("BLOCKED: fixture goal has no prompt to look for")
+	stored, gerr := al.taskStore.Get(rec.OwnerID)
+	if gerr != nil || stored.Title == "" {
+		t.Fatalf("BLOCKED: the task record the run already has gives no title (%v)", gerr)
 	}
-	if strings.Contains(e.Content, rec.Prompt) {
-		t.Errorf("the outcome line quotes the whole goal prompt %q: %q", rec.Prompt, e.Content)
+	want := fmt.Sprintf("Routine %q stopped: Blocked: %s", stored.Title, reason)
+	if e.Content != want {
+		t.Errorf("outcome line = %q, want exactly %q", e.Content, want)
 	}
-	if !strings.Contains(e.Content, tk.Title) {
-		t.Errorf("the outcome line does not name the task title %q: %q", tk.Title, e.Content)
-	}
-	if !strings.Contains(e.Content, reason) {
-		t.Errorf("the outcome line lost the one-line reason %q: %q", reason, e.Content)
+	if strings.Contains(strings.ToLower(e.Content), "error") {
+		t.Errorf("the outcome line says error: %q", e.Content)
 	}
 }
 
@@ -119,9 +120,7 @@ func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T
 // A6 (task_run_loop.go finishRunTurn, "execution error: "+plain): the provider
 // code the turn error classified to (here provider_error) is dropped; the task
 // result, which the run record repeats, carries only the shared "can't tell why"
-// sentence. PROPOSED: the stored reason names the classified code. The issue
-// asks for a stored code AND redacted cause on the run record; the run record
-// has no field for it today (see report: missing seam).
+// sentence. CA wording: the reason text starts with the code.
 func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 	isolateSensitiveValueReplacer(t)
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
@@ -143,16 +142,28 @@ func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 	if gerr != nil {
 		t.Fatalf("Get: %v", gerr)
 	}
-	if !strings.Contains(got.Result, string(code)) {
-		t.Errorf("the failed run's stored reason %q does not name the classified code %q", got.Result, code)
+	// CA ruling (round 2): no new cause-code field on the task run; the run
+	// record carries no typed code today, so the reason text itself starts with
+	// the code: "provider_error: <plain message>". The stored result wraps the
+	// reason ("The previous run ... failed (attempt n of m): <reason>"), so the
+	// check is that the code, a colon and the plain message appear together,
+	// and that the old "execution error: " lead-in no longer precedes them.
+	wantReason := string(code) + ": " + UserMessageForCode(code)
+	if !strings.Contains(got.Result, wantReason) {
+		t.Errorf("the failed run's stored reason %q does not contain %q", got.Result, wantReason)
+	}
+	if strings.Contains(got.Result, "execution error: "+UserMessageForCode(code)) {
+		t.Errorf("the stored reason still starts with the old lead-in instead of the code: %q", got.Result)
 	}
 }
 
 // A7 (task_trigger.go markMissedFires/recordMissed): a fire missed while the
 // app was down is written as a "missed" run record and a log line, and the
-// owner is never told. PROPOSED wording: the notice names the routine and says
-// it was not replayed. The channel observed here is the existing owner-wake
-// observer (asyncNotifier); the Chief Architect may move the channel.
+// owner is never told. CA ruling (round 2): one line in the owner's chat,
+// `"<routine>" did not run on <day>: Omnipus was not running at that time.`
+// The <day> format is not fixed by the ruling; the test requires the weekday
+// name of the missed instant inside it. The channel observed is the existing
+// owner-wake observer (asyncNotifier).
 func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 	var mu sync.Mutex
@@ -162,12 +173,15 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 		notices = append(notices, ev.Content)
 		mu.Unlock()
 	})
+	var missedDay string // weekday name of the missed instant, set below
 	count := func() int {
 		mu.Lock()
 		defer mu.Unlock()
 		n := 0
 		for _, c := range notices {
-			if strings.Contains(c, "renewal-burn-sweep") && strings.Contains(strings.ToLower(c), "not replayed") {
+			if strings.HasPrefix(c, `"renewal-burn-sweep" did not run on `) &&
+				strings.HasSuffix(c, ": Omnipus was not running at that time.") &&
+				!strings.Contains(c, "\n") && strings.Contains(c, missedDay) {
 				n++
 			}
 		}
@@ -196,6 +210,9 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 		t.Fatalf("create task: %v", err)
 	}
 	s1.OnTaskUpserted(tsk)
+	mu.Lock()
+	missedDay = time.UnixMilli(armedInstantLocked(t, s1, tsk.ID)).UTC().Weekday().String()
+	mu.Unlock()
 	s1.Stop()
 	clk.Advance(2 * time.Minute) // the Monday passes while the app is down
 
@@ -216,7 +233,7 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 		t.Fatalf("BLOCKED: expected one missed run record, got %d", got)
 	}
 	if n := count(); n != 1 {
-		t.Errorf("owner notices after the first boot = %d, want exactly 1 naming the routine and saying it was not replayed", n)
+		t.Errorf("owner notices after the first boot = %d, want exactly 1 one-line notice (routine, day, 'Omnipus was not running at that time.')", n)
 	}
 	clk.Advance(time.Minute)
 	boot()
@@ -225,13 +242,14 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	}
 }
 
-// B10 (address_router.go checkPeerAdmission): a send to a pair that is not an
-// eligible main says only "ws-1/<agent> is not an eligible main (...)". When
-// the agent is a member of ANOTHER workspace the refusal must name that
-// workspace. Seam note: AddressDeps only offers PairEligible(ws, agent), so the
-// router cannot look the agent up elsewhere; the minimal seam is a lookup such
-// as WorkspacesOfAgent(agentID) ([]string, error) on AddressDeps.
-func TestHonest2181_B10_RefusalNamesTheWorkspaceTheAgentLivesIn(t *testing.T) {
+// B10 (address_router.go checkPeerAdmission): CA ruling (round 2, a
+// CA-driven correction of the author's own earlier assertion, NOT a weakening):
+// the refusal must NOT name the other workspace. It must say exactly
+// `<agent> is not in this workspace. Use list_agents to see who you can
+// message.` No new lookup method. The round-1 test asserted the refusal
+// contained "ws-2"; that is wrong under the ruling and is replaced here, with
+// a negative assertion added.
+func TestHonest2181_B10_RefusalSaysNotInThisWorkspaceAndPointsToListAgents(t *testing.T) {
 	f := newAddrFixture(t)
 	const elsewhere = "ws-2"
 	f.deps.eligible = map[string]bool{elsewhere + "/" + addrReceiver: true}
@@ -242,7 +260,61 @@ func TestHonest2181_B10_RefusalNamesTheWorkspaceTheAgentLivesIn(t *testing.T) {
 	if !errors.Is(err, ErrPeerRefused) {
 		t.Fatalf("BLOCKED: not a peer refusal: %v", err)
 	}
-	if !strings.Contains(err.Error(), elsewhere) {
-		t.Errorf("the refusal does not name the workspace %q the agent lives in: %v", elsewhere, err)
+	want := addrReceiver + " is not in this workspace. Use list_agents to see who you can message."
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal %q does not contain %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), elsewhere) {
+		t.Errorf("the refusal names the other workspace %q: %v", elsewhere, err)
+	}
+}
+
+// A6 (OPEN, not ruled by the CA; boot_sweep.go SteerBootRecovery.Run): a
+// session classified invalid_edge is refused with an operator notice on EVERY
+// boot (44 lines per session in the live log). The issue asks for one notice,
+// then stop. Harness: the existing SteerBootRecovery fixtures and the
+// steer_classify_test.go helpers. A "second boot" is another Run over the same
+// stores.
+func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) {
+	lifecycle, unified := newTestClassifierStores(t)
+	steerer := newMetaSession(t, unified, session.SessionTypeChat, "")
+	imposter := newMetaSession(t, unified, session.SessionTypeChat, "")
+	child := newMetaSession(t, unified, session.SessionTypeDelegate, imposter)
+	if err := lifecycle.Persist(&session.LifecycleRecord{
+		SessionID: child, State: session.LifecycleFailed, FailedReason: "execution_error", Generation: 1,
+		OwnerScopeKind: session.OwnerScopeParentSession, OwnerScopeID: steerer,
+		WorkspaceID: "ws-1", AgentID: "worker",
+		Origin:    &session.Origin{Kind: session.OriginKindDelegate, CallID: "call-1"},
+		SteeredBy: &session.SteeredBy{SteeringSessionID: steerer, RootSessionID: steerer},
+	}); err != nil {
+		t.Fatalf("Persist: %v", err)
+	}
+	inbox := session.NewMessageInboxStore(filepath.Join(t.TempDir(), "session_messages"))
+	var notices []string
+	boot := func() {
+		r := &SteerBootRecovery{
+			Lifecycle: lifecycle, Sessions: unified, Inbox: inbox,
+			Classifier:     NewSteerRecordClassifier(lifecycle, unified),
+			OperatorNotice: func(m string) { notices = append(notices, m) },
+		}
+		_ = r.Run(context.Background())
+	}
+	refused := func() int {
+		n := 0
+		for _, m := range notices {
+			if strings.Contains(m, child) && strings.Contains(m, "classification invalid_edge") {
+				n++
+			}
+		}
+		return n
+	}
+	boot()
+	if got := refused(); got != 1 {
+		t.Fatalf("BLOCKED: first boot gave %d invalid_edge notices, want 1 (notices: %v)", got, notices)
+	}
+	boot()
+	boot()
+	if got := refused(); got != 1 {
+		t.Errorf("invalid_edge notices after three boots = %d, want 1 (one notice, then stop)", got)
 	}
 }
