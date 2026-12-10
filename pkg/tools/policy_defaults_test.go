@@ -3,11 +3,14 @@ package tools
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -216,4 +219,147 @@ func TestPolicyDefaults_NilCfgIsLogged(t *testing.T) {
 	assert.Empty(t, kept)
 	assert.Contains(t, buf.String(), "level=ERROR")
 	assert.Equal(t, 1, strings.Count(buf.String(), "FilterToolsByPolicy called with nil cfg"), "logged once per call, not per tool")
+}
+
+// A bad answer (allow, an unknown value) and a panic are each logged once per
+// tool name however many times the tool is resolved; a second name gets its
+// own single line; repeats add nothing.
+func TestPolicyDefaults_ClampedLoggedOncePerName(t *testing.T) {
+	// Use names unique to this test so the process-global clampedDefaults
+	// sync.Map does not carry state from other tests.
+	nameA := "mcp_src_logonce_a"
+	nameB := "mcp_src_logonce_b"
+	// Clear any leftover entries from prior runs (-count >1).
+	clampedDefaults.Delete(nameA)
+	clampedDefaults.Delete(nameB)
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// --- allow answer (bad): logged once for nameA ---
+	r := withDefaults(t, config.ToolPolicyAllow, nameA, nameB)
+	for range 3 {
+		assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, nameA))
+	}
+	assert.Equal(t, 1, strings.Count(buf.String(), nameA),
+		"a bad 'allow' answer logs one line for the name, not one per resolve")
+
+	// --- nameB gets its own single line ---
+	assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, nameB))
+	assert.Equal(t, 1, strings.Count(buf.String(), nameB),
+		"a second name gets its own single log line")
+
+	// --- repeats of both add nothing ---
+	before := buf.String()
+	for range 3 {
+		verdicts(t, &ToolPolicyCfg{}, nameA)
+		verdicts(t, &ToolPolicyCfg{}, nameB)
+	}
+	assert.Equal(t, before, buf.String(), "repeated resolves produce no additional log output")
+
+	// --- unknown value: logged once per name ---
+	nameD := "mcp_src_logonce_d"
+	clampedDefaults.Delete(nameD)
+	buf.Reset()
+	r.policy = "bypass"
+	SetToolSourceNames([]string{nameD})
+	for range 3 {
+		assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, nameD))
+	}
+	assert.Equal(t, 1, strings.Count(buf.String(), nameD),
+		"an unknown value logs one line for the name, not one per resolve")
+	assert.Contains(t, buf.String(), "bypass")
+
+	// --- panic: logged once per name ---
+	nameC := "mcp_src_logonce_c"
+	clampedDefaults.Delete(nameC)
+	buf.Reset()
+	r.panics = true
+	SetToolSourceNames([]string{nameC})
+	for range 3 {
+		assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, nameC))
+	}
+	assert.Equal(t, 1, strings.Count(buf.String(), nameC),
+		"a panic logs one line for the name, not one per resolve")
+	assert.Contains(t, buf.String(), "panic:")
+}
+
+// TestRegisterPolicyDefaults_EndToEnd exercises the real RegisterPolicyDefaults
+// (not the test hook) and verifies the layer is consulted only when neither
+// stored side has an entry, and that a stored entry wins.
+//
+// Because RegisterPolicyDefaults is once-per-process, the test re-execs itself
+// in a subprocess when the env var is unset.
+func TestRegisterPolicyDefaults_EndToEnd(t *testing.T) {
+	if os.Getenv("POLICY_DEFAULTS_E2E_CHILD") == "1" {
+		registerPolicyDefaultsE2EChild(t)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0],
+		"-test.run=^TestRegisterPolicyDefaults_EndToEnd$",
+		"-test.v",
+		"-test.count=1",
+	)
+	cmd.Env = append(os.Environ(), "POLICY_DEFAULTS_E2E_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	outStr := string(out)
+
+	// Guard against a vacuous pass: the child must have run the test.
+	require.Contains(t, outStr, "--- PASS: TestRegisterPolicyDefaults_EndToEnd",
+		"child did not run the test:\n%s", outStr)
+	if err != nil {
+		t.Fatalf("child failed: %v\n%s", err, outStr)
+	}
+}
+
+// registerPolicyDefaultsE2EChild runs inside the subprocess. It calls the
+// real RegisterPolicyDefaults and checks the behaviour end to end.
+func registerPolicyDefaultsE2EChild(t *testing.T) {
+	t.Helper()
+	const name = "mcp_src_e2e_tool"
+	const badName = "mcp_src_e2e_bad"
+
+	r := &recordingDefaults{policy: config.ToolPolicyAsk, ok: true}
+	RegisterPolicyDefaults(func(toolName string) (config.ToolPolicy, bool) {
+		if toolName == badName {
+			return config.ToolPolicyAllow, true // bad answer
+		}
+		return r.layer(toolName)
+	})
+	SetToolSourceNames([]string{name, badName})
+
+	ask := string(config.ToolPolicyAsk)
+	deny := string(config.ToolPolicyDeny)
+
+	// The layer is consulted: an uncovered source name gets "ask".
+	assert.Equal(t, ask, ResolveEffectivePolicy(&ToolPolicyCfg{}, name),
+		"the layer should answer for an uncovered source tool")
+	assert.Contains(t, r.askedAbout(), name, "the layer must have been asked about the tool")
+
+	// A stored global entry wins; the layer is not consulted.
+	r.asked = nil
+	assert.Equal(t, deny, ResolveEffectivePolicy(&ToolPolicyCfg{
+		GlobalPolicies: map[string]config.ToolPolicy{name: config.ToolPolicyDeny},
+	}, name), "a stored global deny must win over the layer")
+	assert.Empty(t, r.askedAbout(), "the layer must not be asked when a stored entry exists")
+
+	// A stored agent-only allow wins.
+	r.asked = nil
+	assert.Equal(t, string(config.ToolPolicyAllow), ResolveEffectivePolicy(&ToolPolicyCfg{
+		Policies: map[string]config.ToolPolicy{name: config.ToolPolicyAllow},
+	}, name), "a stored agent allow must win over the layer")
+	assert.Empty(t, r.askedAbout(), "the layer must not be asked when a stored entry exists")
+
+	// A bad answer (allow) from the layer resolves to deny.
+	assert.Equal(t, deny, ResolveEffectivePolicy(&ToolPolicyCfg{}, badName),
+		"a layer answer of allow must be clamped to deny")
+
+	// A non-source name is not answered by the layer.
+	r.asked = nil
+	assert.Equal(t, deny, ResolveEffectivePolicy(&ToolPolicyCfg{}, "read_file"),
+		"a builtin must not reach the layer")
+	assert.Empty(t, r.askedAbout(), "the layer must not be asked about a builtin")
 }
