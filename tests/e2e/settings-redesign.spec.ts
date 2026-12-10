@@ -451,18 +451,68 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
       'RED (G-04/FR-070): controls under 44 px in the chrome (nav, search, global controls)').toEqual([])
   })
 
+  // The router's committed match, not the address bar. TanStack publishes the
+  // latest location before the match commits, so the URL is not this signal.
+  // The router is not on window; it is the React context value on the live tree.
+  function readCommittedSettings(): { found: boolean; isLoading: boolean; view?: 'list'; tab?: string } | null {
+    const root = document.getElementById('root')
+    if (!root) return null
+    const containerKey = Object.keys(root).find((key) => key.startsWith('__reactContainer$'))
+    const start = containerKey ? Reflect.get(root, containerKey) : undefined
+    const stack: unknown[] = [start]
+    const seen = new Set<unknown>()
+    while (stack.length > 0) {
+      const fiber = stack.pop()
+      if (!fiber || typeof fiber !== 'object' || seen.has(fiber)) continue
+      seen.add(fiber)
+      const props = Reflect.get(fiber, 'memoizedProps')
+      const value = props && typeof props === 'object' ? Reflect.get(props, 'value') : undefined
+      const state = value && typeof value === 'object' ? Reflect.get(value, 'state') : undefined
+      const navigate = value && typeof value === 'object' ? Reflect.get(value, 'navigate') : undefined
+      const matches = state && typeof state === 'object' ? Reflect.get(state, 'matches') : undefined
+      const isLoading = state && typeof state === 'object' ? Reflect.get(state, 'isLoading') : undefined
+      if (Array.isArray(matches) && typeof isLoading === 'boolean' && typeof navigate === 'function') {
+        const match = matches.find((item) => (
+          !!item && typeof item === 'object' && Reflect.get(item, 'routeId') === '/_app/settings'
+        ))
+        const search = match && typeof match === 'object' ? Reflect.get(match, 'search') : undefined
+        const view = search && typeof search === 'object' ? Reflect.get(search, 'view') : undefined
+        const tab = search && typeof search === 'object' ? Reflect.get(search, 'tab') : undefined
+        return {
+          found: match !== undefined,
+          isLoading,
+          view: view === 'list' ? 'list' : undefined,
+          tab: typeof tab === 'string' ? tab : undefined,
+        }
+      }
+      const child = Reflect.get(fiber, 'child')
+      const sibling = Reflect.get(fiber, 'sibling')
+      if (child) stack.push(child)
+      if (sibling) stack.push(sibling)
+    }
+    return null
+  }
+
   test('E2E-2: Settings pressed as soon as it shows stays on the list while app state is slow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
-    // The first load and the Providers tap finish on the normal state read,
-    // so the Settings button is visible only after that section has committed.
+    // The opening address is the plain visit: no section and no view=list.
+    // It must commit, with loading finished, before a section is opened.
     await openSettings(page)
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'the plain Settings visit must commit before a section is opened',
+    }).toEqual({ found: true, isLoading: false, view: undefined, tab: undefined })
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+
     await page.getByRole('link', { name: 'Providers' }).click()
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'Providers must commit before Settings is pressed',
+    }).toEqual({ found: true, isLoading: false, view: undefined, tab: 'providers' })
     const back = page.getByRole('button', { name: 'Settings', exact: true })
     await expect(back).toBeVisible()
 
-    // Hold only the Back navigation's state read. A fixed delay is not used:
-    // the list is checked while that read is outstanding, then again after it
-    // completes and the browser has painted the commit.
+    // Hold only the Back navigation's state read. The list may appear from the
+    // address being loaded before that read's body finishes and the route commits.
     let held = false
     let releaseHold = () => {}
     const released = new Promise<void>((resolve) => { releaseHold = resolve })
@@ -480,15 +530,19 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
     ))
     await back.click()
     await expect.poll(() => held, { message: 'Back must request app state before the list is checked' }).toBe(true)
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'while Back is held, the committed visit is still Providers',
+    }).toEqual({ found: true, isLoading: true, view: undefined, tab: 'providers' })
     await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
     await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
     await expect(page).toHaveURL(/view=list/)
 
     releaseHold()
-    await stateResponse
-    await page.evaluate(() => new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    }))
+    const response = await stateResponse
+    expect(await response.finished(), 'the held app-state body must finish without error').toBeNull()
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'Back must commit view=list with loading finished',
+    }).toEqual({ found: true, isLoading: false, view: 'list', tab: 'providers' })
     await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
     await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')
