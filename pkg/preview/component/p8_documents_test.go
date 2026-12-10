@@ -44,9 +44,9 @@ func TestP8DocumentsComponent(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, grants, program, "instrument: the known executable startup grant was read")
 			for _, dir := range docs {
-				real, err := filepath.EvalSymlinks(dir)
+				realDir, err := filepath.EvalSymlinks(dir)
 				require.NoError(t, err)
-				require.Contains(t, grants, real, "T-RT-2: keeping the two-kind loop drops document startup authority")
+				require.Contains(t, grants, realDir, "T-RT-2: keeping the two-kind loop drops document startup authority")
 			}
 		})
 	}
@@ -59,7 +59,7 @@ func TestP8DocumentsComponent(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(manifestDir, "manifest.json"), raw, 0600))
 		folders := ProtectedFolders(home)
-		var paths []string
+		paths := make([]string, 0, len(folders))
 		for _, folder := range folders {
 			paths = append(paths, folder.Path)
 		}

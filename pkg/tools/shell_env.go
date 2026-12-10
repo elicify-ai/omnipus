@@ -219,7 +219,16 @@ func packagedInterpreterRuns(name string, doc documentEnvLayer, rt environmentse
 	if err != nil || own != runs {
 		return false
 	}
-	root, err := filepath.EvalSymlinks(packaged.Root)
+	// Resolve the root through the sanctioned realpath layer (filesystem.go),
+	// not a direct filepath.EvalSymlinks — FR-034's chokepoint rule; the lint
+	// allowlist is not expanded. For a root that exists, the helper's first
+	// step is exactly EvalSymlinks(Clean(root)). Its walk-up fallback for a
+	// missing leaf must not apply here: the os.Stat must-exist check first
+	// keeps the original contract that a missing or dangling root answers no.
+	if _, statErr := os.Stat(packaged.Root); statErr != nil {
+		return false
+	}
+	root, err := resolvePathAgainstExistingAncestor(packaged.Root)
 	if err != nil {
 		return false
 	}
