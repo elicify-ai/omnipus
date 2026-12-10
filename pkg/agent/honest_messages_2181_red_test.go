@@ -21,6 +21,7 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -39,7 +40,16 @@ func TestHonest2181_A4_BlockedOutcomeLineIsRoutineTitleStoppedBlockedReason(t *t
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
 	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
 	judgeInst.Provider = &b6ScriptedJudge{metFromCall: 1, reason: "unused"}
-	tk := newRunLoopTask(t, al, nil)
+	// Round 3 (CA ruling 17:50Z): the live title is `Routine: renewal-burn-sweep`;
+	// the line shows the routine's plain name, so only the known `Routine: `
+	// prefix is stripped (no new field).
+	const liveTitle = "Routine: renewal-burn-sweep"
+	tk := createTaskWithGoal(t, al, &task.Task{
+		Title: liveTitle, Prompt: "Write report.md summarising the three supplier quotes.",
+		Action: task.ActionLLM, AgentID: "native-agent", Priority: 3, WorkspaceID: "default",
+		Status:   task.StatusNext,
+		Criteria: []task.AcceptanceCriterion{proseCriterion("", "report.md lists all three supplier quotes")},
+	}, "no credentials appear in report.md")
 
 	final := runTaskUntilTerminal(t, al, tk.ID, 1)
 	rec := waitForGoalState(t, tk.ID, generated.GoalStateExhausted)
@@ -48,10 +58,10 @@ func TestHonest2181_A4_BlockedOutcomeLineIsRoutineTitleStoppedBlockedReason(t *t
 	e := requireOneGoalOutcome(t, store, final.SessionID, rec.GoalID)
 
 	stored, gerr := al.taskStore.Get(rec.OwnerID)
-	if gerr != nil || stored.Title == "" {
-		t.Fatalf("BLOCKED: the task record the run already has gives no title (%v)", gerr)
+	if gerr != nil || stored.Title != liveTitle {
+		t.Fatalf("BLOCKED: the task record the run already has gives title %q (%v), want %q", stored.Title, gerr, liveTitle)
 	}
-	want := fmt.Sprintf("Routine %q stopped: Blocked: %s", stored.Title, reason)
+	want := fmt.Sprintf("Routine %q stopped: Blocked: %s", strings.TrimPrefix(stored.Title, "Routine: "), reason)
 	if e.Content != want {
 		t.Errorf("outcome line = %q, want exactly %q", e.Content, want)
 	}
@@ -236,9 +246,13 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 	var mu sync.Mutex
 	var notices []string
+	var wrongChat []string
 	al.asyncNotifier.registerObserver(func(ev AsyncNotifyEvent) {
 		mu.Lock()
 		notices = append(notices, ev.Content)
+		if ev.Channel != "webchat" || ev.ChatID != "owner-chat-1" {
+			wrongChat = append(wrongChat, ev.Channel+":"+ev.ChatID)
+		}
 		mu.Unlock()
 	})
 	const tz = "America/Los_Angeles"
@@ -285,6 +299,7 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	tsk := &task.Task{
 		Title: "renewal-burn-sweep", Prompt: "audit renewals", Action: task.ActionLLM, Status: task.StatusNext,
 		AgentID: "native-agent", WorkspaceID: "default",
+		SourceChannel: "webchat", SourceChatID: "owner-chat-1",
 		Trigger: &task.Trigger{Type: task.TriggerRecurring,
 			Config: task.TriggerConfig{Rrule: &rule, DtstartMs: &dtstart, Tz: &tzName}},
 	}
@@ -325,6 +340,11 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	boot(task.New(tasksDir)) // fresh store and scheduler: nothing kept in memory
 	clk.Advance(time.Minute)
 	boot(task.New(tasksDir))
+	mu.Lock()
+	if len(wrongChat) > 0 {
+		t.Errorf("the notice went somewhere other than the owner's chat webchat:owner-chat-1: %v", wrongChat)
+	}
+	mu.Unlock()
 	if m, any := count(); m != 1 || any != 1 {
 		t.Errorf("after three boots: %d matching notices, %d notices for the routine; want 1 and 1 (saved durably, not repeated)", m, any)
 	}
@@ -357,6 +377,36 @@ func TestHonest2181_B10_RefusalSaysNotInThisWorkspaceAndPointsToListAgents(t *te
 	}
 }
 
+// B10 (round 3, CA ruling 17:50Z): an agent that IS in this workspace but
+// cannot take messages (here a worker) is refused with exactly
+// `<agent> cannot receive messages from you.`, not with "not in this
+// workspace". The two cases are told apart by the agent registry the loop
+// already holds (the worker is registered and is not a chat target), no new
+// lookup method.
+func TestHonest2181_B10_AgentInThisWorkspaceThatCannotTakeMessagesSaysSo(t *testing.T) {
+	f := newAddrFixture(t)
+	inst, ok := f.al.GetRegistry().GetAgent(addrReceiver)
+	if !ok {
+		t.Fatalf("BLOCKED: %s is not registered", addrReceiver)
+	}
+	inst.AgentType = string(config.AgentTypeWorker)
+	if inst.IsChatTarget() {
+		t.Fatal("BLOCKED: the fixture agent is still a chat target")
+	}
+	f.deps.eligible = map[string]bool{} // a worker owns no eligible main
+	_, err := f.r.SendPeer(context.Background(), f.peerReq())
+	if err == nil || !errors.Is(err, ErrPeerRefused) {
+		t.Fatalf("BLOCKED: expected a peer refusal, got %v", err)
+	}
+	want := addrReceiver + " cannot receive messages from you."
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the refusal %q does not contain %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), "not in this workspace") {
+		t.Errorf("an agent that is in this workspace is called absent: %v", err)
+	}
+}
+
 // A6 (OPEN, not ruled by the CA; boot_sweep.go SteerBootRecovery.Run): a
 // session classified invalid_edge is refused with an operator notice on EVERY
 // boot (44 lines per session in the live log). The issue asks for one notice,
@@ -364,7 +414,12 @@ func TestHonest2181_B10_RefusalSaysNotInThisWorkspaceAndPointsToListAgents(t *te
 // steer_classify_test.go helpers. A "second boot" is another Run over the same
 // stores.
 func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) {
-	lifecycle, unified := newTestClassifierStores(t)
+	lifecycleDir, unifiedDir := t.TempDir(), t.TempDir()
+	lifecycle := session.NewLifecycleStore(lifecycleDir)
+	unified, uerr := session.NewUnifiedStore(unifiedDir)
+	if uerr != nil {
+		t.Fatalf("NewUnifiedStore: %v", uerr)
+	}
 	steerer := newMetaSession(t, unified, session.SessionTypeChat, "")
 	imposter := newMetaSession(t, unified, session.SessionTypeChat, "")
 	child := newMetaSession(t, unified, session.SessionTypeDelegate, imposter)
@@ -377,9 +432,18 @@ func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("Persist: %v", err)
 	}
-	inbox := session.NewMessageInboxStore(filepath.Join(t.TempDir(), "session_messages"))
+	inboxDir := filepath.Join(t.TempDir(), "session_messages")
 	var notices []string
+	// Round 3 (CA ruling 17:50Z): one notice across boots is the wanted
+	// behaviour, and the marker must be saved durably: every boot reopens all
+	// three stores from their directories, so nothing can live in memory.
 	boot := func() {
+		lifecycle := session.NewLifecycleStore(lifecycleDir)
+		unified, err := session.NewUnifiedStore(unifiedDir)
+		if err != nil {
+			t.Fatalf("reopen UnifiedStore: %v", err)
+		}
+		inbox := session.NewMessageInboxStore(inboxDir)
 		r := &SteerBootRecovery{
 			Lifecycle: lifecycle, Sessions: unified, Inbox: inbox,
 			Classifier:     NewSteerRecordClassifier(lifecycle, unified),
