@@ -517,3 +517,130 @@ describe('S1: a sign-out takes the signed-out user’s pop-ups with them (founde
     expect(popupsShowing('Alice pop-up').length, 'and Alice’s pop-up never returns').toBe(0)
   })
 })
+
+// #1604 H5 (CA ruling 242 + addendum): at phone width a sticky error pop-up
+// sat over the chat composer's enabled Send, and sticky cards never time out.
+// ORACLE (the ruling, not the fix code): when the chat composer card
+// (data-testid="composer-card") overlaps the host's default bottom-right
+// corner, the host keeps the DEFAULT placement kind but its bottom edge sits
+// just above the composer — clear of it (bottom offset >= viewport height -
+// composer top) and close to it (no more than one 16 px edge inset further).
+// When the composer does not overlap the corner, nothing changes. Open-dialog
+// placement keeps its own rules. jsdom has no layout, so the viewport size and
+// the composer's box are set at the DOM-measurement edge only.
+describe('H5: the pop-up host keeps clear of the chat composer (ruling 242)', () => {
+  const EDGE_INSET = 16
+  const saved = {
+    width: Object.getOwnPropertyDescriptor(document.documentElement, 'clientWidth'),
+    height: Object.getOwnPropertyDescriptor(document.documentElement, 'clientHeight'),
+  }
+
+  function setViewport(width: number, height: number) {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: width })
+    Object.defineProperty(document.documentElement, 'clientHeight', { configurable: true, value: height })
+  }
+
+  function boxOf(el: HTMLElement, box: { left: number; top: number; width: number; height: number }) {
+    el.getBoundingClientRect = () =>
+      ({ ...box, x: box.left, y: box.top, right: box.left + box.width, bottom: box.top + box.height, toJSON: () => box }) as DOMRect
+  }
+
+  /** A composer card shaped like the H5 validator's measurement at 390x844. */
+  function mountComposer(parent: HTMLElement, box: { left: number; top: number; width: number; height: number }) {
+    const card = document.createElement('div')
+    card.setAttribute('data-testid', 'composer-card')
+    boxOf(card, box)
+    parent.appendChild(card)
+    return card
+  }
+
+  function host(): HTMLElement {
+    const el = document.querySelector<HTMLElement>('[data-placement]')
+    if (!el) throw new Error('the pop-up host must render')
+    return el
+  }
+
+  function bottomOffset(el: HTMLElement): number | null {
+    return el.style.bottom === '' ? null : Number.parseFloat(el.style.bottom)
+  }
+
+  const extras: HTMLElement[] = []
+  afterEach(() => {
+    extras.splice(0).forEach((el) => el.remove())
+    if (saved.width) Object.defineProperty(document.documentElement, 'clientWidth', saved.width)
+    else delete (document.documentElement as unknown as Record<string, unknown>).clientWidth
+    if (saved.height) Object.defineProperty(document.documentElement, 'clientHeight', saved.height)
+    else delete (document.documentElement as unknown as Record<string, unknown>).clientHeight
+  })
+
+  function shell(): HTMLElement {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    extras.push(el)
+    return el
+  }
+
+  it('390x844: a composer under the default corner lifts the stack just above it, placement kind stays default', async () => {
+    setViewport(390, 844)
+    const composerTop = 724
+    mountComposer(shell(), { left: 14, top: composerTop, width: 362, height: 106 })
+    render(<ToastContainer />)
+    act(() => {
+      useChatStore.getState().handleFrame(popup('p-h5-phone', { title: 'H5 phone pop-up' }))
+    })
+    await waitFor(() => {
+      expect(bottomOffset(host()), 'H5: the host must get a bottom offset measured from the composer').not.toBeNull()
+    })
+    const offset = bottomOffset(host())!
+    expect(offset, 'H5: the stack bottom must clear the composer top (no overlap)').toBeGreaterThanOrEqual(844 - composerTop)
+    expect(offset, 'H5: the stack sits JUST above the composer, not at the top').toBeLessThanOrEqual(844 - composerTop + EDGE_INSET)
+    expect(host().getAttribute('data-placement'), 'ruling 242 addendum: the default corner, not a new placement kind').toBe('default')
+    expectShown('H5 phone pop-up', 'the card stays showing')
+  })
+
+  it('a composer that appears after the host mounted (route change) still lifts the stack', async () => {
+    setViewport(390, 844)
+    render(<ToastContainer />)
+    await waitFor(() => expect(host().getAttribute('data-placement')).toBe('default'))
+    expect(bottomOffset(host()), 'precondition: no composer, no offset').toBeNull()
+    const nested = document.createElement('main')
+    shell().appendChild(nested)
+    act(() => {
+      mountComposer(nested, { left: 14, top: 700, width: 362, height: 120 })
+    })
+    await waitFor(() => {
+      expect(bottomOffset(host()), 'H5: a composer mounted deep in the page must trigger a re-measure').not.toBeNull()
+    })
+    expect(bottomOffset(host())!).toBeGreaterThanOrEqual(844 - 700)
+    expect(bottomOffset(host())!).toBeLessThanOrEqual(844 - 700 + EDGE_INSET)
+  })
+
+  it('1280x900: a composer that does not overlap the default corner leaves the placement unchanged', async () => {
+    setViewport(1280, 900)
+    mountComposer(shell(), { left: 80, top: 780, width: 640, height: 100 })
+    render(<ToastContainer />)
+    act(() => {
+      useChatStore.getState().handleFrame(popup('p-h5-desk', { title: 'H5 desktop pop-up' }))
+    })
+    // Let the scheduled measurement run before asserting nothing changed.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    })
+    expect(host().getAttribute('data-placement')).toBe('default')
+    expect(bottomOffset(host()), 'desktop unchanged: no bottom offset when the composer is clear of the corner').toBeNull()
+  })
+
+  it('390x844: an open full-width dialog over the corner keeps the existing top placement, composer or not', async () => {
+    setViewport(390, 844)
+    const root = shell()
+    mountComposer(root, { left: 14, top: 724, width: 362, height: 106 })
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('data-state', 'open')
+    boxOf(dialog, { left: 0, top: 100, width: 390, height: 744 })
+    root.appendChild(dialog)
+    render(<ToastContainer />)
+    await waitFor(() => expect(host().getAttribute('data-placement')).toBe('top'))
+    expect(bottomOffset(host()), 'dialog rows unchanged: the top placement carries no composer offset').toBeNull()
+  })
+})
