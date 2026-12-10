@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -91,6 +92,71 @@ func TestToolSource_RebuildForgetsNamesUntilTheSourceRegistersAgain(t *testing.T
 		close(release)
 		require.NoError(t, <-done, name)
 		require.Equal(t, ask, resolve(), "%s: the name is answered again once registered", name)
+	}
+}
+
+func TestToolSource_MCPRegistrationChecksCapturedRegistry(t *testing.T) {
+	serverConfig := config.MCPServerConfig{Enabled: true, Command: buildStubMCPServer(t)}
+	const serverName = "user_server"
+	for _, path := range []string{"reconcile", "live registration"} {
+		t.Run(path, func(t *testing.T) {
+			al, provider := newToolSourceTestLoopSingleAgent(t)
+			require.NoError(t, al.MutateConfig(func(cfg *config.Config) error {
+				cfg.Tools.MCP.Enabled = true
+				cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{serverName: serverConfig}
+				return nil
+			}))
+			mgr := mcp.NewManager()
+			al.mcp.setManager(mgr)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			require.NoError(t, mgr.ConnectServer(ctx, serverName, serverConfig))
+			conn, ok := mgr.GetServer(serverName)
+			require.True(t, ok)
+			require.NotEmpty(t, conn.Tools)
+			name := tools.NewMCPTool(mgr, serverName, conn.Tools[0]).Name()
+			sourced := &toolSourceTestTool{name: name}
+
+			t.Cleanup(tools.SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) {
+				return config.ToolPolicyAsk, true
+			}))
+			setToolSourceForTest(t, newFakeToolSource(sourced))
+			al.refreshToolSource()
+			requireToolSourceTool(t, al, sourced)
+			oldRegistry := al.GetRegistry()
+			newRegistry := NewAgentRegistry(al.GetConfig(), provider)
+			require.NoError(t, newRegistry.initErr)
+			newAgent, ok := newRegistry.GetAgent(testDefaultAgentID)
+			require.True(t, ok)
+			_, present := newAgent.Tools.GetIncludingHidden(name)
+			require.False(t, present, "the rebuilt registry starts without the source tool")
+
+			beforeMCPRegistryCaptureTestHook = func(loop *AgentLoop) {
+				if loop != al {
+					return
+				}
+				require.Same(t, oldRegistry, al.GetRegistry())
+				require.Equal(t, string(config.ToolPolicyAsk), tools.ResolveEffectivePolicy(newAgent.LoadToolPolicy(), name),
+					"the old registry's source names are still published before the swap")
+				// Publish where a rebuild can get to without taking initMu.
+				al.mu.Lock()
+				al.registry = newRegistry
+				al.mu.Unlock()
+			}
+			t.Cleanup(func() { beforeMCPRegistryCaptureTestHook = nil })
+			if path == "reconcile" {
+				require.NoError(t, al.ReconcileMCP(ctx))
+			} else {
+				al.registerLiveMCPTools()
+			}
+
+			require.Same(t, newRegistry, al.GetRegistry())
+			got, present := newAgent.Tools.GetIncludingHidden(name)
+			require.True(t, present, "registration must put the user's MCP tool on the rebuilt registry")
+			require.IsType(t, (*tools.MCPTool)(nil), got)
+			require.Equal(t, string(config.ToolPolicyDeny), tools.ResolveEffectivePolicy(newAgent.LoadToolPolicy(), got.Name()),
+				"the user's MCP tool must not inherit the source default")
+		})
 	}
 }
 
@@ -190,9 +256,6 @@ func (bt *blockingNameTool) disarm() {
 //	  refreshMu → initMu → al.mu.RLock (GetRegistry, released)
 //	    → ToolRegistry.mu (RegisterMCP, released per tool)
 //
-//	clearStaleToolSourceNames (under initMu):
-//	  al.mu.RLock (GetRegistry, released)
-//
 // No path holds al.mu while acquiring ToolRegistry.mu, and no path holds
 // ToolRegistry.mu while acquiring al.mu.  The test's indefinitely-held
 // ToolRegistry.mu (from blockingNameTool) is what creates the stall.
@@ -200,7 +263,7 @@ func (bt *blockingNameTool) disarm() {
 // A 1-agent loop still covers the stale-name ordering: UpsertAgentFast calls
 // registerLiveMCPTools (which takes initMu and runs clearStaleToolSourceNames)
 // and then refreshToolSource.  The number of agents is irrelevant to that
-// ordering — clearStaleToolSourceNames checks GetRegistry() against
+// ordering — clearStaleToolSourceNames checks the captured registry against
 // namesRegistry regardless.
 //
 // Sequence (forced deterministically):
@@ -220,7 +283,7 @@ func (bt *blockingNameTool) disarm() {
 //     tools on the old registry, publishes names {sourced, blocker} with
 //     namesRegistry = old registry.  Releases initMu, refreshMu.
 //  5. The rebuild's ReconcileMCP/registerLiveMCPTools gets initMu.
-//     clearStaleToolSourceNames fires (namesRegistry = old ≠ GetRegistry() =
+//     clearStaleToolSourceNames fires (namesRegistry = old ≠ captured registry =
 //     new) and clears the names; if it did not, the names from step 4 would
 //     survive.  The rebuild's refreshToolSource parks in Tools().
 //  6. We register a colliding MCP tool on the new registry.  resolve(sourced)

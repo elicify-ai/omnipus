@@ -138,7 +138,7 @@ type toolSourceState struct {
 	// namesRegistry is the *AgentRegistry the published tool-source names
 	// (tools.SetToolSourceNames) were computed from. Guarded by al.mcp.initMu.
 	// reconcileLocked and registerLiveMCPTools clear the names before any MCP
-	// tool registration when the live registry is not this one, so a stale
+	// tool registration when their captured registry is not this one, so a stale
 	// name set never covers a tool another MCP server registered first.
 	namesRegistry *AgentRegistry
 }
@@ -390,14 +390,14 @@ func (al *AgentLoop) refreshToolSource() {
 	al.toolSrc.namesRegistry = registry
 }
 
-// clearStaleToolSourceNames publishes nil names when the live registry is not
-// the one the published names were computed from. Callers MUST hold
-// al.mcp.initMu.
-func (al *AgentLoop) clearStaleToolSourceNames() {
+// clearStaleToolSourceNames clears published names when the captured registry
+// receiving MCP tools differs from the one those names came from. A rebuild
+// can replace the live registry independently. Callers MUST hold al.mcp.initMu.
+func (al *AgentLoop) clearStaleToolSourceNames(registry *AgentRegistry) {
 	if al.toolSrc.namesRegistry == nil {
 		return // nothing recorded (open build, or before the first refresh)
 	}
-	if al.GetRegistry() != al.toolSrc.namesRegistry {
+	if registry != al.toolSrc.namesRegistry {
 		tools.SetToolSourceNames(nil)
 		al.toolSrc.namesRegistry = nil
 	}
