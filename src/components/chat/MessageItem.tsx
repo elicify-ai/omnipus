@@ -146,13 +146,15 @@ export function MessageItem({ message }: MessageItemProps) {
 
   if (isSystem) {
     // Lasting goal endings and helper events are never Verbose-chat gated.
-    if (message.goalOutcome || message.helperEvent) {
+    if (message.goalOutcome) {
       return (
         <div className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
           <OutcomeMessageContent message={message} />
         </div>
       )
     }
+    // HelperEventRow places itself in the composer column (#2059).
+    if (message.helperEvent) return <OutcomeMessageContent message={message} />
     return (
       <div className="flex justify-center py-[var(--space-2)]">
         <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">

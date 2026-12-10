@@ -6,7 +6,7 @@ import { render, screen } from '@testing-library/react'
 import type { Session } from '@/lib/api'
 import { SessionRow } from './SessionRow'
 
-function renderRow(overrides: Partial<Session>) {
+function renderRow(overrides: Partial<Session>, lifecycleReadFailed?: boolean) {
   const session = {
     id: 'row-1', type: 'chat', agent_id: 'ava', title: 'A chat', status: 'active',
     created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z', channel: 'webchat', partitions: [],
@@ -16,10 +16,10 @@ function renderRow(overrides: Partial<Session>) {
   render(
     <SessionRow
       session={session} isActive={false} isHighlighted={false} onSelect={vi.fn()} onRename={vi.fn()}
-      onDelete={vi.fn()} deleting={false} onEditingChange={vi.fn()}
+      onDelete={vi.fn()} deleting={false} onEditingChange={vi.fn()} lifecycleReadFailed={lifecycleReadFailed}
     />,
   )
-  return screen.getByTestId('session-status-row-1')
+  return screen.queryByTestId('session-status-row-1') as HTMLElement
 }
 
 describe('SessionRow status badge', () => {
@@ -44,9 +44,21 @@ describe('SessionRow status badge', () => {
     expect(badge).toHaveTextContent('Stopped · cascade')
   })
 
-  it('shows no lifecycle word for a session with no lifecycle, and does not crash', () => {
-    const badge = renderRow({})
+  // #2060 (F34): no lifecycle record is normal; only a real read failure is Unavailable.
+  it('reads No activity yet, in the neutral grey tone, for a session that never ran (no record, no messages)', () => {
+    const badge = renderRow({ message_count: 0 })
+    expect(badge).toHaveTextContent('No activity yet')
+    expect(badge.textContent).not.toMatch(/unavailable|working|waiting|done|failed|interrupted|stopped/i)
+    expect(badge.className).toContain('--color-muted')
+  })
+
+  it('draws no status badge for a session that ran but whose record is gone, and keeps its kind badge', () => {
+    expect(renderRow({ message_count: 5 })).toBeNull()
+    expect(screen.getByTestId('session-kind-row-1')).toHaveTextContent('Chat')
+  })
+
+  it('reads Unavailable only when the lifecycle read really failed', () => {
+    const badge = renderRow({ message_count: 5 }, true)
     expect(badge).toHaveTextContent('Unavailable')
-    expect(badge.textContent).not.toMatch(/working|waiting|done|failed|interrupted|stopped/i)
   })
 })
