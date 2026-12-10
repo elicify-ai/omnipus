@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -80,12 +81,32 @@ func TestHonest2181_A4_BlockedReasonIsNotIntroducedAsAnError(t *testing.T) {
 	}
 }
 
-// A6 (task_executor.go transitionTaskLifecycle, called from task_run_loop.go
-// finishRunTurn and again from finalizeTaskLifecycle): a failed run moves its
-// session to terminal "failed" and then tries to move it again, so the gateway
-// log carries "terminal record is immutable" for every failed run. The issue:
-// "do not call a lifecycle transition on a session that is already terminal".
-func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T) {
+// A4 guard (round 3, Opus check): only the BLOCKED wording changes. A genuine
+// fatal error must still be introduced as an error, so a fix that drops
+// "reported an error" for every fatal message fails here. GREEN today by design;
+// it protects the fix from over-reaching.
+func TestHonest2181_A4_GenuineFatalErrorIsStillIntroducedAsAnError(t *testing.T) {
+	var msg generated.SessionMessage
+	if err := msg.FromSessionMessageError(generated.SessionMessageError{
+		Fatal: true, Text: "The provider rejected the request (HTTP 400).", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("BLOCKED: build fixture message: %v", err)
+	}
+	got := deliverySummary(msg)
+	if !strings.Contains(got, "reported an error") || !strings.Contains(got, "The provider rejected the request") {
+		t.Errorf("a genuine fatal error lost its error introduction or its text: %q", got)
+	}
+}
+
+// a6WrapperRe is the fixed lead-in the stored task result puts before the
+// run's reason when the task will be tried again.
+var a6WrapperRe = regexp.MustCompile(`^The previous run of this task failed \(attempt \d+ of \d+\): `)
+
+// a6FailedRun drives ONE failed worker turn on a task with the lifecycle store
+// wired, and returns the loop, the task, the run's session id and a reader over
+// everything logged at DEBUG and above.
+func a6FailedRun(t *testing.T, maxAttempts *int, terr error) (*AgentLoop, *task.Task, string, *session.LifecycleStore, func() string) {
+	t.Helper()
 	isolateSensitiveValueReplacer(t)
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
@@ -93,10 +114,8 @@ func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T
 	ensureOrdinaryGoalRuntimeForTest(t, al)
 	al.SetSessionMessagingStores(al.GetMessageInboxStore(), ls)
 	al.taskExecutor.SetLifecycleStore(ls)
-	readLog := captureLogFile(t, logger.WARN)
-	tk := newRunLoopTask(t, al, nil)
-
-	terr := fmt.Errorf("LLM call failed after retries: %w", &common.ProviderError{Status: 404, Body: "x", BodyPreview: "x"})
+	readLog := captureLogFile(t, logger.DEBUG) // DEBUG: a lowered log level must not hide the bug
+	tk := newRunLoopTask(t, al, maxAttempts)
 	claimed, err := al.taskStore.ClaimForRun(tk.ID, time.Now())
 	if err != nil {
 		t.Fatalf("ClaimForRun: %v", err)
@@ -107,63 +126,112 @@ func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T
 	}
 	al.taskExecutor.executeTaskRun(context.Background(), claimed, sid, "", nil,
 		func(string) (string, error) { return "", terr })
+	return al, tk, sid, ls, readLog
+}
 
-	rec, lerr := ls.Load(sid)
-	if lerr != nil || rec.State != session.LifecycleFailed {
-		t.Fatalf("BLOCKED: the run's lifecycle record is not failed (%v, %+v)", lerr, rec)
-	}
-	if log := readLog(); strings.Contains(log, "terminal record is immutable") {
-		t.Errorf("a failed run transitioned an already-terminal lifecycle record:\n%s", log)
+func a6ProviderErr(status int) error {
+	return fmt.Errorf("LLM call failed after retries: %w", &common.ProviderError{Status: status, Body: "x", BodyPreview: "x"})
+}
+
+// A6 (round 3 correction): the second lifecycle transition seen on a failed
+// run is `state:"stopped"` from task_executor_judge.go::supersedeTaskSession,
+// called when the run restarts (attempt n of m, n < m), NOT from
+// finalizeTaskLifecycle. The final attempt takes the other path
+// (finalizeTaskLifecycle / task_failed); both cases are run here. The CA ruling
+// is a plain code fix: do not move an already-terminal session again.
+//
+// The check does not depend on the log level: the log is captured at DEBUG, so
+// a fix that merely logs the "immutable" error at a lower level still fails.
+// A fix that swallows the error silently cannot be seen through the log; the
+// record checks below cannot see a refused write either. Seam gap (reported):
+// the executor holds a concrete *session.LifecycleStore, so a call counter
+// cannot be attached without turning that field into the existing
+// session.LifecycleMutator interface.
+func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T) {
+	one := 1
+	for _, tc := range []struct {
+		name        string
+		maxAttempts *int
+	}{
+		{"restart_path_attempt_1_of_3_supersedeTaskSession", nil},
+		{"final_attempt_path_finalizeTaskLifecycle", &one},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, sid, ls, readLog := a6FailedRun(t, tc.maxAttempts, a6ProviderErr(404))
+			rec, lerr := ls.Load(sid)
+			if lerr != nil || rec.State != session.LifecycleFailed || rec.FailedReason != "execution_error" {
+				t.Fatalf("BLOCKED: the run's lifecycle record is not failed/execution_error (%v, %+v)", lerr, rec)
+			}
+			log := readLog()
+			for _, bad := range []string{"terminal record is immutable", "dual-store transition failed"} {
+				if strings.Contains(log, bad) {
+					t.Errorf("a failed run moved an already-terminal lifecycle record again (log carries %q):\n%s", bad, log)
+				}
+			}
+		})
 	}
 }
 
-// A6 (task_run_loop.go finishRunTurn, "execution error: "+plain): the provider
-// code the turn error classified to (here provider_error) is dropped; the task
-// result, which the run record repeats, carries only the shared "can't tell why"
-// sentence. CA wording: the reason text starts with the code.
+// A6 (task_run_loop.go finishRunTurn, "execution error: "+plain): the typed
+// code the turn error classified to is dropped; the stored reason carries only
+// the plain sentence, which is shared by several codes. CA ruling: no new
+// field; the reason text itself starts with the code. Round 3 (Opus check):
+// the fixed wrapper `The previous run of this task failed (attempt n of m): `
+// is stripped and the REMAINDER must start with `<code>: `; the old lead-in
+// followed by a code (`execution error: <code>: ...`) is rejected; two
+// different codes are tested so a fix that writes provider_error for every
+// failure fails.
 func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
-	isolateSensitiveValueReplacer(t)
-	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
-	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
-	tk := newRunLoopTask(t, al, nil)
-	terr := fmt.Errorf("LLM call failed after retries: %w", &common.ProviderError{Status: 404, Body: "x", BodyPreview: "x"})
-	code := TranslateTurnError(terr).Code
-	if code != CodeProviderError {
-		t.Fatalf("BLOCKED: fixture classifies to %q, want %q", code, CodeProviderError)
-	}
-	claimed, err := al.taskStore.ClaimForRun(tk.ID, time.Now())
-	if err != nil {
-		t.Fatalf("ClaimForRun: %v", err)
-	}
-	sid, _ := al.taskExecutor.createTaskSessionSync(claimed)
-	al.taskExecutor.executeTaskRun(context.Background(), claimed, sid, "", nil,
-		func(string) (string, error) { return "", terr })
-	got, gerr := al.taskStore.Get(tk.ID)
-	if gerr != nil {
-		t.Fatalf("Get: %v", gerr)
-	}
-	// CA ruling (round 2): no new cause-code field on the task run; the run
-	// record carries no typed code today, so the reason text itself starts with
-	// the code: "provider_error: <plain message>". The stored result wraps the
-	// reason ("The previous run ... failed (attempt n of m): <reason>"), so the
-	// check is that the code, a colon and the plain message appear together,
-	// and that the old "execution error: " lead-in no longer precedes them.
-	wantReason := string(code) + ": " + UserMessageForCode(code)
-	if !strings.Contains(got.Result, wantReason) {
-		t.Errorf("the failed run's stored reason %q does not contain %q", got.Result, wantReason)
-	}
-	if strings.Contains(got.Result, "execution error: "+UserMessageForCode(code)) {
-		t.Errorf("the stored reason still starts with the old lead-in instead of the code: %q", got.Result)
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   LLMErrorCode
+	}{
+		{"provider_error", 404, CodeProviderError},
+		{"network", 503, CodeNetwork},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terr := a6ProviderErr(tc.status)
+			if code := TranslateTurnError(terr).Code; code != tc.want {
+				t.Fatalf("BLOCKED: fixture classifies to %q, want %q", code, tc.want)
+			}
+			al, tk, _, _, _ := a6FailedRun(t, nil, terr)
+			got, gerr := al.taskStore.Get(tk.ID)
+			if gerr != nil {
+				t.Fatalf("Get: %v", gerr)
+			}
+			reason := a6WrapperRe.ReplaceAllString(got.Result, "")
+			if reason == got.Result {
+				t.Fatalf("BLOCKED: the stored result %q has no fixed wrapper to strip", got.Result)
+			}
+			wantPrefix := string(tc.want) + ": "
+			if !strings.HasPrefix(reason, wantPrefix) {
+				t.Errorf("the run's reason %q does not start with %q", reason, wantPrefix)
+			}
+			if strings.HasPrefix(reason, "execution error: ") {
+				t.Errorf("the reason still opens with the old lead-in: %q", reason)
+			}
+			if !strings.Contains(reason, UserMessageForCode(tc.want)) {
+				t.Errorf("the reason %q lost the plain message %q", reason, UserMessageForCode(tc.want))
+			}
+		})
 	}
 }
 
 // A7 (task_trigger.go markMissedFires/recordMissed): a fire missed while the
 // app was down is written as a "missed" run record and a log line, and the
-// owner is never told. CA ruling (round 2): one line in the owner's chat,
+// owner is never told. CA ruling: one line in the owner's chat,
 // `"<routine>" did not run on <day>: Omnipus was not running at that time.`
-// The <day> format is not fixed by the ruling; the test requires the weekday
-// name of the missed instant inside it. The channel observed is the existing
-// owner-wake observer (asyncNotifier).
+// Round 3 (Opus check): <day> is the weekday plus the date of the MISSED run in
+// the routine's own time zone (format PROPOSED: `Thursday 10 December`). The
+// fixture uses America/Los_Angeles with the missed instant at 03:00 UTC, so the
+// local date differs from the UTC date, and the boot happens more than a day
+// later, so the boot day differs too. The notice must be saved durably: boots 2
+// and 3 use a freshly opened task store and a new scheduler (no in-memory
+// state), and the notice must still have been sent exactly once. Limit: the
+// executor/loop object is shared across the boots, so an "already sent" set kept
+// on it would not be caught; the review must check the fix keeps it on disk.
+// The channel observed is the existing owner-wake observer (asyncNotifier).
 func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 	var mu sync.Mutex
@@ -173,23 +241,30 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 		notices = append(notices, ev.Content)
 		mu.Unlock()
 	})
-	var missedDay string // weekday name of the missed instant, set below
-	count := func() int {
+	const tz = "America/Los_Angeles"
+	loc, lerr := time.LoadLocation(tz)
+	if lerr != nil {
+		t.Skipf("BLOCKED: time zone data unavailable: %v", lerr)
+	}
+	var wantLine string
+	count := func() (matching int, any int) {
 		mu.Lock()
 		defer mu.Unlock()
-		n := 0
 		for _, c := range notices {
-			if strings.HasPrefix(c, `"renewal-burn-sweep" did not run on `) &&
-				strings.HasSuffix(c, ": Omnipus was not running at that time.") &&
-				!strings.Contains(c, "\n") && strings.Contains(c, missedDay) {
-				n++
+			if !strings.Contains(c, "renewal-burn-sweep") {
+				continue
+			}
+			any++
+			if c == wantLine && !strings.Contains(c, "\n") {
+				matching++
 			}
 		}
-		return n
+		return matching, any
 	}
 
 	dir := t.TempDir()
-	store := al.taskStore
+	tasksDir := filepath.Join(dir, "tasks")
+	store := task.New(tasksDir)
 	storePath := filepath.Join(dir, "triggers", "jobs.json")
 	clk := newTriggerFakeClock()
 	s1 := NewTaskTriggerScheduler(storePath, store, al.taskExecutor)
@@ -198,26 +273,37 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 	if err := s1.Start(); err != nil {
 		t.Fatalf("process 1 Start: %v", err)
 	}
-	rule, tz := "FREQ=WEEKLY;COUNT=5", "UTC"
-	dtstart := clk.Now().Add(time.Minute).UnixMilli()
+	// First 03:00 UTC strictly after now+1min: 19:00 or 20:00 the day BEFORE,
+	// in Los Angeles, so UTC date and local date differ.
+	now := clk.Now().UTC()
+	occ := time.Date(now.Year(), now.Month(), now.Day(), 3, 0, 0, 0, time.UTC)
+	for !occ.After(now.Add(time.Minute)) {
+		occ = occ.Add(24 * time.Hour)
+	}
+	rule, tzName := "FREQ=WEEKLY;COUNT=5", tz
+	dtstart := occ.UnixMilli()
 	tsk := &task.Task{
 		Title: "renewal-burn-sweep", Prompt: "audit renewals", Action: task.ActionLLM, Status: task.StatusNext,
 		AgentID: "native-agent", WorkspaceID: "default",
 		Trigger: &task.Trigger{Type: task.TriggerRecurring,
-			Config: task.TriggerConfig{Rrule: &rule, DtstartMs: &dtstart, Tz: &tz}},
+			Config: task.TriggerConfig{Rrule: &rule, DtstartMs: &dtstart, Tz: &tzName}},
 	}
 	if err := store.Create(tsk); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	s1.OnTaskUpserted(tsk)
-	mu.Lock()
-	missedDay = time.UnixMilli(armedInstantLocked(t, s1, tsk.ID)).UTC().Weekday().String()
-	mu.Unlock()
+	missed := time.UnixMilli(armedInstantLocked(t, s1, tsk.ID))
 	s1.Stop()
-	clk.Advance(2 * time.Minute) // the Monday passes while the app is down
+	local := missed.In(loc)
+	if local.Format("2006-01-02") == missed.UTC().Format("2006-01-02") {
+		t.Fatalf("BLOCKED: fixture local date equals UTC date (%s)", local)
+	}
+	wantLine = fmt.Sprintf(`"renewal-burn-sweep" did not run on %s: Omnipus was not running at that time.`,
+		local.Format("Monday 2 January"))
+	clk.Advance(missed.Sub(clk.Now()) + 26*time.Hour) // boot more than a day after the missed fire
 
-	boot := func() {
-		s := NewTaskTriggerScheduler(storePath, store, al.taskExecutor)
+	boot := func(st *task.Store) {
+		s := NewTaskTriggerScheduler(storePath, st, al.taskExecutor)
 		s.dispatch = (&dispatchRecorder{}).dispatch
 		s.SetClock(clk)
 		if err := s.StartAfterPhysicalBoot(); err != nil {
@@ -228,17 +314,19 @@ func TestHonest2181_A7_MissedFireTellsTheOwnerOnceNotTwice(t *testing.T) {
 		}
 		s.Stop()
 	}
-	boot()
+	boot(store)
 	if got := len(missedRuns(t, store, tsk.ID)); got != 1 {
 		t.Fatalf("BLOCKED: expected one missed run record, got %d", got)
 	}
-	if n := count(); n != 1 {
-		t.Errorf("owner notices after the first boot = %d, want exactly 1 one-line notice (routine, day, 'Omnipus was not running at that time.')", n)
+	if m, any := count(); m != 1 {
+		t.Errorf("after the first boot: %d notices equal %q (%d mention the routine), want exactly 1", m, wantLine, any)
 	}
 	clk.Advance(time.Minute)
-	boot()
-	if n := count(); n > 1 {
-		t.Errorf("owner notices after the second boot = %d, want still 1", n)
+	boot(task.New(tasksDir)) // fresh store and scheduler: nothing kept in memory
+	clk.Advance(time.Minute)
+	boot(task.New(tasksDir))
+	if m, any := count(); m != 1 || any != 1 {
+		t.Errorf("after three boots: %d matching notices, %d notices for the routine; want 1 and 1 (saved durably, not repeated)", m, any)
 	}
 }
 
