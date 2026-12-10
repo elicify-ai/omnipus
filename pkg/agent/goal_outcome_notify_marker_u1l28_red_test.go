@@ -114,11 +114,11 @@ func u1l28OutcomeBodyMarker(
 	// Turn it on for the recipient through the preferences API (§9.1), the
 	// setup step every notification-producer fixture applies.
 	on := true
-	if _, err := centre.UpdatePreferences(recipient, notifications.PreferencesUpdate{
+	if _, uerr := centre.UpdatePreferences(recipient, notifications.PreferencesUpdate{
 		BaseRevision: centre.Preferences(recipient).Revision,
 		Global:       map[string]notifications.SwitchPatch{wantKind: {Notify: &on}},
-	}, func(string) bool { return true }); err != nil {
-		t.Fatalf("setup: the notify switch must turn on for %s: %v", recipient, err)
+	}, func(string) bool { return true }); uerr != nil {
+		t.Fatalf("setup: the notify switch must turn on for %s: %v", recipient, uerr)
 	}
 	al.SetGoalOutcomeHook(func(ev GoalOutcomeEvent) {
 		deliveries := centre.Notify(notifications.Event{
