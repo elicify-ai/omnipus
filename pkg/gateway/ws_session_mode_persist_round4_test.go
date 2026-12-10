@@ -12,6 +12,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -69,4 +70,22 @@ func TestSessionModePersist_G6_RefusedFirstMessageRunsNoTurn(t *testing.T) {
 	offs, err := store.ListSessionsFiltered(func(m *session.UnifiedMeta) bool { return m.AutoApproveOff })
 	require.NoError(t, err)
 	assert.Empty(t, offs, "no auto_approve_off may be stored for a refused first message")
+
+	// Round 5 (CA condition): not_saved promises no user entry was written.
+	// Read every chat back from the store (not from the fake): the chat that
+	// was minted before the refusal exists but holds no user entry.
+	all, err := store.ListSessionsFiltered(func(*session.UnifiedMeta) bool { return true })
+	require.NoError(t, err)
+	require.NotEmpty(t, all, "SETUP: the refused first message minted a chat, so there is something to read")
+	for _, m := range all {
+		entries, rerr := store.ReadTranscript(m.ID)
+		if rerr != nil {
+			// A chat with no transcript file yet has no user entry.
+			require.ErrorIs(t, rerr, os.ErrNotExist, "reading the transcript of %s", m.ID)
+			continue
+		}
+		for _, e := range entries {
+			assert.NotEqual(t, "user", e.Role, "no user entry may exist in chat %s after a refused first message", m.ID)
+		}
+	}
 }
