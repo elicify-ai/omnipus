@@ -753,6 +753,251 @@ case_ta2_test_go_only() {
   assert_exit allow; assert_ta2_targets pkg/beta; assert_checks pkg/beta
 }
 
+# Round 3: requirements and the D3-D5/n04-n25 inputs are in the lead brief.
+# Only process-edge doubles are added; Git history and the hook remain real.
+# Strict selection detects the real linter's wrong-module and empty-dir errors.
+# Every attempt is logged BEFORE rejection, so a failed run cannot hide its target.
+ta3_strict_linter_path() {
+  mkdir -p "$CASE_DIR/ta3-strict-bin"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/ta3-strict-bin/heavy"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/ta3-strict-bin/make"
+  export SELFTEST_TA3_DELEGATE="$CASE_DIR/bin/golangci-lint"
+  cat > "$CASE_DIR/ta3-strict-bin/golangci-lint" <<'STRICT_TA3'
+#!/usr/bin/env bash
+set -u
+nearest_module() {
+  local directory="$1"
+  while [[ "$directory" != / && ! -f "$directory/go.mod" ]]; do
+    directory="${directory%/*}"
+    [[ -n "$directory" ]] || directory=/
+  done
+  printf '%s\n' "$directory"
+}
+if [[ "${1:-}" == run ]]; then
+  cwd_module="$(nearest_module "$(pwd -P)")"
+  next=''
+  for arg in "${@:2}"; do
+    if [[ -n "$next" ]]; then next=''; continue; fi
+    case "$arg" in
+      --build-tags|--timeout|--config|-c|--concurrency|-j|--max-issues-per-linter|--max-same-issues) next=ignore; continue ;;
+      -*) continue ;;
+    esac
+    printf '%s\t%s\n' "$PWD" "$arg" >> "$SELFTEST_TRACE/selection-attempts.tsv"
+    if [[ ! -d "$arg" ]]; then
+      printf 'SELFTEST_MISSING_DIRECTORY: %s\n' "$arg" >&2
+      exit 64
+    fi
+    target="$(cd "$arg" && pwd -P)"
+    target_module="$(nearest_module "$target")"
+    if [[ "$target_module" != "$cwd_module" ]]; then
+      printf '%s\t%s\n' "$PWD" "$arg" >> "$SELFTEST_TRACE/wrong-module-attempts.tsv"
+      printf 'typechecking error: main module does not contain package %s (SELFTEST_WRONG_MODULE)\n' "$arg" >&2
+      exit 65
+    fi
+    has_go=0
+    for source in "$target"/*.go; do
+      if [[ -f "$source" ]]; then has_go=1; break; fi
+    done
+    if [[ "$has_go" -eq 0 ]]; then
+      printf '%s\n' "$arg" >> "$SELFTEST_TRACE/empty-package-attempts"
+      printf 'no go files to analyze: %s (SELFTEST_EMPTY_PACKAGE)\n' "$arg" >&2
+      exit 66
+    fi
+  done
+fi
+exec "$SELFTEST_TA3_DELEGATE" "$@"
+STRICT_TA3
+  chmod +x "$CASE_DIR/ta3-strict-bin/golangci-lint"
+  TEST_PATH="$CASE_DIR/ta3-strict-bin:$TMP/system-bin"
+}
+
+ta3_linter_control() {
+  local id="$1" cwd="$2" expected="$3" package="$4" code
+  mkdir -p "$CASE_DIR/$id-trace"
+  if (cd "$cwd"; PATH="$TEST_PATH" SELFTEST_TRACE="$CASE_DIR/$id-trace" heavy golangci-lint run --build-tags=goolm,stdjson,s1seams "$package") > "$CASE_DIR/$id.out" 2>&1; then
+    code=0
+  else
+    code=$?
+  fi
+  printf '%s\n' "$code" > "$CASE_DIR/$id.exit"
+  [[ "$code" -eq "$expected" ]] || fail_assert "HARNESS ERROR: $id expected control exit $expected, actual $code"
+  printf 'CONTROL: %s expected=%s actual=%s\n' "$id" "$expected" "$code"
+}
+
+case_ta3_nested_module() {
+  mkdir -p "$WORK/scripts/nested-tool/cmd/probe"
+  printf 'module selftest.invalid/nested-tool\n\ngo 1.24.0\n' > "$WORK/scripts/nested-tool/go.mod"
+  printf 'package main\nfunc main() {}\n' > "$WORK/scripts/nested-tool/cmd/probe/main.go"
+  commit_fixture ta3-nested-module; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL" -- '*.go')" == scripts/nested-tool/cmd/probe/main.go ]]
+  ta3_strict_linter_path
+  ta3_linter_control wrong-root "$WORK" 65 ./scripts/nested-tool/cmd/probe
+  grep -Fq 'main module does not contain package' "$CASE_DIR/wrong-root.out"
+  ta3_linter_control own-module "$WORK/scripts/nested-tool" 0 ./cmd/probe
+  ta3_linter_control root-package "$WORK" 0 ./pkg/alpha
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  # OPEN Q-CA-D3: skip with a clear message, or lint from its own module root?
+  # The briefs do not choose. Assert ONLY the common safety invariant, never
+  # either policy, the skip wording, or that a nested-module lint must occur.
+  assert_lines "$SELFTEST_TRACE/wrong-module-attempts.tsv" 0
+  if grep -Fq 'main module does not contain package' "$OUTPUT"; then
+    fail_assert 'nested module was linted with the root module scope'
+  fi
+  assert_exit allow
+}
+
+case_ta3_last_go_deleted() {
+  local blob parent_tree child_tree remote_sha
+  mkdir -p "$WORK/pkg/retired"
+  printf 'This directory remains after its last Go source is deleted.\n' > "$WORK/pkg/retired/README.md"
+  "$GIT_BIN" -C "$WORK" add pkg/retired/README.md
+  child_tree="$("$GIT_BIN" -C "$WORK" write-tree)"
+  # The historical file exists only in Git, never on disk: NO-DELETE.
+  printf 'package retired\nconst Value = 1\n' > "$CASE_DIR/historical-last.go"
+  blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$CASE_DIR/historical-last.go")"
+  GIT_INDEX_FILE="$CASE_DIR/with-last-go.index" "$GIT_BIN" -C "$WORK" read-tree "$child_tree"
+  GIT_INDEX_FILE="$CASE_DIR/with-last-go.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$blob,pkg/retired/last.go"
+  parent_tree="$(GIT_INDEX_FILE="$CASE_DIR/with-last-go.index" "$GIT_BIN" -C "$WORK" write-tree)"
+  remote_sha="$("$GIT_BIN" -C "$WORK" commit-tree "$parent_tree" -p "$BASE" -m ta3-parent-with-last-go)"
+  LOCAL="$("$GIT_BIN" -C "$WORK" commit-tree "$child_tree" -p "$remote_sha" -m ta3-delete-last-go-retain-readme)"
+  "$GIT_BIN" -C "$WORK" update-ref HEAD "$LOCAL" "$BASE"
+  "$GIT_BIN" -C "$WORK" cat-file -e "$remote_sha:pkg/retired/last.go"
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-status "$remote_sha" "$LOCAL")" == $'D\tpkg/retired/last.go' ]]
+  [[ -f "$WORK/pkg/retired/README.md" && ! -e "$WORK/pkg/retired/last.go" ]]
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  ta3_strict_linter_path
+  ta3_linter_control empty-directory "$WORK" 66 ./pkg/retired
+  grep -Fq 'no go files to analyze' "$CASE_DIR/empty-directory.out"
+  ta3_linter_control existing-package "$WORK" 0 ./pkg/alpha
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+  assert_lines "$SELFTEST_TRACE/selection-attempts.tsv" 0
+}
+
+case_ta3_rc_root() {
+  # rc=0.go is a real changed Go path, not an internal exit-status record.
+  printf 'package rootfixture\nconst Value = 1\n' > "$WORK/rc=0.go"
+  commit_fixture ta3-rc-root; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == rc=0.go ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets .; assert_checks .
+}
+
+case_ta3_bad_local_sha() {
+  local bad=1111111111111111111111111111111111111111 code
+  "$GIT_BIN" -C "$WORK" cat-file -e "${BASE}^{commit}"
+  "$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$BASE" -- '*.go' > "$CASE_DIR/valid-diff.out"
+  if "$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$bad" -- '*.go' > "$CASE_DIR/bad-diff.out" 2>&1; then
+    code=0
+  else
+    code=$?
+  fi
+  printf '%s\n' "$code" > "$CASE_DIR/bad-diff.exit"
+  [[ "$code" -ne 0 ]] || fail_assert 'HARNESS ERROR: invalid local SHA unexpectedly accepted by git diff'
+  grep -Fq "bad object $bad" "$CASE_DIR/bad-diff.out"
+  printf 'CONTROL: valid git diff exit=0; missing-local-object git diff exit=%s\n' "$code"
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$bad" "$BASE" > "$INPUT"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit block; assert_message 'git diff'; assert_message failed; assert_message "$bad"
+  assert_no_checks; assert_no_run
+}
+
+ta3_ignored_fixture() {
+  local directory="$1"
+  mkdir -p "$WORK/$directory"
+  printf 'deliberately invalid Go fixture: CI must not lint this directory\n' > "$WORK/$directory/main.go"
+  commit_fixture ta3-ignored-directory; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL" -- '*.go')" == "$directory/main.go" ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+}
+
+case_ta3_vendor() { ta3_ignored_fixture pkg/alpha/vendor/dependency; }
+case_ta3_dot_dir() { ta3_ignored_fixture pkg/alpha/.hidden; }
+case_ta3_underscore_dir() { ta3_ignored_fixture pkg/alpha/_hidden; }
+
+ta3_rename_fixture() {
+  local keep_old="$1" moved_blob readme_blob stay_blob child_tree parent_tree remote_sha
+  mkdir -p "$WORK/pkg/old" "$WORK/pkg/new"
+  printf 'The old directory remains present.\n' > "$WORK/pkg/old/README.md"
+  printf 'package renamefixture\nconst Moved = 1\n' > "$WORK/pkg/new/moved.go"
+  if [[ "$keep_old" == yes ]]; then
+    printf 'package renamefixture\nconst Stay = 1\n' > "$WORK/pkg/old/stay.go"
+  fi
+  "$GIT_BIN" -C "$WORK" add pkg/old pkg/new
+  child_tree="$("$GIT_BIN" -C "$WORK" write-tree)"
+  moved_blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$WORK/pkg/new/moved.go")"
+  readme_blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$WORK/pkg/old/README.md")"
+  # Construct the historical old name in an alternate index, not with mv/rm.
+  GIT_INDEX_FILE="$CASE_DIR/before-rename.index" "$GIT_BIN" -C "$WORK" read-tree "$BASE"
+  GIT_INDEX_FILE="$CASE_DIR/before-rename.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$moved_blob,pkg/old/moved.go"
+  GIT_INDEX_FILE="$CASE_DIR/before-rename.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$readme_blob,pkg/old/README.md"
+  if [[ "$keep_old" == yes ]]; then
+    stay_blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$WORK/pkg/old/stay.go")"
+    GIT_INDEX_FILE="$CASE_DIR/before-rename.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$stay_blob,pkg/old/stay.go"
+  fi
+  parent_tree="$(GIT_INDEX_FILE="$CASE_DIR/before-rename.index" "$GIT_BIN" -C "$WORK" write-tree)"
+  remote_sha="$("$GIT_BIN" -C "$WORK" commit-tree "$parent_tree" -p "$BASE" -m ta3-before-rename)"
+  LOCAL="$("$GIT_BIN" -C "$WORK" commit-tree "$child_tree" -p "$remote_sha" -m ta3-after-rename)"
+  "$GIT_BIN" -C "$WORK" update-ref HEAD "$LOCAL" "$BASE"
+  "$GIT_BIN" -C "$WORK" config diff.renames true
+  "$GIT_BIN" -C "$WORK" diff --find-renames=100% --name-status "$remote_sha" "$LOCAL" > "$CASE_DIR/rename-control.out"
+  printf 'R100\tpkg/old/moved.go\tpkg/new/moved.go\n' > "$CASE_DIR/rename-control.expected"
+  cmp -s "$CASE_DIR/rename-control.expected" "$CASE_DIR/rename-control.out" || fail_assert 'HARNESS ERROR: fixture is not an exact-content Git rename'
+  [[ -f "$WORK/pkg/old/README.md" && ! -e "$WORK/pkg/old/moved.go" ]]
+  printf 'CONTROL: real git detects R100 rename; keep-old-go=%s\n' "$keep_old"
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+}
+
+case_ta3_rename_retains_old() {
+  ta3_rename_fixture yes
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/old pkg/new; assert_checks pkg/old pkg/new
+}
+
+case_ta3_rename_empties_old() {
+  # D4 variant: a README keeps the old directory alive, but it is not a package.
+  ta3_rename_fixture no
+  ta3_strict_linter_path
+  ta3_linter_control renamed-empty-old "$WORK" 66 ./pkg/old
+  grep -Fq 'no go files to analyze' "$CASE_DIR/renamed-empty-old.out"
+  ta3_linter_control renamed-new-package "$WORK" 0 ./pkg/new
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/new; assert_checks pkg/new
+  assert_lines "$SELFTEST_TRACE/selection-attempts.tsv" 1
+}
+
+ta3_included_fixture() {
+  local directory="$1"
+  mkdir -p "$WORK/$directory"
+  printf 'package inclusionfixture\nconst Value = 1\n' > "$WORK/$directory/main.go"
+  commit_fixture ta3-included-directory; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL" -- '*.go')" == "$directory/main.go" ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets "$directory"; assert_checks "$directory"
+}
+
+case_ta3_testdata_substring() { ta3_included_fixture pkg/testdata_x; }
+case_ta3_vendor_substring() { ta3_included_fixture pkg/vendorized; }
+case_ta3_dot_substring() { ta3_included_fixture pkg/v1.2; }
+# Interior underscores are legal. A leading-underscore part (e.g. _x_y)
+# belongs to the ignored class already tested by ta3-underscore-dir.
+case_ta3_underscore_substring() { ta3_included_fixture pkg/my_pkg; }
+
+case_ta3_target_order() {
+  # Characterization test ONLY: requirements specify the set, not its order.
+  # Optional n19 calibration pins first-encounter order, not product correctness.
+  printf 'package alpha\nconst Other = 2\n' > "$WORK/pkg/alpha/two.go"
+  printf 'package beta\nconst Other = 2\n' > "$WORK/pkg/beta/two.go"
+  commit_fixture ta3-two-ordered-packages; existing_input
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha pkg/beta
+  printf 'pkg/alpha\npkg/beta\n' > "$CASE_DIR/ta3-ordered-targets.expected"
+  cmp -s "$CASE_DIR/ta3-ordered-targets.expected" "$SELFTEST_TRACE/run-targets" || fail_assert 'characterization: expected target order pkg/alpha then pkg/beta'
+}
+
 run_case a nonzero pkg/alpha case_a
 run_case b 0 '(no success wording specified; exact check receipts)' case_b
 run_case c 0 'nothing to lint' case_c
@@ -785,6 +1030,22 @@ run_case ta2-deleted-package 0 '(exact pkg/alpha; no missing directory)' case_ta
 run_case ta2-root-go 0 '(exact repository root target)' case_ta2_root_go
 run_case ta2-test-go-only 0 '(exact pkg/beta for _test.go-only change)' case_ta2_test_go_only
 printf '[selftest] combined: %s passed, %s failed, %s harness errors; 27 product rows (19 original + 8 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+# Keep all 27 previous rows and their summaries byte-identical above.
+run_case ta3-nested-module 0 '(OPEN Q-CA-D3 policy; no wrong-module attempt)' case_ta3_nested_module
+run_case ta3-last-go-deleted 0 'nothing to lint; README directory is not a package' case_ta3_last_go_deleted
+run_case ta3-rc-root 0 '(exact repository root target for rc=0.go)' case_ta3_rc_root
+run_case ta3-bad-local-sha nonzero 'git diff + failed + bad SHA; no checks' case_ta3_bad_local_sha
+run_case ta3-vendor 0 'nothing to lint; no checks' case_ta3_vendor
+run_case ta3-dot-dir 0 'nothing to lint; no checks' case_ta3_dot_dir
+run_case ta3-underscore-dir 0 'nothing to lint; no checks' case_ta3_underscore_dir
+run_case ta3-rename-retains-old 0 '(exact pkg/old + pkg/new; real R100 rename)' case_ta3_rename_retains_old
+run_case ta3-rename-empties-old 0 '(exact pkg/new; no old package remains)' case_ta3_rename_empties_old
+run_case ta3-testdata-substring 0 '(exact pkg/testdata_x)' case_ta3_testdata_substring
+run_case ta3-vendor-substring 0 '(exact pkg/vendorized)' case_ta3_vendor_substring
+run_case ta3-dot-substring 0 '(exact pkg/v1.2)' case_ta3_dot_substring
+run_case ta3-underscore-substring 0 '(exact pkg/my_pkg)' case_ta3_underscore_substring
+run_case ta3-target-order 0 '(characterization only: pkg/alpha then pkg/beta)' case_ta3_target_order
+printf '[selftest] round-3 combined: %s passed, %s failed, %s harness errors; 41 product rows (27 previous + 14 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0
