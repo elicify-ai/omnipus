@@ -11,6 +11,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/stretchr/testify/require"
 )
@@ -38,15 +39,17 @@ func TestP8DocumentProbeExemptionRequiresExactCommand(t *testing.T) {
 			home, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
 			t.Setenv(config.EnvHome, home)
-			layout := provisionLayout(t, home, "mia")
-			writeFakeManagedPython(t, layout.Bin)
+			// Q29 A retains this control's exemption only for selected packaged
+			// Python. Keep every exact/variant approval assertion below intact.
+			layout := p8Q29PackagedLayout(t, home)
 			tool.SetDocumentRuntime(layout)
+			tool.SetDocumentWriters(func() []component.WriteRoot { return nil })
 			// Resolve the operator rule and child process to the same isolated
 			// executable, independent of whichever Python the host provides.
-			t.Setenv("PATH", layout.Bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("PATH", layout.Packaged.Bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			python, err := shellrule.ResolveBinary("python", os.Getenv("PATH"))
 			require.NoError(t, err)
-			require.Equal(t, filepath.Join(layout.Bin, "python"), python)
+			require.Equal(t, layout.Packaged.Python, python)
 			tool.commandRules = []shellrule.Rule{{Action: shellrule.ActionAsk, Binary: python}}
 			ctx = WithToolCallID(ctx, "p8-h1-exact-match")
 
