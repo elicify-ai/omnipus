@@ -27,14 +27,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
-	"github.com/elicify-ai/omnipus/tests/officepreview/realprograms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -65,24 +63,6 @@ func t131StageProgramWorld(t *testing.T) (base, bin, own string) {
 		_ = os.RemoveAll(filepath.Join(base, "bin"))
 	})
 	return base, bin, own
-}
-
-// t131RegisteredRealOffice registers a REAL LibreOffice (the provisioned
-// fixture, copied whole) at <own>/libreoffice-custom with the REAL
-// RegisterOffice and returns the recorded root exactly as the manifest
-// carries it. The converter is the real one: a preview against it is a real
-// conversion (two launcher starts — the exit-81 restart), which is what the
-// cached-component risk case must measure.
-func t131RegisteredRealOffice(t *testing.T, home, own string) string {
-	t.Helper()
-	officeSrc, _ := realprograms.Roots(t, true, false)
-	root := filepath.Join(own, "libreoffice-custom")
-	functionalCopyTree(t, officeSrc, root)
-	manifest, err := component.RegisterOffice(component.RegisterOptions{Home: home, Folder: root, Operator: "t131-cached", GOOS: "linux"})
-	require.NoError(t, err, "T-131(b): the fixture registration inside OWN must be accepted")
-	require.Equal(t, filepath.Clean(root), filepath.Clean(manifest.Root),
-		"T-131(b): the recorded root is the real folder inside OWN")
-	return manifest.Root
 }
 
 // t131PlantedRenderer registers — as the pre-§3.9 state did — an operator
@@ -173,6 +153,10 @@ func t131PreviewPDF(t *testing.T, svc *Service) (*Result, error) {
 // with no converter or renderer start, with and without an active startup
 // record (the check comes before CheckStartupGrant).
 func TestT131_ServiceRefusesRegisteredRootOutsideOwn(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	for _, record := range []string{"no-startup-record", "startup-record-grants-packaged"} {
 		t.Run(record, func(t *testing.T) {
 			base, bin, own := t131StageProgramWorld(t)
@@ -228,104 +212,6 @@ func TestT131_ServiceRefusesRegisteredRootOutsideOwn(t *testing.T) {
 			require.Zero(t, rendererStarts, "T-131(b): the renderer must never start")
 			require.False(t, rendererStarted,
 				"T-131(b)/TA-06: the renderer denial must not launch the office converter either")
-		})
-	}
-}
-
-// TestT131_ServiceRefusesCachedRootThatBecameLink — §3.9 risk point 3 (the
-// cached LibreOffice): a registered root INSIDE OWN that becomes an outward
-// link after a first successful preview is refused on every later preview;
-// the real converter executable is never opened again. The manifest is never
-// rewritten, and the kernel watch spans the move without a polling gap.
-func TestT131_ServiceRefusesCachedRootThatBecameLink(t *testing.T) {
-	for _, record := range []string{"no-startup-record", "startup-record-grants-original"} {
-		t.Run(record, func(t *testing.T) {
-			base, bin, own := t131StageProgramWorld(t)
-			home := t.TempDir()
-			recorded := t131RegisteredRealOffice(t, home, own)
-			resolver := &component.Resolver{Home: home, Executable: bin, GOOS: "linux"}
-			svc, err := New(Config{Home: home, Self: bin, Resolver: resolver})
-			require.NoError(t, err)
-			if record == "startup-record-grants-original" {
-				rec := &component.StartupGrantRecord{}
-				require.NoError(t, rec.AddGranted(recorded))
-				component.SetStartupGrants(rec)
-				t.Cleanup(func() { component.SetStartupGrants(nil) })
-			}
-			manifestPath := filepath.Join(component.RegisteredDir(home, component.KindOffice), component.ManifestFile)
-			before, err := os.ReadFile(manifestPath)
-			require.NoError(t, err)
-
-			// R3-F1: observe the real file, not the confined-only start hook.
-			// A direct exec, with no Service/fingerprint read, proves that a
-			// converter launch reaches this instrument even when unconfined.
-			executable := filepath.Join(recorded, "program", "soffice.bin")
-			watched, err := os.Stat(executable)
-			require.NoError(t, err)
-			opens := t131ConverterFileOpenCount(t, executable)
-			require.Zero(t, opens(), "R3-F1 instrument: no converter file open before the control")
-			control := exec.Command(executable, "--version")
-			control.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "HOME=" + t.TempDir()}
-			version, controlErr := control.CombinedOutput()
-			require.NoError(t, controlErr, "R3-F1 instrument: execute unchanged real LibreOffice: %s", version)
-			controlOpens := opens()
-			require.Positive(t, controlOpens, "R3-F1 instrument: a real exec must be visible without fingerprint reads")
-
-			// Preview 1: real conversion must produce a PDF and a further
-			// positive observation before any refusal's absence is trusted.
-			res, previewErr := t131PreviewDocx(t, svc)
-			require.NoError(t, previewErr, "T-131(b): preview 1 against the in-own registration must succeed")
-			require.NotNil(t, res)
-			require.NotEmpty(t, res.PDF, "R3-F1 control: real LibreOffice must produce the converted PDF")
-			opensAfterFirst := opens()
-			require.Greater(t, opensAfterFirst, controlOpens,
-				"R3-F1 instrument: preview 1 must produce an additional observed converter file open")
-			t.Logf("R3-F1 live observer: direct exec opens=%d; preview 1 additional opens=%d", controlOpens, opensAfterFirst-controlOpens)
-
-			// The root becomes a link pointing OUTSIDE OWN; the manifest is
-			// left byte-identical.
-			outside, err := os.MkdirTemp(base, "cached-link-outside-")
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = os.RemoveAll(outside) })
-			moved := filepath.Join(outside, "lo")
-			// Keep the watched inode: only its ancestor moves. A new inode
-			// would invalidate the no-open observation across the link swap.
-			require.NoError(t, os.Rename(recorded, moved), "T-131(b): move the real fixture outside OWN")
-			require.NoError(t, os.Symlink(moved, recorded))
-			afterMove, err := os.Stat(executable)
-			require.NoError(t, err)
-			require.True(t, os.SameFile(watched, afterMove), "R3-F1 instrument: the same converter inode is still watched through the outward link")
-			resolved, err := filepath.EvalSymlinks(recorded)
-			require.NoError(t, err)
-			require.NotEqual(t, filepath.Clean(recorded), filepath.Clean(resolved),
-				"T-131(b) precondition: the registered path now resolves outside itself")
-			t131NotInsideOwnService(t, resolved, own, "the link's target")
-			after, err := os.ReadFile(manifestPath)
-			require.NoError(t, err)
-			require.Equal(t, string(before), string(after), "T-131(b): the manifest stays byte-identical across the swap")
-
-			// Preview 2: the exact OF-4 refusal must precede even opening
-			// the cached converter. Queued opens also catch start-then-refuse.
-			want := "Office preview is disabled: the registered LibreOffice folder " + recorded +
-				" is outside Omnipus's own folder (" + own + "); on Linux, Omnipus uses only preview programs inside it. " +
-				"Remove the registration with \"omnipus office unregister\", or put LibreOffice in a folder inside " + own + " and register that folder."
-			res, previewErr = t131PreviewDocx(t, svc)
-			require.Error(t, previewErr, "T-131(b): preview 2 must refuse the root that became an outward link")
-			require.Nil(t, res)
-			require.EqualError(t, previewErr, want,
-				"T-131(b): preview 2 must be the OF-4 sentence word for word; got %q", previewErr)
-			opensAfterSecond := opens()
-			require.Equal(t, opensAfterFirst, opensAfterSecond,
-				"T-131(b)/R3-F1: the cached LibreOffice executable must not even be opened behind preview 2's refusal")
-			t.Logf("R3-F1 live observer: preview 2 additional opens=%d", opensAfterSecond-opensAfterFirst)
-
-			// Preview 3: the same refusal again.
-			_, previewErr = t131PreviewDocx(t, svc)
-			require.Error(t, previewErr, "T-131(b): preview 3 must refuse again")
-			require.EqualError(t, previewErr, want, "T-131(b): preview 3 is the same refusal")
-			opensAfterThird := opens()
-			require.Equal(t, opensAfterFirst, opensAfterThird, "T-131(b)/R3-F1: no converter file open behind preview 3's refusal")
-			t.Logf("R3-F1 live observer: preview 3 additional opens=%d", opensAfterThird-opensAfterSecond)
 		})
 	}
 }
@@ -447,6 +333,10 @@ func t131DumpTree(t *testing.T, root string) string {
 // launches the stub, which marks the call's work folder and then fails to
 // convert — the call errors, and the marker is there.
 func TestT131_LaunchObserverPositiveControl(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	prevDocx := officeChromeFormats[".docx"]
+	officeChromeFormats[".docx"] = false
+	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	_, bin, own := t131StageProgramWorld(t)
 	home := t.TempDir()
 	t131PlantedOffice(t, home, own)

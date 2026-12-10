@@ -20,6 +20,8 @@ import (
 // engine accepts. Every row with a directory suffix reaches that shortcut,
 // including escapes that are NOT equivalent to removing a backslash.
 func TestWriteExclusionConservativelyCoversRegexMatches(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	t.Cleanup(preview.SetOfficeChromeForTest(".docx", false))
 	cases := []struct{ name, folder, expression string }{
 		{"digit_directory_suffix", "office7", `office\d(?:/|$)`},
 		{"hex_directory_suffix", "office7", `office\x37(?:/|$)`},
@@ -71,6 +73,8 @@ func TestWriteExclusionConservativelyCoversRegexMatches(t *testing.T) {
 // R5 is a defensive service contract: nil means unknown, never known-empty.
 // This does not assert that a normal gateway reload can return nil.
 func TestWriteExclusionRejectsUnknownAuthority(t *testing.T) {
+	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
+	t.Cleanup(preview.SetOfficeChromeForTest(".docx", false))
 	for _, source := range []string{"nil_config", "nil_callback"} {
 		t.Run(source, func(t *testing.T) {
 			home, work, root := t.TempDir(), t.TempDir(), officepreview.OwnRoot(t)

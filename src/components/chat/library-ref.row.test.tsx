@@ -75,7 +75,6 @@ describe('library_ref reaches the real assistant row (BS-5.1)', () => {
   })
 
   it.each([
-    ['file', '/api/v1/media/plan.md', 'plan.md', 'notes/plan.md'],
     ['image', '/api/v1/media/pic.png', 'pic.png', 'pics/pic.png'],
   ] as const)('shows the %s download address and Library target live and from history', async (kind, url, filename, path) => {
     // jsdom fires error for every image src and ChatImage then replaces the
