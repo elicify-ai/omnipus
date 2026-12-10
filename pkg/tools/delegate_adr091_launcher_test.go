@@ -136,10 +136,23 @@ func TestDelegateRun_UsesLauncherAndReportsQueuedDispatch(t *testing.T) {
 		t.Fatalf("delegate(run) returned error: %s", result.ForLLM)
 	}
 
+	// Re-aimed 2026-12-10 by lead authorisation (R2): CA Q3 option B ruling
+	// 17:29Z (coord decisions/2026-12-10-ca-2181-brief-and-1979-combine.md)
+	// and the CA 20:18Z exact-text ruling relayed by team-lead — the queued
+	// line must NOT advise delegate(action="stop_all") and must say the run
+	// starts by itself when a slot frees. Only this pinned-string check
+	// changed; every other assertion in this test is unchanged.
 	parts := strings.SplitN(result.ForLLM, "\n", 2)
 	if len(parts) != 2 || !strings.Contains(parts[1], "concurrency limit 2") ||
-		!strings.Contains(parts[1], "queue position 3") || !strings.Contains(parts[1], `delegate(action="stop_all")`) {
-		t.Fatalf("queued result lacks actionable cap notice: %q", result.ForLLM)
+		!strings.Contains(parts[1], "queue position 3") {
+		t.Fatalf("queued result lacks the cap and queue-position notice: %q", result.ForLLM)
+	}
+	if strings.Contains(parts[1], `delegate(action="stop_all")`) || strings.Contains(strings.ToLower(parts[1]), "stop_all") {
+		t.Fatalf("queued result advises stop_all — the CA Q3 B ruling removed that advice (it stopped 11 "+
+			"helpers on the live instance): %q", parts[1])
+	}
+	if !strings.Contains(parts[1], "starts by itself when a slot frees") {
+		t.Fatalf("queued result does not say the run starts by itself when a slot frees (CA Q3 B / FR-002): %q", parts[1])
 	}
 	var response generated.DelegateSessionResponse
 	if err := json.Unmarshal([]byte(parts[0]), &response); err != nil {

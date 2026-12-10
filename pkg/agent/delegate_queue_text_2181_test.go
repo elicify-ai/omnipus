@@ -46,18 +46,32 @@
 //     provider is pinned through config.SetMemoryProviderForTest under
 //     ruling 235 (non-parallel tests, t.Cleanup restore, no package-wide
 //     pin).
-//   - Expected values the spec deliberately does not fix: the exact
-//     wording of the self-start sentence. The assertions pin the
-//     spec-stated semantics ("starts", "slot frees", "position") and the
-//     forbidden substrings ("stop", "max_parallel_agents"), not product
-//     copy.
+//   - Expected values: on 10 Dec 20:18Z the Chief Architect ruled the exact
+//     queued texts (relayed by team-lead; the committed anchor is the 17:29Z
+//     Q3 option B ruling in the coordination repo,
+//     decisions/2026-12-10-ca-2181-brief-and-1979-combine.md):
+//
+//     (a) configured limit binds:
+//     "Queued because the concurrency limit N is in use; queue position P.
+//     It starts by itself when a slot frees; you do not need to do
+//     anything."
+//     (b) memory binds:
+//     "Queued because memory on this computer is low or cannot be measured,
+//     so at most N helpers run at a time (concurrency limit M); queue
+//     position P. It starts by itself when a slot frees; you do not need to
+//     do anything."
+//
+//     N, M and P are the actual numbers of each scenario (the memory
+//     helper cap N = the FR-009 floor 2; M = this test's configured limit;
+//     P = the BDD row's queue position 1). The assertions pin these exact
+//     sentences with the scenario's numbers, plus the forbidden substrings
+//     ("stop", "max_parallel_agents") so a regression fails with the
+//     FR-001/FR-007 message, not only a sentence diff.
 //   - What would break this (mutations, deferred to CHECK per RED scope):
 //     re-adding stop advice to the queued sentence; the memory flag not
 //     reaching the dispatch result; memory named when the configured
-//     limit binds.
-//   - Known gap: the queued JSON's queue_position is asserted equal to 1
-//     (BDD row); the trailing sentence's position statement is asserted
-//     as the word "position" plus the digit, not an exact sentence.
+//     limit binds; a sentence that drops the position or the self-start
+//     clause.
 //
 // RED expectation on release f3b441f5: every queued sentence today ends
 // with `Use delegate(action="stop_all") with session_id=... to stop this
@@ -70,6 +84,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,7 +181,6 @@ func newQueueText2181Loop(t *testing.T, maxParallel int) (*AgentLoop, *queueText
 		signal:  make(chan struct{}, 8),
 		release: make(chan struct{}),
 	}
-	t.Cleanup(provider.open) // registered after al.Close below: released BEFORE the loop joins.
 
 	cfg := &config.Config{
 		Performance: config.PerformanceConfig{MaxParallelAgents: maxParallel},
@@ -184,6 +198,12 @@ func newQueueText2181Loop(t *testing.T, maxParallel int) (*AgentLoop, *queueText
 	}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
 	t.Cleanup(al.Close)
+	// Teardown order fix (lead note on 047b5f84): t.Cleanup runs LIFO, so
+	// registering the park release AFTER al.Close makes the parked helper
+	// turns finish BEFORE the loop's drain budgets run — the test ends its
+	// helpers and closes the loop before the temp folder is removed, and the
+	// close is fast instead of burning two 30 s drains on parked turns.
+	t.Cleanup(provider.open)
 
 	if got := al.GetConfig().Performance.MaxParallelAgents; got != maxParallel {
 		t.Fatalf("SETUP: configured MaxParallelAgents = %d, want %d (the cap under test must be the configured one)", got, maxParallel)
@@ -241,11 +261,11 @@ func splitQueued2181(t *testing.T, res *tools.ToolResult) (generated.DelegateSes
 	return resp, res.ForLLM[at+1:]
 }
 
-// assertQueuedNoStop2181 asserts the spec's shared queued-text rules:
-// JSON state queued with the BDD row's position, a trailing sentence that
-// names the position and says the helper starts by itself when a slot
-// frees, and zero stop advice (FR-001, FR-002, SC-001).
-func assertQueuedNoStop2181(t *testing.T, res *tools.ToolResult, wantPosition int, context string) {
+// assertQueuedNoStop2181 asserts the spec's shared queued-text rules for the
+// CONFIGURED-LIMIT case: JSON state queued with the BDD row's position, and
+// the exact CA-ruled sentence (a) with the scenario's actual numbers, plus
+// zero stop advice (FR-001, FR-002, SC-001, CA 20:18Z exact-text ruling).
+func assertQueuedNoStop2181(t *testing.T, res *tools.ToolResult, limit, wantPosition int, context string) {
 	t.Helper()
 	resp, trailing := splitQueued2181(t, res)
 
@@ -257,20 +277,20 @@ func assertQueuedNoStop2181(t *testing.T, res *tools.ToolResult, wantPosition in
 			context, resp.QueuePosition, wantPosition)
 	}
 
+	// CA 20:18Z exact text (a): the configured limit binds.
+	want := fmt.Sprintf("Queued because the concurrency limit %d is in use; queue position %d. "+
+		"It starts by itself when a slot frees; you do not need to do anything.", limit, wantPosition)
+	if got := strings.TrimSpace(trailing); got != want {
+		t.Errorf("%s: queued text = %q, want the CA-ruled exact sentence %q — the queued line must state "+
+			"the limit, the position and the self-start, and nothing else (spec US-1 AS-1, FR-002, CA 20:18Z)",
+			context, got, want)
+	}
+
 	lower := strings.ToLower(trailing)
 	if strings.Contains(lower, "stop") {
 		t.Errorf("%s: queued text contains stop advice: %q — FR-001 forbids ANY stop advice in the "+
 			"queued result and SC-001 counts stop_all occurrences across the queued-launch tests; "+
 			"the helper must be left to start by itself", context, trailing)
-	}
-	if !strings.Contains(lower, "position") {
-		t.Errorf("%s: queued text does not state the queue position: %q — FR-002 requires the "+
-			"queued result to state the queue position", context, trailing)
-	}
-	if !strings.Contains(lower, "start") || !strings.Contains(lower, "slot") {
-		t.Errorf("%s: queued text does not say the helper starts by itself when a slot frees: %q — "+
-			"FR-002 / spec US-1 AS-1 require the parent to be told it starts by itself when a slot frees, "+
-			"so the parent never looks for another way to make room", context, trailing)
 	}
 }
 
@@ -296,8 +316,8 @@ func TestDelegateQueuedText_NoStopAdvice(t *testing.T) {
 
 	// When: the parent launches a second helper.
 	second := launchDelegate2181(t, al, parentID, "call-2181-second", "the helper that must queue")
-	// Then: queued, position 1, no stop advice, starts by itself.
-	assertQueuedNoStop2181(t, second, 1, "second helper at limit 1")
+	// Then: queued, position 1, the exact CA-ruled sentence, no stop advice.
+	assertQueuedNoStop2181(t, second, 1, 1, "second helper at limit 1")
 }
 
 // pinMemory2181 pins the memory provider per ruling 235 (T-R1): non-parallel
@@ -353,17 +373,24 @@ func TestDelegateQueuedText_MemoryNamed(t *testing.T) {
 			// When: the third helper is launched.
 			third := launchDelegate2181(t, al, parentID, "call-2181-mem-3", "the helper that must queue on memory")
 
-			// Then: queued, and the text names memory.
+			// Then: queued, and the text is the exact CA-ruled memory
+			// sentence (b) with the scenario's actual numbers: at most 2
+			// helpers (the FR-009 memory floor), configured limit 8, queue
+			// position 1.
 			resp, trailing := splitQueued2181(t, third)
 			if resp.State != generated.DelegateSessionResponseState("queued") {
 				t.Fatalf("third helper state = %q, want \"queued\" (spec US-3 AS-1)", resp.State)
 			}
-			lower := strings.ToLower(trailing)
-			if !strings.Contains(lower, "memory") {
-				t.Errorf("memory-kind %s: queued text does not name memory as the limit: %q — FR-007 / US-3 AS-1 "+
-					"require the text to say memory on this computer is the limit so the parent does not "+
-					"chase a setting that would not help", kind, trailing)
+			want := "Queued because memory on this computer is low or cannot be measured, " +
+				"so at most 2 helpers run at a time (concurrency limit 8); queue position 1. " +
+				"It starts by itself when a slot frees; you do not need to do anything."
+			if got := strings.TrimSpace(trailing); got != want {
+				t.Errorf("memory-kind %s: queued text = %q, want the CA-ruled exact sentence %q — "+
+					"the memory-bound line must name memory (the floor 2), the configured limit and the "+
+					"position, and say the helper starts by itself (spec US-3 AS-1, FR-007, CA 20:18Z)",
+					kind, got, want)
 			}
+			lower := strings.ToLower(trailing)
 			if strings.Contains(lower, "max_parallel_agents") {
 				t.Errorf("memory-kind %s: queued text mentions max_parallel_agents: %q — FR-007 forbids sending "+
 					"the model to any setting to raise when memory is the limit", kind, trailing)
@@ -405,16 +432,20 @@ func TestDelegateQueuedText_ConfiguredLimitNamed(t *testing.T) {
 	// When: another helper is launched.
 	third := launchDelegate2181(t, al, parentID, "call-2181-cfg-3", "the helper that must queue on the configured limit")
 
-	// Then: the text names the configured limit, not memory.
+	// Then: the text is the exact CA-ruled configured-limit sentence (a)
+	// with the scenario's actual numbers: limit 2, queue position 1.
 	resp, trailing := splitQueued2181(t, third)
 	if resp.State != generated.DelegateSessionResponseState("queued") {
 		t.Fatalf("third helper state = %q, want \"queued\" (spec US-3 AS-2)", resp.State)
 	}
-	lower := strings.ToLower(trailing)
-	if !strings.Contains(lower, "limit") || !strings.Contains(trailing, "2") {
-		t.Errorf("queued text does not name the configured limit 2: %q — FR-008 / US-3 AS-2 require the "+
-			"text to name the configured limit when it is what binds", trailing)
+	want := "Queued because the concurrency limit 2 is in use; queue position 1. " +
+		"It starts by itself when a slot frees; you do not need to do anything."
+	if got := strings.TrimSpace(trailing); got != want {
+		t.Errorf("queued text = %q, want the CA-ruled exact sentence %q — the configured-limit line must "+
+			"name the limit and the position and say the helper starts by itself, and must NOT name memory "+
+			"(spec US-3 AS-2, FR-008, CA 20:18Z)", got, want)
 	}
+	lower := strings.ToLower(trailing)
 	if strings.Contains(lower, "memory") {
 		t.Errorf("queued text mentions memory although the configured limit binds: %q — FR-008 forbids naming "+
 			"memory when memory is fine (the two reasons send the parent to different remedies)", trailing)
