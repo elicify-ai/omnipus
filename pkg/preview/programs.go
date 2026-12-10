@@ -178,18 +178,28 @@ func classifyProgramError(err error, proc *launcher.Process) *failure {
 	// merely ended early is left to the CPU check, which is what a kill at
 	// the limit produces mid-write.
 	if protocol.IsMalformedOutput(err) {
-		return programFailure("PDF renderer failed (protocol)")
+		return protocolFailure(proc)
 	}
 	if cpuLimitKilled(proc.Wait()) {
 		return programFailure("rendering stopped: CPU time exceeded")
 	}
 	if protocol.IsProtocolError(err) {
-		return programFailure("PDF renderer failed (protocol)")
+		return protocolFailure(proc)
 	}
 	if tail := filteredTail(proc.Stderr()); tail != "" {
 		return programFailure("PDF renderer failed (" + tail + ")")
 	}
 	return programFailure("PDF renderer failed (" + err.Error() + ")")
+}
+
+// protocolFailure is the protocol outcome. A program that crashed mid-answer
+// ends its stream early, and its stderr is the only trace of why, so the
+// filtered tail is kept in the text when there is one (#2176).
+func protocolFailure(proc *launcher.Process) *failure {
+	if tail := filteredTail(proc.Stderr()); tail != "" {
+		return programFailure("PDF renderer failed (protocol: " + tail + ")")
+	}
+	return programFailure("PDF renderer failed (protocol)")
 }
 
 // cpuAccountingSlack is how far below programCPUSeconds the CPU time the
