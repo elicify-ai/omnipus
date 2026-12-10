@@ -261,10 +261,54 @@ func (al *AgentLoop) recordTaskGoalOutcome(ended goal.Goal, taskStatus task.Stat
 			map[string]any{"component": "goal", "goal_id": ended.GoalID, "task_id": ended.OwnerID})
 		return
 	}
+	in := taskGoalOutcomeInput(&ended, taskStatus)
+	if line, ok := al.blockedTaskOutcomeLine(&ended, taskStatus); ok {
+		in.content = line
+	}
 	if err := al.recordGoalOutcome(al.goalSessionStoreFor(sessionID), sessionID, &ended, ended.LastActivityAt,
-		taskGoalOutcomeInput(&ended, taskStatus)); err != nil {
+		in); err != nil {
 		al.reportGoalOutcomePending(sessionID, &ended, ended.LastActivityAt, err)
 	}
+}
+
+// blockedTaskOutcomeLine is the #2181 A4 outcome line for a task whose worker
+// reported it is blocked: `Routine "<name>" stopped: Blocked: <reason>`. It
+// names the task by the title on the task record the run already has (a
+// leading "Routine: " is dropped, the routine's plain name stays) and carries
+// only the first line of the worker's own reason, never the task's prompt, and
+// it does not call the claim an error. A task that has no recurring trigger
+// and whose title does not name it a routine is called a "Task", so the line
+// never names a one-off task a routine. ok is false (the caller keeps the general line) when
+// the goal did not end on a blocked claim or the task record cannot be read;
+// the read failure is logged at Warn.
+func (al *AgentLoop) blockedTaskOutcomeLine(ended *goal.Goal, taskStatus task.Status) (string, bool) {
+	if ended.State == generated.GoalStateMet || ended.State == generated.GoalStateCleared {
+		return "", false
+	}
+	reason := strings.TrimPrefix(ended.TerminalReason, fmt.Sprintf("owning task reached %s: ", taskStatus))
+	if !strings.HasPrefix(reason, "Blocked: ") || al.taskStore == nil || ended.OwnerID == "" {
+		return "", false
+	}
+	if i := strings.IndexByte(reason, '\n'); i >= 0 {
+		reason = strings.TrimSpace(reason[:i])
+	}
+	tk, err := al.taskStore.Get(ended.OwnerID)
+	if err != nil || tk == nil {
+		errText := "no task record"
+		if err != nil {
+			errText = err.Error()
+		}
+		logger.WarnCF("agent", "goal: blocked task outcome line could not read the task title; the general line is kept",
+			map[string]any{"component": "goal", "goal_id": ended.GoalID, "task_id": ended.OwnerID, "error": errText})
+		return "", false
+	}
+	kind, name := "Task", strings.TrimSpace(tk.Title)
+	if trimmed, isRoutine := strings.CutPrefix(name, "Routine: "); isRoutine {
+		kind, name = "Routine", strings.TrimSpace(trimmed)
+	} else if tk.Trigger != nil && tk.Trigger.Type == task.TriggerRecurring {
+		kind = "Routine"
+	}
+	return fmt.Sprintf("%s %q stopped: %s", kind, name, reason), true
 }
 
 // taskGoalOutcomeInput maps a task-owned goal's terminal state onto the
