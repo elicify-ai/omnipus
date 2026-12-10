@@ -616,9 +616,12 @@ describe('H5: the pop-up host keeps clear of the chat composer (ruling 242)', ()
       // 1 px corner band (844 - 16 - 1 = 827).
       mountComposer(nested, { left: 14, top: 700, width: 362, height: 130 })
     })
-    await waitFor(() => {
-      expect(bottomOffset(host()), 'H5: a composer mounted deep in the page must trigger a re-measure').not.toBeNull()
+    // Within two frames of the composer mounting — not "eventually": a later
+    // unrelated page change would also re-measure and hide a missing trigger.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
     })
+    expect(bottomOffset(host()), 'H5: a composer mounted deep in the page must trigger a re-measure').not.toBeNull()
     expect(bottomOffset(host())!).toBeGreaterThanOrEqual(844 - 700)
     expect(bottomOffset(host())!).toBeLessThanOrEqual(844 - 700 + EDGE_INSET)
   })
