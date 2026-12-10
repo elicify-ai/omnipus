@@ -369,10 +369,14 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 // not point at max_parallel_agents, which would change nothing.
 func delegateQueuedNotice(dispatch steer.DispatchResult) string {
 	if dispatch.MemoryLimited {
+		configured := dispatch.ConfiguredLimit
+		if configured <= 0 {
+			configured = dispatch.ConcurrencyLimit
+		}
 		return fmt.Sprintf("Queued because memory on this computer is low or cannot be measured, "+
 			"so at most %d helpers run at a time (concurrency limit %d); queue position %d. "+
 			"It starts by itself when a slot frees; you do not need to do anything.",
-			dispatch.ConcurrencyLimit, dispatch.ConcurrencyLimit, dispatch.QueuePosition)
+			dispatch.ConcurrencyLimit, configured, dispatch.QueuePosition)
 	}
 	return fmt.Sprintf("Queued because the concurrency limit %d is in use; queue position %d. "+
 		"It starts by itself when a slot frees; you do not need to do anything.",

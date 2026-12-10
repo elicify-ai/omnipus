@@ -116,6 +116,9 @@ type DispatchResult struct {
 	// it to name memory as the reason and must not suggest raising
 	// max_parallel_agents, which would change nothing.
 	MemoryLimited bool
+	// ConfiguredLimit is the configured concurrency limit the memory floor
+	// replaced (#2181 B2), set only when MemoryLimited is true; 0 otherwise.
+	ConfiguredLimit int
 	// Generation is the generation the turn was (or will be) registered in.
 	Generation int
 }

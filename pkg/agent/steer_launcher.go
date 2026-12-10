@@ -1189,13 +1189,13 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 	}
 
 	if !reserved {
-		admitted, position, concurrencyLimit, memoryLimited := gate.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
+		admitted, position, concurrencyLimit, memoryLimited, configuredLimit := gate.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
 		if !admitted {
 			if _, commitErr := commitSteeredExecutionState(lifecycle, claim, session.LifecycleQueued, ""); commitErr != nil {
 				gate.removeQueuedExecution(claim)
 				return steer.DispatchResult{}, commitErr
 			}
-			return steer.DispatchResult{State: steer.DispatchQueued, ConcurrencyLimit: concurrencyLimit, QueuePosition: position, Generation: gen, MemoryLimited: memoryLimited}, nil
+			return steer.DispatchResult{State: steer.DispatchQueued, ConcurrencyLimit: concurrencyLimit, QueuePosition: position, Generation: gen, MemoryLimited: memoryLimited, ConfiguredLimit: configuredLimit}, nil
 		}
 	}
 
