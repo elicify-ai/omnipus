@@ -12,16 +12,27 @@
 // U1-C7. 390 px is the spec scenario's width, not a pixel measurement.
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { createHashHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { routeTree } from '@/routeTree.gen'
 import { SettingsScreen } from '@/components/screens/SettingsScreen'
-import { renderG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { clientG1, jsonG1, renderG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 /** Spec scenario "On a phone the list comes first": a 390 px wide window. */
 const PHONE_WIDTH_PX = 390
+/** The signed-in app state `_app` beforeLoad already accepts. */
+const SIGNED_IN = { onboarding_complete: true, identity: { mode: 'local', edition: 'core', signed_in: true } }
+const originalLocation = window.location.href
+const histories: ReturnType<typeof createHashHistory>[] = []
+const clients: ReturnType<typeof clientG1>[] = []
 
 afterEach(() => {
   cleanup()
+  histories.splice(0).forEach((history) => history.destroy())
+  clients.splice(0).forEach((client) => client.clear())
+  window.history.replaceState({}, '', originalLocation)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -124,5 +135,65 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(contentEl(), 'FR-008: Back from Limits shows the list').toHaveClass('hidden')
     expect(listWrap('settings-nav-limits')).toHaveClass('block')
     await waitFor(() => expect(limits, 'Back moves focus to the Limits row').toHaveFocus())
+  })
+
+  it('Back stays on the list when the section tab commits after Back', async () => {
+    // G-04 opens /settings with no provider or model, taps Providers, then
+    // Settings. The link shows the section at once, while the layout's
+    // beforeLoad is still reading app state. The tab is written into the
+    // route only when that read finishes. Back in that window must keep
+    // the list when the tab then lands.
+    vi.stubGlobal('WebSocket', class {
+      static OPEN = 1
+      static CLOSED = 3
+      readyState = 0
+      onopen = null
+      onmessage = null
+      onerror = null
+      onclose = null
+      send() {}
+      close() { this.readyState = 3 }
+    })
+    vi.stubGlobal('Worker', class {
+      onmessage = null
+      onerror = null
+      postMessage() {}
+      terminate() {}
+    })
+    const waiting: Array<(value: Response) => void> = []
+    let hold = false
+    const transport = transportG1()
+    transport.on('GET', '/state', () => {
+      if (!hold) return jsonG1(SIGNED_IN)
+      return new Promise<Response>((resolve) => { waiting.push(resolve) })
+    })
+    vi.stubGlobal('innerWidth', PHONE_WIDTH_PX)
+    window.history.replaceState({}, '', '/#/settings')
+    const history = createHashHistory()
+    histories.push(history)
+    const client = clientG1()
+    clients.push(client)
+    const router = createRouter({ routeTree, history })
+    await act(async () => { await router.load() })
+    render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
+    await screen.findByRole('heading', { name: 'Settings' })
+    await screen.findByTestId('provider-row-openrouter')
+    expect(contentEl(), 'FR-008: with no tab, the phone list shows first').toHaveClass('hidden')
+
+    hold = true
+    await userEvent.click(screen.getByTestId('settings-nav-providers'))
+    expect(waiting.length, 'Providers must leave the layout load in flight').toBeGreaterThan(0)
+    expect(contentEl(), 'choosing Providers shows the section before the tab commits').not.toHaveClass('hidden')
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(contentEl(), 'FR-008: Settings back shows the list').toHaveClass('hidden')
+
+    hold = false
+    await act(async () => {
+      for (const resolve of waiting.splice(0)) resolve(jsonG1(SIGNED_IN))
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)) })
+    expect(contentEl(), 'FR-008: the tab landing after Back must not reopen the section').toHaveClass('hidden')
+    expect(listWrap('settings-nav-providers'), 'FR-008: the list stays shown').toHaveClass('block')
+    expect(screen.getByTestId('settings-nav-providers'), 'FR-002: Providers stays the current row').toHaveAttribute('aria-current', 'page')
   })
 })

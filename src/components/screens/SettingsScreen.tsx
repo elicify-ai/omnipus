@@ -163,16 +163,16 @@ function replaceUndoStep(step: number, subscribe: (listener: () => void) => () =
 const SAVE_BAR_FOCUS_GAP_PX = 8
 
 /**
- * Phone Back (FR-008) compared by value. The route rebuilds the same
- * provider and model as a new object per history entry; that is still the
- * address Back left, not a new request to open the section.
+ * Phone Back (FR-008), compared by the section and prefill, not by `?tab=`.
+ * The tab is written when the layout's in-flight load commits, which can be
+ * after Back. The same section arriving then is not a new request. A new
+ * prefill object with the same provider and model is not one either.
  */
 function phoneAddressKey(
-  tab: string | undefined,
   sectionId: string,
   prefill: { provider: string; model: string } | undefined,
 ): string {
-  return [tab ?? '', sectionId, prefill?.provider ?? '', prefill?.model ?? ''].join('\u001f')
+  return [sectionId, prefill?.provider ?? '', prefill?.model ?? ''].join('\u001f')
 }
 
 export function SettingsScreen({
@@ -349,9 +349,9 @@ export function SettingsScreen({
     requestedTab !== undefined || !!prefillOverride || !!focusGodMode || !!targetRow,
   )
   // Back does not remove ?tab= (FR-002: the list still marks the section just
-  // left). The effect below opens the section whenever it runs while a tab or
-  // prefill is set, so a same-address run would undo Back. Remember that
-  // address until the person chooses a section again.
+  // left). The effect below opens the section when a tab or prefill is set,
+  // including when that tab commits after Back. Remember the section Back
+  // left so that same section cannot undo Back.
   const phoneBackAddress = useRef<string | null>(null)
 
   // ── Row jump (FR-075) ──────────────────────────────────────────────────
@@ -414,7 +414,7 @@ export function SettingsScreen({
     }
   }, [section, targetRow, rowJump, phoneShowsSection, router])
   useEffect(() => {
-    const key = phoneAddressKey(requestedTab, section, prefillOverride)
+    const key = phoneAddressKey(section, prefillOverride)
     if (phoneBackAddress.current === key) return
     phoneBackAddress.current = null
     if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
@@ -469,11 +469,11 @@ export function SettingsScreen({
   const [bodyKey, setBodyKey] = useState(0)
   const phoneBackRef = useRef<HTMLButtonElement>(null)
   const showPhoneList = useCallback(() => {
-    phoneBackAddress.current = phoneAddressKey(requestedTab, section, prefillOverride)
+    phoneBackAddress.current = phoneAddressKey(section, prefillOverride)
     setPhoneShowsSection(false)
     // Focus lands on the open section's entry in the list.
     setTimeout(() => navRef.current?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`)?.focus(), 0)
-  }, [section, requestedTab, prefillOverride])
+  }, [section, prefillOverride])
 
   // S-07 (WCAG 2.4.11, focus not obscured): a control that takes focus
   // behind the sticky Save bar is scrolled up until it sits above the bar.
