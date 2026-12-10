@@ -2,7 +2,7 @@ Lane: 1604-Q2 test author  Author model: Claude Sonnet 5.5  Checker model: (set 
 
 # 1604-Q2: a chat's Auto-approve OFF survives a server restart
 
-Status: RED tests written, no product code yet. Source: founder decision 10 Dec 2026; Chief Architect ruling 241.
+Status: implemented; tests green on the head named in the Q2 landing evidence (round 3). Source: founder decision 10 Dec 2026; Chief Architect ruling 241.
 
 ## Behaviour
 
@@ -23,7 +23,7 @@ Status: RED tests written, no product code yet. Source: founder decision 10 Dec 
 | B13 | A chat is closed after 30 minutes idle (`CloseSession`) and later reopened | A stored OFF is kept: the chat is still OFF and an ask tool call prompts even with the global default ON. A per-chat ON still ends with the close (back to the global default). |
 | B14 | (S-3, for the lead to confirm) A chat whose meta.json cannot be parsed exists at boot, and its stored OFF cannot be read | The chat must never silently run on the global default ON. Smallest fix (CA note): log loudly with chat id and error and treat that one chat as OFF; no repair or rewrite of the file; the whole startup does not fail for it. FOUND: today the boot conversion step already refuses to start the loop for such a chat (unreadable metadata; refusing cutover), so the per-chat OFF branch is not reachable; the test accepts either outcome. |
 | B15 | (S-4) Idle close of a chat whose meta.json cannot be read (not does-not-exist) | The in-memory value is kept (never loosened) and an error is logged. A chat with no meta at all is cleared as before. |
-| B16 | (S-1 boot half) The boot restore cannot list the stored OFF chats | The loop does not start. Not testable without a seam (see Round 2 tests). |
+| B16 | (S-1 boot half) The boot restore cannot list the stored OFF chats | The loop does not start. Tested through the seam `listStoredAutoApproveOff` (R2_3). |
 | B17 | (S-1) A set-OFF overlaps the idle close of the same chat | Never end with OFF on disk and no value in memory. Needs one lock around check-and-act in both functions, or an equivalent. S-2 (two concurrent toggles) stays a note, no test. |
 
 ## Non-behaviours
