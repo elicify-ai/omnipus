@@ -684,8 +684,12 @@ func TestDocumentSkillLoadPublishesAuthorizedRuntimeRoot(t *testing.T) {
 	}, func(context.Context, string) bool { return true }, nil)
 	tool.SetDocumentRuntime(layout)
 	result := tool.Execute(bashCtx(t), map[string]any{"name": "elicify-office"})
-	if result.IsError || !strings.Contains(result.ForLLM, registryFolder) || !strings.Contains(result.ForLLM, layout.Manifest) {
+	probe := strings.Join(documentruntime.ProbeArgv(layout), " ")
+	if result.IsError || !strings.Contains(result.ForLLM, registryFolder) || !strings.Contains(result.ForLLM, probe) {
 		t.Fatalf("result=%+v", result)
+	}
+	if strings.Contains(result.ForLLM, layout.Manifest) {
+		t.Fatalf("H1 ruling D forbids guidance exposing the protected manifest path %q: %s", layout.Manifest, result.ForLLM)
 	}
 	if strings.Contains(result.ForLLM, filepath.Join(layout.Prefix, "skills")) {
 		t.Fatalf("r15 §11 forbids guidance pointing at a toolchain skill copy: %s", result.ForLLM)

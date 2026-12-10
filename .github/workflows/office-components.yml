@@ -1,18 +1,21 @@
 name: Office preview components
 
-# Builds the PDF renderer component that ships as separate release downloads
-# (office-preview spec §10, founder decisions 2026-11-19) and uploads it as
-# one artifact per platform, "office-components-<platform>", holding only the
-# release files:
+# Builds the PDF renderer component and the document runtime that ship as
+# separate release downloads (office-preview spec §10, founder decisions
+# 2026-11-19; P8 design §3.1 and §7) and uploads them as one artifact per
+# platform, "office-components-<platform>", holding only the release files:
 #
-#   pdfium_<os>_<arch>.tar.gz  (linux/darwin amd64/arm64)
+#   pdfium_<os>_<arch>.tar.gz     (linux/darwin amd64/arm64)
+#   documents_<os>_<arch>.tar.gz  (same four): Python, the document libraries
+#                                 and a font, smoke-tested on this runner by
+#                                 tests/p8/test_native_packaging.py
 #   pdfium_windows_amd64.zip
 #
 # Called by release.yml, nightly.yml and office-packaging-dryrun.yml before
 # GoReleaser runs; GoReleaser adds the files to the release and to
 # checksums.txt and puts the Linux folders into the deb/rpm packages and the
 # Docker image. Every platform builds on its own runner, because the renderer
-# is compiled natively and started once before packing
+# is compiled natively and both components are started once before packing
 # (scripts/office-pack/build-components.sh).
 
 on:
@@ -69,14 +72,30 @@ jobs:
             }
           }
 
+      - name: Make sure zstd is available (document runtime licences)
+        # build-components.sh unpacks python/licenses from the pinned
+        # python-build-standalone "full" archive, a zstd tarball.
+        if: matrix.platform != 'windows-amd64'
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            case "${{ matrix.platform }}" in
+              linux-*) sudo apt-get update && sudo apt-get install -y zstd ;;
+              darwin-*) brew install zstd ;;
+            esac
+          fi
+          zstd --version
+
       - name: Restore downloaded archives
         # Saves re-downloading only: every archive is SHA-256 checked again.
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/office-pack-downloads
-          key: office-pack-${{ matrix.platform }}-${{ hashFiles('native/omnipus-pdfium/pins.env') }}
+          key: office-pack-${{ matrix.platform }}-${{ hashFiles('scripts/office-pack/pins.env', 'native/omnipus-pdfium/pins.env') }}
 
       - name: Build and pack the components
+        env:
+          # The document runtime's manifest version (P8 design §7).
+          OMNIPUS_COMPONENT_VERSION: ${{ inputs.ref }}
         run: |
           if [ "${{ matrix.platform }}" = windows-amd64 ]; then
             # Git Bash puts its own link.exe first; cl must find MSVC's.
@@ -90,7 +109,7 @@ jobs:
       - name: List what the release files contain
         run: |
           {
-            echo "## PDF renderer component: ${{ matrix.platform }}"
+            echo "## PDF renderer and document runtime components: ${{ matrix.platform }}"
             echo
             for f in "$RUNNER_TEMP"/office-pack/release/*; do
               case "$f" in

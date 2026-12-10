@@ -54,6 +54,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -219,6 +220,10 @@ type ExecTool struct {
 	backgroundSweepFn func(ctx context.Context, command, cwd, baseDir string, started time.Time, result *ToolResult) *ToolResult
 
 	documentRuntime *documentruntime.Layout
+	// documentWriters is the source of every agent write authority the
+	// packaged document runtime's per-call writer exclusion checks (P8 §3.3,
+	// SEC-P8-5). Nil refuses the packaged runtime (fail closed).
+	documentWriters func() []component.WriteRoot
 
 	// privateEnv: see ExecToolDeps.PrivateEnv.
 	privateEnv PrivateEnvSource
@@ -236,6 +241,13 @@ func (t *ExecTool) SetDocumentRuntime(layout documentruntime.Layout) {
 	layoutCopy := layout
 	t.documentRuntime = &layoutCopy
 }
+
+// SetDocumentWriters installs the source of every agent write authority the
+// per-call writer exclusion of the packaged document runtime checks against
+// (P8 design §7.1 d; SEC-P8-5). It is read on every call, so new grants and
+// configuration reloads apply without a restart. A nil source refuses the
+// packaged runtime.
+func (t *ExecTool) SetDocumentWriters(w func() []component.WriteRoot) { t.documentWriters = w }
 
 // GodModeForTest exposes the resolved god-mode flag for white-box testing.
 // Kept as a production method because pkg/agent tests require cross-package
@@ -509,14 +521,20 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 		return ErrorResult(cwdErr.Error())
 	}
 
-	// The document probe is an immutable first-party command whose manifest
-	// lives outside the agent work directory by design. Its filesystem access
-	// is still confined by the per-turn kernel policy augmented below, and it
-	// is exempt from the ADR-092 D1/D3/D7/D8 machinery for the same reason it
-	// is exempt from guardCommand below: it is a fixed, non-attacker-
-	// influenced, system-triggered command, not a candidate for an
-	// escalation prompt.
-	isDocumentProbe := t.documentRuntime != nil && command == strings.Join(documentruntime.ProbeArgv(*t.documentRuntime), " ")
+	// The document probe is an immutable first-party command; it names no
+	// path and finds its manifest from its own install location (P8 H1).
+	// The exemption matches only the exact published argv (founder Q28 A),
+	// and only when the packaged document Python is the interpreter this
+	// call's child will actually run (founder Q29 A): see
+	// documentProbeExemption. Any other case — a retyped variant, no
+	// packaged interpreter, or one refused for this call — takes the
+	// ordinary path. Its filesystem access is still confined by the per-turn
+	// kernel policy augmented below, and it is exempt from the ADR-092
+	// D1/D3/D7/D8 machinery for the same reason it is exempt from
+	// guardCommand below: it is a fixed, non-attacker-influenced,
+	// system-triggered command running a write-protected interpreter, not a
+	// candidate for an escalation prompt.
+	isDocumentProbe, probeLayers := t.documentProbeExemption(ctx, command, baseDir)
 
 	// ADR-092 D1/D3/D7/D8: resolve the effective shell mode, evaluate the
 	// unified operator rule engine (every mode), and — Auto mode only — run
@@ -536,7 +554,7 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	var perm *shellPermissionResult
 	if !isDocumentProbe {
 		var permErr *ToolResult
-		perm, permErr = t.enforceShellPermissionMode(withTurnPrograms(ctx, turnPrograms), command)
+		perm, permErr = t.enforceShellPermissionMode(withShellRunCWD(withTurnPrograms(ctx, turnPrograms), cwd), command)
 		if permErr != nil {
 			t.emitAudit(ctx, command, cwd, audit.DecisionDeny)
 			return permErr
@@ -584,8 +602,14 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// their allowances can ride INTO the denial — normal mode through
 	// turnKernelPolicy, the God floor through ResolveLimits — never appended
 	// to a finished one.
-	docLayer := t.documentEnvTurn(baseDir)
-	rtLayer, rtErr := runtimeEnvTurn(baseDir)
+	//
+	// An exempt probe keeps the very layers its exemption was decided from,
+	// so the child runs the interpreter that decision found.
+	docLayer, rtLayer, rtErr := probeLayers.doc, probeLayers.rt, probeLayers.rtErr
+	if !isDocumentProbe {
+		docLayer = t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), perm.grants())
+		rtLayer, rtErr = runtimeEnvTurn(baseDir)
+	}
 	// Truthful readiness reporting: a broken optional layer never blocks the
 	// command, but it is never silent either (coordinator ruling). The doc
 	// notice covers the managed document runtime; the runtime notice covers

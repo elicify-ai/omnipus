@@ -5,7 +5,7 @@ name: Office packaging dry run
 # nothing:
 #
 #   1. components   office-components.yml builds every platform's PDF
-#                   renderer component
+#                   renderer component and document runtime
 #   2. snapshot     GoReleaser in snapshot mode (archives, deb/rpm, images)
 #                   plus the release contents check, which lists what every
 #                   produced file really contains and fails on anything
@@ -14,7 +14,11 @@ name: Office packaging dry run
 #   3. install      install.sh against the snapshot files on Linux and macOS
 #                   runners of both architectures, then the installed folders
 #                   are checked (manifest, fingerprints, renderer smoke,
-#                   bundled Chrome) and the opt-outs
+#                   bundled Chrome, the document runtime's P8 smoke from its
+#                   installed folder) and the opt-outs; then the P8
+#                   real-kernel Go tests (T-RT-11, T-RT-12 shell row) run the
+#                   installed document Python under the real per-turn sandbox
+#                   (Seatbelt on macOS, Landlock on Linux)
 #   4. real-programs the real-program preview tests on Linux, run against the
 #                   renderer folder install.sh installed
 #   5. windows-zip  the Windows renderer release zip, unpacked as a user
@@ -72,7 +76,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Download the PDF renderer components
+      - name: Download the PDF renderer and document runtime components
         uses: actions/download-artifact@v7
         with:
           pattern: office-components-*
@@ -169,6 +173,7 @@ jobs:
             esac
             cp "$RUNNER_TEMP/release/omnipus_${plat}.tar.gz" \
                "$RUNNER_TEMP/release/pdfium_${comp}.tar.gz" \
+               "$RUNNER_TEMP/release/documents_${comp}.tar.gz" \
                "$RUNNER_TEMP/release/checksums.txt" "$dir"/
           done
 
@@ -208,7 +213,12 @@ jobs:
     name: Install (${{ matrix.platform }})
     needs: snapshot
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # Build tag that selects the P8 real-kernel document runtime tests
+      # (pkg/tools TestP8DocumentRuntimeKernel); they need the installed
+      # component, so plain `go test` runs never include them.
+      P8_KERNEL_TAG: p8native
     strategy:
       fail-fast: false
       matrix:
@@ -225,6 +235,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup Go from go.mod
+        # For the P8 real-kernel Go tests below; install-check.sh itself
+        # needs no Go since #2054 Stage 3.
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
       - name: Download the install files
         uses: actions/download-artifact@v7
         with:
@@ -233,6 +250,47 @@ jobs:
 
       - name: Install and check the installed folders
         run: bash scripts/office-pack/install-check.sh "$RUNNER_TEMP/release" "$RUNNER_TEMP/prefix"
+
+      - name: Show the kernel sandbox this runner offers
+        # Linux: Landlock must be among the active security modules, or the
+        # T-RT-12 shell row stops BLOCKED (GitHub's Ubuntu runners have it).
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            echo "uname: $(uname -r)"
+            echo "LSMs: $(cat /sys/kernel/security/lsm)"
+            grep -q landlock /sys/kernel/security/lsm || { echo "Landlock is not active on this runner" >&2; exit 1; }
+          else
+            sw_vers
+          fi
+
+      - name: Prepare SPA embed stub
+        run: |
+          mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
+
+      - name: Real-kernel document runtime tests (P8 T-RT-11, T-RT-12)
+        # The installed folder install-check.sh left in place: Linux
+        # <prefix>/share/omnipus/documents, macOS <prefix>/documents.
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          case "$RUNNER_OS" in
+            Linux) docs="$RUNNER_TEMP/prefix/share/omnipus/documents" ;;
+            macOS) docs="$RUNNER_TEMP/prefix/documents" ;;
+            *) echo "unsupported runner OS $RUNNER_OS" >&2; exit 1 ;;
+          esac
+          [ -f "$docs/manifest.json" ] || { echo "no installed document runtime at $docs" >&2; exit 1; }
+          log="$RUNNER_TEMP/p8-kernel.log"
+          set +e
+          OMNIPUS_P8_DOCUMENTS_ROOT="$docs" go test -tags "goolm,stdjson,$P8_KERNEL_TAG" -count=1 -p 1 -v \
+            -run '^TestP8DocumentRuntimeKernel$' ./pkg/tools/ > "$log" 2>&1
+          rc=$?
+          set -e
+          cat "$log"
+          [ "$rc" -eq 0 ] || { echo "TestP8DocumentRuntimeKernel failed (exit $rc)" >&2; exit "$rc"; }
+          # A wrong tag compiles the test out and go test still exits 0
+          # ("no tests to run"): require the test's own PASS line.
+          grep -q '^--- PASS: TestP8DocumentRuntimeKernel ' "$log" \
+            || { echo "TestP8DocumentRuntimeKernel did not run (check the build tag $P8_KERNEL_TAG)" >&2; exit 1; }
 
   real-programs:
     name: Real-program preview tests on the installed renderer

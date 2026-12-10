@@ -37,7 +37,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -133,6 +135,13 @@ type EnvironmentSetupTool struct {
 
 	privateEnv PrivateEnvSource
 	programs   ProgramSource
+
+	// documentRuntime / documentWriters: the document toolchain the setup
+	// child may run and the write-authority source of its packaged runtime's
+	// per-start writer exclusion (P8 §7.1 d/f). A nil documentWriters refuses
+	// the packaged runtime.
+	documentRuntime *documentruntime.Layout
+	documentWriters func() []component.WriteRoot
 
 	sessionManager *SessionManager
 
@@ -476,7 +485,10 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 	if err != nil {
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, fmt.Sprintf("runtime environment error: %v", err)))
 	}
-	lim, err := t.buildSetupLimits(ctx, area, target.Root, runtimeEnv, timeoutSeconds)
+	// P8 §3.3: one writer-exclusion decision per start feeds the policy, PATH
+	// and the visible notice alike.
+	doc := t.setupDocumentView(area)
+	lim, err := t.buildSetupLimitsWith(ctx, area, target.Root, runtimeEnv, timeoutSeconds, doc)
 	if err != nil {
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, fmt.Sprintf("sandbox limits error: %v", err)))
 	}
@@ -486,8 +498,9 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, auditResult.ForLLM))
 	}
 
-	env := t.setupEnv(lim, area, runtimeEnv)
+	env := t.setupEnvWith(lim, area, runtimeEnv, doc)
 	privateVars, privateNotice := privateEnvFor(ctx, t.privateEnv)
+	privateNotice = joinNotice(doc.notice, privateNotice)
 	// FR-011: the agent's connected programs reach this child only through
 	// programs.Attach in startSession; the notices ride the start result.
 	turnPrograms := resolveTurnPrograms(ctx, t.programs, privateVars)
@@ -510,6 +523,7 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 		ownerSessionID: ToolTranscriptSessionID(ctx),
 		agentID:        ToolAgentID(ctx),
 		cb:             cb,
+		documentNotice: doc.notice,
 	}), privateNotice)
 }
 

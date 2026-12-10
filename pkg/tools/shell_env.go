@@ -7,15 +7,23 @@
 // sandbox. Replace Mia/worker/Admin ID checks with context-based runtime
 // availability."
 //
-// Three independent layers compose into the per-turn child environment, in
+// Four independent layers compose into the per-turn child environment, in
 // PATH precedence order:
 //
+//  0. The installed packaged document Python (P8 §3.4, decision A of
+//     2026-12-05): its bin folder comes FIRST, ahead of every other layer,
+//     but only while that runtime is in use — selected at start and passing
+//     this call's writer check (packagedWriterCheck). So `python`/`python3`
+//     is the packaged interpreter for every agent; an agent that needs more
+//     packages builds its own environment from it and calls that
+//     environment's interpreter by full path. A rejected or missing runtime
+//     contributes nothing here.
 //  1. Generic prefixes (pkg/environmentsetup.RuntimeEnvPaths — storage's
 //     single path authority, no path discovery duplicated here): the
 //     workspace env subtree (<turn workspace root>/.omnipus/env, conventional
 //     bin/ layout) and the app-managed shared store's published generations,
 //     in storage's deterministic order — workspace first, so an agent's own
-//     install wins over a shared one. Existence-tolerant: a workspace or
+//     install wins over a shared one (both behind layer 0). Existence-tolerant: a workspace or
 //     generation that does not exist simply contributes nothing (the PATH
 //     prepends only existing directories).
 //  2. The optional managed document runtime (read-only shared prefix,
@@ -26,7 +34,8 @@
 //     is loud rather than silent, and an optional Office installation never
 //     blocks unrelated commands (coordinator ruling, 2026-09-18). Its fixed
 //     prefix/manifest is NOT a prerequisite for generic installation success:
-//     a generically installed tool precedes it on PATH and wins.
+//     a generically installed tool precedes this managed bin on PATH and wins
+//     over it (but not over layer 0).
 //  3. The inherited host environment: always the PATH tail, so anything the
 //     composition does not provide falls through to the operator's real
 //     environment (god mode) or the sandbox baseline (non-god mode), exactly
@@ -40,6 +49,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -50,7 +60,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
 
 // documentCacheDirName is the per-turn writable cache directory the managed
@@ -122,6 +136,117 @@ func (t *ExecTool) documentEnvTurn(baseDir string) documentEnvLayer {
 	return documentEnvLayer{layout: layout, ok: true}
 }
 
+// packagedWriterCheck is the per-use writer exclusion of the packaged
+// document runtime (P8 §3.3, SEC-P8-5). When doc exposes a packaged runtime
+// and any agent write authority — the wired source (every configured and
+// granted writer) plus this turn's own write roots — overlaps its folder,
+// the call gets a COPY of the layout with Packaged cleared (no packaged PATH
+// entry, no read+execute rule) and a visible refusal notice. The wired
+// identity on t is never changed: the next call checks again. A nil source,
+// or a turn policy that cannot be resolved, refuses (fail closed). A runtime
+// already rejected at start carries its reason in the layout; the call gets
+// that reason as its notice (P8 §3.2), never the missing-component silence.
+func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer, grants []fspolicy.PathGrant) documentEnvLayer {
+	if !doc.ok {
+		return doc
+	}
+	if doc.layout.Packaged.IsZero() {
+		doc.notice = joinNotice(doc.notice, documentRefusalNotice(doc.layout.PackagedRefusal))
+		return doc
+	}
+	roots := packagedWriterSource(t.documentWriters)
+	policy, err := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace, grants)
+	if err != nil {
+		roots = append(roots, component.WriteRoot{All: true, Grant: "this turn's write access (it could not be resolved: " + err.Error() + ")"})
+	} else {
+		roots = append(roots, preview.TurnWriteRoots(policy)...)
+	}
+	if problem := preview.DocumentRuntimeUsable(doc.layout.Packaged, roots); problem != nil {
+		doc.layout.Packaged = documentruntime.PackagedRuntime{}
+		doc.notice = joinNotice(doc.notice, documentRefusalNotice(preview.DocumentRuntimeRefusalText(problem)))
+	}
+	return doc
+}
+
+// runLayers are one run call's resolved runtime layers: the document layer
+// after this call's writer check, and the generic runtime layer.
+type runLayers struct {
+	doc   documentEnvLayer
+	rt    environmentsetup.RuntimeEnv
+	rtErr error
+}
+
+// documentProbeExemption decides whether command is the exempt document
+// probe (founder Q28 A + Q29 A): the exact published argv, AND the packaged
+// document Python is the interpreter this call's child will run. It returns
+// the layers the decision was made from; an exempt call must run with them.
+// Grants are nil here exactly as for the later run, because an exempt call
+// skips the permission step that would produce any.
+func (t *ExecTool) documentProbeExemption(ctx context.Context, command, baseDir string) (bool, runLayers) {
+	if t.documentRuntime == nil {
+		return false, runLayers{}
+	}
+	argv := documentruntime.ProbeArgv(*t.documentRuntime)
+	if command != strings.Join(argv, " ") {
+		return false, runLayers{}
+	}
+	layers := runLayers{doc: t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), nil)}
+	layers.rt, layers.rtErr = runtimeEnvTurn(baseDir)
+	return packagedInterpreterRuns(argv[0], layers.doc, layers.rt), layers
+}
+
+// packagedInterpreterRuns reports whether the child's PATH, composed from
+// these layers exactly as the run composes it, resolves name to the packaged
+// component's own interpreter: the same executable a lookup in the packaged
+// bin alone finds, inside the component root. A runtime that is not ready,
+// not selected, or refused by this call's writer check (Packaged cleared)
+// never qualifies, and neither does an interpreter found anywhere else on
+// PATH. Every lookup failure answers no, so the command takes the normal path.
+func packagedInterpreterRuns(name string, doc documentEnvLayer, rt environmentsetup.RuntimeEnv) bool {
+	packaged := doc.layout.Packaged
+	if !doc.ok || packaged.IsZero() {
+		return false
+	}
+	childPATH, ok := envValue(composeExecutionEnv(nil, doc, rt), "PATH")
+	if !ok {
+		return false
+	}
+	runs, err := shellrule.ResolveBinary(name, childPATH)
+	if err != nil {
+		return false
+	}
+	own, err := shellrule.ResolveBinary(name, packaged.Bin)
+	if err != nil || own != runs {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(packaged.Root)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, runs)
+	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// documentRefusalNotice is a document-runtime refusal as a tool result may
+// carry it (P8-GATE-SEC-04): passed through the registered-secret scrubber
+// the gateway log already applies (logger.ScrubSensitiveValues — every
+// registered credential and every program token), because a refusal reason
+// can quote input such as an invalid manifest value. It is applied at each
+// use, so a credential registered after start is masked too.
+func documentRefusalNotice(text string) string {
+	return logger.ScrubSensitiveValues(text)
+}
+
+// packagedWriterSource reads the wired write-authority source once, copying
+// its result; a nil source is an All root naming the missing wiring.
+func packagedWriterSource(w func() []component.WriteRoot) []component.WriteRoot {
+	if w == nil {
+		return []component.WriteRoot{{All: true, Grant: "agent write access (no write-authority source is wired)"}}
+	}
+	return append([]component.WriteRoot(nil), w()...)
+}
+
 // turnAllowRoots resolves the §2 A5/A6 runtime allowances for one run call —
 // the published shared generations and workspace env root (read+execute) and
 // the managed document runtime prefix (read+execute), plus the turn's own
@@ -145,6 +270,11 @@ func turnAllowRoots(rt environmentsetup.RuntimeEnv, doc documentEnvLayer, skillF
 			fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Prefix), Writable: false},
 			fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Cache), Writable: true},
 		)
+		// P8 §3.3: the packaged document component (outside the data dir),
+		// read+execute only, and only when this call's writer check passed.
+		if !doc.layout.Packaged.IsZero() {
+			roots = append(roots, fspolicy.AllowRoot{Path: filepath.Clean(doc.layout.Packaged.Root), Writable: false})
+		}
 	}
 	// Skills spec r15 §6.2 item 1: each loadable skill folder (its real path)
 	// is read+execute for the child, on the ordinary and the God path alike;
@@ -234,10 +364,11 @@ func documentRuntimeBrokenNotice(reason string) string {
 // host environ; background sandbox: sandboxLimitsEnv; foreground sandbox:
 // nil, which historically means "inherit" and must STAY nil when nothing has
 // to be composed). When doc.ok, documentruntime.ChildEnvironment applies the
-// managed document toolchain over base first. Then the generic runtime paths'
-// bin directories are prepended (storage's deterministic order — workspace
-// before shared), the document prefix sits behind them, and the inherited
-// host PATH survives as the tail.
+// managed document toolchain over base first. The PATH order is then: the
+// packaged document Python's bin (only while that runtime is in use), the
+// generic runtime paths' bin directories (storage's deterministic order —
+// workspace before shared), the managed document bin, and the inherited host
+// PATH as the tail.
 //
 // A nil base with nothing to compose returns nil unchanged — byte-identical
 // to the pre-ADR-090 behavior for a tool with no runtime and no workspace
@@ -262,7 +393,13 @@ func composeExecutionEnv(base []string, doc documentEnvLayer, rt environmentsetu
 		base = documentruntime.ChildEnvironment(base, doc.layout)
 	}
 
-	segments := append([]string(nil), rt.BinDirs...)
+	// P8 §3.4: a packaged interpreter that passed this call's writer check
+	// precedes every other layer, so the probe's `python` is the packaged one.
+	var segments []string
+	if doc.ok && !doc.layout.Packaged.IsZero() {
+		segments = append(segments, doc.layout.Packaged.Bin)
+	}
+	segments = append(segments, rt.BinDirs...)
 	if doc.ok {
 		segments = append(segments, doc.layout.Bin)
 	}
@@ -368,6 +505,9 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		if doc.ok {
 			out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(doc.layout.Cache), Access: sandbox.AccessRead | sandbox.AccessWrite})
 		}
+		if doc.ok && !doc.layout.Packaged.IsZero() {
+			out = withReadOnlyPackagedRoot(out, doc.layout.Packaged.Root)
+		}
 	}
 
 	// The cwd hosts document IPC sockets; it must be writable through the
@@ -376,6 +516,35 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		return sandbox.SandboxPolicy{}, os.ErrPermission
 	}
 	return out, nil
+}
+
+// withReadOnlyPackagedRoot exposes the packaged document component to a
+// child read+execute and never write (P8 §3.3, T-RT-8): every filesystem rule
+// and allowed branch equal to, above or below root loses its write bit — a
+// covering ancestor (even "/") included, the same deliberate broad strip the
+// document prefix gets (R3 above) — then root gets an explicit read+execute
+// rule and branch, and a write-only deny (macOS renders it last, so no
+// earlier allow re-opens writes; Linux relies on the stripped rules). The
+// slices are copied: policy's backing arrays belong to the caller.
+func withReadOnlyPackagedRoot(policy sandbox.SandboxPolicy, root string) sandbox.SandboxPolicy {
+	root = filepath.Clean(root)
+	readExec := sandbox.PathRule{Path: root, Access: sandbox.AccessRead | sandbox.AccessExecute}
+	policy.FilesystemRules = append(stripWriteOverlapping(policy.FilesystemRules, root), readExec)
+	policy.AllowedBranches = append(stripWriteOverlapping(policy.AllowedBranches, root), readExec)
+	policy.WriteDeniedPaths = append(append([]string(nil), policy.WriteDeniedPaths...), root)
+	return policy
+}
+
+// stripWriteOverlapping returns a copy of rules with AccessWrite removed from
+// every rule whose path overlaps root (equal, ancestor or descendant).
+func stripWriteOverlapping(rules []sandbox.PathRule, root string) []sandbox.PathRule {
+	out := append([]sandbox.PathRule(nil), rules...)
+	for i := range out {
+		if pathOverlaps(out[i].Path, root) {
+			out[i].Access &^= sandbox.AccessWrite
+		}
+	}
+	return out
 }
 
 // pathOverlaps reports whether child is equal to or nested under root
