@@ -30,6 +30,7 @@ import { enterNewChat } from '@/store/session/newChatKey'
 import {
   canonical,
   clearNotStopped,
+  clearNothingStopped,
   discardDraftInput,
   discardUnsentItem,
   hasDraftInput,
@@ -229,6 +230,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
   const state = useSendState()
   const unsupported = state === 'unsupported'
   const notStopped = useDrafts((s) => !!s.notStopped[openKey])
+  const nothingStopped = useDrafts((s) => !!s.nothingStopped[openKey])
   const recovery = useDrafts((s) => s.drafts[openKey]?.recovery)
   const rows = useRows(openKey, unsupported)
   const { sessionOf } = useNames()
@@ -301,6 +303,16 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
           <CalloutDescription>{SEND_TEXT.notStopped}</CalloutDescription>
           <CalloutActions>
             <Button size="sm" variant="ghost" onClick={() => clearNotStopped(openKey)}>Dismiss</Button>
+          </CalloutActions>
+        </Callout>
+      )}
+      {nothingStopped && !notStopped && (
+        // #2043 HO-14 (cancel_idle, #1841): the Stop reached the server and nothing was running.
+        // Same place as the not-stopped status; never both (spec 4.14 N-4).
+        <Callout variant="info" role="status">
+          <CalloutDescription>{SEND_TEXT.nothingStopped}</CalloutDescription>
+          <CalloutActions>
+            <Button size="sm" variant="ghost" onClick={() => clearNothingStopped(openKey)}>Dismiss</Button>
           </CalloutActions>
         </Callout>
       )}
