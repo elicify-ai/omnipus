@@ -606,7 +606,9 @@ describe('H5: the pop-up host keeps clear of the chat composer (ruling 242)', ()
     const nested = document.createElement('main')
     shell().appendChild(nested)
     act(() => {
-      mountComposer(nested, { left: 14, top: 700, width: 362, height: 120 })
+      // Bottom 830 like the H5 measurement, so it reaches the empty host's
+      // 1 px corner band (844 - 16 - 1 = 827).
+      mountComposer(nested, { left: 14, top: 700, width: 362, height: 130 })
     })
     await waitFor(() => {
       expect(bottomOffset(host()), 'H5: a composer mounted deep in the page must trigger a re-measure').not.toBeNull()
