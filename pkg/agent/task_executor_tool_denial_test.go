@@ -229,7 +229,7 @@ func TestTaskRun_ToolDenialBudgetAbort_TaskLandsFailedNamingToolReasonAgent(t *t
 	// match, because it cannot produce "bash", "timeout" and "mia" together
 	// in the pinned shape.
 	wantReason := toolDenialAbortReason(toolName, denialReason, agentID, turnDenialBudget)
-	wantResult := fmt.Sprintf("execution error: turn aborted during tool_denial_budget: %s", wantReason)
+	wantResult := fmt.Sprintf("unknown: turn aborted during tool_denial_budget: %s", wantReason)
 	assert.Contains(t, final.Result, wantResult,
 		"Task.Result must carry the EXACT hop-by-hop chain from turn abort to persisted task result")
 	assert.Equal(t, 1, final.AttemptCount, "the aborted run is exactly one failed task attempt")
