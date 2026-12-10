@@ -198,6 +198,9 @@ test('XSS F3 user message: one genuine native input and durable echo render the 
   // path: a genuine document reload (goto to the identical URL is a
   // same-document navigation and never re-attaches), then the row the ACTUAL
   // server message id selects must carry the exact hostile text safely.
+  // A history response still in flight would lose its body to the reload and
+  // fail the recorder's read; let every started history read finish first.
+  await traffic.historyIdle();
   const framesBeforeReload = traffic.frames.length;
   const observer = observeAddressedAttachReadiness(page);
   const ready = observer.arm(session.id);

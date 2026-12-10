@@ -337,9 +337,17 @@ func TestFirstUserMessage_RetrySameIDDifferentOriginConflicts(t *testing.T) {
 	directories := issue1090SessionDirectories(t, store)
 	require.Equal(t, []string{first}, directories,
 		"the conflicting retry must not mint a second session")
+	// The first connection's handler sends session_started before it publishes
+	// the turn (prepareMessage, then msgBus.PublishInbound in
+	// handleChatMessageWithOrigin), so the original turn may still be on its
+	// way. Wait, bounded, until it is on the bus, then count exactly.
+	require.Eventually(t, func() bool { return len(msgBus.InboundChan()) >= 1 },
+		10*time.Second, 5*time.Millisecond, "the original first send must reach the bus")
 	admitted := issue1090AdmittedTurns(msgBus)
 	require.Equal(t, [][3]string{{first, content, ""}}, admitted,
 		"only the original first send may admit a turn")
+	require.Never(t, func() bool { return len(msgBus.InboundChan()) > 0 },
+		300*time.Millisecond, 10*time.Millisecond, "the conflicting retry must not admit a second turn later")
 }
 
 // TestFirstUserMessage_RetryWithIdenticalOriginRecovers is SV-11's paired
@@ -368,7 +376,13 @@ func TestFirstUserMessage_RetryWithIdenticalOriginRecovers(t *testing.T) {
 	directories := issue1090SessionDirectories(t, store)
 	require.Equal(t, []string{first}, directories,
 		"the identical retry must not mint a second session")
+	// Same race as SV-11b: session_started precedes msgBus.PublishInbound, so
+	// wait, bounded, until the original turn is on the bus, then count exactly.
+	require.Eventually(t, func() bool { return len(msgBus.InboundChan()) >= 1 },
+		10*time.Second, 5*time.Millisecond, "the original first send must reach the bus")
 	admitted := issue1090AdmittedTurns(msgBus)
 	require.Equal(t, [][3]string{{first, content, ""}}, admitted,
 		"only the original first send may admit a turn")
+	require.Never(t, func() bool { return len(msgBus.InboundChan()) > 0 },
+		300*time.Millisecond, 10*time.Millisecond, "the identical retry must not admit a second turn later")
 }
