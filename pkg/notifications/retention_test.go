@@ -14,6 +14,7 @@ package notifications
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -127,7 +128,7 @@ func TestSweep_ExplicitCallDeletesEverythingDue(t *testing.T) {
 	assert.Empty(t, list, "§8.5/D80: the aged entry is gone")
 
 	_, err = os.Stat(oldQuarantine)
-	assert.True(t, os.IsNotExist(err), "§8.5/S-25: a corrupt-quarantine file older than 30 days is swept")
+	assert.True(t, errors.Is(err, os.ErrNotExist), "§8.5/S-25: a corrupt-quarantine file older than 30 days is swept")
 	_, err = os.Stat(freshQuarantine)
 	assert.NoError(t, err, "§8.5/S-25: a fresh quarantine file stays")
 
