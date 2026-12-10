@@ -582,6 +582,177 @@ run_case() {
   printf '    evidence: %s\n' "$CASE_DIR"
 }
 
+# Round 2 oracle: lead brief 10 Dec 2026, requirements 1-7; CHECK findings
+# m01/m21, m07, m13 and m14. Additions leave the original rows unchanged.
+assert_ta2_targets() {
+  if [[ -f "$SELFTEST_TRACE/run-targets" ]]; then
+    sort "$SELFTEST_TRACE/run-targets" > "$CASE_DIR/ta2-actual-targets"
+  else
+    printf '' > "$CASE_DIR/ta2-actual-targets"
+  fi
+  printf '%s\n' "$@" | sort > "$CASE_DIR/ta2-expected-targets"
+  if ! cmp -s "$CASE_DIR/ta2-expected-targets" "$CASE_DIR/ta2-actual-targets"; then
+    printf 'EXPECTED LINT TARGETS:\n'; cat "$CASE_DIR/ta2-expected-targets"
+    printf 'ACTUAL LINT TARGETS:\n'; cat "$CASE_DIR/ta2-actual-targets"
+    fail_assert "expected exact lint targets ($*); actual list differs"
+  fi
+}
+
+case_ta2_non_ascii() {
+  mkdir -p "$WORK/pkg/ünï"
+  printf 'package unicodefixture\nconst Value = 1\n' > "$WORK/pkg/ünï/x.go"
+  commit_fixture non-ascii-go; existing_input
+  # Default git quoting is part of the fixture, not an operator workaround.
+  [[ "$("$GIT_BIN" -C "$WORK" -c core.quotePath=false diff --name-only "$BASE" "$LOCAL")" == 'pkg/ünï/x.go' ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets 'pkg/ünï'; assert_checks 'pkg/ünï'
+}
+
+case_ta2_testdata() {
+  mkdir -p "$WORK/pkg/alpha/testdata/broken"
+  # Deliberately invalid Go: these fixtures are excluded by CI's ./... scope.
+  printf 'package fixture\nfunc broken( { deliberately invalid Go fixture\n' > "$WORK/pkg/alpha/testdata/broken/main.go"
+  commit_fixture testdata-only; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/alpha/testdata/broken/main.go ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+}
+
+case_ta2_heavy_first() {
+  change_alpha; existing_input; make_tool_path ta2-no-heavy heavy
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit block; assert_message heavy; assert_message PATH
+  # Fake make logs each call in calls.tsv: fail-fast means no make call at all,
+  # not merely a non-zero eventual exit from trying to invoke missing heavy.
+  assert_no_checks
+  assert_lines "$SELFTEST_TRACE/version-probes" 0
+  assert_lines "$SELFTEST_TRACE/tool-error-targets" 0
+  assert_no_run
+}
+
+ta2_divergent_branch() {
+  "$GIT_BIN" -C "$WORK" checkout -q release/v0.1.1
+  printf 'package beta\nconst Value = 20\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture ta2-release-only-beta
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1
+  local release_tip="$LOCAL"
+  "$GIT_BIN" -C "$WORK" checkout -qb work/new "$BASE"
+  change_alpha
+  [[ "$("$GIT_BIN" -C "$WORK" rev-parse HEAD)" == "$LOCAL" ]]
+  [[ "$LOCAL" != "$release_tip" ]]
+  [[ "$("$GIT_BIN" -C "$WORK" merge-base "$LOCAL" origin/release/v0.1.1)" == "$BASE" ]]
+  printf 'SETUP: checked-out pushed tip=%s release=%s merge-base=%s\n' "$LOCAL" "$release_tip" "$BASE"
+}
+
+case_ta2_new_branch_head() {
+  ta2_divergent_branch
+  printf 'refs/heads/work/new %s refs/heads/work/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
+}
+
+case_ta2_remote_absent() {
+  ta2_divergent_branch
+  local unavailable=1111111111111111111111111111111111111111
+  # Positive control for cat-file, followed by proof that this non-zero SHA
+  # cannot be used as the range base in this clone.
+  "$GIT_BIN" -C "$WORK" cat-file -e "${BASE}^{commit}"
+  if "$GIT_BIN" -C "$WORK" cat-file -e "${unavailable}^{commit}" 2> "$CASE_DIR/absent-remote.out"; then
+    fail_assert 'HARNESS ERROR: unavailable remote SHA unexpectedly exists'
+  fi
+  printf 'SETUP: non-zero remote=%s absent locally; fallback base=%s\n' "$unavailable" "$BASE"
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$unavailable" > "$INPUT"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
+}
+
+ta2_strict_linter_path() {
+  mkdir -p "$CASE_DIR/ta2-strict-bin"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/ta2-strict-bin/heavy"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/ta2-strict-bin/make"
+  export SELFTEST_DELEGATE_LINTER="$CASE_DIR/bin/golangci-lint"
+  cat > "$CASE_DIR/ta2-strict-bin/golangci-lint" <<'STRICT'
+#!/usr/bin/env bash
+set -u
+if [[ "${1:-}" == run ]]; then
+  for arg in "$@"; do
+    case "$arg" in
+      .|./*)
+        printf '%s\n' "$arg" >> "$SELFTEST_TRACE/strict-targets"
+        if [[ ! -d "$arg" ]]; then
+          printf 'SELFTEST_MISSING_DIRECTORY: %s\n' "$arg" >&2
+          exit 64
+        fi
+        ;;
+    esac
+  done
+fi
+exec "$SELFTEST_DELEGATE_LINTER" "$@"
+STRICT
+  chmod +x "$CASE_DIR/ta2-strict-bin/golangci-lint"
+  TEST_PATH="$CASE_DIR/ta2-strict-bin:$TMP/system-bin"
+}
+
+case_ta2_deleted_package() {
+  local blob parent_tree remote_sha child_tree probe_code
+  # Build a historical parent containing pkg/retired WITHOUT ever creating or
+  # deleting that directory. The fixture blob and both index files are retained.
+  printf 'package retired\nconst Value = 1\n' > "$CASE_DIR/retired-one.go"
+  blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$CASE_DIR/retired-one.go")"
+  GIT_INDEX_FILE="$CASE_DIR/with-retired.index" "$GIT_BIN" -C "$WORK" read-tree "$BASE"
+  GIT_INDEX_FILE="$CASE_DIR/with-retired.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$blob,pkg/retired/one.go"
+  parent_tree="$(GIT_INDEX_FILE="$CASE_DIR/with-retired.index" "$GIT_BIN" -C "$WORK" write-tree)"
+  remote_sha="$("$GIT_BIN" -C "$WORK" commit-tree "$parent_tree" -p "$BASE" -m historical-retired-package)"
+  printf 'package alpha\nconst Value = 2\n' > "$WORK/pkg/alpha/one.go"
+  "$GIT_BIN" -C "$WORK" add pkg/alpha/one.go
+  child_tree="$("$GIT_BIN" -C "$WORK" write-tree)"
+  LOCAL="$("$GIT_BIN" -C "$WORK" commit-tree "$child_tree" -p "$remote_sha" -m delete-retired-and-change-alpha)"
+  "$GIT_BIN" -C "$WORK" update-ref HEAD "$LOCAL" "$BASE"
+  "$GIT_BIN" -C "$WORK" cat-file -e "$remote_sha:pkg/retired/one.go"
+  [[ "$("$GIT_BIN" -C "$WORK" diff --diff-filter=D --name-only "$remote_sha" "$LOCAL")" == pkg/retired/one.go ]]
+  [[ ! -e "$WORK/pkg/retired" ]]
+  printf 'SETUP: parent=%s child=%s; git reports deleted pkg/retired/one.go; no physical file deleted\n' "$remote_sha" "$LOCAL"
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  ta2_strict_linter_path
+  # Test the additional instrument with its own trace so probe calls cannot
+  # satisfy or contaminate the hook assertions. Exit 64 is this fake's contract.
+  mkdir -p "$CASE_DIR/strict-probe"
+  if (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_TRACE="$CASE_DIR/strict-probe" heavy golangci-lint run --build-tags=goolm,stdjson,s1seams ./pkg/retired) > "$CASE_DIR/strict-missing.out" 2>&1; then
+    probe_code=0
+  else
+    probe_code=$?
+  fi
+  printf '%s\n' "$probe_code" > "$CASE_DIR/strict-missing.exit"
+  [[ "$probe_code" -eq 64 ]] || fail_assert "HARNESS ERROR: strict linter expected missing-directory exit 64, actual $probe_code"
+  grep -Fxq 'SELFTEST_MISSING_DIRECTORY: ./pkg/retired' "$CASE_DIR/strict-missing.out"
+  (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_TRACE="$CASE_DIR/strict-probe" heavy golangci-lint run --build-tags=goolm,stdjson,s1seams ./pkg/alpha) > "$CASE_DIR/strict-existing.out" 2>&1
+  printf 'CONTROL: strict linter rejects missing directory (64) and accepts existing directory (0)\n'
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
+  assert_lines "$SELFTEST_TRACE/strict-targets" 1
+  grep -Fxq './pkg/alpha' "$SELFTEST_TRACE/strict-targets"
+}
+
+case_ta2_root_go() {
+  # The unqualified changed-.go rule includes the repository root package.
+  printf 'package rootfixture\nconst Value = 1\n' > "$WORK/selftest_root.go"
+  commit_fixture root-go; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == selftest_root.go ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets .; assert_checks .
+}
+
+case_ta2_test_go_only() {
+  # _test.go is a .go file. No production source changes in this range, and
+  # there is no test-only-change exemption in the original lead requirement.
+  printf 'package beta\nimport "testing"\nfunc TestValue(t *testing.T) { if Value != 1 { t.Fatal("Value != 1") } }\n' > "$WORK/pkg/beta/one_test.go"
+  commit_fixture only-test-go; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/beta/one_test.go ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/beta; assert_checks pkg/beta
+}
+
 run_case a nonzero pkg/alpha case_a
 run_case b 0 '(no success wording specified; exact check receipts)' case_b
 run_case c 0 'nothing to lint' case_c
@@ -603,6 +774,17 @@ run_case existing-range 0 '(no wording specified; only pkg/beta)' case_existing_
 run_case multi-ref 0 '(no wording specified; exact package union)' case_multi_ref
 
 printf '[selftest] %s passed, %s failed, %s harness errors; 19 product rows\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+# Keep the original 19-row summary above accurate and unchanged. These eight
+# additional rows count toward the same final exit, including real REDs.
+run_case ta2-non-ascii 0 '(exact pkg/ünï target)' case_ta2_non_ascii
+run_case ta2-testdata 0 'nothing to lint; no checks' case_ta2_testdata
+run_case ta2-heavy-first nonzero 'heavy + PATH; zero make calls' case_ta2_heavy_first
+run_case ta2-new-branch-head 0 '(release merge-base, not HEAD)' case_ta2_new_branch_head
+run_case ta2-remote-absent 0 '(merge-base fallback; exact pkg/alpha)' case_ta2_remote_absent
+run_case ta2-deleted-package 0 '(exact pkg/alpha; no missing directory)' case_ta2_deleted_package
+run_case ta2-root-go 0 '(exact repository root target)' case_ta2_root_go
+run_case ta2-test-go-only 0 '(exact pkg/beta for _test.go-only change)' case_ta2_test_go_only
+printf '[selftest] combined: %s passed, %s failed, %s harness errors; 27 product rows (19 original + 8 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0
