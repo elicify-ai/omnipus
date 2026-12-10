@@ -284,9 +284,11 @@ func (r *StagingRegistry) AbortApply(id string) error {
 	return r.transition(id, StagingApplying, func(e *stagingEntry) { e.state = StagingReady })
 }
 
-// FinishApply completes an apply: done, folder deleted, ID consumed. The state
-// is done even when the folder delete fails (the error is returned; the next
-// sweep removes the folder through its finished journal).
+// FinishApply completes an apply: done, ID consumed, the folder retired by
+// RetireFinishedStaging (a committed import keeps its journal and private/
+// for UndoWindow; anything else is deleted). The state is done even when the
+// folder work fails (the error is returned; the next sweep retries it
+// through the finished journal). A done staging holds no upload slot.
 func (r *StagingRegistry) FinishApply(id string) error {
 	if err := r.transition(id, StagingApplying, func(e *stagingEntry) { e.state = StagingDone }); err != nil {
 		return err
@@ -295,6 +297,55 @@ func (r *StagingRegistry) FinishApply(id string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := RetireFinishedStaging(dir, r.now()); err != nil {
+		return fmt.Errorf("omnpkg: retire finished staging folder: %w", err)
+	}
+	return nil
+}
+
+// StagingPrivateDir is the import run's private folder inside its staging
+// folder (before-images and receipts, base S4, I23); person undo reads it.
+const StagingPrivateDir = "private"
+
+// RetireFinishedStaging applies the retention rule to the staging folder dir
+// of a finished import (spec B8 D8-14, B8R-30, B8-R3-10; Q139 A). An import
+// that ListUndoableImports would list (committed, with a commit time less
+// than UndoWindow before now) keeps its journal and, until a person undo has
+// completed, its private/ folder; every other entry (the package, payload/)
+// is removed and kept reports true. Anything else (no or unreadable journal,
+// no commit time, an automatic rollback, the window ended) removes the whole
+// folder and kept reports false. FinishApply, Sweep and start-up recovery
+// share it.
+func RetireFinishedStaging(dir string, now time.Time) (kept bool, err error) {
+	j, jerr := ReadJournal(dir)
+	if jerr != nil {
+		return false, removeStagingFolder(dir)
+	}
+	state, listed := importListState(j)
+	if !listed || j.CommittedAt == nil || !now.Before(j.CommittedAt.UTC().Add(UndoWindow)) {
+		return false, removeStagingFolder(dir)
+	}
+	keep := map[string]bool{JournalName: true, StagingPrivateDir: state != ImportListUndone}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return true, fmt.Errorf("omnpkg: read retained staging folder: %w", err)
+	}
+	var errs []error
+	for _, de := range entries {
+		if keep[de.Name()] {
+			continue
+		}
+		if rerr := os.RemoveAll(filepath.Join(dir, de.Name())); rerr != nil {
+			errs = append(errs, rerr)
+		}
+	}
+	if len(errs) > 0 {
+		return true, fmt.Errorf("omnpkg: trim retained staging folder: %w", errors.Join(errs...))
+	}
+	return true, nil
+}
+
+func removeStagingFolder(dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("omnpkg: delete finished staging folder: %w", err)
 	}
@@ -350,8 +401,10 @@ func (r *StagingRegistry) transition(id string, from StagingState, apply func(*s
 
 // Sweep is the per-upload maintenance: drop needs-cleanup entries whose folder
 // is gone, retry the folder removal of cancelled stagings (dropping each one
-// whose removal succeeds), delete expired ready stagings and orphan folders whose journal is
-// absent or terminal (done / rolled_back), keep unfinished-journal orphans
+// whose removal succeeds), delete expired ready stagings and orphan folders
+// whose journal is absent, retire orphan folders whose journal is terminal
+// (done / rolled_back) by RetireFinishedStaging (a committed import is kept
+// for UndoWindow without a slot, then deleted), keep unfinished-journal orphans
 // (started / committed / rollback_incomplete — they hold a slot and are
 // returned for the unfinished_import_found warning, FR-044). A folder that
 // cannot be deleted stays and is retried by the next sweep.
@@ -384,8 +437,8 @@ func (r *StagingRegistry) Sweep() []UnfinishedImport {
 }
 
 // scanOrphansLocked walks the staging root for folders the registry does not
-// hold (left by a restart): finished or journal-less ones are deleted,
-// unfinished ones are kept. A journal that exists but cannot be read is kept
+// hold (left by a restart) and the done ones: journal-less ones are deleted,
+// finished ones are retired (RetireFinishedStaging), unfinished ones are kept. A journal that exists but cannot be read is kept
 // as unfinished (never delete what recovery may still need).
 func (r *StagingRegistry) scanOrphansLocked() map[string]UnfinishedImport {
 	kept := map[string]UnfinishedImport{}
@@ -411,7 +464,11 @@ func (r *StagingRegistry) scanOrphansLocked() map[string]UnfinishedImport {
 				first = ids[0]
 			}
 			kept[id] = UnfinishedImport{StagingID: id, AgentID: first, AgentIDs: ids}
-		case jerr == nil || errors.Is(jerr, fs.ErrNotExist):
+		case jerr == nil:
+			// A finished import: kept for UndoWindow (holding no slot) or
+			// removed. A failure is retried by the next sweep.
+			_, _ = RetireFinishedStaging(dir, r.now())
+		case errors.Is(jerr, fs.ErrNotExist):
 			_ = os.RemoveAll(dir) // retried by the next sweep when it fails
 		default:
 			kept[id] = UnfinishedImport{StagingID: id}

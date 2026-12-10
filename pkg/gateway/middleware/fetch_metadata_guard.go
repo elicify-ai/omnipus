@@ -32,12 +32,18 @@ import (
 // navigates to for workspace downloads.
 var navigationExemptLibraryDownload = regexp.MustCompile(`^/api/v1/library/[^/]+/download$`)
 
+// navigationExemptPackageExportFile matches FR-010's package export
+// download (CA ruling 215, 9 Dec 2026), /api/v1/packages/export/plan/{id}/file
+// — a plain-link GET answered as an attachment (spec-base downloadPackageExport).
+var navigationExemptPackageExportFile = regexp.MustCompile(`^/api/v1/packages/export/plan/[^/]+/file$`)
+
 // NavigationGuard rejects top-level document navigations (Sec-Fetch-Dest:
 // document) onto /api/v1/* except FR-010's GET-only exemptions:
 //
-//   - /api/v1/library/{id}/download (GET)
-//   - /api/v1/media/workspace/...   (GET)
-//   - /api/v1/media/...             (GET)
+//   - /api/v1/library/{id}/download          (GET)
+//   - /api/v1/media/workspace/...            (GET)
+//   - /api/v1/media/...                      (GET)
+//   - /api/v1/packages/export/plan/{id}/file (GET; CA ruling 215)
 //
 // The exemptions are GET-only: a POST to an exempt-shaped address is still
 // refused (FR-010, Q3). Requests without Sec-Fetch-Dest pass — the guard
@@ -80,5 +86,5 @@ func navigationExempt(r *http.Request) bool {
 		// child).
 		return true
 	}
-	return navigationExemptLibraryDownload.MatchString(p)
+	return navigationExemptLibraryDownload.MatchString(p) || navigationExemptPackageExportFile.MatchString(p)
 }

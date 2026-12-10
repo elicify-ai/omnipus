@@ -235,6 +235,48 @@ var allowedWorkspaceIdentifierSites = map[string]map[string]bool{
 		"if len(state.Workspace.CoreTeam) > 0 {":                                  true,
 		"if mainsErr := a.ensureMainsForTeam(state.Workspace); mainsErr != nil {": true,
 	},
+	// #1094 / CA178 D2: all nine selectors below read workspace.State.Workspace,
+	// the shared workspace record, never AgentConfig or an agent-home field.
+	// Each receiver comes directly from workspace.ReadState.
+	"pkg/gateway/packages_b8_agent_kind_test.go": {
+		`state.Workspace.CoreTeam = []string{b8LiveAgentID}`:                                                                    true,
+		`require.NoError(t, workspace.SaveRecord(f.api.homePath, state.Workspace))`:                                             true,
+		`require.Equal(t, []string{b8LiveAgentID}, state.Workspace.CoreTeam, "join exactly once, including a no-op Merge")`:     true,
+		`require.Equal(t, []string{b8LiveAgentID}, state.Workspace.CoreTeam, "existing membership is not owned and must stay")`: true,
+		`require.Empty(t, state.Workspace.CoreTeam, "LeaveTeam only for the receipt-proven new join")`:                          true,
+	},
+	"pkg/gateway/packages_b8_ca162_test.go": {
+		`require.ElementsMatch(t, before.Workspace.CoreTeam, b8LoadTeam(t, f.api.homePath, bundleWS), "existing workspace team restored")`: true,
+	},
+	"pkg/gateway/packages_b8_chain_test.go": {
+		`require.Equal(t, []string{first, second}[:i+1], state.Workspace.CoreTeam)`: true,
+	},
+	"pkg/gateway/packages_b8_locks_test.go": {
+		`require.Equal(t, fmt.Sprintf("B8 lock studio %d", i), state.Workspace.Name, "Replace preserves the target's name")`: true,
+	},
+	"pkg/gateway/rest_packages_host_workspace.go": {
+		`if err := d.api.ensureMainsForTeamFor(st.Workspace, w.actor); err != nil {`: true,
+	},
+	// #1094 / CA185: ExportState.Workspace is workspace.Workspace. The first
+	// exact line occurs twice (Catalog and Dependencies), so one content key
+	// covers both reviewed sites without changing the scanner.
+	"pkg/omnpkg/kind_workspace.go": {
+		`for _, m := range customMembers(h, st.Workspace.CoreTeam) {`:                            true,
+		`capt.LeftOut = append(capt.LeftOut, workspaceLeftOut(el.Ref, st.Workspace.Name, p)...)`: true,
+		`Name: st.Workspace.Name, Ref: ElementTypeWorkspace + ":" + id,`:                         true,
+	},
+	// ReadImportState[Locked] returns workspace.ImportState, which embeds
+	// workspace.State; the promoted Workspace selector is its shared record.
+	"pkg/omnpkg/kind_workspace_import.go": {
+		`if wsSettingsFingerprint(st.Workspace.Name, b.rec.Description, b.rec.Status, b.instr) != it.Fingerprint {`: true,
+		`w := st.Workspace`:                      true,
+		`return st.Workspace.ID == it.Target &&`: true,
+		`wsSettingsFingerprint(st.Workspace.Name, st.Workspace.Description, st.Workspace.Status, st.Instructions) == it.Fingerprint, nil`: true,
+	},
+	// workspaceCleanupManifest reads workspace.State via workspace.ReadState.
+	"pkg/omnpkg/kind_workspace_import_undo.go": {
+		`for _, id := range st.Workspace.CoreTeam {`: true,
+	},
 	// Train 1 #1363: ReadState returns workspace.State; this is the default
 	// multi-agent workspace record, not an agent's home directory.
 	"pkg/gateway/train1_default_workspace_delete_test.go": {

@@ -9,7 +9,8 @@
 // URL table is exercised against the actual validator.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import { exportCatalog } from '../../../tests/helpers/export-chosen-fixture'
 
 let mockSearch: Record<string, string | undefined> = {}
 
@@ -25,7 +26,11 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   }
 })
 
-const { mockAgents, mockWorkspaces } = vi.hoisted(() => ({ mockAgents: vi.fn(), mockWorkspaces: vi.fn() }))
+const { mockAgents, mockWorkspaces, mockCatalog } = vi.hoisted(() => ({ mockAgents: vi.fn(), mockWorkspaces: vi.fn(), mockCatalog: vi.fn() }))
+vi.mock('@/lib/api/packages', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api/packages')>()),
+  getPackageCatalog: mockCatalog,
+}))
 // The REAL '@/lib/api' module stays loaded under the spread: workspaceQueries
 // (the shared activeWorkspacesQueryOptions the Confirm step now uses) reads
 // workspacesQueryKeys from this module at import time, so a replacement
@@ -61,6 +66,7 @@ beforeEach(() => {
   mockSearch = {}
   mockAgents.mockResolvedValue(ownAgents)
   mockWorkspaces.mockReset().mockResolvedValue([])
+  mockCatalog.mockReset().mockResolvedValue(exportCatalog())
   rememberIdentityMode('local')
 })
 
@@ -92,9 +98,45 @@ describe('/export-import — URL validation (Dataset D3)', () => {
     expect(search.wizard).toBeUndefined()
   })
 
-  it('D3-11 scope=everything is treated as agents', () => {
-    const search = realValidateSearch()({ scope: 'everything' })
-    expect(search.scope).toBe('agents')
+  // D3-11 was "scope=everything is treated as agents" (B1 knew one scope).
+  // Superseded by base r7 S12 and B7U-11: the route accepts the four
+  // contract scopes; only an unknown value still falls back to agents.
+  it.each([
+    ['agents', 'agents'],
+    ['pick', 'pick'],
+    ['workspace', 'workspace'],
+    ['everything', 'everything'],
+    ['bogus', 'agents'],
+    ['', 'agents'],
+  ])('D3-11 (r7 S12, B7U-11) scope=%j is read as %j', (given, expected) => {
+    const search = realValidateSearch()({ scope: given })
+    expect(search.scope).toBe(expected)
+  })
+
+  it.each([
+    [{ wizard: 'import', mode: 'replace' }, 'replace'],
+    [{ wizard: 'import', mode: 'new' }, undefined],
+    [{ wizard: 'import', mode: 'merge' }, undefined],
+    [{ wizard: 'import', mode: '' }, undefined],
+    [{ wizard: 'export', mode: 'replace' }, undefined],
+    [{ mode: 'replace' }, undefined],
+  ])('B7U-11 / R-B7-13: %j keeps mode %j (only import, only replace)', (given, expected) => {
+    const search = realValidateSearch()(given)
+    expect(search.mode).toBe(expected)
+  })
+
+  it('B7S-01 the two Settings addresses validate to themselves', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'everything' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'everything' })
+    expect(realValidateSearch()({ wizard: 'import', mode: 'replace' }))
+      .toEqual({ wizard: 'import', mode: 'replace' })
+  })
+
+  it('B6W-21 / B3S-27 quick-export addresses keep scope and preselect', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' })
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' })
   })
 
   it('D3-8 plan_id=expired survives validation; the page decides with the server', () => {
@@ -111,11 +153,14 @@ describe('/export-import — the page (US-1, landing)', () => {
     expect(screen.getByText('Add one or more agents from a bundle file.')).toBeInTheDocument()
   })
 
-  it('an export wizard address opens the export Choose step', () => {
+  it('an export wizard address opens the export Choose step (Chosen screen)', async () => {
     mockSearch = { wizard: 'export' }
     renderPage()
-    // B2A-01: the Choose step's note is the 50-agent cap.
-    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
+    // Ruling 177; wireframe B 171/191-193: the picker opens empty, not
+    // with the obsolete always-visible agent-cap sentence.
+    expect(await screen.findByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
+    expect(screen.getByText('Nothing chosen yet')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
   })
 
   it('a forged ?wizard=import&step=result with no tab record claims nothing (D3-9a)', () => {
@@ -128,28 +173,34 @@ describe('/export-import — the page (US-1, landing)', () => {
 })
 
 describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
-  it('D3-5 preselect=agent:a-writer opens the choose step with Writer ticked', async () => {
+  it('D3-5 preselect=agent:a-writer opens the choose step with Writer chosen', async () => {
     mockSearch = { wizard: 'export', preselect: 'agent:a-writer' }
     renderPage()
-    // B2A-01: the Choose step is a checkbox list.
-    const chosen = await screen.findByRole('checkbox', { name: /Writer/ })
-    expect(chosen).toBeChecked()
+    const chosen = await screen.findByRole('list', { name: 'Chosen items' })
+    expect(within(chosen).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(chosen).getByText('Writer')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
   })
 
-  it('D3-6 a malformed preselect ticks nothing and explains why', async () => {
+  it('D3-6 a malformed preselect chooses nothing and explains why', async () => {
     mockSearch = { wizard: 'export', preselect: 'agent:' }
     renderPage()
-    await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const boxes = screen.queryAllByRole('checkbox')
-    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    // B7U-12: the unusable-item notice now applies to every catalog kind.
+    expect(await screen.findByText('That item is no longer on this install.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Chosen items' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
   })
 
-  it('D3-7 a non-agent preselect type ticks nothing and explains why', async () => {
+  it('D3-7 a non-agent preselect absent from the catalog chooses nothing and explains why', async () => {
     mockSearch = { wizard: 'export', preselect: 'skill:x' }
     renderPage()
-    await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const boxes = screen.queryAllByRole('checkbox')
-    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    // The original x is absent; skills themselves are supported by wireframe
+    // B's Skills filter. An existing skill is covered in ExportChooseStep.
+    expect(await screen.findByText('That item is no longer on this install.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Chosen items' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
   })
 })
 
@@ -206,10 +257,9 @@ describe('/export-import — the page scrolls (visual-QA finding F1)', () => {
   it('[RED] the export wizard content sits inside a vertical scroll container', async () => {
     mockSearch = { wizard: 'export' }
     const view = renderPage()
-    // The Choose step is the finding's first broken state (51 agents, the
-    // Review button unreachable); the wrapper is shared by every step, so
-    // the checkbox is only the marker that the wizard is on screen.
-    const content = await screen.findByRole('checkbox', { name: /Writer/ })
+    // Ruling 177: the Chosen heading replaces the retired main-page checkbox
+    // marker. The scroll-container assertion and safe-area oracle stay.
+    const content = await screen.findByRole('heading', { name: 'Chosen (0)' })
     const scroller = verticalScrollContainer(content, view.container)
     expect(
       scroller,
@@ -330,7 +380,7 @@ describe('/export-import — the header menu button (visual-QA finding F2)', () 
     // The wizard steps have no PageHeader (the ruling), so no title and no
     // page-header container is asserted here — the button's spot is proven
     // against the step's first content marker instead.
-    const note = screen.getByText('A bundle can hold up to 50 agents.')
+    const note = screen.getByRole('heading', { name: 'Export' })
     expect(
       button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
       'the menu button must sit above the Choose step content (the same spot the PageHeader states carry it)',
