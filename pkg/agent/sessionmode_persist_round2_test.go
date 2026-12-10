@@ -164,11 +164,14 @@ func TestPersistAutoApprove_R2_4_SetOffRacingIdleCloseNeverLosesOff(t *testing.T
 		id := persistNewChat(t, al)
 		start := make(chan struct{})
 		done := make(chan struct{}, 2)
+		setErr := make(chan error, 1)
 		go func() { <-start; al.CloseSession(id, "idle"); done <- struct{}{} }()
-		go func() { <-start; setChatAutoApprove(t, al, id, &off); done <- struct{}{} }()
+		// No require/FailNow in a goroutine (round 3): the error comes back on a channel.
+		go func() { <-start; setErr <- al.SetSessionAutoApprove(id, &off); done <- struct{}{} }()
 		close(start)
 		<-done
 		<-done
+		require.NoError(t, <-setErr)
 		stored := persistMetaJSON(t, al, id)[persistAutoApproveKey] == true
 		if _, inMem := al.SessionModes().Get(id); stored && !inMem {
 			lost++

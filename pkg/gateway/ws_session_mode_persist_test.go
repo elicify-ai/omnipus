@@ -44,19 +44,23 @@ func TestSessionModePersist_G1_WSPathWritesAndClearsMetaJSON(t *testing.T) {
 	}
 
 	off, on := false, true
-	handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &off, "session_mode_update")
+	_, aerr := handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &off, "session_mode_update")
+	require.NoError(t, aerr, "the WS choice must be saved without error")
 	assert.Equal(t, true, keys(meta.ID)["auto_approve_off"],
 		"the WS OFF choice must be written to the chat's meta.json")
 	_, otherHas := keys(other.ID)["auto_approve_off"]
 	assert.False(t, otherHas, "a second chat's meta.json is not touched")
 
-	handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &on, "session_mode_update")
+	_, aerr = handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &on, "session_mode_update")
+	require.NoError(t, aerr, "the WS choice must be saved without error")
 	_, has := keys(meta.ID)["auto_approve_off"]
 	assert.False(t, has, "the WS ON choice removes the stored OFF")
 
-	handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &off, "session_mode_update")
+	_, aerr = handler.applySessionModeChoice(context.Background(), "mia", meta.ID, &off, "session_mode_update")
+	require.NoError(t, aerr, "the WS choice must be saved without error")
 	require.Equal(t, true, keys(meta.ID)["auto_approve_off"], "SETUP: OFF written again")
-	handler.applySessionModeChoice(context.Background(), "mia", meta.ID, nil, "session_mode_update")
+	_, aerr = handler.applySessionModeChoice(context.Background(), "mia", meta.ID, nil, "session_mode_update")
+	require.NoError(t, aerr, "the WS choice must be saved without error")
 	_, has = keys(meta.ID)["auto_approve_off"]
 	assert.False(t, has, "the WS clear (null) removes the stored OFF")
 }
