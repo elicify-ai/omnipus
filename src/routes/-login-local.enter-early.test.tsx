@@ -146,21 +146,24 @@ async function freshLocal(): Promise<{
  */
 async function freshScreenWithGatedCheck(answer: 'signed-out' | 'unreachable'): Promise<{
   gate: { resolve: () => void; reject: (e: unknown) => void }
+  /** True once the gated validateToken call's promise has settled its signed-out answer — the R2 wait-fix observable (reads no screen state, so it presupposes nothing about whether a kept Enter already fired). Set only on the 'signed-out' path, the one the pending-Enter tests gate. */
+  checkAnswered: () => boolean
   ApiError: typeof import('@/lib/api-error')['ApiError']
 }> {
   const { ApiError } = await freshLocal()
   const gate = createDeferred<void>()
+  let checkAnswered = false
   vi.clearAllMocks()
   mockLogout.mockResolvedValue(undefined)
   mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
   if (answer === 'signed-out') {
     mockValidateToken.mockImplementationOnce(
-      () => gate.promise.then(() => Promise.reject(new ApiError(401))),
+      () => gate.promise.then(() => { checkAnswered = true; return Promise.reject(new ApiError(401)) }),
     )
   } else {
     mockValidateToken.mockImplementationOnce(() => gate.promise)
   }
-  return { gate, ApiError }
+  return { gate, checkAnswered: () => checkAnswered, ApiError }
 }
 
 /** Type the person's credentials into the two fields. */
@@ -190,7 +193,7 @@ beforeEach(() => {
 
 describe('#1604 L1 — Enter in the password field is never silently lost (submit vs the V4-2 signed-in check)', () => {
   it('Enter while the signed-in check is still pending is not lost: once the check answers, exactly one login request carries the typed credentials', async () => {
-    const { gate } = await freshScreenWithGatedCheck('signed-out')
+    const { gate, checkAnswered } = await freshScreenWithGatedCheck('signed-out')
     renderLogin()
     expect(mockValidateToken, 'the check is asked on load, so the pending state below is real (V4-2)').toHaveBeenCalledTimes(1)
 
@@ -198,8 +201,9 @@ describe('#1604 L1 — Enter in the password field is never silently lost (submi
     pressEnterInPasswordField() // the check is still pending — this Enter must survive it
 
     gate.resolve()
+    // CA 10 Dec 22:12Z, R2 wait fix: wait for the deferred validateToken promise to settle, not for the Sign in button's enabled state — with the kept-Enter fix the button may already read "Signing in...", so the old wait contradicted the requirement.
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /sign in/i }), 'the check answered nobody-signed-in (plain 401) — the screen is back').not.toBeDisabled(),
+      expect(checkAnswered(), 'the check answered nobody-signed-in (plain 401) — the deferred validateToken promise settled').toBe(true),
     )
     await waitFor(() =>
       expect(
@@ -235,7 +239,7 @@ describe('#1604 L1 — Enter in the password field is never silently lost (submi
   })
 
   it('two Enters pressed quickly while the check is still pending still produce exactly one login request', async () => {
-    const { gate } = await freshScreenWithGatedCheck('signed-out')
+    const { gate, checkAnswered } = await freshScreenWithGatedCheck('signed-out')
     renderLogin()
 
     fillCredentials()
@@ -243,8 +247,9 @@ describe('#1604 L1 — Enter in the password field is never silently lost (submi
     pressEnterInPasswordField() // twice quickly, both while the check is pending
 
     gate.resolve()
+    // CA 10 Dec 22:12Z, R2 wait fix: wait for the deferred validateToken promise to settle, not for the Sign in button's enabled state — with the kept-Enter fix the button may already read "Signing in...", so the old wait contradicted the requirement.
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /sign in/i }), 'the check answered nobody-signed-in (plain 401) — the screen is back').not.toBeDisabled(),
+      expect(checkAnswered(), 'the check answered nobody-signed-in (plain 401) — the deferred validateToken promise settled').toBe(true),
     )
     await waitFor(() =>
       expect(
