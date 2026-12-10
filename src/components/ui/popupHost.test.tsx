@@ -605,6 +605,12 @@ describe('H5: the pop-up host keeps clear of the chat composer (ruling 242)', ()
     expect(bottomOffset(host()), 'precondition: no composer, no offset').toBeNull()
     const nested = document.createElement('main')
     shell().appendChild(nested)
+    // Let the measurement for that insert run first, so the composer below
+    // arrives alone, deep in the page, after the host has settled.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+    })
+    expect(bottomOffset(host()), 'precondition: still no offset before the composer mounts').toBeNull()
     act(() => {
       // Bottom 830 like the H5 measurement, so it reaches the empty host's
       // 1 px corner band (844 - 16 - 1 = 827).
