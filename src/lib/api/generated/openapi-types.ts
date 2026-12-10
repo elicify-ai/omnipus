@@ -19770,6 +19770,8 @@ export interface components {
                  */
                 created_at?: string;
             };
+            /** @description The tool the helper is executing right now (#2181 B9). Present only while the helper is running AND inside a tool call; omitted otherwise (no `nullable: true`, same plain-optional rule as `last_checkpoint`). */
+            current_tool?: components["schemas"]["DelegateCurrentTool"];
             /**
              * @description Open question+blocker count against this child's per-child ceiling (D15, max 20).
              * @example 1
@@ -19860,6 +19862,25 @@ export interface components {
              * @example 40
              */
             latest_progress_pct?: number;
+            /** @description The tool the helper is executing right now (#2181 B9). Present only while the helper is running AND inside a tool call; omitted otherwise (no `nullable: true`). Read-only like the rest of peek. */
+            current_tool?: components["schemas"]["DelegateCurrentTool"];
+        };
+        /**
+         * DelegateCurrentTool
+         * @description The tool a running helper is executing right now (#2181 B9; Chief Architect check of 10 Dec 2026). Shared by `DelegateStatusResponse.current_tool` and `DelegatePeekResponse.current_tool` so the two answers cannot drift. The parent object omits the field entirely when no tool is running (between tool calls, while the model is thinking or writing, or when the helper is not running) — there is no `nullable: true` and no empty object. Only the tool name and its start time are carried: never the tool's arguments or output, which can hold private data.
+         */
+        DelegateCurrentTool: {
+            /**
+             * @description The tool's registered name exactly as the helper called it (for example `bash`, `web_fetch`, `mcp_github_create_issue`).
+             * @example bash
+             */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the tool call started executing (RFC 3339, UTC). A caller derives "running for N seconds" from this and its own clock.
+             * @example 2026-12-10T18:04:12Z
+             */
+            started_at: string;
         };
         /** @description The first-class child-side `message_parent` tool's argument shape, discriminated by `kind` (ADR-053 §5.1). A child uses this exactly ONE tool to push a typed message into its parent's inbox — `progress | checkpoint | artifact | blocker | question | handback`. `error`/`revision_entry`/`goal_status`/`steer`/ `respond` are SessionMessage kinds the child tool does NOT expose (they are engine/parent-only or session-internal). */
         MessageParentRequest: components["schemas"]["MessageParentProgress"] | components["schemas"]["MessageParentCheckpoint"] | components["schemas"]["MessageParentArtifact"] | components["schemas"]["MessageParentBlocker"] | components["schemas"]["MessageParentQuestion"] | components["schemas"]["MessageParentHandback"];
@@ -31929,6 +31950,7 @@ export type DelegateInboxResponse = components["schemas"]["DelegateInboxResponse
 export type DelegateNotDeliveredSummary = components["schemas"]["DelegateNotDeliveredSummary"];
 export type DelegateRespondResponse = components["schemas"]["DelegateRespondResponse"];
 export type DelegatePeekResponse = components["schemas"]["DelegatePeekResponse"];
+export type DelegateCurrentTool = components["schemas"]["DelegateCurrentTool"];
 export type MessageParentRequest = components["schemas"]["MessageParentRequest"];
 export type MessageParentProgress = components["schemas"]["MessageParentProgress"];
 export type MessageParentCheckpoint = components["schemas"]["MessageParentCheckpoint"];

@@ -17781,6 +17781,15 @@ type DelegateClearGoalAction struct {
 // DelegateClearGoalActionAction defines model for DelegateClearGoalAction.Action.
 type DelegateClearGoalActionAction string
 
+// DelegateCurrentTool The tool a running helper is executing right now (#2181 B9; Chief Architect check of 10 Dec 2026). Shared by `DelegateStatusResponse.current_tool` and `DelegatePeekResponse.current_tool` so the two answers cannot drift. The parent object omits the field entirely when no tool is running (between tool calls, while the model is thinking or writing, or when the helper is not running) — there is no `nullable: true` and no empty object. Only the tool name and its start time are carried: never the tool's arguments or output, which can hold private data.
+type DelegateCurrentTool struct {
+	// Name The tool's registered name exactly as the helper called it (for example `bash`, `web_fetch`, `mcp_github_create_issue`).
+	Name string `json:"name"`
+
+	// StartedAt When the tool call started executing (RFC 3339, UTC). A caller derives "running for N seconds" from this and its own clock.
+	StartedAt time.Time `json:"started_at"`
+}
+
 // DelegateInboxAckAction `delegate` tool call, `action: inbox_ack` (ADR-053 §5.1). Explicit ack; the runtime dedupes by `message_id` before surfacing and persists acked messages in the audit log.
 type DelegateInboxAckAction struct {
 	Action DelegateInboxAckActionAction `json:"action"`
@@ -17858,6 +17867,15 @@ type DelegatePeekActionAction string
 
 // DelegatePeekResponse Response to `delegate` `action: peek` (ADR-053 §5.1). Read-only Agent-View parity snapshot — does not ack, steer, or consume the child's unacked ceiling (m8).
 type DelegatePeekResponse struct {
+	// CurrentTool The tool a running helper is executing right now (#2181 B9; Chief Architect check of 10 Dec 2026). Shared by `DelegateStatusResponse.current_tool` and `DelegatePeekResponse.current_tool` so the two answers cannot drift. The parent object omits the field entirely when no tool is running (between tool calls, while the model is thinking or writing, or when the helper is not running) — there is no `nullable: true` and no empty object. Only the tool name and its start time are carried: never the tool's arguments or output, which can hold private data.
+	CurrentTool *struct {
+		// Name The tool's registered name exactly as the helper called it (for example `bash`, `web_fetch`, `mcp_github_create_issue`).
+		Name string `json:"name"`
+
+		// StartedAt When the tool call started executing (RFC 3339, UTC). A caller derives "running for N seconds" from this and its own clock.
+		StartedAt time.Time `json:"started_at"`
+	} `json:"current_tool,omitempty"`
+
 	// LatestCheckpointSummary The most recent checkpoint summary, if any.
 	LatestCheckpointSummary *string `json:"latest_checkpoint_summary,omitempty"`
 
@@ -18552,6 +18570,15 @@ type DelegateStatusActionAction string
 
 // DelegateStatusResponse Response to `delegate` `action: status` (ADR-053 §5.1) — the event-driven V-1 payload assembled from checkpoints + messages (no transcript poll-scrape). Wraps the durable `SessionLifecycleRecord` rather than re-declaring its fields (DoD-11).
 type DelegateStatusResponse struct {
+	// CurrentTool The tool a running helper is executing right now (#2181 B9; Chief Architect check of 10 Dec 2026). Shared by `DelegateStatusResponse.current_tool` and `DelegatePeekResponse.current_tool` so the two answers cannot drift. The parent object omits the field entirely when no tool is running (between tool calls, while the model is thinking or writing, or when the helper is not running) — there is no `nullable: true` and no empty object. Only the tool name and its start time are carried: never the tool's arguments or output, which can hold private data.
+	CurrentTool *struct {
+		// Name The tool's registered name exactly as the helper called it (for example `bash`, `web_fetch`, `mcp_github_create_issue`).
+		Name string `json:"name"`
+
+		// StartedAt When the tool call started executing (RFC 3339, UTC). A caller derives "running for N seconds" from this and its own clock.
+		StartedAt time.Time `json:"started_at"`
+	} `json:"current_tool,omitempty"`
+
 	// LastCheckpoint The most recent checkpoint, if any (absent when none — no schema `nullable: true`; see `SessionLifecycleRecord.needs_input` for why an optional nested object stays plain-optional in this contract set).
 	LastCheckpoint *struct {
 		CommitRef   *string    `json:"commit_ref,omitempty"`

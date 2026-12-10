@@ -3784,6 +3784,7 @@ type DelegateStatusResponse = {
         created_at: string;
       }>
     | undefined;
+  current_tool?: DelegateCurrentTool | undefined;
   unacked_count: number;
 };
 type SessionLifecycleRecord = {
@@ -3863,6 +3864,10 @@ type SessionLifecycleRecord = {
       }
     | undefined;
 };
+type DelegateCurrentTool = {
+  name: string;
+  started_at: string;
+};
 type DelegateInboxResponse = {
   messages: Array<SessionMessage>;
   has_more: boolean;
@@ -3878,6 +3883,21 @@ type DelegateNotDeliveredSummary = {
     | "unacked_cap";
   last_kind: string;
   last_at: string;
+};
+type DelegatePeekResponse = {
+  session_id: string;
+  state:
+    | "queued"
+    | "running"
+    | "needs_input"
+    | "stopped"
+    | "completed"
+    | "failed"
+    | "interrupted";
+  latest_checkpoint_summary?: string | undefined;
+  latest_progress_text?: string | undefined;
+  latest_progress_pct?: number | undefined;
+  current_tool?: DelegateCurrentTool | undefined;
 };
 type MessageParentRequest =
   | MessageParentProgress
@@ -9622,6 +9642,10 @@ export const DelegateSessionResponse = z.object({
     "failed",
   ]),
 });
+export const DelegateCurrentTool: z.ZodType<DelegateCurrentTool> = z.object({
+  name: z.string().min(1),
+  started_at: z.string().datetime({ offset: true }),
+});
 export const DelegateStatusResponse: z.ZodType<DelegateStatusResponse> =
   z.object({
     session: SessionLifecycleRecord,
@@ -9642,6 +9666,7 @@ export const DelegateStatusResponse: z.ZodType<DelegateStatusResponse> =
       })
       .partial()
       .optional(),
+    current_tool: DelegateCurrentTool.optional(),
     unacked_count: z.number().int().gte(0),
   });
 export const DelegateNotDeliveredSummary: z.ZodType<DelegateNotDeliveredSummary> =
@@ -9665,7 +9690,7 @@ export const DelegateInboxResponse: z.ZodType<DelegateInboxResponse> = z.object(
   }
 );
 export const DelegateRespondResponse = z.object({ acknowledged: z.boolean() });
-export const DelegatePeekResponse = z.object({
+export const DelegatePeekResponse: z.ZodType<DelegatePeekResponse> = z.object({
   session_id: z.string().min(1),
   state: z.enum([
     "queued",
@@ -9679,6 +9704,7 @@ export const DelegatePeekResponse = z.object({
   latest_checkpoint_summary: z.string().optional(),
   latest_progress_text: z.string().optional(),
   latest_progress_pct: z.number().int().gte(0).lte(100).optional(),
+  current_tool: DelegateCurrentTool.optional(),
 });
 export const MessageParentProgress = z.object(
   {

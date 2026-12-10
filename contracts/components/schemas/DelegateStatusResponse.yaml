@@ -51,6 +51,12 @@ properties:
         type: string
         format: date-time
         example: "2026-07-22T10:00:00Z"
+  current_tool:
+    $ref: './DelegateCurrentTool.yaml'
+    description: >
+      The tool the helper is executing right now (#2181 B9). Present only
+      while the helper is running AND inside a tool call; omitted otherwise
+      (no `nullable: true`, same plain-optional rule as `last_checkpoint`).
   unacked_count:
     type: integer
     minimum: 0

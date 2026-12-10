@@ -2346,6 +2346,8 @@ components:
       $ref: ./components/schemas/DelegateRespondResponse.yaml
     DelegatePeekResponse:
       $ref: ./components/schemas/DelegatePeekResponse.yaml
+    DelegateCurrentTool:
+      $ref: ./components/schemas/DelegateCurrentTool.yaml
 
     # message_parent child tool (ADR-053 §5.1) — MessageParentRequest is a
     # discriminated union hosted INLINE, same ADR-034 pattern as

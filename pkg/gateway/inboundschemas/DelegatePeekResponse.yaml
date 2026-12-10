@@ -43,3 +43,9 @@ properties:
     maximum: 100
     description: The most recent progress percentage estimate, if any.
     example: 40
+  current_tool:
+    $ref: './DelegateCurrentTool.yaml'
+    description: >
+      The tool the helper is executing right now (#2181 B9). Present only
+      while the helper is running AND inside a tool call; omitted otherwise
+      (no `nullable: true`). Read-only like the rest of peek.

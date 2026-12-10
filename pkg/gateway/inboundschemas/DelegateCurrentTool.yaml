@@ -1,0 +1,30 @@
+type: object
+title: DelegateCurrentTool
+description: >
+  The tool a running helper is executing right now (#2181 B9; Chief Architect
+  check of 10 Dec 2026). Shared by `DelegateStatusResponse.current_tool` and
+  `DelegatePeekResponse.current_tool` so the two answers cannot drift. The
+  parent object omits the field entirely when no tool is running (between
+  tool calls, while the model is thinking or writing, or when the helper is
+  not running) — there is no `nullable: true` and no empty object. Only the
+  tool name and its start time are carried: never the tool's arguments or
+  output, which can hold private data.
+required:
+  - name
+  - started_at
+additionalProperties: false
+properties:
+  name:
+    type: string
+    minLength: 1
+    description: >
+      The tool's registered name exactly as the helper called it (for example
+      `bash`, `web_fetch`, `mcp_github_create_issue`).
+    example: "bash"
+  started_at:
+    type: string
+    format: date-time
+    description: >
+      When the tool call started executing (RFC 3339, UTC). A caller derives
+      "running for N seconds" from this and its own clock.
+    example: "2026-12-10T18:04:12Z"
