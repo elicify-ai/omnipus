@@ -183,7 +183,7 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 		details["plan_id"] = bind.planID
 	}
 	if err := a.packageAudit("export", actor, strings.Join(ef.AgentIDs, ","), details); err != nil {
-		slog.Error("packages: export refused because the audit write failed", "agent_ids", ef.AgentIDs, "error", err)
+		logsafeError("packages: export refused because the audit write failed", "agent_ids", ef.AgentIDs, "error", err)
 		writePackageError(w, packageErr(packageCodeAuditFailed), nil)
 		return
 	}
@@ -195,7 +195,7 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 	w.Header().Set("Content-Length", strconv.FormatInt(ef.Size, 10))
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(longOpBody(w, r), f); err != nil {
-		slog.Debug("packages: write export body failed", "agent_ids", ef.AgentIDs, "error", err)
+		logsafeDebug("packages: write export body failed", "agent_ids", ef.AgentIDs, "error", err)
 	}
 }
 

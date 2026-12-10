@@ -854,7 +854,7 @@ func resizedElems[S ~[]E, E any](_ *S, n int) S { return make(S, n) }
 // rollback_incomplete and start-up recovery retries (R-B8-1). Leftovers are
 // names, never values or error text (B8R-30).
 func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.PackageItemRow, kept []packageKeptRow) {
-	slog.Error("packages: import undo incomplete", "staging_id", u.id, "agent_id", u.agentID,
+	logsafeError("packages: import undo incomplete", "staging_id", u.id, "agent_id", u.agentID,
 		"failed_step", u.failedStep, "leftovers", u.leftovers, "errors", errors.Join(u.errs...))
 	if err := u.writeJournal(omnpkg.JournalRollbackIncomplete, u.loop.UndoMarks()); err != nil {
 		slog.Error("packages: write the rollback_incomplete journal", "staging_id", u.id, "error", err)
