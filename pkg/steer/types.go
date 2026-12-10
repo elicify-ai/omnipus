@@ -109,6 +109,13 @@ type DispatchResult struct {
 	ConcurrencyLimit int
 	// QueuePosition is 1-based when State == DispatchQueued, else 0.
 	QueuePosition int
+	// MemoryLimited reports that ConcurrencyLimit is the live memory floor
+	// rather than the configured limit (#2181 B2): memory pressure is high
+	// or memory cannot be measured, so the configured value is not what
+	// queued this session. Set only when State == DispatchQueued. Callers use
+	// it to name memory as the reason and must not suggest raising
+	// max_parallel_agents, which would change nothing.
+	MemoryLimited bool
 	// Generation is the generation the turn was (or will be) registered in.
 	Generation int
 }

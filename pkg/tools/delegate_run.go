@@ -356,11 +356,27 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 	}
 	result := string(payload)
 	if dispatch.State == steer.DispatchQueued {
-		result += fmt.Sprintf("\nQueued because the concurrency limit %d is in use; queue position %d. "+
-			`Use delegate(action="stop_all") with session_id=%q to stop this queued session.`,
-			dispatch.ConcurrencyLimit, dispatch.QueuePosition, launch.SessionID)
+		result += "\n" + delegateQueuedNotice(dispatch)
 	}
 	return NewToolResult(result)
+}
+
+// delegateQueuedNotice is the sentence a queued delegate run appends after
+// its JSON (#2181). B3: it offers no stop action at all — the earlier advice
+// to use stop_all stopped a queued helper's whole tree on a live instance;
+// a queued helper starts by itself when a slot frees. B2: when the live
+// memory floor (not the configured limit) queued it, it names memory and does
+// not point at max_parallel_agents, which would change nothing.
+func delegateQueuedNotice(dispatch steer.DispatchResult) string {
+	if dispatch.MemoryLimited {
+		return fmt.Sprintf("Queued because memory on this computer is low or cannot be measured, "+
+			"so at most %d helpers run at a time (concurrency limit %d); queue position %d. "+
+			"It starts by itself when a slot frees; you do not need to do anything.",
+			dispatch.ConcurrencyLimit, dispatch.ConcurrencyLimit, dispatch.QueuePosition)
+	}
+	return fmt.Sprintf("Queued because the concurrency limit %d is in use; queue position %d. "+
+		"It starts by itself when a slot frees; you do not need to do anything.",
+		dispatch.ConcurrencyLimit, dispatch.QueuePosition)
 }
 
 // snapshotReferences and snapshotNotes expose the validated curated context
