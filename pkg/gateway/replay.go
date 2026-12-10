@@ -1651,10 +1651,10 @@ func turnCancelledContent(entry session.TranscriptEntry) string {
 // adds a Kind field to TranscriptEntry can swap this for a direct lookup
 // without touching the wire contract.
 func resolveErrorKind(content string) string {
-	if strings.HasPrefix(content, "rate limit:") {
-		return "rate_limit"
-	}
-	return "error"
+	// One shared rule with the live async-feedback notice path
+	// (pkg/agent.ResolveErrorKind, fix round 1 B1): live and reload must
+	// classify the same entry text alike.
+	return agent.ResolveErrorKind(content)
 }
 
 // buildReplayErrorFrame constructs a generated.ReplayErrorFrame from a

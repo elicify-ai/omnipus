@@ -395,6 +395,7 @@ type Message = {
               position: string;
               entry_id?: string | undefined;
               turn_id?: string | undefined;
+              timestamp?: string | undefined;
             }
           | undefined;
         type: "subagent_end";
@@ -561,6 +562,7 @@ type history_origin = {
   position: string;
   entry_id?: string | undefined;
   turn_id?: string | undefined;
+  timestamp?: string | undefined;
 };
 type subagent_start = {
   history_origin?: history_origin | undefined;
@@ -644,6 +646,7 @@ type subagent_end = {
         position: string;
         entry_id?: string | undefined;
         turn_id?: string | undefined;
+        timestamp?: string | undefined;
       }
     | undefined;
   type: "subagent_end";
@@ -4668,6 +4671,7 @@ export const history_origin: z.ZodType<history_origin> = z.object({
     .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
   entry_id: z.string().min(1).optional(),
   turn_id: z.string().min(1).optional(),
+  timestamp: z.string().datetime({ offset: true }).optional(),
 });
 export const Message: z.ZodType<Message> = z.object({
   id: z.string(),
@@ -4852,6 +4856,7 @@ export const Message: z.ZodType<Message> = z.object({
             .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
           entry_id: z.string().min(1).optional(),
           turn_id: z.string().min(1).optional(),
+          timestamp: z.string().datetime({ offset: true }).optional(),
         })
         .optional(),
       type: z.literal("subagent_end"),
@@ -4998,6 +5003,7 @@ export const subagent_end: z.ZodType<subagent_end> = z.object({
         .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
       entry_id: z.string().min(1).optional(),
       turn_id: z.string().min(1).optional(),
+      timestamp: z.string().datetime({ offset: true }).optional(),
     })
     .optional(),
   type: z.literal("subagent_end"),
@@ -21365,6 +21371,7 @@ export const HistoryEntryOrigin = z
     position: z.string().min(47).max(47).regex(/^hp1_[A-Za-z0-9_-]{43}$/),
     entry_id: z.string().min(1).optional(),
     turn_id: z.string().min(1).optional(),
+    timestamp: z.string().optional(),
   })
   .strict();
 
@@ -21901,6 +21908,16 @@ export const HistoryResultPreview = z
   })
   .strict();
 
+export const BashSessionResult = z
+  .object({
+    sessionId: z.string().min(1),
+    status: z.string().min(1),
+    exitCode: z.number().int().optional(),
+    output: z.string().optional(),
+    startedAt: z.number().int().min(1).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -22120,8 +22137,9 @@ export const ReplayErrorFrame = z
     entry_id: z.string(),
     timestamp: z.string(),
     kind: z.enum(["rate_limit", "error"]),
-    message: z.string().min(1).max(4096),
+    message: z.string().min(1),
     agent_id: z.string().optional(),
+    seq: z.number().int().min(1).optional(),
     payload: z
     .object({
       llm_error: LLMErrorReplay,

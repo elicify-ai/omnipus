@@ -611,6 +611,7 @@ describe('SetGoalCardBlock — replay path (VirtualAssistantMessageRow parts loo
       // #2059: replay shows the same result text as live, not its storage envelope.
       expect(Array.from(raw.querySelectorAll('pre'), (node) => node.textContent)).toEqual([
         JSON.stringify(params, null, 2),
+        // R8-C2 / #2059: the saved {text} envelope renders unwrapped (savedResultText), matching live.
         persistedResult.text,
       ])
     }

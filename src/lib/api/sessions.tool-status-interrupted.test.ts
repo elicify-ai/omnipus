@@ -2,7 +2,7 @@
 // "interrupted" (a restart cut it off) must never reload as a running spinner.
 // REAL request/validation/adapters; only global fetch/cookie are controlled.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
+import { entry, expectValidPage, page, pos, STAMP } from '../../../tests/chat-history-paging/fixtures'
 
 const SID = 'sid-interrupted'
 
@@ -31,6 +31,8 @@ it.each([
   const result = await fetchSessionMessages(SID)
   expect(result.entries.map(row => row.id), 'the validated page retains exactly the saved tool row').toEqual(['call_interrupted'])
   expect(result.entries.flatMap(row => row.tool_calls ?? []), 'only interrupted is terminal; a real running call stays running').toEqual([
-    { id: 'call_interrupted', tool: 'bash', status: displayed, params: { command: 'sleep 30' }, result: undefined, duration_ms: undefined, error: undefined },
+    { id: 'call_interrupted', tool: 'bash', status: displayed, params: { command: 'sleep 30' }, result: undefined, duration_ms: undefined, error: undefined,
+      // Round-2 R4: saved-call provenance = the record's own time (entry() default timestamp).
+      savedAt: STAMP, savedFromHistory: true },
   ])
 })

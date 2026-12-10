@@ -155,6 +155,22 @@ export function MessageItem({ message }: MessageItemProps) {
     }
     // HelperEventRow places itself in the composer column (#2059).
     if (message.helperEvent) return <OutcomeMessageContent message={message} />
+    // R5 (fix round 2): a saved system row whose record says 'error' shows
+    // the error notice — its text plus an exact "Error" label in the error
+    // colour, matching the live error row's footer label — never the neutral
+    // completed-line pill (which hides the failure at idle). Same rule as
+    // SystemMessageRows.tsx::VirtualSystemMessageRow; every list path routes
+    // through one of the two.
+    if (message.status === 'error') {
+      return (
+        <div className="flex justify-center py-[var(--space-2)]">
+          <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+            <span>{message.content}</span>
+            <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="flex justify-center py-[var(--space-2)]">
         <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">

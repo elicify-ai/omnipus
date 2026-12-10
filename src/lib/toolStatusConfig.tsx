@@ -48,7 +48,7 @@ import { formatDuration } from './formatDuration'
 
 // ── Shared span-status domain ─────────────────────────────────────────────────
 
-export type SpanLikeStatus = 'running' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'timeout' | 'parked'
+export type SpanLikeStatus = 'running' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'timeout' | 'parked' | 'unknown'
 
 export interface SpanStatusConfigOptions { // not-wire-format: SPA-internal call-site options bag (icon pixel size, running-label override) for getSpanStatusDot()'s local rendering behavior — a function parameter shape, never serialized
   /** Icon pixel size — affects only the 'running' spinner. SubagentBlock uses 13 (default); ActivityPanel uses 12. */
@@ -198,6 +198,12 @@ export function getSpanStatusDot(
       // pill uses for its analogous 'waiting_on_user' state (planStateColors.ts/
       // statusColors.ts), so "needs a human" reads consistently app-wide.
       return { indicator: statusDot('bg-[var(--color-warning)]'), label: 'paused' }
+    case 'unknown':
+      // B4 (fix round 1): a background command whose only observed result
+      // failed the schema keeps a visible row that is deliberately NOT a
+      // failure — same muted dot the old unexpected-status fallback drew,
+      // now an honest typed case instead of a silent default.
+      return { indicator: statusDot('bg-[var(--color-muted)]'), label: 'unknown' }
     default: {
       // Safe fallback for any unexpected status value arriving from the wire.
       const _exhaustive: never = status

@@ -714,6 +714,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     // #2059: reloaded matches live; the saved {text} wrapper is not result text.
     expect(Array.from(raw.querySelectorAll('pre'), (node) => node.textContent)).toEqual([
       JSON.stringify(params, null, 2),
+      // R8-C2 / #2059: a saved {text} result renders unwrapped (savedResultText), the same text as live.
       payload,
     ])
   })
