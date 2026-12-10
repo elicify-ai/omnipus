@@ -75,7 +75,10 @@ This replaces the single-file ledger install above (the wrapper takes the
   and the lint does not run. If the lint blocks, the push is refused. A
   missing or non-executable hook file also refuses the push.
 - The lint hook skips deleted refs and prints `nothing to lint` (exit 0)
-  when the push changes no Go package. Otherwise it refuses the push, naming
+  when the push changes no Go package. Like CI's `./...`, it never lints
+  directories the go tool ignores (`testdata`, `vendor`, names starting
+  with `.` or `_`) or package directories the push deletes; non-ASCII and
+  other unusual path names are read unquoted and linted. Otherwise it refuses the push, naming
   the cause, when `heavy` is not on PATH, golangci-lint is missing or not the
   version pinned in the Makefile (`make golangci-lint-version-check`),
   `make lint-tool-error-status` fails, or `heavy golangci-lint run` reports a

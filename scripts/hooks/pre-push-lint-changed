@@ -14,9 +14,14 @@
 #        not have: the range starts at the merge-base of the pushed commit
 #        and origin/release/v0.1.1.
 #      - otherwise: the range is <remote sha>..<local sha>.
-#   2. Collects the changed .go files of every range and maps them to their
-#      package directories; each directory is linted once (directories that
-#      no longer exist in the working tree are left out).
+#   2. Collects the changed .go files of every range (NUL-separated, so
+#      non-ASCII, space or other unusual names are never quoted or dropped)
+#      and maps them to their package directories; each directory is linted
+#      once. Left out: directories that no longer exist in the working tree,
+#      and directories the go tool itself ignores, the same ones CI's `./...`
+#      never lints: any path part named testdata or vendor, or starting with
+#      "." or "_" (for example pkg/agent/testdata/..., fixtures that may
+#      deliberately not compile).
 #   3. No changed Go package: prints one line "nothing to lint" and exits 0,
 #      without running any tool.
 #   4. Otherwise, in the top of the working tree, and stopping at the first
@@ -65,18 +70,57 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     base="$remote_sha"
   fi
 
-  files="$(git diff --name-only --no-renames "$base" "$local_sha" -- '*.go')" ||
-    fail "git diff $base $local_sha failed for $local_ref"
-  while IFS= read -r file; do
-    [ -n "$file" ] && changed+=("$file")
-  done <<< "$files"
+  # -z: NUL-separated, unquoted paths (without it git quotes non-ASCII and
+  # other unusual names, and the quoted name matches no directory). git's
+  # exit status is appended as a final "rc=<n>" record; no path can collide
+  # with it because the pathspec only lets names ending in .go through.
+  diff_rc=""
+  while IFS= read -r -d '' record; do
+    case "$record" in
+      rc=*) diff_rc="${record#rc=}" ;;
+      ?*) changed+=("$record") ;;
+    esac
+  done < <(
+    git -c core.quotePath=false diff -z --name-only --no-renames "$base" "$local_sha" -- '*.go'
+    printf 'rc=%s\0' "$?"
+  )
+  [ "$diff_rc" = "0" ] ||
+    fail "git diff $base $local_sha failed for $local_ref (exit ${diff_rc:-unknown})"
 done
+
+# go_ignored_dir DIR: true when the go tool ignores DIR as a package, so
+# CI's `golangci-lint run ./...` never lints it: any path part named
+# testdata or vendor, or starting with "." or "_". The root "." is kept.
+go_ignored_dir() {
+  [ "$1" = "." ] && return 1
+  # Wrapped in slashes, each path part is "/<part>/"; a part starting with
+  # "." or "_" shows up as "/." or "/_" (no word splitting or globbing).
+  case "/$1/" in
+    */testdata/* | */vendor/* | */.* | */_*) return 0 ;;
+  esac
+  return 1
+}
 
 packages=()
 if [ "${#changed[@]}" -gt 0 ]; then
-  while IFS= read -r dir; do
-    [ -d "$dir" ] && packages+=("./$dir")
-  done < <(for file in "${changed[@]}"; do dirname "$file"; done | sort -u)
+  for file in "${changed[@]}"; do
+    case "$file" in
+      */*) dir="${file%/*}" ;;
+      *) dir="." ;;
+    esac
+    go_ignored_dir "$dir" && continue
+    [ -d "$dir" ] || continue
+    seen=0
+    if [ "${#packages[@]}" -gt 0 ]; then
+      for pkg in "${packages[@]}"; do
+        if [ "$pkg" = "./$dir" ]; then
+          seen=1
+          break
+        fi
+      done
+    fi
+    [ "$seen" -eq 1 ] || packages+=("./$dir")
+  done
 fi
 
 if [ "${#packages[@]}" -eq 0 ]; then
