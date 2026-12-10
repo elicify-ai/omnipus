@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -109,8 +108,12 @@ func policyDefault(toolName string) config.ToolPolicy {
 	case policy == config.ToolPolicyAsk || policy == config.ToolPolicyDeny:
 		return policy
 	default:
-		logClampedDefault(toolName, "tools: the policy default layer may answer only ask or deny; resolving to deny",
-			"got", fmt.Sprintf("answer %q", policy))
+		const msg = "tools: the policy default layer may answer only ask or deny; resolving to deny"
+		if policy == config.ToolPolicyAllow {
+			logClampedDefault(toolName, msg, "got", "answer allow")
+		} else {
+			logClampedDefault(toolName, msg, "got", "unknown answer", "answer_bytes", len(policy))
+		}
 		return config.ToolPolicyDeny
 	}
 }

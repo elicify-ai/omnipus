@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -246,6 +247,7 @@ func TestPolicyDefaults_ClampedLoggedOncePerName(t *testing.T) {
 	}
 	assert.Equal(t, 1, strings.Count(buf.String(), nameA),
 		"a bad 'allow' answer logs one line for the name, not one per resolve")
+	assert.Contains(t, buf.String(), `got="answer allow"`)
 
 	// --- nameB gets its own single line ---
 	assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, nameB))
@@ -271,7 +273,7 @@ func TestPolicyDefaults_ClampedLoggedOncePerName(t *testing.T) {
 	}
 	assert.Equal(t, 1, strings.Count(buf.String(), nameD),
 		"an unknown value logs one line for the name, not one per resolve")
-	assert.Contains(t, buf.String(), "bypass")
+	assert.Contains(t, buf.String(), `got="unknown answer"`)
 
 	// --- panic: logged once per name ---
 	nameC := "mcp_src_logonce_c"
@@ -285,6 +287,24 @@ func TestPolicyDefaults_ClampedLoggedOncePerName(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(buf.String(), nameC),
 		"a panic logs one line for the name, not one per resolve")
 	assert.Contains(t, buf.String(), "the policy default layer panicked; resolving to deny")
+}
+
+func TestPolicyDefaults_UnknownAnswerLoggedByByteLength(t *testing.T) {
+	const name = "mcp_src_unknown_answer"
+	const marker = "policy-defaults-unknown-answer-marker"
+	const answer = config.ToolPolicy("é " + marker)
+	t.Cleanup(func() { clampedDefaults.Delete(name) })
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	withDefaults(t, answer, name)
+
+	assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, name))
+	out := buf.String()
+	assert.Contains(t, out, `got="unknown answer" answer_bytes=`+strconv.Itoa(len(answer))+"\n")
+	assert.NotContains(t, out, marker, "the unknown answer reached the log")
 }
 
 // TestRegisterPolicyDefaults_EndToEnd exercises the real RegisterPolicyDefaults
