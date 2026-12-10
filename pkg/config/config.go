@@ -702,7 +702,9 @@ type AgentConfig struct {
 	// omitempty distinguishes a pre-ADR-054 record (nil, never set) from a
 	// genuinely-zero timestamp, mirroring UpdatedAt immediately below.
 	CreatedAt *time.Time `json:"created_at,omitempty"`
-	// UpdatedAt is the timestamp of the last successful PUT /agents/{id} update.
+	// UpdatedAt is the timestamp of the last successful update of the agent:
+	// a PUT /agents/{id}, or a skill-grant change written through agentstore
+	// (RemoveSkillGrant, AddSkillBindings), e.g. by an undo or a skill delete.
 	// It is returned in list and detail responses and used for optimistic concurrency.
 	// Pointer so omitempty works; nil = never updated. A non-pointer time.Time
 	// is a struct type and always serializes (writing "0001-01-01T00:00:00Z"

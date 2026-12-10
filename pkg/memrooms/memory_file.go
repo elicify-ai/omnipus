@@ -320,6 +320,26 @@ func yamlStr(s string) string {
 // parseMemoryFile parses the YAML-frontmatter format produced by serializeMemoryFile.
 // It is lenient: unknown keys are silently skipped; missing fields default to zero values.
 func parseMemoryFile(raw string) (MemoryFile, error) {
+	return parseMemoryFileWith(raw, logBadValue)
+}
+
+// badValueFunc receives a front-matter value that does not parse. The live
+// parser logs it (logBadValue); ParseMemoryFileQuiet records a value-free
+// ParseIssue instead (memory_file_quiet.go, spec-b5-memory.md B5-19).
+type badValueFunc func(key, value string, err error)
+
+// logBadValue is the live parser's warning for a malformed value (M7). It
+// names the key and the reason only: never the value, never the scan error
+// text, which repeats the value (spec-b5-memory.md B5-19, CA ruling 127
+// addendum).
+func logBadValue(key, _ string, _ error) {
+	logger.WarnCF("memrooms", "parseFrontmatter: invalid confidence value; defaulting to 0",
+		map[string]any{"key": key, "reason": ParseReasonNotANumber})
+}
+
+// parseMemoryFileWith is parseMemoryFile with the malformed-value handler
+// given by the caller.
+func parseMemoryFileWith(raw string, onBadValue badValueFunc) (MemoryFile, error) {
 	if !strings.HasPrefix(raw, "---\n") && !strings.HasPrefix(raw, "---\r\n") {
 		return MemoryFile{}, fmt.Errorf("memrooms: missing opening --- delimiter")
 	}
@@ -345,7 +365,7 @@ func parseMemoryFile(raw string) (MemoryFile, error) {
 	afterClose := rest[closeIdx+delimLen:]       // skip the matched closing delimiter
 	body := strings.TrimPrefix(afterClose, "\n") // skip blank separator line
 
-	fm, err := parseFrontmatter(frontmatterText)
+	fm, err := parseFrontmatter(frontmatterText, onBadValue)
 	if err != nil {
 		return MemoryFile{}, err
 	}
@@ -353,7 +373,7 @@ func parseMemoryFile(raw string) (MemoryFile, error) {
 }
 
 // parseFrontmatter parses the key:value lines of the YAML frontmatter block.
-func parseFrontmatter(text string) (MemoryFrontmatter, error) {
+func parseFrontmatter(text string, onBadValue badValueFunc) (MemoryFrontmatter, error) {
 	var fm MemoryFrontmatter
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	inTags := false
@@ -397,8 +417,7 @@ func parseFrontmatter(text string) (MemoryFrontmatter, error) {
 			if _, scanErr := fmt.Sscanf(val, "%f", &f); scanErr != nil {
 				// Malformed confidence: keep the zero default (counters.jsonl is
 				// authoritative anyway) but don't silently swallow the signal.
-				logger.WarnCF("memrooms", "parseFrontmatter: invalid confidence value; defaulting to 0",
-					map[string]any{"value": val, "error": scanErr.Error()})
+				onBadValue(key, val, scanErr)
 				f = 0
 			}
 			fm.Confidence = f

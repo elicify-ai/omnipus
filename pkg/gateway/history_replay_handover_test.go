@@ -45,7 +45,7 @@ func TestHistoryReplay_BrowserHandoverNoticeReplaysOnPreparedSnapshot(t *testing
 		require.Equal(t, "Operator has taken the wheel.", m.Text, "reload preserves the saved waiting-line text, not just its frame type")
 		require.NotNil(t, m.HistoryOrigin, "prepared replay stamps the selected source origin")
 		require.NotEmpty(t, m.HistoryOrigin.Position)
-		require.Equal(t, &origin, m.HistoryOrigin, "notice belongs to its actual canonical occurrence")
+		p6AssertOrigin(t, origin, m.HistoryOrigin) // notice belongs to its actual canonical occurrence + source time
 	}
 	require.Equal(t, 1, found, "reload must replay the persisted handover notice exactly once as the SAME frame type as live (FR-043a)")
 }
@@ -100,7 +100,7 @@ func TestHistoryReplay_SubagentSpanFramesReplayOnPreparedSnapshot(t *testing.T) 
 			require.Equal(t, "e6-call", m.ParentCallId)
 			require.Equal(t, "e6-task", m.TaskLabel)
 			require.Equal(t, &agentID, m.AgentId)
-			require.Equal(t, &startOrigin, m.HistoryOrigin)
+			p6AssertOrigin(t, startOrigin, m.HistoryOrigin)
 		case "subagent_state":
 			var m generated.SubagentStateFrame
 			require.NoError(t, json.Unmarshal(frame.raw, &m))
@@ -112,11 +112,11 @@ func TestHistoryReplay_SubagentSpanFramesReplayOnPreparedSnapshot(t *testing.T) 
 			case "running":
 				states++ // Keep the original one-running-state assertion below.
 				require.Equal(t, now.Format(time.RFC3339Nano), m.CreatedAt)
-				require.Equal(t, &runningOrigin, m.HistoryOrigin)
+				p6AssertOrigin(t, runningOrigin, m.HistoryOrigin)
 			case "stopped":
 				stoppedStates++
 				require.Equal(t, stoppedAt.Format(time.RFC3339Nano), m.CreatedAt)
-				require.Equal(t, &stoppedOrigin, m.HistoryOrigin)
+				p6AssertOrigin(t, stoppedOrigin, m.HistoryOrigin)
 			default:
 				t.Fatalf("unexpected saved child state %q", m.State)
 			}
@@ -135,7 +135,7 @@ func TestHistoryReplay_SubagentSpanFramesReplayOnPreparedSnapshot(t *testing.T) 
 func TestHistoryReplay_MultiTurnToolHistoryServesCompletePage(t *testing.T) {
 	f := newAttachFixture(t, "e4-turn", "e4-msg")
 	now := time.Now().UTC()
-	origins := map[string]generated.HistoryEntryOrigin{}
+	origins := map[string]p6OriginExpectation{}
 	turn := func(n int) {
 		userID, toolID, answerID := fmt.Sprintf("e4-u%d", n), fmt.Sprintf("e4-a%d-tool", n), fmt.Sprintf("e4-a%d", n)
 		origins[userID] = historyReplayAppendOrigin(t, f, session.TranscriptEntry{
@@ -248,7 +248,7 @@ func TestHistoryReplay_MultiTurnToolHistoryServesCompletePage(t *testing.T) {
 			require.Equal(t, wantText[*m.Id], m.Content, "snapshot saved message %s", *m.Id)
 			require.Equal(t, f.sid, m.SessionId)
 			origin := origins[*m.Id]
-			require.Equal(t, &origin, m.HistoryOrigin)
+			p6AssertOrigin(t, origin, m.HistoryOrigin)
 		case "tool_call_start":
 			starts++
 			var m generated.ToolCallStartFrame
@@ -259,7 +259,7 @@ func TestHistoryReplay_MultiTurnToolHistoryServesCompletePage(t *testing.T) {
 			require.Equal(t, "echo", m.Tool)
 			require.Equal(t, wantParams[m.CallId], m.Params)
 			origin := origins[callOwners[m.CallId]]
-			require.Equal(t, &origin, m.HistoryOrigin)
+			p6AssertOrigin(t, origin, m.HistoryOrigin)
 		case "tool_call_result":
 			results++
 			var m generated.ToolCallResultFrame
@@ -271,7 +271,7 @@ func TestHistoryReplay_MultiTurnToolHistoryServesCompletePage(t *testing.T) {
 			require.Equal(t, "success", m.Status)
 			require.Equal(t, wantResults[m.CallId], m.Result)
 			origin := origins[callOwners[m.CallId]]
-			require.Equal(t, &origin, m.HistoryOrigin)
+			p6AssertOrigin(t, origin, m.HistoryOrigin)
 		}
 	}
 	require.GreaterOrEqual(t, messages, 6, "every message row replays")
@@ -285,10 +285,13 @@ func TestHistoryReplay_MultiTurnToolHistoryServesCompletePage(t *testing.T) {
 
 // The addressed writer has the same strict canonical append assertion as the
 // original pins, and additionally supplies the independent D2 position oracle.
-func historyReplayAppendOrigin(t *testing.T, f *attachFixture, entry session.TranscriptEntry) generated.HistoryEntryOrigin {
+func historyReplayAppendOrigin(t *testing.T, f *attachFixture, entry session.TranscriptEntry) p6OriginExpectation {
 	t.Helper()
 	address, err := f.store.AppendTranscriptAddressed(f.sid, entry)
 	require.NoError(t, err)
 	id := entry.ID
-	return generated.HistoryEntryOrigin{Position: pagingPositionOracle(f.sid, address), EntryId: &id}
+	return p6OriginExpectation{
+		HistoryEntryOrigin: generated.HistoryEntryOrigin{Position: pagingPositionOracle(f.sid, address), EntryId: &id},
+		writtenAt:          entry.Timestamp,
+	}
 }

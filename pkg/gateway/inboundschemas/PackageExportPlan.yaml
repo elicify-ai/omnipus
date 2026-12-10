@@ -2,7 +2,7 @@ title: PackageExportPlan
 description: >
   The export review ("plan") of POST /api/v1/packages/export/plan (201) and
   GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and
-  B2 (1 to 50 agents). It
+  B2; landing 1 allows up to 500 agents (founder Q125). It
   says what a bundle exported now would contain and leave out, using the same
   capture, cleaning and refusals as the export itself. It is held in memory
   for 30 minutes (expires_at = created_at + 30 minutes) and never carries a
@@ -36,11 +36,17 @@ properties:
     type: string
     enum:
       - agents
+      - pick
+      - workspace
+      - everything
     description: Echo of the request's scope.
     example: agents
   elements:
     type: array
-    description: The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID.
+    description: >
+      The reviewed agents only (unchanged since slice B2), one per agent,
+      ordered by name with letter case ignored, then source ID. Every kind,
+      agents included, is in items.
     items:
       type: object
       required:
@@ -102,8 +108,14 @@ properties:
       agent's rows in element order (skill, connector, agent_setting; with
       source_id). type and reason are open strings because later slices add
       values. Types: skill, connector, agent_memory, session, work_files, team,
-      agent_setting. Reasons: type_not_exportable, host_path, secret_value,
-      not_carried, not_restored.
+      agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable,
+      host_path, secret_value, not_carried, not_restored, excluded_by_user,
+      builtin_skill, builtin_agent, not_installed, not_configured,
+      query_removed, path_segment_removed, arg_removed,
+      chat_history_not_chosen, version_history, link, special_file,
+      too_large, unreadable, wrong_format, agent_not_in_bundle,
+      member_unaccounted. A row about
+      one item carries its ref.
     items:
       type: object
       required:
@@ -131,6 +143,14 @@ properties:
         source_id:
           type: string
           description: The agent the row is about (its source ID); absent on bundle-wide rows.
+        ref:
+          type: string
+          description: Ref ("<kind>:<id>", this install's ID) of the item the row is about; absent on bundle-wide rows.
+        exclude_effect:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: For an excluded_by_user row, plain text saying what happens on the other install without the item.
   needs_secrets:
     type: array
     description: Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
@@ -151,11 +171,16 @@ properties:
           description: Source ID of the element that uses the secret.
         kind:
           type: string
-          description: Kind of secret.
+          description: Kind of secret (executor_env, program, connector_env, connector_header).
           example: executor_env
+        used_by_ref:
+          type: string
+          description: Ref ("<kind>:<id>") of the item that uses the secret.
   disclosures:
     type: array
-    description: Notices the person must see before downloading. B1 always carries exactly one, free_text_copied.
+    description: >
+      Notices the person must see before downloading. Always free_text_copied;
+      kinds add memory_copied and connector_address_check.
     items:
       type: object
       required:
@@ -170,10 +195,41 @@ properties:
         message:
           type: string
           description: Plain-English text of the disclosure.
+        items:
+          type: array
+          description: Names the disclosure is about. Never values.
+          items:
+            type: string
+        refs:
+          type: array
+          description: Refs of the items the disclosure is about.
+          items:
+            type: string
   file_name:
     type: string
     description: >
       The download file name the export will use (same rule as the export's
-      Content-Disposition): for one agent its safe name plus .omnpkg, for
-      several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
+      Content-Disposition): for exactly one top-level item of any kind its
+      safe name plus .omnpkg; for several agents and nothing else
+      omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of
+      several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items),
+      with the review's UTC date.
     example: Writer.omnpkg
+  items:
+    type: array
+    description: >
+      Every reviewed item of every kind (action export), agents first in
+      element order, then the other kinds in display order, owned parts right
+      after their owner. Optional in the schema; always written by this build.
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  size_estimate_bytes:
+    type: integer
+    format: int64
+    minimum: 0
+    description: Estimated bundle size in bytes before compression.
+  entry_count:
+    type: integer
+    minimum: 0
+    description: Number of entries the bundle would hold.

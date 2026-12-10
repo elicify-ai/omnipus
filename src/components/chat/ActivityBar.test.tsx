@@ -691,6 +691,140 @@ describe('ActivityBar — an unmet judge verdict is not an agent failure (M4)', 
   })
 })
 
+// ── F-a (founder follow-up, 2026-12-05): a just-finished background command
+// keeps the Commands pill reachable ──────────────────────────────────────────
+//
+// Before this change, the moment nothing was running any more the whole bar
+// unmounted: a successfully-finished command landed in `recentlyFinished` as
+// 'success', but `showCommands` only counted still-running commands and
+// retained FAILURES — so after a poll returned done, there was no pill, no
+// panel, and no way to read the done row in Activity (VA-11c on e305184d1:
+// "the poll's done row becomes unreachable").
+//
+// The rule pinned here: a background command that finished successfully (or
+// was stopped on purpose — 'cancelled') keeps the Commands pill visible as
+// "N finished" for FINISHED_COMMAND_RETENTION_MS (five minutes, documented in
+// useRunningActivity.ts) after the client observed the finish, then unmounts
+// again. Failures keep Fix 1's permanent-at-idle retention and win the label.
+// The retention length is asserted as the literal five minutes — the oracle
+// comes from this rule, not from the implementation constant.
+
+const FINISHED_RETENTION_MS = 5 * 60_000
+
+/** A dispatch + final-poll call pair for one background session, the way the live store holds them. */
+function finishedBashCalls(sessionId: string, lastStatus: string, command = 'sleep 120; echo VA11C-DONE') {
+  return {
+    dispatch: {
+      id: `${sessionId}_dispatch`,
+      call_id: `${sessionId}_dispatch`,
+      tool: 'bash',
+      params: { command, run_in_background: true },
+      status: 'success' as const,
+      result: JSON.stringify({ sessionId, status: 'running' }),
+    },
+    poll: {
+      id: `${sessionId}_poll`,
+      call_id: `${sessionId}_poll`,
+      tool: 'bash',
+      params: { action: 'poll', session_id: sessionId },
+      status: 'success' as const,
+      result: JSON.stringify({ sessionId, status: lastStatus }),
+    },
+  }
+}
+
+describe('ActivityBar — F-a: a just-finished command keeps the pill reachable', () => {
+  it('keeps the Commands pill as "1 finished" after the command finishes, idle (no spinner), and the panel shows the done row', () => {
+    const { dispatch, poll } = finishedBashCalls('bash-fa-1', 'done')
+    act(() => {
+      useChatStore.setState({ toolCalls: { d: dispatch, p: poll } })
+    })
+    renderBar()
+
+    const pill = screen.getByTestId('activity-pill-commands')
+    expect(within(pill).getByTestId('activity-pill-commands-label')).toHaveTextContent('1 finished')
+    // Idle-but-mounted never spins (the Fix 1 rule, extended to this state).
+    expect(pill.querySelector('.animate-spin')).toBeNull()
+
+    fireEvent.click(pill)
+    expect(screen.getByText('Recently finished')).toBeInTheDocument()
+    const row = screen.getByText('sleep 120; echo VA11C-DONE').closest('[data-testid="activity-row"]')
+    expect(row).not.toBeNull()
+    // The row's status IS the finished state — "done" in the panel, not just pill presence.
+    expect(row).toHaveAttribute('data-status', 'success')
+  })
+
+  it('counts several just-finished commands: "2 finished"', () => {
+    const one = finishedBashCalls('bash-fa-multi-1', 'done')
+    const two = finishedBashCalls('bash-fa-multi-2', 'done', 'npm run lint')
+    act(() => {
+      useChatStore.setState({ toolCalls: { a1: one.dispatch, a2: one.poll, b1: two.dispatch, b2: two.poll } })
+    })
+    renderBar()
+
+    expect(
+      within(screen.getByTestId('activity-pill-commands')).getByTestId('activity-pill-commands-label'),
+    ).toHaveTextContent('2 finished')
+  })
+
+  it('lets the finished pill expire once the retention window passes (five minutes)', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'))
+      const { dispatch, poll } = finishedBashCalls('bash-fa-expire', 'done')
+      act(() => {
+        useChatStore.setState({ toolCalls: { d: dispatch, p: poll } })
+      })
+      renderBar()
+      expect(screen.getByTestId('activity-pill-commands')).toBeInTheDocument()
+
+      // Past the window (and past the 1 Hz tick that re-evaluates it): quiet again.
+      act(() => {
+        vi.advanceTimersByTime(FINISHED_RETENTION_MS + 5_000)
+      })
+      expect(screen.queryByTestId('activity-pill-commands')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Guard (passes before and after F-a): Fix 1's failure retention is not
+  // windowed — a failed command holds the pill forever at idle, "1 failed".
+  it('a failed command still holds the pill past the retention window', () => {
+    vi.useFakeTimers()
+    try {
+      const { dispatch, poll } = finishedBashCalls('bash-fa-fail', 'timeout')
+      act(() => {
+        useChatStore.setState({ toolCalls: { d: dispatch, p: poll } })
+      })
+      renderBar()
+      expect(screen.getByTestId('activity-pill-commands')).toBeInTheDocument()
+      act(() => {
+        vi.advanceTimersByTime(FINISHED_RETENTION_MS + 5_000)
+      })
+      expect(
+        within(screen.getByTestId('activity-pill-commands')).getByTestId('activity-pill-commands-label'),
+      ).toHaveTextContent('1 failed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // Guard (passes before and after F-a): the failure wins the label while a
+  // finished command is also retained — one pill, the more urgent count.
+  it('a failure wins the pill label while a finished command is also retained', () => {
+    const failed = finishedBashCalls('bash-fa-mix-fail', 'timeout')
+    const done = finishedBashCalls('bash-fa-mix-done', 'done')
+    act(() => {
+      useChatStore.setState({ toolCalls: { f1: failed.dispatch, f2: failed.poll, d1: done.dispatch, d2: done.poll } })
+    })
+    renderBar()
+    expect(
+      within(screen.getByTestId('activity-pill-commands')).getByTestId('activity-pill-commands-label'),
+    ).toHaveTextContent('1 failed')
+  })
+})
+
 describe('ActivityBar — a retained failed command is the Commands scroll target (L2)', () => {
   it('scrolls the failed command into view when none are still running', async () => {
     Element.prototype.scrollIntoView ??= () => {}

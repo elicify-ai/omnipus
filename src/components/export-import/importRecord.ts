@@ -7,6 +7,8 @@
 // reloads only and is never sent to the server. A record older than two hours
 // is discarded on read.
 
+import type { OutcomePlace } from './itemRowsText'
+
 export const IMPORT_RECORD_KEY = 'omnipus.exportImport.import'
 const MAX_AGE_MS = 2 * 60 * 60 * 1000
 
@@ -28,6 +30,8 @@ export interface ImportRecord { // not-wire-format: per-tab session-storage relo
   workspace_name?: string
   written_at: string
   result?: ImportRecordResult
+  /** The places to check after a lost answer, stored when Import is pressed (base Part 3, GBR2-08). */
+  places?: OutcomePlace[]
 }
 
 function storage(): Storage | null {
@@ -39,6 +43,28 @@ function storage(): Storage | null {
 }
 
 const PHASES: readonly string[] = ['previewed', 'apply_sent', 'done']
+const PLAIN_PLACES: readonly string[] = ['skills', 'mcp', 'workspaces', 'agents']
+
+// One stored place: a known code and nothing else (no item names, ids or
+// secrets, base Part 3); a team place may carry the workspace name.
+function isPlace(value: unknown): value is OutcomePlace {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const entry = value as Record<string, unknown>
+  const keys = Object.keys(entry)
+  if (entry.place === 'team') {
+    return keys.every((k) => k === 'place' || k === 'workspace') &&
+      (entry.workspace === undefined || typeof entry.workspace === 'string')
+  }
+  return keys.length === 1 && typeof entry.place === 'string' && PLAIN_PLACES.includes(entry.place)
+}
+
+// Stored places that cannot all be read are dropped as a whole, so the page
+// falls back to the generic text instead of naming half the places. An empty
+// list reads as none.
+function readPlaces(value: unknown): OutcomePlace[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || !value.every(isPlace)) return undefined
+  return value
+}
 
 export function readImportRecord(): ImportRecord | null {
   const store = storage()
@@ -60,7 +86,9 @@ export function readImportRecord(): ImportRecord | null {
     store?.removeItem(IMPORT_RECORD_KEY)
     return null
   }
-  return parsed as ImportRecord
+  const { places: storedPlaces, ...rest } = parsed
+  const places = readPlaces(storedPlaces)
+  return (places ? { ...rest, places } : rest) as ImportRecord
 }
 
 export function writeImportRecord(record: Omit<ImportRecord, 'written_at'>): void {

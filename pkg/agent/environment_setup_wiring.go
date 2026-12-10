@@ -85,7 +85,7 @@ func (al *AgentLoop) wireEnvironmentSetupDepsOn(registry *AgentRegistry, cfg *co
 		if !ok || agent == nil || agent.Tools == nil {
 			continue
 		}
-		agent.Tools.RegisterReplacing(tools.NewEnvironmentSetupTool(tools.EnvironmentSetupToolDeps{
+		setupTool := tools.NewEnvironmentSetupTool(tools.EnvironmentSetupToolDeps{
 			Home:            config.OmnipusHomeDir(),
 			AgentWorkDir:    agent.Home,
 			SetupAuthority:  coreagent.HasCrossWorkspaceSetupAuthority(agentID),
@@ -95,6 +95,14 @@ func (al *AgentLoop) wireEnvironmentSetupDepsOn(registry *AgentRegistry, cfg *co
 			AuditFailClosed: auditFailClosed,
 			PrivateEnv:      al.privateEnvForTurn,
 			Programs:        al.programsForTurn,
-		}))
+		})
+		// P8 §7.1 addendum f: the same document layout instance.go built
+		// (the packaged Python first on the child's PATH) and the per-start
+		// writer exclusion source.
+		if agent.DocumentRuntime != nil {
+			setupTool.SetDocumentRuntime(*agent.DocumentRuntime)
+		}
+		setupTool.SetDocumentWriters(al.documentWriteRoots)
+		agent.Tools.RegisterReplacing(setupTool)
 	}
 }

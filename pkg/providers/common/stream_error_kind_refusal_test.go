@@ -34,6 +34,13 @@ func TestStreamErrorKind_NumericRefusal(t *testing.T) {
 		{"400", "Invalid schema for function 'harmful_content_scan': additionalProperties must be false.", StreamErrorInvalidRequest},
 		{"400", "Invalid schema for function content_policy_check", StreamErrorInvalidRequest},
 		{"invalid_safety_identifier", "Invalid request: safety_identifier must be a string.", StreamErrorInvalidRequest},
+		// Fix round 1 (CR-1, SFH-1, PTA-1): "cannot … without violating …" is
+		// a refusal in a stream error too; "without" does not negate it.
+		{"invalid_request_error", "The request cannot be completed without violating our content policy.", StreamErrorContentPolicy},
+		{"400", "I cannot answer without violating our content policy.", StreamErrorContentPolicy},
+		// PTA-N1: a negated first match does not hide a real refusal later in
+		// the same message.
+		{"400", "Your request was not blocked by our content filter, but was flagged by our moderation system.", StreamErrorContentPolicy},
 	} {
 		if got := (&StreamProviderError{Code: tc.code, Message: tc.msg}).Kind(); got != tc.want {
 			t.Errorf("Kind(%q, %q) = %d, want %d", tc.code, tc.msg, got, tc.want)

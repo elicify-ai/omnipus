@@ -59,7 +59,7 @@ func (t *ExecTool) ChildPATH(ctx context.Context) string {
 	if t.documentRuntime != nil {
 		layout := t.turnDocumentLayout(baseDir)
 		if err := documentruntime.Ready(layout); err == nil {
-			doc = documentEnvLayer{layout: layout, ok: true}
+			doc = t.packagedWriterCheck(ctx, documentEnvLayer{layout: layout, ok: true}, nil)
 		}
 	}
 	// An unresolved runtime layer contributes nothing, exactly as in

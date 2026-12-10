@@ -637,6 +637,64 @@ func (s *ApprovalGrantStore) HasNetworkGrant(sessionID, agentID string) bool {
 	return false
 }
 
+// NetworkAllowanceEnd reports, read-only, when the agent's running network
+// allowance that covers hosts ends — for a person-facing "already allowed
+// until" sentence (P8 §5.1). It records and widens nothing. With hosts, each
+// must hold its own running named allowance (matched case-insensitively, as
+// the shell pre-flight matches them) and the earliest end wins. With none,
+// coverage is HasNetworkGrant's: the any-address allowance, else any running
+// named one, and the end is the latest of those. ok is false when nothing
+// running covers them; a zero time with ok means the allowance has no end.
+func (s *ApprovalGrantStore) NetworkAllowanceEnd(agentID string, hosts []string) (time.Time, bool) {
+	if s == nil || agentID == "" {
+		return time.Time{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.agents[agentID]
+	if a == nil {
+		return time.Time{}, false
+	}
+	if len(hosts) > 0 {
+		return s.namedNetworkEnd(a, hosts)
+	}
+	if a.hasNetwork && s.live(a.networkAny) {
+		return s.wallEnd(a.networkAny), true
+	}
+	var latest time.Duration
+	found := false
+	for _, end := range a.hosts {
+		if s.live(end) && (!found || end == noEnd || (latest != noEnd && end > latest)) {
+			latest, found = end, true
+		}
+	}
+	if !found {
+		return time.Time{}, false
+	}
+	return s.wallEnd(latest), true
+}
+
+// namedNetworkEnd is NetworkAllowanceEnd for named hosts. Caller holds s.mu.
+func (s *ApprovalGrantStore) namedNetworkEnd(a *agentAllowances, hosts []string) (time.Time, bool) {
+	earliest := noEnd
+	for _, want := range hosts {
+		end, ok := time.Duration(0), false
+		for h, e := range a.hosts {
+			if strings.EqualFold(h, want) && s.live(e) {
+				end, ok = e, true
+				break
+			}
+		}
+		if !ok {
+			return time.Time{}, false
+		}
+		if end != noEnd && (earliest == noEnd || end < earliest) {
+			earliest = end
+		}
+	}
+	return s.wallEnd(earliest), true
+}
+
 // NetworkHostsFor returns the agent's running named-address allowances.
 func (s *ApprovalGrantStore) NetworkHostsFor(sessionID, agentID string) []string {
 	if s == nil || sessionID == "" || agentID == "" {

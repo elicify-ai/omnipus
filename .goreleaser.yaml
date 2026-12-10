@@ -7,15 +7,16 @@
 # Not released: windows/amd64 (#113; Windows gets the PDF renderer zip for
 # registration), linux/{riscv64,loong64,arm,mipsle}.
 #
-# PDF renderer component (office-preview spec §10): the renderer folder is
-# built per platform by .github/workflows/office-components.yml BEFORE
-# GoReleaser runs, and arrives in build/components/
-# (scripts/office-pack/unpack-linux.sh lays out the Linux folders). It ships
-# as separate release downloads listed in checksums.txt, inside the deb/rpm
-# packages, and inside the Docker image. Every component path below is a
-# literal file or folder name, never a wildcard that could silently match
-# nothing; scripts/release/check-release-contents.sh lists what the produced
-# files really contain and fails on anything missing.
+# PDF renderer component (office-preview spec §10) and the document runtime
+# (P8 design §7): the renderer and documents folders are built per platform
+# by .github/workflows/office-components.yml BEFORE GoReleaser runs, and
+# arrive in build/components/ (scripts/office-pack/unpack-linux.sh lays out
+# the Linux folders). They ship as separate release downloads listed in
+# checksums.txt, inside the deb/rpm packages, and inside the Docker image.
+# Every component path below is a literal file or folder name, never a
+# wildcard that could silently match nothing;
+# scripts/release/check-release-contents.sh lists what the produced files
+# really contain and fails on anything missing.
 #
 # Module path is github.com/elicify-ai/omnipus (go.mod), matching the repo's
 # actual GitHub org — LDFLAGS below target that path.
@@ -118,8 +119,9 @@ dockers_v2:
       # install.sh and the deb/rpm dependencies below share;
       # scripts/check-chrome-host-libs-sync.sh).
       - scripts/office-pack/chrome-host-libs.env
-      # The PDF renderer component per image platform (Dockerfile.goreleaser
-      # copies build/components/<os>_<arch>/pdfium).
+      # The PDF renderer component and the document runtime per image
+      # platform (Dockerfile.goreleaser copies
+      # build/components/<os>_<arch>/{pdfium,documents}).
       - build/components/linux_amd64
       - build/components/linux_arm64
       # The release's own Chrome-for-Testing, staged once per platform by
@@ -203,6 +205,10 @@ nfpms:
       - src: build/components/linux_{{ .Arch }}/pdfium/
         dst: /usr/share/omnipus/pdfium
         type: tree
+      # Document runtime (P8 design §7): /usr/share/omnipus/documents.
+      - src: build/components/linux_{{ .Arch }}/documents/
+        dst: /usr/share/omnipus/documents
+        type: tree
     # The System Library list (scripts/office-pack/chrome-host-libs.env):
     # the libraries Chrome-for-Testing links against, plus fonts (founder,
     # 5 Dec 2026). The renderer needs none.
@@ -262,7 +268,8 @@ nfpms:
 
 # install.sh reads checksums.txt (GoReleaser's default name carries the
 # version, which the installer cannot know). The PDF renderer component
-# files are not GoReleaser artifacts, so each one is listed by name.
+# and document runtime files are not GoReleaser artifacts, so each one is
+# listed by name.
 checksum:
   name_template: checksums.txt
   extra_files:
@@ -271,6 +278,10 @@ checksum:
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
 
 changelog:
   sort: asc
@@ -281,13 +292,18 @@ changelog:
 
 release:
   disable: '{{ isEnvSet "NIGHTLY_BUILD" }}'
-  # The PDF renderer component, as separate downloads (spec §10).
+  # The PDF renderer component (spec §10) and the document runtime (P8),
+  # as separate downloads.
   extra_files:
     - glob: ./build/components/release/pdfium_linux_amd64.tar.gz
     - glob: ./build/components/release/pdfium_linux_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
   footer: >-
 
     ---

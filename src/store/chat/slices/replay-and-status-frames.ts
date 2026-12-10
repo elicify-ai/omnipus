@@ -53,7 +53,7 @@ import { sawReplayMessageThisTurn } from '../runtime-state'
 import { applyMessageArray, bakeToolCallsByOwner, stampToolCallOffset } from '../session'
 import { insertHistoryMessageId } from '../cursor'
 import { applyMediaFrame } from './media-frames'
-import { appendErrorNotice } from './error-notice-frames'
+import { appendSystemErrorNotice } from './error-notice-frames'
 import type { ChatMessage, ChatStore, PositionedToolCall, RateLimitEventData, SessionChatState } from '../types'
 import { recordCombinedPart } from '../history-parts'
 
@@ -992,10 +992,24 @@ function ownerAgentOf(msgs: ChatMessage[], m: ChatMessage): string | undefined {
 /**
  * #1789: the live error frame carries no entry id, so the bubble it made cannot
  * match a saved entry by id. Find it instead of adding a second copy: same code
- * (or, for an uncoded entry, an uncoded message-scoped notice — architect
- * round-5 F1) and text, in the current turn (after the last user message),
- * same agent, within a few seconds of the saved entry, and not yet stamped with
- * an id. An older replayed error with identical text stays a separate row.
+ * and text, in the current turn (after the last user message), same agent,
+ * within a few seconds of the saved entry, and not yet stamped with an id. An
+ * older replayed error with identical text stays a separate row.
+ *
+ * For an uncoded entry the live row is the centred error notice — N5 (fix
+ * round 4): the C2 branch builds `appendSystemErrorNotice` for uncoded
+ * refusals, so the adoption matches a system/error row (role system, not the
+ * retired assistant `refusalNotice` marker). The saved refusal is written WITH
+ * its agent id (`session_refusal.go::AppendSessionRefusal`) while the live
+ * frame carries none, so an UNKNOWN live owner — a fresh chat with no earlier
+ * agent-bearing row for `ownerAgentOf` to read — still adopts; a KNOWN live
+ * owner must equal the replay's agent. R4-1 (fix round 5): the candidate must
+ * also be LIVE — an uncoded row loaded from saved history (REST page or
+ * snapshot replay) carries a `historyPosition` and is the record's own
+ * persisted copy, never a live twin to adopt. A coded entry keeps the strict
+ * rule it always had: same `errorCode`, and when the frame names an agent the
+ * live card's owner must equal it (an unknown owner never matched and still
+ * does not).
  */
 function findLiveCopyOfSavedError(
   msgs: ChatMessage[], display: string, code: string | undefined,
@@ -1003,11 +1017,14 @@ function findLiveCopyOfSavedError(
 ): ChatMessage | undefined {
   let lastUser = -1
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break }
-  return msgs.slice(lastUser + 1).find((m) =>
-    m.status === 'error' && !m.errorEntryId && m.content === display
-    && (code ? m.errorCode === code : !m.errorCode && !!m.refusalNotice)
-    && (!agentId || ownerAgentOf(msgs, m) === agentId)
-    && isSameMoment(m.timestamp, timestamp))
+  return msgs.slice(lastUser + 1).find((m) => {
+    if (m.status !== 'error' || m.errorEntryId || m.content !== display) return false
+    if (code) return m.errorCode === code && (!agentId || ownerAgentOf(msgs, m) === agentId) && isSameMoment(m.timestamp, timestamp)
+    return !m.errorCode && m.role === 'system' && !m.historyPosition && (() => {
+      const owner = ownerAgentOf(msgs, m)
+      return !agentId || !owner || owner === agentId
+    })() && isSameMoment(m.timestamp, timestamp)
+  })
 }
 /** #1789: a live bubble and a saved entry describe one event only if their times are close. */
 const SAME_EVENT_WINDOW_MS = 15_000
@@ -1044,10 +1061,14 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
             // Dedup: if a bubble carrying this entry_id is already in the
             // bucket (live path stamped it on the same error, or a
             // reconnect re-replayed the same window), no-op. This is the
-            // symmetric half of the live `case 'error'` dedup.
+            // symmetric half of the live `case 'error'` dedup. R4-1 (fix
+            // round 5): a row whose own id IS the entry id — a REST-loaded
+            // persisted copy of that exact record — is already shown too;
+            // adopting any other row for it would let two rows claim one
+            // record.
             if (replayEntryId) {
               const alreadyRendered = getMessages(b).some(
-                (m) => m.errorEntryId === replayEntryId,
+                (m) => m.errorEntryId === replayEntryId || m.id === replayEntryId,
               )
               if (alreadyRendered) return {}
               const live = findLiveCopyOfSavedError(getMessages(b), replayDisplay, replayLlmError?.code, frame.agent_id, frame.timestamp)
@@ -1061,8 +1082,12 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
               // notice, such as the refusal of one task-chat message — never a
               // turn's end. It stays its own row: it never relabels, empties or
               // closes the assistant answer before it, and its entry id dedups
-              // a re-replay.
-              if (!replayLlmError) return appendErrorNotice(b, replayDisplay, undefined, replayEntryId, undefined)
+              // a re-replay. N4 (fix round 3): the row carries the record's
+              // persisted shape — role "system", status "error" — so live,
+              // socket-snapshot reload and REST history all draw the same
+              // centred error notice through one renderer, not an unmarked
+              // assistant bubble.
+              if (!replayLlmError) return appendSystemErrorNotice(b, replayDisplay, replayEntryId)
             }
             // Coalesce into the trailing streaming assistant bubble when
             // one exists. The live path closes the bubble via the C8 union

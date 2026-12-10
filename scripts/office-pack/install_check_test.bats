@@ -57,6 +57,14 @@ fi
 mkdir -p "$bin" "$root"
 cp "$FAKE_OMNIPUS" "$bin/omnipus"
 chmod +x "$bin/omnipus"
+# P8 document runtime: always installed (no opt-out), placed only after the
+# checksum check above, like the real installer. Fakes only the two entries
+# install-check.sh looks for: a manifest file and an executable bin/python3
+# (an empty shell script, never a real Python).
+mkdir -p "$root/documents/bin"
+echo '{}' > "$root/documents/manifest.json"
+printf '#!/bin/sh\n' > "$root/documents/bin/python3"
+chmod +x "$root/documents/bin/python3"
 if [ "$with_renderer" = 1 ]; then
   mkdir -p "$root/pdfium"
   echo '{}' > "$root/pdfium/manifest.json"
@@ -80,6 +88,16 @@ STUB
 import os, sys
 if os.environ.get("PLANT_MOVE_PDFIUM") == "1":
     os.rename(sys.argv[1], sys.argv[1] + ".moved-away")
+sys.exit(0)
+STUB
+
+  # Stub P8 smoke (tests/p8/test_native_packaging.py): passes, like the
+  # renderer-smoke.py stub. It fakes the whole document-runtime smoke; that
+  # smoke is not what these rows test (they test the doctor step).
+  mkdir -p "$REPO/tests/p8"
+  cat > "$REPO/tests/p8/test_native_packaging.py" <<'STUB'
+#!/usr/bin/env python3
+import sys
 sys.exit(0)
 STUB
 

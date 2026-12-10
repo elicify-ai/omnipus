@@ -68,7 +68,7 @@ func TestPackagesB2PreviewAndApplyOrder(t *testing.T) {
 	require.Len(t, imports, 1, "B2A-12: one audit entry for the whole import")
 	require.Equal(t, staging, imports[0].fields["staging_id"], "the audit entry names the import's staging")
 	require.Equal(t, "3", imports[0].fields["agent_count"], "B2A-12: the entry carries agent_count 3")
-	b2SettledStaging(t, api.homePath, staging)
+	requireRetainedStaging(t, api.homePath, staging)
 }
 
 // B2A-11: name Z with every suffix up to (imported 99) taken. The refusal comes

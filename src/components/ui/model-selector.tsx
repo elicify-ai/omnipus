@@ -210,6 +210,16 @@ interface ModelSelectorProps {
    * falls back to marking the slug wherever it appears.
    */
   defaultProvider?: string | null
+  /**
+   * #2062 (visual audit F14): the list popup's minimum width.
+   * - `'default'` — at least 18rem (U7-1), the trigger width if wider.
+   * - `'wide'` — at least 28rem, the trigger width if wider. The chat
+   *   composer's picker sits on a 160 px trigger with long `vendor/model`
+   *   ids; at 18rem most of them were cut at their start (U8-B).
+   * Both are capped at the free viewport width, so on a narrow screen the
+   * U8-B start cut stays the last resort.
+   */
+  popoverWidth?: 'default' | 'wide'
 }
 
 /** One rendered line of catalog mode: a vendor heading or a pickable model. */
@@ -232,7 +242,7 @@ const CATALOG_ROW_HEIGHT = 32
  */
 const CATALOG_TOUCH_ROW_HEIGHT = 44
 
-export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider }: ModelSelectorProps) {
+export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -399,6 +409,38 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // A pointer change (a tablet's keyboard cover) changes the slot size; the
   // virtualiser caches row sizes, so it re-measures.
   React.useEffect(() => { catalogVirtualizer.measure() }, [catalogRowHeight, catalogVirtualizer])
+
+  // #2062 (visual audit F14): the list opens on the current model. Each time
+  // the popup opens, the chosen row is brought into view once — rows are
+  // sorted, so the current model was often below the fold, its tick unseen.
+  // Runs after every render while open until it has scrolled, because the
+  // rows can arrive after the list element mounts (catalogue still loading).
+  // A virtualised catalogue keeps only a window of rows in the DOM, so there
+  // the virtualiser scrolls to the row's index instead.
+  const scrolledToChosenRef = React.useRef(false)
+  React.useEffect(() => {
+    if (!open) {
+      scrolledToChosenRef.current = false
+      return
+    }
+    if (scrolledToChosenRef.current || !catalogListElement || value === '') return
+    if (virtualiseCatalog) {
+      const index = visibleCatalogRows.findIndex((row) =>
+        row.kind === 'model'
+        && row.model.id === value
+        && (valueProvider === undefined || valueProvider === row.providerId))
+      if (index >= 0) {
+        catalogVirtualizer.scrollToIndex(index, { align: 'center' })
+        scrolledToChosenRef.current = true
+      }
+      return
+    }
+    const chosenRow = catalogListElement.querySelector<HTMLElement>('[cmdk-item][data-chosen]')
+    if (chosenRow) {
+      chosenRow.scrollIntoView({ block: 'center' })
+      scrolledToChosenRef.current = true
+    }
+  })
 
   // Loading / error catalogue states pre-empt every other render path below.
   // A providers fetch that is still in flight, or has failed outright, must
@@ -934,7 +976,10 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
         // which left this popup at the primitive's narrow default width.
         // U7-1: at least 18rem (the agent form's trigger is ~110 px at 390),
         // the trigger width if wider, capped at the free viewport width.
-        className="w-[max(18rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0"
+        // #2062: `popoverWidth="wide"` raises the floor to 28rem (see the prop).
+        className={popoverWidth === 'wide'
+          ? 'w-[max(28rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0'
+          : 'w-[max(18rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0'}
         align="start"
         // WAI-ARIA Combobox Pattern 1.2 (WCAG 1.3.1, 2.4.6, 4.1.2):
         // the trigger above carries `role="combobox"` + `aria-expanded`

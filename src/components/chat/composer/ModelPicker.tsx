@@ -284,6 +284,9 @@ export function ModelPicker({
         placeholder={activeAgentModel ?? 'Select a model…'}
         providerGroups={providerGroups}
         triggerTestId="composer-model-selector"
+        // #2062 (visual audit F14): a 28rem list so long vendor/model ids
+        // read in full instead of being cut at their start.
+        popoverWidth="wide"
         constrainToCatalog
         emptyCatalogHint="Connect a provider to pick a model"
         open={modelSelectorOpen}

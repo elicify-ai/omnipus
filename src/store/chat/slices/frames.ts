@@ -44,7 +44,7 @@ import { refreshRosterAfterAgentMutation } from '../agentMutationRefresh'
 import { handleFirstSendFrame } from './first-send-frames'
 import { findFirstSendMessage } from '../first-send'
 import { bindUnboundQueueItems } from '../queue-target'
-import { appendErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
+import { appendErrorNotice, appendSystemErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
 import { recordCombinedPart, singlePart } from '../history-parts'
 import { isTokenAfterStop, recordAppliedToken, settleCancelAck } from '../stop-checkpoint'
 
@@ -1879,9 +1879,22 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // (replay-and-status-frames.ts, findLiveCopyOfSavedError). An error frame
             // without client_message_id keeps today's full turn-ending
             // behaviour below.
+            // N5 (fix round 4, founder Q21 A): an uncoded refusal is saved —
+            // and re-delivered — as a system/error record (the task-chat
+            // refusal, ws_task_chat_refusal.go::refuseTaskChat) or shown
+            // from saved history as the centred red notice, so the live row
+            // must be that shape too: appendSystemErrorNotice, not an
+            // assistant refusal bubble that renders unmarked. A coded
+            // message-scoped refusal keeps the assistant error card with its
+            // "Technical details" disclosure. The replay of a later
+            // re-delivery adopts this uncoded system row through
+            // findLiveCopyOfSavedError (role system, status error, no
+            // errorEntryId yet — the live frame carries no entry id).
             if (frameSessionId && frame.client_message_id && !frame.first_message_error) {
               const refusalSid = frameSessionId
-              withBucket(refusalSid, (b) => appendErrorNotice(b, llmError ? translatedMessage : safeMessage, llmError, errorEntryId, errorDetail))
+              withBucket(refusalSid, (b) => llmError
+                ? appendErrorNotice(b, translatedMessage, llmError, errorEntryId, errorDetail)
+                : appendSystemErrorNotice(b, safeMessage, errorEntryId))
               logDiagnostic('chatMessageScopedRefusal', { sessionId: refusalSid })
               break
             }
@@ -2273,7 +2286,24 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                   draft.isStreaming = true
                 }
                 if (!existingTC || existingTC.status === 'running') {
-                  draft.toolCalls[frame.call_id] = { id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running' }
+                  // R4 (fix round 2): a call replayed from saved history
+                  // carries its source record's provenance — savedFromHistory
+                  // whenever the carrier names a history origin (this frame
+                  // exists because a record was persisted), savedAt only when
+                  // that origin carries the record's write time. A saved
+                  // carrier without a readable time anchors the finished
+                  // window as already expired — never the wall clock, never a
+                  // neighbouring record's time. Live frames have no
+                  // history_origin and stay unmarked (first-observation
+                  // anchor, as before). The result frame only mutates fields,
+                  // so the stamp survives it.
+                  const origin = frame.history_origin
+                  draft.toolCalls[frame.call_id] = {
+                    id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
+                    ...(origin
+                      ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
+                      : {}),
+                  }
                 }
                 if (!orderHasCall && !alreadyBaked) draft.toolCallOrder.push(frame.call_id)
                 if (existingSnapshot === undefined && !alreadyBaked) {

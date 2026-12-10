@@ -62,11 +62,13 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/notifications/
 /api/v1/onboarding/complete
 /api/v1/onboarding/probe-provider
+/api/v1/packages/catalog
 /api/v1/packages/export
 /api/v1/packages/export/plan
 /api/v1/packages/export/plan/
 /api/v1/packages/import
 /api/v1/packages/import/
+/api/v1/packages/imports
 /api/v1/performance
 /api/v1/performance/max-tool-iterations/preview
 /api/v1/plans

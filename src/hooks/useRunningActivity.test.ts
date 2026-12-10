@@ -1314,3 +1314,146 @@ describe('useRunningActivity — elapsed time survives hook unmount+remount (rou
     client.clear()
   })
 })
+
+// P6 F-c D3/D4 T3: oracles are Unix-second arithmetic from DECISION-fc.md,
+// not observations of trackDurationMs. Each case owns a different session id
+// because the real hook's first-seen map survives between mounts.
+describe('useRunningActivity — F-c wire startedAt', () => {
+  const T = Date.parse('2026-12-05T12:00:00.000Z')
+  let client: QueryClient
+  let dispose: () => void
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T)
+    client = makeClient()
+    dispose = () => {}
+  })
+
+  afterEach(() => {
+    dispose()
+    client.clear()
+    vi.useRealTimers()
+  })
+
+  function renderActivity() {
+    const view = renderHook(() => useRunningActivity(), { wrapper: makeWrapper(client) })
+    dispose = view.unmount
+    return view.result
+  }
+
+  it('shows 90 seconds on the first render and 91 seconds after one tick from the dispatch start', async () => {
+    const sessionId = 'fc-start-first-render'
+    act(() => {
+      useChatStore.setState({
+        toolCalls: {
+          fc_dispatch: makeBashDispatchCall({
+            id: 'fc_dispatch',
+            result: JSON.stringify({ sessionId, status: 'running', startedAt: T / 1000 - 90 }),
+          }),
+        },
+      })
+    })
+    const result = renderActivity()
+
+    // Deliberately no waitFor, tick or microtask flush before this assertion:
+    // the real start must be used on the very first render.
+    expect(result.current.running).toHaveLength(1)
+    expect(result.current.running[0], 'D4 T3: now minus (now−90s) is exactly 90,000ms immediately').toMatchObject({
+      kind: 'bash', key: sessionId, status: 'running', durationMs: 90_000,
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.running[0].durationMs, 'one second later is 91,000ms, not a new first-seen timer').toBe(91_000)
+  })
+
+  it('keeps the first-seen fallback when a legacy result has no startedAt', async () => {
+    const sessionId = 'fc-start-legacy-fallback'
+    act(() => {
+      useChatStore.setState({
+        toolCalls: {
+          fc_legacy: makeBashDispatchCall({
+            id: 'fc_legacy',
+            result: JSON.stringify({ sessionId, status: 'running' }),
+          }),
+        },
+      })
+    })
+    const result = renderActivity()
+    expect(result.current.running).toHaveLength(1)
+    expect(result.current.running[0]).toMatchObject({ kind: 'bash', key: sessionId, durationMs: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.running[0].durationMs, 'D3 keeps the legacy first-seen clock').toBe(1000)
+  })
+
+  it('re-anchors a poll-only first view when the dispatch page arrives and freezes from that corrected start', async () => {
+    const sessionId = 'fc-start-late-dispatch'
+    const poll = makeBashSessionActionCall('poll', {
+      id: 'fc_poll_only',
+      params: { action: 'poll', session_id: sessionId },
+      result: JSON.stringify({ sessionId, status: 'running' }),
+    })
+    act(() => { useChatStore.setState({ toolCalls: { fc_poll_only: poll } }) })
+    const result = renderActivity()
+    expect(result.current.running).toHaveLength(1)
+    expect(result.current.running[0]).toMatchObject({ key: sessionId, durationMs: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.running[0].durationMs).toBe(1000)
+
+    // The older dispatch loads into baked history; the later live poll is
+    // still present. The late page must overwrite the existing first-seen
+    // stamp, not just fill a missing entry or rely on object iteration order.
+    act(() => {
+      useChatStore.setState({
+        messages: [makeAssistantMessage({
+          id: 'fc_dispatch_page',
+          tool_calls: [makeBashDispatchCall({
+            id: 'fc_older_dispatch',
+            result: JSON.stringify({ sessionId, status: 'running', startedAt: T / 1000 - 90 }),
+          })],
+        })],
+      })
+    })
+    expect(result.current.running).toHaveLength(1)
+    expect(result.current.running[0].durationMs, 'D3 overwrites the poll-only stamp: 90s before T plus one elapsed tick').toBe(91_000)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.running[0].durationMs).toBe(92_000)
+
+    act(() => {
+      useChatStore.setState({
+        toolCalls: {
+          fc_poll_done: makeBashSessionActionCall('poll', {
+            id: 'fc_poll_done',
+            params: { action: 'poll', session_id: sessionId },
+            result: JSON.stringify({ sessionId, status: 'done' }),
+          }),
+        },
+      })
+    })
+    expect(result.current.running).toEqual([])
+    expect(result.current.recentlyFinished).toHaveLength(1)
+    expect(result.current.recentlyFinished[0], 'D3: the finished-freeze path must use the overwritten real-start stamp').toMatchObject({
+      key: sessionId, status: 'success', durationMs: 92_000,
+    })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.recentlyFinished[0].durationMs).toBe(92_000)
+  })
+
+  it('clamps a future server start to zero instead of going negative or starting a new local clock', async () => {
+    const sessionId = 'fc-start-clock-skew'
+    act(() => {
+      useChatStore.setState({
+        toolCalls: {
+          fc_future: makeBashDispatchCall({
+            id: 'fc_future',
+            result: { sessionId, status: 'running', startedAt: T / 1000 + 90 },
+          }),
+        },
+      })
+    })
+    const result = renderActivity()
+    expect(result.current.running).toHaveLength(1)
+    expect(result.current.running[0]).toMatchObject({ key: sessionId, durationMs: 0 })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(result.current.running[0].durationMs, 'D3 max(0, now−start): the server start is still 89 seconds in the future').toBe(0)
+  })
+})

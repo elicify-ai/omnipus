@@ -9,19 +9,31 @@ import { ImportWizard } from '@/components/export-import/ImportWizard'
 
 // /export-import — the Export & Import page (epic #1094 slice B1, issue
 // #1967). The URL state is the validated search of the spec's "Address
-// (URL) state" table: wizard, step, scope, preselect, plan_id, staging_id.
+// (URL) state" table: wizard, step, scope, preselect, mode, plan_id, staging_id.
 // Unknown or invalid values drop per the table, never to an error screen.
 // The page is offered only when the gateway reported the self-hosted
 // (local) identity mode; anything else, including not yet known, shows the
 // unavailable notice and sends no package request.
 
+// The four scopes of the contract (base r7 S12); `workspace` is a label the
+// server treats as `pick`.
+const SCOPES = ['agents', 'pick', 'workspace', 'everything'] as const
+export type ExportImportScope = (typeof SCOPES)[number] // not-wire-format: address value only
+
 export interface ExportImportSearch { // not-wire-format: validated address search of the /export-import page, never sent
   wizard?: 'export' | 'import'
   step?: string
-  scope?: 'agents'
+  scope?: ExportImportScope
   preselect?: string
+  // Import only: Replace pre-chosen on the Mode step (founder Q126 B,
+  // R-B7-13). A front-end default; the server default stays `new`.
+  mode?: 'replace'
   plan_id?: string
   staging_id?: string
+}
+
+function isScope(value: unknown): value is ExportImportScope {
+  return typeof value === 'string' && (SCOPES as readonly string[]).includes(value)
 }
 
 const STEPS = {
@@ -43,10 +55,13 @@ export function validateExportImportSearch(search: Record<string, unknown>): Exp
       out.step = typeof search.step === 'string' && steps.includes(search.step) ? search.step : steps[0]
     }
   }
-  // B1 knows one scope; any other value (a later slice's scope) is read as agents.
-  if (search.scope !== undefined) out.scope = 'agents'
+  // The four contract scopes are kept (base r7 S12, B7U-11); any other value
+  // is read as agents, as in B1.
+  if (search.scope !== undefined) out.scope = isScope(search.scope) ? search.scope : 'agents'
   // A malformed preselect is kept: the Choose step explains why nothing is chosen.
   if (typeof search.preselect === 'string') out.preselect = search.preselect
+  // Only `replace`, and only on the import wizard; anything else is dropped.
+  if (wizard === 'import' && search.mode === 'replace') out.mode = 'replace'
   const planId = nonEmpty(search.plan_id)
   if (planId) out.plan_id = planId
   const stagingId = nonEmpty(search.staging_id)

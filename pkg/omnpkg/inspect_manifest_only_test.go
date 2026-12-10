@@ -56,7 +56,8 @@ func TestInspect_ManifestOnly(t *testing.T) {
 	})
 
 	t.Run("BDD newer package refused offline by inspect", func(t *testing.T) {
-		pkg := manifestWithVersion(t, omnpkg.FormatVersion+1, true)
+		// Re-pointed at the format-3 switch (I20): newest readable + 1.
+		pkg := manifestWithVersion(t, omnpkg.FormatVersionItems+1, true)
 		_, err := omnpkg.Inspect(bytes.NewReader(pkg))
 		wantCode(t, err, omnpkg.CodePackageTooNew)
 	})

@@ -9,7 +9,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }))
+const { addToast, onReviewCatalogInstall } = vi.hoisted(() => ({
+  addToast: vi.fn(),
+  // C-13 / FR-042: catalog Install hands off to the page's install review.
+  onReviewCatalogInstall: vi.fn(),
+}))
 vi.mock('@/store/ui', () => ({ useUiStore: () => ({ addToast }) }))
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -67,7 +71,7 @@ afterEach(() => {
 })
 
 function renderBrowser() {
-  render(<QueryClientProvider client={client}><SkillBrowser open onOpenChange={vi.fn()} /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><SkillBrowser open onOpenChange={vi.fn()} onReviewCatalogInstall={onReviewCatalogInstall} /></QueryClientProvider>)
 }
 
 async function chooseSlug(slug = 'web-search', changed = true) {
@@ -88,71 +92,59 @@ async function confirmation(slug: string) {
   return screen
 }
 
-function requestBody(index: number) {
-  const [url, init] = network.mock.calls[index]
-  expect(String(url)).toBe('/api/v1/skills/install')
-  expect(init?.method).toBe('POST')
-  return JSON.parse(String(init?.body))
-}
-
 describe('SkillBrowser — local changes confirmation, r15 S-9.3', () => {
-  it('known local changes: Cancel closes the exact question without any install request', async () => {
-    const user = await chooseSlug('web-search')
-    const dialog = await confirmation('web-search')
+  // Re-aimed to the spec (old: the browser's own local-changes question on a
+  // direct slug install): FR-042 (spec :3143) routes EVERY catalog install
+  // through the staged review (C-13), where the replacement facts
+  // (has_local_changes_to_replace, spec C-13 table) and the consent live.
+  // As strict as before: the installed-with-local-changes row hands off with
+  // exact arguments and the browser itself sends no install request, shows
+  // no replace question and touches no file install.
+  it('known local changes: Install hands off to the review — the browser sends no install request and asks nothing itself', async () => {
+    await chooseSlug('web-search')
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '2.0.0')
     expect(network).not.toHaveBeenCalled()
-    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByText(question('web-search'), { exact: true })).not.toBeInTheDocument())
-    expect(network).not.toHaveBeenCalled()
+    expect(screen.queryByText(question('web-search'), { exact: true })).not.toBeInTheDocument()
     expect(installSkillFromFile).not.toHaveBeenCalled()
-    expect(screen.getByTestId('skill-install-web-search')).toBeEnabled()
   })
 
-  it('known local changes: Replace submits once with the reviewed revision and explicit consent', async () => {
-    const user = await chooseSlug('pdf-reader')
-    const dialog = await confirmation('pdf-reader')
+  // Re-aimed to the spec (old: Replace submitted the exact consented body
+  // {slug, version, revision, replace_local_changes}): FR-042/C-13 move that
+  // consent into the review; at the browser unit the strict pin is the exact
+  // handoff for a clean installed row and zero direct install traffic.
+  it('clean installed row: Install hands off with slug and version — no direct POST, no success toast', async () => {
+    await chooseSlug('pdf-reader', false)
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('pdf-reader', '2.0.0')
     expect(network).not.toHaveBeenCalled()
-    await user.click(dialog.getByRole('button', { name: 'Replace' }))
-    await waitFor(() => expect(network).toHaveBeenCalledTimes(1))
-    expect(requestBody(0)).toEqual({ slug: 'pdf-reader', version: '2.0.0', revision, replace_local_changes: true })
-    expect(await screen.findByText('Installed', { exact: true })).toBeInTheDocument()
-    expect(screen.queryByText(question('pdf-reader'), { exact: true })).not.toBeInTheDocument()
-    expect(addToast).toHaveBeenCalledExactlyOnceWith({ message: 'Skill "pdf-reader" installed successfully.', variant: 'success' })
-  })
-
-  it.each(['Cancel', 'Replace'] as const)('a real LOCAL_CHANGES_CONFIRMATION_REQUIRED 409 waits for %s before retrying', async (action) => {
-    network.mockResolvedValueOnce(response({ code: confirmationCode, error: refusal('web-search') }, 409))
-    const user = await chooseSlug('web-search', false) // read looked clean; the server found an outside edit.
-    const dialog = await confirmation('web-search')
-    expect(network).toHaveBeenCalledTimes(1)
-    expect(requestBody(0)).toEqual({ slug: 'web-search', version: '2.0.0', revision })
     expect(addToast).not.toHaveBeenCalled()
-    await user.click(dialog.getByRole('button', { name: action }))
-    await waitFor(() => expect(screen.queryByText(question('web-search'), { exact: true })).not.toBeInTheDocument())
-    if (action === 'Cancel') {
-      expect(network).toHaveBeenCalledTimes(1)
-      expect(screen.getByTestId('skill-install-web-search')).toBeEnabled()
-      expect(addToast).not.toHaveBeenCalled()
-    } else {
-      await waitFor(() => expect(network).toHaveBeenCalledTimes(2))
-      expect(requestBody(1)).toEqual({ slug: 'web-search', version: '2.0.0', revision, replace_local_changes: true })
-      expect(await screen.findByText('Installed', { exact: true })).toBeInTheDocument()
-      expect(addToast).toHaveBeenCalledExactlyOnceWith({ message: 'Skill "web-search" installed successfully.', variant: 'success' })
-    }
   })
 
-  it('a different coded 409 is an error, not permission to offer replacement', async () => {
+  // Re-aimed to the spec (old: a real LOCAL_CHANGES_CONFIRMATION_REQUIRED
+  // 409 from the direct install waited for Cancel/Replace and retried with
+  // replace_local_changes:true): FR-042/C-13 remove the direct install, so
+  // that 409 is unreachable from the browser. The strict equivalent: no
+  // request leaves the browser at all, in either installed state, and the
+  // handoff still happens with exact arguments.
+  it.each(['with known local changes', 'looking clean'] as const)('a LOCAL_CHANGES_CONFIRMATION_REQUIRED 409 is unreachable from the browser (%s): no request, handoff only', async (state) => {
+    network.mockResolvedValueOnce(response({ code: confirmationCode, error: refusal('web-search') }, 409))
+    await chooseSlug('web-search', state === 'with known local changes')
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('web-search', '2.0.0')
+    expect(network).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
+  })
+
+  // Re-aimed to the spec (old: the exact BUILTIN_NAME_RESERVED toast from a
+  // direct install, r15 §5.10): that refusal belonged to an install the
+  // browser no longer sends; the reserved-name outcome is a review/publish
+  // concern now (C-13). Strict browser pin: zero requests, no toast, exact
+  // handoff.
+  it('a reserved built-in name cannot be refused from the browser: Install sends nothing and hands off', async () => {
     const message = "'plan' is the name of a built-in skill and cannot be used for another skill. Choose a different name."
     network.mockResolvedValueOnce(response({ code: 'BUILTIN_NAME_RESERVED', error: message }, 409))
     await chooseSlug('plan', false)
-    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1))
-    expect(network).toHaveBeenCalledTimes(1)
-    expect(requestBody(0)).toEqual({ slug: 'plan', version: '2.0.0', revision })
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(screen.getByTestId('skill-install-plan')).toBeEnabled()
-    // §5.10: the coded refusal must keep its exact remedy, not a generic 409.
-    expect(addToast).toHaveBeenCalledExactlyOnceWith({
-      message: `Failed to install "plan": ${message}`, variant: 'error',
-    })
+    expect(onReviewCatalogInstall).toHaveBeenCalledExactlyOnceWith('plan', '2.0.0')
+    expect(network).not.toHaveBeenCalled()
+    expect(addToast).not.toHaveBeenCalled()
   })
 
   it.each(['Cancel', 'Replace'] as const)('file reinstall: local-change question requires %s after package review', async (action) => {

@@ -2,9 +2,10 @@
 // "What the model sees" and the row's own save status (C-16).
 
 import type { ReactNode } from 'react'
-import { CaretDown, SealCheck } from '@phosphor-icons/react'
+import { CaretDown, Lock, SealCheck } from '@phosphor-icons/react'
 import { formatRelative } from '@/lib/formatRelative'
 import type { ModelVisibility, ToolPolicy } from '@/lib/api/generated/openapi-types'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { TextToggle } from '@/components/ui/text-toggle'
 import {
@@ -81,13 +82,22 @@ function PhoneLabel({ children }: { children: string }) {
 }
 
 /**
- * A skill row's facts: Verified or Unverified (S-34, C-5), when it was last used
- * (ADR-072 D3.1) and, at Full, what it costs (C-14, D18 rows 1-5).
+ * A skill row's facts: the "Built-in · read-only" badge, Verified or Unverified
+ * (S-34, C-5), the version chip and "by {author}" (founder Q2 A, 2026-12-05),
+ * when it was last used (ADR-072 D3.1) and, at Full, what it costs (C-14, D18
+ * rows 1-5).
  */
 function SkillFacts({ facts, sizeShown }: { facts: NonNullable<CatalogItem['skill']>; sizeShown: boolean }) {
   return (
     <>
       {/* The spaces keep each fact a separate word in the row's text. */}
+      {' '}
+      {facts.builtin && (
+        <Badge variant="muted" title="Built-in skills update with Omnipus and cannot be removed">
+          <Lock size={12} weight="bold" aria-hidden="true" />
+          Built-in · read-only
+        </Badge>
+      )}
       {' '}
       {facts.verified ? (
         <span className={`inline-flex items-center gap-[var(--space-1)] ${FACT_CLASS}`}>
@@ -98,6 +108,12 @@ function SkillFacts({ facts, sizeShown }: { facts: NonNullable<CatalogItem['skil
         // V-7: an unverified skill says so in words, not only by a missing mark.
         <span className={FACT_CLASS}>Unverified</span>
       )}
+      {' '}
+      {facts.version && (
+        <Badge variant="outline" className="font-mono">{`v${facts.version}`}</Badge>
+      )}
+      {' '}
+      {facts.author && <span className={FACT_CLASS}>{`by ${facts.author}`}</span>}
       {' '}
       <span className={FACT_CLASS}>
         {facts.lastInvoked ? `Last used ${formatRelative(facts.lastInvoked)}` : 'Never used'}

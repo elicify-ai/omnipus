@@ -1,0 +1,5 @@
+#!/bin/sh
+# P8 test fixture (design section 7): a stand-in for the packaged document
+# Python. It is NOT an interpreter; any attempt to run it fails loudly.
+echo "omnipus P8 fixture: bin/python3 is a stub, not a real Python" >&2
+exit 97

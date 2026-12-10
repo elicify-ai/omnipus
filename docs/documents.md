@@ -475,3 +475,62 @@ four separate document skills earlier versions shipped (`elicify-docx`,
 with Python libraries, checks the package structure with the bundled inspector
 scripts, and uses `preview_document` to look at the result. Excel formulas are
 not recalculated by Omnipus: they calculate when the workbook is opened.
+
+### What the skill needs, and how it gets installed
+
+The skill runs on its own Python with five document libraries: python-docx
+1.2.0 (Word), openpyxl 3.1.5 (Excel), python-pptx 1.0.2 (PowerPoint),
+reportlab 5.0.1 (creating PDFs) and pypdf 6.19.0 (reading and editing PDFs),
+plus one font family, DejaVu Sans, for text in any script. It needs no Node
+and no LibreOffice. Omnipus ships all of this as one component, the
+*document runtime*, installed together with Omnipus:
+
+| How you installed Omnipus | Document runtime |
+|---|---|
+| One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
+| `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
+| Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default, also with Auto-approve on. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+
+The document runtime is a separate download in each release,
+`documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
+listed in the release's `checksums.txt`; the installer refuses the whole
+install when its checksum does not match. Inside, `licenses/` holds the
+licence of the Python, of the libraries compiled into it (such as OpenSSL
+and SQLite), of every Python library and of the font. On Linux the
+libraries need glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8 and
+later).
+
+Agents can read and run the document runtime but never change it: Omnipus
+checks the folder's fingerprints before using it, and does not use it at all
+while any agent has write access to that folder.
+
+When Omnipus starts and finds the document runtime damaged, or in a folder an
+agent can write, it does not use it, and says why in its log and in the
+normal results of `bash` commands and of `environment_setup` starts and
+completions, for example "Document Python is damaged (…); disabled". A call
+refused before those results (for example by a command rule) returns only its
+own refusal reason. A runtime that is simply not installed gives no such
+message.
+
+While the document runtime is in use, its folder comes first on the command
+path of every agent's `bash` commands and `environment_setup` runs: `python3`
+and `python` mean its Python 3.12 with the five libraries above, not a Python
+installed on your computer. Its folder is read-only to agents; never install
+into it. An agent that needs more Python packages runs one `environment_setup`
+run in workspace scope with this script:
+
+```sh
+python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"
+```
+
+The environment lives inside the run's own install folder
+(`$OMNIPUS_ENV_PREFIX`, the only place a setup run may write), and
+`--system-site-packages` keeps the five document libraries visible in it. The
+run prints that environment's interpreter; the agent then calls that printed
+path in full for the steps that need the new package. Installing from PyPI
+needs the two package hosts on the proxy list, as described above.
+
+If Omnipus reports the document runtime as disabled, an environment built from
+it is unusable too: do not run its interpreter by full path until the document
+runtime is in use again.

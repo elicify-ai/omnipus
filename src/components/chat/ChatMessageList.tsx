@@ -10,7 +10,7 @@ import { ROOMS_ENABLED } from '@/lib/featureSwitches'
 import { collectPairedReplyToIds } from './participantLabel'
 import { useChatDelegationEvents } from './useChatDelegationEvents'
 import { delegationEventsAtEnd, splitAnchoredDelegationEvents } from '@/lib/delegationEventPlacement'
-import { DelegationEventLineList } from './DelegationEventLine'
+import { DelegationEventLineColumn } from './DelegationEventLine'
 import { RoomTrafficMessage } from './RoomTrafficEntry'
 import { JudgeVerdictThreadCard } from './JudgeVerdictThreadCard'
 import { SystemMessage, VirtualSystemMessageRow } from './SystemMessageRows'
@@ -198,14 +198,14 @@ function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: {
           return (
             <div key={historyRowKey(msg)} data-history-position={msg.historyPosition} data-history-anchor={msg.historyPosition ?? `live:${msg.id}`}>
               {row}
-              <DelegationEventLineList events={trailing} />
+              <DelegationEventLineColumn events={trailing} />
             </div>
           )
         })}
         </div>
         {room?.tail}
         <HistoryBoundary action="newer" average={viewport.average} />
-        {!viewport.historical && <DelegationEventLineList events={delegationEventsAtEnd(delegationEvents, messageIds)} />}
+        {!viewport.historical && <DelegationEventLineColumn events={delegationEventsAtEnd(delegationEvents, messageIds)} />}
         <FloatingReturnToLatest />
       </div>
     </div>
@@ -441,7 +441,7 @@ function VirtualizedMessageListInner({
                   ref={virtualizer.measureElement}
                 >
                   {rowForMessage(msg)}
-                  <DelegationEventLineList
+                  <DelegationEventLineColumn
                     events={delegationEventsOutsideRow(delegationEvents, msg)}
                   />
                 </div>
@@ -477,7 +477,7 @@ function VirtualizedMessageListInner({
         )}
         {room?.tail}
         <HistoryBoundary action="newer" average={viewport.average} />
-        {!viewport.historical && <DelegationEventLineList events={delegationEventsAtEnd(delegationEvents, messageIds)} />}
+        {!viewport.historical && <DelegationEventLineColumn events={delegationEventsAtEnd(delegationEvents, messageIds)} />}
         <FloatingReturnToLatest />
       </div>
     </ThreadPrimitive.Viewport>

@@ -4,7 +4,9 @@ description: >
   of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a
   and B2). The import failed partway and Omnipus undid it: every agent the
   import had added is removed again, newest first, together with the work
-  made with it in the meantime. import_rolled_back means nothing is left;
+  made with it in the meantime. import_rolled_back means the undo finished;
+  its leftovers can only name unverified_addition and unverified_item
+  entries, which are kept on purpose (CA ruling 78).
   import_rollback_incomplete means some items could not be removed and are
   named in leftovers (failed_step and agent_id say where the undo stopped).
   The staged upload stays until it expires or is cancelled.
@@ -28,17 +30,68 @@ properties:
   leftovers:
     type: array
     description: >
-      import_rollback_incomplete only. What could not be removed: team_entry,
-      delegation_edges, pending_record or agent_folder (names, never values).
+      What could not be removed or was kept on purpose. On
+      import_rollback_incomplete: team_entry, delegation_edges,
+      pending_record, agent_folder, skill_folder, connector_entry,
+      connector_key:<server>/<KEY>, memory_folder, workspace_record,
+      workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref>
+      or before_image_missing:<ref> (names, never values). On
+      import_rolled_back (CA ruling 78): only unverified_addition and
+      unverified_item entries, which never make the undo incomplete.
+      unverified_addition:<ref>/<path>: a file the import may have added
+      whose ownership could not be proven, so it is kept; <path> is relative
+      to the item's folder with "/" separators, never a host path. A part
+      owned by another element (work files, knowledge, memory) is named
+      under its owner's ref, with the part's local folder in front of the
+      path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md,
+      unverified_addition:agent:<id>/memory/<file>.
+      unverified_item:<ref>: an item the import may have changed but cannot
+      prove it did; kept as it is, so it may now be the imported version.
+      A ref never contains "/", so an entry splits at the first "/" after
+      the code prefix (CA ruling 80). At most 50 entries (CA ruling 80);
+      leftover_count gives the full number.
+    maxItems: 50
     items:
       type: string
+  leftover_count:
+    type: integer
+    minimum: 0
+    description: >
+      CA ruling 80. The full number of leftovers on import_rolled_back and
+      import_rollback_incomplete (leftovers lists at most 50). Set whenever
+      leftovers is set.
   failed_step:
     type: string
     description: >
       import_rollback_incomplete only. The undo step that failed: C1 (leave
       the workspace team) or C2 (remove the pending agent) for the agent
-      whose step failed, or remove for an agent that was already published.
+      whose step failed, remove for an agent that was already published, or
+      the kind whose undo failed (skill, connector, memory, workspace,
+      work_files, knowledge, edges, restore; failed_ref names the item).
     example: C1
   agent_id:
     type: string
     description: The new ID of the agent the failure is about, when it is about one.
+  removed_items:
+    type: array
+    description: Every item the undo removed or put back, newest first (action removed or restore).
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  failed_ref:
+    type: string
+    description: >
+      import_rolled_back: the bundle ref of the item whose step failed.
+      import_rollback_incomplete: the bundle ref of the item whose undo
+      failed (with failed_step naming its kind).
+  reason:
+    type: string
+    description: Why the import was undone (step_failed, changed_since_preview, target_changed).
+  deferred:
+    type: boolean
+    description: >
+      import_rollback_incomplete only (named limit L-R). true when the
+      journal could not be written when the undo had to start: no undo step
+      ran yet, and Omnipus undoes the import the next time it starts. Text
+      for the person: "The import did not finish. Omnipus will undo it the
+      next time it starts."

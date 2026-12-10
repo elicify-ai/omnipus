@@ -17,7 +17,8 @@
  *     Skills & Tools." — Skills & Tools C-22 row 5 (spec line 538, ruling
  *     Q-FR060 A) supersedes the Settings package's D-13 row 3 and the Q1 A
  *     interim answers (founder 2026-11-23) now that the update has landed.
- *     "backup"/"restore" → "Backup and restore were removed.";
+ *     "backup"/"restore" → one row "Backup and restore" in Data & retention
+ *     (D-13 row 4 amended 2026-12-03, founder Q109 A);
  *     "pair" → "Device pairing is not available in Settings
  *     at the moment."; "retention" → Data & retention → both settings;
  *     "zzqx" → empty "No settings match"; whitespace → full section list, no
@@ -30,12 +31,13 @@
  * search-box lookup, naming the FR.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup, within } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import userEvent from '@testing-library/user-event'
 import { routeTree } from '@/routeTree.gen'
+import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -82,6 +84,8 @@ async function typeQuery(q: string) {
   const box = await screen.findByRole('searchbox', { name: /search/i })
   await userEvent.type(box, q)
 }
+
+afterEach(() => rememberIdentityMode(undefined))
 
 beforeEach(() => {
   window.localStorage.setItem('omnipus_auth_username', 'search-tester')
@@ -148,21 +152,40 @@ describe('D-13 — search answers', () => {
     expect.soft(within(row).queryAllByRole('button'), 'C-22 row 5: the moved entry offers no in-settings action').toHaveLength(0)
   })
 
-  it('D-13 row 4: "backup" and "restore" answer the removal notice', async () => {
+  // D-13 row 4 as amended 2026-12-03 (FR-007 amendment, founder Q109 A,
+  // Export / Import #1094 B7S-06): "backup" and "restore" answer ONE row,
+  // "Backup and restore" in Data & retention, linking to its setting row.
+  it.each(['backup', 'restore'])('D-13 row 4 (amended): "%s" answers the one Backup and restore row in Data & retention', async (query) => {
+    // The row exists only in the self-hosted edition (#1094 B7S-02).
+    rememberIdentityMode('local')
     await openSettings()
-    await typeQuery('backup')
-    // "backup" matches BOTH the Backup and the Restore index rows and the
-    // notice is the removal answer under each — assert at least one notice,
-    // in the results panel (locator fix; the notice text is D-13's verbatim).
+    await typeQuery(query)
     const panel = await screen.findByTestId('settings-search-results')
-    expect(within(panel).getAllByText('Backup and restore were removed.').length).toBeGreaterThan(0)
-    cleanup()
+    const links = within(panel).getAllByRole('link').filter((l) => /backup|restore/i.test(l.textContent ?? ''))
+    expect(links, 'exactly one backup/restore answer').toHaveLength(1)
+    expect(within(links[0]).getByText('Backup and restore', { exact: true })).toBeInTheDocument()
+    expect(within(links[0]).getByText('Data & retention')).toBeInTheDocument()
+    const target = new URL(links[0].getAttribute('href')!, window.location.origin)
+    expect(target.pathname).toBe('/settings')
+    expect(target.searchParams.get('tab')).toBe('data')
+    expect(target.searchParams.get('row')).toBe('backup-and-restore')
+    expect(within(panel).queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
+  })
+
+  // #1094 B7S-02: outside the self-hosted edition the Backup and restore row
+  // is not rendered, so search must not offer it (it would lead nowhere).
+  it.each([
+    ['backup', 'platform'],
+    ['restore', 'platform'],
+    ['backup', undefined],
+    ['restore', undefined],
+  ] as const)('B7S-02: "%s" offers no Backup and restore answer in edition %s', async (query, mode) => {
+    rememberIdentityMode(mode)
     await openSettings()
-    await typeQuery('restore')
-    // "restore" matches both rows the same way (Backup's description and the
-    // Restore label) — same at-least-one notice assertion, panel-scoped.
-    const panel2 = await screen.findByTestId('settings-search-results')
-    expect(within(panel2).getAllByText('Backup and restore were removed.').length).toBeGreaterThan(0)
+    await typeQuery(query)
+    // Wait for the search to answer (a results list or the empty state).
+    await screen.findAllByText((_, el) => el?.getAttribute('data-testid') === 'settings-search-results' || /^No settings match/.test(el?.textContent ?? ''))
+    expect(screen.queryAllByText('Backup and restore', { exact: true })).toHaveLength(0)
   })
 
   it('D-13 row 5: "pair" answers that device pairing is not available', async () => {
