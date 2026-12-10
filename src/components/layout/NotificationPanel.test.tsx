@@ -24,8 +24,8 @@ const markAllNotificationsRead = vi.fn(() => Promise.resolve())
 // module stays real (the earlier whole-module factory silently lacked them,
 // so every click died inside the check and the red8 re-aims read that as
 // "never navigates").
-const fetchSessionDetail = vi.fn((_id: string) => Promise.resolve({}))
-const fetchAgent = vi.fn((_id: string) => Promise.resolve({}))
+const fetchSessionDetail = vi.fn<(id: string) => Promise<object>>(() => Promise.resolve({}))
+const fetchAgent = vi.fn<(id: string) => Promise<object>>(() => Promise.resolve({}))
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {

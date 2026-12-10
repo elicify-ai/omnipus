@@ -11,7 +11,7 @@ import { useUiStore } from '@/store/ui'
 import { ApiError } from '@/lib/api-error'
 import { NotificationPanel } from './NotificationPanel'
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), markRead: vi.fn().mockResolvedValue(undefined), markAll: vi.fn().mockResolvedValue(undefined), fetchSessionDetail: vi.fn((_id: string) => Promise.resolve({})) }))
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), markRead: vi.fn().mockResolvedValue(undefined), markAll: vi.fn().mockResolvedValue(undefined), fetchSessionDetail: vi.fn<(id: string) => Promise<object>>(() => Promise.resolve({})) }))
 vi.mock('@tanstack/react-router', async (original) => {
   const actual = await original<typeof import('@tanstack/react-router')>()
   return { ...actual, useNavigate: () => mocks.navigate }
