@@ -2,7 +2,7 @@
 
 **Spec author**: Team B backend developer and spec author, Claude Opus 5.5 (model `claude-opus-5-5`)
 **Created**: 2026-12-10
-**Status**: Draft, round 2 (10 Dec 2026). **B9 and its contract part (`current_tool`) ON HOLD** (PM 18:56Z 10 Dec 2026, relayed by the Team B lead): reproduction test first, build only if it shows the harm. **B4 specified** from the founder's answer (Q1 A, 17:59Z) and the Chief Architect's rule (18:01Z); first step is a failing chat-origin test (§11, test 13). Round 3: Chief Architect answers CA-B4-1 to CA-B4-4 written in (Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`)).
+**Status**: Draft, round 2 (10 Dec 2026). **B9 and its contract part (`current_tool`) ON HOLD** (PM 18:56Z 10 Dec 2026, relayed by the Team B lead): reproduction test first, build only if it shows the harm. **B4 specified** from the founder's answer (Q1 A, 17:59Z) and the Chief Architect's rule (18:01Z); first step is a failing chat-origin test (§11, test 13). Round 4: Chief Architect spec check, 19:53Z 10 Dec 2026 (https://github.com/elicify-ai/omnipus/issues/2181#issuecomment-7598520639) — "fits with these changes"; its three changes are written in (B4 attendance from stored facts, §15 = posted file list, B9 option 0 first). Round 3: Chief Architect answers CA-B4-1 to CA-B4-4 written in (Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`)).
 **ADR**: none — design note + CA check: `/workspace/omnipus-coordination/delegation-2181/DESIGN-NOTE-2181-2026-12-10.md` (design note, 10 Dec 2026) and `/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md` (Chief Architect brief and owner/order, 10 Dec 2026); the Chief Architect's check of the design note (Q3, Q4, B2, B9, B4, B7, #1214, #875) was relayed to the author in the Team B lead's brief of 10 Dec 2026 — see "Chief Architect ruling" below.
 **Epic**: #2181 (work package 1: delegation control — B3, B9, B4, B2, B7; **B9 on hold** (reproduction first, §5.0))
 **Riders**: #1214 (steer racing a redirect), #875 (unattended mark lost after hand-back)
@@ -26,6 +26,7 @@ Citations use `file::symbol` (repository rule); line numbers in the design note 
 | B9 contract | Optional `current_tool` `{name: string, started_at: date-time}` on `DelegateStatusResponse` and `DelegatePeekResponse`, omitted when no tool is running; contract written first | Drafted (§5), **ON HOLD** with B9: committed only on the separate local branch `teamb/2181-b9-contract`, not on `teamb/2181-delegation`. |
 | B4 | First: option A as written. Superseded by the founder's Q2 answer (NOT A, 17:43Z). **Chief Architect rule, 18:01Z 10 Dec 2026**, after the founder's "Q1 A" (17:59:58Z): a run asks a person only when one can be reached — (a) Run now or Play by a person → its own run chat; (b) started from a chat → that chat, with #1604's "needs you" pop-up linking to it; (c) otherwise (scheduled routine, heartbeat, check, no chat origin) → refuse at once, naming the exact command and rule, reported where the routine already reports (A7 path) | US-4. Changes #1263 R1 from "the kind of root decides" to "who started the root decides", for task and plan roots only; #875 stays for scheduled roots. |
 | B4 round 3 (CA-B4-1..4) | Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`): (1) keep `create_task`'s web-chat exclusion; B4 uses the task's `OriginSessionID`; helper depth by carrying the root person chat forward at creation, never walking the chain at approval time; (2) plan `InitiatedBy == nil` is enough, no extra mark (greenfield); (3) run chat exists and is reachable; one failing UI test decides whether a frontend lane opens; (4) agent-started plan or task with no person chat origin is refused under (c) | §4 US-4, §11 tests 13 and 14, §15, §18 |
+| Spec check (checkpoint 1) | Chief Architect spec check, 19:53Z 10 Dec 2026 (https://github.com/elicify-ai/omnipus/issues/2181#issuecomment-7598520639): fits, with three changes: (1) B4 attendance decided from stored facts, not from a nil initiator alone, one test per row; (2) §15 must match the file list posted on the epic (issuecomment-7597510946); (3) B9: option 0 (progress-note instruction text) first, owned by the Mac's prompt-and-skill family; option A only if option 0's hands-on rows still fail | §4 US-4 attendance table, §10, §11 test 9, FR-011/012/019, §15, §5.0 |
 | B9 single object (A-2) | **Chief Architect, 18:03Z 10 Dec 2026:** if B9 is ever built, `current_tool` is the oldest tool still running (one object, not a list) | §5.3, §7. B9 stays on hold. |
 | B7, #1214, #875 | Accepted as written | US-5, US-6, US-7 |
 | Memory seam | Ruling 235 (`/workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md`, entry "Ruling 235, 00:03Z 10 Dec"): `SetMemoryProviderForTest` pinned only in non-parallel tests, `t.Cleanup` restore, no package-wide pin | Test rule T-R1 in §9 |
@@ -180,6 +181,19 @@ A person starts a task with Run now, or plays a plan, or asks an agent in a chat
 | (b) An agent, from a chat (the plan or task carries a chat origin) | That chat; #1604's "needs you" pop-up links to it | Refused at once |
 | (c) Nobody reachable: scheduled routine, heartbeat, check, or no chat origin | Nobody: refused at once; the refusal names the exact command and rule and is reported where the routine already reports (A7 path) | Refused at once with "permanently refused" |
 
+**Attendance from stored facts (Chief Architect spec check, 19:53Z):** the case is decided from what is stored on the root, never from a nil initiator alone (a nil `StartTaskNowAs` initiator covers both a person and the scheduler).
+
+| Row | Root and stored facts | Case | Test |
+|---|---|---|---|
+| T1 | Task run kind `scheduled` (`pkg/task/run_store.go`) | (c) | 9.T1 |
+| T2 | Task run kind `manual`, no agent initiator (a person's Run now / Start Task) | (a) | 9.T2 |
+| T3 | Task run kind `manual`, agent initiator (`run_task`), a person-chat origin exists (`OriginSessionID`, or carried forward) | (b) | 9.T3 |
+| T4 | Task run kind `manual`, agent initiator (`run_task`), no person-chat origin | (c) | 9.T4 |
+| P1 | Plan `InitiatedBy == nil` (a person approved or played it) | (a) | 9.P1 |
+| P2 | Plan `InitiatedBy` = agent, the plan has a person-chat origin | (b) | 9.P2 |
+| P3 | Plan `InitiatedBy` = agent, no person-chat origin (for example a scheduled agent) | (c) | 9.P3 |
+| H1 | Heartbeat or check (not a task or plan root) | (c), unchanged | 9.H1 |
+
 This changes #1263 R1 from "the kind of root decides" to "who started the root decides", for task and plan roots only. #875 (unattended mark kept after a hand-back) stays for scheduled roots.
 
 **Superseded rule, named:** #1263 R5 (founder 13 Oct 2026: every task run is unattended, whatever started it) is **superseded for person-started runs by the founder's B4 answer A (10 Dec 2026)**. The two code sites that carry R5 today are `pkg/agent/task_executor.go::StartOccurrenceRun` (lines 1548-1554, calendar Run now) and `pkg/agent/task_executor.go::StartTaskNowAs` (line 1232, board Start Task / Create & Run now; also reached by an agent's `run_task`, which stays unattended unless rule (b) applies). Scheduled runs keep R5.
@@ -260,7 +274,7 @@ Goal: show, with today's code, that a lead cannot tell a helper that is busy ins
 - **When** the lead calls `delegate peek` once and `delegate status` twice, 60 s apart on the fake clock, for each helper.
 - **Then (today's behaviour the test pins)**: for the busy helper, `peek` shows only `state: running` (no progress, no checkpoint, nothing naming the tool) and both `status` answers carry only "running" plus the quiet note ("no live tool-call activity recorded"), never `bash` or a tool duration; and the busy helper's answers equal the hung helper's answers apart from ids and elapsed time — indistinguishable.
 - **Reading the result**: if the test passes on release `f3b441f5`, the harm is shown (the only signal is a quiet note identical to a stuck helper) and B9 is ready for the founder's build decision. If it fails because today's output already names the tool, B9 shrinks or closes with that test as evidence.
-- **Options for B9 if the harm is shown** (cheapest first; the founder decides):
+- **Options for B9 if the harm is shown** (cheapest first; the founder's build decision is unchanged: reproduction first). **Chief Architect spec check (19:53Z): option 0 first.** Option 0 is prompt text, so it belongs to the prompt-and-skill family (owner: the Mac), not Team B's files; option A only if option 0's hands-on rows still show a misjudged helper.
 
 | Option | What | Cost | Contract |
 |---|---|---|---|
@@ -433,17 +447,16 @@ Boundary conditions:
 - **When** the helper calls `bash` with `ls /data`
 - **Then** the outcome is `<outcome>`
 
-| root | starter | outcome |
+| row | root and stored facts | outcome |
 |---|---|---|
-| task | person, Run now (calendar) | approval in the run's own chat; call runs after approve |
-| task | person, Start Task (board) | approval in the run's own chat |
-| plan | person, Play after a stop | approval in the member run's chat |
-| plan | person, approve (REST) | approval in the member run's chat |
-| plan | agent `create_plan` + `execute_plan` from a web chat | approval in the origin chat |
-| task | agent `create_task` + `run_task` from a channel chat | approval in the origin chat |
-| task | schedule (recurring) | refused at once; text names `bash`, `ls /data`, the Ask rule; reported on the A7 path |
-| plan | agent, no chat origin | refused at once, command and rule named |
-| heartbeat | system | refused at once, command and rule named |
+| T1 | task, run kind `scheduled` | refused at once; text names `bash`, `ls /data`, the Ask rule; reported on the A7 path |
+| T2 | task, run kind `manual`, no agent initiator (calendar Run now; board Start Task) | approval in the run's own chat; call runs after approve |
+| T3 | task, run kind `manual`, agent initiator (`run_task`), person-chat origin (web chat via `OriginSessionID`, or a channel chat) | approval in the origin chat |
+| T4 | task, run kind `manual`, agent initiator, no person-chat origin | refused at once, command and rule named |
+| P1 | plan, `InitiatedBy` nil (person approve, or Play after a stop) | approval in the member run's chat |
+| P2 | plan, `InitiatedBy` agent (`execute_plan`), person-chat origin | approval in the origin chat |
+| P3 | plan, `InitiatedBy` agent, no person-chat origin | refused at once, command and rule named |
+| H1 | heartbeat | refused at once, command and rule named |
 
 #### Scenario: depth does not lose the origin (B4)
 **Traces to**: US-4, AS-3 · **Category**: Edge Case
@@ -510,7 +523,7 @@ Boundary conditions:
 | 6 | `TestDelegatePeekStatus_NoArgumentLeak` | Unit | US-2 AS-5 |
 | 7 | `TestDelegateQueuedText_MemoryNamed` / `_ConfiguredLimitNamed` (ruling 235 pin rules) | Unit | US-3 |
 | 8 | `TestExecutePlanNote_NoInventedQueue` (3 rows) | Unit | US-5 |
-| 9 | `TestAttendance_WhoStartedRoot_Table` (outline rows of "who is asked for approval"; real `TaskExecutor` entry points, fake model) | Integration | US-4 AS-1..4 |
+| 9 | `TestAttendance_WhoStartedRoot_Table`: one subtest per stored-facts row T1, T2, T3, T4, P1, P2, P3, H1 (§4 attendance table; Chief Architect spec check: one test per row); real `TaskExecutor` entry points and real stores, fake model | Integration | US-4 AS-1..4 |
 | 9b | `TestAttendance_OpenApprovalKeepsWaiting` | Integration | US-4 AS-5 |
 | 9c | `TestAttendance_ScheduledRootHandBackStaysUnattended` | Integration | US-4 AS-6 |
 | 9d | `TestAttendance_OrdinaryChatHelperUnchanged` | Integration | US-4 AS-7 |
@@ -551,9 +564,9 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 - **FR-008**: When the configured limit binds, the queued text MUST name that limit and MUST NOT mention memory.
 - **FR-009**: `meminfo_darwin.go` and `unmeasurableHostAgentFloor` MUST stay unchanged.
 - **FR-010**: The task board's concurrency cap MUST stay as on release (Q4 = B).
-- **FR-011**: When a person started the task or plan root (task Run now or Start Task with run kind `manual` and no agent initiator; plan approved or played by a person), an Ask-policy call in that run MUST raise an approval in that run's own chat and wait for it.
-- **FR-012**: When an agent started the task or plan root from a chat (the root carries a chat origin), an Ask-policy call in that run, at any helper depth, MUST raise an approval in the origin chat; once #1604 has landed, its "needs you" pop-up MUST link to it.
-- **FR-019**: When nobody can be reached (scheduled routine, heartbeat, check, or no chat origin), an Ask-policy call MUST be refused at once, and the refusal MUST name the tool, the exact command and the rule, and be reported where that routine already reports (A7 path).
+- **FR-011**: Attendance for a task or plan root MUST be decided from stored facts: task run kind `manual` with no agent initiator, or plan `InitiatedBy == nil`, is case (a), and an Ask-policy call in that run MUST raise an approval in that run's own chat and wait for it. A nil initiator alone MUST NOT decide it.
+- **FR-012**: Task run kind `manual` with an agent initiator (`run_task`), or a plan whose `InitiatedBy` is an agent, MUST be case (b) when a person-chat origin exists: an Ask-policy call in that run, at any helper depth, MUST raise an approval in the origin chat; once #1604 has landed, its "needs you" pop-up MUST link to it.
+- **FR-019**: Task run kind `scheduled`, an agent-started root with no person-chat origin, a heartbeat or a check MUST be case (c): an Ask-policy call MUST be refused at once, and the refusal MUST name the tool, the exact command and the rule, and be reported where that routine already reports (A7 path).
 - **FR-020**: An agent-created plan or task MUST identify the person chat it came from — for a task through `OriginSessionID`, for a plan through its chat origin — including when created by a helper several levels down; when needed this is done by carrying the root person chat forward at creation, never by walking the chain at approval time. `create_task`'s web-chat exclusion for `SourceChatID` MUST stay (test 13 decides whether a change is needed).
 - **FR-023**: An approval card raised in a task or plan member run's own chat MUST be discoverable by a person elsewhere in the app through #1604's pending-approval notice, and visible after Open in Chat (test 14; frontend work only if it is red).
 - **FR-021**: Attendance for a scheduled root MUST stay unattended after a hand-back (#875), and an ordinary chat's helpers MUST behave as on release.
@@ -571,7 +584,7 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 - **SC-002**: Hands-on row H-2: `peek` on a helper inside a ≥30 s tool shows the tool name; on the same helper after the tool ends, the key is absent.
 - **SC-003**: #1214 test passes 3 of 3 runs under `-race -count=3`.
 - **SC-004**: `make verify-contracts` and CI `contracts` job green on the landing head.
-- **SC-005**: Test 9's table passes all 9 rows; test 13 passes all rows after the fix.
+- **SC-005**: Test 9 passes all 8 stored-facts rows; test 13 passes all rows after the fix.
 
 ## 14. Traceability matrix (first pass)
 
@@ -602,7 +615,8 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 | Lane | Files | Developer | Order |
 |---|---|---|---|
 | L0 contract (**ON HOLD with B9**; drafted on local branch `teamb/2181-b9-contract`) | `contracts/components/schemas/DelegateCurrentTool.yaml` (new), `DelegateStatusResponse.yaml`, `DelegatePeekResponse.yaml`, `contracts/openapi.yaml` (one registration line); generated `pkg/api/generated/*`, `src/lib/api/generated/*`, `pkg/gateway/inboundschemas/*` | Backend Opus (contract owner = this spec's author) | Only if the B9 reproduction shows the harm and the founder says build |
-| L1 delegation control (backend) | `pkg/tools/delegate.go`, `delegate_run.go`, `delegate_status.go`, `plan.go`; `pkg/agent/admission.go`, `steering.go`, `steer_execution_admission.go`, `steer_launcher.go`, `loop_run_turn_tools.go`, `helper_event_delivery.go`, `turn_attendance.go`, `task_executor.go` (B4 Run-now entry points only; the cap is unchanged), `plan_engine*.go` (B4 member attendance), `loop_inbound.go` (only if #875 red); `pkg/tools/task.go`, `pkg/tools/plan.go` (chat origin, only if test 13 is red); `pkg/steer/types.go`, `pkg/steer/errors.go`; plus the new tests | **Same backend Opus** | After L0 |
+| L1 delegation control (backend), **now** (posted list, issuecomment-7597510946) | `pkg/tools/delegate.go`, `delegate_run.go`, `delegate_status.go`; `pkg/agent/admission.go`, `steering.go`, `steer_execution_admission.go`, `steer_launcher.go`, `loop_run_turn_tools.go`; `pkg/steer/types.go`, `errors.go`; new tests only `pkg/tools/delegate_2181_test.go`, `pkg/agent/attendance_2181_test.go`, `pkg/agent/steer_redirect_2181_test.go`, `pkg/agent/chat_origin_2181_test.go` (test author) | **Same backend Opus** | After L0 (L0 on hold) |
+| L1 **later** (posted list: after the rebase onto #1604 / #2117, and only after asking Team C) | `pkg/agent/task_executor.go` (B4 Run-now entry points `StartOccurrenceRun`, `StartTaskNowAs` only; Team C goes first there), `turn_attendance.go`, `helper_event_delivery.go`, `plan_engine*.go` (B4 attendance); `loop_inbound.go` (only if the #875 test is red); `pkg/tools/task.go`, `pkg/tools/plan.go` (chat-origin carry-forward only if test 13 rows 13.4/13.5 are red; `plan.go` also for the B7 `execute_plan` note) | Same backend Opus | After #2117 and Team C's yes |
 | Screens | none up front: B9 has no screen (founder Q1 = A); B4 reuses the run chat's existing approval card and #1604's notice (owned by #1604) | — | — |
 | L2 frontend (**conditional**, CA-B4-3) | Opens **only if test 14 stays red** after #2117 lands. Files then decided by the frontend Opus (likely the run-chat entry points `src/components/workspaces/TaskRunsList.tsx`, `OpenInChatButton.tsx`, or the #1604 notice component, coordinated with #1604's owner) | Frontend Opus (standing rule 3), only if opened | After test 14 is red |
 | Checks | Test author and checker on models other than the developer's (R3); test-integrity-audit on the final head (R5) | Ladder (GLM first) | Alongside L1 |
