@@ -319,7 +319,9 @@ describe('§9.3 save flows', () => {
       '§9.3 line 880: a 400 offers no Retry',
     ).toBeNull()
   })
+})
 
+describe('§9.3 save flows (continued: serialised, queued and retried saves)', () => {
   it('serialised auto-saves: one request in flight; the next edit queues until it lands (§9.2)', async () => {
     let resolveFirst: (p: NotificationPreferences) => void = () => {}
     apiMocks.updateNotificationPreferences.mockImplementationOnce(
