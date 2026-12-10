@@ -35,20 +35,26 @@ func (wh *wsHandlerReadLoop) wsSessionError(message string) wsHandlerReadLoopFlo
 // lookup for an existing session vs. the already-resolved mint-time target
 // agent for a new one). Returns the chat's newly resolved Auto-approve value
 // (SessionAutoApprove) for the caller to report or reason about.
-func (h *WSHandler) applySessionModeChoice(ctx context.Context, agentID, sessionID string, autoApprove *bool, source string) bool {
+//
+// #1604 Q2: the choice goes through AgentLoop.SetSessionAutoApprove, which
+// keeps an OFF in the chat's meta.json so it survives a restart (ON stays
+// session-only). When that write fails nothing changes and nothing is
+// audited; the error is returned for the caller to show.
+func (h *WSHandler) applySessionModeChoice(ctx context.Context, agentID, sessionID string, autoApprove *bool, source string) (bool, error) {
 	al := h.agentLoop
-	modes := al.SessionModes()
+	if err := al.SetSessionAutoApprove(sessionID, autoApprove); err != nil {
+		logsafeError("ws: per-chat auto-approve choice not saved",
+			"session_id", sessionID, "source", source, "error", err)
+		return al.SessionAutoApprove(sessionID), err
+	}
 	newMode := "cleared"
-	if autoApprove == nil {
-		modes.ClearSession(sessionID)
-	} else {
-		modes.Set(sessionID, *autoApprove)
+	if autoApprove != nil {
 		newMode = shellModeName(*autoApprove)
 	}
 	effective := al.SessionAutoApprove(sessionID)
 	audit.EmitShellModeChange(ctx, al.AuditLogger(), audit.DecisionAllow,
 		newMode, "chat", audit.ShellModeActorOperator, agentID, sessionID, source)
-	return effective
+	return effective, nil
 }
 
 // handleSessionModeUpdateFrame applies ADR-092's per-chat Auto-approve
@@ -105,7 +111,10 @@ func (wh *wsHandlerReadLoop) handleSessionModeUpdateFrame(data []byte) wsHandler
 	if string(value) != "null" {
 		autoApprove = &f.AutoApprove
 	}
-	effective := wh.h.applySessionModeChoice(wh.ctx, agentID, f.SessionId, autoApprove, "session_mode_update")
+	effective, err := wh.h.applySessionModeChoice(wh.ctx, agentID, f.SessionId, autoApprove, "session_mode_update")
+	if err != nil {
+		return wh.wsSessionError("session_mode_update: the Auto-approve choice could not be saved")
+	}
 
 	sendConnGenFrame(wh.wc, string(generated.WsFrameTypeSessionModeUpdated), generated.SessionModeUpdatedFrame{
 		Type:                 string(generated.WsFrameTypeSessionModeUpdated),

@@ -843,12 +843,31 @@ func (hcm *wsHandlerHandleChatMessage) collectAcceptedMedia() {
 // replaces. Shares the exact set-and-audit path
 // handleSessionModeUpdateFrame (ws_session_mode.go) uses for a live chat's
 // toggle, so the two can never diverge.
-func (hcm *wsHandlerHandleChatMessage) applyMintTimeAutoApproveChoice(newSessionID string) {
+//
+// #1604 Q2: the chat's meta.json already exists here (minted just before),
+// so an OFF choice is kept on disk. If it cannot be saved the message is
+// refused, so the first turn never runs under a mode the person did not
+// choose. Returns true when the message was rejected.
+func (hcm *wsHandlerHandleChatMessage) applyMintTimeAutoApproveChoice(newSessionID string) bool {
 	if hcm.autoApprove == nil {
-		return
+		return false
 	}
-	hcm.h.applySessionModeChoice(hcm.ctx, hcm.targetAgentID, newSessionID, hcm.autoApprove, "message")
+	if _, err := hcm.h.applySessionModeChoice(hcm.ctx, hcm.targetAgentID, newSessionID, hcm.autoApprove, "message"); err != nil {
+		if hcm.firstMessage {
+			hcm.sendFirstMessageError("not_saved")
+			return true
+		}
+		sendConnGenFrame(hcm.wc, string(generated.WsFrameTypeError), generated.ErrorFrame{
+			Type:    string(generated.WsFrameTypeError),
+			Message: "could not save the chat's Auto-approve choice. Details are in the server log.",
+		})
+		return true
+	}
+	return false
 }
+
+// applyAutoApproveChoiceFn is a test seam only (#1604 Q2): mintSession calls the mint-time choice through it.
+var applyAutoApproveChoiceFn = (*wsHandlerHandleChatMessage).applyMintTimeAutoApproveChoice
 
 // recordSessionAndTranscript mints or resumes the session and persists the user transcript entry.
 func (hcm *wsHandlerHandleChatMessage) recordSessionAndTranscript() bool {
@@ -935,7 +954,9 @@ func (hcm *wsHandlerHandleChatMessage) mintSession() bool {
 		}
 		logsafeWarn("ws: could not set session title/owner", "session_id", meta.ID, "error", err)
 	}
-	hcm.applyMintTimeAutoApproveChoice(meta.ID)
+	if applyAutoApproveChoiceFn(hcm, meta.ID) {
+		return true
+	}
 	if !hcm.firstMessage {
 		hcm.acknowledgeNewSession()
 	}
