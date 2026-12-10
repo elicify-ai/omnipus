@@ -66,8 +66,11 @@ type taskSlot struct {
 // `done`/`failed`.
 type TaskExecutor struct {
 	agentLoop *AgentLoop
-	store     *task.Store
-	launcher  steer.SessionLauncher
+	// origins is the dispatch origin of every execution in flight
+	// (task_notify.go; notifications spec §8.1).
+	origins  taskOrigins
+	store    *task.Store
+	launcher steer.SessionLauncher
 	// mainResolver answers which (workspace, agent) pairs own a visible main
 	// (session-core U6, D-U6.1); nil leaves every run ISOLATED.
 	mainResolver MainSessionResolver

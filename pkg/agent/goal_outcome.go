@@ -187,6 +187,12 @@ func (al *AgentLoop) appendGoalOutcome(store *session.UnifiedStore, sessionID, m
 		al.emitEvent(EventKindGoalOutcome, EventMeta{Source: "goal_loop"}, GoalOutcomePayload{
 			SessionID: sessionID, MessageID: messageID, Outcome: outcome,
 		})
+		// The goal's own session row (never the steering parent's copy) is the
+		// one ending the notification centre reports, once: AppendTranscriptOnce
+		// is the duplicate suppression (notifications spec §8.1).
+		if messageID == goalOutcomeMessageID(outcome.GoalId, outcome.EndedAt) {
+			al.notifyGoalOutcome(sessionID, agentID, outcome)
+		}
 	}
 	return nil
 }

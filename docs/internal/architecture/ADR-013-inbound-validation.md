@@ -451,6 +451,60 @@ beyond the 7 already covered by `TestWebRTCFrameSchemasRoundTrip` (e.g.
 `wsFrameSchemaName`'s derived-schema path rather than a hardcoded one) —
 flagged to team-lead as a test-coverage gap, not fixed here.
 
+### 8. Correction — some endpoints validate always (required fields, credentials) [addendum, 2026-12-03]
+
+**Correction:** the Decision and Rationale say "Single config flag, not
+per-endpoint", and Alternative C rejects per-handler validation. The code
+has not matched that since before 2026-12-03: three REST handlers call
+`decodeAndValidate(..., true)` and so validate whatever
+`gateway.validate_inbound` says:
+
+- `pkg/gateway/rest_integrations_roles.go` — `IntegrationProviderUpdateRequest`
+  (credential changes);
+- `pkg/gateway/rest_integrations_check.go` — `SearchProviderCheckRequest`
+  (connection check of the stored key; the contract requires an empty body,
+  so a key sent in it is refused, never ignored while the stored key is tested);
+- `pkg/gateway/notifications_centre.go::patchNotificationPreferences` —
+  `NotificationPreferencesUpdate` (notifications spec §9.2, #1604 gate
+  finding B2).
+
+`ContextSettingsUpdate` (`pkg/gateway/rest_context_settings.go`) is NOT in
+this class: it passes `true` only inside an `if cfg.Gateway.ValidateInbound`
+branch, so it follows the flag.
+
+**Decision (amends Decision, Rationale and Alternative C):** the flag stays
+the single gateway-wide switch for *general* inbound validation. A handler
+may validate unconditionally — passing `true` to `decodeAndValidate` — only
+when one of these holds:
+
+1. The request carries a field whose **absence the generated Go type cannot
+   distinguish from a valid value** — for example a required non-pointer
+   integer read as `0` — and that field guards correctness, such as a
+   lost-update revision (`base_revision`, where a missing value equals a
+   fresh record's revision 0 and would be applied).
+2. The handler changes or acts on **credentials or other security-relevant
+   settings** — saving a credential, or testing the stored one — where an
+   unknown or misspelled member silently ignored is a security defect, not a
+   rollout risk: the change is applied without it, or the answer describes a
+   different credential than the caller sent.
+
+Each such call site carries a one-line comment naming which condition
+applies. Forced validation uses the same pipeline, embedded schema mirror and
+error shape as flag-driven validation — never a second decoder path.
+
+**Why this is consistent with the original rationale:** the flag exists so
+that turning validation on cannot break existing clients during rollout.
+For the two classes above, the permissive path is not "graceful"; it
+silently applies a wrong update. These endpoints were added after this ADR,
+under contract-first (Hard Constraint #8), so every client already sends the
+schema-valid shape and no rollout window is lost.
+
+**Consequences:** operators can no longer turn validation off completely;
+the flag's audit statement becomes "general validation on or off, plus the
+listed always-validated endpoints". A `grep 'decodeAndValidate(.*, true)'`
+over `pkg/gateway/` lists them; keep this section's list in step with it
+when adding one. The Default-Flip Target is unchanged.
+
 ---
 
 ## Default-Flip Target
@@ -535,6 +589,7 @@ infrastructure is fully wired.
   becomes the place where validation policy lives, which is a strange
   layering.
 - **Rejected** in favour of one gateway-wide flag.
+- *Amended 2026-12-03:* still rejected as a policy home in the spec; handler-level forced validation is allowed for the two classes in Mechanism §8.
 
 ### D. Use Go struct tags (`validate:"required,oneof=..."`) instead of JSON Schema
 

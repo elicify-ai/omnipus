@@ -244,6 +244,7 @@ func (h *WSHandler) broadcastToolApprovalRequired(entry *approvalEntry) {
 	for _, wc := range conns {
 		sendApprovalFrame(wc, raw, entry.ApprovalID)
 	}
+	h.notifyApprovalRequested(entry, ctx)
 }
 
 // sendApprovalFrame delivers one approval frame to one connection through
@@ -297,6 +298,7 @@ func (h *WSHandler) broadcastToolApprovalResolved(entry *approvalEntry, state Ap
 	}
 	h.broadcastRaw(raw, "ws: tool_approval_resolved dropped — send buffer full",
 		"approval_id", entry.ApprovalID, "state", string(state))
+	h.resolveApprovalNotification(entry.ApprovalID)
 }
 
 // emitSessionState sends a session_state frame to a single WS connection —

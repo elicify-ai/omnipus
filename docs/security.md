@@ -42,7 +42,7 @@ Auto-approve can be set in two places. On a new installation it is **on** global
 | Where | What it does | Example |
 |---|---|---|
 | **Settings → Protection → Auto-approve** | The default for every agent and chat. It carries a **Password** badge: a change waits for **Save changes**, which asks you to re-type your password once (with the prompt-injection Defense level and the rate limits, if you changed them too; those two need no password of their own). When you sign in through omnipus.ai, it asks for a confirmation instead of the password. Turning God Mode on or off does not save it. | You turn it off. Every tool set to Ask now prompts every time, in every chat. |
-| The **Auto** switch next to the message box in a chat | Turns Auto-approve on or off for that chat. You can flip it before typing anything — a brand-new chat has no conversation yet, so the switch records your choice and applies it from your very first message, before any tool call in that first turn runs. In a chat that is already running, a flip applies from the agent's very next tool call, not just your next typed message — even mid-turn, while the agent is still working. A prompt that is already open when you flip the switch is not resolved for you; it has already asked, and stays open until you answer it. | Auto-approve is off globally, but you are watching this chat closely. You switch it on before typing your first message, and that first message already runs under it. In a chat that is already going, you switch it on mid-turn and the agent's next tool call already runs under it. |
+| The **Auto** switch next to the message box in a chat | Turns Auto-approve on or off for that chat. You can flip it before typing anything — a brand-new chat has no conversation yet, so the switch records your choice and applies it from your very first message, before any tool call in that first turn runs. In a chat that is already running, a flip applies from the agent's very next tool call, not just your next typed message — even mid-turn, while the agent is still working. A prompt that is already open when you flip the switch is not resolved for you; it has already asked, and stays open until you answer it. Switching it **off** for a chat is kept: the chat is still off after Omnipus restarts. Switching it **on** for a chat lasts only until Omnipus restarts or the chat closes after 30 minutes without a message; the chat then follows the global default again. Deleting the chat removes its setting. If a chat's main settings file (`meta.json`) cannot be read when Omnipus starts, Omnipus refuses to start and names that chat. Other damaged files of a chat do not stop the start: that chat is logged as an error and left out, and its kept OFF may then not be restored. | Auto-approve is off globally, but you are watching this chat closely. You switch it on before typing your first message, and that first message already runs under it. In a chat that is already going, you switch it on mid-turn and the agent's next tool call already runs under it. |
 
 In **Settings → Protection**, the Auto-approve switch carries this description:
 
@@ -815,6 +815,24 @@ Omnipus does not convert settings stored by an older release when it starts. A m
 - **A settings file that cannot be written.** If Omnipus cannot write `config.json` (for example its folder is not writable or the disk is full), it logs an error naming the file and keeps going with the stored values plus the defaults for missing settings, in memory only. A save made in that state is reported as not saved: "Not saved: the settings file could not be written."
 
 **Edit settings files by hand only while Omnipus is stopped.** This covers `config.json` and the agent files under `entities/agents/`. Omnipus reads and writes them under its own locks, and a hand edit made while any Omnipus process runs can be overwritten or can overwrite a change Omnipus just saved.
+
+## Notifications
+
+Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:
+
+- every secret value saved in Omnipus that is longer than 3 bytes, also when it appears split across lines or by spaces (a saved value of 3 bytes or fewer is too short to mask without hiding ordinary words, so it is not masked as a saved value);
+- authentication carriers: the rest of an `Authorization:` or `Proxy-Authorization:` header line; the whole word after `Bearer`, however short; the word after `Basic` when it looks like a credential (it decodes to a `user:password` pair, contains a digit, `+`, `/` or `=`, or mixes lower case with a capital after its first letter), so ordinary phrases such as "Basic settings" stay as written; and the value of a secret-named field such as `"api_key": "…"` or `token=…` — a text value (escaped quotes inside it included), a number, another plain value, or a whole list or object, also when the JSON is quoted inside other text;
+- key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
+- partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
+- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
+
+Text that is shortened for a notification, such as a long command in an approval or a long goal, is masked whole before it is shortened, so a cut never leaves part of a secret behind. If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
+
+**Limit.** Masking recognises known key shapes only. A short fragment with no known prefix — for example the last few characters of a key, such as `…a1b2c3` — cannot be told apart from ordinary text, so it is not masked and is shown as it was received.
+
+**Deletion.** Notifications are deleted for real, not hidden: an entry is removed from disk when you delete it, when you clear all, and when it is 30 days old. Each account keeps at most 50 entries; when there are more, the oldest handled or informational entries are removed first, and an approval, question or paused goal that is still waiting for you is never removed this way. Deleting an entry does not answer the request behind it: a waiting approval keeps waiting in its chat.
+
+Each account's notifications are stored in a file named from a one-way hash of the username, inside the `notifications` folder of your Omnipus data folder.
 
 ## Limits and things to watch
 

@@ -1046,20 +1046,79 @@ type MessageStatusFrame struct {
 	Type      string `json:"type"`
 }
 
-// NotificationFrame — Server → client. A notification raised for the recipient user (e.g. a scheduled run failed). Delivered only to that user's connections; the SPA adds it to the header notification center (#264).
-type NotificationFrame struct {
-	AgentId     *string `json:"agent_id,omitempty"`
-	Body        *string `json:"body,omitempty"`
-	CreatedAtMs int64   `json:"created_at_ms"`
-	Id          string  `json:"id"`
-	// The event class. Mirrors Notification.type in openapi.yaml. "knowledge_drift" (ADR-067 FR-038a) means the drift check found a knowledge base's search index out of step with the folder on disk and the index is being rebuilt; it is never emitted for a healthy check. "stop_notice" is an operational Stop outcome (already-approved request, partial cleanup, or Stop did not complete). It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-	NotificationType string  `json:"notification_type"`
-	Read             bool    `json:"read"`
-	ScheduleId       *string `json:"schedule_id,omitempty"`
-	SessionId        *string `json:"session_id,omitempty"`
-	Severity         string  `json:"severity"`
-	Title            string  `json:"title"`
-	Type             string  `json:"type"`
+// Notification — One entry in the user's notification centre (notifications spec §7.1), carried in full by notification_created and notification_changed. Canonical copy — keep in sync by hand with contracts/components/schemas/Notification.yaml. `type` carries the values of contracts/components/schemas/NotificationKind.yaml inline and `causes[].reason` those of FailureReason.yaml — keep those in sync by hand too.
+type Notification struct {
+	AffectedChatCount *int    `json:"affected_chat_count,omitempty"`
+	AgentId           *string `json:"agent_id,omitempty"`
+	Body              *string `json:"body,omitempty"`
+	Category          string  `json:"category"`
+	// Only for provider_connections_failing — the observed causes, earliest incident first, then provider id.
+	Causes []struct {
+		Provider string `json:"provider"`
+		Reason   string `json:"reason"`
+	} `json:"causes,omitempty"`
+	// Only for provider_connections_failing — further failing providers not listed in causes.
+	CausesOmitted *int  `json:"causes_omitted,omitempty"`
+	CreatedAtMs   int64 `json:"created_at_ms"`
+	// Minted by the router before any branch (FR-005).
+	Id           string  `json:"id"`
+	Provider     *string `json:"provider,omitempty"`
+	ProviderId   *string `json:"provider_id,omitempty"`
+	Read         bool    `json:"read"`
+	ResolvedAtMs *int64  `json:"resolved_at_ms,omitempty"`
+	// The recipient store's revision at this item's last change — the one ordering counter (§8.4); a tab applies an upsert only when it is newer than what it holds.
+	Revision int64              `json:"revision"`
+	Severity string             `json:"severity"`
+	Target   NotificationTarget `json:"target"`
+	Title    string             `json:"title"`
+	// NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+	Type        string  `json:"type"`
+	UpdatedAtMs *int64  `json:"updated_at_ms,omitempty"`
+	WorkspaceId *string `json:"workspace_id,omitempty"`
+}
+
+// NotificationChangedFrame — Server → client. A change to an existing notification-centre entry (notifications spec §7.2). It has no `popup` field, so a change can never raise a pop-up. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationChangedFrame struct {
+	Change       string       `json:"change"`
+	Notification Notification `json:"notification"`
+	Type         string       `json:"type"`
+}
+
+// NotificationClearedFrame — Server → client. Several notification-centre entries were removed at once (Clear all, or a sweep; notifications spec §7.2). One frame per operation, carrying all of its ids and the store revision right after the removal. Idempotent: removing an absent id is a no-op. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationClearedFrame struct {
+	ClearedIds []string `json:"cleared_ids"`
+	Revision   int64    `json:"revision"`
+	Type       string   `json:"type"`
+}
+
+// NotificationCreatedFrame — Server → client. A new notification-centre entry (notifications spec §7.2). `popup` is the server's verdict from the recipient's preferences; the browser never re-derives it. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationCreatedFrame struct {
+	Notification Notification `json:"notification"`
+	Popup        bool         `json:"popup"`
+	Type         string       `json:"type"`
+}
+
+// NotificationDeletedFrame — Server → client. One notification-centre entry was removed (user delete or a sweep of one item; notifications spec §7.2). Carries the store revision right after the removal; a tab removes its item only when this is newer than the revision it holds (§8.4.3). Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationDeletedFrame struct {
+	Id       string `json:"id"`
+	Revision int64  `json:"revision"`
+	Type     string `json:"type"`
+}
+
+// NotificationTarget — Where a notification leads when opened (notifications spec §7.6). Every entry has a usable screen; the anyOf makes a missing required id per screen a contract violation. Canonical copy — keep in sync by hand with contracts/components/schemas/NotificationTarget.yaml.
+type NotificationTarget struct {
+	AgentId *string `json:"agent_id,omitempty"`
+	// Opaque collection id, as KnowledgeBaseInfo.collection_id.
+	CollectionId *string `json:"collection_id,omitempty"`
+	PlanId       *string `json:"plan_id,omitempty"`
+	ProviderId   *string `json:"provider_id,omitempty"`
+	// Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path.
+	RootPath    *string `json:"root_path,omitempty"`
+	RunId       *string `json:"run_id,omitempty"`
+	Screen      string  `json:"screen"`
+	SessionId   *string `json:"session_id,omitempty"`
+	TaskId      *string `json:"task_id,omitempty"`
+	WorkspaceId *string `json:"workspace_id,omitempty"`
 }
 
 // OpenInLibraryFrame — Server → client, live only (chat-links spec, "Replay guarantee" and "Tool-to-hub seam"). Sent after a successful show_to_user call to every connection bound to the chat session at that moment, asking the tab to open the workspace Library at a file. Delivered unsequenced: never numbered, journaled, persisted or replayed, so it has no seq property and a reload or reconnect never receives it. Each tab decides once, on arrival, whether to open the Library or to show an "Open in Library" notice instead. Keep in sync by hand with contracts/components/schemas/OpenInLibraryFrame.yaml.
@@ -1560,7 +1619,7 @@ type SessionHistoryState struct {
 	Status string  `json:"status"`
 }
 
-// SessionModeUpdateFrame — Client → server. Set or clear this session's ADR-092 per-chat Auto-approve modifier — new, session-keyed state (pkg/agent/sessionmode.go), structurally like ApprovalGrantStore, never written into config.json and never a chat_id key on any policy map (Hard Constraint #6). Auto is NOT a tool-policy value — it only has meaning for a tool currently resolved to "ask", and applies to every such tool, not only bash (see SandboxConfig.auto_approve for the full behavioural description). THE ONE EXCEPTION TO TIGHTEN-ONLY in this contract: unlike the global default (SandboxConfig.auto_approve), this frame may LOOSEN — turn Auto ON for this one chat even when the global default has it off — because a human is present in this session to accept that risk. It may also tighten (turn Auto off). Turning Auto on for a chat is deliberately a human-only action: the agent-facing `set_config` tool must never be able to send this frame or reach an equivalent effect (enforced server-side; this frame's shape — a session-scoped WS write, not a config.json path — structurally keeps it outside `set_config`'s reach in the first place). Inherits to a delegated subagent session exactly as approval grants do (ApprovalGrantStore.InheritFrom); clears with the session on restart.
+// SessionModeUpdateFrame — Client → server. Set or clear this session's ADR-092 per-chat Auto-approve modifier — new, session-keyed state (pkg/agent/sessionmode.go), structurally like ApprovalGrantStore, never written into config.json and never a chat_id key on any policy map (Hard Constraint #6). Auto is NOT a tool-policy value — it only has meaning for a tool currently resolved to "ask", and applies to every such tool, not only bash (see SandboxConfig.auto_approve for the full behavioural description). THE ONE EXCEPTION TO TIGHTEN-ONLY in this contract: unlike the global default (SandboxConfig.auto_approve), this frame may LOOSEN — turn Auto ON for this one chat even when the global default has it off — because a human is present in this session to accept that risk. It may also tighten (turn Auto off). Turning Auto on for a chat is deliberately a human-only action: the agent-facing `set_config` tool must never be able to send this frame or reach an equivalent effect (enforced server-side; this frame's shape — a session-scoped WS write, not a config.json path — structurally keeps it outside `set_config`'s reach in the first place). Inherits to a delegated subagent session exactly as approval grants do (ApprovalGrantStore.InheritFrom); OFF is kept across a restart; ON is not.
 type SessionModeUpdateFrame struct {
 	// true — turn Auto-approve ON for this chat (may loosen past the global default). false — turn Auto-approve OFF for this chat (tightens, same as every other scope). null — clear this session's modifier; the chat reverts to whatever the global default currently resolves to, and will track future changes to that default rather than staying pinned.
 	AutoApprove bool   `json:"auto_approve"`
@@ -2119,7 +2178,10 @@ const (
 	WsFrameTypeDevicePairingRequest     WsFrameType = "device_pairing_request"
 	WsFrameTypeWhatsappPairing          WsFrameType = "whatsapp_pairing"
 	WsFrameTypeWhatsappPairingSubscribe WsFrameType = "whatsapp_pairing_subscribe"
-	WsFrameTypeNotification             WsFrameType = "notification"
+	WsFrameTypeNotificationCreated      WsFrameType = "notification_created"
+	WsFrameTypeNotificationChanged      WsFrameType = "notification_changed"
+	WsFrameTypeNotificationDeleted      WsFrameType = "notification_deleted"
+	WsFrameTypeNotificationCleared      WsFrameType = "notification_cleared"
 	WsFrameTypeBrowserAttach            WsFrameType = "browser_attach"
 	WsFrameTypeBrowserInput             WsFrameType = "browser_input"
 	WsFrameTypeBrowserControl           WsFrameType = "browser_control"

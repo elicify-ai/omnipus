@@ -170,6 +170,13 @@ type SessionMeta struct {
 	// mapped to the generated Session or any other response.
 	NewChatKey string `json:"new_chat_key,omitempty"`
 
+	// AutoApproveOff records that the person turned this chat's per-chat
+	// Auto-approve switch OFF (#1604 Q2, CA ruling 241). Only OFF is kept, so
+	// the chat stays OFF after a restart; a per-chat ON is session-only and
+	// clearing or ON removes the key (false is never written). Server-only:
+	// never mapped to the generated Session or any other response.
+	AutoApproveOff bool `json:"auto_approve_off,omitempty"`
+
 	// v2 multi-agent fields (joined session model)
 	AgentIDs            []string          `json:"agent_ids,omitempty"`
 	CompactionSummaries map[string]string `json:"compaction_summaries,omitempty"` // per-agent compaction

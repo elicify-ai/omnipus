@@ -110,7 +110,7 @@ echo "▸ Generating schemas.ts (Zod) from contracts/openapi.yaml …"
 # list is a deliberate manual mapping (W2-9 fix). The runtime result is the
 # same as if the YAML were `additionalProperties: false` AND we chained
 # `.strict()`: unknown fields are rejected.
-STRICT_SCHEMAS=${STRICT_SCHEMAS:-"FallbackModel AgentCreateRequestMain AgentCreateRequestSubagent AgentCreateRequestSubagent3p MediaLibraryEntry MediaAttachmentRequest IntegrationProviderUpdateRequest SearchProviderCheckRequest SearchProviderCheckResponse RoomHistoryResponse"}
+STRICT_SCHEMAS=${STRICT_SCHEMAS:-"FallbackModel AgentCreateRequestMain AgentCreateRequestSubagent AgentCreateRequestSubagent3p MediaLibraryEntry MediaAttachmentRequest IntegrationProviderUpdateRequest SearchProviderCheckRequest SearchProviderCheckResponse RoomHistoryResponse NotificationList NotificationPreferences NotificationPreferencesUpdate NotificationPreferencesConflict"}
 STRICT_RAW="$GEN/_schemas.generated.tmp.ts"
 # JSON Schema and Go count Unicode code points; Zod's string.max counts UTF-16
 # units. Keep the new Todo.active_form limit aligned without changing old fields.

@@ -279,6 +279,17 @@ function schemaToZod(schema, indent = 0) {
     let expr = `z.array(${itemsExpr})`;
     if (schema.minItems !== undefined) expr += `.min(${schema.minItems})`;
     if (schema.maxItems !== undefined) expr += `.max(${schema.maxItems})`;
+    // uniqueItems: true — JSON Schema rejects a repeated item; Zod has no
+    // built-in, so refine. Only primitive items compare correctly by Set
+    // identity, so a non-primitive item schema is refused here rather than
+    // silently emitting a check that never fires.
+    if (schema.uniqueItems === true) {
+      const itemType = schema.items?.type;
+      if (!["string", "integer", "number", "boolean"].includes(itemType)) {
+        throw new Error(`uniqueItems is only supported for primitive items (got items.type=${itemType})`);
+      }
+      expr += `.refine((items) => new Set(items).size === items.length, { message: "items must be unique" })`;
+    }
     return expr;
   }
 

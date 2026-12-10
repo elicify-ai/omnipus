@@ -78,11 +78,11 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 		t.Fatalf("unreachable = %+v", frame.Unreachable)
 	}
 
-	var notice generated.NotificationFrame
+	var notice generated.NotificationCreatedFrame
 	if err := json.Unmarshal(<-wc.sendCh, &notice); err != nil {
 		t.Fatalf("decode partial notice: %v", err)
 	}
-	if notice.Type != "notification" || notice.NotificationType != "stop_notice" || notice.SessionId == nil || *notice.SessionId != "root" || notice.Body == nil {
+	if notice.Type != "notification_created" || notice.Notification.Type != "stop_notice" || notice.Notification.Target.SessionId == nil || *notice.Notification.Target.SessionId != "root" || notice.Notification.Body == nil {
 		t.Fatalf("partial notice envelope = %+v", notice)
 	}
 	// The exact wording is fixed by the spec, not read off the producer:
@@ -94,8 +94,8 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 	// deliberately absent from this line, because a revival that landed
 	// after the Stop is a correct outcome, not something the cascade failed
 	// to do (ADR-091 D8, "the later instruction wins").
-	if *notice.Body != "stopped 3 of 5; 2 unreachable" {
-		t.Fatalf("partial notice = %q", *notice.Body)
+	if *notice.Notification.Body != "stopped 3 of 5; 2 unreachable" {
+		t.Fatalf("partial notice = %q", *notice.Notification.Body)
 	}
 }
 
