@@ -490,6 +490,16 @@ func (te *TaskExecutor) transitionTaskLifecycle(sessionID string, state session.
 	if ls == nil || sessionID == "" {
 		return
 	}
+	// #2181 A6: a session whose lifecycle record is already terminal is never
+	// moved again. The store refuses that write anyway (the immutable-terminal
+	// invariant), so attempting it only produced a misleading WARN on every
+	// failed run (execution_error first, then supersedeTaskSession's stopped or
+	// finalizeTaskLifecycle's task_failed). A read failure here is NOT treated
+	// as "terminal": the transition below runs and reports its own error at
+	// WARN, so no lifecycle-store error is discarded.
+	if cur, lerr := ls.Load(sessionID); lerr == nil && cur != nil && session.IsTerminalLifecycleState(cur.State) {
+		return
+	}
 	// Resolve the chat-transcript UnifiedStore for the mediator's dual-store
 	// transition (Defect #28). Nil agentLoop (test harness) or unresolvable
 	// session yields nil — the mediator skips the mirror.
