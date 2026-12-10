@@ -38,6 +38,7 @@ import {
   updateAgentTools,
   type AgentKind,
   type AgentToolsCfg,
+  type AgentToolsResponse,
 } from '@/lib/api'
 import { MCPServerPicker } from './MCPServerPicker'
 import { AgentSkillsGroup } from './AgentSkillsGroup'
@@ -77,15 +78,18 @@ function cfgToValue(tools: AgentToolsCfg): ToolPolicyValue {
   }
 }
 
-/** Convert ToolPolicyValue (editor shape) back to AgentToolsCfg (wire shape). */
-function valueToCfg(value: ToolPolicyValue, existing: AgentToolsCfg): AgentToolsCfg {
-  return {
-    ...existing,
-    builtin: {
-      ...existing.builtin,
-      policies: value.policies,
-    },
-  }
+/**
+ * The agent's own stored skill overrides, read only from that agent's own
+ * GET /agents/{id}/tools response (never from shared editor or parent state):
+ * the stored config.skills.policies map, plus any configured_policy a skill
+ * row reports (F2, #2051).
+ */
+function storedSkillOverrides(data: AgentToolsResponse | undefined): Record<string, ToolPolicy> {
+  if (!data) return {}
+  const fromEntries = Object.fromEntries(
+    (data.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
+  ) as Record<string, ToolPolicy>
+  return { ...fromEntries, ...((data.config.skills?.policies ?? {}) as Record<string, ToolPolicy>) }
 }
 
 // ── Component ──────────────────────────────────────────────────────────────────
@@ -182,17 +186,14 @@ export function ToolsAndPermissions({
   const [mcpConfig, setMcpConfig] = useState<AgentToolsCfg['mcp']>(undefined)
   // The agent's own skill overrides once edited here; undefined = not
   // touched, so a save does not name skills and the stored ones stay (C-21).
-  const [skillOverrides, setSkillOverrides] = useState<Record<string, ToolPolicy> | undefined>(undefined)
+  // The edit is tagged with the agent it was made on and only counts for
+  // that agent, so it can never travel into another agent's save (F2, #2051).
+  const [skillEdit, setSkillEdit] = useState<{ agentId: string; policies: Record<string, ToolPolicy> } | undefined>(undefined)
+  const skillOverrides = agentId && skillEdit?.agentId === agentId ? skillEdit.policies : undefined
 
   // isDraftReady gates useAutoSave: stays false until the server data has
   // arrived and hydrated editorValue. This prevents a spurious save on open.
   const [isDraftReady, setIsDraftReady] = useState(false)
-
-  // toolsRef always holds the latest `tools` prop. The save function reads
-  // from it so it always builds the cfg from the most recent prop snapshot
-  // without needing tools in the useAutoSave dependency array.
-  const toolsRef = useRef(tools)
-  toolsRef.current = tools
 
   // agentIdRef always holds the latest agentId so the save closure captures
   // the current id even if the agent changes between debounce and fire.
@@ -244,7 +245,7 @@ export function ToolsAndPermissions({
       // Agent switched — reset so the incoming agentToolsData hydrates fresh.
       prevAgentIdRef.current = agentId
       setIsDraftReady(false)
-      setSkillOverrides(undefined)
+      setSkillEdit(undefined)
       setEditorValue(cfgToValue(tools))
     }
      
@@ -261,29 +262,34 @@ export function ToolsAndPermissions({
   //     before the debounce settles.
   const draft = useMemo(
     () => ({
+      agentId,
       policies: editorValue.policies,
       overrideNames,
       mcp: mcpConfig,
       skills: skillOverrides,
     }),
-    [editorValue.policies, overrideNames, mcpConfig, skillOverrides],
+    [agentId, editorValue.policies, overrideNames, mcpConfig, skillOverrides],
   )
   const mcpEditable = isMcpEditable && !isExternal
 
   const { status: saveStatus, error: saveError } = useAutoSave(
     draft,
     async (value) => {
-      const id = agentIdRef.current
+      // The draft names the agent it was edited on. A draft for another
+      // agent than the open sheet is never sent (F2, #2051).
+      const id = value.agentId
       if (!id) return
-      const cfg: AgentToolsCfg = {
-        ...valueToCfg({ policies: value.policies }, toolsRef.current),
+      if (id !== agentIdRef.current) {
+        throw new Error("This change was made on another agent's sheet and was not saved. Open that agent and make it again.")
       }
+      // Built only from this sheet's own state, which was hydrated from this
+      // agent's own GET /agents/{id}/tools. Nothing is copied from the parent
+      // `tools` prop: that prop outlives an agent switch and can still hold
+      // another agent's saved config (F2, #2051).
+      const cfg: AgentToolsCfg = { builtin: { policies: value.policies } }
       // Omit mcp when GET did not return it and the operator has not edited
       // connectors. Sending { servers: [] } would unassign every server.
-      if (mcpEditable) {
-        if (value.mcp !== undefined) cfg.mcp = { servers: value.mcp.servers ?? [] }
-        else delete cfg.mcp
-      }
+      if (mcpEditable && value.mcp !== undefined) cfg.mcp = { servers: value.mcp.servers ?? [] }
       // The complete set of the agent's skill overrides, only once edited.
       if (value.skills !== undefined) cfg.skills = { policies: value.skills }
       const revision = revisionRef.current
@@ -589,17 +595,13 @@ export function ToolsAndPermissions({
         <AgentSkillsGroup
           agentId={agentId}
           skills={agentToolsData.skill_entries ?? []}
-          overrides={skillOverrides ?? Object.fromEntries(
-            (agentToolsData.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
-          )}
+          overrides={skillOverrides ?? storedSkillOverrides(agentToolsData)}
           godMode={godOn}
           disabled={!toolsEditable || isExternal || !isDraftReady}
           onChange={(key, policy) => {
             if (!toolsEditable || isExternal || !isDraftReady) return
-            const stored = Object.fromEntries(
-              (agentToolsData.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
-            ) as Record<string, ToolPolicy>
-            setSkillOverrides({ ...(skillOverrides ?? stored), [key]: policy })
+            // Start from this agent's own stored overrides, never another sheet's.
+            setSkillEdit({ agentId, policies: { ...(skillOverrides ?? storedSkillOverrides(agentToolsData)), [key]: policy } })
           }}
         />
       )}

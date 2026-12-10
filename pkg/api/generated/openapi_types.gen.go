@@ -28311,10 +28311,13 @@ type SkillDetailShelf string
 // SkillDetailState defines model for SkillDetail.State.
 type SkillDetailState string
 
-// SkillInstallRequest Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version applies only to marketplace slug installs.
+// SkillInstallRequest Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version and owner_handle apply only to marketplace slug installs.
 type SkillInstallRequest struct {
 	// Category The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
 	Category *SkillCategory `json:"category,omitempty"`
+
+	// OwnerHandle Publisher of the catalog skill, copied from the owner_handle of the SkillSearchResult the person picked (same field, same values; no pattern of its own). Allowed only with slug; sent with upload_id → 400. The screen sends it whenever the picked row shows a publisher. The server downloads exactly that publisher's skill and never picks a publisher or retries on its own. The review stores it: POST /skills/install with review_id must name the same publisher (absent on both, or equal), else 409 "The skill changed after review. Review it again." Without owner_handle, a name that several publishers use is refused with 409 SKILL_PUBLISHER_AMBIGUOUS.
+	OwnerHandle *string `json:"owner_handle,omitempty"`
 
 	// ReplaceLocalChanges Required true to replace an installed skill whose has_local_changes is true. Absent means false.
 	ReplaceLocalChanges *bool `json:"replace_local_changes,omitempty"`
@@ -35870,6 +35873,13 @@ func (t SkillInstallRequest) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if t.OwnerHandle != nil {
+		object["owner_handle"], err = json.Marshal(t.OwnerHandle)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner_handle': %w", err)
+		}
+	}
+
 	if t.ReplaceLocalChanges != nil {
 		object["replace_local_changes"], err = json.Marshal(t.ReplaceLocalChanges)
 		if err != nil {
@@ -35930,6 +35940,13 @@ func (t *SkillInstallRequest) UnmarshalJSON(b []byte) error {
 		err = json.Unmarshal(raw, &t.Category)
 		if err != nil {
 			return fmt.Errorf("error reading 'category': %w", err)
+		}
+	}
+
+	if raw, found := object["owner_handle"]; found {
+		err = json.Unmarshal(raw, &t.OwnerHandle)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner_handle': %w", err)
 		}
 	}
 

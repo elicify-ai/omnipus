@@ -41,8 +41,11 @@ const (
 
 // installReview is one review and its install operation.
 type installReview struct {
-	id           string
-	slug         string
+	id   string
+	slug string
+	// owner is the catalog publisher the review staged ("" for an upload
+	// or a slug sent without owner_handle). Install must name the same.
+	owner        string
 	stageDir     string
 	revision     string
 	version      string
@@ -145,7 +148,22 @@ func reviewVerification(result *skills.InstallResult) gen.SkillInstallReviewVeri
 
 // stageInstallReview records a staged skill as a review and answers it. The
 // staged copy now belongs to the review.
-func (a *restAPI) stageInstallReview(w http.ResponseWriter, slug, skillsRoot, stageDir string, result *skills.InstallResult) {
+func (a *restAPI) stageInstallReview(w http.ResponseWriter, slug, owner, skillsRoot, stageDir string, result *skills.InstallResult) {
+	// The review runs the install checks before it answers, so Install is
+	// never offered for a package it will refuse (Chief Architect ruling,
+	// 6 Dec 2026 08:58Z, call 2).
+	if err := skills.CheckStagedInstall(slug, stageDir); err != nil {
+		_ = os.RemoveAll(stageDir)
+		var ce *skills.ChangeError
+		if errors.As(err, &ce) {
+			if status, ok := skillRefusalStatus(ce.Code); ok {
+				jsonErrCode(w, status, ce.Text, ce.Code.Error())
+				return
+			}
+		}
+		jsonServerFailure(w, http.StatusInternalServerError, "could not check the staged skill", err)
+		return
+	}
 	revision, err := skills.ContentRevision(stageDir)
 	if err != nil {
 		_ = os.RemoveAll(stageDir)
@@ -178,7 +196,7 @@ func (a *restAPI) stageInstallReview(w http.ResponseWriter, slug, skillsRoot, st
 		return
 	}
 	rv := &installReview{
-		id: id, slug: slug, stageDir: stageDir, revision: revision,
+		id: id, slug: slug, owner: owner, stageDir: stageDir, revision: revision,
 		version: installedSkillVersion(result), verification: reviewVerification(result),
 		result: result, state: gen.SkillInstallReviewStatusStateStaged,
 	}
@@ -250,7 +268,10 @@ func (a *restAPI) handleInstallReview(w http.ResponseWriter, r *http.Request, id
 
 // claimReview takes a staged review for publication, or answers the
 // repeated or refused submit itself. ok is true when the caller publishes.
-func (a *restAPI) claimReview(w http.ResponseWriter, id string) (*installReview, bool) {
+// slug and owner are the source the Install request names: a catalog review
+// is published only for the same slug and publisher (C-13 "the source
+// differs → 409"); the review itself stays staged.
+func (a *restAPI) claimReview(w http.ResponseWriter, id, slug, owner string) (*installReview, bool) {
 	s := &a.installReviews
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -277,6 +298,10 @@ func (a *restAPI) claimReview(w http.ResponseWriter, id string) (*installReview,
 		jsonErr(w, http.StatusConflict, reviewCancelledText)
 		return nil, false
 	}
+	if (slug != "" && slug != rv.slug) || owner != rv.owner {
+		jsonErr(w, http.StatusConflict, reviewStaleText)
+		return nil, false
+	}
 	current, err := skills.ContentRevision(rv.stageDir)
 	if err != nil || current != rv.revision {
 		s.finishLocked(rv, gen.SkillInstallReviewStatusStateFailed, reviewStaleText)
@@ -295,8 +320,12 @@ func (a *restAPI) claimReview(w http.ResponseWriter, id string) (*installReview,
 // submitReviewedInstall publishes exactly the staged folder of a review
 // (C-13) and records the person's trust approval of that revision (C-12
 // row 9).
-func (a *restAPI) submitReviewedInstall(w http.ResponseWriter, r *http.Request, req gen.SkillInstallRequest) {
-	rv, ok := a.claimReview(w, strings.TrimSpace(*req.ReviewId))
+func (a *restAPI) submitReviewedInstall(w http.ResponseWriter, r *http.Request, req gen.SkillInstallRequest, owner string) {
+	slug := ""
+	if req.Slug != nil {
+		slug = strings.TrimSpace(*req.Slug)
+	}
+	rv, ok := a.claimReview(w, strings.TrimSpace(*req.ReviewId), slug, owner)
 	if !ok {
 		return
 	}

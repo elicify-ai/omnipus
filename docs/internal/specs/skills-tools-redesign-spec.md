@@ -291,7 +291,7 @@ A Deny anywhere (global, the agent's own value, trust Deny for an unverified ski
 | # | Entry | P | T | Interactive (chat; `/name`; delegation, card in the root chat) | Unattended (task, plan, scheduled) | Stored change |
 |---|---|---|---|---|---|---|
 | 1 | load | no | no | loads, no card | loads | none |
-| 2 | load | yes | no | one **permission card**: Approve Once, Allow for 1 hour / 3 hours / 1 day, Deny (C-26) | skipped: "Not run: needs approval, and task and plan runs never ask." | per the answer (C-24) |
+| 2 | load | yes | no | one **permission card**: Approve Once, Allow for 1 hour / 3 hours / 1 day, Deny, Cancel (C-26; Cancel per Q1 and CA ruling 2026-12-05-ca-2051-skill-cards-cancel-contract-wording) | skipped: "Not run: needs approval, and task and plan runs never ask." | per the answer (C-24) |
 | 3 | load | no | yes | one **trust card** naming the skill as unverified: "Approve this version", Deny; no time choices (the permission part is not open) | skipped, same text | per the answer |
 | 4 | load | yes | yes | one **combined card**: "Approve this version" (trust approval and this load), "Approve this version and allow for" 1 hour / 3 hours / 1 day (trust approval and a timed allowance of the permission part), Deny | skipped, same text | per the answer |
 | 5 | the person's `/name` | settled by `/name` | yes | trust card (row 3) | — | per the answer |
@@ -337,6 +337,7 @@ Stored consent:
 - **One operation per review (round-2 fix, R2-MAJ-006).** The review id is also the install operation's id. A review record moves to a terminal state (`installed`, `failed`, `expired`, `cancelled`) exactly once and is kept for 15 minutes after that, then removed. `POST /skills/install` with a `review_id` is idempotent: while `publishing` → 202 with the status; after `installed` → 200 with the same result and no second publish; after `failed`, `expired` or `cancelled` → the same terminal answer again (409 or 410).
 - **Lost answer.** If the Install response is lost, the review shows "Could not confirm the install. Checking…" and reads `GET /skills/install/review/{review_id}` every second while the state is `publishing`, for up to 60 seconds. `installed` with `installed_revision` equal to the reviewed revision → "Installed <name>."; `failed` → "Not installed: <reason>."; `expired` or `cancelled` → "Not installed."; still `publishing` after 60 seconds, a failed read, or 404 → "Couldn't confirm the install. Open Skills to see what is installed." with Retry, which reads the status again. The skills list alone never decides: a replacement leaves the old version listed. `Skill.revision` (C-5) lets the Skills tab show which revision is installed.
 - Agents: `install_skill` uses the same stage-then-publish path internally; for an unverified skill under trust Ask the trust card (C-12) is bound to the staged `revision`.
+- **Trust choice in the review (2026-12-07, CA addendum 16:14Z, /workspace/omnipus-coordination/decisions/2026-12-06-ca-2051-catalog-install-owner-and-metadata.md).** The review also shows the current trust choice, read by the screen from PermissionSettings.skill_trust; the review answer carries no trust field.
 
 ### C-14 Full skills: when they are injected and what happens when they do not fit (round-1 fix, CRIT-001, MAJ-006) (ST-Q1 A)
 
@@ -558,7 +559,7 @@ Server rules — one handler path, `pkg/gateway/rest_tool_registry.go::HandleToo
 
 | Rule | Detail |
 |---|---|
-| Offered actions | The server computes `offered_actions` and `allow_durations` (C-26) when it raises the card, from the C-12 decision table, and accepts only those. Permission part open alone: `allow_once`, `allow_for`, `deny`. Trust part open alone: `approve_version`, `deny`. Both open: `approve_version`, `approve_version_allow_for`, `deny`. Install card (C-12 row 6): `allow_once`, `deny`. A card for an exact-action tool (C-26 point 9) or an always-ask tool never offers `allow_for`; an `allow_for` answer to one → 409 "This choice is not available for this request." (exact-action tools) or today's 400 (always-ask tools). `allow_durations` is `[1h, 3h, 1d]` whenever a `*_allow_for` action is offered and empty otherwise. Any other action → 409 "This choice is not available for this request.", nothing stored |
+| Offered actions | The server computes `offered_actions` and `allow_durations` (C-26) when it raises the card, from the C-12 decision table, and accepts only those. Permission part open alone: `allow_once`, `allow_for`, `deny`, `cancel`. Trust part open alone: `approve_version`, `deny`, `cancel`. Both open: `approve_version`, `approve_version_allow_for`, `deny`, `cancel`. Install card (C-12 row 6): `allow_once`, `deny`, `cancel`. `cancel` is listed whenever the card shows Cancel (Q1; CA ruling 2026-12-05-ca-2051-skill-cards-cancel-contract-wording); it is not an allowance and stores nothing. A card for an exact-action tool (C-26 point 9) or an always-ask tool never offers `allow_for`; an `allow_for` answer to one → 409 "This choice is not available for this request." (exact-action tools) or today's 400 (always-ask tools). `allow_durations` is `[1h, 3h, 1d]` whenever a `*_allow_for` action is offered and empty otherwise. Any other action → 409 "This choice is not available for this request.", nothing stored |
 | Binding | The pending approval's stored entry (agent, session, tool, skill key, revision) is immutable, and every effect uses it. The timed allowance is recorded for the entry's agent, never for the agent of the chat the card is shown in. The acting person is the signed-in identity of the request (`approved_by`). Agents cannot answer approvals (existing rule) |
 | Re-check before any effect | Under the lock that serialises trust-approval writes: the skill's current revision equals the entry's revision; its current outcome for that agent is not `deny`. A failed check → 409 with the reason ("The skill changed after this request." / "This skill is now set to Deny."), nothing stored, and the waiting call is refused with the same reason |
 | Order of effects | (1) the trust approval, when the action includes it (durable write); (2) the timed allowance, for `allow_for` and `approve_version_allow_for` (in memory, C-26); (3) release the waiting call. Each step starts only after the previous one has finished |
@@ -823,7 +824,7 @@ A person decides what happens to unverified skills — skills Omnipus cannot con
 **Acceptance Scenarios**:
 
 1. **Given** the Skills tab, **When** it opens, **Then** "Unverified skills" is the first block, with Allow / Ask / Deny badges and one line per choice always visible.
-2. **Given** trust = Deny, **When** the person reviews an unverified install, **Then** "Install skill" is disabled with "Unverified skills are set to Deny above. Choose Ask or Allow to install this skill."
+2. **Given** trust = Deny, **When** the person reviews an unverified install, **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
 3. **Given** trust = Deny, **When** `install_skill` or the install endpoint installs an unverified skill, **Then** it is refused with "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed."
 4. **Given** trust = Ask and an unverified skill whose own permission is Allow and whose current revision has no trust approval, **When** an agent in a chat loads it, **Then** a trust card appears naming the skill, saying it is unverified, with "Approve this version" and Deny and no time choice, also with Auto-approve on (ST-Q2 A).
 5. **Given** trust = Allow, **When** chosen, **Then** a warning callout reads "Allow turns off the check for unverified skills. Choose Ask to turn it back on."
@@ -890,6 +891,7 @@ A person with 53 skills and 200 tools needs search, filters and group actions.
 8. **Given** a skill row, **When** the person opens More actions, **Then** it offers Make a copy, plus Remove for a skill that is not built-in, plus "Choose category" while the skill is Uncategorised, plus "Approve this version" for an unverified skill under trust Ask.
 9. **Given** Write with Omnipus completes, **When** the person approved the write-skill card with a category, **Then** the new skill is listed under that category (C-21).
 10. **Given** the person presses Cancel in an install review before Install, **When** it closes, **Then** the staged copy is discarded and nothing is installed; after Install is pressed Cancel is disabled until the answer (C-13).
+10a. **Given** the person presses Cancel in an install review before Install, **When** discarding the staged copy fails with any answer other than 404 (for example a 500), **Then** the review shows exactly "Nothing was installed. The staged copy was not discarded: <server reason>." and no install request is sent (C-13; CA ruling B, 6 Dec 2026, /workspace/omnipus-coordination/decisions/2026-12-06-ca-2051-removed-assertions-reaim.md line 8).
 
 ### User Story 8 — Manage external services on the same tab (Priority: P2)
 
@@ -1477,7 +1479,9 @@ It checked the start-up conversion of the global and per-agent `Skill` values. W
 
 - **Given** trust Deny and an uploaded `my-skill.zip` that is unverified
 - **When** the install review opens
-- **Then** "Install skill" is disabled with "Unverified skills are set to Deny above. Choose Ask or Allow to install this skill."
+- **Then** "Install skill" is disabled with "Unverified skills are set to Deny. Choose Ask or Allow to install this skill."
+
+Confirmed 2026-12-09 (founder Q42 B "Yes b review card", #delivery message 1580129922607878148; CA design lines coord d885e671): the review opens under Deny whether Deny was set before the upload or during the review; only installing is refused (S-28).
 
 #### Scenario: S-28 Trust Deny refuses an unverified install from an agent tool
 

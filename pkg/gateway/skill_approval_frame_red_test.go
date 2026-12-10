@@ -125,8 +125,10 @@ func TestSkillApprovalFrame_CarriesSkill(t *testing.T) {
 		"C-12 row 2: the permission check is open")
 
 	// C-24/C-26: the choices are server-computed on the frame.
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the
+	// card shows Cancel — the card shows it, so the frame lists it last.
 	require.Equal(t,
-		[]string{"allow_once", "allow_for", "deny"},
+		[]string{"allow_once", "allow_for", "deny", "cancel"},
 		frame.OfferedActions,
 		"C-26 permission card: Approve Once, Allow for, Deny — no always allow (S-10)")
 	require.Equal(t, []string{"1h", "3h", "1d"}, frame.AllowDurations,

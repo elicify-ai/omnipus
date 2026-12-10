@@ -194,7 +194,9 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             category: install.review.suggested_category ?? null,
             verified: install.review.verified,
             verification: install.review.verification,
-            trust: trust === 'allow' || trust === 'deny' ? trust : 'ask',
+            replacesLocalChanges: install.review.has_local_changes_to_replace,
+            // Not loaded yet: no trust line rather than a guessed Ask (CA 7 Dec 21:04Z).
+            trust: !queue.stored ? undefined : trust === 'allow' || trust === 'deny' ? trust : 'ask',
           }}
           outcome={install.outcome}
           installing={install.busy}
@@ -220,7 +222,9 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       ) : (
       <Tabs value={tab} onValueChange={setTab}>
         {/* FR-070: each tab is a 44 px target under a coarse pointer. */}
-        <TabsList className="pointer-coarse:h-auto">
+        {/* ST-18 (#2051): the three tabs wrap at phone width instead of
+            pushing the page 13 px sideways (390 px viewport). */}
+        <TabsList className="h-auto max-w-full flex-wrap pointer-coarse:h-auto">
           <TabsTrigger value="skills" onClick={() => setTab('skills')} className={TAB_TOUCH}>
             Skills
             <span className="ml-[var(--space-1)] text-[var(--color-muted)]">{skillsQuery.isPending ? '…' : skills.length}</span>
@@ -328,7 +332,17 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       </Tabs>
       )}
       <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
-      {browseOpen && <SkillBrowser open onOpenChange={setBrowseOpen} />}
+      {browseOpen && (
+        <SkillBrowser
+          open
+          onOpenChange={setBrowseOpen}
+          onReviewCatalogInstall={(slug, version, ownerHandle) => {
+            // The review shows on this page, so the catalog closes first.
+            setBrowseOpen(false)
+            void install.stageCatalog(slug, version, ownerHandle)
+          }}
+        />
+      )}
       {services.dialogs}
       <Sheet open={webSettingsOpen} onOpenChange={setWebSettingsOpen}>
         <SheetContent className="overflow-y-auto">
