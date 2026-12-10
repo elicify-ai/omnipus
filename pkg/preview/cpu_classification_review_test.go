@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -43,6 +44,13 @@ func officeReviewClassificationChild(mode string) int {
 	if mode == "early-signal" {
 		_ = unix.Kill(os.Getpid(), unix.SIGKILL)
 		return 80 // Unexpected if SIGKILL worked; parent checks signalled status.
+	}
+	if mode == "stderr-then-early-end" {
+		// #2176: a crash mid-answer. Three of the five header bytes, then
+		// the crash text on stderr, then an ordinary nonzero exit.
+		_, _ = os.Stdout.Write([]byte{protocol.FrameMeta, 0, 0})
+		fmt.Fprintln(os.Stderr, "fatal error: office-review simulated crash 2176")
+		return 2
 	}
 	for {
 		sum := sha256.Sum256([]byte{byte(officeReviewCPURounds)})
@@ -164,6 +172,25 @@ func TestOfficePreview_CPUClassificationPreservesConcreteProtocolFailures(t *tes
 			require.Equal(t, row.want, f.Message, "SFH-02: concrete malformed output is not CPU exhaustion; genuine CPU EOF still is")
 		})
 	}
+}
+
+// #2176: a child that writes its crash text to stderr and then ends its
+// stream mid-answer must keep that text in the person-facing failure; the
+// bare "(protocol)" outcome hid the cause of the CI failure in run
+// 48612651583. Real launcher, protocol reader, kill/wait order and classifier.
+func TestOfficePreview_EarlyEndedStreamKeepsChildErrorOutput(t *testing.T) {
+	proc, exitErr, readErr := officeReviewClassifiedProcess(t, "stderr-then-early-end")
+	require.True(t, exitErr.Exited())
+	require.Equal(t, 2, exitErr.ExitCode())
+	require.True(t, protocol.IsProtocolError(readErr), "instrument: the actual protocol reader must reject this response")
+	require.False(t, protocol.IsMalformedOutput(readErr), "instrument: this is a stream that ended early, not malformed output")
+	require.ErrorContains(t, readErr, "truncated frame header")
+	require.Contains(t, proc.Stderr(), "office-review simulated crash 2176", "instrument: the launcher kept the child's stderr")
+	f := classifyProgramError(readErr, proc)
+	require.NotNil(t, f)
+	require.Equal(t, failProgram, f.Kind)
+	require.True(t, strings.HasPrefix(f.Message, "PDF renderer failed ("), "MV-1 shape: %q", f.Message)
+	require.Contains(t, f.Message, "office-review simulated crash 2176", "#2176: the child's error output must survive an early-ended stream")
 }
 
 // Exact boundary inputs for the 6270e43ae accounting correction. A real
