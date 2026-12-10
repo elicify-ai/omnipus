@@ -162,6 +162,19 @@ function replaceUndoStep(step: number, subscribe: (listener: () => void) => () =
 /** Space kept between a focused control and the sticky Save bar (S-07). */
 const SAVE_BAR_FOCUS_GAP_PX = 8
 
+/**
+ * Phone Back (FR-008) compared by value. The route rebuilds the same
+ * provider and model as a new object per history entry; that is still the
+ * address Back left, not a new request to open the section.
+ */
+function phoneAddressKey(
+  tab: string | undefined,
+  sectionId: string,
+  prefill: { provider: string; model: string } | undefined,
+): string {
+  return [tab ?? '', sectionId, prefill?.provider ?? '', prefill?.model ?? ''].join('\u001f')
+}
+
 export function SettingsScreen({
   section = 'providers',
   requestedTab,
@@ -335,6 +348,11 @@ export function SettingsScreen({
   const [phoneShowsSection, setPhoneShowsSection] = useState(
     requestedTab !== undefined || !!prefillOverride || !!focusGodMode || !!targetRow,
   )
+  // Back does not remove ?tab= (FR-002: the list still marks the section just
+  // left). The effect below opens the section whenever it runs while a tab or
+  // prefill is set, so a same-address run would undo Back. Remember that
+  // address until the person chooses a section again.
+  const phoneBackAddress = useRef<string | null>(null)
 
   // ── Row jump (FR-075) ──────────────────────────────────────────────────
   // A search result or a `?row=` link names one setting row. Once the
@@ -396,6 +414,9 @@ export function SettingsScreen({
     }
   }, [section, targetRow, rowJump, phoneShowsSection, router])
   useEffect(() => {
+    const key = phoneAddressKey(requestedTab, section, prefillOverride)
+    if (phoneBackAddress.current === key) return
+    phoneBackAddress.current = null
     if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
   }, [requestedTab, section, prefillOverride])
 
@@ -448,10 +469,11 @@ export function SettingsScreen({
   const [bodyKey, setBodyKey] = useState(0)
   const phoneBackRef = useRef<HTMLButtonElement>(null)
   const showPhoneList = useCallback(() => {
+    phoneBackAddress.current = phoneAddressKey(requestedTab, section, prefillOverride)
     setPhoneShowsSection(false)
     // Focus lands on the open section's entry in the list.
     setTimeout(() => navRef.current?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`)?.focus(), 0)
-  }, [section])
+  }, [section, requestedTab, prefillOverride])
 
   // S-07 (WCAG 2.4.11, focus not obscured): a control that takes focus
   // behind the sticky Save bar is scrolled up until it sits above the bar.
@@ -544,6 +566,7 @@ export function SettingsScreen({
                       if (draftCount > 0) stayFocus.current?.focus()
                       if (r.section === section) {
                         setQuery('')
+                        phoneBackAddress.current = null
                         setPhoneShowsSection(true)
                       }
                     }}
@@ -594,7 +617,10 @@ export function SettingsScreen({
                     onClick={(e) => {
                       navIntent.current = 'list'
                       stayFocus.current = e.currentTarget
-                      if (s.id === section) setPhoneShowsSection(true)
+                      if (s.id === section) {
+                        phoneBackAddress.current = null
+                        setPhoneShowsSection(true)
+                      }
                     }}
                     className={cn(
                       'flex min-h-[var(--target-touch-minimum)] items-center justify-between rounded-md px-[var(--space-2)] text-[length:var(--type-body-compact-size)]',
@@ -631,6 +657,7 @@ export function SettingsScreen({
             // show the open section first, so focus lands on visible content.
             const content = contentRef.current
             if (content && window.getComputedStyle(content).display === 'none') {
+              phoneBackAddress.current = null
               flushSync(() => setPhoneShowsSection(true))
             }
             content?.focus()
