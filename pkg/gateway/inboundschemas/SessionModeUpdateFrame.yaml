@@ -20,7 +20,7 @@ description: >
   the first place).
 
   Inherits to a delegated subagent session exactly as approval grants do
-  (ApprovalGrantStore.InheritFrom); clears with the session on restart.
+  (ApprovalGrantStore.InheritFrom); OFF is kept across a restart; ON is not.
   Documentation copy — the canonical, code-generating definition is the
   inline schema of the same name in asyncapi.yaml.
 type: object

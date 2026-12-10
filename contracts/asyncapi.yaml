@@ -7786,8 +7786,8 @@ components:
         reach in the first place).
 
         Inherits to a delegated subagent session exactly as approval
-        grants do (ApprovalGrantStore.InheritFrom); clears with the
-        session on restart.
+        grants do (ApprovalGrantStore.InheritFrom); OFF is kept across a
+        restart; ON is not.
       type: object
       required:
       - type

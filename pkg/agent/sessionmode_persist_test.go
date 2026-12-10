@@ -39,6 +39,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -60,18 +61,26 @@ func setChatAutoApprove(t *testing.T, al *AgentLoop, sessionID string, v *bool) 
 
 // persistLoopAt builds a production-wired loop on the given OMNIPUS_HOME. The
 // scripted model calls knowledge_edit (a RUNS tool, ask policy) once.
-func persistLoopAt(t *testing.T, home string, globalAutoApprove bool) (*AgentLoop, map[string]*autoStubTool) {
+func persistLoopAt(t *testing.T, cfg *config.Config) (*AgentLoop, map[string]*autoStubTool) {
 	t.Helper()
-	return persistLoopTurns(t, home, globalAutoApprove, 2)
+	return persistLoopTurns(t, cfg, 2)
+}
+
+// persistCfg builds the config ONCE per test. Both the first loop and the
+// restarted loop use this same config, so both open the same sessions folder
+// on disk (a config built twice would point at two empty temp folders).
+func persistCfg(t *testing.T, globalAutoApprove bool) *config.Config {
+	t.Helper()
+	t.Setenv("OMNIPUS_HOME", t.TempDir())
+	cfg, _ := baseLoopDenialTestConfig(t)
+	cfg.Sandbox.AutoApprove = globalAutoApprove
+	return cfg
 }
 
 // persistLoopTurns is persistLoopAt with the model scripted for n turns
 // (tool call, then final text, repeated).
-func persistLoopTurns(t *testing.T, home string, globalAutoApprove bool, turns int) (*AgentLoop, map[string]*autoStubTool) {
+func persistLoopTurns(t *testing.T, cfg *config.Config, turns int) (*AgentLoop, map[string]*autoStubTool) {
 	t.Helper()
-	t.Setenv("OMNIPUS_HOME", home)
-	cfg, _ := baseLoopDenialTestConfig(t)
-	cfg.Sandbox.AutoApprove = globalAutoApprove
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(func() { msgBus.Close() })
 	provider := testutil.NewScenario()
@@ -120,11 +129,12 @@ func persistRunTurn(t *testing.T, al *AgentLoop, stubs map[string]*autoStubTool,
 	return approver.countFor("knowledge_edit"), stubs["knowledge_edit"].calls.Load() > 0, ranOn
 }
 
-// restartLoop closes al and builds a fresh loop on the same home.
-func restartLoop(t *testing.T, al *AgentLoop, home string, global bool) (*AgentLoop, map[string]*autoStubTool) {
+// restartLoop closes al and builds a fresh loop from the SAME config (same
+// sessions folder on disk).
+func restartLoop(t *testing.T, al *AgentLoop, cfg *config.Config) (*AgentLoop, map[string]*autoStubTool) {
 	t.Helper()
 	al.Close() // releases the shared store (last owner)
-	return persistLoopAt(t, home, global)
+	return persistLoopAt(t, cfg)
 }
 
 // A0 (instrument, passes today): the turn harness really tells the two
@@ -132,8 +142,8 @@ func restartLoop(t *testing.T, al *AgentLoop, home string, global bool) (*AgentL
 // an in-memory per-chat OFF makes it prompt — and the turn runs on the chat id
 // we passed. Without this, the restart tests below could not be trusted.
 func TestPersistAutoApprove_A0_InstrumentDiscriminates(t *testing.T) {
-	home := t.TempDir()
-	al, stubs := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, stubs := persistLoopAt(t, cfg)
 	t.Cleanup(func() { al.Close() })
 	chat := persistNewChat(t, al)
 
@@ -153,15 +163,15 @@ func TestPersistAutoApprove_A0_InstrumentDiscriminates(t *testing.T) {
 // A1: OFF set, restart, chat still OFF; with global Auto ON the "ask" tool
 // call still prompts.
 func TestPersistAutoApprove_A1_OffSurvivesRestartAndStillPrompts(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, _ := persistLoopAt(t, cfg)
 	chat := persistNewChat(t, al)
 	off := false
 	setChatAutoApprove(t, al, chat, &off)
-	require.Equal(t, false, persistMetaJSON(t, al, chat)[persistAutoApproveKey],
+	require.Equal(t, true, persistMetaJSON(t, al, chat)[persistAutoApproveKey],
 		"SETUP: OFF must be in the chat's meta.json before the restart")
 
-	al2, stubs2 := restartLoop(t, al, home, true)
+	al2, stubs2 := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })
 
 	v, ok := al2.SessionModes().Get(chat)
@@ -176,8 +186,8 @@ func TestPersistAutoApprove_A1_OffSurvivesRestartAndStillPrompts(t *testing.T) {
 // A2: per-chat ON stays session-only. Global OFF, chat ON, restart: back to
 // the global default; nothing about it on disk.
 func TestPersistAutoApprove_A2_OnIsNotPersisted(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, false)
+	cfg := persistCfg(t, false)
+	al, _ := persistLoopAt(t, cfg)
 	chat := persistNewChat(t, al)
 	on := true
 	setChatAutoApprove(t, al, chat, &on)
@@ -185,7 +195,7 @@ func TestPersistAutoApprove_A2_OnIsNotPersisted(t *testing.T) {
 	_, present := persistMetaJSON(t, al, chat)[persistAutoApproveKey]
 	assert.False(t, present, "ON must write nothing to meta.json")
 
-	al2, stubs2 := restartLoop(t, al, home, false)
+	al2, stubs2 := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })
 
 	_, ok := al2.SessionModes().Get(chat)
@@ -206,18 +216,18 @@ func TestPersistAutoApprove_A3_OnOrClearRemovesStoredOff(t *testing.T) {
 		{"off_then_clear", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			al, _ := persistLoopAt(t, home, true)
+			cfg := persistCfg(t, true)
+			al, _ := persistLoopAt(t, cfg)
 			chat := persistNewChat(t, al)
 			off := false
 			setChatAutoApprove(t, al, chat, &off)
-			require.Equal(t, false, persistMetaJSON(t, al, chat)[persistAutoApproveKey], "SETUP: OFF stored")
+			require.Equal(t, true, persistMetaJSON(t, al, chat)[persistAutoApproveKey], "SETUP: OFF stored")
 
 			setChatAutoApprove(t, al, chat, tc.v)
 			_, present := persistMetaJSON(t, al, chat)[persistAutoApproveKey]
 			assert.False(t, present, "the key must be removed from meta.json, not set to false")
 
-			al2, stubs2 := restartLoop(t, al, home, true)
+			al2, stubs2 := restartLoop(t, al, cfg)
 			t.Cleanup(func() { al2.Close() })
 			_, ok := al2.SessionModes().Get(chat)
 			assert.False(t, ok, "no per-chat value after the restart")
@@ -231,8 +241,9 @@ func TestPersistAutoApprove_A3_OnOrClearRemovesStoredOff(t *testing.T) {
 
 // A4: a deleted chat leaves nothing: after a restart the id has no value.
 func TestPersistAutoApprove_A4_DeletedChatLeavesNothing(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, _ := persistLoopAt(t, cfg)
+	home := filepath.Dir(al.GetSessionStore().BaseDir())
 	chat := persistNewChat(t, al)
 	off := false
 	setChatAutoApprove(t, al, chat, &off)
@@ -241,7 +252,7 @@ func TestPersistAutoApprove_A4_DeletedChatLeavesNothing(t *testing.T) {
 	_, err := os.Stat(filepath.Join(al.GetSessionStore().BaseDir(), chat))
 	require.True(t, os.IsNotExist(err), "SETUP: chat folder removed")
 
-	al2, _ := restartLoop(t, al, home, true)
+	al2, _ := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })
 	_, ok := al2.SessionModes().Get(chat)
 	assert.False(t, ok, "a deleted chat's OFF must not come back")
@@ -261,8 +272,8 @@ func TestPersistAutoApprove_A4_DeletedChatLeavesNothing(t *testing.T) {
 // A5: chat A OFF and chat B untouched: after a restart only A is OFF; B
 // follows the global default (ON).
 func TestPersistAutoApprove_A5_SecondChatUnaffected(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, _ := persistLoopAt(t, cfg)
 	a := persistNewChat(t, al)
 	b := persistNewChat(t, al)
 	off := false
@@ -270,7 +281,7 @@ func TestPersistAutoApprove_A5_SecondChatUnaffected(t *testing.T) {
 	_, present := persistMetaJSON(t, al, b)[persistAutoApproveKey]
 	require.False(t, present, "SETUP/immediate: chat B's meta.json is untouched")
 
-	al2, stubs2 := restartLoop(t, al, home, true)
+	al2, stubs2 := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })
 	_, okA := al2.SessionModes().Get(a)
 	_, okB := al2.SessionModes().Get(b)
@@ -285,13 +296,13 @@ func TestPersistAutoApprove_A5_SecondChatUnaffected(t *testing.T) {
 // A6: delegate inheritance is unchanged: a helper spawned from a chat whose
 // OFF was restored from disk inherits OFF ("off wins"), also over its own ON.
 func TestPersistAutoApprove_A6_DelegateInheritsRestoredOffOffWins(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, _ := persistLoopAt(t, cfg)
 	parent := persistNewChat(t, al)
 	off := false
 	setChatAutoApprove(t, al, parent, &off)
 
-	al2, _ := restartLoop(t, al, home, true)
+	al2, _ := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })
 
 	al2.SessionModes().InheritFrom(parent, "child-fresh")
@@ -310,8 +321,8 @@ func TestPersistAutoApprove_A6_DelegateInheritsRestoredOffOffWins(t *testing.T) 
 // returns an error for OFF (nothing to write to) and never panics. (Spec:
 // "no silent success".)
 func TestPersistAutoApprove_A7_UnknownChatOffIsAnError(t *testing.T) {
-	home := t.TempDir()
-	al, _ := persistLoopAt(t, home, true)
+	cfg := persistCfg(t, true)
+	al, _ := persistLoopAt(t, cfg)
 	t.Cleanup(func() { al.Close() })
 	s, ok := any(al).(sessionAutoApproveSetter)
 	if !ok {
@@ -322,4 +333,45 @@ func TestPersistAutoApprove_A7_UnknownChatOffIsAnError(t *testing.T) {
 		"OFF for a chat that has no meta.json cannot be kept, so it must not report success")
 	_, present := al.SessionModes().Get("session_does_not_exist")
 	assert.False(t, present, "and the in-memory store must not claim an OFF that was not kept")
+}
+
+// A8 (B13): a chat closed after 30 minutes idle (CloseSession) keeps a stored
+// OFF; reopening it, the ask tool call still prompts although the global
+// default is ON.
+func TestPersistAutoApprove_A8_IdleCloseKeepsStoredOff(t *testing.T) {
+	cfg := persistCfg(t, true)
+	al, stubs := persistLoopAt(t, cfg)
+	t.Cleanup(al.Close)
+	chat := persistNewChat(t, al)
+	off := false
+	setChatAutoApprove(t, al, chat, &off)
+
+	al.CloseSession(chat, "idle")
+
+	v, ok := al.SessionModes().Get(chat)
+	assert.True(t, ok, "an idle close must keep the stored OFF in the store")
+	assert.False(t, v)
+	assert.False(t, al.SessionAutoApprove(chat), "resolved Auto-approve stays OFF after the idle close")
+	prompts, _, _ := persistRunTurn(t, al, stubs, chat)
+	assert.Equal(t, 1, prompts, "reopened chat: the ask tool call prompts although the global default is ON")
+}
+
+// A9 (B13): a per-chat ON still ends with the close: back to the global
+// default (OFF here, so a kept ON would run the tool unprompted).
+func TestPersistAutoApprove_A9_IdleCloseEndsOn(t *testing.T) {
+	cfg := persistCfg(t, false)
+	al, stubs := persistLoopAt(t, cfg)
+	t.Cleanup(al.Close)
+	chat := persistNewChat(t, al)
+	on := true
+	setChatAutoApprove(t, al, chat, &on)
+	require.True(t, al.SessionAutoApprove(chat), "SETUP: ON loosens past the global OFF")
+
+	al.CloseSession(chat, "idle")
+
+	_, ok := al.SessionModes().Get(chat)
+	assert.False(t, ok, "a per-chat ON ends with the close")
+	assert.False(t, al.SessionAutoApprove(chat), "back to the global default (OFF)")
+	prompts, _, _ := persistRunTurn(t, al, stubs, chat)
+	assert.Equal(t, 1, prompts, "reopened chat prompts: the ON did not survive the close")
 }

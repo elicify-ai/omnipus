@@ -408,6 +408,16 @@ func (nal *newAgentLoop) initializeRuntime() (*AgentLoop, error) {
 	// built over it. Constructed before wireExecToolDeps below, which
 	// injects the gate into every agent's bash tool.
 	nal.al.sessionModes = NewSessionModeStore()
+	// #1604 Q2: a chat's stored Auto-approve OFF is back before any turn runs.
+	// Failing boot is the safe direction: serving on would silently let the
+	// global default (possibly ON) decide for chats the person set OFF.
+	if err := nal.al.restorePersistedAutoApproveOff(); err != nil {
+		if relErr := releaseSharedSessionStore(nal.sharedStore); relErr != nil {
+			logger.ErrorCF("agent", "Failed to close shared session store",
+				map[string]any{"error": relErr.Error()})
+		}
+		return nil, err
+	}
 	nal.al.shellGate = &ShellPermissionGate{Loop: nal.al}
 
 	// Process-wide AsyncNotifier (async-notifier-spec.md): the reusable

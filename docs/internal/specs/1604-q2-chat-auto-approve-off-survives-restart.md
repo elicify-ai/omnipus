@@ -20,6 +20,7 @@ Status: RED tests written, no product code yet. Source: founder decision 10 Dec 
 | B10 | An unrelated change rewrites the chat's identity (for example a title rename) | `auto_approve_off` is kept (it must pass both identity codecs and the meta cache). |
 | B11 | OFF is requested for a chat with no `meta.json`, or the write fails | The setter returns an error and the in-memory store does not claim an OFF that was not kept. |
 | B12 | The WS frame `session_mode_update`, or the first message that creates a chat (`auto_approve` on the MessageFrame), sets the choice | Both go through `applySessionModeChoice`, which now persists. For the first-message path the chat's `meta.json` must exist before the choice is applied (developer to check the order in `recordSessionAndTranscript`). |
+| B13 | A chat is closed after 30 minutes idle (`CloseSession`) and later reopened | A stored OFF is kept: the chat is still OFF and an ask tool call prompts even with the global default ON. A per-chat ON still ends with the close (back to the global default). |
 
 ## Non-behaviours
 
@@ -61,6 +62,7 @@ Documentation: the user-facing page for the Auto-approve switch under `docs/` (o
 | B9 | `TestPersistAutoApprove_A6_DelegateInheritsRestoredOffOffWins` | same | yes |
 | B11 | `TestPersistAutoApprove_A7_UnknownChatOffIsAnError` | same | yes |
 | B12 | `TestSessionModePersist_G1_WSPathWritesAndClearsMetaJSON` | `pkg/gateway/ws_session_mode_persist_test.go` | yes: nothing is written |
+| B13 | `TestPersistAutoApprove_A8_IdleCloseKeepsStoredOff`, `TestPersistAutoApprove_A9_IdleCloseEndsOn` | `pkg/agent/sessionmode_persist_test.go` | A8/A9 written after the developer changed `CloseSession`; expected green. A8 goes red if `CloseSession` clears the stored OFF again |
 
 Commands (targeted, on the runner):
 
