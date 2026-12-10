@@ -46,6 +46,7 @@ import { useJudgeActivityStore } from '@/store/judgeActivity'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { fetchAgentActivityRuns, fetchAgents } from '@/lib/api'
+import { savedResultText } from '@/lib/savedToolResult'
 import type { Agent, ToolCall } from '@/lib/api'
 import type { AgentActivityRun } from '@/lib/api/generated/openapi-types'
 
@@ -441,12 +442,17 @@ interface ParsedBashSessionResult {
  * string-or-object tolerance `BrowserNavigate.tsx`/`BrowserTool.tsx` use for
  * their own tool results.
  *
+ * A reloaded result is the saved `{ text }` envelope
+ * (pkg/agent/tool_result_transcript.go::projectRecordedResult); its text is
+ * what the live frame carried, so it is read the same way (#2059).
+ *
  * Never throws: returns null (skip this call for session-tracking purposes)
  * on anything that isn't valid JSON, isn't an object, or is missing a
  * non-empty `sessionId`/`status` string — per spec, a malformed or
  * unparseable result must be silently skipped, not guessed at.
  */
-function parseBashSessionResult(result: unknown): ParsedBashSessionResult | null {
+function parseBashSessionResult(saved: unknown): ParsedBashSessionResult | null {
+  const result = savedResultText(saved)
   let parsed: unknown
   if (typeof result === 'string') {
     try {
@@ -513,6 +519,7 @@ function mapBashSessionStatus(status: string): BashActivityItem['status'] {
     case 'timeout':
       return 'error'
     case 'killed':
+    case 'canceled': // pkg/tools/session.go::StatusCanceled: stopped on purpose, like killed
       return 'cancelled'
     default:
       return 'error'

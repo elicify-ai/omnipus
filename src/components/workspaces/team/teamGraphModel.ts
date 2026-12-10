@@ -1,4 +1,3 @@
-import dagre from '@dagrejs/dagre'
 import type { Agent, WorkspaceDelegationEdge } from '@/lib/api'
 import { isWorker } from '@/lib/api'
 import { isSystemType } from '@/lib/agentKind'
@@ -240,37 +239,108 @@ export function roleLabel(agent: Agent | undefined): string {
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
-/**
- * Deterministic top-down dagre layout. Positions are NOT persisted in the
- * contract, so they are recomputed every load (and then preserved across drags
- * by the canvas). Roots (no in-edges) settle at the top.
- */
-export function layoutTeamGraph(
-  nodes: { id: string }[],
-  edges: { from: string; to: string }[],
-  opts: { nodeWidth?: number; nodeHeight?: number } = {},
-): Record<string, { x: number; y: number }> {
-  const nodeWidth = opts.nodeWidth ?? 220
-  const nodeHeight = opts.nodeHeight ?? 92
-  const g = new dagre.graphlib.Graph()
-  g.setGraph({ rankdir: 'TB', nodesep: 64, ranksep: 96, marginx: 24, marginy: 24 })
-  g.setDefaultEdgeLabel(() => ({}))
+/** Rendered width of one AgentNode card (its `w-[220px]`). */
+export const TEAM_NODE_WIDTH = 220
+/** Approximate rendered height of one AgentNode card. */
+export const TEAM_NODE_HEIGHT = 92
+const TEAM_COLUMN_GAP = 32
+const TEAM_ROW_GAP = 32
+/** Extra space between the chat-agent layer and the worker layer, so the
+ *  delegation lines between the two layers stay readable. */
+const TEAM_LAYER_GAP = 64
+const TEAM_LAYOUT_MARGIN = 24
+/** Columns used before the panel has been measured. */
+const TEAM_DEFAULT_COLUMNS = 3
 
-  for (const n of nodes) g.setNode(n.id, { width: nodeWidth, height: nodeHeight })
-  for (const e of edges) {
-    if (g.hasNode(e.from) && g.hasNode(e.to)) g.setEdge(e.from, e.to)
-  }
-  dagre.layout(g)
+/** The team graph's opening zoom floor (#2061, wireframe row #104): it opens
+ *  at 80% or more, like the task graph (graph/GraphView.tsx). */
+export const TEAM_GRAPH_OPENING_MIN_ZOOM = 0.8
+/** Fit padding shared by the opening frame and the zoom pill's Fit. */
+export const TEAM_GRAPH_FIT_PADDING = 0.25
+/** The largest zoom the opening frame and Fit use. */
+export const TEAM_GRAPH_FIT_MAX_ZOOM = 1.1
+
+/**
+ * How many node columns fit a panel `frameWidth` px wide at the 80% opening
+ * zoom. React Flow's fit leaves `1 / (1 + padding)` of the frame for content
+ * (80% at padding 0.25); divided by the 0.8 zoom that is exactly
+ * `frameWidth` layout px, so N columns fit when N*220 + (N-1)*32 <=
+ * frameWidth. Never
+ * fewer than one column: a narrower frame pans instead.
+ */
+export function teamGraphColumnsForWidth(frameWidth: number): number {
+  // Layout px that fit the frame at the opening zoom, after the fit padding.
+  const layoutWidth = frameWidth / ((1 + TEAM_GRAPH_FIT_PADDING) * TEAM_GRAPH_OPENING_MIN_ZOOM)
+  return Math.max(1, Math.floor((layoutWidth + TEAM_COLUMN_GAP) / (TEAM_NODE_WIDTH + TEAM_COLUMN_GAP)))
+}
+
+/**
+ * Two-layer layout that wraps to the panel (#2061; tasks-team wireframe
+ * design notes, "The Team graph opens at a readable zoom"): the agents you
+ * chat with, then the Verifier (implicit System agents), on top; workers,
+ * then ghost nodes for deleted agents, below. Each layer fills rows of
+ * `columns` nodes in its given order. Positions are not persisted, so they
+ * are recomputed every load (and preserved across drags by the canvas).
+ * Reading order (by y, then x) is the layer order whatever `columns` is, so
+ * Tab order does not change when the panel is resized.
+ */
+export function layoutTeamGraphRows(
+  nodes: readonly Pick<TeamNodeModel, 'id' | 'isWorker' | 'isGhost' | 'isImplicit'>[],
+  columns: number,
+): Record<string, { x: number; y: number }> {
+  const cols = Math.max(1, Math.floor(columns))
+  const chat = nodes.filter((n) => !n.isWorker && !n.isGhost && !n.isImplicit)
+  const verifier = nodes.filter((n) => n.isImplicit)
+  const workers = nodes.filter((n) => n.isWorker && !n.isGhost)
+  const ghosts = nodes.filter((n) => n.isGhost)
+  const layers = [[...chat, ...verifier], [...workers, ...ghosts]].filter((layer) => layer.length > 0)
 
   const positions: Record<string, { x: number; y: number }> = {}
-  for (const n of nodes) {
-    const dn = g.node(n.id)
-    // dagre returns node centres; React Flow wants the top-left corner.
-    positions[n.id] = dn
-      ? { x: dn.x - nodeWidth / 2, y: dn.y - nodeHeight / 2 }
-      : { x: 0, y: 0 }
+  let y = TEAM_LAYOUT_MARGIN
+  for (const layer of layers) {
+    layer.forEach((n, i) => {
+      positions[n.id] = {
+        x: TEAM_LAYOUT_MARGIN + (i % cols) * (TEAM_NODE_WIDTH + TEAM_COLUMN_GAP),
+        y: y + Math.floor(i / cols) * (TEAM_NODE_HEIGHT + TEAM_ROW_GAP),
+      }
+    })
+    const rows = Math.ceil(layer.length / cols)
+    y += rows * TEAM_NODE_HEIGHT + (rows - 1) * TEAM_ROW_GAP + TEAM_LAYER_GAP
   }
   return positions
+}
+
+/**
+ * Delegators before the agents they delegate to: each node's depth is the
+ * longest delegation chain reaching it (self-edges ignored; capped at the
+ * node count, so a cycle cannot loop). Ties keep the given order. Inside
+ * each layer of `layoutTeamGraphRows` this keeps a chain such as
+ * mia -> jim reading top-down, in rows and in Tab order.
+ */
+function orderByDelegationDepth<T extends { id: string }>(
+  nodes: readonly T[],
+  edges: readonly { from: string; to: string }[],
+): T[] {
+  const depth = new Map(nodes.map((n) => [n.id, 0]))
+  for (let pass = 0; pass < nodes.length; pass++) {
+    let changed = false
+    for (const e of edges) {
+      if (e.from === e.to) continue
+      const from = depth.get(e.from)
+      const to = depth.get(e.to)
+      if (from === undefined || to === undefined) continue
+      const next = Math.min(from + 1, nodes.length)
+      if (next > to) {
+        depth.set(e.to, next)
+        changed = true
+      }
+    }
+    if (!changed) break
+  }
+  return nodes
+    .map((n, index) => ({ n, index }))
+    .sort((a, b) => depth.get(a.n.id)! - depth.get(b.n.id)! || a.index - b.index)
+    .map(({ n }) => n)
 }
 
 /**
@@ -362,7 +432,7 @@ export function buildTeamGraphModel(
     unknownEndpoint: !byId.has(e.from) || !byId.has(e.to),
   }))
 
-  const positions = layoutTeamGraph(allNodes, edges)
+  const positions = layoutTeamGraphRows(orderByDelegationDepth(allNodes, edges), TEAM_DEFAULT_COLUMNS)
   const nodes = allNodes
     .map((n) => ({ ...n, position: positions[n.id] ?? n.position }))
     // Tab order must follow the VISUAL (top-down) layout, not the member/edge
