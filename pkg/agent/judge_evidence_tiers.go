@@ -122,6 +122,35 @@ type tierOneRenderOptions struct {
 	// (the zero-value default, e.g. in every existing test call) means no
 	// redaction — identical to today's behaviour.
 	redact func(string) string
+
+	// sessionID is the worker session the window was read from. When the
+	// FR-105 block drops calls, the drop note names it so the Judge can read
+	// the dropped calls with inspect_session (#2181 A1). "" leaves the
+	// session unnamed in the note.
+	sessionID string
+}
+
+// withTierOneSessionID names the worker session in the FR-105 drop note.
+func withTierOneSessionID(id string) tierOneRenderOption {
+	return func(o *tierOneRenderOptions) { o.sessionID = id }
+}
+
+// tierOneDropNote is the FR-105 drop note. It keeps the stated count and
+// tells the Judge where the dropped calls are (#2181 A1): dropped evidence
+// is read with inspect_session, never treated as absent.
+func tierOneDropNote(dropped int, sessionID string) string {
+	where := "the worker's session"
+	if sessionID != "" {
+		where = "the worker's session " + sessionID
+	}
+	return fmt.Sprintf(
+		"[tier-1 evidence] %d earlier tool-call summaries dropped — the 32 KiB tier-1 "+
+			"evidence block cap was reached (JUDGE-FR-105). Read the dropped calls with "+
+			"inspect_session on %s before deciding any criterion they could affect. A whole-run "+
+			"rule (for example \"no writes beyond the report\") holds only after you have seen "+
+			"every call; if the dropped calls cannot be read, that criterion could not be "+
+			"verified: leave it out of your answer instead of returning met=false.",
+		dropped, where)
 }
 
 // tierOneRenderOption mutates a tierOneRenderOptions being assembled.

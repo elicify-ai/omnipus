@@ -86,14 +86,56 @@ func buildSteeringText(claimSummary string, verdict *task.JudgeVerdict) string {
 		// steering — there is no per-criterion breakdown to report.
 		return claimSummary
 	}
+	unmet, unverified := splitSteeringCriteria(verdict)
 	var sb strings.Builder
-	sb.WriteString("The judge reviewed your last attempt and found it UNMET:\n")
-	for _, c := range verdict.PerCriterion {
-		if !c.Met {
+	if len(unmet) > 0 || len(unverified) == 0 {
+		sb.WriteString("The judge reviewed your last attempt and found it UNMET:\n")
+		for _, c := range unmet {
 			fmt.Fprintf(&sb, "- criterion %s: %s\n", c.CriterionID, c.Reason)
 		}
 	}
+	if len(unverified) > 0 {
+		// #2181 A5 (CA ruling 2026-12-10): the checker gave no verdict, so
+		// this is not a finding about the work and is never labelled unmet.
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString("The judge could not verify these criteria (this is not a finding that your work is incomplete):\n")
+		for _, c := range unverified {
+			fmt.Fprintf(&sb, "- criterion %s: could not be verified (the checker gave no verdict)\n", c.CriterionID)
+		}
+	}
 	return sb.String()
+}
+
+// splitSteeringCriteria partitions a verdict's not-met criteria into real
+// unmet judgments and criteria the checker gave no verdict for
+// (criterion_unjudgeable, the engine's own reason prefix).
+func splitSteeringCriteria(verdict *task.JudgeVerdict) (unmet, unverified []task.CriterionVerdict) {
+	for _, c := range verdict.PerCriterion {
+		switch {
+		case c.Met:
+		case strings.HasPrefix(strings.TrimSpace(c.Reason), string(NonVerdictCriterionUnjudgeable)):
+			unverified = append(unverified, c)
+		default:
+			unmet = append(unmet, c)
+		}
+	}
+	return unmet, unverified
+}
+
+// steeringNextStep is the closing instruction of the steering text. Only a
+// real unmet judgment asks the worker to keep working; when every not-met
+// criterion merely lacks a verdict (#2181 A5) the worker is not told to redo
+// its work.
+func steeringNextStep(verdict *task.JudgeVerdict) string {
+	if verdict != nil {
+		if unmet, unverified := splitSteeringCriteria(verdict); len(unmet) == 0 && len(unverified) > 0 {
+			return "\nDo not redo your work because of this. Claim again with goal_claim so the judge can check it, " +
+				"or say what is blocking you."
+		}
+	}
+	return "\nKeep working on what is unmet, then claim again with goal_claim when it is verified."
 }
 
 // wakeOwnerAttemptsExhausted wakes the task's owning agent via the

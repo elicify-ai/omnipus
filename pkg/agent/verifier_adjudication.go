@@ -404,7 +404,8 @@ func (al *AgentLoop) sessionWindowText(store *session.UnifiedStore, sessionID st
 	// parameters, errors and output) through the SAME unconditional scrubber
 	// judge.go's evidenceStore() uses — registered credential values plus
 	// the secret-shape patterns, whatever tools.filter_sensitive_data says.
-	return renderVerifierWindowText(entries, budgetTokens, withTierOneRedact(al.tierOneRedactFn()))
+	return renderVerifierWindowText(entries, budgetTokens,
+		withTierOneRedact(al.tierOneRedactFn()), withTierOneSessionID(sessionID))
 }
 
 // goalSessionWindowText renders the transcript window for a chat /goal
@@ -571,12 +572,7 @@ func renderTranscriptEntriesForWindow(
 
 	out := make([]providers.Message, 0, len(items)+1)
 	if dropped > 0 {
-		out = append(out, providers.Message{
-			Role: "assistant",
-			Content: fmt.Sprintf(
-				"[tier-1 evidence] %d earlier tool-call summaries dropped — the 32 KiB tier-1 "+
-					"evidence block cap was reached (JUDGE-FR-105)", dropped),
-		})
+		out = append(out, providers.Message{Role: "assistant", Content: tierOneDropNote(dropped, ropts.sessionID)})
 	}
 	for _, it := range items {
 		out = append(out, it.msg)

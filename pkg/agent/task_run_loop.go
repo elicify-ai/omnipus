@@ -645,8 +645,7 @@ func (te *TaskExecutor) adjudicateRunClaim(
 			maxTries, goalVerdictReasonText(verdict))
 		return te.failedRunStep(ctx, t, taskSessionID, reason, run)
 	}
-	steer := buildSteeringText(evidence, verdict) +
-		"\nKeep working on what is unmet, then claim again with goal_claim when it is verified."
+	steer := buildSteeringText(evidence, verdict) + steeringNextStep(verdict)
 	te.appendRunSystemTranscript(t, taskSessionID, sessStore, steer)
 	return runStepContinue, steer, ""
 }

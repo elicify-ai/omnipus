@@ -1224,6 +1224,20 @@ func judgeRubricFromConfig(agentInst *AgentInstance) string {
 	return def.Soul.Content
 }
 
+// judgeCutEvidenceInstruction is the #2181 A2/B8 rule (CA ruling
+// 2026-12-10): an output cut with the FR-105 marker shows only its start, so
+// before any criterion that rests on the cut part is decided the Judge makes
+// a fresh full read of the target with read_file. A section the full read
+// shows is truly missing stays unmet; one that still cannot be seen is
+// left out of the answer, which the engine reports as could not verify.
+const judgeCutEvidenceInstruction = "(Cut evidence: a tool output or file excerpt below that ends with " +
+	"\"" + tierOneTruncationMarker + "\" is truncated and shows only its start. Before you decide a " +
+	"criterion that depends on the cut part, read the full file again yourself with read_file — a fresh, " +
+	"complete read of the whole target — and judge from that full read. Never treat cut text as missing, and " +
+	"never ask the worker to split or repeat a read that succeeded. A section the full read shows is truly " +
+	"missing is still unmet. If you still cannot see the part you need, leave that criterion out of your " +
+	"answer so it is reported as could not verify, instead of returning met=false.)"
+
 // buildJudgeUserContent assembles the verifier's user-message content in
 // the ADR-074 D1 prose-led order: optional extra framing (leading,
 // unchanged), THEN the prose criteria to judge, THEN the workspace file
@@ -1308,6 +1322,10 @@ func buildJudgeUserContent(
 			"the criteria name, list the workspace directory, or inspect the in-scope sessions to " +
 			"find the real evidence)\n\n")
 	} else {
+		// #2181 A2/B8 (CA ruling 2026-12-10): cut evidence never grounds an
+		// unmet by itself. One paragraph, so the direction stays together.
+		sb.WriteString(judgeCutEvidenceInstruction)
+		sb.WriteString("\n\n")
 		sb.WriteString(windowText)
 		sb.WriteString("\n\n")
 	}
