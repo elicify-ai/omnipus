@@ -2230,7 +2230,7 @@ export interface paths {
         put?: never;
         /**
          * Stage a skill for review before installing it
-         * @description Skills & Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400.
+         * @description Skills & Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400. Before answering 200 the review runs the same checks Install runs on the staged folder (path rules, a valid SKILL.md, sizes, secret check), so Install is never offered for a package it would refuse.
          */
         post: operations["reviewSkillInstall"];
         delete?: never;
@@ -16434,7 +16434,7 @@ export interface components {
         };
         /**
          * SkillInstallRequest
-         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version applies only to marketplace slug installs.
+         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version and owner_handle apply only to marketplace slug installs.
          */
         SkillInstallRequest: {
             /** @description Required true to replace an installed skill whose has_local_changes is true. Absent means false. */
@@ -16445,6 +16445,11 @@ export interface components {
              * @example web-search
              */
             slug?: string;
+            /**
+             * @description Publisher of the catalog skill, copied from the owner_handle of the SkillSearchResult the person picked (same field, same values; no pattern of its own). Allowed only with slug; sent with upload_id → 400. The screen sends it whenever the picked row shows a publisher. The server downloads exactly that publisher's skill and never picks a publisher or retries on its own. The review stores it: POST /skills/install with review_id must name the same publisher (absent on both, or equal), else 409 "The skill changed after review. Review it again." Without owner_handle, a name that several publishers use is refused with 409 SKILL_PUBLISHER_AMBIGUOUS.
+             * @example octofleet
+             */
+            owner_handle?: string;
             /** @description Opaque media ref returned in UploadedFile.ref for a caller-authorized uploaded .md SKILL.md file or bounded .zip skill package. Filesystem paths and UploadedFile.path values are not accepted. */
             upload_id?: string;
             /**
@@ -26348,7 +26353,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["404NotFound"];
-            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). Skills & Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder's revision differs from the reviewed one ("The skill changed after review. Review it again."); the review already failed or was cancelled (the same terminal answer again). */
+            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). Skills & Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder's revision differs from the reviewed one ("The skill changed after review. Review it again."); the review already failed or was cancelled (the same terminal answer again); the request names a different slug or owner_handle than the review staged (the same "The skill changed after review. Review it again."). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog; the screen sends the owner_handle of the picked search result. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26375,7 +26380,15 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigurationMutationFailureState"];
                 };
             };
-            502: components["responses"]["502BadGateway"];
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     reviewSkillInstall: {
@@ -26400,9 +26413,17 @@ export interface operations {
                     "application/json": components["schemas"]["SkillInstallReview"];
                 };
             };
-            400: components["responses"]["400BadRequest"];
+            /** @description Bad request, or the staged package fails the install checks: code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no review is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             401: components["responses"]["401Unauthorized"];
-            /** @description C-3: skill trust is deny and the skill is unverified: "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed." */
+            /** @description The skill is blocked by registry moderation: "skill "<slug>" is blocked by registry moderation". Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26412,6 +26433,15 @@ export interface operations {
                 };
             };
             404: components["responses"]["404NotFound"];
+            /** @description SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog. Nothing was staged. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description The download does not match the catalog checksum: "The downloaded skill does not match the catalog's checksum. Nothing was installed." */
             422: {
                 headers: {
@@ -26421,7 +26451,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            502: components["responses"]["502BadGateway"];
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getSkillInstallReviewStatus: {

@@ -448,8 +448,25 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, skills.UnknownCategoryError(string(*req.Category)).Error())
 		return
 	}
+	ownerHandle := ""
+	if req.OwnerHandle != nil {
+		ownerHandle = strings.TrimSpace(*req.OwnerHandle)
+	}
+	// owner_handle names a catalog publisher: it goes only with a slug
+	// (Chief Architect ruling, 6 Dec 2026 08:58Z, call 1).
+	if ownerHandle != "" && req.UploadId != nil && strings.TrimSpace(*req.UploadId) != "" {
+		jsonErr(w, http.StatusBadRequest, "owner_handle applies only to slug installs")
+		return
+	}
+	// The handle travels to the catalog as a query value; the registry's
+	// own identifier rule (utils.ValidateSkillIdentifier) applies here too,
+	// so a refused handle is a 400, never a catalog or storage failure.
+	if ownerHandle != "" && utils.ValidateSkillIdentifier(ownerHandle) != nil {
+		jsonErr(w, http.StatusBadRequest, "invalid owner_handle")
+		return
+	}
 	if !review && req.ReviewId != nil && strings.TrimSpace(*req.ReviewId) != "" {
-		a.submitReviewedInstall(w, r, req)
+		a.submitReviewedInstall(w, r, req, ownerHandle)
 		return
 	}
 	slug := ""
@@ -473,6 +490,10 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	if uploadID != "" && req.Version != nil {
 		jsonErr(w, http.StatusBadRequest, "version applies only to slug installs")
+		return
+	}
+	if ownerHandle != "" && slug == "" {
+		jsonErr(w, http.StatusBadRequest, "owner_handle applies only to slug installs")
 		return
 	}
 	if slug != "" && refuseBuiltinInstall(w, slug) {
@@ -507,7 +528,7 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 			stageDir, err = os.MkdirTemp(stagingRoot, tempPrefix)
 		}
 		if err == nil {
-			result, err = a.skillRegistry.DownloadAndInstall(r.Context(), slug, version, stageDir)
+			result, err = a.downloadCatalogSkill(r, slug, ownerHandle, version, stageDir)
 		}
 	} else {
 		store := a.agentLoop.GetMediaStore()
@@ -546,6 +567,17 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if errors.Is(err, errOwnerScopeUnsupported) {
+			jsonErr(w, http.StatusBadRequest, ownerScopeUnsupportedText)
+			return
+		}
+		var catalogErr *skills.CatalogError
+		if errors.As(err, &catalogErr) {
+			writeCatalogFailure(w, slug, catalogErr)
+			return
+		}
+		// Only a real local failure (staging folder, extraction) keeps the
+		// storage text.
 		jsonServerFailure(w, http.StatusBadGateway, "could not stage skill", err)
 		return
 	}
@@ -561,7 +593,7 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	if review {
 		// The staged copy now belongs to the review (C-13).
-		a.stageInstallReview(w, slug, skillsRoot, stageDir, result)
+		a.stageInstallReview(w, slug, ownerHandle, skillsRoot, stageDir, result)
 		return
 	}
 	defer os.RemoveAll(stageDir)
