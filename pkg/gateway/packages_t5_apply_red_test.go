@@ -649,6 +649,7 @@ func TestImportCreateParity(t *testing.T) {
 		ID string `json:"id"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	cleanupPackageAgentSessions(t, api, created.ID)
 	restRec := readAgentRecord(t, api.homePath, created.ID)
 	require.Equal(t, desc, restRec["description"], "spec-normalised REST description")
 	require.Equal(t, "#4F8A80", restRec["color"])

@@ -165,6 +165,11 @@ func b6ObserveRecoveryBeforeListener(t *testing.T) b6RecoveryObservation {
 		t.Fatal("instrument: occupied listener must fail the real startup before it accepts requests")
 	}
 	require.ErrorContains(t, bootErr, "bind shared HTTP server", "instrument: reached prepareListener, not an earlier unrelated boot error")
+	// wireInteractiveServices opened this home's shared mail pool before
+	// the deliberate bind failure. The failed boot returns no services
+	// handle; this pool's existing home-keyed accessor retains its owner.
+	sessions := gatewayMailSessionsFor(home)
+	t.Cleanup(sessions.Close)
 	assert.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "needs_running_gateway"}, {"op": omnpkg.RunOpRecover, "result": "recovered"}}, b6RecoveryCalls(t, home, "needs-services"), "CA119: one service-gated failure then one successful retry before the listener; exactly two attempts")
 	assert.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"}, {"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"}}, b6RecoveryCalls(t, home, "other-error"), "CA119: pass 2 retries ALL unfinished journals once, not only running-gateway errors and never a third pass")
 	assert.NoDirExists(t, filepath.Join(home, "backups", ".staging", "b6-needs-services"), "J3: real recovery retires the rolled-back import")
