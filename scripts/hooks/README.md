@@ -77,7 +77,12 @@ This replaces the single-file ledger install above (the wrapper takes the
 - The lint hook skips deleted refs and prints `nothing to lint` (exit 0)
   when the push changes no Go package. Like CI's `./...`, it never lints
   directories the go tool ignores (`testdata`, `vendor`, names starting
-  with `.` or `_`) or package directories the push deletes; non-ASCII and
+  with `.` or `_`), package directories the push deletes, or directories
+  left with no `.go` file (last Go file deleted or renamed away). Changes
+  inside a nested Go module (a subdirectory with its own `go.mod`, such as
+  `scripts/unsafe-error-wrap`) are not linted here; the hook prints one
+  `skipping nested Go module <dir>` line for each. Root-level `.go` files
+  are linted as package `.`; non-ASCII and
   other unusual path names are read unquoted and linted. Otherwise it refuses the push, naming
   the cause, when `heavy` is not on PATH, golangci-lint is missing or not the
   version pinned in the Makefile (`make golangci-lint-version-check`),

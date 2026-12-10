@@ -17,11 +17,16 @@
 #   2. Collects the changed .go files of every range (NUL-separated, so
 #      non-ASCII, space or other unusual names are never quoted or dropped)
 #      and maps them to their package directories; each directory is linted
-#      once. Left out: directories that no longer exist in the working tree,
-#      and directories the go tool itself ignores, the same ones CI's `./...`
-#      never lints: any path part named testdata or vendor, or starting with
-#      "." or "_" (for example pkg/agent/testdata/..., fixtures that may
-#      deliberately not compile).
+#      once; a root-level .go file is package ".". Left out: directories
+#      that no longer exist in the working tree or no longer hold a .go file
+#      (the last one deleted or renamed away), and directories the go tool
+#      itself ignores, the same ones CI's `./...` never lints: any path part
+#      named testdata or vendor, or starting with "." or "_" (for example
+#      pkg/agent/testdata/..., fixtures that may deliberately not compile).
+#      Directories inside a nested Go module (a directory below the root
+#      with its own go.mod, e.g. scripts/unsafe-error-wrap) are skipped too,
+#      with one "skipping nested Go module <dir>" line per module: the
+#      root-module lint cannot load them and CI's `./...` does not lint them.
 #   3. No changed Go package: prints one line "nothing to lint" and exits 0,
 #      without running any tool.
 #   4. Otherwise, in the top of the working tree, and stopping at the first
@@ -72,17 +77,23 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
   # -z: NUL-separated, unquoted paths (without it git quotes non-ASCII and
   # other unusual names, and the quoted name matches no directory). git's
-  # exit status is appended as a final "rc=<n>" record; no path can collide
-  # with it because the pathspec only lets names ending in .go through.
+  # exit status follows as an empty record and then its value: a path is
+  # never empty, so the empty record cannot be a file name (a root file
+  # named rc=0.go is still a path).
   diff_rc=""
+  status_next=0
   while IFS= read -r -d '' record; do
-    case "$record" in
-      rc=*) diff_rc="${record#rc=}" ;;
-      ?*) changed+=("$record") ;;
-    esac
+    if [ "$status_next" -eq 1 ]; then
+      diff_rc="$record"
+      status_next=0
+    elif [ -z "$record" ]; then
+      status_next=1
+    else
+      changed+=("$record")
+    fi
   done < <(
     git -c core.quotePath=false diff -z --name-only --no-renames "$base" "$local_sha" -- '*.go'
-    printf 'rc=%s\0' "$?"
+    printf '\0%s\0' "$?"
   )
   [ "$diff_rc" = "0" ] ||
     fail "git diff $base $local_sha failed for $local_ref (exit ${diff_rc:-unknown})"
@@ -101,7 +112,37 @@ go_ignored_dir() {
   return 1
 }
 
+# nested_module DIR: prints the directory of the nearest go.mod below the
+# repository root that contains DIR, and returns 0; returns 1 when DIR
+# belongs to the root module. Such a nested module is a separate module:
+# the root-module golangci-lint run cannot load its packages.
+nested_module() {
+  local d="$1"
+  while [ "$d" != "." ]; do
+    if [ -f "$d/go.mod" ]; then
+      printf '%s\n' "$d"
+      return 0
+    fi
+    case "$d" in
+      */*) d="${d%/*}" ;;
+      *) d="." ;;
+    esac
+  done
+  return 1
+}
+
+# has_go_source DIR: true when DIR directly holds at least one .go file.
+# A directory whose last Go file was deleted or renamed away is no package.
+has_go_source() {
+  local f
+  for f in "$1"/*.go; do
+    [ -f "$f" ] && return 0
+  done
+  return 1
+}
+
 packages=()
+skipped_modules=()
 if [ "${#changed[@]}" -gt 0 ]; then
   for file in "${changed[@]}"; do
     case "$file" in
@@ -110,6 +151,23 @@ if [ "${#changed[@]}" -gt 0 ]; then
     esac
     go_ignored_dir "$dir" && continue
     [ -d "$dir" ] || continue
+    if module="$(nested_module "$dir")"; then
+      seen=0
+      if [ "${#skipped_modules[@]}" -gt 0 ]; then
+        for m in "${skipped_modules[@]}"; do
+          if [ "$m" = "$module" ]; then
+            seen=1
+            break
+          fi
+        done
+      fi
+      if [ "$seen" -eq 0 ]; then
+        skipped_modules+=("$module")
+        echo "pre-push-lint-changed: skipping nested Go module $module (its own go.mod; the root-module lint cannot load it, and CI's ./... does not lint it either)"
+      fi
+      continue
+    fi
+    has_go_source "$dir" || continue
     seen=0
     if [ "${#packages[@]}" -gt 0 ]; then
       for pkg in "${packages[@]}"; do
