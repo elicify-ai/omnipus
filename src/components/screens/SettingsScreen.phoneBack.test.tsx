@@ -647,4 +647,94 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(window.history.length, 'T14: history.length is unchanged').toBe(length)
     expect(historyField(window.history.state, '__TSR_index'), 'T14: the router index is unchanged').toBe(index)
   })
+
+  it('FR-004: browser Back to an earlier prefill after a committed plain Limits visit adds that row again', async () => {
+    // Desktop sequence (CR-04 / SFH-5): the section list and browser Back, not
+    // the phone Settings button. 1280 px is the desktop check width. jsdom does
+    // not apply the md: breakpoint, so the open section is asserted by class,
+    // not by a pixel layout. FR-004: exactly one new unsaved row, nothing stored.
+    const { router, transport } = await openPhone('/settings?provider=openrouter&model=acme%2Fm1')
+    vi.stubGlobal('innerWidth', 1280)
+    expect(await screen.findByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Override 1 provider' })).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByTestId('context-overrides-empty')).toHaveTextContent(/^No overrides\./)
+
+    await userEvent.click(screen.getByTestId('settings-nav-limits'))
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.tab, 'the plain Limits visit must commit').toBe('limits')
+      expect(search.provider, 'the plain Limits visit has no provider').toBeUndefined()
+      expect(search.model, 'the plain Limits visit has no model').toBeUndefined()
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(screen.queryByRole('alertdialog'), 'Discard must leave no question blocking the Limits link').not.toBeInTheDocument()
+    expect(screen.queryAllByRole('textbox', { name: /Override \d+ provider/ }), 'the plain visit shows no override row').toHaveLength(0)
+
+    await act(async () => { router.history.back() })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.provider, 'browser Back must commit the earlier provider').toBe('openrouter')
+      expect(search.model, 'browser Back must commit the earlier model').toBe('acme/m1')
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'FR-004: the section stays open for the restored prefill').not.toHaveClass('hidden')
+    expect(contentEl(), 'FR-004: the open section is the visible content column').toHaveClass('block')
+    expect(listWrap('settings-nav-limits'), 'the desktop list column keeps md:block beside the open section').toHaveClass('md:block')
+    const rows = screen.queryAllByRole('textbox', { name: /Override \d+ provider/ })
+    expect(rows, 'FR-004: browser Back creates exactly one override row').toHaveLength(1)
+    expect(rows[0]).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+    expect(screen.getByRole('button', { name: /Model overrides/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+    expect(transport.writes(), 'FR-004: the restored row is not stored').toEqual([])
+  })
+
+  it('FR-004: browser Forward to an earlier prefill, while Limits stays mounted, adds that row again', async () => {
+    // Limits never changes section, so the form stays mounted. FR-004 still
+    // requires exactly one new unsaved row when Forward returns to the prefill.
+    const { router, transport } = await openPhone('/settings?tab=limits')
+    vi.stubGlobal('innerWidth', 1280)
+    expect(await screen.findByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()
+    expect(screen.queryAllByRole('textbox', { name: /Override \d+ provider/ })).toHaveLength(0)
+
+    await act(async () => { router.history.push('/settings?provider=openrouter&model=acme%2Fm1') })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.provider, 'the fresh prefill push must commit').toBe('openrouter')
+      expect(search.model).toBe('acme/m1')
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(screen.getAllByRole('textbox', { name: /Override \d+ provider/ }), 'the fresh prefill push creates one row').toHaveLength(1)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(await screen.findByTestId('context-overrides-empty')).toHaveTextContent(/^No overrides\./)
+
+    await act(async () => { router.history.back() })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.tab, 'browser Back returns to the plain Limits address').toBe('limits')
+      expect(search.provider).toBeUndefined()
+      expect(search.model).toBeUndefined()
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(screen.queryAllByRole('textbox', { name: /Override \d+ provider/ }), 'the plain address shows no override row').toHaveLength(0)
+
+    await act(async () => { router.history.forward() })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.provider, 'browser Forward must commit the earlier provider').toBe('openrouter')
+      expect(search.model, 'browser Forward must commit the earlier model').toBe('acme/m1')
+    })
+    expect(router.state.isLoading).toBe(false)
+    const rows = screen.queryAllByRole('textbox', { name: /Override \d+ provider/ })
+    expect(rows, 'FR-004: browser Forward creates exactly one override row').toHaveLength(1)
+    expect(rows[0]).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+    expect(screen.getByRole('button', { name: /Model overrides/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+    expect(transport.writes(), 'FR-004: the forwarded row is not stored').toEqual([])
+  })
 })

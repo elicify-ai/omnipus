@@ -32,14 +32,17 @@ export const Route = createFileRoute('/_app/settings')({
 function SettingsRoute() {
   const search = Route.useSearch()
   const link = resolveSettingsLink(search)
-  // FR-004/D-3 (U1-8): every navigation to a pre-fill link is a new request,
-  // even with the same provider and model (for example the same link followed
-  // again after Discard). The object keeps one identity per history entry, so
-  // the Limits form can tell a new request from a re-render.
+  // FR-004/D-3 (U1-8): every arrival at a pre-fill address is a new request,
+  // even with the same provider and model. That includes a push, a replace,
+  // and browser Back or Forward to an earlier entry. The object keeps one
+  // identity for one arrival, so the Limits form can tell a new request from
+  // a re-render.
   // A replace that drops the prefill (phone Back) changes the history key
   // before the committed search drops the provider and model. That in-flight
-  // key is not a new request for the row just left, so the object stays put
-  // until the address being loaded still names the same provider and model.
+  // window is not a new request for the row just left, so the same object
+  // stays while the committed search still names that pair.
+  // Once a visit with no provider and model has committed, that request is
+  // over. Returning later, including to the same history key, is a new one.
   const location = useLocation()
   const navigationKey = location.state.__TSR_key ?? location.state.key
   const provider = link.prefillOverride?.provider
@@ -52,7 +55,10 @@ function SettingsRoute() {
     Reflect.get(flight, 'model') === model
   const heldPrefill = useRef<{ key: unknown; provider?: string; model?: string; value?: { provider: string; model: string } }>({ key: undefined })
   const prefillOverride = useMemo(() => {
-    if (!provider || !model) return undefined
+    if (!provider || !model) {
+      heldPrefill.current = { key: undefined }
+      return undefined
+    }
     const held = heldPrefill.current
     if (!flightHasThisPrefill) {
       if (held.provider === provider && held.model === model) return held.value

@@ -453,17 +453,46 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
 
   test('E2E-2: Settings pressed as soon as it shows stays on the list while app state is slow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.route('**/api/v1/state', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 500))
-      await route.continue()
-    })
+    // The first load and the Providers tap finish on the normal state read,
+    // so the Settings button is visible only after that section has committed.
     await openSettings(page)
     await page.getByRole('link', { name: 'Providers' }).click()
     const back = page.getByRole('button', { name: 'Settings', exact: true })
     await expect(back).toBeVisible()
+
+    // Hold only the Back navigation's state read. A fixed delay is not used:
+    // the list is checked while that read is outstanding, then again after it
+    // completes and the browser has painted the commit.
+    let held = false
+    let releaseHold = () => {}
+    const released = new Promise<void>((resolve) => { releaseHold = resolve })
+    await page.route('**/api/v1/state', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue()
+        return
+      }
+      held = true
+      await released
+      await route.continue()
+    })
+    const stateResponse = page.waitForResponse((response) => (
+      response.url().includes('/api/v1/state') && response.request().method() === 'GET' && response.ok()
+    ))
     await back.click()
+    await expect.poll(() => held, { message: 'Back must request app state before the list is checked' }).toBe(true)
     await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
     await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+    await expect(page).toHaveURL(/view=list/)
+
+    releaseHold()
+    await stateResponse
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')
+    await expect(page).toHaveURL(/tab=providers/)
     await expect(page).toHaveURL(/view=list/)
   })
 })
