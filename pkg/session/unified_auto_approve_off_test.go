@@ -19,6 +19,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -178,18 +179,33 @@ func TestAutoApproveOff_S4_DeleteChatLeavesNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(baseDir, id)); !os.IsNotExist(err) {
 		t.Fatalf("chat folder still exists after delete (err=%v)", err)
 	}
-	_ = filepath.Walk(baseDir, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	// A walk or read error must fail the test, not hide a leftover. A file
+	// that vanished between the listing and the read (os.ErrNotExist) is the
+	// one explicit exception: it is gone, so it cannot be a leftover.
+	if werr := filepath.Walk(baseDir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
 			return nil
 		}
 		if strings.Contains(strings.ToLower(info.Name()), "auto_approve") {
 			t.Errorf("leftover file %s: the value lives only in meta.json", p)
 		}
-		if b, rerr := os.ReadFile(p); rerr == nil && strings.Contains(string(b), autoApproveOffKey) {
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			if errors.Is(rerr, os.ErrNotExist) {
+				return nil
+			}
+			return rerr
+		}
+		if strings.Contains(string(b), autoApproveOffKey) {
 			t.Errorf("leftover reference to %q in %s after the chat was deleted", autoApproveOffKey, p)
 		}
 		return nil
-	})
+	}); werr != nil {
+		t.Fatalf("scanning %s for leftovers: %v", baseDir, werr)
+	}
 }
 
 // S5: a chat that never set OFF has no key (also after a title rename); an
@@ -260,14 +276,28 @@ func TestAutoApproveOff_S7_NotInContractOrGeneratedSession(t *testing.T) {
 	}
 	root := filepath.Join("..", "..")
 	for _, dir := range []string{"contracts", filepath.Join("pkg", "api", "generated"), filepath.Join("src", "lib", "api", "generated")} {
-		_ = filepath.Walk(filepath.Join(root, dir), func(p string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() {
+		// A walk or read error fails the test (a scan that could not read
+		// cannot vouch for absence); a file that vanished mid-scan is skipped.
+		if werr := filepath.Walk(filepath.Join(root, dir), func(p string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
 				return nil
 			}
-			if b, rerr := os.ReadFile(p); rerr == nil && strings.Contains(string(b), autoApproveOffKey) {
+			b, rerr := os.ReadFile(p)
+			if rerr != nil {
+				if errors.Is(rerr, os.ErrNotExist) {
+					return nil
+				}
+				return rerr
+			}
+			if strings.Contains(string(b), autoApproveOffKey) {
 				t.Errorf("%s mentions %q: it must not be in the contract or any response type", p, autoApproveOffKey)
 			}
 			return nil
-		})
+		}); werr != nil {
+			t.Fatalf("scanning %s: %v", dir, werr)
+		}
 	}
 }
