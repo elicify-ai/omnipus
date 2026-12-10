@@ -17,12 +17,17 @@ const STACK_WIDTH = 384
 const MIN_SIDE_WIDTH = 256
 /** Open dialog-like surfaces: Radix dialog, sheet, alert dialog, popover. */
 const OPEN_SURFACES = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+/** The chat composer card (OmnipusComposer). Not a dialog: it is always on a
+ * chat screen, so the stack keeps clear of it instead of moving away. */
+const COMPOSER = '[data-testid="composer-card"]'
+/** Gap between the composer's top edge and a stack lifted above it (--space-2). */
+const COMPOSER_GAP = 8
 
 /** Where the host sits. `default` is the plain bottom-right corner; `top` is
  * the top edge above a phone-width dialog that leaves no room beside it;
  * `under` is below a wider dialog's layer that leaves no room beside it. */
 type Placement =
-  | { kind: 'default' }
+  | { kind: 'default'; bottom?: number }
   | { kind: 'side'; side: 'left' | 'right'; width: number }
   | { kind: 'top' }
   | { kind: 'under' }
@@ -59,12 +64,16 @@ function computePlacement(host: HTMLElement | null, toastShowing: boolean): Plac
   const right = vw - EDGE
   const left = narrow ? EDGE : Math.max(EDGE, right - STACK_WIDTH)
   const corner = { left, right, top: vh - EDGE - height, bottom: vh - EDGE }
+  const bottom = composerLift(host, corner, vh)
+  const lifted = bottom === undefined ? corner : { left, right, top: vh - bottom - height, bottom: vh - bottom }
 
   const surfaces = Array.from(document.querySelectorAll<HTMLElement>(OPEN_SURFACES))
     .filter((el) => !host.contains(el))
     .map((el) => el.getBoundingClientRect())
     .filter((rect) => rect.width > 0 && rect.height > 0)
-  if (!surfaces.some((rect) => overlaps(rect, corner))) return { kind: 'default' }
+  if (!surfaces.some((rect) => overlaps(rect, corner) || overlaps(rect, lifted))) {
+    return bottom === undefined ? { kind: 'default' } : { kind: 'default', bottom }
+  }
 
   const freeRight = vw - Math.max(...surfaces.map((rect) => rect.right)) - 2 * EDGE
   if (freeRight >= MIN_SIDE_WIDTH) return { kind: 'side', side: 'right', width: Math.min(STACK_WIDTH, freeRight) }
@@ -74,30 +83,60 @@ function computePlacement(host: HTMLElement | null, toastShowing: boolean): Plac
   return toastShowing ? { kind: 'default' } : { kind: 'under' }
 }
 
+/** #1604 H5 (CA ruling 242): at phone width a sticky error pop-up sat over
+ * the chat composer's enabled Send, and a sticky card never times out. When a
+ * composer overlaps the default corner, the stack keeps the default corner
+ * but its bottom edge moves to just above the composer's top (the CSS
+ * `bottom` offset this returns); no composer over the corner returns
+ * undefined and the placement is exactly as before. An open dialog over the
+ * corner still decides the placement (computePlacement), as before. */
+function composerLift(host: HTMLElement, corner: { left: number; right: number; top: number; bottom: number }, vh: number): number | undefined {
+  const tops = Array.from(document.querySelectorAll<HTMLElement>(COMPOSER))
+    .filter((el) => !host.contains(el))
+    .map((el) => el.getBoundingClientRect())
+    .filter((rect) => rect.width > 0 && rect.height > 0 && overlaps(rect, corner))
+    .map((rect) => rect.top)
+  if (tops.length === 0) return undefined
+  return Math.round(vh - Math.min(...tops) + COMPOSER_GAP)
+}
+
 function samePlacement(a: Placement, b: Placement) {
   if (a.kind !== b.kind) return false
   if (a.kind === 'side' && b.kind === 'side') return a.side === b.side && a.width === b.width
+  if (a.kind === 'default' && b.kind === 'default') return a.bottom === b.bottom
   return true
 }
 
 /** Re-measures when a dialog opens, closes or finishes sliding in, when the
- * window resizes, and when the stack itself changes size. A size change of
- * the stack (a pop-up or toast arriving) is applied before that frame paints
+ * window resizes, when the stack itself changes size, and when a chat
+ * composer appears, leaves, moves with the page or changes size (#1604 H5).
+ * A size change of the stack or of a composer is applied before that frame paints
  * (ResizeObserver callbacks run between layout and paint; flushSync commits
  * the new placement there), so a new card never shows over a dialog first. */
 function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastShowing: boolean): Placement {
   const [placement, setPlacement] = useState<Placement>({ kind: 'default' })
   useEffect(() => {
     let frame = 0
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measureNow())
+    // Composers being watched for size changes (a draft growing to more lines).
+    let watched: Element[] = []
+    const watchComposers = () => {
+      if (!resize) return
+      const current = Array.from(document.querySelectorAll(COMPOSER))
+      for (const el of watched) if (!current.includes(el)) resize.unobserve(el)
+      for (const el of current) if (!watched.includes(el)) resize.observe(el)
+      watched = current
+    }
     const measure = () => {
       frame = 0
+      watchComposers()
       const next = computePlacement(hostRef.current, toastShowing)
       setPlacement((current) => (samePlacement(current, next) ? current : next))
     }
     const schedule = () => {
       if (frame === 0) frame = requestAnimationFrame(measure)
     }
-    const measureNow = () => {
+    function measureNow() {
       if (frame !== 0) {
         cancelAnimationFrame(frame)
         frame = 0
@@ -107,11 +146,15 @@ function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastS
     }
     // Two observers: a second observe() call on the same node with one
     // observer replaces the first call's options instead of adding to them.
+    // The node list is watched over the whole page (not only portals on
+    // body): the composer mounts deep inside a chat screen, and content
+    // added around it can move it. Each change costs at most one measure per
+    // frame; a placement change only touches the host's class and style
+    // (attributes, not nodes), so it never re-triggers this observer.
     const portals = new MutationObserver(schedule)
-    portals.observe(document.body, { childList: true })
+    portals.observe(document.body, { childList: true, subtree: true })
     const states = new MutationObserver(schedule)
     states.observe(document.body, { attributes: true, attributeFilter: ['data-state'], subtree: true })
-    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureNow)
     if (hostRef.current) resize?.observe(hostRef.current)
     window.addEventListener('resize', schedule)
     document.addEventListener('animationend', schedule, true)
@@ -139,7 +182,12 @@ export function ToastContainer() {
   const visibleToasts = toasts.filter(toast => !toast.sessionId || toast.sessionId === activeSessionId)
   const hostRef = useRef<HTMLDivElement>(null)
   const placement = useClearOfOpenDialogs(hostRef, visibleToasts.length > 0)
-  const sideStyle: CSSProperties | undefined = placement.kind === 'side' ? { maxWidth: placement.width } : undefined
+  const placementStyle: CSSProperties | undefined =
+    placement.kind === 'side'
+      ? { maxWidth: placement.width }
+      : placement.kind === 'default' && placement.bottom !== undefined
+        ? { bottom: placement.bottom }
+        : undefined
 
   return (
     <div
@@ -152,7 +200,7 @@ export function ToastContainer() {
       // (role alert/status) and the pop-up list stay their own live regions.
       aria-live="off"
       data-placement={placement.kind === 'side' ? `side-${placement.side}` : placement.kind}
-      style={sideStyle}
+      style={placementStyle}
       className={cn(
         'fixed flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none',
         placement.kind === 'top' ? 'top-4' : 'bottom-4',
