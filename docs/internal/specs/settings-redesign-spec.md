@@ -1920,7 +1920,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 - **FR-005**: `focus=god-mode` with any `tab` MUST open Protection and move keyboard focus to the God Mode button, then remove `focus` from the address without a new history entry.
 - **FR-006**: Search settings MUST match the typed text case-insensitively as a plain substring over each setting's label and description (no new dependency), list results with their section, announce the count in a polite live region, show the kit Empty state "No settings match" with the typed text when nothing matches, and treat typed markup as text.
 - **FR-007**: Search MUST also answer for moved, removed and hidden items: web search, tool permissions and skill trust → "moved to Skills & Tools" with a link; backup and restore → "Backup and restore were removed."; device pairing → "Device pairing is not available in Settings at the moment."; signed-in browsers → "Signed-in browsers are not in Settings yet."
-- **FR-008**: Below 768 px wide, the list MUST show first; choosing a section MUST show only that section with a "Settings" back button that returns to the list.
+- **FR-008**: Below 768 px wide, the list MUST show first; choosing a section MUST show only that section with a "Settings" back button that returns to the list. The back button replaces the current history entry with the list address (`view=list`, the section kept in `tab`); it adds no entry; reload or a shared link of that address shows the list with that section marked current.
 - **FR-009**: Every in-app link into Settings MUST land per the table in "Links from other screens keep working": Omnipus chat gear → System agents; third-party agent profile → Third-party agents; Skills permissions link → Skills & Tools (Settings no longer holds the grid); default model card "No context length" → Limits per FR-004; `/app/policies` → Settings.
 
 ### One save rule (User Story 2)
@@ -2197,6 +2197,10 @@ FR-074 and FR-076 to FR-091 moved to `signed-in-browsers-spec.md`. Check: 81 act
 - The 8-second saved signal (FR-018) and the 60-second restart wait (FR-063) are architect choices; frontend-lead may tune them with a recorded reason.
 
 ## Clarifications
+
+### 2026-12-10
+
+- Q: What should reload and browser Forward show after the phone Settings back button? → A: Q1 A (founder, Discord "q1 a", 2026-12-10 18:37Z). The back button replaces the current history entry with the list address (`view=list`, the section kept in `tab`); it adds no entry; reload or a shared link of that address shows the list with that section marked current. Browser Back is unchanged. Desktop is unaffected.
 
 ### 2026-11-20
 

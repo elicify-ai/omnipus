@@ -28,9 +28,11 @@ import { GatewayRestartModal } from '@/components/settings/GatewayRestartModal'
 import { SettingsShellContext, type SettingsShellApi } from '@/components/settings/SettingsShellContext'
 import { restartOfferLabels } from '@/components/settings/restartOffer'
 import { useSavePasswordPrompt } from '@/components/settings/useSavePasswordPrompt'
+import { settingsSearchSchema } from '@/components/settings/settingsSearch'
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
+  phoneSection,
   searchSettings,
   sectionInfo,
   type SettingsSectionId,
@@ -53,6 +55,8 @@ export interface SettingsScreenProps { // not-wire-format: React props from the 
   restarted?: boolean
   /** `?row=` — the setting row to scroll to and highlight (FR-075). */
   targetRow?: string
+  /** `?view=list` — the phone list, with `tab` still naming the highlighted row (FR-008). */
+  view?: 'list'
 }
 
 // How long Stay waits for the history's own restore (its step forward) to
@@ -162,30 +166,6 @@ function replaceUndoStep(step: number, subscribe: (listener: () => void) => () =
 /** Space kept between a focused control and the sticky Save bar (S-07). */
 const SAVE_BAR_FOCUS_GAP_PX = 8
 
-/**
- * The section part of one phone navigation: which section, and which
- * prefilled provider and model. Not the history entry. Two entries can
- * name the same section. The tab is omitted: it is written when the
- * layout's in-flight load commits, which can be after Back.
- */
-function phoneAddressKey(
-  sectionId: string,
-  prefill: { provider: string; model: string } | undefined,
-): string {
-  return [sectionId, prefill?.provider ?? '', prefill?.model ?? ''].join('\u001f')
-}
-
-/**
- * The section named by a location search, after the route's own rule
- * (`settingsSearchSchema`: a tab longer than 64 characters is discarded).
- * A raw value the route will not keep is not a different section.
- */
-function searchTab(search: unknown): string | undefined {
-  if (search === null || typeof search !== 'object') return undefined
-  const tab = Reflect.get(search, 'tab')
-  return typeof tab === 'string' && tab.length <= 64 ? tab : undefined
-}
-
 export function SettingsScreen({
   section = 'providers',
   requestedTab,
@@ -194,6 +174,7 @@ export function SettingsScreen({
   backupRemoved,
   restarted,
   targetRow,
+  view,
 }: SettingsScreenProps = {}) {
   const info = sectionInfo(section)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -355,20 +336,31 @@ export function SettingsScreen({
   })
   useEffect(() => () => releaseUndo.current?.(), [])
 
-  // ── Phone: list first (FR-008) ─────────────────────────────────────────
-  const [phoneShowsSection, setPhoneShowsSection] = useState(
-    requestedTab !== undefined || !!prefillOverride || !!focusGodMode || !!targetRow,
-  )
-  // Back does not remove ?tab= (FR-002: the list still marks the section just
-  // left). Remember the router history index Back interrupted, including one
-  // whose tab has not committed yet. A replace keeps that index, so cleaning
-  // a one-shot parameter does not reopen the section. A later index, or a
-  // different section or prefill, does. A history state with no router index
-  // (the Library panel) is not a Settings navigation.
-  const navigationIndex = useLocation({ select: (location) => routerIndex(location.state) })
-  const locationTab = useLocation({ select: (location) => searchTab(location.search) })
-  const locationIsSettings = useLocation({ select: (location) => location.pathname === '/settings' })
-  const phoneBackAddress = useRef<{ index: number; sectionKey: string } | null>(null)
+  // ── Phone: the address decides the pane (FR-008) ───────────────────────
+  // The section shows only when the committed search and the location being
+  // loaded name the same section. Back writes `view=list`, so the two disagree
+  // at once and a late commit cannot reopen the section. Once the location
+  // has left Settings, the committed section stays up so the page does not
+  // flash the list on the way out.
+  const location = useLocation()
+  const committedSection = phoneSection({
+    tab: requestedTab,
+    provider: prefillOverride?.provider,
+    model: prefillOverride?.model,
+    focus: focusGodMode ? 'god-mode' : undefined,
+    row: targetRow,
+    view,
+  })
+  const latestSearch = location.search !== null && typeof location.search === 'object' ? location.search : {}
+  const latestSection = location.pathname === '/settings'
+    ? phoneSection(settingsSearchSchema.parse(latestSearch))
+    : committedSection
+  // FR-068: the skip link may show the section without changing the address.
+  // Exact href match, cleared by Back. Not a guess about which request this is.
+  const [skipOpen, setSkipOpen] = useState<string | null>(null)
+  const showSection =
+    (skipOpen !== null && skipOpen === location.href) ||
+    (committedSection !== null && committedSection === latestSection)
 
   // ── Row jump (FR-075) ──────────────────────────────────────────────────
   // A search result or a `?row=` link names one setting row. Once the
@@ -428,18 +420,7 @@ export function SettingsScreen({
       row?.removeAttribute('data-settings-row-target')
       row?.removeAttribute('aria-current')
     }
-  }, [section, targetRow, rowJump, phoneShowsSection, router])
-  useEffect(() => {
-    if (navigationIndex === undefined) return
-    const sectionKey = phoneAddressKey(section, prefillOverride)
-    const dismissed = phoneBackAddress.current
-    if (dismissed !== null && dismissed.index === navigationIndex && dismissed.sectionKey === sectionKey) return
-    phoneBackAddress.current = null
-    // The location tab can move before the rendered tab catches up. Compared
-    // after the route's 64-character rule, so a discarded tab is not a stall.
-    if (locationIsSettings && locationTab !== requestedTab) return
-    if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
-  }, [navigationIndex, locationIsSettings, locationTab, requestedTab, section, prefillOverride])
+  }, [section, targetRow, rowJump, showSection, router])
 
   // ── Search (FR-006/FR-007) ─────────────────────────────────────────────
   const [query, setQuery] = useState('')
@@ -458,7 +439,6 @@ export function SettingsScreen({
   useEffect(() => {
     if (prevSection.current === section) return
     prevSection.current = section
-    if (navIntent.current) setPhoneShowsSection(true)
     if (navIntent.current === 'search') setQuery('')
     navIntent.current = null
     stayFocus.current = null
@@ -489,18 +469,20 @@ export function SettingsScreen({
   const [phoneBackAsk, setPhoneBackAsk] = useState(false)
   const [bodyKey, setBodyKey] = useState(0)
   const phoneBackRef = useRef<HTMLButtonElement>(null)
-  const showPhoneList = useCallback(() => {
-    // history.location already has this entry's index, even while its tab is
-    // still loading. A replace later keeps the same index.
-    const index = routerIndex(router.history.location.state)
-    phoneBackAddress.current = index === undefined ? null : {
-      index,
-      sectionKey: phoneAddressKey(section, prefillOverride),
-    }
-    setPhoneShowsSection(false)
-    // Focus lands on the open section's entry in the list.
+  const showPhoneList = useCallback((ignoreBlocker = false) => {
+    // Replace the current entry with the list address. The section stays in
+    // `tab` so the row stays highlighted. One-shot parameters are dropped:
+    // keeping a prefill would add a hidden unsaved row on the next remount.
+    setSkipOpen(null)
+    const pending = router.navigate({
+      to: '/settings',
+      search: { tab: section, view: 'list' },
+      replace: true,
+      ignoreBlocker,
+    })
     setTimeout(() => navRef.current?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`)?.focus(), 0)
-  }, [router, section, prefillOverride])
+    return pending
+  }, [router, section])
 
   // S-07 (WCAG 2.4.11, focus not obscured): a control that takes focus
   // behind the sticky Save bar is scrolled up until it sits above the bar.
@@ -591,11 +573,7 @@ export function SettingsScreen({
                       // whatever had it when it opened, so hand focus to the
                       // field first when the prompt is about to ask.
                       if (draftCount > 0) stayFocus.current?.focus()
-                      if (r.section === section) {
-                        setQuery('')
-                        phoneBackAddress.current = null
-                        setPhoneShowsSection(true)
-                      }
+                      if (r.section === section) setQuery('')
                     }}
                     className="block rounded-md px-[var(--space-2)] py-[var(--space-2)] hover:bg-[var(--color-surface-2)]"
                   >
@@ -644,10 +622,6 @@ export function SettingsScreen({
                     onClick={(e) => {
                       navIntent.current = 'list'
                       stayFocus.current = e.currentTarget
-                      if (s.id === section) {
-                        phoneBackAddress.current = null
-                        setPhoneShowsSection(true)
-                      }
                     }}
                     className={cn(
                       'flex min-h-[var(--target-touch-minimum)] items-center justify-between rounded-md px-[var(--space-2)] text-[length:var(--type-body-compact-size)]',
@@ -684,8 +658,7 @@ export function SettingsScreen({
             // show the open section first, so focus lands on visible content.
             const content = contentRef.current
             if (content && window.getComputedStyle(content).display === 'none') {
-              phoneBackAddress.current = null
-              flushSync(() => setPhoneShowsSection(true))
+              flushSync(() => setSkipOpen(location.href))
             }
             content?.focus()
           }}
@@ -714,13 +687,13 @@ export function SettingsScreen({
             )}
 
             <div className="md:grid md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] md:gap-[var(--space-5)]">
-              <div className={cn(phoneShowsSection ? 'hidden md:block' : 'block')}>{nav}</div>
+              <div className={cn(showSection ? 'hidden md:block' : 'block')}>{nav}</div>
 
               <div
                 id="settings-content"
                 ref={contentRef}
                 tabIndex={-1}
-                className={cn('min-w-0 outline-none', phoneShowsSection ? 'block' : 'hidden md:block')}
+                className={cn('min-w-0 outline-none', showSection ? 'block' : 'hidden md:block')}
               >
                 <div className="mb-[var(--space-2)] md:hidden">
                   <Button
@@ -901,10 +874,14 @@ export function SettingsScreen({
           onConfirm={() => {
             if (blocker.status === 'blocked') blocker.proceed()
             if (phoneBackAsk) {
-              // Leave: the section's drafts are dropped and the list shows.
+              // Leave: navigate first, with the blocker bypassed (drafts are
+              // still counted, and the person has already answered). Rebuild
+              // the section only after that navigation resolves, so a committed
+              // prefill cannot come back as a hidden unsaved row.
               setPhoneBackAsk(false)
-              setBodyKey((k) => k + 1)
-              showPhoneList()
+              void showPhoneList(true).then(() => {
+                setBodyKey((k) => k + 1)
+              })
             }
           }}
         />

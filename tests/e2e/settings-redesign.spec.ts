@@ -450,6 +450,22 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
     expect(chromeTooSmall,
       'RED (G-04/FR-070): controls under 44 px in the chrome (nav, search, global controls)').toEqual([])
   })
+
+  test('E2E-2: Settings pressed as soon as it shows stays on the list while app state is slow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/api/v1/state', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await route.continue()
+    })
+    await openSettings(page)
+    await page.getByRole('link', { name: 'Providers' }).click()
+    const back = page.getByRole('button', { name: 'Settings', exact: true })
+    await expect(back).toBeVisible()
+    await back.click()
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+    await expect(page).toHaveURL(/view=list/)
+  })
 })
 
 // U1-5 proof added on the hands-on cut 5a8c4355c0. DO NOT claim browser

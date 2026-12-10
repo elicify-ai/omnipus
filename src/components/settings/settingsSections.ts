@@ -114,6 +114,30 @@ export function resolveSettingsLink(search: {
   }
 }
 
+/**
+ * The section a phone shows for one address, or null for the list (FR-008).
+ * `view=list` is always the list; `tab` then only names the highlighted row.
+ * A bare address (no tab, provider and model, god-mode focus, or known row)
+ * is the list too. Otherwise the resolved section.
+ */
+export function phoneSection(search: {
+  tab?: string
+  provider?: string
+  model?: string
+  focus?: string
+  row?: string
+  view?: 'list'
+}): SettingsSectionId | null {
+  if (search.view === 'list') return null
+  const link = resolveSettingsLink(search)
+  const named =
+    search.tab !== undefined ||
+    link.prefillOverride !== undefined ||
+    link.focusGodMode ||
+    link.row !== undefined
+  return named ? link.section : null
+}
+
 // ── Search (FR-006/FR-007) ───────────────────────────────────────────────────
 
 export interface SettingsSearchEntry { // not-wire-format: static search index row

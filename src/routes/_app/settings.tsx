@@ -1,26 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { createFileRoute, redirect, useLocation } from '@tanstack/react-router'
-import { z } from 'zod'
 import { SettingsScreen } from '@/components/screens/SettingsScreen'
+import { settingsSearchSchema } from '@/components/settings/settingsSearch'
 import { resolveSettingsLink } from '@/components/settings/settingsSections'
 
-// Settings redesign #1519. `?tab=` names the open section (FR-002). Old tab
-// names keep working (FR-003, Dataset D-3): they are resolved to the section
-// that holds those settings now by resolveSettingsLink, never refused here, so
-// any string is accepted and an unknown value falls back to Providers.
-// `?provider=&model=` pre-fills a Limits → Model overrides row (FR-004);
-// `?focus=god-mode` lands on the God Mode button in Protection (FR-005);
-// `?restarted=1` is the landing link after a port change (FR-063); the
-// router's search parser reads the bare 1 as a number, so both forms count;
-// `?row=<row id>` scrolls to and highlights one setting row (FR-075).
-const settingsSearchSchema = z.object({
-  tab: z.string().max(64).optional().catch(undefined),
-  provider: z.string().min(1).max(64).optional().catch(undefined),
-  model: z.string().min(1).max(256).optional().catch(undefined),
-  focus: z.string().max(32).optional().catch(undefined),
-  restarted: z.union([z.literal(1), z.literal('1')]).optional().catch(undefined),
-  row: z.string().max(64).optional().catch(undefined),
-})
+// Re-exported so the route file still owns the name. The object lives in
+// settingsSearch.ts because the screen parses the in-flight location with the
+// same schema, and importing this route from the screen would be a cycle.
+export { settingsSearchSchema }
 
 // autoCodeSplitting (vite.config.ts) extracts this component into its own lazy
 // chunk — no manual React.lazy/Suspense needed. Router-level
@@ -49,14 +36,33 @@ function SettingsRoute() {
   // even with the same provider and model (for example the same link followed
   // again after Discard). The object keeps one identity per history entry, so
   // the Limits form can tell a new request from a re-render.
-  const navigationKey = useLocation({ select: (l) => l.state.__TSR_key ?? l.state.key })
+  // A replace that drops the prefill (phone Back) changes the history key
+  // before the committed search drops the provider and model. That in-flight
+  // key is not a new request for the row just left, so the object stays put
+  // until the address being loaded still names the same provider and model.
+  const location = useLocation()
+  const navigationKey = location.state.__TSR_key ?? location.state.key
   const provider = link.prefillOverride?.provider
   const model = link.prefillOverride?.model
-  const prefillOverride = useMemo(
-    () => (provider && model ? { provider, model } : undefined),
-    // navigationKey is the point: a new history entry is a new request.
-    [provider, model, navigationKey],
-  )
+  const flight = location.search
+  const flightHasThisPrefill =
+    flight !== null &&
+    typeof flight === 'object' &&
+    Reflect.get(flight, 'provider') === provider &&
+    Reflect.get(flight, 'model') === model
+  const heldPrefill = useRef<{ key: unknown; provider?: string; model?: string; value?: { provider: string; model: string } }>({ key: undefined })
+  const prefillOverride = useMemo(() => {
+    if (!provider || !model) return undefined
+    const held = heldPrefill.current
+    if (!flightHasThisPrefill) {
+      if (held.provider === provider && held.model === model) return held.value
+    } else if (held.key === navigationKey && held.provider === provider && held.model === model && held.value) {
+      return held.value
+    }
+    const value = { provider, model }
+    heldPrefill.current = { key: navigationKey, provider, model, value }
+    return value
+  }, [provider, model, navigationKey, flightHasThisPrefill])
   return (
     <SettingsScreen
       section={link.section}
@@ -66,6 +72,7 @@ function SettingsRoute() {
       backupRemoved={link.backupRemoved}
       restarted={search.restarted !== undefined}
       targetRow={link.row}
+      view={search.view}
     />
   )
 }
