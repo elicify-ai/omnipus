@@ -952,7 +952,12 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
         aria-describedby={descriptionId}
       >
         <p id={descriptionId} className="sr-only">
-          Search or scroll to pick a model from the list. Press Enter on a suggestion to select it, or type a custom model slug and choose “Use your-slug” to save the exact value.
+          {/* #1492: the "Use your-slug" row below is hidden when
+              constrainToCatalog is set, so the description must not
+              promise it there. */}
+          {constrainToCatalog
+            ? 'Search or scroll to pick a model from the list. Press Enter on a suggestion to select it.'
+            : 'Search or scroll to pick a model from the list. Press Enter on a suggestion to select it, or type a custom model slug and choose “Use your-slug” to save the exact value.'}
         </p>
         {/* shouldFilter=false: we handle filtering ourselves so search targets model name only */}
         <Command shouldFilter={false}>
