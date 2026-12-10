@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# scripts/hooks/pre-push-lint-changed
+#
+# git pre-push hook: lints the Go packages a push changes, before the push
+# leaves the machine (Team A plan v5, founder rule 4). CI lints the whole
+# tree only at the cut; this hook catches a lint finding in the packages you
+# touched at push time, so a landing branch never carries one.
+#
+# WHAT IT DOES
+#   1. Reads git's pre-push stdin, one line per pushed ref:
+#        <local ref> <local sha> <remote ref> <remote sha>
+#      - local sha all zeros (a ref deletion): skipped.
+#      - remote sha all zeros (a new branch), or a remote sha this clone does
+#        not have: the range starts at the merge-base of the pushed commit
+#        and origin/release/v0.1.1.
+#      - otherwise: the range is <remote sha>..<local sha>.
+#   2. Collects the changed .go files of every range and maps them to their
+#      package directories; each directory is linted once (directories that
+#      no longer exist in the working tree are left out).
+#   3. No changed Go package: prints one line "nothing to lint" and exits 0,
+#      without running any tool.
+#   4. Otherwise, in the top of the working tree, and stopping at the first
+#      failure:
+#        a. `heavy` must be on PATH (pod rule: every heavy command goes
+#           through /usr/local/bin/heavy);
+#        b. `make golangci-lint-version-check` -- golangci-lint must be on
+#           PATH at the version pinned in Makefile::GOLANGCI_LINT_VERSION,
+#           the same version .github/workflows/pr.yml pins for CI;
+#        c. `make lint-tool-error-status`;
+#        d. `heavy golangci-lint run --build-tags=goolm,stdjson,s1seams
+#           <packages>` -- the build tags CI's lint job uses.
+#      Any failure (missing heavy, missing or wrong-version golangci-lint, a
+#      finding, a runner failure) prints the cause and exits non-zero, which
+#      stops the whole push.
+#
+# There is deliberately no environment-variable bypass. Skipping hooks is
+# `git push --no-verify`, a founder-only act (scripts/hooks/README.md).
+#
+# Lints the working tree's copy of each package: push from a checkout of
+# the commit you are pushing.
+
+set -u
+
+RELEASE_REF="origin/release/v0.1.1"
+BUILD_TAGS="goolm,stdjson,s1seams"
+
+fail() {
+  echo "pre-push-lint-changed: BLOCKED -- $*" >&2
+  exit 1
+}
+
+top="$(git rev-parse --show-toplevel)" || fail "cannot find the top of the git working tree"
+cd "$top" || fail "cannot enter $top"
+
+changed=()
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  # Deleted ref: nothing is pushed, nothing to lint.
+  [[ "$local_sha" =~ ^0+$ ]] && continue
+
+  if [[ "$remote_sha" =~ ^0+$ ]] || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    base="$(git merge-base "$local_sha" "$RELEASE_REF")" ||
+      fail "cannot find the merge-base of $local_ref ($local_sha) and $RELEASE_REF; run 'git fetch origin' and retry"
+  else
+    base="$remote_sha"
+  fi
+
+  files="$(git diff --name-only --no-renames "$base" "$local_sha" -- '*.go')" ||
+    fail "git diff $base $local_sha failed for $local_ref"
+  while IFS= read -r file; do
+    [ -n "$file" ] && changed+=("$file")
+  done <<< "$files"
+done
+
+packages=()
+if [ "${#changed[@]}" -gt 0 ]; then
+  while IFS= read -r dir; do
+    [ -d "$dir" ] && packages+=("./$dir")
+  done < <(for file in "${changed[@]}"; do dirname "$file"; done | sort -u)
+fi
+
+if [ "${#packages[@]}" -eq 0 ]; then
+  echo "pre-push-lint-changed: nothing to lint (no changed Go package in the pushed commits)"
+  exit 0
+fi
+
+command -v heavy >/dev/null 2>&1 ||
+  fail "heavy is not on PATH; every golangci-lint run must go through /usr/local/bin/heavy"
+
+make GOLANGCI_LINT=golangci-lint golangci-lint-version-check ||
+  fail "golangci-lint is missing or not the version pinned in Makefile::GOLANGCI_LINT_VERSION (make golangci-lint-version-check failed)"
+
+make lint-tool-error-status ||
+  fail "make lint-tool-error-status reported a finding or failed"
+
+echo "pre-push-lint-changed: linting ${packages[*]}"
+heavy golangci-lint run --build-tags="$BUILD_TAGS" "${packages[@]}"
+status=$?
+[ "$status" -eq 0 ] ||
+  fail "heavy golangci-lint run exited $status (lint findings above, or a heavy runner failure) for: ${packages[*]}"
+
+exit 0

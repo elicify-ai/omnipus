@@ -53,6 +53,34 @@ integration branch name is never hard-coded anywhere in the repo, design
 because it otherwise cannot tell the pusher apart from any other squad
 holding a different lock (A4).
 
+## Lint-before-push: the three-file install
+
+`pre-push` is a wrapper that runs two hooks installed beside it:
+`pre-push-ledger-check` (above) and `pre-push-lint-changed` (lints the Go
+packages the push changes with the pinned golangci-lint, through `heavy`).
+Copy all three into the common hooks directory; the wrapper looks for the
+other two in its own directory, never in `scripts/hooks/`:
+
+```sh
+hooks="$(git rev-parse --git-common-dir)/hooks"
+cp scripts/hooks/pre-push scripts/hooks/pre-push-ledger-check scripts/hooks/pre-push-lint-changed "$hooks/"
+chmod +x "$hooks/pre-push" "$hooks/pre-push-ledger-check" "$hooks/pre-push-lint-changed"
+```
+
+This replaces the single-file ledger install above (the wrapper takes the
+`pre-push` name). Failure behaviour:
+
+- The wrapper gives both hooks the same arguments and the same pushed-ref
+  lines. It runs the ledger check first; if that blocks, the push is refused
+  and the lint does not run. If the lint blocks, the push is refused. A
+  missing or non-executable hook file also refuses the push.
+- The lint hook skips deleted refs and prints `nothing to lint` (exit 0)
+  when the push changes no Go package. Otherwise it refuses the push, naming
+  the cause, when `heavy` is not on PATH, golangci-lint is missing or not the
+  version pinned in the Makefile (`make golangci-lint-version-check`),
+  `make lint-tool-error-status` fails, or `heavy golangci-lint run` reports a
+  finding or the runner fails. There is no environment-variable bypass.
+
 ## Uninstalling / bypassing
 
 Bypassing the hook is a founder-only act (design 5.9: "The hook is a
