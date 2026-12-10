@@ -29,20 +29,13 @@ function dayRange(min: number, max: number) {
   }
 }
 
-export function DataRetentionSection({ backupRemoved = false }: { backupRemoved?: boolean }) {
+export function DataRetentionSection() {
   const queryClient = useQueryClient()
   const shell = useSettingsShell()
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: RETENTION_QUERY_KEY,
     queryFn: fetchRetentionSettings,
   })
-
-  const notice = backupRemoved ? (
-    <Callout variant="info" className="mb-[var(--space-3)]" data-testid="settings-backup-removed">
-      <CalloutTitle>Backup and restore were removed.</CalloutTitle>
-      <CalloutDescription>Copy the Omnipus data folder to keep a backup.</CalloutDescription>
-    </Callout>
-  ) : null
 
   let retention: React.ReactNode
   if (isLoading) {
@@ -137,7 +130,6 @@ export function DataRetentionSection({ backupRemoved = false }: { backupRemoved?
 
   return (
     <div className="space-y-[var(--space-4)]">
-      {notice}
       <section aria-labelledby="settings-retention-heading">
         <h3 id="settings-retention-heading" className="font-headline font-bold text-base text-[var(--color-secondary)] mb-[var(--space-2)]">
           How long data is kept

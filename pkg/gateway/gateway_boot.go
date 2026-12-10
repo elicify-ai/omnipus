@@ -414,6 +414,11 @@ func setupAndStartServices(
 
 	stg.buildRESTAPI()
 
+	// Start-up recovery pass 2 (epic #1094, CA ruling 119): the imports
+	// pass 1 could not settle without the running gateway, before the
+	// listener accepts any request. Never fatal.
+	stg.api.recoverImportsBeforeListener(stg.ctx)
+
 	if runningServices, stop, err := stg.prepareListener(); stop {
 		return runningServices, err
 	}

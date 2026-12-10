@@ -132,10 +132,20 @@ func replaceStagedPackage(t *testing.T, api *restAPI, stagingID string, pkg []by
 	dir, err := api.packageRegistry().Dir(stagingID)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, packageFileInStaging), pkg, 0o600))
+	// Since the upload wiring (epic #1094 LJ-13), apply reads the files the
+	// upload unpacked into payload/, not package.omnpkg; unpack the
+	// replacement the way the upload does, so apply sees its records.
+	payload := filepath.Join(dir, omnpkg.StagedPayloadDir)
+	require.NoError(t, os.RemoveAll(payload))
+	f, err := os.Open(filepath.Join(dir, packageFileInStaging))
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = omnpkg.ExtractPackage(t.Context(), f, omnpkg.ExtractOptions{PayloadDir: payload, ImportedOnly: true})
+	require.NoError(t, err, "the replacement package unpacks")
 }
 
 // applyEffortRefusal plants a valid staging, then swaps in the bad package.
-// Apply re-reads package.omnpkg, so the check is the apply check, not upload's.
+// Apply re-reads the staged package, so the check is the apply check, not upload's.
 func applyEffortRefusal(t *testing.T, rec map[string]any, field, sentence string) {
 	t.Helper()
 	api := packageAPI(t)
@@ -155,7 +165,7 @@ func applyEffortRefusal(t *testing.T, rec map[string]any, field, sentence string
 	require.NotContains(t, er.Error, "rolled back")
 	require.Equal(t, agentsBefore, agentEntityNames(t, api.homePath), "no partial agent")
 	require.Equal(t, cfgBefore, configBytes(t, api.homePath), "config.json unchanged")
-	require.Equal(t, auditBefore, len(auditJSONLLines(t, api.homePath)), "a pre-commit apply refusal writes no audit entry")
+	requireOneRefusedApplyAudit(t, api.homePath, auditBefore, omnpkg.CodeElementNotCreatable)
 	state, err := api.packageRegistry().State(prev.StagingId)
 	require.NoError(t, err)
 	require.Equal(t, omnpkg.StagingReady, state, "staging stays ready")

@@ -19,7 +19,7 @@
 //
 // Oracle: US-6 scenario texts, D-4/D-9 rows, FR-016/FR-020/FR-021/FR-022.
 
-package programs
+package programs_test
 
 import "testing"
 

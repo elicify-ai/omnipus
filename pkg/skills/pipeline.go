@@ -78,6 +78,13 @@ type ChangeRequest struct {
 	// ReplaceLocalChanges confirms an install_replace of a skill whose
 	// has_local_changes is true (§5.6); evaluated after step 1's detection.
 	ReplaceLocalChanges bool
+	// Generation, install only: the generation the new folder carries (an
+	// import's undo re-installs a deleted skill under its recorded identity).
+	Generation string
+	// ExpectGeneration, with an expected revision only: the generation the
+	// live folder must carry, checked in precondition beside the revision
+	// (B3R-03, D-B3-1); "" means not checked.
+	ExpectGeneration string
 }
 
 func (r ChangeRequest) isCopy() bool { return r.Kind == KindCreate && r.To != "" }
@@ -203,11 +210,17 @@ func validateRequestShape(req ChangeRequest) error {
 	if req.To != "" && req.Kind != KindCreate {
 		return invalidInput("'to' is only valid for a copy")
 	}
+	if req.Generation != "" && req.Kind != KindInstall {
+		return invalidInput("a generation is only valid for an install")
+	}
 	if req.isCopy() && !ValidSlug(req.To) {
 		return invalidInput("%q is not a valid skill name (letters, digits and single hyphens, at most %d characters)", req.To, MaxNameLength)
 	}
 	if req.Expect.Absent && req.Expect.Revision != "" {
 		return invalidInput("an expectation is either absence or a revision, not both")
+	}
+	if req.ExpectGeneration != "" && req.Expect.Revision == "" {
+		return invalidInput("an expected generation needs an expected revision")
 	}
 	switch req.Kind {
 	case KindCreate, KindInstall:
@@ -423,6 +436,15 @@ func (p *pipeline) precondition(st *state) error {
 			rev8 = rev8[:8]
 		}
 		return p.refuse(st, &refusal{code: ErrSkillChanged, reason: fmt.Sprintf("skill '%s' changed since you read it (now %s by %s); read it again with get_skill, Skill or read_file", st.slug, rev8, actor)})
+	}
+	if p.req.ExpectGeneration != "" {
+		gen, err := ReadGeneration(st.dir)
+		if err != nil {
+			return p.storageError(st.slug, err)
+		}
+		if gen != p.req.ExpectGeneration {
+			return p.refuse(st, &refusal{code: ErrSkillChanged, reason: fmt.Sprintf("skill '%s' changed since you read it (it was deleted and made again); read it again with get_skill, Skill or read_file", st.slug)})
+		}
 	}
 	return nil
 }
