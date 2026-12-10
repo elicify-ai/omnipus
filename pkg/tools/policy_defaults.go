@@ -41,8 +41,9 @@ var (
 //     tool or an unknown name.
 //
 // The layer may answer only ask or deny. Any other answer, allow included, and
-// a panic resolve to deny, logged once per name. No answer (ok false) leaves
-// the tool with no coverage, which resolves to deny as before.
+// a panic resolve to deny, logged once per name. A panic is logged with a fixed
+// message and the tool name only, never the panic value. No answer (ok false)
+// leaves the tool with no coverage, which resolves to deny as before.
 func RegisterPolicyDefaults(layer PolicyDefaults) {
 	if layer == nil {
 		panic("tools: RegisterPolicyDefaults called with a nil layer")
@@ -100,28 +101,35 @@ func policyDefault(toolName string) config.ToolPolicy {
 	}
 	policy, ok, panicked := askPolicyDefaults(*layer, toolName)
 	switch {
-	case panicked != nil:
-		logClampedDefault(toolName, fmt.Sprintf("panic: %v", panicked))
+	case panicked:
+		logClampedDefault(toolName, "tools: the policy default layer panicked; resolving to deny")
 		return config.ToolPolicyDeny
 	case !ok:
 		return ""
 	case policy == config.ToolPolicyAsk || policy == config.ToolPolicyDeny:
 		return policy
 	default:
-		logClampedDefault(toolName, fmt.Sprintf("answer %q", policy))
+		logClampedDefault(toolName, "tools: the policy default layer may answer only ask or deny; resolving to deny",
+			"got", fmt.Sprintf("answer %q", policy))
 		return config.ToolPolicyDeny
 	}
 }
 
-func askPolicyDefaults(layer PolicyDefaults, toolName string) (policy config.ToolPolicy, ok bool, panicked any) {
-	defer func() { panicked = recover() }()
+// askPolicyDefaults calls layer and reports whether it panicked. The panic
+// value is dropped here, never logged: it can carry data the log masking does
+// not cover.
+func askPolicyDefaults(layer PolicyDefaults, toolName string) (policy config.ToolPolicy, ok, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			policy, ok, panicked = "", false, true
+		}
+	}()
 	policy, ok = layer(toolName)
-	return policy, ok, nil
+	return policy, ok, false
 }
 
-func logClampedDefault(toolName, why string) {
+func logClampedDefault(toolName, msg string, attrs ...any) {
 	if _, logged := clampedDefaults.LoadOrStore(toolName, struct{}{}); !logged {
-		slog.Error("tools: the policy default layer may answer only ask or deny; resolving to deny",
-			"tool", toolName, "got", why)
+		slog.Error(msg, append([]any{"tool", toolName}, attrs...)...)
 	}
 }

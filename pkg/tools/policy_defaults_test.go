@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -283,7 +284,7 @@ func TestPolicyDefaults_ClampedLoggedOncePerName(t *testing.T) {
 	}
 	assert.Equal(t, 1, strings.Count(buf.String(), nameC),
 		"a panic logs one line for the name, not one per resolve")
-	assert.Contains(t, buf.String(), "panic:")
+	assert.Contains(t, buf.String(), "the policy default layer panicked; resolving to deny")
 }
 
 // TestRegisterPolicyDefaults_EndToEnd exercises the real RegisterPolicyDefaults
@@ -362,4 +363,44 @@ func registerPolicyDefaultsE2EChild(t *testing.T) {
 	assert.Equal(t, deny, ResolveEffectivePolicy(&ToolPolicyCfg{}, "read_file"),
 		"a builtin must not reach the layer")
 	assert.Empty(t, r.askedAbout(), "the layer must not be asked about a builtin")
+}
+
+// A panicking layer resolves to deny and logs one Error record with a fixed
+// message and the tool name, never the panic value, which can carry data the
+// log masking does not cover.
+func TestPolicyDefaults_PanicValueNeverLogged(t *testing.T) {
+	const marker = "policy-defaults-panic-marker"
+	type panicPayload struct {
+		Detail string
+		Value  string
+	}
+	cases := []struct {
+		name  string
+		tool  string
+		value any
+	}{
+		{"string", "mcp_src_panicval_string", "connector data " + marker},
+		{"error", "mcp_src_panicval_error", errors.New("credential " + marker)},
+		{"struct", "mcp_src_panicval_struct", panicPayload{Detail: "connector data " + marker, Value: marker}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(func() { clampedDefaults.Delete(tc.tool) })
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			t.Cleanup(SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) { panic(tc.value) }))
+			SetToolSourceNames([]string{tc.tool})
+
+			assert.Equal(t, string(config.ToolPolicyDeny), verdicts(t, &ToolPolicyCfg{}, tc.tool))
+
+			out := buf.String()
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			require.Len(t, lines, 1, "exactly one record: %s", out)
+			_, record, _ := strings.Cut(lines[0], " ") // Skip the timestamp.
+			assert.Equal(t, `level=ERROR msg="tools: the policy default layer panicked; resolving to deny" tool=`+tc.tool, record)
+			assert.NotContains(t, out, marker, "the panic value reached the log")
+		})
+	}
 }
