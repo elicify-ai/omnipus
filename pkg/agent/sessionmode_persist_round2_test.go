@@ -87,7 +87,7 @@ func TestPersistAutoApprove_R2_2_IdleCloseWithUnreadableMetaKeepsMemory(t *testi
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{ not json"), 0o600))
 	_, err := al.GetSessionStore().GetMeta(unreadable)
 	require.Error(t, err, "SETUP: GetMeta must fail on the garbage meta.json")
-	require.False(t, os.IsNotExist(err), "SETUP: the failure must be a read/parse error, not not-exist")
+	require.False(t, errors.Is(err, os.ErrNotExist), "SETUP: the failure must be a read/parse error, not not-exist")
 
 	al.SessionModes().Set(unreadable, false)
 	al.CloseSession(unreadable, "idle")

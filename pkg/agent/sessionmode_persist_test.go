@@ -30,6 +30,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -250,7 +251,7 @@ func TestPersistAutoApprove_A4_DeletedChatLeavesNothing(t *testing.T) {
 
 	require.NoError(t, al.GetSessionStore().DeleteSession(chat))
 	_, err := os.Stat(filepath.Join(al.GetSessionStore().BaseDir(), chat))
-	require.True(t, os.IsNotExist(err), "SETUP: chat folder removed")
+	require.True(t, errors.Is(err, os.ErrNotExist), "SETUP: chat folder removed")
 
 	al2, _ := restartLoop(t, al, cfg)
 	t.Cleanup(func() { al2.Close() })

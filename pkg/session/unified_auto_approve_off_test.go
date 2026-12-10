@@ -176,7 +176,7 @@ func TestAutoApproveOff_S4_DeleteChatLeavesNothing(t *testing.T) {
 	if err := us.DeleteSession(id); err != nil {
 		t.Fatalf("DeleteSession: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(baseDir, id)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(baseDir, id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("chat folder still exists after delete (err=%v)", err)
 	}
 	// A walk or read error must fail the test, not hide a leftover. A file
