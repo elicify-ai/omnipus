@@ -103,17 +103,118 @@ func p8Q29SelectionFixture(t *testing.T, selected, refuse bool) (*ExecTool, cont
 	return tool, ctx, requester, layout, wantPython
 }
 
+// These process-edge fixtures report an identity baked into each file, so a
+// child following the outside-root link cannot masquerade as packaged Python.
+func p8Q29WriteIdentityPython(t *testing.T, bin, identity string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	script := "#!/bin/sh\nprintf 'q29_identity=" + identity + "\\npython=%s\\nargs=%s\\n' \"$0\" \"$*\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "python"), []byte(script), 0o755))
+}
+
+// p8Q29ResolutionFixture keeps the package selected and the writer check real.
+// The typed identity models a stale selection, not a verified component archive.
+// In the link case the per-call exemption must follow the executable's link
+// before checking containment: a lexical bin/python inside Root is not enough.
+func p8Q29ResolutionFixture(t *testing.T, scenario string) (*ExecTool, context.Context, *fakeShellApprovalRequester, documentruntime.Layout, string) {
+	t.Helper()
+	tool, ctx, requester, work := permTestFixtureNoSandbox(t, ShellModeAsk, false)
+	require.False(t, tool.godMode)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv(config.EnvHome, home)
+	layout := provisionLayout(t, home, "mia")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	bin := filepath.Join(root, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	layout.Packaged = documentruntime.PackagedRuntime{
+		Root: root, Bin: bin, Python: filepath.Join(bin, "python"), Fingerprint: strings.Repeat("a", 64),
+	}
+	paths, err := environmentsetup.WorkspaceEnvPaths(work)
+	require.NoError(t, err)
+	workspaceBin := filepath.Join(paths.Root, "bin")
+	p8Q29WriteIdentityPython(t, workspaceBin, "workspace")
+	gatewayBin := filepath.Join(home, "gateway-bin")
+	p8Q29WriteIdentityPython(t, gatewayBin, "gateway")
+	wantPython, wantIdentity := layout.Packaged.Python, "packaged"
+	switch scenario {
+	case "empty_bin":
+		entries, readErr := os.ReadDir(bin)
+		require.NoError(t, readErr)
+		require.Empty(t, entries, "selected packaged bin must exist but contain no Python")
+		wantPython, wantIdentity = filepath.Join(workspaceBin, "python"), "workspace"
+	case "outside_link":
+		outside, resolveErr := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, resolveErr)
+		p8Q29WriteIdentityPython(t, outside, "outside_packaged_root")
+		target := filepath.Join(outside, "python")
+		require.NoError(t, os.Symlink(target, layout.Packaged.Python))
+		resolved, resolveErr := filepath.EvalSymlinks(layout.Packaged.Python)
+		require.NoError(t, resolveErr)
+		require.Equal(t, target, resolved, "link target is outside the selected component root")
+		wantIdentity = "outside_packaged_root"
+	case "gateway_differs":
+		p8Q29WriteIdentityPython(t, bin, "packaged")
+	default:
+		t.Fatalf("unknown Q29 resolution fixture %q", scenario)
+	}
+	require.NoError(t, documentruntime.Ready(layout))
+	require.False(t, layout.Packaged.IsZero(), "new rows must not use the early no-package/refusal rejection")
+	tool.SetDocumentRuntime(layout)
+	tool.SetDocumentWriters(func() []component.WriteRoot { return nil })
+	t.Setenv("PATH", gatewayBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Both witnesses use the actual execution boundary in already-approved Ask
+	// mode, before any rule exists. Only harmless fixture processes are run.
+	lookup := tool.Execute(ctx, map[string]any{"command": "command -v python"})
+	require.False(t, lookup.IsError, "child lookup witness: %+v", lookup)
+	require.NotNil(t, lookup.ExitCode)
+	require.Equal(t, 0, *lookup.ExitCode)
+	require.Equal(t, wantPython+"\n", lookup.ForLLM, "child PATH must choose the independently expected fixture")
+	identity := tool.Execute(ctx, map[string]any{"command": "python --q29-identity"})
+	require.False(t, identity.IsError, "child identity witness: %+v", identity)
+	require.NotNil(t, identity.ExitCode)
+	require.Equal(t, 0, *identity.ExitCode)
+	require.Equal(t, "q29_identity="+wantIdentity+"\npython="+wantPython+"\nargs=--q29-identity\n", identity.ForLLM)
+	require.Zero(t, requester.callCount(), "witnesses must create no approval or grant")
+	require.Equal(t, layout.Packaged, tool.documentRuntime.Packaged, "keep the wired selection unchanged")
+	gatewayPython, err := shellrule.ResolveBinary("python", os.Getenv("PATH"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(gatewayBin, "python"), gatewayPython)
+	require.NotEqual(t, gatewayPython, wantPython, "gateway and actual-child Python must be different files")
+	tool.commandRules = []shellrule.Rule{{Action: shellrule.ActionAsk, Binary: gatewayPython}}
+	tool.shellMode = fakeShellModeResolver{mode: ShellModeAuto}
+	ctx = WithToolCallID(ctx, "p8-q29-resolution-"+scenario)
+	t.Logf("Q29 resolution=%s: selected=%q; gateway=%q; child=%q; child identity=%q", scenario, layout.Packaged.Python, gatewayPython, wantPython, wantIdentity)
+	return tool, ctx, requester, layout, wantPython
+}
+
 func TestP8DocumentProbeExemptionRequiresSelectedInterpreter(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
 		selected, refuse, exempt bool
+		resolution               string
 	}{
-		{"packaged_selected_and_resolved_remains_exempt", true, false, true},
-		{"no_packaged_interpreter_requires_approval", false, false, false},
-		{"workspace_python_after_packaged_refusal_requires_approval", true, true, false},
+		{"packaged_selected_and_resolved_remains_exempt", true, false, true, ""},
+		{"no_packaged_interpreter_requires_approval", false, false, false, ""},
+		{"workspace_python_after_packaged_refusal_requires_approval", true, true, false, ""},
+		{"selected_packaged_bin_without_python_requires_approval", true, false, false, "empty_bin"},
+		{"packaged_python_link_outside_root_requires_approval", true, false, false, "outside_link"},
+		{"selected_packaged_python_with_other_gateway_python_remains_exempt", true, false, true, "gateway_differs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tool, ctx, requester, layout, wantPython := p8Q29SelectionFixture(t, tc.selected, tc.refuse)
+			var (
+				tool       *ExecTool
+				ctx        context.Context
+				requester  *fakeShellApprovalRequester
+				layout     documentruntime.Layout
+				wantPython string
+			)
+			if tc.resolution == "" {
+				tool, ctx, requester, layout, wantPython = p8Q29SelectionFixture(t, tc.selected, tc.refuse)
+			} else {
+				tool, ctx, requester, layout, wantPython = p8Q29ResolutionFixture(t, tc.resolution)
+			}
 			command := strings.Join(documentruntime.ProbeArgv(layout), " ")
 			require.Equal(t, p8Q29PublishedProbe, command, "all Q29 rows invoke exactly the same published text")
 			result := tool.Execute(ctx, map[string]any{"command": command})
