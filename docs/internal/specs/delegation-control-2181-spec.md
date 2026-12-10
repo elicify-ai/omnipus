@@ -2,7 +2,7 @@
 
 **Spec author**: Team B backend developer and spec author, Claude Opus 5.5 (model `claude-opus-5-5`)
 **Created**: 2026-12-10
-**Status**: Draft, round 2 (10 Dec 2026). **B9 and its contract part (`current_tool`) ON HOLD** (PM 18:56Z 10 Dec 2026, relayed by the Team B lead): reproduction test first, build only if it shows the harm. **B4 specified** from the founder's answer (Q1 A, 17:59Z) and the Chief Architect's rule (18:01Z); first step is a failing chat-origin test (§11, test 13).
+**Status**: Draft, round 2 (10 Dec 2026). **B9 and its contract part (`current_tool`) ON HOLD** (PM 18:56Z 10 Dec 2026, relayed by the Team B lead): reproduction test first, build only if it shows the harm. **B4 specified** from the founder's answer (Q1 A, 17:59Z) and the Chief Architect's rule (18:01Z); first step is a failing chat-origin test (§11, test 13). Round 3: Chief Architect answers CA-B4-1 to CA-B4-4 written in (Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`)).
 **ADR**: none — design note + CA check: `/workspace/omnipus-coordination/delegation-2181/DESIGN-NOTE-2181-2026-12-10.md` (design note, 10 Dec 2026) and `/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md` (Chief Architect brief and owner/order, 10 Dec 2026); the Chief Architect's check of the design note (Q3, Q4, B2, B9, B4, B7, #1214, #875) was relayed to the author in the Team B lead's brief of 10 Dec 2026 — see "Chief Architect ruling" below.
 **Epic**: #2181 (work package 1: delegation control — B3, B9, B4, B2, B7; **B9 on hold** (reproduction first, §5.0))
 **Riders**: #1214 (steer racing a redirect), #875 (unattended mark lost after hand-back)
@@ -25,6 +25,7 @@ Citations use `file::symbol` (repository rule); line numbers in the design note 
 | B2 reader | Pick the option Apple's official documentation supports, cite source and date; otherwise keep the floor of 2 and fix only the message | Neither design-note option is documented by Apple (see §0.3). **Floor kept; message fix only.** |
 | B9 contract | Optional `current_tool` `{name: string, started_at: date-time}` on `DelegateStatusResponse` and `DelegatePeekResponse`, omitted when no tool is running; contract written first | Drafted (§5), **ON HOLD** with B9: committed only on the separate local branch `teamb/2181-b9-contract`, not on `teamb/2181-delegation`. |
 | B4 | First: option A as written. Superseded by the founder's Q2 answer (NOT A, 17:43Z). **Chief Architect rule, 18:01Z 10 Dec 2026**, after the founder's "Q1 A" (17:59:58Z): a run asks a person only when one can be reached — (a) Run now or Play by a person → its own run chat; (b) started from a chat → that chat, with #1604's "needs you" pop-up linking to it; (c) otherwise (scheduled routine, heartbeat, check, no chat origin) → refuse at once, naming the exact command and rule, reported where the routine already reports (A7 path) | US-4. Changes #1263 R1 from "the kind of root decides" to "who started the root decides", for task and plan roots only; #875 stays for scheduled roots. |
+| B4 round 3 (CA-B4-1..4) | Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`): (1) keep `create_task`'s web-chat exclusion; B4 uses the task's `OriginSessionID`; helper depth by carrying the root person chat forward at creation, never walking the chain at approval time; (2) plan `InitiatedBy == nil` is enough, no extra mark (greenfield); (3) run chat exists and is reachable; one failing UI test decides whether a frontend lane opens; (4) agent-started plan or task with no person chat origin is refused under (c) | §4 US-4, §11 tests 13 and 14, §15, §18 |
 | B9 single object (A-2) | **Chief Architect, 18:03Z 10 Dec 2026:** if B9 is ever built, `current_tool` is the oldest tool still running (one object, not a list) | §5.3, §7. B9 stays on hold. |
 | B7, #1214, #875 | Accepted as written | US-5, US-6, US-7 |
 | Memory seam | Ruling 235 (`/workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md`, entry "Ruling 235, 00:03Z 10 Dec"): `SetMemoryProviderForTest` pinned only in non-parallel tests, `t.Cleanup` restore, no package-wide pin | Test rule T-R1 in §9 |
@@ -78,7 +79,7 @@ The `delegate` tool's **input** fields do not change (no new action; Q3 = B). Tw
 | `delegate` `run` (queued) | trailing queue sentence | names `stop_all` | names no stop action; says it starts by itself; names memory when memory is the limit | text, not contract (`DelegateSessionResponse` unchanged) |
 | `execute_plan` | `note` | always "queued behind cap" | names a queue only when one exists | text inside the existing JSON note |
 
-No user-settable property of any agent-managed object changes, so no create/update parity row is needed. B4 adds no tool field: `create_plan` and `create_task` already stamp the chat origin from the calling turn (`pkg/tools/plan.go`, `pkg/tools/task.go`); B4 only reads it. If test 13 shows the origin is lost (for example `create_task` skips `webchat`), fixing the stamping is internal, not a new tool field.
+No user-settable property of any agent-managed object changes, so no create/update parity row is needed. B4 adds no tool field: `create_plan` and `create_task` already stamp the chat origin from the calling turn (`pkg/tools/plan.go`, `pkg/tools/task.go`); B4 only reads it. B4 reads the person chat from the task's `OriginSessionID` (stored for every non-foreign `create_task`) and from the plan's chat origin; `create_task`'s web-chat exclusion for `SourceChatID` stays (it decides where a result is sent; CA-B4-1). If test 13 shows the origin is lost at helper depth, the fix carries the root person chat forward at creation; it is internal and adds no tool field.
 
 ---
 
@@ -181,6 +182,8 @@ A person starts a task with Run now, or plays a plan, or asks an agent in a chat
 
 This changes #1263 R1 from "the kind of root decides" to "who started the root decides", for task and plan roots only. #875 (unattended mark kept after a hand-back) stays for scheduled roots.
 
+**Superseded rule, named:** #1263 R5 (founder 13 Oct 2026: every task run is unattended, whatever started it) is **superseded for person-started runs by the founder's B4 answer A (10 Dec 2026)**. The two code sites that carry R5 today are `pkg/agent/task_executor.go::StartOccurrenceRun` (lines 1548-1554, calendar Run now) and `pkg/agent/task_executor.go::StartTaskNowAs` (line 1232, board Start Task / Create & Run now; also reached by an agent's `run_task`, which stays unattended unless rule (b) applies). Scheduled runs keep R5.
+
 **Why this priority**: work a person started fails with no way to let it continue.
 **Independent Test**: start the same task once by Run now, once by its schedule; a helper calls `bash` under Ask; the first asks in the run chat, the second refuses with the command named.
 
@@ -193,18 +196,21 @@ This changes #1263 R1 from "the kind of root decides" to "who started the root d
 | A task run records whether it was manual or scheduled | `pkg/task/run_store.go`: `RunKindScheduled = "scheduled"`, `RunKindManual = "manual"`; `StartTaskNowAs` opens its run with `RunKindManual`, `ExecuteTask` with `RunKindScheduled` | ✅ Verified |
 | `StartTaskNowAs(ctx, id, nil)` means a person | Doc comment: initiator is "nil for a person (the REST Run now / Start handlers) or the scheduler"; the REST handler calls `StartTaskNow` (nil), `run_task` passes the agent | 🔶 Inferred (medium): nil covers both a person and the scheduler, so the run kind, not the initiator, is the reliable mark for tasks |
 | A person's plan Play is recorded | `pkg/agent/plan_engine_play.go::PlayPlan` writes `plan.Patch{State: approved, InitiatedBy: nil}` ("A person playing the plan takes over its authority"); `pkg/gateway/rest_plans.go` approve does the same; `pkg/tools/plan.go` (`execute_plan`) writes the agent initiator instead | ✅ Verified |
-| That mark is reliable enough to decide attendance | `Plan.InitiatedBy` is disk-only and nil also on plans saved before the field existed | 🔶 Inferred (medium): a legacy plan would count as person-started. Question CA-B4-2 |
+| That mark is enough to decide attendance | `pkg/plan/plan.go` (lines 634-641): "Nil means a person approved or played the plan"; disk-only. Plans saved before the field would also be nil | ✅ Verified (comment and writers). **CA-B4-2: enough, no extra mark**; old plans do not matter (greenfield, no upgrade path) |
 | An agent-created plan from a chat carries the chat origin | `pkg/tools/plan.go` (`create_plan`) sets `SourceChannel`/`SourceChatID` from `ToolChannel(ctx)`/`ToolChatID(ctx)`, `webchat` included | ✅ Verified (lines 461-463) |
-| An agent-created task from a web chat carries the chat origin | `pkg/tools/task.go` (`create_task`) copies the origin only when `channel != "webchat"` | ✅ Verified: **it does not** for web chat (lines 1474-1477). The task does carry `OriginSessionID` (the creating turn's session) |
-| The origin reaches plans or tasks created several helper levels down | A helper's turn is rebuilt with channel `webchat` and the helper's own stream address (`pkg/agent/steer_reconstruct.go`, `wakeStreamAddress(meta)`), so `ToolChatID` would be the helper's session, not the person's chat | ❓ Unknown — likely not carried (🔶 medium). Test 13 decides. `tools.ToolRootChatSessionID` exists and is used by the browser hand-over; it may be the right source |
+| An agent-created task from a web chat carries the chat origin | `pkg/tools/task.go` (`create_task`): `SourceChannel`/`SourceChatID` are copied only when `channel != "webchat"` (lines 1473-1477) — **this gap is about `SourceChatID` only**. The same non-foreign branch always stores `OriginSessionID = ToolTranscriptSessionID(ctx)` (line 1465; field `pkg/task/task.go` line 277, disk-only) | ✅ Verified at `f3b441f5`: a web-chat task has no `SourceChatID` but does have `OriginSessionID` = the creating turn's session. **CA-B4-1: keep the exclusion (it decides where a result is sent); B4 uses `OriginSessionID`** |
+| The origin reaches plans or tasks created several helper levels down | A helper's turn is rebuilt with channel `webchat` and the helper's own stream address (`pkg/agent/steer_reconstruct.go`, `wakeStreamAddress(meta)`), and its `ToolTranscriptSessionID` is the helper's own session, so both `SourceChatID` and `OriginSessionID` would name the helper, not the person's chat | ❓ Unknown — likely not carried (🔶 medium). Test 13 decides. **CA-B4-1: if needed, carry the root person chat forward at creation (copy the creating run's root origin into the new task or plan); never walk the chain at approval time** |
 | `classifySessionChain` knows only the root origin kind | lead's check; not re-read this round | 🔶 (lead's fact, relayed) |
 | #1604's "needs you" pop-up exists on release | not found as a finished feature at `f3b441f5`; #1604 lands with PR #2117 | ❓ Unknown — B4 (b)'s link depends on #2117 landing |
+| A run's own chat is reachable in the UI | `src/components/workspaces/TaskDetailPanel.tsx` renders `OpenInChatButton` (line 1173); `src/components/workspaces/TaskRunsList.tsx` has Open in Chat | ✅ Verified (presence). Whether a person not looking at that chat learns a card waits is unproven: test 14 (CA-B4-3) |
+| Case (c) report route when the routine has no source chat | Chief Architect 18:06Z: the A7 notice goes to a #1604 notification-centre entry, after #1604 lands; named OPEN on #2181 until then | 🔶 (Chief Architect ruling, relayed) |
 
 **Acceptance Scenarios**:
 1. **Given** a task whose helper's `bash` policy is Ask, **When** a person starts it with Run now (or Start Task) and the helper calls `bash`, **Then** the approval request appears in that run's own chat, the helper waits, and approving lets the call run.
 2. **Given** a failed plan, **When** a person plays it and a member's helper calls an Ask-policy tool, **Then** the approval request appears in that member run's own chat.
-3. **Given** an agent in a chat creates a plan (or task) and starts it, **When** a helper of that run, at any depth, calls an Ask-policy tool, **Then** the approval request appears in the origin chat, and #1604's "needs you" pop-up links to it (once #2117 has landed).
-4. **Given** a task started by its schedule (or a heartbeat, or a check, or a plan/task with no chat origin), **When** a helper calls an Ask-policy tool, **Then** it is refused at once, and the refusal names the tool, the exact command and the rule, and appears where that routine already reports (A7 path).
+3. **Given** an agent in a person's chat creates a plan (or task) and starts it, **When** a helper of that run, at any depth, calls an Ask-policy tool, **Then** the approval request appears in that person chat (for a task: the chat named by its `OriginSessionID`, or the carried-forward root person chat; for a plan: its chat origin), and #1604's "needs you" pop-up links to it (once #2117 has landed).
+4. **Given** a task started by its schedule (or a heartbeat, or a check, or an agent-started plan or task with no person chat origin, for example one made by a scheduled agent — CA-B4-4), **When** a helper calls an Ask-policy tool, **Then** it is refused at once, and the refusal names the tool, the exact command and the rule, and appears where that routine already reports (A7 path; with no source chat, the #1604 notification-centre entry once #1604 lands — OPEN until then).
+8. **Given** an approval card raised in a task run's own chat while the person is elsewhere in the app, **When** the person looks at the app, **Then** #1604's pending-approval notice shows, and after Open in Chat the card is visible in that run chat (test 14).
 5. **Given** case (a) or (b), **When** nobody answers the approval, **Then** the helper keeps waiting like any attended approval (no new timeout is added by B4).
 6. **Given** a scheduled root whose helper hands back (#875), **When** the parent's next turn calls an Ask-policy tool, **Then** it is still refused at once.
 7. **Given** a delegate helper launched from an ordinary attended chat (not a task or plan root), **When** it calls an Ask-policy tool, **Then** behaviour is unchanged from release.
@@ -329,8 +335,8 @@ Boundary conditions:
 - Third-party CLI helper (`is_3p`) → no `current_tool` (the gateway does not see the CLI's tool calls); `status` keeps the fixed 3P note.
 - Parallel tool calls inside one round → the oldest still-running call is reported (one object, not a list). ✅ Chief Architect A-2, 18:03Z 10 Dec 2026 (B9 still on hold).
 - Helper restarted by gateway boot → no `current_tool` until a new call starts.
-- B4: a plan saved before `InitiatedBy` existed has a nil initiator and would read as person-started (CA-B4-2).
-- B4: an agent-created task in a web chat has no `SourceChatID` today (`create_task` skips `webchat`); it falls into case (c) unless test 13 leads to a fix.
+- B4: a plan saved before `InitiatedBy` existed has a nil initiator and reads as person-started; accepted (CA-B4-2, greenfield).
+- B4: an agent-created task in a web chat has no `SourceChatID` (kept, CA-B4-1) but has `OriginSessionID`; B4 uses the latter, so it is case (b), not (c).
 - B4: a chat origin whose chat was deleted → case (c), refused with the command named.
 - Memory cannot be measured (Windows, gVisor) → same memory-limit text as pressure high (they are the same instruction by design, `admission.go::memoryAdmissionCap`).
 
@@ -512,17 +518,20 @@ Boundary conditions:
 | 11 | `TestSteerDuringRedirect_NoInternalErrorText` | Integration | US-6 AS-2 |
 | 12 | `TestHandBackKeepsUnattended_875` (red first; may pass on release) | Integration | US-7 |
 | 13 | `TestChatOrigin_AgentCreatedPlanAndTask_CarryPersonChat_AtDepth` (**first failing test for B4**, written before any B4 change; see below) | Integration | US-4 AS-3 |
+| 14 | `RunChatApprovalCard_ShowsPendingNoticeAndCardAfterOpenInChat` (vitest/RTL, failing test per CA-B4-3: a card raised in a task run's chat shows #1604's pending-approval notice, and the card is visible after Open in Chat). Written after #2117 lands (it needs #1604's notice). Red → conditional frontend lane opens (§15) | Integration (SPA) | US-4 AS-8 |
 
 **Test 13, first failing test plan (the Chief Architect's unverified point: "every agent-created plan or task from a chat carries the chat origin, also several helper levels down"):**
 
 | Row | Setup (real `AgentLoop`, scripted model, real plan and task stores) | Expected (the rule) | Expected on release `f3b441f5` |
 |---|---|---|---|
 | 13.1 | Web chat (channel `webchat`, chat X); the main agent calls `create_plan` | plan `SourceChannel=webchat`, `SourceChatID=X` | ✅ pass (code read) |
-| 13.2 | Web chat X; the main agent calls `create_task` | task carries chat X | ❌ fail: `create_task` skips `webchat` (code read) |
-| 13.3 | Channel chat (for example Telegram chat T); the main agent calls `create_task` | task carries T | ✅ pass (code read) |
-| 13.4 | Web chat X; main agent delegates to helper B; B calls `create_plan` | plan carries X (the person's chat) | ❓ likely fail: B's turn has its own stream address |
-| 13.5 | Web chat X; A → B → C (two helper levels); C calls `create_plan` and `create_task` | both carry X | ❓ likely fail |
-| 13.6 | Scheduled task run; its helper calls `create_task` | no chat origin (case c) | ❓ to observe |
+| 13.2 | Web chat X; the main agent calls `create_task` | task `OriginSessionID` = X's session (`SourceChatID` stays empty: kept exclusion) | ✅ pass (code read, `task.go` 1465 and 1473) |
+| 13.3 | Channel chat (for example Telegram chat T); the main agent calls `create_task` | task carries T (`SourceChatID`) and `OriginSessionID` = that chat's session | ✅ pass (code read) |
+| 13.4 | Web chat X; main agent delegates to helper B; B calls `create_plan` and `create_task` | both name X (the person chat), not B's session | ❓ likely fail: B's turn has its own session and stream address |
+| 13.5 | Web chat X; A → B → C (two helper levels); C calls `create_plan` and `create_task` | both name X | ❓ likely fail |
+| 13.6 | Scheduled task run (no person); its helper calls `create_task`; also a scheduled agent calls `create_plan` | no person chat origin → case (c) (CA-B4-4) | ❓ to observe |
+
+If 13.4 or 13.5 fail, the fix is the Chief Architect's carry-forward: at `create_plan` / `create_task`, copy the creating run's root person chat into the new record; approval routing never walks the session chain (CA-B4-1).
 
 Rules: rows are table-driven in one test; the assertion reads the stored plan and task records, never a mock; each row is labelled with its expectation on release so a pass on 13.4/13.5 is reported, not hidden. The test author writes it on a model other than the developer's (R3); it is committed red with its saved log before any B4 product change (R2).
 
@@ -545,7 +554,8 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 - **FR-011**: When a person started the task or plan root (task Run now or Start Task with run kind `manual` and no agent initiator; plan approved or played by a person), an Ask-policy call in that run MUST raise an approval in that run's own chat and wait for it.
 - **FR-012**: When an agent started the task or plan root from a chat (the root carries a chat origin), an Ask-policy call in that run, at any helper depth, MUST raise an approval in the origin chat; once #1604 has landed, its "needs you" pop-up MUST link to it.
 - **FR-019**: When nobody can be reached (scheduled routine, heartbeat, check, or no chat origin), an Ask-policy call MUST be refused at once, and the refusal MUST name the tool, the exact command and the rule, and be reported where that routine already reports (A7 path).
-- **FR-020**: An agent-created plan or task MUST carry the person's chat as its chat origin, including when created by a helper several levels down (test 13 decides whether this needs a change).
+- **FR-020**: An agent-created plan or task MUST identify the person chat it came from — for a task through `OriginSessionID`, for a plan through its chat origin — including when created by a helper several levels down; when needed this is done by carrying the root person chat forward at creation, never by walking the chain at approval time. `create_task`'s web-chat exclusion for `SourceChatID` MUST stay (test 13 decides whether a change is needed).
+- **FR-023**: An approval card raised in a task or plan member run's own chat MUST be discoverable by a person elsewhere in the app through #1604's pending-approval notice, and visible after Open in Chat (test 14; frontend work only if it is red).
 - **FR-021**: Attendance for a scheduled root MUST stay unattended after a hand-back (#875), and an ordinary chat's helpers MUST behave as on release.
 - **FR-022**: B4 MUST NOT add a timeout or automatic approval.
 - **FR-013**: `execute_plan` MUST NOT claim a queue unless the plan engine reports one; when it does, the note MUST include the position.
@@ -579,6 +589,7 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 | FR-020 | US-4 | depth does not lose the origin | 13 |
 | FR-021 | US-4 | scheduled root stays unattended; ordinary chat helper unchanged | 9c, 9d |
 | FR-022 | US-4 | no answer keeps waiting | 9b |
+| FR-023 | US-4 | (AS-8) card discoverable after Open in Chat | 14 |
 | FR-013 | US-5 | execute_plan note | 8 |
 | FR-014, FR-016 | US-6 | steer during redirect delivered once | 10 |
 | FR-015 | US-6 | no internal error text reaches the model | 11 |
@@ -592,7 +603,8 @@ Regression: these existing tests must pass unchanged — the #2043 stop/redirect
 |---|---|---|---|
 | L0 contract (**ON HOLD with B9**; drafted on local branch `teamb/2181-b9-contract`) | `contracts/components/schemas/DelegateCurrentTool.yaml` (new), `DelegateStatusResponse.yaml`, `DelegatePeekResponse.yaml`, `contracts/openapi.yaml` (one registration line); generated `pkg/api/generated/*`, `src/lib/api/generated/*`, `pkg/gateway/inboundschemas/*` | Backend Opus (contract owner = this spec's author) | Only if the B9 reproduction shows the harm and the founder says build |
 | L1 delegation control (backend) | `pkg/tools/delegate.go`, `delegate_run.go`, `delegate_status.go`, `plan.go`; `pkg/agent/admission.go`, `steering.go`, `steer_execution_admission.go`, `steer_launcher.go`, `loop_run_turn_tools.go`, `helper_event_delivery.go`, `turn_attendance.go`, `task_executor.go` (B4 Run-now entry points only; the cap is unchanged), `plan_engine*.go` (B4 member attendance), `loop_inbound.go` (only if #875 red); `pkg/tools/task.go`, `pkg/tools/plan.go` (chat origin, only if test 13 is red); `pkg/steer/types.go`, `pkg/steer/errors.go`; plus the new tests | **Same backend Opus** | After L0 |
-| Screens | none: B9 has no screen (founder Q1 = A); B4 reuses the existing approval card in the run chat and #1604's pop-up (owned by #1604). 🔶 If the run's own chat cannot show an approval card today, a frontend lane is needed (question CA-B4-3) | — | — |
+| Screens | none up front: B9 has no screen (founder Q1 = A); B4 reuses the run chat's existing approval card and #1604's notice (owned by #1604) | — | — |
+| L2 frontend (**conditional**, CA-B4-3) | Opens **only if test 14 stays red** after #2117 lands. Files then decided by the frontend Opus (likely the run-chat entry points `src/components/workspaces/TaskRunsList.tsx`, `OpenInChatButton.tsx`, or the #1604 notice component, coordinated with #1604's owner) | Frontend Opus (standing rule 3), only if opened | After test 14 is red |
 | Checks | Test author and checker on models other than the developer's (R3); test-integrity-audit on the final head (R5) | Ladder (GLM first) | Alongside L1 |
 
 One writer per file; the contract has one owner. **Landing date**: set by the Team B lead with the PM (one landing for the epic, standing rule 4). Overlaps (from the design note): rebase after #2117 (`task_executor.go`, `openapi.yaml`) and #2160 (`openapi.yaml`); #1979 starts after this lands.
@@ -623,10 +635,10 @@ One writer per file; the contract has one owner. **Landing date**: set by the Te
 |---|---|---|---|
 | O-1 | (resolved) Chief Architect 18:03Z: Q4 = B | — | — |
 | A-2 | (resolved) Chief Architect 18:03Z: oldest still running, one object | — | — |
-| CA-B4-1 | `create_task` does not stamp a web-chat origin, and a helper's own turn may stamp its own session instead of the person's chat | Fix stamping to the root chat | Chief Architect: should the origin come from `tools.ToolRootChatSessionID` (root chat) for both `create_plan` and `create_task`, and may `create_task` drop its `webchat` exclusion (its board-only reason predates B4)? |
-| CA-B4-2 | `Plan.InitiatedBy == nil` means "a person approved or played" but is also nil on plans saved before the field existed | Treat nil as person-started | Chief Architect: accept, or require an explicit person mark (a new disk-only field) for plans? |
-| CA-B4-3 | Can a task or plan member run's own chat show an approval card today, and how does the person reach that chat? | Yes, via the run's session page | Chief Architect / frontend owner: confirm no screen work, else add a frontend lane |
-| CA-B4-4 | Founder's note: "plans an agent started — where are these approvals shown?" An agent-started plan with no chat origin (for example started by a scheduled agent) falls into (c) | Refuse at once | Confirm (c) is the answer the founder expects for that case |
+| CA-B4-1 | (closed) Chief Architect, B4 round-2 answers 18:48Z 10 Dec 2026 (`/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`, coord `bc5cdce4`): keep `create_task`'s web-chat exclusion; B4 uses `OriginSessionID`; helper depth by carry-forward at creation, never chain walk at approval; test 13 decides | — | — |
+| CA-B4-2 | (closed) Chief Architect 18:48Z: `InitiatedBy == nil` is enough; no extra mark; old plans do not matter (greenfield) | — | — |
+| CA-B4-3 | (closed) Chief Architect 18:48Z: run chat exists and is reachable; failing test 14 decides; frontend lane only if it stays red (§15 conditional lane); #1263 R5 superseded for person-started runs, named in US-4 | — | — |
+| CA-B4-4 | (closed) Chief Architect 18:48Z: agent-started plan or task with no person chat origin is refused at once under (c), naming command and rule, reported via the A7 route | — | — |
 | A-3 | Does "running" include the argument-streaming phase? | No; the existing progress line covers it | Accept as written |
 
 ## 19. Holdout evaluation scenarios (not in the test plan or matrix)
@@ -643,12 +655,15 @@ B4 (rule a/b/c), backend developer hours, tests by the test author not included:
 | Task Run now / Start Task no longer forced unattended (`StartTaskNowAs`, `StartOccurrenceRun`), run kind as the mark | 3 |
 | Plan person mark: members of a person-approved/played plan run attended | 4 |
 | Approval routed to the origin chat for agent-started roots (case b), reusing the existing approval path | 10 |
-| Chat-origin stamping fix if test 13 is red (web chat in `create_task`, helper depth) | 6 |
+| Carry the root person chat forward at creation, only if test 13 rows 13.4/13.5 are red (`create_task` exclusion kept; `OriginSessionID` already stored) | 4 |
 | Case (c) refusal text naming command and rule, reported on the A7 path | 4 |
 | Developer-side test fixes, race reruns (`-count=3`), review fixes | 6 |
-| **B4 total** | **about 39 (range 33 to 45)** |
+| Case (c) with no source chat: route the refusal notice to #1604's notification-centre entry once #1604 lands (A7 ruling 18:06Z) | 2 |
+| **B4 total** | **about 39 (range 33 to 45)** — round 3: unchanged in total (stamping 6 → 4 h, plus 2 h for the no-source-chat notice) |
 
-Contract change for B4: 🔶 none expected — the approval card and run chat already exist, `Plan.InitiatedBy` and the task run kind are disk-only, and #1604's pop-up contract is #1604's. If CA-B4-2 requires a new person mark, it is a disk-only field, still no contract; if CA-B4-3 finds a screen gap, a frontend lane and possibly an `asyncapi.yaml` field follow.
+Conditional frontend lane (only if test 14 is red): about 6 to 10 h of frontend Opus time, not in the total above.
+
+Contract change for B4: 🔶 none expected — the approval card and run chat already exist, `Plan.InitiatedBy` and the task run kind are disk-only, and #1604's pop-up contract is #1604's. CA-B4-2 needs no new mark. If test 14 is red, the conditional frontend lane may need a field on #1604's notice frame, which #1604's contract owner writes first.
 
 Revised epic total without B9 (developer hours, backend):
 
