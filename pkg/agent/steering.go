@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -697,6 +698,16 @@ var reviveAfterAvailabilityTestHook func(sessionID string)
 // production; never set outside a _test.go file.
 var reviveBeforeReservationTestHook func(sessionID string)
 
+// reviveRedirectAnswerHeldTestHook is a test-only seam, nil by default (CA test
+// seams ruling, decisions/2026-12-04-ca-l4-test-seams.md). It fires in a
+// redirect's own revive right after holdRedirectAnswer handed the redirect's
+// mark to the new generation's dispatch, before the dispatch and before the
+// mark is dropped (redirectRevived), with no lock held; it may block. A test
+// holds a second redirect here to run the first redirect's end decision
+// while the second one revives the task. Ids only. Never set outside a
+// _test.go file.
+var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
+
 // reviveStoppedSession is ReviveStoppedSession's body. asRedirect is true only
 // for the /stop-redirect delivery (RedirectSteeredSession's waiter and the
 // stopped-helper branch of RedirectSessionTurn): the instruction is then
@@ -830,6 +841,35 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	// so the hold can name the execution it was dispatched as.
 	runID, bootSeq := freshRunID(), al.bootEpochFor()
 	externalHold.bind(newGeneration, runID)
+	// #2043 HO-3: a task-origin session is dispatched into its task run, not
+	// rebuilt from its newest transcript entry; hand the run the instruction
+	// so its first turn sends it as the person's latest message
+	// (task_revived_instruction.go). Forgotten again if the dispatch fails.
+	// redirectMarkID is the own mark of the redirect whose waiter revives
+	// here (steer_redirect.go::RedirectSteeredSession). Any other revive
+	// takes over the session's oldest mark, as it took the one mark before
+	// marks had ids (task_redirect_stop.go::oldestRedirectMarkID).
+	ownRedirectRevive := redirectMarkIDFrom(ctx) != 0
+	redirectMarkID := redirectMarkIDFrom(ctx)
+	if !ownRedirectRevive {
+		redirectMarkID = al.taskExecutor.oldestRedirectMarkID(sessionID)
+	}
+	if instr := strings.TrimSpace(instruction); instr != "" && rec.Origin != nil &&
+		rec.Origin.Kind == session.OriginKindTask && al.taskExecutor != nil {
+		al.taskExecutor.holdRevivedInstruction(sessionID, newGeneration, instr)
+		// A redirect's revive is its one answering turn: the run ends after
+		// it as the redirect's Stop would have (task_redirect_stop.go).
+		al.taskExecutor.holdRedirectAnswer(sessionID, newGeneration, redirectMarkID)
+		if ownRedirectRevive && reviveRedirectAnswerHeldTestHook != nil {
+			reviveRedirectAnswerHeldTestHook(sessionID, newGeneration)
+		}
+		defer func() {
+			if !dispatched {
+				al.taskExecutor.dropRevivedInstruction(sessionID, newGeneration)
+				al.taskExecutor.dropRedirectAnswer(sessionID, newGeneration)
+			}
+		}()
+	}
 	// al.dispatchSteeredSession IS steer.SessionLauncher.Dispatch's own body
 	// (SteerLauncher.Dispatch, steer_launcher.go: "a thin delegate onto
 	// AgentLoop.dispatchSteeredSession") — called directly here, exactly as
@@ -841,6 +881,9 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 		return false, fmt.Errorf("steer: revive %q: dispatch generation %d: %w", sessionID, newGeneration, derr)
 	}
 	dispatched = true
+	// #2043 HO-3: a task run held for this redirect runs again; only this
+	// redirect's own mark is dropped.
+	al.taskExecutor.redirectRevived(sessionID, redirectMarkID)
 	return true, nil
 }
 
@@ -891,14 +934,20 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
 	}
-	if err := store.AppendTranscriptStrict(sessionID, session.TranscriptEntry{
-		ID:      entryID,
-		Role:    "user",
-		AgentID: agentID,
-		Content: instruction,
-	}); err != nil {
+	entry := session.TranscriptEntry{
+		ID:        entryID,
+		Role:      "user",
+		AgentID:   agentID,
+		Content:   instruction,
+		Timestamp: time.Now().UTC(),
+	}
+	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
 		return fmt.Errorf("record the new instruction for %q in the transcript the revived turn reads: %w", sessionID, err)
 	}
+	// #2043 HO-3: show the saved instruction live in the session's open chat
+	// (a task or scheduled run chat is revived here); nothing else on this
+	// path publishes it, so it appeared only after a reload.
+	al.publishUserEntry(sessionID, entry)
 	return nil
 }
 

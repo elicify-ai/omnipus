@@ -1423,7 +1423,14 @@ func (te *TaskExecutor) dispatchLaunchedTask(rec *session.LifecycleRecord, execu
 		te.wg.Done()
 		return fmt.Errorf("task_executor: task %q already running", t.ID)
 	}
-	taskCtx, cancel := context.WithCancel(withTaskExecution(context.Background(), execution))
+	// #2043 HO-3: a revive that carried a person's instruction hands it to
+	// this run's first turn (task_revived_instruction.go).
+	runCtx := withRevivedTaskInstruction(withTaskExecution(context.Background(), execution),
+		te.takeRevivedInstruction(rec.SessionID, rec.Generation))
+	// A redirect's revive marks this run as its one answering turn
+	// (task_redirect_stop.go).
+	runCtx = withRedirectAnswer(runCtx, te.takeRedirectAnswer(rec.SessionID, rec.Generation))
+	taskCtx, cancel := context.WithCancel(runCtx)
 	te.running[t.ID] = &taskSlot{cancel: cancel}
 	te.mu.Unlock()
 
