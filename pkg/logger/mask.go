@@ -3,6 +3,7 @@ package logger
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"regexp"
 	"runtime/debug"
 	"sort"
@@ -59,7 +60,7 @@ func SetSensitiveMaskValues(values []string) (restore func()) {
 	if len(kept) > 0 {
 		// Longest first, so a value that contains another is replaced whole.
 		sort.Slice(kept, func(i, j int) bool { return len(kept[i]) > len(kept[j]) })
-		pairs := make([]string, 0, 2*len(kept))
+		pairs := make([]string, 0, maskPairsCap(len(kept)))
 		split := make([]*regexp.Regexp, 0, len(kept))
 		for _, v := range kept {
 			pairs = append(pairs, v, maskReplacement)
@@ -69,6 +70,17 @@ func SetSensitiveMaskValues(values []string) (restore func()) {
 	}
 	prev := sensitiveMaskValues.Swap(next)
 	return func() { sensitiveMaskValues.Store(prev) }
+}
+
+// maskPairsCap is the capacity for n value/replacement pairs (two entries
+// each), checked: a count whose double does not fit in an int, or a negative
+// one, gets 0 and append grows the slice instead (CodeQL
+// go/allocation-size-overflow).
+func maskPairsCap(n int) int {
+	if n < 0 || n > math.MaxInt/2 {
+		return 0
+	}
+	return 2 * n
 }
 
 // splitValuePattern matches v with any run of whitespace (a line break
