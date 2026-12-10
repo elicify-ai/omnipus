@@ -517,7 +517,11 @@ func (p *pipeline) stampStaged(st *state, staged string) error {
 		}
 		return writeGeneration(staged, gen)
 	}
-	return writeGeneration(staged, newGeneration())
+	gen := newGeneration()
+	if p.req.Kind == KindInstall && p.req.Generation != "" {
+		gen = p.req.Generation
+	}
+	return writeGeneration(staged, gen)
 }
 
 // withSuffix appends a cleanup suffix to a refusal's text.

@@ -7,6 +7,8 @@
 // no entry; `signin` and `devices` fall back to Providers like any unknown
 // value.
 
+import { currentIdentityMode } from '@/lib/api/identityMode'
+
 export type SettingsSectionId =
   | 'providers'
   | 'memory'
@@ -67,13 +69,12 @@ const LEGACY_TABS: Record<string, SettingsSectionId> = {
 }
 
 export const BACKUP_TABS = new Set(['backup', 'backups', 'restore'])
+const BACKUP_ROW = 'backup-and-restore'
 
 export interface ResolvedSettingsLink { // not-wire-format: screen-side resolution of the route's search params
   section: SettingsSectionId
   /** `chat` lives in Profile → Chat display now (D-3 row 10). */
   toProfile: boolean
-  /** The old backup or restore link was followed (FR-003). */
-  backupRemoved: boolean
   focusGodMode: boolean
   prefillOverride?: { provider: string; model: string }
   /** `?row=`: the setting row to scroll to and highlight (FR-075). */
@@ -107,10 +108,10 @@ export function resolveSettingsLink(search: {
   return {
     section,
     toProfile: tab === 'chat',
-    backupRemoved: !!tab && BACKUP_TABS.has(tab),
     focusGodMode,
     prefillOverride,
-    row: rowEntry && rowEntry.section === section ? rowEntry.row : undefined,
+    // FR-003 amended 2026-12-03 (Q109 A): old backup links land at the Backup and restore row.
+    row: rowEntry && rowEntry.section === section ? rowEntry.row : !rowEntry && tab && BACKUP_TABS.has(tab) && section === 'data' ? BACKUP_ROW : undefined,
   }
 }
 
@@ -206,6 +207,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('data', 'Keep chat history for', 'Chat history retention in days.'),
   S('data', 'Keep memory for', 'Memory retention in days, or keep forever.'),
   S('data', 'Clear all chat history', 'Deletes all chat transcripts.'),
+  // FR-007 amended 2026-12-03 (Q109 A, #1094 B7S-06): one row for the two buttons.
+  S('data', 'Backup and restore', 'Back up everything to one file, or restore from one.', BACKUP_ROW),
   S('about', 'Version', 'Version, build and system information.'),
   // Moved, removed and hidden items (FR-007).
   // Skills & Tools C-22 row 5 (ruling Q-FR060 A): web search, tool
@@ -216,15 +219,17 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { label: 'Skill trust', description: 'Whether unverified skills may load.', note: 'Moved to Skills & Tools.', href: '/skills' },
   { label: 'Load tools on demand', description: 'Send tool definitions only when needed.', note: 'Replaced by levels in Skills & Tools.', href: '/skills' },
   { label: 'Verbose chat', description: 'Show every tool call in the transcript.', note: 'Moved to Profile → Chat display.', href: '/profile' },
-  { label: 'Backup', description: 'Create or restore a backup.', note: 'Backup and restore were removed.' },
-  { label: 'Restore', description: 'Restore a backup.', note: 'Backup and restore were removed.' },
   { label: 'Device pairing', description: 'Pair a device.', note: 'Device pairing is not available in Settings at the moment.' },
   { label: 'Signed-in browsers', description: 'Browsers signed in to your account.', note: 'Signed-in browsers are not in Settings yet.' },
 ]
 
-/** Plain case-insensitive substring match over label and description (FR-006). */
+/** Plain case-insensitive substring match over label and description (FR-006).
+ * Backup and restore exists only in the self-hosted edition (#1094 B7S-02), so
+ * outside it search does not offer that row. */
 export function searchSettings(query: string): SettingsSearchEntry[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
-  return SETTINGS_SEARCH_INDEX.filter((e) => `${e.label} ${e.description}`.toLowerCase().includes(q))
+  return SETTINGS_SEARCH_INDEX.filter(
+    (e) => (e.row !== BACKUP_ROW || currentIdentityMode() === 'local') && `${e.label} ${e.description}`.toLowerCase().includes(q),
+  )
 }

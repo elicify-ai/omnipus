@@ -44,7 +44,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target.installedSkills["writing"] = true
 		rec := baseRecord(testSourceID)
 		rec["skills"] = []string{"writing"}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		require.Equal(t, []any{"writing"}, plannedRecord(t, plan)["skills"], "the installed skill is kept")
 		bound := warningsOf(plan, "skill_bound_local")
@@ -58,7 +58,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		rec := baseRecord(testSourceID)
 		rec["skills"] = []string{"my-custom", "writing"}
 		target.installedSkills["writing"] = true
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		require.Equal(t, []any{"writing"}, plannedRecord(t, plan)["skills"], "only the installed skill survives")
 		dropped := warningsOf(plan, "skill_dropped")
@@ -71,7 +71,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target := newFakeTarget()
 		rec := baseRecord(testSourceID)
 		rec["skills"] = []string{"Bad Slug!"}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		require.Nil(t, plannedRecord(t, plan)["skills"], "nothing survives")
 		require.NotEmpty(t, warningsOf(plan, "skill_dropped"))
@@ -86,7 +86,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		rec["tools"] = map[string]any{
 			"mcp": map[string]any{"servers": []any{map[string]any{"id": "github"}}},
 		}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		planned := plannedRecord(t, plan)
 		tools, has := planned["tools"].(map[string]any)
@@ -108,7 +108,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		rec := baseRecord(testSourceID)
 		delete(rec, "skills")
 		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"bash": "deny"}}}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.Equal(t, "deny", policies["bash"])
@@ -121,7 +121,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target.knownTools["bash"] = true
 		rec := baseRecord(testSourceID)
 		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"retired_tool_x": "allow"}}}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.NotContains(t, policies, "retired_tool_x", "the unknown tool is dropped")
@@ -133,7 +133,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target := newFakeTarget()
 		rec := baseRecord(testSourceID)
 		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"mcp_github_*": "deny"}}}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.NotContains(t, policies, "mcp_github_*")
@@ -147,7 +147,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target.alwaysAsk["bash"] = true
 		rec := baseRecord(testSourceID)
 		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"bash": "allow"}}}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.Equal(t, "ask", policies["bash"], "allow on an always-ask tool becomes ask")
@@ -165,7 +165,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		rec := baseRecord(testSourceID)
 		delete(rec, "skills")
 		rec["tools"] = map[string]any{"builtin": map[string]any{"policies": map[string]any{"bash": "deny"}}}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		policies := mustMap(t, mustPath(t, plannedRecord(t, plan), "tools", "builtin", "policies"), "policies")
 		require.Equal(t, "deny", policies["bash"])
@@ -177,7 +177,7 @@ func TestFieldMapping_Import(t *testing.T) {
 	t.Run("D5-10 provider not configured kept and listed", func(t *testing.T) {
 		target := newFakeTarget()
 		rec := baseRecord(testSourceID) // model.provider "openrouter"
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		model := mustMap(t, mustPath(t, plannedRecord(t, plan), "model"), "model")
 		require.Equal(t, "openrouter", model["provider"], "the provider name is kept")
@@ -190,7 +190,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target.globalMax = 200
 		rec := baseRecord(testSourceID)
 		rec["max_tool_iterations"] = 900
-		_, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		_, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		wantCode(t, err, omnpkg.CodeElementNotCreatable)
 		var pe *omnpkg.PackageError
 		require.ErrorAs(t, err, &pe)
@@ -207,7 +207,7 @@ func TestFieldMapping_Import(t *testing.T) {
 			"provider":  "openrouter",
 			"fallbacks": []string{"x"},
 		}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		model := mustMap(t, mustPath(t, plannedRecord(t, plan), "model"), "model")
 		require.NotContains(t, model, "fallbacks", "legacy fallback strings are not carried")
@@ -223,7 +223,7 @@ func TestFieldMapping_Import(t *testing.T) {
 			"allow_agents": []string{"mia"},
 			"model":        map[string]any{"primary": "m"},
 		}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		sub, has := plannedRecord(t, plan)["subagents"].(map[string]any)
 		if has {
@@ -237,7 +237,7 @@ func TestFieldMapping_Import(t *testing.T) {
 		target := newFakeTarget()
 		rec := baseRecord(testSourceID)
 		rec["skills"] = []string{"my-custom"}
-		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target)
+		plan, err := omnpkg.MapAgentForImport(importRecord(t, rec), testSourceID, target, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		require.NotEmpty(t, plan.Warnings)
 		for _, w := range plan.Warnings {
