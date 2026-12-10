@@ -7,11 +7,8 @@ package component_test
 // registration's program path is set explicitly (the RegisterOptions
 // program field, spec §3.9 OF-3): P = T/usr (the deb/rpm shape),
 // T/usr/local (installer default and Docker) and T/home/u/.local (the
-// per-user installer shape), with the fixtures at <OWN>/libreoffice-custom
-// and <OWN>/pdfium-custom. The folder given as <OWN>/libreoffice-custom/
-// program resolves to the root <OWN>/libreoffice-custom (the final-root
-// clause), and a dotted name (<OWN>/./pdfium-custom) is accepted (as-given,
-// cleaned).
+// per-user installer shape), with the fixture at <OWN>/pdfium-custom, and a
+// dotted name (<OWN>/./pdfium-dotted) is accepted (as-given, cleaned).
 //
 // Oracles are the spec sentence above, never the code. RED status per the
 // spec's T-130 note: (c) is a GUARD row — it passes before and after §3.9
@@ -49,36 +46,10 @@ func TestT130_EachOwnFolderShapeAccepted(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(own) })
 			home := t.TempDir()
 
-			// LibreOffice at <OWN>/libreoffice-custom: accepted, and the
-			// manifest's root is the real path.
-			officeRoot := filepath.Join(own, "libreoffice-custom")
-			t130OfficeFixture(t, officeRoot)
-			manifest, err := component.RegisterOffice(component.RegisterOptions{
-				Home: home, Folder: officeRoot, Operator: "t130c", GOOS: "linux", Program: shape.bin,
-			})
-			require.NoError(t, err, "T-130(c): the %s shape accepts a LibreOffice inside its own folder", shape.name)
-			require.NotNil(t, manifest)
-			require.Equal(t, filepath.Clean(officeRoot), filepath.Clean(manifest.Root),
-				"T-130(c): the manifest root is the real folder")
-			require.FileExists(t, filepath.Join(component.RegisteredDir(home, component.KindOffice), component.ManifestFile),
-				"T-130(c): the registration wrote its manifest")
-
-			// The same folder given as <OWN>/libreoffice-custom/program:
-			// the final root is <OWN>/libreoffice-custom.
-			programRoot := filepath.Join(own, "libreoffice-program")
-			t130OfficeFixture(t, programRoot)
-			manifest, err = component.RegisterOffice(component.RegisterOptions{
-				Home: home, Folder: filepath.Join(programRoot, "program"), Operator: "t130c", GOOS: "linux", Program: shape.bin,
-			})
-			require.NoError(t, err, "T-130(c): the folder given as its program folder resolves to the component root")
-			require.NotNil(t, manifest)
-			require.Equal(t, filepath.Clean(programRoot), filepath.Clean(manifest.Root),
-				"T-130(c): the recorded root is the component root, not the program folder")
-
 			// Renderer at <OWN>/pdfium-custom: accepted.
 			rendererRoot := filepath.Join(own, "pdfium-custom")
 			t130RendererFixture(t, rendererRoot)
-			manifest, err = component.RegisterRenderer(component.RegisterOptions{
+			manifest, err := component.RegisterRenderer(component.RegisterOptions{
 				Home: home, Folder: rendererRoot, Operator: "t130c", GOOS: "linux", Program: shape.bin,
 			})
 			require.NoError(t, err, "T-130(c): the %s shape accepts a renderer inside its own folder", shape.name)

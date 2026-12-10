@@ -14,10 +14,10 @@ package component_test
 // the same qa-lead author's):
 //
 //	// ConfinementStartupGrants lists the paths the confined Linux startup
-//	// rules grant read+execute on, in BR-2.1's order: for LibreOffice the
-//	// registered root (if any) then the packaged slots in
-//	// Resolver.PackagedCandidates order, the same for the PDF renderer, then
-//	// the resolved omnipus program file. Paths are real (symlinks resolved).
+//	// rules grant read+execute on, in BR-2.1's order: for the PDF renderer
+//	// the registered root (if any) then the packaged slots in
+//	// Resolver.PackagedCandidates order, then the resolved omnipus program
+//	// file. Paths are real (symlinks resolved).
 //	// Packaged slots that do not exist are skipped, whether or not they hold
 //	// a manifest; a registered manifest that fails ParseManifest or whose
 //	// root does not exist adds nothing. notes carries one line per skipped
@@ -80,10 +80,7 @@ func t122WriteRegisteredManifest(t *testing.T, home string, kind component.Kind,
 	t.Helper()
 	dir := component.RegisteredDir(home, kind)
 	require.NoError(t, os.MkdirAll(dir, 0700))
-	exeRel := "program/soffice.bin"
-	if kind == component.KindPDFRenderer {
-		exeRel = "omnipus-pdfium"
-	}
+	exeRel := "omnipus-pdfium"
 	exePath := filepath.Join(root, filepath.FromSlash(exeRel))
 	if _, statErr := os.Stat(exePath); statErr != nil {
 		t122Exe(t, exePath) // the registered root must hold the executable the manifest fingerprints
@@ -103,10 +100,8 @@ func t122WriteRegisteredManifest(t *testing.T, home string, kind component.Kind,
 		"registered_by":    "t122",
 		"registered_at":    "2026-11-20T00:00:00Z",
 	}
-	if kind == component.KindPDFRenderer {
-		m["build_id"] = "t122-build"
-		m["protocol_version"] = 1
-	}
+	m["build_id"] = "t122-build"
+	m["protocol_version"] = 1
 	data, err := json.Marshal(m)
 	require.NoError(t, err)
 	if !valid {
@@ -123,10 +118,7 @@ func t122WriteRegisteredManifestWithoutRoot(t *testing.T, home string, kind comp
 	t.Helper()
 	dir := component.RegisteredDir(home, kind)
 	require.NoError(t, os.MkdirAll(dir, 0700))
-	exeRel := "program/soffice.bin"
-	if kind == component.KindPDFRenderer {
-		exeRel = "omnipus-pdfium"
-	}
+	exeRel := "omnipus-pdfium"
 	files := map[string]string{exeRel: strings.Repeat("ab", 32)}
 	m := map[string]any{
 		"schema":           component.ManifestSchema,
@@ -178,7 +170,6 @@ func TestT122_DebLayoutGrantsShareSlotsAndProgramFile(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
 	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
@@ -186,14 +177,13 @@ func TestT122_DebLayoutGrantsShareSlotsAndProgramFile(t *testing.T) {
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{office, pdfium, exe})
+	t122AssertExact(t, grants, []string{pdfium, exe})
 }
 
 func TestT122_InstallerLayoutGrantsLocalShareSlotsAndProgramFile(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr", "local")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
 	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
@@ -201,14 +191,13 @@ func TestT122_InstallerLayoutGrantsLocalShareSlotsAndProgramFile(t *testing.T) {
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{office, pdfium, exe})
+	t122AssertExact(t, grants, []string{pdfium, exe})
 }
 
 func TestT122_MissingSlotIsSkipped(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
 	// pdfium slot deliberately absent.
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
@@ -216,23 +205,22 @@ func TestT122_MissingSlotIsSkipped(t *testing.T) {
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{office, exe})
+	t122AssertExact(t, grants, []string{exe})
 }
 
 func TestT122_FirstLinuxSlotIsListedWhenItExists(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	adjacent := t122Slot(t, filepath.Join(root, "office")) // <exe>/../office
-	share := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
-	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
+	adjacent := t122Slot(t, filepath.Join(root, "pdfium")) // <exe>/../pdfium
+	share := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
 		Home:       filepath.Join(r, "home"),
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{adjacent, share, pdfium, exe})
+	t122AssertExact(t, grants, []string{adjacent, share, exe})
 }
 
 func TestT122_RegisteredRootLeadsPackagedSlots(t *testing.T) {
@@ -240,17 +228,16 @@ func TestT122_RegisteredRootLeadsPackagedSlots(t *testing.T) {
 	root := filepath.Join(r, "usr")
 	home := filepath.Join(r, "home")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	registered := t122Slot(t, filepath.Join(root, "share", "omnipus", "registered-office"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
+	registered := t122Slot(t, filepath.Join(root, "share", "omnipus", "registered-pdfium"))
 	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
-	t122WriteRegisteredManifest(t, home, component.KindOffice, registered, true)
+	t122WriteRegisteredManifest(t, home, component.KindPDFRenderer, registered, true)
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
 		Home:       home,
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{registered, office, pdfium, exe})
+	t122AssertExact(t, grants, []string{registered, pdfium, exe})
 }
 
 func TestT122_InvalidOrMissingRegisteredManifestAddsNothing(t *testing.T) {
@@ -258,47 +245,44 @@ func TestT122_InvalidOrMissingRegisteredManifestAddsNothing(t *testing.T) {
 	root := filepath.Join(r, "usr")
 	home := filepath.Join(r, "home")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
 	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	// (1) valid manifest whose root does not exist: nothing under that root
 	// is created, so the root is genuinely missing.
-	t122WriteRegisteredManifestWithoutRoot(t, home, component.KindOffice, filepath.Join(r, "gone", "office"))
+	t122WriteRegisteredManifestWithoutRoot(t, home, component.KindPDFRenderer, filepath.Join(r, "gone", "pdfium"))
 	require.NoDirExists(t, filepath.Join(r, "gone"), "instrument: the missing-root case must not plant the root")
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
 		Home: home, Executable: filepath.Join(root, "bin", "omnipus"), GOOS: "linux"})
-	t122AssertExact(t, grants, []string{office, pdfium, exe})
+	t122AssertExact(t, grants, []string{pdfium, exe})
 
 	// (2) manifest that fails ParseManifest.
-	t122WriteRegisteredManifest(t, home, component.KindOffice, filepath.Join(r, "opt", "broken"), false)
+	t122WriteRegisteredManifest(t, home, component.KindPDFRenderer, filepath.Join(r, "opt", "broken"), false)
 	grants, _ = component.ConfinementStartupGrants(&component.Resolver{
 		Home: home, Executable: filepath.Join(root, "bin", "omnipus"), GOOS: "linux"})
-	t122AssertExact(t, grants, []string{office, pdfium, exe})
+	t122AssertExact(t, grants, []string{pdfium, exe})
 }
 
 func TestT122_SymlinkedSlotListsItsTarget(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	target := t122Slot(t, filepath.Join(r, "real-office"))
-	link := filepath.Join(root, "share", "omnipus", "office")
+	target := t122Slot(t, filepath.Join(r, "real-pdfium"))
+	link := filepath.Join(root, "share", "omnipus", "pdfium")
 	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0755))
 	require.NoError(t, os.Symlink(target, link))
-	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
 		Home:       filepath.Join(r, "home"),
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	t122AssertExact(t, grants, []string{target, pdfium, exe})
+	t122AssertExact(t, grants, []string{target, exe})
 }
 
 func TestT122_NeverGrantsParentFoldersOrBin(t *testing.T) {
 	r := t.TempDir()
 	root := filepath.Join(r, "usr", "local")
 	exe := t122Exe(t, filepath.Join(root, "bin", "omnipus"))
-	office := t122Slot(t, filepath.Join(root, "share", "omnipus", "office"))
 	pdfium := t122Slot(t, filepath.Join(root, "share", "omnipus", "pdfium"))
 
 	grants, _ := component.ConfinementStartupGrants(&component.Resolver{
@@ -306,9 +290,9 @@ func TestT122_NeverGrantsParentFoldersOrBin(t *testing.T) {
 		Executable: filepath.Join(root, "bin", "omnipus"),
 		GOOS:       "linux",
 	})
-	// The whole list is exactly the two slots and the program file: no
-	// parent folder and no bin folder can hide in it.
-	t122AssertExact(t, grants, []string{office, pdfium, exe})
+	// The whole list is exactly the slot and the program file: no parent
+	// folder and no bin folder can hide in it.
+	t122AssertExact(t, grants, []string{pdfium, exe})
 	banned := []string{
 		filepath.Join(root, "share", "omnipus"),
 		filepath.Join(root, "share"),

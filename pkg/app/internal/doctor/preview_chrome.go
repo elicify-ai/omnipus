@@ -5,6 +5,8 @@
 package doctor
 
 import (
+	"runtime"
+
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
@@ -16,6 +18,23 @@ import (
 // disk the runtime would use (exec path, package Chrome, a trusted PATH
 // Chrome, an earlier managed download) and never launches or downloads one.
 func checkOfficePictureChrome(cfg *config.Config) []warning {
+	return checkOfficePictureChromeFor(runtime.GOOS, cfg)
+}
+
+// checkOfficePictureChromeFor is checkOfficePictureChrome for the given
+// runtime.GOOS value, so tests can check the line for every operating system.
+// On Windows agent Office page pictures are off in this version (#2054
+// Windows C), so the line says so whether or not a Chrome is found, and gives
+// no Chrome advice: a Chrome cannot help there.
+func checkOfficePictureChromeFor(goos string, cfg *config.Config) []warning {
+	if goos == "windows" {
+		return []warning{{
+			code: "WARN-PREVIEW-004",
+			message: "Office page pictures are not available on Windows in this version. " +
+				"Office previews (.docx, .xlsx, .pptx) give the agent text only, without page pictures. " +
+				"PDF previews are not affected.",
+		}}
+	}
 	bc, err := browser.OfficeRenderBrowserConfig(cfg)
 	if err != nil {
 		return []warning{{

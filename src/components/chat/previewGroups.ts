@@ -86,6 +86,7 @@ const REASON_TEXT: Record<NonNullable<MediaPreview['unavailable_reason']>, strin
   renderer_failed: 'rendering the pages failed',
   storage_failed: 'the page images could not be stored',
   browser_missing: 'no browser is available to draw the pages',
+  platform_unsupported: 'page pictures are not available on Windows in this version',
 }
 
 export function unavailableReasonText(reason: MediaPreview['unavailable_reason'] | null): string | null {

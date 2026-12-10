@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
-# Install-path check for the Office preview packaging dry run (#1713, spec
-# §10; Chrome bundle #1913). Runs scripts/install.sh against an unpublished
-# release folder on the machine it should install on, then checks what
-# landed:
+# Install-path check for the packaging dry run (#1713, spec §10; Chrome
+# bundle #1913). Runs scripts/install.sh against an unpublished release
+# folder on the machine it should install on, then checks what landed:
 #
-#   1. default install: the binary, office/ and pdfium/ in the §10 folders
-#      (Linux <prefix>/share/omnipus/<slot>, macOS <prefix>/<slot>) and the
-#      bundled Chrome where the platform carries one;
-#   2. the omnipus binary resolves both components as packaged and verified
-#      (internal/tools/office-manifest resolve);
-#   3. the installed renderer answers a real request and the installed
-#      LibreOffice converts a Word document to PDF (macOS: the app's code
-#      signature is still valid);
-#   4. the opt-out: --without-office is refused as an unknown option and
-#      changes nothing (founder, 5 Dec 2026, Q3); --without-pdf-renderer
-#      keeps office/ and removes pdfium/;
-#   5. a tampered component download refuses the install and leaves no
+#   1. default install: the binary and pdfium/ in the §10 folder (Linux
+#      <prefix>/share/omnipus/pdfium, macOS <prefix>/pdfium) and the bundled
+#      Chrome where the platform carries one;
+#   2. the installed renderer answers a real request (its packaged manifest
+#      and file fingerprints are checked by renderer-smoke.py), and the
+#      installed binary's own doctor has no pdf-renderer warning
+#      (WARN-PREVIEW-000/001) for this prefix;
+#   3. the opt-out: an unknown option (--without-office, gone since
+#      5 Dec 2026, Q3) is refused and changes nothing;
+#      --without-pdf-renderer removes pdfium/;
+#   4. a tampered component download refuses the install and leaves no
 #      component folder behind.
 #
 # usage: install-check.sh <release-dir> <prefix>
-#   <release-dir> holds omnipus_<Os>_<arch>.tar.gz, office_<os>_<arch>.tar.gz,
+#   <release-dir> holds omnipus_<Os>_<arch>.tar.gz,
 #   pdfium_<os>_<arch>.tar.gz and checksums.txt for this machine.
 #   <prefix> is created; the binary goes to <prefix>/bin.
 set -euo pipefail
@@ -44,7 +42,6 @@ case "$(uname -m)" in
   aarch64|arm64) arch=arm64 ;;
   *) die "unsupported architecture $(uname -m)" ;;
 esac
-office="$goos_root/office"
 pdfium="$goos_root/pdfium"
 chromium="$goos_root/chromium"
 
@@ -61,15 +58,8 @@ step "installed tree (depth 4)"
 find "$prefix" -maxdepth 4 | sort | sed "s|^$prefix|<prefix>|"
 
 [ -x "$prefix/bin/omnipus" ] || die "no binary at $prefix/bin/omnipus"
-[ -f "$office/manifest.json" ] || die "no office/manifest.json at $office"
 [ -f "$pdfium/manifest.json" ] || die "no pdfium/manifest.json at $pdfium"
 [ -x "$pdfium/omnipus-pdfium" ] || die "no renderer program at $pdfium/omnipus-pdfium"
-if [ "$os" = linux ]; then
-  soffice="$office/program/soffice"
-else
-  soffice="$office/LibreOffice.app/Contents/MacOS/soffice"
-fi
-[ -x "$soffice" ] || die "no LibreOffice program at $soffice"
 
 # Bundled Chrome (ADR-052): every platform but Linux arm64 carries one.
 case "$os-$arch" in
@@ -87,57 +77,60 @@ else
   echo "install-check: no bundled Chrome on $os/$arch, as planned"
 fi
 
-# ── 2. The binary resolves both components as packaged ───────────────────────
-step "resolve the installed components"
-(cd "$repo" && CGO_ENABLED=0 go run -tags goolm,stdjson ./internal/tools/office-manifest resolve "$prefix/bin/omnipus") \
-  || die "the installed components do not resolve as packaged"
-
-# ── 3. The installed programs work ───────────────────────────────────────────
+# ── 2. The installed renderer works ──────────────────────────────────────────
 step "renderer answers a real request"
 python3 "$here/renderer-smoke.py" "$pdfium" || die "renderer smoke failed"
 
-if [ "$os" = darwin ]; then
-  step "LibreOffice.app signature"
-  codesign --verify --deep --strict "$office/LibreOffice.app" || die "LibreOffice.app signature is not valid after install"
-  echo "install-check: LibreOffice.app signature valid"
-fi
-
-step "LibreOffice converts a Word document"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-python3 "$here/sample-docx.py" "$work/sample.docx"
-"$soffice" --headless "-env:UserInstallation=file://$work/lo-profile" --convert-to pdf --outdir "$work" "$work/sample.docx" \
-  || die "soffice --convert-to pdf exited $?"
-[ -f "$work/sample.pdf" ] || die "no sample.pdf produced"
-[ "$(head -c 5 "$work/sample.pdf")" = "%PDF-" ] || die "sample.pdf is not a PDF"
-echo "install-check: converted sample.docx ($(wc -c < "$work/sample.pdf" | tr -d ' ') bytes of PDF)"
 
-# ── 4. Opt-outs on re-run ────────────────────────────────────────────────────
-step "re-run with --without-office is refused"
+# ── 2b. The installed binary's own lookup accepts the layout ─────────────────
+# #2054 Stage 3 item 4 (CA ruling 6 Dec 23:50Z): the installed binary's own
+# doctor pdf-renderer rows (WARN-PREVIEW-000 / WARN-PREVIEW-001,
+# pkg/app/internal/doctor/preview.go) must be clean for this prefix. Runs
+# before step 3, which removes pdfium/. doctor exits 1 on ANY warning, so the
+# output is read, not the exit code: other rows (e.g. WARN-PREVIEW-003/004)
+# depend on the machine, not the install. A fresh OMNIPUS_HOME keeps an
+# operator registration from standing in for the packaged slot.
+step "installed binary's doctor: pdf-renderer rows (WARN-PREVIEW-000/001)"
+doctor_home="$work/doctor-home"
+mkdir -p "$doctor_home"
+doctor_status=0
+doctor_out="$(env -u OMNIPUS_CONFIG OMNIPUS_HOME="$doctor_home" "$prefix/bin/omnipus" doctor 2>&1)" || doctor_status=$?
+printf '%s\n' "$doctor_out"
+renderer_rows="$(grep -E 'WARN-PREVIEW-00[01]:' <<<"$doctor_out" || true)"
+[ -z "$renderer_rows" ] || die "the installed binary's doctor reports a pdf-renderer problem: $renderer_rows"
+if [ "$doctor_status" -eq 0 ]; then
+  grep -q "all checks passed" <<<"$doctor_out" || die "omnipus doctor exited 0 without 'all checks passed'"
+else
+  grep -q "warning(s) found" <<<"$doctor_out" || die "omnipus doctor exited $doctor_status without its warning list"
+fi
+echo "install-check: installed doctor has no pdf-renderer warning"
+
+# ── 3. Opt-outs on re-run ────────────────────────────────────────────────────
+step "re-run with an unknown option (--without-office) is refused"
 if run_install "$prefix" "$rel" --without-office; then
   die "install.sh accepted --without-office, which no longer exists"
 fi
-[ -f "$office/manifest.json" ] || die "office/ missing after a refused --without-office"
 [ -f "$pdfium/manifest.json" ] || die "pdfium/ missing after a refused --without-office"
-echo "install-check: --without-office refused, office/ and pdfium/ kept"
+echo "install-check: --without-office refused, pdfium/ kept"
 
 step "re-run with --without-pdf-renderer"
 run_install "$prefix" "$rel" --without-pdf-renderer || die "install.sh --without-pdf-renderer exited $?"
-[ -f "$office/manifest.json" ] || die "office/ missing after --without-pdf-renderer"
+[ -x "$prefix/bin/omnipus" ] || die "binary missing after --without-pdf-renderer"
 [ ! -e "$pdfium" ] || die "pdfium/ still present after --without-pdf-renderer"
-echo "install-check: office/ kept, pdfium/ removed"
+echo "install-check: pdfium/ removed"
 
-# ── 5. A tampered component refuses the install ──────────────────────────────
-step "tampered office download is refused"
+# ── 4. A tampered component refuses the install ──────────────────────────────
+step "tampered renderer download is refused"
 bad="$work/bad-release"
 mkdir -p "$bad"
 cp "$rel"/* "$bad"/
-printf 'tampered' >> "$bad/office_${os}_${arch}.tar.gz"
+printf 'tampered' >> "$bad/pdfium_${os}_${arch}.tar.gz"
 if run_install "$work/bad-prefix" "$bad"; then
-  die "install.sh accepted a tampered office_${os}_${arch}.tar.gz"
+  die "install.sh accepted a tampered pdfium_${os}_${arch}.tar.gz"
 fi
 if [ "$os" = linux ]; then bad_root="$work/bad-prefix/share/omnipus"; else bad_root="$work/bad-prefix"; fi
-[ ! -e "$bad_root/office" ] || die "a tampered install left $bad_root/office behind"
 [ ! -e "$bad_root/pdfium" ] || die "a tampered install left $bad_root/pdfium behind"
 echo "install-check: tampered download refused, nothing installed"
 

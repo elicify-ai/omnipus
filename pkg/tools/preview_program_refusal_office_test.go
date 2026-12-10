@@ -19,6 +19,17 @@ import (
 // T-85 / §3.2: a scripted approver must NEVER be consulted for an overlap.
 // Execute is real, not just a call to a classifier: the marker detects a
 // refusal check that runs too late, after the command already ran.
+// trustedRendererFixture registers the PDF renderer fixture under home at
+// root and returns an unhashed file next to it (#2054 Stage 3: replaces the
+// removed Office fixture).
+func trustedRendererFixture(t *testing.T, home, root string) string {
+	t.Helper()
+	officepreview.RegisteredRendererFixture(t, home, root, true)
+	dependency := filepath.Join(root, "unhashed-resource.txt")
+	require.NoError(t, os.WriteFile(dependency, []byte("original resource"), 0o600))
+	return dependency
+}
+
 func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 	if !officepreview.AtPackagedExecutable(t) {
 		return
@@ -30,7 +41,7 @@ func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 				requester.recordGrant = answer == "Allow"
 				home := config.OmnipusHomeDir()
 				root := officepreview.OwnRoot(t)
-				officepreview.TrustedOffice(t, home, root)
+				trustedRendererFixture(t, home, root)
 				root, err := filepath.EvalSymlinks(root)
 				require.NoError(t, err)
 				path := root
@@ -42,7 +53,7 @@ func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 				case "empty_packaged_slot":
 					slotResolver, slotErr := component.NewResolver(home)
 					require.NoError(t, slotErr)
-					root = filepath.Clean(slotResolver.PackagedCandidates(component.KindOffice)[0])
+					root = filepath.Clean(slotResolver.PackagedCandidates(component.KindPDFRenderer)[0])
 					require.NoError(t, os.MkdirAll(root, 0700))
 					require.NoFileExists(t, filepath.Join(root, "manifest.json"), "instrument: empty slots are protected without a manifest")
 					path = root
@@ -66,7 +77,7 @@ func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 				assert.NoFileExists(t, marker, "command must not run before refusal")
 				require.NotNil(t, result)
 				assert.True(t, result.IsError)
-				assert.Equal(t, officepreview.ProgramShellRefusal(resolved, "LibreOffice", root), result.ForLLM)
+				assert.Equal(t, officepreview.ProgramShellRefusal(resolved, "PDF renderer", root), result.ForLLM)
 			})
 		}
 	}
@@ -81,7 +92,7 @@ func TestOfficePreviewShellRefusesProgramWriteApproval(t *testing.T) {
 	t.Run("program_read_not_refused", func(t *testing.T) {
 		tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 		root := officepreview.OwnRoot(t)
-		file := officepreview.TrustedOffice(t, config.OmnipusHomeDir(), root)
+		file := trustedRendererFixture(t, config.OmnipusHomeDir(), root)
 		_, result := tool.enforceShellPermissionMode(ctx, "cat '"+file+"'")
 		require.Nil(t, result, "S2 refuses writes, not reads")
 		require.Equal(t, 0, requester.callCount())
@@ -96,7 +107,7 @@ func TestOfficePreviewRequestMountRefusesProgramFolders(t *testing.T) {
 			home, wsID, _ := newMountFixture(t)
 			t.Setenv(config.EnvHome, home)
 			root := officepreview.OwnRoot(t)
-			officepreview.TrustedOffice(t, home, root)
+			trustedRendererFixture(t, home, root)
 			root, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
 			target := root
@@ -112,7 +123,7 @@ func TestOfficePreviewRequestMountRefusesProgramFolders(t *testing.T) {
 			}
 			res := NewRequestMountTool(home).Execute(WithWorkspaceID(context.Background(), wsID), map[string]any{"host_path": target, "reason": "T-86 harmless refusal probe"})
 			assert.True(t, res.IsError)
-			assert.Equal(t, officepreview.ProgramMountRefusal("LibreOffice", root), res.ForLLM)
+			assert.Equal(t, officepreview.ProgramMountRefusal("PDF renderer", root), res.ForLLM)
 			mounts, _ := workspace.LoadMounts(home, wsID)
 			assert.Empty(t, mounts, "refused tool call must not write any mount record")
 			work, err := workspace.EnsureWorkDir(home, wsID)

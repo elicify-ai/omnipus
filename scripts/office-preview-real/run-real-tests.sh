@@ -2,7 +2,7 @@
 # Runs every test in real-tests.txt, each in its own process, and fails unless
 # every one of them really ran and passed.
 # usage: run-real-tests.sh <log dir>
-# Needs OMNIPUS_TEST_OFFICE_ROOT and OMNIPUS_TEST_RENDERER_ROOT (provision.sh).
+# Needs OMNIPUS_TEST_RENDERER_ROOT (provision.sh).
 #
 # OFFICE_REAL_LIST and OFFICE_REAL_REPO exist only for run-real-tests.test.sh.
 set -uo pipefail
@@ -19,7 +19,6 @@ die() {
 
 # With this set, the tests would hand themselves over instead of running.
 [ -z "${OMNIPUS_OFFICE_REAL_TESTS_JOB:-}" ] || die "OMNIPUS_OFFICE_REAL_TESTS_JOB is set; the tests would not run"
-[ -d "${OMNIPUS_TEST_OFFICE_ROOT:-}" ] || die "OMNIPUS_TEST_OFFICE_ROOT is not a folder"
 [ -d "${OMNIPUS_TEST_RENDERER_ROOT:-}" ] || die "OMNIPUS_TEST_RENDERER_ROOT is not a folder"
 [ -f "$list" ] || die "test list missing: $list"
 mkdir -p "$logs" || die "cannot create $logs"

@@ -229,7 +229,7 @@ export interface MediaPreview {
   first_page: number;
   last_page: number;
   outcome: "complete" | "partial" | "unavailable";
-  unavailable_reason?: "renderer_missing" | "renderer_damaged" | "renderer_failed" | "storage_failed" | "browser_missing";
+  unavailable_reason?: "renderer_missing" | "renderer_damaged" | "renderer_failed" | "storage_failed" | "browser_missing" | "platform_unsupported";
 }
 
 export interface RoomEntry {

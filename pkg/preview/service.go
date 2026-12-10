@@ -4,14 +4,15 @@
 
 // Package preview runs office preview's out-of-process document programs for
 // the preview_document tool (docs/internal/specs/office-preview-spec.md):
-// admission (AD-6), LibreOffice conversion (AD-2, AD-7), the PDF renderer
-// with its extract-text fallback (AD-2, AD-15), the rendered-page cache
-// (AD-9), per-call scratch with owner records and startup recovery (AD-8),
-// and component trust (AD-4, pkg/preview/component).
+// admission (AD-6), the PDF renderer with its extract-text fallback (AD-2,
+// AD-15), Office page pictures from the built-in Chrome (office_chrome.go,
+// #2054), the rendered-page cache (AD-9), per-call scratch with owner records
+// and startup recovery (AD-8), and component trust (AD-4,
+// pkg/preview/component).
 //
-// Nothing here is loaded into the gateway: LibreOffice, pdfium and the PDF
-// text extractor always run as separate, resource-limited, sandboxed child
-// processes started through run-limited (pkg/preview/launcher).
+// Nothing here is loaded into the gateway: pdfium and the PDF text extractor
+// always run as separate, resource-limited, sandboxed child processes started
+// through run-limited (pkg/preview/launcher).
 package preview
 
 import (
@@ -36,7 +37,9 @@ import (
 // Admission budgets (AD-6).
 const (
 	maxRendererRuns = 2
-	maxOfficeRuns   = 1
+	// maxOfficeRenders keeps Office page pictures to one built-in Chrome
+	// render at a time per gateway (#2054).
+	maxOfficeRenders = 1
 	// DefaultPages is the default batch size (AD-1).
 	DefaultPages = 10
 	// MaxLongEdge is the longest page side in pixels (AD-2).
@@ -74,17 +77,8 @@ type Service struct {
 	rendererRuns chan struct{}
 	officeRuns   chan struct{}
 	cache        *pageCache
-	// officePDFs caches the Library office-PDF route's conversions (epic
-	// #2034), keyed by the source digest; preview_document does not use it.
-	officePDFs   *officePDFCache
 	gatewayPID   int
 	gatewayStart string
-
-	officeMu sync.Mutex
-	office   *component.Component
-	// officeSelection identifies the operator registration office was
-	// resolved under (registrationIdentity); a different value drops it.
-	officeSelection string
 
 	// memoryUnenforced is the §3.1 D1.4 reason, "" when the memory limit is
 	// enforced (computed once at New).
@@ -110,9 +104,8 @@ func New(cfg Config) (*Service, error) {
 	return &Service{
 		cfg:              cfg,
 		rendererRuns:     make(chan struct{}, maxRendererRuns),
-		officeRuns:       make(chan struct{}, maxOfficeRuns),
+		officeRuns:       make(chan struct{}, maxOfficeRenders),
 		cache:            newPageCache(pageCacheBytes),
-		officePDFs:       newOfficePDFCache(officePDFCacheBytes),
 		gatewayPID:       os.Getpid(),
 		gatewayStart:     start,
 		memoryUnenforced: unenforced,
@@ -124,7 +117,8 @@ func (s *Service) Recover() RecoveryReport {
 	return Recover(s.cfg.Home, s.gatewayPID, s.gatewayStart)
 }
 
-// Admission is a held renderer slot (and LibreOffice slot for Office input).
+// Admission is a held renderer slot (and the Office render slot for Office
+// input).
 type Admission struct {
 	once    sync.Once
 	release func()
@@ -197,8 +191,8 @@ type Page struct {
 type Result struct {
 	// SourceVersion is the first 12 hex of the source's SHA-256.
 	SourceVersion string
-	// PDF is the PDF the model may receive natively (the source, or the
-	// converted PDF for Office input).
+	// PDF is the PDF the model may receive natively (the source; nil for
+	// Office input).
 	PDF       []byte
 	PageCount int
 	First     int
@@ -220,10 +214,11 @@ type Result struct {
 	// RenderDetail is the human reason.
 	RenderReason string
 	RenderDetail string
-	// Validity is "rendered", "structural" (Office without a renderer) or
+	// Validity is "rendered", "structural" (Office without pictures) or
 	// "not checked" (PDF without a renderer).
 	Validity string
-	// Unconfined is the "converted without sandbox" reason, if any.
+	// Unconfined is the "converted without sandbox" reason, if any (the
+	// disclosure text pkg/tools prints).
 	Unconfined string
 	// MemoryUnenforced is the "memory limit not enforced" reason, if any
 	// (spec §3.1 D1.4).
@@ -250,8 +245,7 @@ type Result struct {
 }
 
 // IsOffice reports whether ext is an Office file (.docx, .xlsx, .pptx). Its
-// pictures come from the built-in Chrome unless the format is switched back
-// to LibreOffice (OfficeUsesChrome).
+// pictures come from the built-in Chrome (previewOfficeChrome).
 func IsOffice(ext string) bool { return ext == ".docx" || ext == ".xlsx" || ext == ".pptx" }
 
 // Preview runs one preview under adm. Errors are MV-1 failures whose
@@ -262,7 +256,7 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 	}
 	sum := sha256.Sum256(req.Data)
 	res := &Result{SourceVersion: hex.EncodeToString(sum[:])[:12], RequestedFirst: req.First, RequestedLast: req.Last}
-	if OfficeUsesChrome(req.Ext) {
+	if IsOffice(req.Ext) {
 		// No child program and no scratch folder: the built-in Chrome draws
 		// the pictures, pkg/docextract gives the text (#2054 stage 2).
 		return s.previewOfficeChrome(ctx, req, res, sum)
@@ -273,35 +267,10 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 	}
 	defer c.finish()
 
+	// The rendered-page cache is keyed by the SHA-256 of the PDF rendered,
+	// which is the source itself (AD-9).
 	pdf := req.Data
-	// pdfSum keys the rendered-page cache: the SHA-256 of the PDF actually
-	// rendered (AD-9). For Office input that is the converted PDF, which can
-	// differ between conversions of the same source (formulas are
-	// recalculated on load); the source digest stays the SourceVersion.
-	pdfSum := sum
-	maxInput := int64(protocol.MaxInputPDF)
-	if IsOffice(req.Ext) {
-		office, problem := s.officeComponent(req.CallerWriteRoots)
-		if problem != nil {
-			return nil, problem
-		}
-		conv := officeConversion{
-			self:       s.cfg.Self,
-			executable: office.Executable,
-			root:       office.Root,
-			registry:   office.Registry,
-			extraExes:  officeHelpers(office),
-			call:       c,
-		}
-		converted, unconfined, convErr := conv.run(ctx, req.Data, req.Ext)
-		c.noteUnconfined(unconfined)
-		if convErr != nil {
-			return nil, convErr
-		}
-		pdf = converted
-		pdfSum = sha256.Sum256(converted)
-		maxInput = protocol.MaxInputConverted
-	}
+	const maxInput = int64(protocol.MaxInputPDF)
 	res.PDF = pdf
 
 	renderer, rendererReason, rendererDetail := s.rendererComponent(req.CallerWriteRoots)
@@ -334,7 +303,7 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 		return nil, err
 	}
 	if render != nil {
-		if renderErr := s.renderPages(ctx, render, pdf, pdfSum, res); renderErr != nil {
+		if renderErr := s.renderPages(ctx, render, pdf, sum, res); renderErr != nil {
 			var f *failure
 			if errors.As(renderErr, &f) && f.Kind == failStopped {
 				return nil, renderErr
@@ -352,9 +321,6 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 	} else {
 		res.RenderReason, res.RenderDetail = rendererReason, rendererDetail
 		res.Validity = "not checked"
-		if IsOffice(req.Ext) {
-			res.Validity = "structural"
-		}
 	}
 	textProg := extract
 	if render != nil {
@@ -555,86 +521,20 @@ func (s *Service) rendererComponent(caller []component.WriteRoot) (*component.Co
 	return comp, "", ""
 }
 
-// officeComponent resolves LibreOffice once and re-verifies it when a
-// fingerprinted file's size or modification time changed (AD-4). A changed
-// operator registration (registered, unregistered or re-registered elsewhere)
-// drops the cached selection, so the next preview uses the current one
-// without a gateway restart (SF-11).
-func (s *Service) officeComponent(caller []component.WriteRoot) (*component.Component, *failure) {
-	s.officeMu.Lock()
-	defer s.officeMu.Unlock()
-	selection := registrationIdentity(s.cfg.Home, component.KindOffice)
-	if s.office != nil && selection != s.officeSelection {
-		s.office = nil
-	}
-	if s.office != nil {
-		// A registered root that now leads outside Omnipus's own folder is
-		// refused at every use (§3.9 OF-4), as Resolve refuses it.
-		if problem := s.cfg.Resolver.CheckRegisteredRoot(s.office); problem != nil {
-			s.office = nil
-			return nil, officeProblem(problem)
-		}
-		// A folder replaced in place after the start is no longer the one
-		// the startup rules granted (BR-2.5): check before reading it.
-		if problem := component.CheckStartupGrant(s.office.Root); problem != nil {
-			s.office = nil
-			return nil, officeProblem(problem)
-		}
-		if problem := s.office.VerifyIfChanged(); problem != nil {
-			s.office = nil
-			return nil, officeProblem(problem)
-		}
-	} else {
-		comp, problem := s.cfg.Resolver.Resolve(component.KindOffice)
-		if problem != nil {
-			return nil, officeProblem(problem)
-		}
-		s.office, s.officeSelection = comp, selection
-	}
-	if f := programStartFailure("Office preview", s.office.Root, s.writeRoots(caller)); f != nil {
-		return nil, f
-	}
-	return s.office, nil
-}
-
-// registrationIdentity is the identity of kind's operator registration: the
-// SHA-256 of its manifest, "none" when there is none, or the read error. The
-// manifest is small and read once per preview.
-func registrationIdentity(home string, kind component.Kind) string {
-	data, err := os.ReadFile(filepath.Join(component.RegisteredDir(home, kind), component.ManifestFile))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return "none"
-	case err != nil:
-		return "unreadable: " + err.Error()
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-// The BR-2.5 texts (office-preview spec §3.8, MV-1): a component installed,
+// The BR-2.5 text (office-preview spec §3.8, MV-1): a renderer installed,
 // registered or replaced after a confined Linux start is not used until
 // Omnipus is stopped and started.
-const (
-	officeAfterStartText   = "Office preview was installed or registered after Omnipus started. Stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox."
-	rendererAfterStartText = "PDF renderer was installed or registered after Omnipus started; stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox"
-)
+const rendererAfterStartText = "PDF renderer was installed or registered after Omnipus started; stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox"
 
-// The OF-4 texts (office-preview spec §3.9): on Linux a registration
-// outside Omnipus's own folder is not used. Verbs: the recorded root, then
-// the own folder twice.
-const (
-	officeOutsideOwnText   = `Office preview is disabled: the registered LibreOffice folder %s is outside Omnipus's own folder (%s); on Linux, Omnipus uses only preview programs inside it. Remove the registration with "omnipus office unregister", or put LibreOffice in a folder inside %s and register that folder.`
-	rendererOutsideOwnText = `PDF renderer is disabled: the registered folder %s is outside Omnipus's own folder (%s); on Linux, Omnipus uses only preview programs inside it. Remove the registration with "omnipus pdf-renderer unregister", or put the renderer in a folder inside %s and register that folder`
-)
+// The OF-4 text (office-preview spec §3.9): on Linux a registration outside
+// Omnipus's own folder is not used. Verbs: the recorded root, then the own
+// folder twice.
+const rendererOutsideOwnText = `PDF renderer is disabled: the registered folder %s is outside Omnipus's own folder (%s); on Linux, Omnipus uses only preview programs inside it. Remove the registration with "omnipus pdf-renderer unregister", or put the renderer in a folder inside %s and register that folder`
 
-// The RS-1 texts (office-preview spec §3.9): under an active startup record
-// a refused read may be the restriction an in-app restart inherited. The
-// verb is today's damaged reason.
-const (
-	officeAccessRefusedText   = "Office preview cannot read its program files (%s). If Omnipus was restarted from inside the app after this component was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register the Office preview component."
-	rendererAccessRefusedText = "PDF renderer cannot read its program files (%s); if Omnipus was restarted from inside the app after it was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register it"
-)
+// The RS-1 text (office-preview spec §3.9): under an active startup record a
+// refused read may be the restriction an in-app restart inherited. The verb
+// is today's damaged reason.
+const rendererAccessRefusedText = "PDF renderer cannot read its program files (%s); if Omnipus was restarted from inside the app after it was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register it"
 
 // refusedUnderStartupRecord reports whether p is a refused access while the
 // gateway's startup record is active (RS-1). Without a record a refused
@@ -643,51 +543,18 @@ func refusedUnderStartupRecord(p *component.ComponentError) bool {
 	return p.Status == component.StatusDamaged && p.AccessRefused && component.StartupGrantsActive()
 }
 
-func officeProblem(p *component.ComponentError) *failure {
-	switch p.Status {
-	case component.StatusMissing:
-		return docFailure(`Office preview is not installed. Ask the person to re-run the Omnipus installer, or to run "omnipus office register <folder>". PDF preview works without it.`)
-	case component.StatusAfterStart:
-		return docFailure(officeAfterStartText)
-	case component.StatusUnsafe:
-		return docFailure(fmt.Sprintf("Office preview is in a folder an agent can write (%s); disabled until that access is removed.", p.Reason))
-	case component.StatusOutsideOwn:
-		return docFailure(fmt.Sprintf(officeOutsideOwnText, p.Root, p.Own, p.Own))
-	}
-	if refusedUnderStartupRecord(p) {
-		return docFailure(fmt.Sprintf(officeAccessRefusedText, p.Reason))
-	}
-	return docFailure("Office preview is damaged (" + p.Reason + "). Reinstall or re-register the Office preview component.")
-}
-
-// officeHelpers lists the extra executables LibreOffice may show under the
-// launcher PID (recovery identity).
-func officeHelpers(c *component.Component) []string {
-	out := make([]string, 0, len(c.Manifest.Files))
-	for name := range c.Manifest.Files {
-		out = append(out, filepath.Join(c.Root, filepath.FromSlash(name)))
-	}
-	return out
-}
-
-// Status describes the components for doctor and the tool.
+// Status describes the PDF renderer component for doctor and the tool.
 type Status struct {
 	Renderer string
-	Office   string
 }
 
-// ComponentStatus reports both components without launching anything.
+// ComponentStatus reports the renderer component without launching anything.
 func (s *Service) ComponentStatus() Status {
 	var st Status
 	if _, reason, detail := s.rendererComponent(nil); reason == "" {
 		st.Renderer = "ready"
 	} else {
 		st.Renderer = detail
-	}
-	if _, f := s.officeComponent(nil); f == nil {
-		st.Office = "ready"
-	} else {
-		st.Office = f.Message
 	}
 	return st
 }

@@ -26,6 +26,8 @@ package documentruntime
 // carry the converter contract.
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -63,6 +65,12 @@ func TestOfficePreview_RegistryStoreDeletedAfterReadinessReplacement(t *testing.
 		"PrepareConverterServiceRegistry", "MaterializeConverterServiceRegistry",
 	} {
 		data, err := os.ReadFile("converter_registry.go")
+		if errors.Is(err, fs.ErrNotExist) {
+			// End state (stage 3 spec): the whole file is deleted, so no
+			// registry store symbol can remain. Absent = pass. Any other
+			// read error still fails below.
+			return
+		}
 		if err != nil {
 			t.Fatalf("reading converter_registry.go failed: %v", err)
 		}

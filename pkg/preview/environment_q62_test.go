@@ -14,52 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// AD-7 / FR-009 / MV-2: final converter targets, including the exit-81 retry,
-// rather than merely the launcher command before Prepare/Start execute.
-func TestPreviewQ62_FinalTargetConverterEnvironment(t *testing.T) {
-	if !q62Prime(t) {
-		return
-	}
-	q62PlantParentSentinels(t)
-	for _, tc := range []struct {
-		name     string
-		registry bool
-		starts   int
-	}{
-		{"without_registry", false, 1}, {"with_registry", true, 1}, {"retry", true, 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			behavior := "retry_valid"
-			if tc.starts == 2 {
-				behavior = "retry_81_once"
-			}
-			conv, c := fakeOfficeCall(t, t.TempDir(), behavior)
-			defer c.finish()
-			if tc.registry {
-				conv.registry = filepath.Join(c.dir, "registry space")
-				require.NoError(t, os.MkdirAll(conv.registry, 0700))
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			pdf, unconfined, err := officeRetryRunWithOwnerBarriers(t, conv, ctx, c, conv.executable, []byte("q62 input"), ".docx", nil)
-			require.NoError(t, err)
-			require.Equal(t, officeRetryPDF(), pdf)
-			require.Empty(t, unconfined, "instrument: real platform hooks run, not an unconfined stand-in")
-			receipts := officeRetryReceipts(t, c)
-			require.Len(t, receipts, tc.starts, "instrument: exact number of final-target entries")
-			expected := q62ConverterExpected(t, c, conv.registry)
-			for _, receipt := range receipts {
-				require.NotEqual(t, os.Getpid(), receipt.PID, "receipt comes from the target process")
-				q62AssertEnvironment(t, receipt.Env, expected)
-			}
-			if tc.starts == 2 {
-				require.NotEqual(t, receipts[0].PID, receipts[1].PID)
-				require.Equal(t, receipts[0].Env, receipts[1].Env, "MV-2: retry forwards the identical closed list")
-			}
-		})
-	}
-}
-
 // MV-2 now includes BOTH renderer and extractor; their final environments are
 // empty on Unix and exactly SYSTEMROOT on Windows, never a generic scrub list.
 func TestPreviewQ62_FinalTargetProtocolEnvironment(t *testing.T) {

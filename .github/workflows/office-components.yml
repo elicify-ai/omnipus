@@ -1,19 +1,18 @@
 name: Office preview components
 
-# Builds the Office preview components that ship as separate release downloads
-# (office-preview spec §10, founder decisions 2026-11-19) and uploads them as
+# Builds the PDF renderer component that ships as separate release downloads
+# (office-preview spec §10, founder decisions 2026-11-19) and uploads it as
 # one artifact per platform, "office-components-<platform>", holding only the
 # release files:
 #
 #   pdfium_<os>_<arch>.tar.gz  (linux/darwin amd64/arm64)
-#   office_<os>_<arch>.tar.gz  (same four)
 #   pdfium_windows_amd64.zip
 #
 # Called by release.yml, nightly.yml and office-packaging-dryrun.yml before
 # GoReleaser runs; GoReleaser adds the files to the release and to
 # checksums.txt and puts the Linux folders into the deb/rpm packages and the
 # Docker image. Every platform builds on its own runner, because the renderer
-# is compiled natively and both components are started once before packing
+# is compiled natively and started once before packing
 # (scripts/office-pack/build-components.sh).
 
 on:
@@ -55,21 +54,6 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup Go (packaged LibreOffice manifest tool)
-        if: matrix.platform != 'windows-amd64'
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-
-      - name: Install the system libraries LibreOffice links against
-        # Same set as pr.yml's "Office preview real programs" job, without the
-        # test-only fonts: build-components.sh starts LibreOffice once.
-        if: startsWith(matrix.platform, 'linux-')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-6 libxext6 libxinerama1 libcairo2 libcups2t64 libdbus-1-3 \
-            libfontconfig1 libfreetype6 libglib2.0-0t64 libnss3 libnspr4
-
       - name: Set up the MSVC compiler
         if: matrix.platform == 'windows-amd64'
         shell: pwsh
@@ -90,7 +74,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/office-pack-downloads
-          key: office-pack-${{ matrix.platform }}-${{ hashFiles('scripts/office-pack/pins.env', 'native/omnipus-pdfium/pins.env') }}
+          key: office-pack-${{ matrix.platform }}-${{ hashFiles('native/omnipus-pdfium/pins.env') }}
 
       - name: Build and pack the components
         run: |
@@ -106,7 +90,7 @@ jobs:
       - name: List what the release files contain
         run: |
           {
-            echo "## Office preview components: ${{ matrix.platform }}"
+            echo "## PDF renderer component: ${{ matrix.platform }}"
             echo
             for f in "$RUNNER_TEMP"/office-pack/release/*; do
               case "$f" in

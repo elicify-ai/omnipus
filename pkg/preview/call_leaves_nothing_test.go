@@ -14,32 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// cwdReceiptOfficeProcess is the fake converter for T-101: it converts and
-// records its own working folder, so the test can prove WHERE the call tree
-// lived while the call was live (§3.4 D1: <home>/tmp/preview-calls/<id>/work).
-func cwdReceiptOfficeProcess(withPDF bool) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return 70
-	}
-	receipt, err := json.Marshal(map[string]any{"pid": os.Getpid(), "cwd": cwd})
-	if err != nil {
-		return 71
-	}
-	if os.WriteFile("cwd-receipt.json", receipt, 0600) != nil {
-		return 72
-	}
-	if withPDF {
-		if os.MkdirAll("out", 0o700) != nil {
-			return 73
-		}
-		if os.WriteFile(filepath.Join("out", "document.pdf"), officeRetryPDF(), 0600) != nil {
-			return 74
-		}
-	}
-	return 0
-}
-
 // assertRootHoldsNoCalls is the T-101 oracle after finish: the call root
 // still exists (§3.4 D2's finish removes call folders, never the root) and
 // holds no <id> — no call folder, record or work folder survives. Reading the
@@ -67,20 +41,20 @@ func TestPreviewCall_LeavesNothingBehind(t *testing.T) {
 	callRoot := filepath.Join(home, "tmp", "preview-calls")
 
 	t.Run("success", func(t *testing.T) {
-		conv, c := fakeOfficeCall(t, home, "cwd_valid")
+		p, c := fakeRendererCall(t, home, "cwd_valid")
 		t.Cleanup(c.finish)
-		pdf, _, err := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
+		resp, _, err := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
 		require.NoError(t, err)
-		require.NotNil(t, pdf, "instrument: the success call converted")
+		require.NotNil(t, resp, "instrument: the success call rendered")
 		assertCallRanInCallTree(t, c)
 		c.finish()
 		assertRootHoldsNoCalls(t, callRoot)
 	})
 
 	t.Run("failure", func(t *testing.T) {
-		conv, c := fakeOfficeCall(t, home, "cwd_invalid")
+		p, c := fakeRendererCall(t, home, "cwd_invalid")
 		t.Cleanup(c.finish)
-		_, _, err := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
+		_, _, err := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
 		require.Error(t, err, "instrument: the failure call really failed")
 		assertCallRanInCallTree(t, c)
 		c.finish()
@@ -88,14 +62,14 @@ func TestPreviewCall_LeavesNothingBehind(t *testing.T) {
 	})
 
 	t.Run("stop", func(t *testing.T) {
-		conv, c := fakeOfficeCall(t, home, "retry_81_block")
+		p, c := fakeRendererCall(t, home, "block")
 		t.Cleanup(c.finish)
 		ctx, cancel := context.WithCancel(context.Background())
 		finished := make(chan struct{})
 		var conversionErr error
 		go func() {
 			defer close(finished)
-			_, _, conversionErr = conv.run(ctx, []byte("same authorized input"), ".docx")
+			_, _, conversionErr = p.run(ctx, fakeRendererRequest(), previewTestPDF(), nil)
 		}()
 		defer func() { cancel(); <-finished }()
 
@@ -111,21 +85,21 @@ func TestPreviewCall_LeavesNothingBehind(t *testing.T) {
 		cancel()
 		select {
 		case <-finished:
-			require.Error(t, conversionErr, "the stop ends the conversion")
+			require.Error(t, conversionErr, "the stop ends the call")
 		case <-time.After(15 * time.Second):
-			t.Fatal("T-101: the stop did not end the conversion")
+			t.Fatal("T-101: the stop did not end the call")
 		}
 		c.finish()
 		assertRootHoldsNoCalls(t, callRoot)
 	})
 }
 
-// assertCallRanInCallTree reads the fake converter's recorded working folder
+// assertCallRanInCallTree reads the fake renderer's recorded working folder
 // and requires it to be <home>/tmp/preview-calls/<id>/work.
 func assertCallRanInCallTree(t *testing.T, c *call) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(c.dir, "cwd-receipt.json"))
-	require.NoError(t, err, "instrument: the fake converter recorded its working folder")
+	require.NoError(t, err, "instrument: the fake renderer recorded its working folder")
 	var receipt struct {
 		Cwd string `json:"cwd"`
 	}
@@ -133,5 +107,30 @@ func assertCallRanInCallTree(t *testing.T, c *call) {
 	inCallTree := strings.Contains(receipt.Cwd, filepath.Join("tmp", "preview-calls")+string(filepath.Separator)) &&
 		strings.HasSuffix(receipt.Cwd, filepath.Join("work"))
 	require.True(t, inCallTree,
-		"T-101 §3.4 D1: the call tree lives at <home>/tmp/preview-calls/<id>/work (converter cwd was %s)", receipt.Cwd)
+		"T-101 §3.4 D1: the call tree lives at <home>/tmp/preview-calls/<id>/work (renderer cwd was %s)", receipt.Cwd)
+}
+
+// T-90 case f (kept rule, Stage 3): the end of every call unlinks a link left
+// in scratch and never follows it to the outside. A link to an outside folder
+// is planted in the scratch folder, finish runs, and the outside tree must be
+// byte-identical while the scratch folder is gone.
+func TestPreviewCall_FinishUnlinksScratchLinkNeverFollowsIt(t *testing.T) {
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "E5", "S5")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sentinel), 0o700))
+	require.NoError(t, os.WriteFile(sentinel, []byte("S5: cleanup must not follow the link\n"), 0o600))
+	before := scratchOutsideSnapshot(t, outside)
+
+	start, err := processStart(os.Getpid())
+	require.NoError(t, err)
+	c, err := newCall(t.TempDir(), os.Getpid(), start)
+	require.NoError(t, err)
+	t.Cleanup(c.finish)
+	require.NoError(t, os.Symlink(filepath.Join(outside, "E5"), filepath.Join(c.dir, "cleanup-link")))
+	require.NoError(t, os.WriteFile(filepath.Join(c.dir, "ordinary"), []byte("x"), 0o600))
+
+	c.finish()
+	require.NoDirExists(t, c.dir, "AD-8: end-of-call cleanup removes the scratch folder itself")
+	require.Equal(t, before, scratchOutsideSnapshot(t, outside),
+		"T-90: cleanup must unlink links, never traverse their outside targets")
 }

@@ -11,8 +11,8 @@ import (
 )
 
 // programStartFailure is the start-time writer exclusion (AD-4) for every
-// program the gateway starts for a preview: the PDF renderer, LibreOffice
-// and the built-in Chrome that draws Office page pictures (#2054 AD-4 shape
+// program the gateway starts for a preview: the PDF renderer and the
+// built-in Chrome that draws Office page pictures (#2054 AD-4 shape
 // 1, founder Q1 A, 2026-12-05). root is the folder the program runs from,
 // roots the write authorities in force (Service.writeRoots). A root an agent
 // can write, or an authority whose extent is unknown, is refused with the

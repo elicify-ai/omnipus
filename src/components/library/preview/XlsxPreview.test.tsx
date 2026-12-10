@@ -50,7 +50,6 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
 import { MAX_RANGE_CELLS } from './xlsxFormulaFill'
-import { OFFICE_VIEWER } from './OfficePreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
 import { buildXlsxBytes, buildXlsxBytesWithChart, patchXlsxPart } from './testdata/xlsxTestBytes'
 import type { LibraryEntry } from '@/lib/api'
@@ -60,7 +59,6 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     downloadLibraryFileVersioned: vi.fn(),
-    fetchLibraryOfficePdf: vi.fn(),
     putLibraryContentBinary: vi.fn(),
     putLibraryContent: vi.fn(),
     mintLibraryPreviewToken: vi.fn(),
@@ -123,31 +121,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('XlsxPreview — the gate wiring (X-1, X-T16, X-B14)', () => {
-  it('OFFICE_VIEWER.xlsx is "renderer": the picker routes .xlsx here once the Excel viewer exists', () => {
-    // The X-1 end state: .xlsx opens in the Excel viewer WHEN the gate has
-    // passed. The wiring is this one constant flip (W-9/P-12: plain code, no
-    // flag). Today it still reads 'libreoffice' (A1's landed stage-1
-    // position, pinned from the other side in OfficePreview.test.tsx) — this
-    // row is the live RED that defines lane A2's remaining work, and the
-    // OfficePreview.test.tsx row flips with it (same test author reconciles
-    // both).
-    expect(
-      OFFICE_VIEWER.xlsx,
-      'X-1: .xlsx must open in the Excel viewer — flip OFFICE_VIEWER.xlsx to "renderer" when XlsxPreview lands',
-    ).toBe('renderer')
-  })
-})
-
 describe('XlsxPreview — bytes from the versioned download read (X-2, X-T16, ruling 1)', () => {
-  it('fetches (workspaceId, path, signal) via downloadLibraryFileVersioned; never the office-pdf route', async () => {
+  it('fetches (workspaceId, path, signal) via downloadLibraryFileVersioned', async () => {
     const spy = await downloadSpy()
     renderXlsx()
     await screen.findByTestId('office-preview-xlsx')
     expect(spy.mock.calls[0]?.[0]).toBe('ws-1')
     expect(spy.mock.calls[0]?.[1]).toBe('books/book.xlsx')
-    const apiMod = await api()
-    expect(vi.mocked(apiMod.fetchLibraryOfficePdf), 'AS-X1: no call to the office-pdf route').not.toHaveBeenCalled()
   })
 })
 

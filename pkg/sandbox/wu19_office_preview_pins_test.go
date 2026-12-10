@@ -13,6 +13,7 @@ import (
 )
 
 const wu19OfficeUpdateSwitch = "OMNIPUS_OFFICE_UPDATE_ENV_PINS"
+const wu19OfficeUpdateRevision = "OMNIPUS_OFFICE_UPDATE_ENV_PINS_REV"
 const wu19OfficePinFile = "tests/officepreview/closed-env-source-pins.json"
 const wu19OfficePinGuide = "tests/officepreview/CLOSED-ENV-PINS.md"
 
@@ -43,12 +44,12 @@ func wu19OfficePinScope() map[string][]string {
 		"pkg/preview/launcher/proc_windows.go":    nil,
 		"pkg/preview/launcher/watchdog_darwin.go": nil,
 		"pkg/preview/launcher/watchdog_other.go":  nil,
-		"pkg/preview/programs.go":                 {"protocolProgram", "protocolProgram.run", "protocolProgram.publishAndGo", "officeConversion", "officeConversion.run", "officeConversion.startOnce", "officeStartHooks", "existingFolders", "fileURL"},
-		"pkg/preview/confine.go":                  {"confinement", "spawnHooks", "converterStart", "testHookConverterStart", "testHookRendererStart", "spawnHooks.observedBy", "foldersAbove", "realRulePath"},
+		"pkg/preview/programs.go":                 {"protocolProgram", "protocolProgram.run", "protocolProgram.publishAndGo"},
+		"pkg/preview/confine.go":                  {"confinement", "spawnHooks", "converterStart", "testHookRendererStart", "spawnHooks.observedBy"},
 		"pkg/preview/confine_unix.go":             {"confinement.policy"},
-		"pkg/preview/confine_darwin.go":           {"officeFontFolders", "hooksFor"},
-		"pkg/preview/confine_linux.go":            {"linuxSystemReadExec", "officeFontFolders", "hooksFor"},
-		"pkg/preview/confine_windows.go":          {"officeFontFolders", "hooksFor"},
+		"pkg/preview/confine_darwin.go":           {"hooksFor"},
+		"pkg/preview/confine_linux.go":            {"linuxSystemReadExec", "hooksFor"},
+		"pkg/preview/confine_windows.go":          {"hooksFor"},
 		"pkg/sandbox/backend_darwin_seatbelt.go":  {"CurrentSeatbeltBackend", "currentSeatbeltBackend", "seatbeltDisableEnv", "seatbeltExecPath", "SeatbeltBackend.Available", "SeatbeltBackend.ApplyToCmd", "SeatbeltBackend.wrapUnderSandboxExec"},
 		"pkg/sandbox/hardened_exec_held.go":       {"StartLockedWithPolicyHeld"},
 		"pkg/app/app.go":                          {"Main", "runHiddenMode"},
@@ -183,12 +184,22 @@ func wu19OfficeMaybeUpdatePins(t *testing.T, p *wu19Inventory) {
 	if reason := p.officePreviewStartupEnvironment(); reason != "" {
 		t.Fatal(reason)
 	}
-	command := exec.Command("git", "rev-parse", "HEAD")
-	raw, err := command.Output()
-	if err != nil {
-		t.Fatalf("read source revision for explicit pin update: %v", err)
+	// A build runner has no .git folder, so the revision may be passed in
+	// (40 hex digits, taken from git rev-parse HEAD on the pod); without it
+	// the revision still comes from git as before.
+	if rev := os.Getenv(wu19OfficeUpdateRevision); rev != "" {
+		if len(rev) != 40 || strings.Trim(rev, "0123456789abcdef") != "" {
+			t.Fatalf("%s must be a 40-digit lower-case hex revision", wu19OfficeUpdateRevision)
+		}
+		pins.Reviewed = rev
+	} else {
+		command := exec.Command("git", "rev-parse", "HEAD")
+		raw, err := command.Output()
+		if err != nil {
+			t.Fatalf("read source revision for explicit pin update: %v", err)
+		}
+		pins.Reviewed = strings.TrimSpace(string(raw))
 	}
-	pins.Reviewed = strings.TrimSpace(string(raw))
 	encoded, err := json.MarshalIndent(pins, "", "  ")
 	if err != nil {
 		t.Fatal(err)

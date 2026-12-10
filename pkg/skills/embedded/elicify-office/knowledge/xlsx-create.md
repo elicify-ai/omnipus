@@ -32,7 +32,7 @@ new output and reopen it before delivery.
 recalculate or write results back. A formula saved by openpyxl has no stored result
 until a spreadsheet application opens and saves the file. Consequences:
 
-- Excel, LibreOffice and other calculating applications show the numbers when the
+- Excel and other calculating applications show the numbers when the
   file is opened. Programs that read only stored values (`openpyxl` with
   `data_only=True`, pandas, text extraction, some quick-look and phone viewers)
   show empty cells. `preview_document` calculates on open, so the preview shows

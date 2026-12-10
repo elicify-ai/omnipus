@@ -21,9 +21,6 @@ func componentFixture(t *testing.T, root string, kind Kind, trust string) Manife
 	t.Helper()
 	require.NoError(t, os.MkdirAll(root, 0700))
 	name := "omnipus-pdfium"
-	if kind == KindOffice {
-		name = "soffice"
-	}
 	data := []byte("fixture-program-not-launched")
 	require.NoError(t, os.WriteFile(filepath.Join(root, name), data, 0700))
 	sum := sha256.Sum256(data)
@@ -114,12 +111,12 @@ func TestComponentResolver_ExecutableSymlinkEscapeRefused(t *testing.T) {
 }
 
 // T-05: resolve verifies first; later size/mtime changes cause a re-hash.
-func TestComponentOffice_RehashesChangedExecutable(t *testing.T) {
+func TestComponentRenderer_RehashesChangedExecutable(t *testing.T) {
 	for _, change := range []string{"size", "mtime"} {
 		t.Run(change, func(t *testing.T) {
 			root := t.TempDir()
-			m := componentFixture(t, root, KindOffice, TrustPackaged)
-			c, problem := load(KindOffice, &m, root, "", "fixture")
+			m := componentFixture(t, root, KindPDFRenderer, TrustPackaged)
+			c, problem := load(KindPDFRenderer, &m, root, "fixture")
 			require.Nil(t, problem)
 			require.NotNil(t, c)
 			require.Nil(t, c.VerifyIfChanged())
@@ -137,7 +134,7 @@ func TestComponentOffice_RehashesChangedExecutable(t *testing.T) {
 			problem = c.VerifyIfChanged()
 			require.NotNil(t, problem)
 			require.Equal(t, StatusDamaged, problem.Status)
-			require.Equal(t, "soffice fingerprint mismatch", problem.Reason)
+			require.Equal(t, "omnipus-pdfium fingerprint mismatch", problem.Reason)
 		})
 	}
 }
