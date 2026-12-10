@@ -866,6 +866,9 @@ func (hcm *wsHandlerHandleChatMessage) applyMintTimeAutoApproveChoice(newSession
 	return false
 }
 
+// applyAutoApproveChoiceFn is a test seam only (#1604 Q2): mintSession calls the mint-time choice through it.
+var applyAutoApproveChoiceFn = (*wsHandlerHandleChatMessage).applyMintTimeAutoApproveChoice
+
 // recordSessionAndTranscript mints or resumes the session and persists the user transcript entry.
 func (hcm *wsHandlerHandleChatMessage) recordSessionAndTranscript() bool {
 	if hcm.store != nil {
@@ -951,7 +954,7 @@ func (hcm *wsHandlerHandleChatMessage) mintSession() bool {
 		}
 		logsafeWarn("ws: could not set session title/owner", "session_id", meta.ID, "error", err)
 	}
-	if hcm.applyMintTimeAutoApproveChoice(meta.ID) {
+	if applyAutoApproveChoiceFn(hcm, meta.ID) {
 		return true
 	}
 	if !hcm.firstMessage {
