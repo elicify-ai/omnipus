@@ -221,20 +221,37 @@ func packagedInterpreterRuns(name string, doc documentEnvLayer, rt environmentse
 	}
 	// Resolve the root through the sanctioned realpath layer (filesystem.go),
 	// not a direct filepath.EvalSymlinks — FR-034's chokepoint rule; the lint
-	// allowlist is not expanded. For a root that exists, the helper's first
-	// step is exactly EvalSymlinks(Clean(root)). Its walk-up fallback for a
-	// missing leaf must not apply here: the os.Stat must-exist check first
-	// keeps the original contract that a missing or dangling root answers no.
-	if _, statErr := os.Stat(packaged.Root); statErr != nil {
-		return false
-	}
+	// allowlist is not expanded. That helper rebuilds a missing path under
+	// its nearest existing parent, so its answer only counts once
+	// resolvedExistingRoot confirms, after the call, that it is a full
+	// resolution of a root that exists.
 	root, err := resolvePathAgainstExistingAncestor(packaged.Root)
-	if err != nil {
+	if err != nil || !resolvedExistingRoot(packaged.Root, root) {
 		return false
 	}
 	rel, err := filepath.Rel(root, runs)
 	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) &&
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolvedExistingRoot reports whether resolved, the realpath helper's
+// answer for root, is a full resolution of a root that exists. The helper
+// cleans ".." lexically and, for a missing path, rebuilds it under its
+// nearest existing parent; neither may count as a resolved root. Checked
+// after the helper ran, so a root removed while it was being resolved
+// answers no: root as given must exist now, resolved must exist now and not
+// be a symlink itself, and both must name the same directory. Any failure
+// answers no, keeping the fail-closed contract of a direct EvalSymlinks.
+func resolvedExistingRoot(root, resolved string) bool {
+	given, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	found, err := os.Lstat(resolved)
+	if err != nil || found.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return os.SameFile(given, found)
 }
 
 // documentRefusalNotice is a document-runtime refusal as a tool result may
