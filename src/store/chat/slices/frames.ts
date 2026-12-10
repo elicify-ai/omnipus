@@ -75,6 +75,47 @@ type FrameSlice = Pick<ChatStore, 'handleFrame'>
 type ToolCallResultFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'tool_call_result' }>
 type MessageStatusFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'message_status' }>
 type TokenFrameType = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'token' }>
+type ToolCallStartFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'tool_call_start' }>
+
+// The two helpers below are kept at module scope (not inlined in handleFrame)
+// so their bodies add nothing to handleFrame's/createFrameSlice's
+// grandfathered line budgets (scripts/budgets/functions.txt).
+
+// The running entry a tool_call_start records for its call.
+// R4 (fix round 2): a call replayed from saved history carries its source
+// record's provenance — savedFromHistory whenever the carrier names a history
+// origin (this frame exists because a record was persisted), savedAt only
+// when that origin carries the record's write time. A saved carrier without a
+// readable time anchors the finished window as already expired — never the
+// wall clock, never a neighbouring record's time. Live frames have no
+// history_origin and stay unmarked (first-observation anchor, as before). The
+// result frame only mutates fields, so the stamp survives it.
+function runningToolCallFromStart(frame: ToolCallStartFrame): SessionChatState['toolCalls'][string] {
+  const origin = frame.history_origin
+  return {
+    id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
+    ...(origin
+      ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
+      : {}),
+  }
+}
+
+// The live notice for a message-scoped refusal (see the C2 / N5 comments at
+// its call site in handleFrame's 'error' case): a coded refusal keeps the
+// assistant error card with its "Technical details" disclosure; an uncoded
+// one is the system/error notice it is saved and re-delivered as.
+function appendMessageScopedRefusal(
+  bucket: SessionChatState,
+  llmError: ReturnType<typeof readLLMErrorFromFrame>,
+  translatedMessage: string,
+  safeMessage: string,
+  errorEntryId: string | undefined,
+  errorDetail: string | undefined,
+): Partial<SessionChatState> {
+  return llmError
+    ? appendErrorNotice(bucket, translatedMessage, llmError, errorEntryId, errorDetail)
+    : appendSystemErrorNotice(bucket, safeMessage, errorEntryId)
+}
 
 // Both helpers below are kept at module scope (not inlined in handleFrame)
 // so their bodies don't count against handleFrame's/createFrameSlice's
@@ -1892,9 +1933,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // errorEntryId yet — the live frame carries no entry id).
             if (frameSessionId && frame.client_message_id && !frame.first_message_error) {
               const refusalSid = frameSessionId
-              withBucket(refusalSid, (b) => llmError
-                ? appendErrorNotice(b, translatedMessage, llmError, errorEntryId, errorDetail)
-                : appendSystemErrorNotice(b, safeMessage, errorEntryId))
+              withBucket(refusalSid, (b) => appendMessageScopedRefusal(b, llmError, translatedMessage, safeMessage, errorEntryId, errorDetail))
               logDiagnostic('chatMessageScopedRefusal', { sessionId: refusalSid })
               break
             }
@@ -2286,24 +2325,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                   draft.isStreaming = true
                 }
                 if (!existingTC || existingTC.status === 'running') {
-                  // R4 (fix round 2): a call replayed from saved history
-                  // carries its source record's provenance — savedFromHistory
-                  // whenever the carrier names a history origin (this frame
-                  // exists because a record was persisted), savedAt only when
-                  // that origin carries the record's write time. A saved
-                  // carrier without a readable time anchors the finished
-                  // window as already expired — never the wall clock, never a
-                  // neighbouring record's time. Live frames have no
-                  // history_origin and stay unmarked (first-observation
-                  // anchor, as before). The result frame only mutates fields,
-                  // so the stamp survives it.
-                  const origin = frame.history_origin
-                  draft.toolCalls[frame.call_id] = {
-                    id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
-                    ...(origin
-                      ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
-                      : {}),
-                  }
+                  // R4 (fix round 2): saved-history provenance — see runningToolCallFromStart.
+                  draft.toolCalls[frame.call_id] = runningToolCallFromStart(frame)
                 }
                 if (!orderHasCall && !alreadyBaked) draft.toolCallOrder.push(frame.call_id)
                 if (existingSnapshot === undefined && !alreadyBaked) {
