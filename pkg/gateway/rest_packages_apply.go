@@ -898,7 +898,7 @@ func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string)
 // journaled as rolling_back before the first reverse step (W7); when that
 // write fails nothing is undone now and start-up recovery does it (L-R).
 func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, leave *systools.LeaveResult) {
-	slog.Error("packages: import failed before the commit point; undoing it",
+	logsafeError("packages: import failed before the commit point; undoing it",
 		"staging_id", p.stagingID, "agent_ids", p.ids(), "error", cause)
 	u := &packageUndo{cause: cause}
 	if !p.kinds.empty() {
