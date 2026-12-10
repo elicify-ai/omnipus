@@ -1,0 +1,7 @@
+=== RUN   TestDelegateDescription_StopAllNamesTree
+    delegate_2181_test.go:97: tool description: stop_all sentence "stop_all to stop it and its helpers" does not say it stops the helper and every helper under it — FR-003 / spec US-1 AS-2 requires each stop_all mention to be followed by "and every helper under it"; a sentence offering stop_all to stop "it" alone is the advice that stopped 11 helpers on the live instance (spec §4 US-1)
+    delegate_2181_test.go:97: tool description: stop_all sentence "stop_all to stop it, or resume under the conditions above; otherwise start a new delegation)" does not say it stops the helper and every helper under it — FR-003 / spec US-1 AS-2 requires each stop_all mention to be followed by "and every helper under it"; a sentence offering stop_all to stop "it" alone is the advice that stopped 11 helpers on the live instance (spec §4 US-1)
+--- FAIL: TestDelegateDescription_StopAllNamesTree (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/tools	0.037s
+FAIL
