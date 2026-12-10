@@ -85,18 +85,25 @@ function listWrap(rowTestId: string) {
 /** Search of the committed settings match. Location search is set earlier. */
 function committedSettingsSearch(router: {
   state: { matches: ReadonlyArray<{ routeId: string; search: unknown }> }
-}): { tab?: string; provider?: string; model?: string } {
+}): { tab?: string; provider?: string; model?: string; focus?: string } {
   const match = router.state.matches.find((item) => item.routeId === '/_app/settings')
   const search = match?.search
   if (search === null || typeof search !== 'object') return {}
   const tab = Reflect.get(search, 'tab')
   const provider = Reflect.get(search, 'provider')
   const model = Reflect.get(search, 'model')
+  const focus = Reflect.get(search, 'focus')
   return {
     tab: typeof tab === 'string' ? tab : undefined,
     provider: typeof provider === 'string' ? provider : undefined,
     model: typeof model === 'string' ? model : undefined,
+    focus: typeof focus === 'string' ? focus : undefined,
   }
+}
+
+function historyField(state: unknown, name: string): unknown {
+  if (state === null || typeof state !== 'object') return undefined
+  return Reflect.get(state, name)
 }
 
 async function openPhone(
@@ -281,6 +288,85 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     })
     expect(router.state.isLoading).toBe(false)
     expect(contentEl(), 'a new prefill navigation must open Limits, not leave the row behind the list').not.toHaveClass('hidden')
+    expect(contentEl()).toHaveClass('block')
+    expect(listWrap('settings-nav-limits')).toHaveClass('hidden')
+    expect(screen.getByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Model overrides/ })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('textbox', { name: 'Override 1 provider' })).toHaveValue('openrouter')
+    expect(screen.getByRole('textbox', { name: 'Override 1 model' })).toHaveValue('acme/m1')
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
+    expect(transport.writes()).toEqual([])
+  })
+
+  it('a God Mode focus cleanup after Back stays on the list', async () => {
+    const waiting: Array<(value: Response) => void> = []
+    let hold = true
+    const { router } = await openPhone('/settings?tab=protection&focus=god-mode', (transport) => {
+      transport.on('GET', '/gateway/god-mode', () => {
+        if (!hold) return jsonG1({ enabled: false, persisted: false, available: true, supported: true })
+        return new Promise<Response>((resolve) => { waiting.push(resolve) })
+      })
+    })
+    expect(await screen.findByRole('heading', { name: 'Protection', level: 2 })).toBeInTheDocument()
+    expect(contentEl(), 'premise: the focus address opened Protection').not.toHaveClass('hidden')
+    expect(waiting.length, 'the focus cleanup must still be waiting on the God Mode read').toBeGreaterThan(0)
+    expect(committedSettingsSearch(router).focus, 'premise: focus is still in the address').toBe('god-mode')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(contentEl(), 'FR-008: Settings back shows the list').toHaveClass('hidden')
+
+    hold = false
+    await act(async () => {
+      for (const resolve of waiting.splice(0)) resolve(jsonG1({ enabled: false, persisted: false, available: true, supported: true }))
+    })
+    await waitFor(() => expect(committedSettingsSearch(router).focus, 'the one-shot focus cleanup must commit').toBeUndefined())
+    expect(committedSettingsSearch(router).tab).toBe('protection')
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'replacing the focus parameter must not reopen the dismissed section').toHaveClass('hidden')
+    expect(listWrap('settings-nav-protection'), 'the list stays shown').toHaveClass('block')
+  })
+
+  it('opening and closing Library after Back stays on the list', async () => {
+    const { router } = await openPhone('/settings')
+    await screen.findByTestId('provider-row-openrouter')
+    await userEvent.click(screen.getByTestId('settings-nav-providers'))
+    await waitFor(() => expect(committedSettingsSearch(router).tab).toBe('providers'))
+    expect(router.state.isLoading).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(contentEl(), 'premise: Settings back showed the list').toHaveClass('hidden')
+    const address = window.location.href
+
+    await act(async () => { window.history.pushState({ sidePanel: 'library' }, '') })
+    await waitFor(() => expect(historyField(router.history.location.state, 'sidePanel'), 'the Library entry must settle').toBe('library'))
+    expect(contentEl(), 'opening Library must not reopen the dismissed section').toHaveClass('hidden')
+    expect(window.location.href, 'the Library entry does not change the Settings address').toBe(address)
+
+    await act(async () => { window.history.back() })
+    await waitFor(() => expect(typeof historyField(router.history.location.state, '__TSR_key'), 'closing Library restores the Settings entry').toBe('string'))
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'closing Library must not reopen the dismissed section').toHaveClass('hidden')
+    expect(listWrap('settings-nav-providers')).toHaveClass('block')
+    expect(window.location.href).toBe(address)
+    expect(screen.getByTestId('settings-nav-providers')).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('a discarded overlong tab still opens a valid Limits prefill', async () => {
+    const longTab = 'p'.repeat(65)
+    const { router, transport } = await openPhone('/settings')
+    await screen.findByTestId('provider-row-openrouter')
+    expect(contentEl(), 'premise: the phone list shows first').toHaveClass('hidden')
+
+    await act(async () => {
+      router.history.push(`/settings?tab=${longTab}&provider=openrouter&model=acme%2Fm1`)
+    })
+    await waitFor(() => {
+      const search = committedSettingsSearch(router)
+      expect(search.provider, 'the valid prefill must commit').toBe('openrouter')
+      expect(search.model).toBe('acme/m1')
+      expect(search.tab, 'the route drops a tab longer than 64 characters').toBeUndefined()
+    })
+    expect(router.state.isLoading).toBe(false)
+    expect(contentEl(), 'a valid Limits prefill must open even when the tab is discarded').not.toHaveClass('hidden')
     expect(contentEl()).toHaveClass('block')
     expect(listWrap('settings-nav-limits')).toHaveClass('hidden')
     expect(screen.getByRole('heading', { name: 'Limits', level: 2 })).toBeInTheDocument()

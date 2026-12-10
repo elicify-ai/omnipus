@@ -175,20 +175,15 @@ function phoneAddressKey(
   return [sectionId, prefill?.provider ?? '', prefill?.model ?? ''].join('\u001f')
 }
 
-/** The router's id for one history entry. A push writes it before the load finishes. */
-function historyEntryId(state: unknown): string {
-  if (state === null || typeof state !== 'object') return ''
-  const named = Reflect.get(state, '__TSR_key')
-  if (typeof named === 'string' && named.length > 0) return named
-  const key = Reflect.get(state, 'key')
-  return typeof key === 'string' ? key : ''
-}
-
-/** The section named by a location search, if that search has already been parsed. */
+/**
+ * The section named by a location search, after the route's own rule
+ * (`settingsSearchSchema`: a tab longer than 64 characters is discarded).
+ * A raw value the route will not keep is not a different section.
+ */
 function searchTab(search: unknown): string | undefined {
   if (search === null || typeof search !== 'object') return undefined
   const tab = Reflect.get(search, 'tab')
-  return typeof tab === 'string' ? tab : undefined
+  return typeof tab === 'string' && tab.length <= 64 ? tab : undefined
 }
 
 export function SettingsScreen({
@@ -365,17 +360,15 @@ export function SettingsScreen({
     requestedTab !== undefined || !!prefillOverride || !!focusGodMode || !!targetRow,
   )
   // Back does not remove ?tab= (FR-002: the list still marks the section just
-  // left). The effect below opens the section when a tab or prefill is set.
-  // Remember the history entry Back interrupted, including one whose tab has
-  // not committed yet, so only that entry stays on the list. A later entry
-  // opens the section even when it names the same section and prefill.
-  // The location id and tab move at the start of a load; the rendered tab
-  // (requestedTab) moves when that load commits. Opening while those two
-  // disagree would treat the previous section as the new one.
-  const navigationId = useLocation({ select: (location) => historyEntryId(location.state) })
+  // left). Remember the router history index Back interrupted, including one
+  // whose tab has not committed yet. A replace keeps that index, so cleaning
+  // a one-shot parameter does not reopen the section. A later index, or a
+  // different section or prefill, does. A history state with no router index
+  // (the Library panel) is not a Settings navigation.
+  const navigationIndex = useLocation({ select: (location) => routerIndex(location.state) })
   const locationTab = useLocation({ select: (location) => searchTab(location.search) })
   const locationIsSettings = useLocation({ select: (location) => location.pathname === '/settings' })
-  const phoneBackAddress = useRef<{ id: string; sectionKey: string } | null>(null)
+  const phoneBackAddress = useRef<{ index: number; sectionKey: string } | null>(null)
 
   // ── Row jump (FR-075) ──────────────────────────────────────────────────
   // A search result or a `?row=` link names one setting row. Once the
@@ -437,15 +430,16 @@ export function SettingsScreen({
     }
   }, [section, targetRow, rowJump, phoneShowsSection, router])
   useEffect(() => {
+    if (navigationIndex === undefined) return
     const sectionKey = phoneAddressKey(section, prefillOverride)
     const dismissed = phoneBackAddress.current
-    if (dismissed !== null && dismissed.id === navigationId && dismissed.sectionKey === sectionKey) return
+    if (dismissed !== null && dismissed.index === navigationIndex && dismissed.sectionKey === sectionKey) return
     phoneBackAddress.current = null
-    // A settings navigation can publish its address before the rendered tab
-    // catches up. A screen mounted outside that route has no such address.
+    // The location tab can move before the rendered tab catches up. Compared
+    // after the route's 64-character rule, so a discarded tab is not a stall.
     if (locationIsSettings && locationTab !== requestedTab) return
     if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
-  }, [navigationId, locationIsSettings, locationTab, requestedTab, section, prefillOverride])
+  }, [navigationIndex, locationIsSettings, locationTab, requestedTab, section, prefillOverride])
 
   // ── Search (FR-006/FR-007) ─────────────────────────────────────────────
   const [query, setQuery] = useState('')
@@ -496,11 +490,11 @@ export function SettingsScreen({
   const [bodyKey, setBodyKey] = useState(0)
   const phoneBackRef = useRef<HTMLButtonElement>(null)
   const showPhoneList = useCallback(() => {
-    // history.location is already the entry this Back interrupted, even while
-    // its tab is still loading. The rendered navigation id can still be the
-    // previous entry until that load commits.
-    phoneBackAddress.current = {
-      id: historyEntryId(router.history.location.state),
+    // history.location already has this entry's index, even while its tab is
+    // still loading. A replace later keeps the same index.
+    const index = routerIndex(router.history.location.state)
+    phoneBackAddress.current = index === undefined ? null : {
+      index,
       sectionKey: phoneAddressKey(section, prefillOverride),
     }
     setPhoneShowsSection(false)

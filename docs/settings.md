@@ -10,9 +10,9 @@ Settings has 12 sections in three groups, listed down the left side (on a phone,
 - **Security**: Protection, Sandbox & network, Keys & secrets, Programs
 - **System**: Gateway, Data & retention, About
 
-The open section is part of the address (`/settings?tab=gateway`), so a reload or a shared link opens the same section, and Back and Forward move between sections.
+A section link, such as `/settings?tab=gateway`, names the section in the address, so reloading or sharing that link opens the same section. The browser's **Back** and **Forward** buttons revisit browsing-history entries; they need not select a different section.
 
-On a phone, the **Settings** button above a section returns to the list. The section you just left stays highlighted, and it stays in the address, so a reload or a shared link opens that section rather than the list. Tap any section, including the highlighted one, to open it. The browser's Back and Forward buttons are ordinary navigation between addresses.
+On a phone, the **Settings** button above a section returns to the list, after the leave question if you have unsaved changes. The section you just left stays highlighted. The button leaves the address unchanged: an address that names a section reopens it when reloaded or shared; a plain `/settings` address opens the list on a phone. Tap any section, including the highlighted one, to open it. Returning to the list adds no history entry. The browser's **Back** and **Forward** buttons move through browsing history, subject to the leave question below.
 
 **Search settings** finds indexed settings by name. For example, Verbose chat is under Profile → Chat display. Searching for web search, tool permissions or skill trust shows that they moved to Skills & Tools, with a link there. Choosing an indexed row opens its section, scrolls to that setting and highlights it with a short flash (with reduced motion turned on, it is marked without the flash). A link can do the same with `row`, for example `/settings?tab=gateway&row=port`.
 
@@ -68,7 +68,7 @@ See [tool permissions](tools.md) for what agents may do and [security](security.
 
 ## How to connect a model provider
 
-1. Open Settings from the sidebar's user menu. The Providers tab opens first.
+1. Open Settings from the sidebar's user menu. On a phone, tap **Providers** in the section list. On a wider screen, Providers opens by default.
 2. Click **Connect a provider**. Search the catalog or browse it by company. Your recently connected providers sit under **Recent**, and the full list under **All providers**; both start closed, so open them to browse. The [providers and models](providers-and-models.md) page explains the choices without duplicating the live list.
 3. Pick a provider and one of its available variants: API, coding plan, or account sign-in.
 4. If the variant wants an API key, paste the key and click **Connect**. The row appears with its status.
