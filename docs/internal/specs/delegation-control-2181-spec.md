@@ -170,7 +170,17 @@ A plan or task helper runs unattended. Today a tool call whose policy is Ask is 
 **Why this priority**: work fails with no way for the person to let it continue.
 **Independent Test**: TBD with the design.
 
-**Acceptance Scenarios**: TBD after the Chief Architect's design (where the approval shows, how the helper waits, what happens when nobody answers). No scenario in this draft assumes the earlier option A (refuse at once and only name the rule).
+**Context and options (pending founder answer; no design choice in this spec yet):**
+
+- Chief Architect proposal, option A (page "2181 B4 approvals from helpers of plans and tasks", https://elicify-pod-docs.fly.storage.tigris.dev/d/Z8U8bHSbQMtBXoDMNWw3jx_b/2181-B4-approvals-from-helpers-of-plans-and-tasks.html, 10 Dec 2026): a run that a person started asks for approval in that run's own chat, and #1604's "needs you" pop-up links to it; scheduled routines, heartbeats and checks still refuse at once. The spec author has not read the page itself; the summary is the lead's. **Pending founder answer.**
+- Facts verified by the Team B lead at `f3b441f5` (relayed 10 Dec 2026; not re-checked by the spec author):
+  - Task run records store their kind `manual` or `scheduled` (`pkg/task/run_store.go`, lines 39-42 and 165).
+  - A manual "Run now" is made unattended on purpose (`pkg/agent/task_executor.go`, lines 1548-1555; #1263 R5).
+  - `pkg/agent/turn_attendance.go::classifySessionChain` knows only the root origin kind.
+  - No "started by a person" mark was found for plan runs.
+- Consequence for any option that separates "started by a person" from "scheduled": plan runs would need such a mark first, and the manual task path would reverse #1263 R5. Both are design points for the Chief Architect and the founder, not decided here.
+
+**Acceptance Scenarios**: TBD after the founder answers and the Chief Architect's design (where the approval shows, how the helper waits, what happens when nobody answers). No scenario in this draft assumes the earlier option A (refuse at once and only name the rule).
 
 ---
 
@@ -200,16 +210,31 @@ A plan or task helper runs unattended. Today a tool call whose policy is Ask is 
 
 **Hold (PM 18:56Z 10 Dec 2026, relayed by the Team B lead):** B9 and its contract part are on hold until the founder answers; B9 is proven first with a reproduction test. The contract below was drafted and generated, but is committed **only** on the separate local branch `teamb/2181-b9-contract` (branched from this spec's commit), not on `teamb/2181-delegation`. No other item of this spec changes a contract (B4's possible contract need is unknown until the Chief Architect's design).
 
+Generation receipt (draft contract, branch `teamb/2181-b9-contract`, commit `e050831ff`): `make gen-contracts` with oapi-codegen v2.7.0 on runner-b exit 0; second generation identical to the first (`diff -r` empty), `lint-wire-types` OK, `tsc -b --noEmit` exit 0; `go build -tags goolm,stdjson` of `pkg/api` and `pkg/gateway` exit 0; `npm run typecheck` exit 0. The literal `make verify-contracts` exits 2 on the runner only because its last step (`git diff`) needs a `.git` the runner copy does not have. Logs: `/workspace/scratch/2181-delegation/out-2181-gen/`.
+
 ### 5.0 B9 reproduction test (first step; build only if it shows the harm)
 
-Goal: show, with today's code, that a parent cannot tell a helper that is busy inside a long tool call from one that is stuck.
+**Founder, 17:47Z 10 Dec 2026 (relayed by the Team B lead): "yes reproduction first".** B9 stays on hold until a reproduction shows a lead misjudging a busy helper.
+
+What `peek` returns today (`pkg/tools/delegate_status.go::executePeek`, lines 611-669 at `f3b441f5`): the helper's state plus its own last `message_parent` progress text/percentage and checkpoint summary. No running tool and no start time.
+
+Goal: show, with today's code, that a lead cannot tell a helper that is busy inside a long tool call from one that is stuck.
 
 - **Name**: `TestDelegateStatus_LongToolCall_GivesNoSignOfRunningTool_Repro2181B9` in `pkg/tools/` (new file `delegate_status_b9_repro_test.go`; one writer: the test author, not the developer — R3).
 - **Harness**: the existing `pkg/tools/delegate_status_quiet_test.go` helpers (`newADR053TestTool`, `fixedProgressReader`, `fakeTranscriptStore`, `SetClock`), so no product code changes.
-- **Given** a running native helper (lifecycle record `running`, created 30 s ago) whose transcript holds one assistant entry for this task (`ParentSpawnCallID` = the spawn call id) with empty text and one tool call `bash` (`sleep 600`) that has no result yet, and a progress reader that reports nothing (the arguments finished streaming, so the live-argument progress is empty).
-- **When** the parent calls `delegate status` twice, 60 s apart on the fake clock, and `delegate peek` once.
-- **Then (today's behaviour the test pins)**: both `status` answers carry the quiet note ("no live tool-call activity recorded") and neither contains `bash` or any duration of the tool; the two answers differ at most in elapsed time; `peek` has no field naming the tool.
+- **Given** a running native helper (lifecycle record `running`, created 30 s ago) inside a long tool call: its transcript holds one assistant entry for this task (`ParentSpawnCallID` = the spawn call id) with empty text and one tool call `bash` (`sleep 600`) that has no result yet; the helper sent **no** `message_parent` progress or checkpoint note; the progress reader reports nothing (the arguments finished streaming).
+- **And** a second, hung helper (same record shape, no tool call, no note) as the control.
+- **When** the lead calls `delegate peek` once and `delegate status` twice, 60 s apart on the fake clock, for each helper.
+- **Then (today's behaviour the test pins)**: for the busy helper, `peek` shows only `state: running` (no progress, no checkpoint, nothing naming the tool) and both `status` answers carry only "running" plus the quiet note ("no live tool-call activity recorded"), never `bash` or a tool duration; and the busy helper's answers equal the hung helper's answers apart from ids and elapsed time — indistinguishable.
 - **Reading the result**: if the test passes on release `f3b441f5`, the harm is shown (the only signal is a quiet note identical to a stuck helper) and B9 is ready for the founder's build decision. If it fails because today's output already names the tool, B9 shrinks or closes with that test as evidence.
+- **Options for B9 if the harm is shown** (cheapest first; the founder decides):
+
+| Option | What | Cost | Contract |
+|---|---|---|---|
+| **0 (cheapest)** | Helper instruction text only: a helper sends a `message_parent` progress note before any long tool call (for example "running the test suite, about 10 minutes"). `peek` and `status` already show that note. | Prompt/tool text in the helper's instructions; no Go change | none |
+| A | `current_tool {name, started_at}` on status and peek (Chief Architect shape, §5.1 to §5.3) | Backend reader + tests | `DelegateCurrentTool` (drafted on `teamb/2181-b9-contract`) |
+
+  Option 0 relies on the model following an instruction, so it can still miss a call the helper did not expect to be long; option A is mechanical. The reproduction test applies to both: after option 0 the busy helper's `peek` would show the note (if the helper complied); after option A it would show the tool.
 - **Not written this round**: the brief allowed it "only if quick"; it needs a transcript fixture with an unanswered tool call and a runner run, so it is described here and left to the test author. ❓
 
 
