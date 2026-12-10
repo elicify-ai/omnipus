@@ -152,7 +152,7 @@ The gateway records this choice before dispatching the new session's first turn.
 | session_id | string | yes | Non-empty ID of an existing session known to the gateway |
 | auto_approve | boolean or null | yes | `true` turns Auto on for this chat; `false` turns it off; `null` clears the choice so the chat follows the current global default and future changes to it. Omission is invalid. |
 
-A valid request receives `session_mode_updated` with the resolved per-session setting. A malformed request or unknown session receives an `error` frame instead. The per-chat choice is held in the session-mode store, not written to `config.json`, and does not survive a server restart.
+A valid request receives `session_mode_updated` with the resolved per-session setting. A malformed request or unknown session receives an `error` frame instead. The per-chat choice is held in the session-mode store, not written to `config.json`. An OFF choice (`false`) is also kept in the chat's own saved data, so it survives a server restart and the idle close of the chat; an ON choice (`true`) does not, and after a restart the chat follows the global default again. `null` removes a kept OFF.
 
 **Schema**: `contracts/asyncapi.yaml::SessionModeUpdateFrame`
 **Producer**: Chat store's `sendSessionModeUpdate` action in `src/store/chat/slices/outbound-responses.ts`

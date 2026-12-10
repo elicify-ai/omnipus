@@ -21,6 +21,10 @@ Status: RED tests written, no product code yet. Source: founder decision 10 Dec 
 | B11 | OFF is requested for a chat with no `meta.json`, or the write fails | The setter returns an error and the in-memory store does not claim an OFF that was not kept. |
 | B12 | The WS frame `session_mode_update`, or the first message that creates a chat (`auto_approve` on the MessageFrame), sets the choice | Both go through `applySessionModeChoice`, which now persists. For the first-message path the chat's `meta.json` must exist before the choice is applied (developer to check the order in `recordSessionAndTranscript`). |
 | B13 | A chat is closed after 30 minutes idle (`CloseSession`) and later reopened | A stored OFF is kept: the chat is still OFF and an ask tool call prompts even with the global default ON. A per-chat ON still ends with the close (back to the global default). |
+| B14 | (S-3, for the lead to confirm) A chat whose meta.json cannot be parsed exists at boot, and its stored OFF cannot be read | The chat must never silently run on the global default ON. Smallest fix (CA note): log loudly with chat id and error and treat that one chat as OFF; no repair or rewrite of the file; the whole startup does not fail for it. FOUND: today the boot conversion step already refuses to start the loop for such a chat (unreadable metadata; refusing cutover), so the per-chat OFF branch is not reachable; the test accepts either outcome. |
+| B15 | (S-4) Idle close of a chat whose meta.json cannot be read (not does-not-exist) | The in-memory value is kept (never loosened) and an error is logged. A chat with no meta at all is cleared as before. |
+| B16 | (S-1 boot half) The boot restore cannot list the stored OFF chats | The loop does not start. Not testable without a seam (see Round 2 tests). |
+| B17 | (S-1) A set-OFF overlaps the idle close of the same chat | Never end with OFF on disk and no value in memory. Needs one lock around check-and-act in both functions, or an equivalent. S-2 (two concurrent toggles) stays a note, no test. |
 
 ## Non-behaviours
 
@@ -63,6 +67,12 @@ Documentation: the user-facing page for the Auto-approve switch under `docs/` (o
 | B11 | `TestPersistAutoApprove_A7_UnknownChatOffIsAnError` | same | yes |
 | B12 | `TestSessionModePersist_G1_WSPathWritesAndClearsMetaJSON` | `pkg/gateway/ws_session_mode_persist_test.go` | yes: nothing is written |
 | B13 | `TestPersistAutoApprove_A8_IdleCloseKeepsStoredOff`, `TestPersistAutoApprove_A9_IdleCloseEndsOn` | `pkg/agent/sessionmode_persist_test.go` | A8/A9 written after the developer changed `CloseSession`; expected green. A8 goes red if `CloseSession` clears the stored OFF again |
+| B14 | `TestPersistAutoApprove_R2_1_UnparseableMetaFailsClosedForThatChatOnly` | `pkg/agent/sessionmode_persist_round2_test.go` | passes today (boot refuses); goes red if boot starts with that chat ON |
+| B15 | `TestPersistAutoApprove_R2_2_IdleCloseWithUnreadableMetaKeepsMemory` | same | passes today; guards the developer branch |
+| B16 | `TestPersistAutoApprove_R2_3_BootFailsWhenRestoreErrors` | same | passes; goes red if the restore error is swallowed (mutation-checked); uses seam listStoredAutoApproveOff |
+| B17 | `TestPersistAutoApprove_R2_4_SetOffRacingIdleCloseNeverLosesOff` | same | stress only, cannot prove the race (passed before and after the mutex); the fix is read from code |
+| G2 | `TestSessionModePersist_G2_FailedSaveOnFrame_ErrorFrameNoAuditMemoryUnchanged` | `pkg/gateway/ws_session_mode_persist_round2_test.go` | passes today (read-only chat folder, non-root only) |
+| G3 | `TestSessionModePersist_G3_FailedSaveOnFirstMessage_MessageRefused` | same | passes today; drives the mint-time step directly |
 
 Commands (targeted, on the runner):
 

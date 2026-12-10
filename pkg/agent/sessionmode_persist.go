@@ -13,10 +13,28 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
+
+// sessionAutoApproveMu makes each per-chat Auto-approve change one step: a
+// set (disk write, then memory) and the session-end cleanup (read the stored
+// OFF, then keep or clear memory) never interleave, so an idle close cannot
+// clear an OFF saved between its read and its clear (#1604 Q2, S-1; also two
+// overlapping toggles, S-2). Taken before any session-store lock, never while
+// holding one.
+var sessionAutoApproveMu sync.Mutex
+
+// listStoredAutoApproveOff lists the chats whose meta.json keeps an OFF. A
+// package variable only so a test can make the boot restore fail (B16);
+// production always uses the store's own listing.
+var listStoredAutoApproveOff = func(store *session.UnifiedStore) ([]*session.UnifiedMeta, error) {
+	return store.ListSessionsFiltered(func(m *session.UnifiedMeta) bool {
+		return m.AutoApproveOff
+	})
+}
 
 // SetSessionAutoApprove sets sessionID's per-chat Auto-approve modifier and
 // keeps the stored OFF in step with it: nil clears the modifier, &true sets
@@ -33,6 +51,8 @@ func (al *AgentLoop) SetSessionAutoApprove(sessionID string, autoApprove *bool) 
 	if sessionID == "" {
 		return errors.New("set per-chat auto-approve: empty session id")
 	}
+	sessionAutoApproveMu.Lock()
+	defer sessionAutoApproveMu.Unlock()
 	store := al.sharedSessionStore
 	if autoApprove != nil && !*autoApprove {
 		if store == nil {
@@ -89,9 +109,7 @@ func (al *AgentLoop) restorePersistedAutoApproveOff() error {
 	if al.sharedSessionStore == nil {
 		return nil
 	}
-	offs, err := al.sharedSessionStore.ListSessionsFiltered(func(m *session.UnifiedMeta) bool {
-		return m.AutoApproveOff
-	})
+	offs, err := listStoredAutoApproveOff(al.sharedSessionStore)
 	if err != nil {
 		return fmt.Errorf("restore per-chat auto-approve OFF: %w", err)
 	}
@@ -110,6 +128,8 @@ func (al *AgentLoop) restorePersistedAutoApproveOff() error {
 // loosened) and the failure is logged, since CloseSession has no caller to
 // return an error to.
 func (al *AgentLoop) endSessionAutoApprove(sessionID string) {
+	sessionAutoApproveMu.Lock()
+	defer sessionAutoApproveMu.Unlock()
 	if al.sharedSessionStore != nil && sessionID != "" {
 		meta, err := al.sharedSessionStore.GetMeta(sessionID)
 		switch {
