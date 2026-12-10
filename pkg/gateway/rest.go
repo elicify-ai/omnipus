@@ -1039,7 +1039,7 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	}
 	// Common to both modes: validating a token and logging out never depend
 	// on how the caller signed in.
-	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withAuth(withRateLimit(validateLimiter, rae.a.HandleValidateToken)))
+	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withFailedValidateLimit(validateLimiter, rae.a.HandleValidateToken))
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/logout", rae.a.withAuth(rae.a.HandleLogout))
 
 	// Integrations provider-picker — search + voice-input providers (Spec-6
