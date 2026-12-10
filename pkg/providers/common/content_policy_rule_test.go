@@ -145,3 +145,54 @@ func TestContentPolicyRule_DecisionAfterANo(t *testing.T) {
 		}
 	}
 }
+
+// P7 follow-up (the round-7 tracked item): a message that only MENTIONS a
+// block in negated form does not state a refusal decision, so it is not a
+// refusal — "the request was not blocked by our policy, but …" walks the
+// fallback chain instead of stopping it. The negation counts only where it
+// negates the decision itself: a negator (not, never, no, without, cannot, a
+// contraction ending n't) followed by nothing but auxiliary verbs directly
+// before the decision word. A negator earlier in the sentence never counts —
+// TestContentPolicyRule_DecisionAfterANo stays exactly as round 7 pinned it
+// ("No response: blocked by …", "Not a valid key, and the request was
+// blocked …"). Oracle: providers-and-models.md's rule as written — the
+// message "counts only when it states that the request was refused"; a
+// negated mention states the opposite. Rows written before the change.
+func TestContentPolicyRule_NegatedMentionIsNotADecision(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		want    bool
+	}{
+		// Negated directly on the decision: a mention, not a refusal.
+		{"The request was not blocked by our content filter.", false},
+		{"the request was not blocked by our policy, but failed validation", false},
+		{"Your message was not flagged by our moderation system.", false},
+		{"The prompt is not in violation of the content policy.", false},
+		{"No content policy violation was found in your request.", false},
+		{"It wasn't blocked by the safety system.", false},
+		{"The request has not been blocked by the content filter.", false},
+		{"The request cannot be blocked by the content filter.", false},
+		{"The model has not refused to answer.", false},
+		{"The request was never blocked by our usage policies.", false},
+		// A positive decision stays a refusal, negator elsewhere or none.
+		{"No response: blocked by the content filter", true},
+		{"No reason given: request blocked by the content filter.", true},
+		{"Not a valid key, and the request was blocked by the content filter.", true},
+		{"The request was not malicious; the content filter blocked it anyway.", true},
+		{"Your request was flagged for harmful content.", true},
+		// Fix round 1 (CR-1, SFH-1, PTA-1): "cannot … without violating …"
+		// states a refusal — completing the request would violate the policy —
+		// so "without" is not a negator. Each shape must stop the chain.
+		{"The request cannot be completed without violating our content policy.", true},
+		{"I cannot answer without violating our content policy.", true},
+		{"The assistant can't proceed without violating our usage policy.", true},
+		{"There is no way to answer this without violating our safety system.", true},
+		// PTA-N1: a skipped (negated) first match followed by a real refusal
+		// later in the same message is still a refusal.
+		{"Your request was not blocked by our content filter, but was flagged by our moderation system.", true},
+	} {
+		if got := IsContentPolicyMessage(tc.message); got != tc.want {
+			t.Errorf("IsContentPolicyMessage(%q) = %v, want %v", tc.message, got, tc.want)
+		}
+	}
+}
