@@ -523,14 +523,18 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 
 	// The document probe is an immutable first-party command; it names no
 	// path and finds its manifest from its own install location (P8 H1).
-	// The exemption matches only the exact published argv (founder Q28 A);
-	// any retyped variant takes the ordinary path. Its filesystem access
-	// is still confined by the per-turn kernel policy augmented below, and it
-	// is exempt from the ADR-092 D1/D3/D7/D8 machinery for the same reason it
-	// is exempt from guardCommand below: it is a fixed, non-attacker-
-	// influenced, system-triggered command, not a candidate for an
-	// escalation prompt.
-	isDocumentProbe := t.documentRuntime != nil && command == strings.Join(documentruntime.ProbeArgv(*t.documentRuntime), " ")
+	// The exemption matches only the exact published argv (founder Q28 A),
+	// and only when the packaged document Python is the interpreter this
+	// call's child will actually run (founder Q29 A): see
+	// documentProbeExemption. Any other case — a retyped variant, no
+	// packaged interpreter, or one refused for this call — takes the
+	// ordinary path. Its filesystem access is still confined by the per-turn
+	// kernel policy augmented below, and it is exempt from the ADR-092
+	// D1/D3/D7/D8 machinery for the same reason it is exempt from
+	// guardCommand below: it is a fixed, non-attacker-influenced,
+	// system-triggered command running a write-protected interpreter, not a
+	// candidate for an escalation prompt.
+	isDocumentProbe, probeLayers := t.documentProbeExemption(ctx, command, baseDir)
 
 	// ADR-092 D1/D3/D7/D8: resolve the effective shell mode, evaluate the
 	// unified operator rule engine (every mode), and — Auto mode only — run
@@ -598,8 +602,14 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// their allowances can ride INTO the denial — normal mode through
 	// turnKernelPolicy, the God floor through ResolveLimits — never appended
 	// to a finished one.
-	docLayer := t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), perm.grants())
-	rtLayer, rtErr := runtimeEnvTurn(baseDir)
+	//
+	// An exempt probe keeps the very layers its exemption was decided from,
+	// so the child runs the interpreter that decision found.
+	docLayer, rtLayer, rtErr := probeLayers.doc, probeLayers.rt, probeLayers.rtErr
+	if !isDocumentProbe {
+		docLayer = t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), perm.grants())
+		rtLayer, rtErr = runtimeEnvTurn(baseDir)
+	}
 	// Truthful readiness reporting: a broken optional layer never blocks the
 	// command, but it is never silent either (coordinator ruling). The doc
 	// notice covers the managed document runtime; the runtime notice covers

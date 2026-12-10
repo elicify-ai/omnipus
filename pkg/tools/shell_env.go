@@ -64,6 +64,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
 
 // documentCacheDirName is the per-turn writable cache directory the managed
@@ -165,6 +166,66 @@ func (t *ExecTool) packagedWriterCheck(ctx context.Context, doc documentEnvLayer
 		doc.notice = joinNotice(doc.notice, documentRefusalNotice(preview.DocumentRuntimeRefusalText(problem)))
 	}
 	return doc
+}
+
+// runLayers are one run call's resolved runtime layers: the document layer
+// after this call's writer check, and the generic runtime layer.
+type runLayers struct {
+	doc   documentEnvLayer
+	rt    environmentsetup.RuntimeEnv
+	rtErr error
+}
+
+// documentProbeExemption decides whether command is the exempt document
+// probe (founder Q28 A + Q29 A): the exact published argv, AND the packaged
+// document Python is the interpreter this call's child will run. It returns
+// the layers the decision was made from; an exempt call must run with them.
+// Grants are nil here exactly as for the later run, because an exempt call
+// skips the permission step that would produce any.
+func (t *ExecTool) documentProbeExemption(ctx context.Context, command, baseDir string) (bool, runLayers) {
+	if t.documentRuntime == nil {
+		return false, runLayers{}
+	}
+	argv := documentruntime.ProbeArgv(*t.documentRuntime)
+	if command != strings.Join(argv, " ") {
+		return false, runLayers{}
+	}
+	layers := runLayers{doc: t.packagedWriterCheck(ctx, t.documentEnvTurn(baseDir), nil)}
+	layers.rt, layers.rtErr = runtimeEnvTurn(baseDir)
+	return packagedInterpreterRuns(argv[0], layers.doc, layers.rt), layers
+}
+
+// packagedInterpreterRuns reports whether the child's PATH, composed from
+// these layers exactly as the run composes it, resolves name to the packaged
+// component's own interpreter: the same executable a lookup in the packaged
+// bin alone finds, inside the component root. A runtime that is not ready,
+// not selected, or refused by this call's writer check (Packaged cleared)
+// never qualifies, and neither does an interpreter found anywhere else on
+// PATH. Every lookup failure answers no, so the command takes the normal path.
+func packagedInterpreterRuns(name string, doc documentEnvLayer, rt environmentsetup.RuntimeEnv) bool {
+	packaged := doc.layout.Packaged
+	if !doc.ok || packaged.IsZero() {
+		return false
+	}
+	childPATH, ok := envValue(composeExecutionEnv(nil, doc, rt), "PATH")
+	if !ok {
+		return false
+	}
+	runs, err := shellrule.ResolveBinary(name, childPATH)
+	if err != nil {
+		return false
+	}
+	own, err := shellrule.ResolveBinary(name, packaged.Bin)
+	if err != nil || own != runs {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(packaged.Root)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(root, runs)
+	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) &&
+		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // documentRefusalNotice is a document-runtime refusal as a tool result may
