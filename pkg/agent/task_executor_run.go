@@ -707,6 +707,7 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(agent, opts, al.newTurnEventScope(agent.ID, sessionKey))
 	if out != nil {
+		out.ts = ts
 		// A person's Stop claims the cancel on this turn; a steer delivery
 		// interrupts only the CLI run. Read after the run, so it is exact.
 		defer func() { out.stopped = ts.cancelFired.Load() || ts.hardAbortRequested() }()
@@ -722,6 +723,9 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	// FIX 5: register for the run's duration — see this function's doc
 	// comment for the full reachability analysis.
 	al.registerActiveTurn(ts)
+	if hook := taskExternalTurnStarted; hook != nil {
+		hook(ts, resume)
+	}
 	// FINAL-GATE FIX (2026-07-13, cancel audit-trail gap): FIX 5 registered
 	// this turnState so a RequestCancel could reach and ClaimCancel it, but
 	// nothing on this path ever called ts.Finish — the ONE place that fires
@@ -825,11 +829,23 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	return result.ForLLM, nil
 }
 
+// taskExternalTurnStarted is a test seam and is nil in production. When a
+// test sets it, runTaskExternalCLIOnce calls it with each invocation's turn
+// right after the turn is registered and before the CLI run starts: resume is
+// false for the first invocation and true for every continuation after a
+// steer. A test of a steered task run uses it to watch every invocation,
+// including one that a steer continuation supersedes. Set it before the run
+// starts and clear it in t.Cleanup; it is read without a lock.
+var taskExternalTurnStarted func(ts *turnState, resume bool)
+
 // taskExternalOutcome reports how one external-CLI task invocation ended.
 type taskExternalOutcome struct {
 	// stopped is true when a person's Stop claimed the turn (as opposed to a
 	// steer delivery interrupting the CLI run so it can be resumed).
 	stopped bool
+	// ts is this invocation's turn, whose live view the task turn ends with
+	// one done (#1994).
+	ts *turnState
 }
 
 // processTaskDirectExternalCLI runs a task assigned to a subagent_3p
@@ -844,7 +860,7 @@ func (al *AgentLoop) processTaskDirectExternalCLI(
 	liveAgent *AgentInstance,
 	prompt, sessionKey, taskChatID string,
 	delegationDepth int,
-) (string, error) {
+) (resp string, err error) {
 	// N6: a task's external-CLI episode ends when this function returns (the
 	// run has exited and any steer continuation has been consumed), so release
 	// the retained driver — and with it the last prompt and the environment
@@ -852,7 +868,14 @@ func (al *AgentLoop) processTaskDirectExternalCLI(
 	// keeps it (the release re-checks the scope).
 	defer al.releaseExternalRunIfIdle(taskChatID)
 	var out taskExternalOutcome
-	resp, err := al.runTaskExternalCLIOnce(ctx, liveAgent, prompt, sessionKey, taskChatID, delegationDepth, false, &out)
+	// #1994: end the task chat's live view with one done once the turn's
+	// last CLI invocation is known (a superseded one never sends its own).
+	defer func() {
+		if liveErr := al.endTaskExternalLiveView(ctx, out.ts, err); liveErr != nil {
+			err = errors.Join(err, fmt.Errorf("processTaskDirect: external-cli done frame: %w", liveErr))
+		}
+	}()
+	resp, err = al.runTaskExternalCLIOnce(ctx, liveAgent, prompt, sessionKey, taskChatID, delegationDepth, false, &out)
 	for ctx.Err() == nil && !out.stopped && al.takeExternalSteerInterrupt(taskChatID) {
 		resumed := false
 		var nextResp string

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -124,6 +125,15 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	if msg.ProgressNotice {
 		return nil
 	}
+	// A chat system entry the producer already saved (#2043 HO-14: the
+	// redirect's "Stopped. Your instruction was not run."). It is not a
+	// turn's reply, so it consumes neither bookkeeping slot, and it goes out
+	// as the saved entry, never as tokens: after a Stop the SPA discards
+	// tokens that would land on the interrupted bubble.
+	if msg.SystemEntry != nil {
+		c.sendSystemEntry(msg)
+		return nil
+	}
 
 	c.mu.Lock()
 	alreadyStreamed := c.streamed[msg.ChatID]
@@ -196,6 +206,31 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	identity.stampFrame(&doneFrame.TurnId, &doneFrame.MessageId)
 	c.wsHandler.hubPublishFrameMeta(sid, string(generated.WsFrameTypeDone), hubFrameMeta{kind: hubKindDone}, doneFrame)
 	return nil
+}
+
+// sendSystemEntry delivers an already-saved chat system entry
+// (bus.OutboundMessage.SystemEntry) as the replay_message frame a reload
+// would show for it: through the session hub to every tab bound to the
+// session (and journaled), or, with no session to number against, to the
+// chat's own connection only.
+func (c *webchatChannel) sendSystemEntry(msg bus.OutboundMessage) {
+	id := msg.SystemEntry.ID
+	stamp := msg.SystemEntry.Timestamp.UTC().Format(time.RFC3339Nano)
+	sid, origin := c.resolveOutbound(msg.ChatID, msg.SessionID)
+	frame := generated.ReplayMessageFrame{
+		Type: string(generated.WsFrameTypeReplayMessage), SessionId: sid,
+		Role: "system", Content: msg.Content, Id: &id, Timestamp: &stamp,
+	}
+	if sid != "" {
+		c.wsHandler.hubPublishFrame(sid, string(generated.WsFrameTypeReplayMessage), frame, nil)
+		return
+	}
+	if origin != nil {
+		sendConnGenFrame(origin, string(generated.WsFrameTypeReplayMessage), frame)
+		return
+	}
+	slog.Warn("webchat: a saved system entry had no session or connection to reach; it shows after a reload",
+		"chat_id", msg.ChatID, "entry_id", id)
 }
 
 // resolveOutbound returns the session an outbound message belongs to (its
