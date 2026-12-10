@@ -1,0 +1,608 @@
+#!/usr/bin/env bash
+# Selftest for the lint-before-push hook; oracle: Team A lead brief, 10 Dec 2026,
+# plan v5, rule 4, cases (a)-(j) and failure/wiring requirements.
+# Lead clarification Q1 A: allow = exactly 0; block = any non-zero, NOT only 1.
+# Run: bash scripts/hooks/pre-push-lint-changed.selftest.sh
+# Real git repos/history and hook processes; fake heavy/golangci-lint/make only.
+# NO-DELETE: every scratch repo, fixture and receipt is retained, including on failure.
+# Set TMPDIR to an evidence directory to retain all per-case logs there.
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+LINT_SRC="$HERE/pre-push-lint-changed"
+WRAPPER_SRC="$HERE/pre-push"
+LEDGER_SRC="$HERE/pre-push-ledger-check"
+GIT_BIN="$(command -v git)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/omnipus-lint-hook-selftest.XXXXXX")" || exit 99
+ZERO=0000000000000000000000000000000000000000
+PASS_COUNT=0
+FAIL_COUNT=0
+HARNESS_ERRORS=0
+trap 'printf "[selftest] artifacts retained: %s\n" "$TMP"' EXIT
+
+# Isolate scratch repos from the caller's git environment and global hook config.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+export LC_ALL=C
+mkdir -p "$TMP/system-bin" "$TMP/empty-template"
+for utility in bash git dirname basename mktemp mkdir cp chmod grep sort uniq tr cut sed awk xargs wc cat readlink realpath tee env touch find head tail date seq; do
+  if utility_path="$(command -v "$utility")"; then
+    ln -s "$utility_path" "$TMP/system-bin/$utility"
+  else
+    printf 'HARNESS ERROR: required standard utility missing: %s\n' "$utility" >&2
+    exit 99
+  fi
+done
+
+# These are process-edge doubles, not replacements for either hook under test.
+# Full argv, cwd, normalized package targets and heavy ancestry are observable.
+cat > "$TMP/fake-tool" <<'FAKE'
+#!/usr/bin/env bash
+set -u
+tool="${0##*/}"
+printf '%s' "$tool" >> "$SELFTEST_TRACE/calls.tsv"
+printf '\t%s' "$@" >> "$SELFTEST_TRACE/calls.tsv"
+printf '\n' >> "$SELFTEST_TRACE/calls.tsv"
+case "$tool" in
+  heavy)
+    if [[ "$SELFTEST_HEAVY_EXIT" -ne 0 ]]; then
+      printf 'heavy: SELFTEST_RUNNER_FAILURE\n' >&2
+      exit "$SELFTEST_HEAVY_EXIT"
+    fi
+    SELFTEST_IN_HEAVY=1 "$@"
+    exit "$?"
+    ;;
+  golangci-lint)
+    case "${1:-}" in
+      version|--version)
+        printf 'probe\n' >> "$SELFTEST_TRACE/version-probes"
+        if [[ " $* " == *' --short '* ]]; then
+          printf '%s\n' "$SELFTEST_VERSION"
+        else
+          printf 'golangci-lint has version %s built with go1.24.0\n' "$SELFTEST_VERSION"
+        fi
+        exit 0
+        ;;
+      run) ;;
+      *) printf 'HARNESS ERROR: unexpected golangci-lint argv\n' >&2; exit 99 ;;
+    esac
+    printf '%s\n' "${SELFTEST_IN_HEAVY:-0}" >> "$SELFTEST_TRACE/run-ancestry"
+    printf '%s\n' "$PWD" >> "$SELFTEST_TRACE/run-cwd"
+    printf '%s\n' "$*" >> "$SELFTEST_TRACE/run-argv"
+    shift
+    packages=()
+    tags=''
+    next=''
+    for arg in "$@"; do
+      if [[ -n "$next" ]]; then
+        [[ "$next" != tags ]] || tags="$arg"
+        next=''
+        continue
+      fi
+      case "$arg" in
+        --build-tags=*) tags="${arg#*=}" ;;
+        --build-tags) next=tags ;;
+        --timeout|--config|-c|--concurrency|-j|--max-issues-per-linter|--max-same-issues) next=ignore ;;
+        -*) ;;
+        *) packages+=("$arg") ;;
+      esac
+    done
+    printf '%s\n' "$tags" >> "$SELFTEST_TRACE/run-tags"
+    if [[ ${#packages[@]} -eq 0 ]]; then packages=(.); fi
+    first=''
+    for package in "${packages[@]}"; do
+      if [[ -d "$package" ]]; then
+        absolute="$(cd "$package" && pwd -P)"
+        case "$absolute" in
+          "$SELFTEST_WORK") normalized=. ;;
+          "$SELFTEST_WORK"/*) normalized="${absolute#"$SELFTEST_WORK"/}" ;;
+          *) normalized="OUTSIDE:$absolute" ;;
+        esac
+      else
+        # Keep non-directory patterns visible: ./... must never look like alpha.
+        normalized="$package"
+      fi
+      printf '%s\n' "$normalized" >> "$SELFTEST_TRACE/run-targets"
+      if [[ -z "$first" ]]; then first="$normalized"; fi
+    done
+    if [[ "$SELFTEST_GOLANGCI_EXIT" -ne 0 ]]; then
+      printf '%s/fixture.go:1: SELFTEST_GOLANGCI_FINDING\n' "$first" >&2
+      exit "$SELFTEST_GOLANGCI_EXIT"
+    fi
+    printf 'SELFTEST_GOLANGCI_OK\n'
+    ;;
+  make)
+    version_check=0
+    tool_check=0
+    for arg in "$@"; do
+      case "$arg" in
+        golangci-lint-version-check) version_check=1 ;;
+        lint-tool-error-status) tool_check=1 ;;
+      esac
+    done
+    if [[ "$version_check" -eq 0 && "$tool_check" -eq 0 ]]; then
+      printf 'HARNESS ERROR: fake make only supports the two specified targets\n' >&2
+      exit 99
+    fi
+    if [[ "$version_check" -eq 1 ]]; then
+      if ! command -v golangci-lint >/dev/null 2>&1; then
+        printf 'ERROR: golangci-lint not found on PATH\n' >&2
+        exit 1
+      fi
+      found="$(golangci-lint version --short)"
+      if [[ "$found" != 2.15.0 ]]; then
+        printf 'ERROR: golangci-lint version mismatch; found %s; wanted 2.15.0\n' "$found" >&2
+        exit 1
+      fi
+    fi
+    if [[ "$tool_check" -eq 1 ]]; then
+      printf 'target\n' >> "$SELFTEST_TRACE/tool-error-targets"
+      if [[ "$SELFTEST_MAKE_EXIT" -ne 0 ]]; then
+        printf 'lint-tool-error-status: SELFTEST_TOOL_ERROR_FINDING\n' >&2
+        exit "$SELFTEST_MAKE_EXIT"
+      fi
+      printf 'SELFTEST_TOOL_ERROR_OK\n'
+    fi
+    ;;
+esac
+FAKE
+chmod +x "$TMP/fake-tool"
+
+fail_assert() { printf 'ASSERTION FAILED: %s\n' "$*" >&2; exit 1; }
+
+require_source() {
+  if [[ ! -f "$1" ]]; then
+    printf 'BLOCKED: %s not implemented -- required by lead brief plan v5, rule 4\n' "${1##*/}" >&2
+    exit 1
+  fi
+}
+
+make_tool_path() {
+  # Missing tools get a NEW profile, never a deletion or a fallback to host PATH.
+  local profile="$1" omit="${2:-none}"
+  mkdir -p "$CASE_DIR/$profile"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/$profile/make"
+  if [[ "$omit" != heavy ]]; then ln -s "$TMP/fake-tool" "$CASE_DIR/$profile/heavy"; fi
+  if [[ "$omit" != linter ]]; then ln -s "$TMP/fake-tool" "$CASE_DIR/$profile/golangci-lint"; fi
+  TEST_PATH="$CASE_DIR/$profile:$TMP/system-bin"
+}
+
+init_case() {
+  WORK="$CASE_DIR/work"
+  REMOTE="$CASE_DIR/remote with spaces.git"
+  INPUT="$CASE_DIR/stdin"
+  OUTPUT="$CASE_DIR/hook.out"
+  export SELFTEST_TRACE="$CASE_DIR/trace" SELFTEST_WORK="$WORK"
+  export SELFTEST_VERSION=2.15.0 SELFTEST_HEAVY_EXIT=0 SELFTEST_GOLANGCI_EXIT=0 SELFTEST_MAKE_EXIT=0
+  unset SELFTEST_IN_HEAVY GOLANGCI_LINT OMNIPUS_SKIP_LINT_HOOK
+  mkdir -p "$SELFTEST_TRACE"
+  "$GIT_BIN" init --bare -q --template="$TMP/empty-template" "$REMOTE"
+  "$GIT_BIN" init -q --template="$TMP/empty-template" --initial-branch=release/v0.1.1 "$WORK"
+  "$GIT_BIN" -C "$WORK" config user.name 'Daniel Piatkowski'
+  "$GIT_BIN" -C "$WORK" config user.email '10800669+daniel-piatkowski-ai@users.noreply.github.com'
+  "$GIT_BIN" -C "$WORK" config core.hooksPath "$WORK/.git/hooks"
+  "$GIT_BIN" -C "$WORK" config commit.gpgsign false
+  "$GIT_BIN" -C "$WORK" remote add origin "$REMOTE"
+  mkdir -p "$WORK/pkg/alpha" "$WORK/pkg/beta" "$WORK/docs" "$WORK/.git/hooks"
+  printf 'module selftest.invalid/lint-hook\n\ngo 1.24.0\n' > "$WORK/go.mod"
+  printf 'package alpha\nconst Value = 1\n' > "$WORK/pkg/alpha/one.go"
+  printf 'package beta\nconst Value = 1\n' > "$WORK/pkg/beta/one.go"
+  printf 'fixture docs\n' > "$WORK/docs/guide.md"
+  cp "$ROOT/Makefile" "$WORK/Makefile"
+  cp "$ROOT/.golangci.yaml" "$WORK/.golangci.yaml"
+  "$GIT_BIN" -C "$WORK" add .
+  "$GIT_BIN" -C "$WORK" commit -qm fixture-base
+  BASE="$("$GIT_BIN" -C "$WORK" rev-parse HEAD)"
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1 HEAD:refs/heads/work/existing
+  "$GIT_BIN" -C "$WORK" checkout -qb work/existing
+  [[ "$("$GIT_BIN" -C "$WORK" rev-parse origin/release/v0.1.1)" == "$BASE" ]]
+  printf 'SETUP: base=%s remote release and existing ref seeded\n' "$BASE"
+  make_tool_path bin
+}
+
+commit_fixture() {
+  "$GIT_BIN" -C "$WORK" add .
+  "$GIT_BIN" -C "$WORK" commit -qm "$1"
+  LOCAL="$("$GIT_BIN" -C "$WORK" rev-parse HEAD)"
+}
+
+change_alpha() {
+  printf 'package alpha\nconst Value = 2\n' > "$WORK/pkg/alpha/one.go"
+  commit_fixture alpha-change
+}
+
+existing_input() {
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$BASE" > "$INPUT"
+}
+
+capture_hook() {
+  local hook="$1"
+  if (cd "$WORK"; PATH="$TEST_PATH" bash "$hook" origin "$REMOTE" < "$INPUT") > "$OUTPUT" 2>&1; then
+    ACTUAL=0
+  else
+    ACTUAL=$?
+  fi
+  printf '%s\n' "$ACTUAL" > "$CASE_DIR/hook.exit"
+  printf 'HOOK: raw-exit=%s output=%s\n' "$ACTUAL" "$OUTPUT"
+}
+
+assert_exit() {
+  case "$1" in
+    allow) [[ "$ACTUAL" -eq 0 ]] || fail_assert "expected exit=0, actual=$ACTUAL; see $OUTPUT" ;;
+    block) [[ "$ACTUAL" -ne 0 ]] || fail_assert "expected non-zero exit, actual=$ACTUAL; see $OUTPUT" ;;
+  esac
+}
+
+assert_message() {
+  grep -Fqi -- "$1" "$OUTPUT" || fail_assert "expected message fragment '$1'; see $OUTPUT"
+}
+
+assert_lines() {
+  local file="$1" expected="$2" actual=0
+  if [[ -f "$file" ]]; then actual="$(wc -l < "$file")"; fi
+  [[ "$actual" -eq "$expected" ]] || fail_assert "$file: expected $expected lines, actual $actual"
+}
+
+assert_no_run() {
+  assert_lines "$SELFTEST_TRACE/run-targets" 0
+}
+
+assert_no_checks() {
+  assert_lines "$SELFTEST_TRACE/calls.tsv" 0
+}
+
+assert_checks() {
+  local tag ancestry
+  [[ -s "$SELFTEST_TRACE/version-probes" ]] || fail_assert 'no pinned-version probe observed'
+  [[ -s "$SELFTEST_TRACE/tool-error-targets" ]] || fail_assert 'make lint-tool-error-status never ran'
+  [[ -s "$SELFTEST_TRACE/run-targets" ]] || fail_assert 'golangci-lint run never ran'
+  sort "$SELFTEST_TRACE/run-targets" > "$CASE_DIR/actual-targets"
+  printf '%s\n' "$@" | sort > "$CASE_DIR/expected-targets"
+  cmp -s "$CASE_DIR/expected-targets" "$CASE_DIR/actual-targets" || fail_assert 'lint target list differs (missing, duplicate, whole-tree or unrelated package)'
+  while IFS= read -r tag; do
+    [[ "$tag" == goolm,stdjson,s1seams ]] || fail_assert "CI build tags differ: '$tag'"
+  done < "$SELFTEST_TRACE/run-tags"
+  while IFS= read -r ancestry; do
+    [[ "$ancestry" == 1 ]] || fail_assert 'golangci-lint run bypassed heavy'
+  done < "$SELFTEST_TRACE/run-ancestry"
+}
+
+# A missing implementation is an explicit failing row, never an accidental cp/bash
+# error that can satisfy a negative assertion. Fixtures are prepared before this guard.
+case_a() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  export SELFTEST_GOLANGCI_EXIT=1
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message pkg/alpha; assert_checks pkg/alpha
+}
+
+case_b() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+}
+
+case_c() {
+  printf 'docs change\n' >> "$WORK/docs/guide.md"
+  commit_fixture docs-only; existing_input
+  make_tool_path no-instruments heavy
+  # Separate profile with neither heavy nor linter, without deleting anything.
+  mkdir -p "$CASE_DIR/docs-bin"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/docs-bin/make"
+  TEST_PATH="$CASE_DIR/docs-bin:$TMP/system-bin"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks
+}
+
+case_d() {
+  change_alpha; existing_input; make_tool_path no-heavy heavy
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit block; assert_message heavy; assert_no_run
+}
+
+case_e() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  export SELFTEST_VERSION=2.14.0
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message version; assert_message 2.14.0; assert_message 2.15.0
+  assert_no_run
+}
+
+case_f() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  export SELFTEST_MAKE_EXIT=1
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message lint-tool-error-status
+  assert_lines "$SELFTEST_TRACE/tool-error-targets" 1
+}
+
+case_g() {
+  "$GIT_BIN" -C "$WORK" checkout -q release/v0.1.1
+  printf 'package beta\nconst Value = 20\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture release-only-beta
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/release/v0.1.1
+  RELEASE_TIP="$LOCAL"
+  "$GIT_BIN" -C "$WORK" checkout -qb work/new "$BASE"
+  change_alpha
+  printf 'refs/heads/work/new %s refs/heads/work/new %s\n' "$LOCAL" "$ZERO" > "$INPUT"
+  [[ "$("$GIT_BIN" -C "$WORK" merge-base "$LOCAL" origin/release/v0.1.1)" == "$BASE" ]]
+  [[ "$RELEASE_TIP" != "$BASE" ]]
+  # The hook must use the pushed SHA, not the current checkout's files or HEAD.
+  "$GIT_BIN" -C "$WORK" checkout -q release/v0.1.1
+  printf 'SETUP: divergent release=%s pushed=%s common-base=%s\n' "$RELEASE_TIP" "$LOCAL" "$BASE"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+}
+
+case_h() {
+  printf '(delete) %s refs/heads/work/existing %s\n' "$ZERO" "$BASE" > "$INPUT"
+  mkdir -p "$CASE_DIR/delete-bin"
+  ln -s "$TMP/fake-tool" "$CASE_DIR/delete-bin/make"
+  TEST_PATH="$CASE_DIR/delete-bin:$TMP/system-bin"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_no_checks
+}
+
+case_i() {
+  printf 'package alpha\nconst Other = 2\n' > "$WORK/pkg/alpha/two.go"
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha
+  assert_lines "$SELFTEST_TRACE/run-targets" 1
+}
+
+install_wrapper_doubles() {
+  require_source "$WRAPPER_SRC"
+  cp "$WRAPPER_SRC" "$WORK/.git/hooks/pre-push"
+  for child in pre-push-ledger-check pre-push-lint-changed; do
+    cat > "$WORK/.git/hooks/$child" <<'CHILD'
+#!/usr/bin/env bash
+set -u
+case "${0##*/}" in
+  pre-push-ledger-check) name=ledger; status="$SELFTEST_LEDGER_EXIT" ;;
+  pre-push-lint-changed) name=lint; status="$SELFTEST_CHILD_LINT_EXIT" ;;
+  *) exit 99 ;;
+esac
+printf '%s\n' "$name" >> "$SELFTEST_TRACE/order"
+printf '%s\n' "$@" > "$SELFTEST_TRACE/$name.args"
+cat > "$SELFTEST_TRACE/$name.stdin"
+if [[ "$status" -ne 0 ]]; then
+  if [[ "$name" == ledger ]]; then printf 'SELFTEST_LEDGER_BLOCK\n' >&2
+  else printf 'SELFTEST_LINT_BLOCK\n' >&2; fi
+fi
+exit "$status"
+CHILD
+    chmod +x "$WORK/.git/hooks/$child"
+  done
+  export SELFTEST_LEDGER_EXIT=0 SELFTEST_CHILD_LINT_EXIT=0
+}
+
+wrapper_input() {
+  change_alpha; existing_input
+  printf '(delete) %s refs/heads/work/old %s\n' "$ZERO" "$BASE" >> "$INPUT"
+  printf '%s\n' origin "$REMOTE" > "$CASE_DIR/expected-args"
+}
+
+assert_child_input() {
+  cmp -s "$INPUT" "$SELFTEST_TRACE/$1.stdin" || fail_assert "$1 did not receive byte-identical multi-line stdin"
+  cmp -s "$CASE_DIR/expected-args" "$SELFTEST_TRACE/$1.args" || fail_assert "$1 did not receive both unchanged arguments"
+}
+
+assert_order() {
+  printf '%s\n' "$@" > "$CASE_DIR/expected-order"
+  cmp -s "$CASE_DIR/expected-order" "$SELFTEST_TRACE/order" || fail_assert 'wrapper child order/count differs'
+}
+
+case_j_ledger() {
+  wrapper_input; install_wrapper_doubles
+  export SELFTEST_LEDGER_EXIT=23
+  capture_hook "$WORK/.git/hooks/pre-push"
+  assert_exit block; assert_message SELFTEST_LEDGER_BLOCK
+  assert_order ledger; assert_child_input ledger
+  [[ ! -e "$SELFTEST_TRACE/lint.stdin" ]] || fail_assert 'lint ran after ledger rejected the push'
+}
+
+case_j_lint() {
+  wrapper_input; install_wrapper_doubles
+  export SELFTEST_CHILD_LINT_EXIT=31
+  capture_hook "$WORK/.git/hooks/pre-push"
+  assert_exit block; assert_message SELFTEST_LINT_BLOCK
+  assert_order ledger lint; assert_child_input ledger; assert_child_input lint
+}
+
+case_j_allow() {
+  wrapper_input; install_wrapper_doubles
+  capture_hook "$WORK/.git/hooks/pre-push"
+  assert_exit allow; assert_order ledger lint
+  assert_child_input ledger; assert_child_input lint
+}
+
+case_j_stdin() {
+  wrapper_input; install_wrapper_doubles
+  capture_hook "$WORK/.git/hooks/pre-push"
+  assert_exit allow; assert_child_input ledger; assert_child_input lint
+  assert_lines "$SELFTEST_TRACE/ledger.stdin" 2
+  assert_lines "$SELFTEST_TRACE/lint.stdin" 2
+  assert_order ledger lint
+}
+
+case_wiring() {
+  change_alpha
+  require_source "$WRAPPER_SRC"; require_source "$LINT_SRC"; require_source "$LEDGER_SRC"
+  cp "$WRAPPER_SRC" "$WORK/.git/hooks/pre-push"
+  cp "$LINT_SRC" "$WORK/.git/hooks/pre-push-lint-changed"
+  cp "$LEDGER_SRC" "$WORK/.git/hooks/pre-push-ledger-check"
+  chmod +x "$WORK/.git/hooks/pre-push" "$WORK/.git/hooks/pre-push-lint-changed" "$WORK/.git/hooks/pre-push-ledger-check"
+  [[ ! -e "$WORK/scripts/hooks" ]] || fail_assert 'fixture accidentally provides a source-tree hook fallback'
+  export OMNIPUS_INTEGRATION_BRANCH=work/existing OMNIPUS_SQUAD_ID=hook-selftest
+  export OMNIPUS_COORDINATION_DIR="$CASE_DIR/coordination"
+  mkdir -p "$OMNIPUS_COORDINATION_DIR"
+  printf '' > "$OMNIPUS_COORDINATION_DIR/HOLDS.md"
+  printf 'squad=hook-selftest branch=work/existing taken-at=2026-12-10T18:21:00Z\n' > "$OMNIPUS_COORDINATION_DIR/LANDING-LOCK"
+  if (cd "$WORK"; PATH="$TEST_PATH" "$GIT_BIN" push origin HEAD:refs/heads/work/existing) > "$OUTPUT" 2>&1; then
+    ACTUAL=0
+  else
+    ACTUAL=$?
+  fi
+  printf '%s\n' "$ACTUAL" > "$CASE_DIR/hook.exit"
+  printf 'GIT PUSH: raw-exit=%s output=%s\n' "$ACTUAL" "$OUTPUT"
+  assert_exit allow; assert_checks pkg/alpha
+  [[ "$("$GIT_BIN" --git-dir="$REMOTE" rev-parse refs/heads/work/existing)" == "$LOCAL" ]] || fail_assert 'installed hook push did not update the remote ref'
+}
+
+case_missing_linter() {
+  change_alpha; existing_input; make_tool_path no-linter linter
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit block; assert_message golangci-lint; assert_no_run
+}
+
+case_runner() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  export SELFTEST_HEAVY_EXIT=42
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message heavy; assert_message SELFTEST_RUNNER_FAILURE
+  assert_no_run
+}
+
+case_no_bypass() {
+  change_alpha; existing_input; require_source "$LINT_SRC"
+  export OMNIPUS_SKIP_LINT_HOOK=1 SELFTEST_GOLANGCI_EXIT=1
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message pkg/alpha; assert_checks pkg/alpha
+}
+
+case_existing_range() {
+  change_alpha
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/existing
+  REMOTE_SHA="$LOCAL"
+  printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture beta-only-update
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$REMOTE_SHA" > "$INPUT"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/beta
+}
+
+case_multi_ref() {
+  change_alpha; existing_input
+  "$GIT_BIN" -C "$WORK" checkout -qb work/second "$BASE"
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/second
+  printf 'package beta\nconst Value = 2\n' > "$WORK/pkg/beta/one.go"
+  commit_fixture second-ref-beta
+  printf 'refs/heads/work/second %s refs/heads/work/second %s\n' "$LOCAL" "$BASE" >> "$INPUT"
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha pkg/beta
+}
+
+# Before trusting the harness, demonstrate its instruments can see success AND
+# failure, and that absent-tool profiles cannot find a real host heavy/linter.
+# This is fixture validation, not a production mutation probe or product GREEN.
+controls() {
+  init_case
+  [[ "$(PATH="$TEST_PATH" command -v heavy)" == "$CASE_DIR/bin/heavy" ]]
+  [[ "$(PATH="$TEST_PATH" golangci-lint version --short)" == 2.15.0 ]]
+  (cd "$WORK"; PATH="$TEST_PATH" heavy golangci-lint run --build-tags=goolm,stdjson,s1seams ./pkg/alpha)
+  (cd "$WORK"; PATH="$TEST_PATH" make lint-tool-error-status)
+  assert_checks pkg/alpha
+  if (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_GOLANGCI_EXIT=1 heavy golangci-lint run --build-tags=goolm,stdjson,s1seams ./pkg/alpha) > "$CASE_DIR/finding.out" 2>&1; then code=0; else code=$?; fi
+  [[ "$code" -eq 1 ]]
+  grep -Fq 'pkg/alpha/fixture.go:1: SELFTEST_GOLANGCI_FINDING' "$CASE_DIR/finding.out"
+  printf 'CONTROL: fake lint finding raw-exit=%s\n' "$code"
+  if (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_MAKE_EXIT=1 make lint-tool-error-status) > "$CASE_DIR/tool-error.out" 2>&1; then code=0; else code=$?; fi
+  [[ "$code" -eq 1 ]]
+  grep -Fq lint-tool-error-status "$CASE_DIR/tool-error.out"
+  printf 'CONTROL: fake tool-error finding raw-exit=%s\n' "$code"
+  if (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_VERSION=2.14.0 make golangci-lint-version-check) > "$CASE_DIR/version.out" 2>&1; then code=0; else code=$?; fi
+  [[ "$code" -eq 1 ]]
+  grep -Fq 'found 2.14.0; wanted 2.15.0' "$CASE_DIR/version.out"
+  printf 'CONTROL: fake version mismatch raw-exit=%s\n' "$code"
+  before="$(wc -l < "$SELFTEST_TRACE/run-targets")"
+  if (cd "$WORK"; PATH="$TEST_PATH" SELFTEST_HEAVY_EXIT=42 heavy golangci-lint run ./pkg/alpha) > "$CASE_DIR/runner.out" 2>&1; then code=0; else code=$?; fi
+  [[ "$code" -eq 42 ]]
+  [[ "$(wc -l < "$SELFTEST_TRACE/run-targets")" -eq "$before" ]]
+  grep -Fq 'heavy: SELFTEST_RUNNER_FAILURE' "$CASE_DIR/runner.out"
+  printf 'CONTROL: fake runner failure raw-exit=%s\n' "$code"
+  make_tool_path no-heavy heavy
+  PATH="$TEST_PATH" command -v git >/dev/null
+  if PATH="$TEST_PATH" command -v heavy >/dev/null 2>&1; then fail_assert 'missing-heavy PATH leaked a host heavy'; fi
+  make_tool_path no-linter linter
+  PATH="$TEST_PATH" command -v git >/dev/null
+  if PATH="$TEST_PATH" command -v golangci-lint >/dev/null 2>&1; then fail_assert 'missing-linter PATH leaked a host linter'; fi
+  printf 'CONTROL: real git fixture and clean/failing/missing instruments validated\n'
+}
+
+# cmp is needed by assertions but must not be a potentially user-supplied fake.
+CMP_BIN="$(command -v cmp)"
+ln -s "$CMP_BIN" "$TMP/system-bin/cmp"
+CASE_DIR="$TMP/controls"
+mkdir -p "$CASE_DIR"
+(
+  set -eE
+  trap 'printf "HARNESS ERROR: controls failed at line %s\n" "$LINENO" >&2; exit 99' ERR
+  controls
+) > "$CASE_DIR/assertions.log" 2>&1
+control_exit=$?
+printf '[selftest] controls exit=%s log=%s\n' "$control_exit" "$CASE_DIR/assertions.log"
+if [[ "$control_exit" -ne 0 ]]; then
+  cat "$CASE_DIR/assertions.log"
+  exit 99
+fi
+
+run_case() {
+  local id="$1" expect="$2" fragment="$3" body="$4" code raw kind
+  CASE_DIR="$TMP/$id"
+  mkdir -p "$CASE_DIR"
+  (
+    set -eE
+    trap 'printf "HARNESS ERROR: unexpected setup/command failure at line %s\n" "$LINENO" >&2; exit 99' ERR
+    init_case
+    "$body"
+  ) > "$CASE_DIR/assertions.log" 2>&1
+  code=$?
+  printf '%s\n' "$code" > "$CASE_DIR/case.exit"
+  raw=NOT_RUN
+  if [[ -f "$CASE_DIR/hook.exit" ]]; then raw="$(< "$CASE_DIR/hook.exit")"; fi
+  if [[ "$code" -eq 0 ]]; then
+    kind=PASS
+    PASS_COUNT=$((PASS_COUNT+1))
+  else
+    FAIL_COUNT=$((FAIL_COUNT+1))
+    if grep -q '^BLOCKED:' "$CASE_DIR/assertions.log"; then
+      kind=BLOCKED
+    elif grep -q 'HARNESS ERROR:' "$CASE_DIR/assertions.log"; then
+      kind=HARNESS_ERROR
+      HARNESS_ERRORS=$((HARNESS_ERRORS+1))
+    else
+      kind=FAIL
+    fi
+  fi
+  printf '%s: %s expected-exit=%s raw-hook-exit=%s message-fragment=%s case-exit=%s\n' "$kind" "$id" "$expect" "$raw" "$fragment" "$code"
+  if [[ "$code" -ne 0 ]]; then cat "$CASE_DIR/assertions.log"; fi
+  printf '    evidence: %s\n' "$CASE_DIR"
+}
+
+run_case a nonzero pkg/alpha case_a
+run_case b 0 '(no success wording specified; exact check receipts)' case_b
+run_case c 0 'nothing to lint' case_c
+run_case d nonzero heavy case_d
+run_case e nonzero 'version + 2.14.0 + 2.15.0' case_e
+run_case f nonzero lint-tool-error-status case_f
+run_case g 0 '(no success wording specified; only pkg/alpha)' case_g
+run_case h 0 '(no wording specified; no checks)' case_h
+run_case i 0 '(no success wording specified; pkg/alpha exactly once)' case_i
+run_case j-ledger nonzero SELFTEST_LEDGER_BLOCK case_j_ledger
+run_case j-lint nonzero SELFTEST_LINT_BLOCK case_j_lint
+run_case j-allow 0 '(no wording specified; both child receipts)' case_j_allow
+run_case j-stdin 0 '(no wording specified; byte-identical stdin)' case_j_stdin
+run_case wiring 0 '(no wording specified; actual installed-hook push)' case_wiring
+run_case missing-linter nonzero golangci-lint case_missing_linter
+run_case runner nonzero 'heavy + SELFTEST_RUNNER_FAILURE' case_runner
+run_case no-bypass nonzero pkg/alpha case_no_bypass
+run_case existing-range 0 '(no wording specified; only pkg/beta)' case_existing_range
+run_case multi-ref 0 '(no wording specified; exact package union)' case_multi_ref
+
+printf '[selftest] %s passed, %s failed, %s harness errors; 19 product rows\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
+if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
+exit 0
