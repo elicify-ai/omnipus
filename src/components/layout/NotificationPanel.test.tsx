@@ -363,6 +363,16 @@ describe('NotificationPanel (#264)', () => {
     const region = screen.getByText('Schedule failed')
     expect(within(region.closest('button')!).getByText('Schedule failed')).toBeInTheDocument()
   })
+})
+
+describe('NotificationPanel (#264) — mark-read failure', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
+    // editAgentId is reset explicitly: a merge would leak the slide-over id a
+    // previous test's successful agent navigation set.
+    useUiStore.setState({ notificationPanelOpen: true, editAgentId: null })
+  })
 
   describe('mark-read rejected with 500 — the frozen §8.6 behaviour', () => {
     afterEach(() => {
