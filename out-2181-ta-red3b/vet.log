@@ -1,0 +1,3 @@
+# github.com/elicify-ai/omnipus/pkg/agent
+# [github.com/elicify-ai/omnipus/pkg/agent]
+vet: pkg/agent/steer_redirect_2181_test.go:79:2: "os" imported and not used

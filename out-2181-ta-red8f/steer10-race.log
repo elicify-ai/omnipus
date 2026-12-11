@@ -1,0 +1,355 @@
+=== RUN   TestSteerDuringRedirect_DeliveredOnceNotFailed
+=== RUN   TestSteerDuringRedirect_DeliveredOnceNotFailed/row_1_steer_arrives_first_while_a_redirect_is_pending
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001
+2026/12/10 23:44:13 INFO task: planning-status migration: completed tasks_remapped=0
+2026/12/10 23:44:13 INFO Landlock sandbox available backend=landlock-v6 abi_version=6
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSandbox backend selected[0m [36mbackend=[0mlandlock-v6 [36mcomponent=[0magent
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mPrompt guard initialized[0m [36mcomponent=[0magent [36mstrictness=[0mmedium
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRate limiter initialized[0m [36mcomponent=[0magent [36mmax_agent_llm_calls_per_hour=[0m0 [36mmax_agent_tool_calls_per_minute=[0m0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mMemory write rate limiter initialized[0m [36mcomponent=[0magent [36mper_agent_per_minute=[0m60 [36mper_caller_per_minute=[0m600
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:13 INFO email tools: registered for agent agent_id=mia workspaces="" mailboxes=0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mbrowser pool ready — one Chrome per workspace, bounded by live memory[0m [36mcomponent=[0mbrowser [36midle_close_ttl=[0m15m0s [36mlaunch_floor=[0m"182 MB (assumed, macOS idle non-capturing — see PerBrowserCostBytes)" [36mprofile_root=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/browser/profiles
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:13 INFO email tools: registered for agent agent_id=sr2181-helper workspaces="" mailboxes=0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSession-messaging stores installed + tool surface re-wired[0m [36mcomponent=[0magent [36minbox_nil=[0mfalse [36mlifecycle_nil=[0mfalse
+2026/12/10 23:44:13 WARN unified_store: create session with id: parent has no owner to inherit child_id=session_01M9H5FNGVPQ08KVA14KT94SA1 parent_id=session_01M9H5FNGQBZ4DZQ2MHCTF70PV
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subturn_spawn[0m [36magent_id=[0m [36mchild_agent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0msubturn_spawn [36miteration=[0m0 [36mlabel=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msteer.launch [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0msr2181-helper-turn-1 [36muser_len=[0m18
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mauto-initialized hidden evidence repo[0m [36mcomponent=[0mgitevidence [36mdir=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/workspaces/test-harness-default/work
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_1_steer_arriv1416397899/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m4 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mgoal: Stop paused the goal keeper for this session until the user sends a new message (the goal stays active)[0m [36mcanceller_channel=[0magent [36mcomponent=[0mgoal [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: interrupt_received[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m0 [36mevent_kind=[0minterrupt_received [36mhint_len=[0m56 [36minterrupt_kind=[0mgraceful [36miteration=[0m1 [36mqueue_depth=[0m0 [36mrole=[0m [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mInterrupt [36mtrace=[0mturn.interrupt.received [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: error[0m [36merror=[0m[31m[1m"This turn was stopped before it finished."[0m[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0merror [36miteration=[0m1 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mstage=[0mllm [36mtrace=[0mturn.error [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mTurn exited: turn_canceled[0m [36magent_id=[0msr2181-helper [36mcause=[0m"context canceled" [36mcode=[0mturn_canceled [36mcomponent=[0magent [36miteration=[0m1 [36mmodel=[0mtest-model
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mduration_ms=[0m151 [36mevent_kind=[0mturn_end [36mfinal_len=[0m0 [36miteration=[0m1 [36miterations_total=[0m1 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mstatus=[0maborted [36mtrace=[0mturn.end [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: helper_event[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mhelper_event [36miteration=[0m0 [36msession_key=[0m [36msource=[0mhelper_event [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msubagent.state [36mturn_id=[0m
+    steer_redirect_2181_test.go:375: 
+        	Error Trace:	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:375
+        	Error:      	Should be true
+        	Test:       	TestSteerDuringRedirect_DeliveredOnceNotFailed/row_1_steer_arrives_first_while_a_redirect_is_pending
+        	Messages:   	the redirect's revival was declined (revived=false) — the steer consumed the stopped state with its own revival and the redirect instruction is LOST; US-6 AS-1 / FR-014 require the steer to be queued so the redirected turn still runs
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0msr2181-helper-turn-2 [36muser_len=[0m28
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m5 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mactive request admission refused after intake closed[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0magent [36msession_id=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msite=[0mcallProviderOnce
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: error[0m [36merror=[0m[31m[1m"This turn was stopped before it finished."[0m[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0merror [36miteration=[0m1 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mstage=[0mllm [36mtrace=[0mturn.error [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mTurn exited: turn_canceled[0m [36magent_id=[0msr2181-helper [36mcause=[0m"context canceled" [36mcode=[0mturn_canceled [36mcomponent=[0magent [36miteration=[0m1 [36mmodel=[0mtest-model
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mduration_ms=[0m112 [36mevent_kind=[0mturn_end [36mfinal_len=[0m0 [36miteration=[0m1 [36miterations_total=[0m1 [36msession_key=[0msession_01M9H5FNGVPQ08KVA14KT94SA1 [36msource=[0mrunTurn [36mstatus=[0maborted [36mtrace=[0mturn.end [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNGQBZ4DZQ2MHCTF70PV [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: helper_event[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mhelper_event [36miteration=[0m0 [36msession_key=[0m [36msource=[0mhelper_event [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mBrowser manager connection shut down[0m [36magent_id=[0mws:test-harness-default [36mcomponent=[0mbrowser [36mcoordinator=[0mfalse
+=== RUN   TestSteerDuringRedirect_DeliveredOnceNotFailed/row_2_redirect_revives_first_and_then_the_steer_arrives
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001
+2026/12/10 23:44:13 INFO task: planning-status migration: completed tasks_remapped=0
+2026/12/10 23:44:13 INFO Landlock sandbox available backend=landlock-v6 abi_version=6
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSandbox backend selected[0m [36mbackend=[0mlandlock-v6 [36mcomponent=[0magent
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mPrompt guard initialized[0m [36mcomponent=[0magent [36mstrictness=[0mmedium
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRate limiter initialized[0m [36mcomponent=[0magent [36mmax_agent_llm_calls_per_hour=[0m0 [36mmax_agent_tool_calls_per_minute=[0m0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mMemory write rate limiter initialized[0m [36mcomponent=[0magent [36mper_agent_per_minute=[0m60 [36mper_caller_per_minute=[0m600
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:13 INFO email tools: registered for agent agent_id=mia workspaces="" mailboxes=0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mbrowser pool ready — one Chrome per workspace, bounded by live memory[0m [36mcomponent=[0mbrowser [36midle_close_ttl=[0m15m0s [36mlaunch_floor=[0m"182 MB (assumed, macOS idle non-capturing — see PerBrowserCostBytes)" [36mprofile_root=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/browser/profiles
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:13 INFO email tools: registered for agent agent_id=sr2181-helper workspaces="" mailboxes=0
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSession-messaging stores installed + tool surface re-wired[0m [36mcomponent=[0magent [36minbox_nil=[0mfalse [36mlifecycle_nil=[0mfalse
+2026/12/10 23:44:13 WARN unified_store: create session with id: parent has no owner to inherit child_id=session_01M9H5FNZ89QC2CP56EBB38KX9 parent_id=session_01M9H5FNZ579DF389BJRMCF3D3
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subturn_spawn[0m [36magent_id=[0m [36mchild_agent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0msubturn_spawn [36miteration=[0m0 [36mlabel=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msteer.launch [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0msr2181-helper-turn-1 [36muser_len=[0m18
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mauto-initialized hidden evidence repo[0m [36mcomponent=[0mgitevidence [36mdir=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/workspaces/test-harness-default/work
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+2026/12/10 23:44:13 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2_redirect_re478002001/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m4 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mgoal: Stop paused the goal keeper for this session until the user sends a new message (the goal stays active)[0m [36mcanceller_channel=[0magent [36mcomponent=[0mgoal [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: interrupt_received[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m0 [36mevent_kind=[0minterrupt_received [36mhint_len=[0m56 [36minterrupt_kind=[0mgraceful [36miteration=[0m1 [36mqueue_depth=[0m0 [36mrole=[0m [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mInterrupt [36mtrace=[0mturn.interrupt.received [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: error[0m [36merror=[0m[31m[1m"This turn was stopped before it finished."[0m[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0merror [36miteration=[0m1 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mstage=[0mllm [36mtrace=[0mturn.error [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mTurn exited: turn_canceled[0m [36magent_id=[0msr2181-helper [36mcause=[0m"context canceled" [36mcode=[0mturn_canceled [36mcomponent=[0magent [36miteration=[0m1 [36mmodel=[0mtest-model
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mduration_ms=[0m129 [36mevent_kind=[0mturn_end [36mfinal_len=[0m0 [36miteration=[0m1 [36miterations_total=[0m1 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mstatus=[0maborted [36mtrace=[0mturn.end [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:13[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: helper_event[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mhelper_event [36miteration=[0m0 [36msession_key=[0m [36msource=[0mhelper_event [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0msr2181-helper-turn-2 [36muser_len=[0m40
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m5 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: interrupt_received[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m28 [36mevent_kind=[0minterrupt_received [36mhint_len=[0m0 [36minterrupt_kind=[0msteering [36miteration=[0m1 [36mqueue_depth=[0m1 [36mrole=[0muser [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mSteer [36mtrace=[0mturn.interrupt.received [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:512[0m[36m >[0m [1mllm_usage provider="" model="test-model" agent="sr2181-helper" session="session_01M9H5FNZ89QC2CP56EBB38KX9" call="93cb2513-b8f9-4d1e-ab2f-b21f768828cc" uncached=0 cache_read=0 cache_write=0 output=0 total=0 billing=unpriced[0m [36mcomponent=[0magent
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_response[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m16 [36mevent_kind=[0mllm_response [36mhas_reasoning=[0mfalse [36miteration=[0m1 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtool_calls=[0m0 [36mtrace=[0mturn.llm.response [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSteering arrived after direct LLM response; continuing turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36miteration=[0m1 [36msteering_count=[0m1
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mInjected steering message into context[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mcontent_len=[0m28 [36miteration=[0m2 [36mmedia_count=[0m0
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: steering_injected[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcount=[0m1 [36mevent_kind=[0msteering_injected [36miteration=[0m2 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtotal_content_len=[0m28 [36mtrace=[0mturn.steering.injected [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m2 [36mmax_tokens=[0m4096 [36mmessages=[0m7 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:512[0m[36m >[0m [1mllm_usage provider="" model="test-model" agent="sr2181-helper" session="session_01M9H5FNZ89QC2CP56EBB38KX9" call="1be819f9-fb0c-4423-9fa3-98e7d0ab935d" uncached=0 cache_read=0 cache_write=0 output=0 total=0 billing=unpriced[0m [36mcomponent=[0magent
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_response[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m16 [36mevent_kind=[0mllm_response [36mhas_reasoning=[0mfalse [36miteration=[0m2 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mtool_calls=[0m0 [36mtrace=[0mturn.llm.response [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mLLM response without tool calls (direct answer)[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mcontent_chars=[0m16 [36miteration=[0m2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mduration_ms=[0m347 [36mevent_kind=[0mturn_end [36mfinal_len=[0m16 [36miteration=[0m2 [36miterations_total=[0m2 [36msession_key=[0msession_01M9H5FNZ89QC2CP56EBB38KX9 [36msource=[0mrunTurn [36mstatus=[0mcompleted [36mtrace=[0mturn.end [36mturn_id=[0msr2181-helper-turn-2
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: helper_event[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mhelper_event [36miteration=[0m0 [36msession_key=[0m [36msource=[0mhelper_event [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subturn_end[0m [36magent_id=[0m [36mchild_agent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0msubturn_end [36miteration=[0m0 [36msession_key=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mstatus=[0msuccess [36mtrace=[0msteer.complete [36mturn_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FNZ89QC2CP56EBB38KX9
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAsync notification publishing result[0m [36mchannel=[0mwebchat [36mcomponent=[0magent [36mcontent_len=[0m57 [36msource=[0mmessage_parent:handback
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: follow_up_queued[0m [36magent_id=[0mmia [36mchannel=[0mwebchat [36mchat_id=[0msession_01M9H5FNZ579DF389BJRMCF3D3 [36mcomponent=[0meventbus [36mcontent_len=[0m57 [36mevent_kind=[0mfollow_up_queued [36miteration=[0m0 [36msession_key=[0m [36msource=[0mrunTurn [36msource_tool=[0mmessage_parent:handback [36mtrace=[0mturn.follow_up.queued [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mBrowser manager connection shut down[0m [36magent_id=[0mws:test-harness-default [36mcomponent=[0mbrowser [36mcoordinator=[0mfalse
+=== RUN   TestSteerDuringRedirect_DeliveredOnceNotFailed/row_2b_steer_saw_the_stop,_the_redirect_revives_first,_the_steer_revives_last
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0mmia [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mContext window unknown for cloud model; using the conservative floor[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mfloor=[0m128000 [36mmodel=[0mtest-model [36mprovider=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRegistered agent[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mmodel=[0mtest-model [36mname=[0m [36mworkspace=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001
+2026/12/10 23:44:14 INFO task: planning-status migration: completed tasks_remapped=0
+2026/12/10 23:44:14 INFO Landlock sandbox available backend=landlock-v6 abi_version=6
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSandbox backend selected[0m [36mbackend=[0mlandlock-v6 [36mcomponent=[0magent
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mPrompt guard initialized[0m [36mcomponent=[0magent [36mstrictness=[0mmedium
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mRate limiter initialized[0m [36mcomponent=[0magent [36mmax_agent_llm_calls_per_hour=[0m0 [36mmax_agent_tool_calls_per_minute=[0m0
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mMemory write rate limiter initialized[0m [36mcomponent=[0magent [36mper_agent_per_minute=[0m60 [36mper_caller_per_minute=[0m600
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:14 INFO email tools: registered for agent agent_id=mia workspaces="" mailboxes=0
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mbrowser pool ready — one Chrome per workspace, bounded by live memory[0m [36mcomponent=[0mbrowser [36midle_close_ttl=[0m15m0s [36mlaunch_floor=[0m"182 MB (assumed, macOS idle non-capturing — see PerBrowserCostBytes)" [36mprofile_root=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/browser/profiles
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mno search provider configured; defaulting to keyless DuckDuckGo[0m [36mcomponent=[0mtool [36mhint=[0m"set tools.web in config to use a keyed provider"
+2026/12/10 23:44:14 INFO email tools: registered for agent agent_id=sr2181-helper workspaces="" mailboxes=0
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mSession-messaging stores installed + tool surface re-wired[0m [36mcomponent=[0magent [36minbox_nil=[0mfalse [36mlifecycle_nil=[0mfalse
+2026/12/10 23:44:14 WARN unified_store: create session with id: parent has no owner to inherit child_id=session_01M9H5FPPPW095WGADAXE0R56M parent_id=session_01M9H5FPPM3CVN6S3RQ695TDD3
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subturn_spawn[0m [36magent_id=[0m [36mchild_agent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0msubturn_spawn [36miteration=[0m0 [36mlabel=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msession_key=[0msession_01M9H5FPPM3CVN6S3RQ695TDD3 [36mtrace=[0msteer.launch [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FPPM3CVN6S3RQ695TDD3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FPPM3CVN6S3RQ695TDD3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mprogram provenance unresolved for this session; connected programs are withheld[0m [36mcomponent=[0magent [36mreason=[0m"lineage session has no stored provenance" [36msession_id=[0msession_01M9H5FPPPW095WGADAXE0R56M
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_start[0m [36magent_id=[0msr2181-helper [36mchannel=[0mwebchat [36mchat_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mturn_start [36miteration=[0m0 [36mmedia_count=[0m0 [36msession_key=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msource=[0mrunTurn [36mtrace=[0mturn.start [36mturn_id=[0msr2181-helper-turn-1 [36muser_len=[0m18
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mauto-initialized hidden evidence repo[0m [36mcomponent=[0mgitevidence [36mdir=[0m/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/workspaces/test-harness-default/work
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+2026/12/10 23:44:14 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/.omnipus/memories document_count=0
+2026/12/10 23:44:14 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/.omnipus/memories document_count=0
+2026/12/10 23:44:14 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+2026/12/10 23:44:14 INFO memrooms/index: index rebuilt memories_dir=/tmp/TestSteerDuringRedirect_DeliveredOnceNotFailedrow_2b_steer_saw_773431758/001/workspaces/ws-2181-steer-redirect/.omnipus/memories document_count=0
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mprompt token estimates[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent [36mestimator=[0momnipus-json-runes/2.5 [36msession_id=[0msession_01M9H5FPPPW095WGADAXE0R56M [36mskill_text_tokens=[0m0 [36mtool_list_tokens=[0m39451
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: llm_request[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0mllm_request [36miteration=[0m1 [36mmax_tokens=[0m4096 [36mmessages=[0m4 [36mmodel=[0mtest-model [36msession_key=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msource=[0mrunTurn [36mtools=[0m36 [36mtrace=[0mturn.llm.request [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mshared memory omitted: no workspace for this turn[0m [36magent_id=[0msr2181-helper [36mcomponent=[0magent.memory [36mreason=[0mno_workspace [36mworkspace_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mgoal: Stop paused the goal keeper for this session until the user sends a new message (the goal stays active)[0m [36mcanceller_channel=[0magent [36mcomponent=[0mgoal [36msession_id=[0msession_01M9H5FPPPW095WGADAXE0R56M
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: interrupt_received[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mcontent_len=[0m0 [36mevent_kind=[0minterrupt_received [36mhint_len=[0m56 [36minterrupt_kind=[0mgraceful [36miteration=[0m1 [36mqueue_depth=[0m0 [36mrole=[0m [36msession_key=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msource=[0mInterrupt [36mtrace=[0mturn.interrupt.received [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: error[0m [36merror=[0m[31m[1m"This turn was stopped before it finished."[0m[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mevent_kind=[0merror [36miteration=[0m1 [36msession_key=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msource=[0mrunTurn [36mstage=[0mllm [36mtrace=[0mturn.error [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:14[0m [33mWRN[0m [1m../logger/logger.go:540[0m[36m >[0m [1mTurn exited: turn_canceled[0m [36magent_id=[0msr2181-helper [36mcause=[0m"context canceled" [36mcode=[0mturn_canceled [36mcomponent=[0magent [36miteration=[0m1 [36mmodel=[0mtest-model
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: turn_end[0m [36magent_id=[0msr2181-helper [36mcomponent=[0meventbus [36mduration_ms=[0m117 [36mevent_kind=[0mturn_end [36mfinal_len=[0m0 [36miteration=[0m1 [36miterations_total=[0m1 [36msession_key=[0msession_01M9H5FPPPW095WGADAXE0R56M [36msource=[0mrunTurn [36mstatus=[0maborted [36mtrace=[0mturn.end [36mturn_id=[0msr2181-helper-turn-1
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: subagent_state[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0msubagent_state [36miteration=[0m0 [36msession_key=[0msession_01M9H5FPPM3CVN6S3RQ695TDD3 [36mtrace=[0msubagent.state [36mturn_id=[0m
+[90m23:44:14[0m [32mINF[0m [1m../logger/logger.go:524[0m[36m >[0m [1mAgent event: helper_event[0m [36magent_id=[0m [36mcomponent=[0meventbus [36mevent_kind=[0mhelper_event [36miteration=[0m0 [36msession_key=[0m [36msource=[0mhelper_event [36mturn_id=[0m
+panic: test timed out after 45m0s
+	running tests:
+		TestSteerDuringRedirect_DeliveredOnceNotFailed (45m0s)
+		TestSteerDuringRedirect_DeliveredOnceNotFailed/row_2b_steer_saw_the_stop,_the_redirect_revives_first,_the_steer_revives_last (44m57s)
+
+goroutine 105 [running]:
+testing.(*M).startAlarm.func1()
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2961 +0x605
+created by time.goFunc
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/time/sleep.go:182 +0x45
+
+goroutine 1 [chan receive, 45 minutes]:
+testing.(*T).Run(0xc0003bb448, {0x582f574, 0x2e}, 0x8e2d1d8)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2268 +0xb3e
+testing.runTests.func1(0xc0003bb448)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2744 +0x85
+testing.tRunner(0xc0003bb448, 0xc00073f958)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21d
+testing.runTests({0x57923fe, 0x1d}, {0x57e9c5e, 0x27}, 0xc00053e060, {0x94bf420, 0x11cb, 0x11cb}, {0xc2beeed5f1e3f7f5, 0x274b09d3d08, ...})
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2742 +0x9ea
+testing.(*M).Run(0xc00054b860)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2602 +0xf45
+github.com/elicify-ai/omnipus/pkg/agent.TestMain(0xc00054b860)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/test_helpers_test.go:98 +0x218
+main.main()
+	_testmain.go:9158 +0x172
+
+goroutine 6 [select, 45 minutes]:
+github.com/blevesearch/bleve_index_api.AnalysisWorker(...)
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:46
+created by github.com/blevesearch/bleve_index_api.NewAnalysisQueue in goroutine 1
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:38 +0xcb
+
+goroutine 7 [select, 45 minutes]:
+github.com/blevesearch/bleve_index_api.AnalysisWorker(...)
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:46
+created by github.com/blevesearch/bleve_index_api.NewAnalysisQueue in goroutine 1
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:38 +0xcb
+
+goroutine 8 [select, 45 minutes]:
+github.com/blevesearch/bleve_index_api.AnalysisWorker(...)
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:46
+created by github.com/blevesearch/bleve_index_api.NewAnalysisQueue in goroutine 1
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:38 +0xcb
+
+goroutine 9 [select, 45 minutes]:
+github.com/blevesearch/bleve_index_api.AnalysisWorker(...)
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:46
+created by github.com/blevesearch/bleve_index_api.NewAnalysisQueue in goroutine 1
+	/cache/go-mod/github.com/blevesearch/bleve_index_api@v1.4.1/analysis.go:38 +0xcb
+
+goroutine 10 [chan receive]:
+github.com/elicify-ai/omnipus/pkg/tools.NewSessionManager.func1()
+	/workspace/scratch/2181-tests-r8e/pkg/tools/session.go:425 +0xe7
+created by github.com/elicify-ai/omnipus/pkg/tools.NewSessionManager in goroutine 1
+	/workspace/scratch/2181-tests-r8e/pkg/tools/session.go:422 +0x11a
+
+goroutine 22 [chan receive, 44 minutes]:
+testing.(*T).Run(0xc0003bb688, {0x595a977, 0x4d}, 0x8e31160)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2268 +0xb3e
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed(0xc0003bb688)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:492 +0x74
+testing.tRunner(0xc0003bb688, 0x8e2d1d8)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21d
+created by testing.(*T).Run in goroutine 1
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0xb13
+
+goroutine 61 [sync.Mutex.Lock, 44 minutes]:
+internal/sync.runtime_SemacquireMutex(0xc000d4f748?, 0xb4?, 0xc0004bc960?)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/runtime/sema.go:95 +0x25
+internal/sync.(*Mutex).lockSlow(0xc0018daee8)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/internal/sync/mutex.go:149 +0x1eb
+internal/sync.(*Mutex).Lock(0xc0018daee8)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/internal/sync/mutex.go:70 +0x45
+sync.(*Mutex).Lock(0x4cbea5?)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/mutex.go:46 +0x15
+sync.(*Once).doSlow(0xc0018daee4, 0xc0007e7850)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/once.go:74 +0x37
+sync.(*Once).Do(0xc0018daee4, 0xc000d4f850)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/once.go:69 +0x33
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3.2({0xc001bab3e0, 0x22})
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:512 +0xf2
+github.com/elicify-ai/omnipus/pkg/agent.(*AgentLoop).reviveStoppedSession(0xc0008b6408, {0x8e12870, 0x9507b00}, {0xc001bab3e0, 0x22}, {{0x56f9b65?, 0xc0004d4a80?}, {0xc0014dc690?, 0x77348ea6b9?}}, {0x57f893f, ...}, ...)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steering.go:763 +0x717
+github.com/elicify-ai/omnipus/pkg/agent.sr2181ResumeHalf(0xc000b26248, 0xc0008b6408, {0xc0014dc690, 0x22}, {0x57f893f, 0x28})
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:305 +0xce
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3(0xc000b26248)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:537 +0x61e
+testing.tRunner(0xc000b26248, 0x8e31160)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0x21d
+created by testing.(*T).Run in goroutine 22
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0xb13
+
+goroutine 62 [select]:
+github.com/elicify-ai/omnipus/pkg/session.(*UnifiedStore).runStatsFlusher(0xc0000d9808, 0xc0003f8850, 0xc000f46700, 0xc000f46770)
+	/workspace/scratch/2181-tests-r8e/pkg/session/unified_stats_flush.go:318 +0x1d9
+created by github.com/elicify-ai/omnipus/pkg/session.(*UnifiedStore).startStatsFlusher in goroutine 61
+	/workspace/scratch/2181-tests-r8e/pkg/session/unified_stats_flush.go:306 +0x305
+
+goroutine 63 [chan receive, 44 minutes]:
+github.com/elicify-ai/omnipus/pkg/agent.(*HookManager).dispatchEvents(0xc00149a480)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/hooks.go:339 +0x148
+created by github.com/elicify-ai/omnipus/pkg/agent.NewHookManager in goroutine 61
+	/workspace/scratch/2181-tests-r8e/pkg/agent/hooks.go:257 +0x27f
+
+goroutine 134 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).introducerLoop(0xc0012ec008)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/introducer.go:69 +0x2e5
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:348 +0xda
+
+goroutine 117 [chan receive, 44 minutes]:
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3.2.1()
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:512 +0x45
+sync.(*Once).doSlow(0xc0018daee4, 0xc000d53420)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/once.go:78 +0xa2
+sync.(*Once).Do(0xc0018daee4, 0xc000d53420)
+	/cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/sync/once.go:69 +0x33
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3.2({0xc001bab3e0, 0x22})
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:512 +0xf2
+github.com/elicify-ai/omnipus/pkg/agent.(*AgentLoop).reviveStoppedSession(0xc0008b6408, {0x8e12c60, 0xc000a686f0}, {0xc001bab3e0, 0x22}, {{0x56f9b65?, 0x0?}, {0xc0014dc690?, 0xc000830780?}}, {0x578e2c8, ...}, ...)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steering.go:763 +0x717
+github.com/elicify-ai/omnipus/pkg/agent.(*AgentLoop).ReviveStoppedSession(...)
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steering.go:678
+github.com/elicify-ai/omnipus/pkg/tools.(*DelegateTool).steerReviveStopped(0xc00087eb60, {0x8e12c60, 0xc000a686f0}, {0xc001bab3e0, 0x22}, {{0x56f9b65?, 0x0?}, {0xc0014dc690?, 0x0?}}, {0x578e2c8, ...}, ...)
+	/workspace/scratch/2181-tests-r8e/pkg/tools/delegate_followup.go:425 +0x35e
+github.com/elicify-ai/omnipus/pkg/tools.(*DelegateTool).executeSteer(0xc00087eb60, {0x8e12c60, 0xc000a686f0}, 0xc000a68750)
+	/workspace/scratch/2181-tests-r8e/pkg/tools/delegate_followup.go:238 +0xb07
+github.com/elicify-ai/omnipus/pkg/tools.(*DelegateTool).execute(0xc00087eb60, {0x8e12c60, 0xc000a686f0}, 0xc000a68750)
+	/workspace/scratch/2181-tests-r8e/pkg/tools/delegate.go:835 +0x5f8
+github.com/elicify-ai/omnipus/pkg/tools.(*DelegateTool).Execute(...)
+	/workspace/scratch/2181-tests-r8e/pkg/tools/delegate.go:803
+github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3.3()
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:525 +0x33b
+created by github.com/elicify-ai/omnipus/pkg/agent.TestSteerDuringRedirect_DeliveredOnceNotFailed.func3 in goroutine 61
+	/workspace/scratch/2181-tests-r8e/pkg/agent/steer_redirect_2181_test.go:520 +0x4fd
+
+goroutine 64 [select]:
+github.com/elicify-ai/omnipus/pkg/tools/browser.(*LiveViewRegistry).startControlIdleSweeper.func1()
+	/workspace/scratch/2181-tests-r8e/pkg/tools/browser/live_idle.go:216 +0x1d9
+created by github.com/elicify-ai/omnipus/pkg/tools/browser.(*LiveViewRegistry).startControlIdleSweeper in goroutine 61
+	/workspace/scratch/2181-tests-r8e/pkg/tools/browser/live_idle.go:211 +0x1ba
+
+goroutine 65 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).introducerLoop(0xc000fe9208)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/introducer.go:69 +0x2e5
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:348 +0xda
+
+goroutine 135 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).persisterLoop(0xc0012ec008)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/persister.go:283 +0x1139
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:357 +0x25f
+
+goroutine 131 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).mergerLoop(0xc000fe9208)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/merge.go:164 +0x9e5
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:359 +0x2da
+
+goroutine 130 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).persisterLoop(0xc000fe9208)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/persister.go:283 +0x1139
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:357 +0x25f
+
+goroutine 136 [select, 44 minutes]:
+github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).mergerLoop(0xc0012ec008)
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/merge.go:164 +0x9e5
+created by github.com/blevesearch/bleve/v2/index/scorch.(*Scorch).Open in goroutine 88
+	/cache/go-mod/github.com/blevesearch/bleve/v2@v2.6.1/index/scorch/scorch.go:359 +0x2da
+FAIL	github.com/elicify-ai/omnipus/pkg/agent	2700.235s
+FAIL
