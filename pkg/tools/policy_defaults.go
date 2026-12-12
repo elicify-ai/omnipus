@@ -58,9 +58,10 @@ func RegisterPolicyDefaults(layer PolicyDefaults) {
 // al.mcp.initMu before any MCP tool registration when the registry the pass
 // captured differs from the one used to compute the names, so stale names never
 // cover a tool another MCP server registered first. Only those names can reach
-// the layer RegisterPolicyDefaults installs. Production runs one agent loop.
-// The name set is intentionally shared across the process: the latest publish
-// can cover tools in either loop's registries, and a clear empties it for both.
+// the layer RegisterPolicyDefaults installs. Sharing the name set across the
+// process is safe only because production runs one agent loop. With a second
+// loop, names published by one loop could give a same-named tool on the other
+// loop the default layer's ask decision.
 func SetToolSourceNames(names []string) {
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {
