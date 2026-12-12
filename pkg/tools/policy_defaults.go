@@ -61,7 +61,8 @@ func RegisterPolicyDefaults(layer PolicyDefaults) {
 // the layer RegisterPolicyDefaults installs. Sharing the name set across the
 // process is safe only because production runs one agent loop. With a second
 // loop, names published by one loop could give a same-named tool on the other
-// loop the default layer's ask decision.
+// loop the default layer's decision (ask or deny). Ask is the case that matters
+// because without the layer, a tool with no stored policy resolves to deny.
 func SetToolSourceNames(names []string) {
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {

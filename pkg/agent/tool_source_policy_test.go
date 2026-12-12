@@ -162,7 +162,7 @@ func TestToolSource_MCPRegistrationChecksCapturedRegistry(t *testing.T) {
 }
 
 func TestToolSource_MCPRegistrationHookCanBeSetConcurrently(t *testing.T) {
-	// This test detects a data race regression only when run with -race.
+	// The no-error assertion runs in every mode. Detecting a hook data race requires -race.
 	// CGO_ENABLED=1 go test -tags goolm,stdjson -race -count=1 -run '^TestToolSource_MCPRegistrationHookCanBeSetConcurrently$' ./pkg/agent/
 	paths := map[string]func(*AgentLoop) error{
 		"reconcile": func(al *AgentLoop) error { return al.ReconcileMCP(t.Context()) },

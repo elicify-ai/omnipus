@@ -82,7 +82,7 @@ func TestRegisterPolicyDefaults_PanicsOnNilAndSecondCall(t *testing.T) {
 }
 
 func TestRegisterPolicyDefaults_ConcurrentFirstCall(t *testing.T) {
-	// This test detects a data race regression only when run with -race.
+	// The assertions run in every mode. Detecting a registration data race requires -race.
 	// CGO_ENABLED=1 go test -tags goolm,stdjson -race -count=1 -run '^TestRegisterPolicyDefaults_ConcurrentFirstCall$' ./pkg/tools/
 	t.Cleanup(SetPolicyDefaultsForTest(nil))
 	const name = "mcp_src_concurrent_registration"
