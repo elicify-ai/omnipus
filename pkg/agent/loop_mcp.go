@@ -419,6 +419,10 @@ func (al *AgentLoop) ReconcileMCP(ctx context.Context) error {
 	return al.reconcileLocked(ctx)
 }
 
+// beforeMCPRegistryCaptureTestHook lets tests publish a rebuilt registry before
+// either MCP registration path captures it. Always nil in production.
+var beforeMCPRegistryCaptureTestHook func(*AgentLoop)
+
 // reconcileLocked is the core diff-and-connect pass. Callers MUST hold
 // al.mcp.initMu (see ReconcileMCP / ensureMCPInitialized) and MUST have
 // already checked al.mcp.isClosed() and ctx.Err().
@@ -446,7 +450,13 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 	ingestBoundBytes := al.cfg.Context.IngestBoundBytes
 	al.mu.RUnlock()
 
+	if beforeMCPRegistryCaptureTestHook != nil {
+		beforeMCPRegistryCaptureTestHook(al)
+	}
 	registry := al.GetRegistry()
+	// Check the registry this pass will register onto. A rebuild can publish
+	// a new registry while this pass holds initMu.
+	al.clearStaleToolSourceNames(registry)
 	workspacePath := al.MCPWorkspacePath()
 
 	// --- Build desired: enabled servers, gated by the global kill-switch
@@ -642,10 +652,6 @@ func (al *AgentLoop) registerLiveMCPTools() {
 	if al.mcp.isClosed() {
 		return
 	}
-	mgr := al.mcp.getManager()
-	if mgr == nil {
-		return
-	}
 	// Deep-copy the Servers map under al.mu.RLock: the sysagent MCP tools
 	// mutate al.cfg's map in place under al.mu (see reconcileLocked).
 	al.mu.RLock()
@@ -656,7 +662,17 @@ func (al *AgentLoop) registerLiveMCPTools() {
 	}
 	mcpCfg.Servers = servers
 	al.mu.RUnlock()
+	if beforeMCPRegistryCaptureTestHook != nil {
+		beforeMCPRegistryCaptureTestHook(al)
+	}
 	registry := al.GetRegistry()
+	// Check the same captured registry that will receive the MCP tools, even
+	// if there is no manager yet and the source refresh is still pending.
+	al.clearStaleToolSourceNames(registry)
+	mgr := al.mcp.getManager()
+	if mgr == nil {
+		return
+	}
 	for name, conn := range mgr.GetServers() {
 		al.registerServerTools(mgr, registry, name, conn, mcpCfg)
 	}

@@ -369,11 +369,15 @@ func TestToolSource_RefreshRacesReloadRebuildAndClose(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_ = al.ReloadProviderAndConfig(context.Background(), provider, reloadCfgs[i])
+			if err := al.ReloadProviderAndConfig(context.Background(), provider, reloadCfgs[i]); err != nil {
+				t.Errorf("ReloadProviderAndConfig: %v", err)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			_, _ = al.UpsertAgentFast(upsertCfgs[i], testDefaultAgentID)
+			if _, err := al.UpsertAgentFast(upsertCfgs[i], testDefaultAgentID); err != nil {
+				t.Errorf("UpsertAgentFast: %v", err)
+			}
 		}()
 	}
 	waitOrFail(t, &wg, "refreshes racing reloads and rebuilds")
