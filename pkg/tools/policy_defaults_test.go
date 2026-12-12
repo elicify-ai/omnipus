@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +79,40 @@ func TestRegisterPolicyDefaults_PanicsOnNilAndSecondCall(t *testing.T) {
 	layer := func(string) (config.ToolPolicy, bool) { return config.ToolPolicyAsk, true }
 	RegisterPolicyDefaults(layer)
 	assert.PanicsWithValue(t, "tools: RegisterPolicyDefaults called twice", func() { RegisterPolicyDefaults(layer) })
+}
+
+func TestRegisterPolicyDefaults_ConcurrentFirstCall(t *testing.T) {
+	t.Cleanup(SetPolicyDefaultsForTest(nil))
+	const name = "mcp_src_concurrent_registration"
+	SetToolSourceNames([]string{name})
+
+	type result struct {
+		policy config.ToolPolicy
+		panic  any
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for _, policy := range []config.ToolPolicy{config.ToolPolicyAsk, config.ToolPolicyDeny} {
+		go func() {
+			ready.Done()
+			<-start
+			defer func() { results <- result{policy, recover()} }()
+			RegisterPolicyDefaults(func(string) (config.ToolPolicy, bool) { return policy, true })
+		}()
+	}
+	ready.Wait()
+	close(start)
+	first, second := <-results, <-results
+	if first.panic != nil {
+		first, second = second, first
+	}
+	require.Nil(t, first.panic, "one registration must succeed")
+	require.Equal(t, "tools: RegisterPolicyDefaults called twice", second.panic)
+	verdict, covered := ResolveEffectivePolicyIfCovered(&ToolPolicyCfg{}, name)
+	require.True(t, covered, "the winner must cover the tool")
+	require.Equal(t, string(first.policy), verdict)
 }
 
 // The open build registers no layer: every name resolves as before, the
@@ -307,41 +339,38 @@ func TestPolicyDefaults_UnknownAnswerLoggedByByteLength(t *testing.T) {
 	assert.NotContains(t, out, marker, "the unknown answer reached the log")
 }
 
-// TestRegisterPolicyDefaults_EndToEnd exercises the real RegisterPolicyDefaults
-// (not the test hook) and verifies the layer is consulted only when neither
-// stored side has an entry, and that a stored entry wins.
-//
-// Because RegisterPolicyDefaults is once-per-process, the test re-execs itself
-// in a subprocess when the env var is unset.
-func TestRegisterPolicyDefaults_EndToEnd(t *testing.T) {
-	if os.Getenv("POLICY_DEFAULTS_E2E_CHILD") == "1" {
-		registerPolicyDefaultsE2EChild(t)
-		return
-	}
+func TestPolicyDefaults_CoveredCheckDeniesWhenAnswerDisappears(t *testing.T) {
+	const name = "mcp_src_answer_disappears"
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	cmd := exec.Command(os.Args[0],
-		"-test.run=^TestRegisterPolicyDefaults_EndToEnd$",
-		"-test.v",
-		"-test.count=1",
-	)
-	cmd.Env = append(os.Environ(), "POLICY_DEFAULTS_E2E_CHILD=1")
-	out, err := cmd.CombinedOutput()
-	outStr := string(out)
+	calls := 0
+	t.Cleanup(SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) {
+		calls++
+		if calls == 1 {
+			return config.ToolPolicyAsk, true
+		}
+		return "", false
+	}))
+	SetToolSourceNames([]string{name})
 
-	// Guard against a vacuous pass: the child must have run the test.
-	require.Contains(t, outStr, "--- PASS: TestRegisterPolicyDefaults_EndToEnd",
-		"child did not run the test:\n%s", outStr)
-	if err != nil {
-		t.Fatalf("child failed: %v\n%s", err, outStr)
-	}
+	verdict, covered := ResolveEffectivePolicyIfCovered(&ToolPolicyCfg{}, name)
+	require.Equal(t, 2, calls)
+	require.True(t, covered)
+	require.Equal(t, string(config.ToolPolicyDeny), verdict)
+	require.Contains(t, buf.String(),
+		`level=ERROR msg="tools: no policy entry (global or agent) for tool; failing closed to deny" tool=`+name)
 }
 
-// registerPolicyDefaultsE2EChild runs inside the subprocess. It calls the
-// real RegisterPolicyDefaults and checks the behaviour end to end.
-func registerPolicyDefaultsE2EChild(t *testing.T) {
-	t.Helper()
+// TestRegisterPolicyDefaults_EndToEnd exercises the real RegisterPolicyDefaults
+// and verifies when the resolver consults the registered layer.
+func TestRegisterPolicyDefaults_EndToEnd(t *testing.T) {
+	t.Cleanup(SetPolicyDefaultsForTest(nil))
 	const name = "mcp_src_e2e_tool"
 	const badName = "mcp_src_e2e_bad"
+	t.Cleanup(func() { clampedDefaults.Delete(badName) })
 
 	r := &recordingDefaults{policy: config.ToolPolicyAsk, ok: true}
 	RegisterPolicyDefaults(func(toolName string) (config.ToolPolicy, bool) {
@@ -385,9 +414,7 @@ func registerPolicyDefaultsE2EChild(t *testing.T) {
 	assert.Empty(t, r.askedAbout(), "the layer must not be asked about a builtin")
 }
 
-// A panicking layer resolves to deny and logs one Error record with a fixed
-// message and the tool name, never the panic value, which can carry data the
-// log masking does not cover.
+// A panicking layer resolves to deny. Its log includes the tool and panic type.
 func TestPolicyDefaults_PanicValueNeverLogged(t *testing.T) {
 	const marker = "policy-defaults-panic-marker"
 	type panicPayload struct {
@@ -395,13 +422,14 @@ func TestPolicyDefaults_PanicValueNeverLogged(t *testing.T) {
 		Value  string
 	}
 	cases := []struct {
-		name  string
-		tool  string
-		value any
+		name      string
+		tool      string
+		value     any
+		panicType string
 	}{
-		{"string", "mcp_src_panicval_string", "connector data " + marker},
-		{"error", "mcp_src_panicval_error", errors.New("credential " + marker)},
-		{"struct", "mcp_src_panicval_struct", panicPayload{Detail: "connector data " + marker, Value: marker}},
+		{"string", "mcp_src_panicval_string", "connector data " + marker, "string"},
+		{"error", "mcp_src_panicval_error", errors.New("credential " + marker), "*errors.errorString"},
+		{"struct", "mcp_src_panicval_struct", panicPayload{Detail: "connector data " + marker, Value: marker}, "tools.panicPayload"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -419,7 +447,7 @@ func TestPolicyDefaults_PanicValueNeverLogged(t *testing.T) {
 			lines := strings.Split(strings.TrimSpace(out), "\n")
 			require.Len(t, lines, 1, "exactly one record: %s", out)
 			_, record, _ := strings.Cut(lines[0], " ") // Skip the timestamp.
-			assert.Equal(t, `level=ERROR msg="tools: the policy default layer panicked; resolving to deny" tool=`+tc.tool, record)
+			assert.Equal(t, `level=ERROR msg="tools: the policy default layer panicked; resolving to deny" tool=`+tc.tool+" panic_type="+tc.panicType, record)
 			assert.NotContains(t, out, marker, "the panic value reached the log")
 		})
 	}

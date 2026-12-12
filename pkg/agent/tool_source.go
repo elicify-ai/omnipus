@@ -157,7 +157,7 @@ func ToolSourceAssignableIDs() (ids []string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in AssignableIDs; no ids assignable",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			ids = nil
 		}
 	}()
@@ -198,7 +198,7 @@ func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source tool panicked in Name; skipped",
-				map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(r)})
+				map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", r)})
 			name = ""
 		}
 	}()
@@ -221,7 +221,7 @@ func toolSourceTools(s ToolSource) (list []tools.Tool, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in Tools; refresh skipped",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			list, ok = nil, false
 		}
 	}()
@@ -240,7 +240,7 @@ func (al *AgentLoop) startToolSource(ctx context.Context) {
 			defer func() {
 				if r := recover(); r != nil {
 					logger.ErrorCF("agent", "Tool source panicked in Start; it no longer refreshes",
-						map[string]any{"name": name, "panic": fmt.Sprint(r)})
+						map[string]any{"name": name, "panic_type": fmt.Sprintf("%T", r)})
 				}
 			}()
 			s.Start(ctx, al.refreshToolSource)
@@ -310,8 +310,8 @@ func (al *AgentLoop) refreshToolSource() {
 	}
 	registerPanics := make(map[int]struct{})
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
-	// held collects the listed names some agent's registry holds under another
-	// tool, so the default policy layer never answers for that tool.
+	// held excludes names that another tool holds or could claim after a
+	// registration panic.
 	held := make(map[string]struct{})
 	for _, id := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(id)
@@ -361,10 +361,13 @@ func (al *AgentLoop) refreshToolSource() {
 				// that instance, so a tool skipped for this refresh is never left
 				// registered and untracked. Logged once per refresh.
 				reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, tool) })
+				// A later claimant on this agent could inherit an ask from
+				// the shared layer, whose only answers are ask and deny.
+				held[name] = struct{}{}
 				if _, logged := registerPanics[i]; !logged {
 					registerPanics[i] = struct{}{}
 					logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
-						map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(p)})
+						map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", p)})
 				}
 				continue
 			}
@@ -403,8 +406,8 @@ func (al *AgentLoop) clearStaleToolSourceNames(registry *AgentRegistry) {
 	}
 }
 
-// ownedNames returns the names this source registered on some agent, less
-// those another tool holds on any agent.
+// ownedNames returns the names this source registered on some agent, excluding
+// names held by another tool or whose registration panicked on any agent.
 func ownedNames(owned map[*tools.ToolRegistry]map[string]tools.Tool, held map[string]struct{}) []string {
 	seen := make(map[string]struct{})
 	var names []string

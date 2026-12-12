@@ -131,7 +131,7 @@ func TestToolSource_MCPRegistrationChecksCapturedRegistry(t *testing.T) {
 			_, present := newAgent.Tools.GetIncludingHidden(name)
 			require.False(t, present, "the rebuilt registry starts without the source tool")
 
-			beforeMCPRegistryCaptureTestHook = func(loop *AgentLoop) {
+			hook := func(loop *AgentLoop) {
 				if loop != al {
 					return
 				}
@@ -143,7 +143,8 @@ func TestToolSource_MCPRegistrationChecksCapturedRegistry(t *testing.T) {
 				al.registry = newRegistry
 				al.mu.Unlock()
 			}
-			t.Cleanup(func() { beforeMCPRegistryCaptureTestHook = nil })
+			t.Cleanup(func() { beforeMCPRegistryCaptureTestHook.Store(nil) })
+			beforeMCPRegistryCaptureTestHook.Store(&hook)
 			if path == "reconcile" {
 				require.NoError(t, al.ReconcileMCP(ctx))
 			} else {
@@ -156,6 +157,27 @@ func TestToolSource_MCPRegistrationChecksCapturedRegistry(t *testing.T) {
 			require.IsType(t, (*tools.MCPTool)(nil), got)
 			require.Equal(t, string(config.ToolPolicyDeny), tools.ResolveEffectivePolicy(newAgent.LoadToolPolicy(), got.Name()),
 				"the user's MCP tool must not inherit the source default")
+		})
+	}
+}
+
+func TestToolSource_MCPRegistrationHookCanBeSetConcurrently(t *testing.T) {
+	paths := map[string]func(*AgentLoop) error{
+		"reconcile": func(al *AgentLoop) error { return al.ReconcileMCP(t.Context()) },
+		"live registration": func(al *AgentLoop) error {
+			al.registerLiveMCPTools()
+			return nil
+		},
+	}
+	for name, run := range paths {
+		t.Run(name, func(t *testing.T) {
+			al := &AgentLoop{cfg: &config.Config{}}
+			done := make(chan error, 1)
+			hook := func(*AgentLoop) {}
+			t.Cleanup(func() { beforeMCPRegistryCaptureTestHook.Store(nil) })
+			go func() { done <- run(al) }()
+			beforeMCPRegistryCaptureTestHook.Store(&hook)
+			require.NoError(t, <-done)
 		})
 	}
 }

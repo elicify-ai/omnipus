@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -421,7 +422,7 @@ func (al *AgentLoop) ReconcileMCP(ctx context.Context) error {
 
 // beforeMCPRegistryCaptureTestHook lets tests publish a rebuilt registry before
 // either MCP registration path captures it. Always nil in production.
-var beforeMCPRegistryCaptureTestHook func(*AgentLoop)
+var beforeMCPRegistryCaptureTestHook atomic.Pointer[func(*AgentLoop)]
 
 // reconcileLocked is the core diff-and-connect pass. Callers MUST hold
 // al.mcp.initMu (see ReconcileMCP / ensureMCPInitialized) and MUST have
@@ -450,8 +451,8 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 	ingestBoundBytes := al.cfg.Context.IngestBoundBytes
 	al.mu.RUnlock()
 
-	if beforeMCPRegistryCaptureTestHook != nil {
-		beforeMCPRegistryCaptureTestHook(al)
+	if hook := beforeMCPRegistryCaptureTestHook.Load(); hook != nil {
+		(*hook)(al)
 	}
 	registry := al.GetRegistry()
 	// Check the registry this pass will register onto. A rebuild can publish
@@ -662,8 +663,8 @@ func (al *AgentLoop) registerLiveMCPTools() {
 	}
 	mcpCfg.Servers = servers
 	al.mu.RUnlock()
-	if beforeMCPRegistryCaptureTestHook != nil {
-		beforeMCPRegistryCaptureTestHook(al)
+	if hook := beforeMCPRegistryCaptureTestHook.Load(); hook != nil {
+		(*hook)(al)
 	}
 	registry := al.GetRegistry()
 	// Check the same captured registry that will receive the MCP tools, even

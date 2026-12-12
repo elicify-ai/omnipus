@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,6 +71,42 @@ func TestToolSourceAssignableIDs(t *testing.T) {
 
 	source.setPanic("AssignableIDs")
 	require.NotPanics(t, func() { require.Nil(t, ToolSourceAssignableIDs()) })
+}
+
+func TestToolSource_PanicTypesLoggedWithoutValues(t *testing.T) {
+	badSetter := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
+	source := newFakeToolSource(&panicNameTool{}, badSetter)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoopSingleAgent(t)
+	regs := toolSourceRegistries(t, al)
+	regs[testDefaultAgentID].SetMediaStore(media.NewFileMediaStore())
+
+	logPath := filepath.Join(t.TempDir(), "source.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
+	source.setPanic("AssignableIDs")
+	ToolSourceAssignableIDs()
+	source.setPanic("Tools")
+	al.refreshToolSource()
+	source.setPanic("")
+	al.refreshToolSource()
+	source.setPanic("Start")
+	synctest.Test(t, func(t *testing.T) {
+		al.startToolSource(t.Context())
+	})
+
+	cases := map[string]string{
+		"Tool source panicked in AssignableIDs; no ids assignable":  "fake source: AssignableIDs",
+		"Tool source panicked in Tools; refresh skipped":            "fake source: Tools",
+		"Tool source tool panicked in Name; skipped":                "source tool: Name",
+		"Tool source tool panicked while being registered; skipped": "source tool: SetMediaStore",
+		"Tool source panicked in Start; it no longer refreshes":     "fake source: Start",
+	}
+	for message, value := range cases {
+		require.Equal(t, 1, countLogLines(t, logPath, message, `"panic_type":"string"`), message)
+		require.Zero(t, countLogLines(t, logPath, value), "panic value reached the log")
+	}
 }
 
 // countLogLines counts the lines of a log file that contain every part.
@@ -512,6 +549,37 @@ func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.
 		require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
 	}
 	require.NotContains(t, al.toolSrc.refused, "ext_setter")
+}
+
+func TestToolSource_PartialRegistrationPanicWithholdsDefault(t *testing.T) {
+	t.Cleanup(tools.SetPolicyDefaultsForTest(func(string) (config.ToolPolicy, bool) {
+		return config.ToolPolicyAsk, true
+	}))
+	userTool := tools.NewMCPTool(nil, "user_server", &sdkmcp.Tool{Name: "send"})
+	name := userTool.Name()
+	sourced := &setterPanicsTool{toolSourceTestTool{name: name}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	setToolSourceForTest(t, newFakeToolSource(sourced, good))
+	al, _ := newToolSourceTestLoop(t)
+	regs := toolSourceRegistries(t, al)
+	regs["second"].SetMediaStore(media.NewFileMediaStore())
+	al.refreshToolSource()
+
+	got, present := regs[testDefaultAgentID].Get(name)
+	require.True(t, present, "registration succeeded on the first agent")
+	require.Same(t, sourced, got)
+	_, present = regs["second"].GetIncludingHidden(name)
+	require.False(t, present, "the setter panic withdrew the source tool")
+	regs["second"].RegisterMCP(userTool)
+	got, present = regs["second"].Get(name)
+	require.True(t, present)
+	require.Same(t, userTool, got)
+
+	cfg := &tools.ToolPolicyCfg{}
+	require.Equal(t, string(config.ToolPolicyDeny), tools.ResolveEffectivePolicy(cfg, got.Name()),
+		"the user's tool must resolve to deny before the next refresh")
+	require.Equal(t, string(config.ToolPolicyAsk), tools.ResolveEffectivePolicy(cfg, good.Name()),
+		"the failed registration only withholds defaults for that name")
 }
 
 // Removing an MCP server removes only that server's tools: a source tool that

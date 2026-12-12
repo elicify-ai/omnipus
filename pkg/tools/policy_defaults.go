@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -8,8 +9,8 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// PolicyDefaults answers a tool's policy when no stored entry matches it: ok
-// is false when it has no answer for toolName.
+// PolicyDefaults answers a tool's policy when no stored entry matches it.
+// It must be fast, pure, and deterministic. Return ok=false for no answer.
 type PolicyDefaults func(toolName string) (policy config.ToolPolicy, ok bool)
 
 var (
@@ -25,8 +26,7 @@ var (
 // RegisterPolicyDefaults installs a default policy layer for the registered
 // tool source's tools. Call it once, from a build's main package before the
 // agent loop starts. A nil layer or a second call panics. The open build
-// registers none, and then policy resolution is exactly the two stored layers
-// (CLAUDE.md hard constraint 6, and its dated exception for this layer).
+// uses only the stored layers.
 //
 // The compositor consults the layer only when all of these hold:
 //   - neither the global nor the agent policy has an exact or wildcard entry
@@ -40,8 +40,8 @@ var (
 //     tool or an unknown name.
 //
 // The layer may answer only ask or deny. Any other answer, allow included, and
-// a panic resolve to deny, logged once per name. A panic is logged with a fixed
-// message and the tool name only, never the panic value. No answer (ok false)
+// a panic resolve to deny, logged once per name. Panic logs include the tool
+// name and panic type. No answer (ok false)
 // leaves the tool with no coverage, which resolves to deny as before.
 func RegisterPolicyDefaults(layer PolicyDefaults) {
 	if layer == nil {
@@ -58,10 +58,9 @@ func RegisterPolicyDefaults(layer PolicyDefaults) {
 // al.mcp.initMu before any MCP tool registration when the registry the pass
 // captured differs from the one used to compute the names, so stale names never
 // cover a tool another MCP server registered first. Only those names can reach
-// the layer RegisterPolicyDefaults installs. The set is one value per process,
-// which assumes one agent loop, as production runs: a process with two agent loops
-// keeps the set the latest call published, and one loop's clear empties it for
-// both, which fails closed.
+// the layer RegisterPolicyDefaults installs. Production runs one agent loop.
+// The name set is intentionally shared across the process: the latest publish
+// can cover tools in either loop's registries, and a clear empties it for both.
 func SetToolSourceNames(names []string) {
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {
@@ -72,7 +71,8 @@ func SetToolSourceNames(names []string) {
 
 // SetPolicyDefaultsForTest installs layer (nil for none) and an empty name set,
 // bypassing RegisterPolicyDefaults' once-only check, and returns a function
-// that restores both. Tests only.
+// that restores both. It is for tests only. The guard script covers this
+// repository only.
 func SetPolicyDefaultsForTest(layer PolicyDefaults) (restore func()) {
 	oldLayer, oldNames := policyDefaults.Load(), toolSourceNames.Load()
 	if layer == nil {
@@ -98,10 +98,10 @@ func policyDefault(toolName string) config.ToolPolicy {
 	if _, sourced := (*names)[toolName]; !sourced {
 		return ""
 	}
-	policy, ok, panicked := askPolicyDefaults(*layer, toolName)
+	policy, ok, panicType := askPolicyDefaults(*layer, toolName)
 	switch {
-	case panicked:
-		logClampedDefault(toolName, "tools: the policy default layer panicked; resolving to deny")
+	case panicType != "":
+		logClampedDefault(toolName, "tools: the policy default layer panicked; resolving to deny", "panic_type", panicType)
 		return config.ToolPolicyDeny
 	case !ok:
 		return ""
@@ -118,17 +118,15 @@ func policyDefault(toolName string) config.ToolPolicy {
 	}
 }
 
-// askPolicyDefaults calls layer and reports whether it panicked. The panic
-// value is dropped here, never logged: it can carry data the log masking does
-// not cover.
-func askPolicyDefaults(layer PolicyDefaults, toolName string) (policy config.ToolPolicy, ok, panicked bool) {
+// askPolicyDefaults calls layer and reports the type of any panic.
+func askPolicyDefaults(layer PolicyDefaults, toolName string) (policy config.ToolPolicy, ok bool, panicType string) {
 	defer func() {
-		if recover() != nil {
-			policy, ok, panicked = "", false, true
+		if r := recover(); r != nil {
+			policy, ok, panicType = "", false, fmt.Sprintf("%T", r)
 		}
 	}()
 	policy, ok = layer(toolName)
-	return policy, ok, false
+	return policy, ok, ""
 }
 
 func logClampedDefault(toolName, msg string, attrs ...any) {
