@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,39 +84,47 @@ func TestRegisterPolicyDefaults_PanicsOnNilAndSecondCall(t *testing.T) {
 }
 
 func TestRegisterPolicyDefaults_ConcurrentFirstCall(t *testing.T) {
-	// The assertions run in every mode. Detecting a registration data race requires -race.
-	// CGO_ENABLED=1 go test -tags goolm,stdjson -race -count=1 -run '^TestRegisterPolicyDefaults_ConcurrentFirstCall$' ./pkg/tools/
+	// Repeating the concurrent registrations catches an atomic Load-then-Store
+	// regression with high probability in any mode. Running with -race also
+	// catches a non-atomic write.
+	previousProcs := runtime.GOMAXPROCS(2)
+	defer runtime.GOMAXPROCS(previousProcs)
 	t.Cleanup(SetPolicyDefaultsForTest(nil))
 	const name = "mcp_src_concurrent_registration"
-	SetToolSourceNames([]string{name})
 
 	type result struct {
 		policy config.ToolPolicy
 		panic  any
 	}
-	results := make(chan result, 2)
-	start := make(chan struct{})
-	var ready sync.WaitGroup
-	ready.Add(2)
-	for _, policy := range []config.ToolPolicy{config.ToolPolicyAsk, config.ToolPolicyDeny} {
-		go func() {
-			ready.Done()
-			<-start
-			defer func() { results <- result{policy, recover()} }()
-			RegisterPolicyDefaults(func(string) (config.ToolPolicy, bool) { return policy, true })
-		}()
+	for i := range 200 {
+		SetPolicyDefaultsForTest(nil)
+		SetToolSourceNames([]string{name})
+
+		results := make(chan result, 2)
+		var ready atomic.Int32
+		for _, policy := range []config.ToolPolicy{config.ToolPolicyAsk, config.ToolPolicyDeny} {
+			go func() {
+				defer func() { results <- result{policy, recover()} }()
+				layer := func(string) (config.ToolPolicy, bool) { return policy, true }
+				ready.Add(1)
+				// Keep both callers on their Go processors as they enter
+				// RegisterPolicyDefaults to exercise the short overlap window.
+				for ready.Load() != 2 {
+				}
+				RegisterPolicyDefaults(layer)
+			}()
+		}
+		first, second := <-results, <-results
+		if first.panic != nil {
+			first, second = second, first
+		}
+		require.Nil(t, first.panic, "iteration %d: one registration must succeed", i+1)
+		require.Equal(t, "tools: RegisterPolicyDefaults called twice", second.panic,
+			"iteration %d: the other registration must panic", i+1)
+		verdict, covered := ResolveEffectivePolicyIfCovered(&ToolPolicyCfg{}, name)
+		require.True(t, covered, "the winner must cover the tool")
+		require.Equal(t, string(first.policy), verdict)
 	}
-	ready.Wait()
-	close(start)
-	first, second := <-results, <-results
-	if first.panic != nil {
-		first, second = second, first
-	}
-	require.Nil(t, first.panic, "one registration must succeed")
-	require.Equal(t, "tools: RegisterPolicyDefaults called twice", second.panic)
-	verdict, covered := ResolveEffectivePolicyIfCovered(&ToolPolicyCfg{}, name)
-	require.True(t, covered, "the winner must cover the tool")
-	require.Equal(t, string(first.policy), verdict)
 }
 
 // The open build registers no layer: every name resolves as before, the

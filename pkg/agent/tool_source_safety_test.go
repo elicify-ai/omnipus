@@ -563,7 +563,13 @@ func TestToolSource_PartialRegistrationPanicWithholdsDefault(t *testing.T) {
 	al, _ := newToolSourceTestLoop(t)
 	regs := toolSourceRegistries(t, al)
 	regs["second"].SetMediaStore(media.NewFileMediaStore())
+
+	logPath := filepath.Join(t.TempDir(), "source.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
 	al.refreshToolSource()
+	require.Equal(t, 1, countLogLines(t, logPath,
+		"Tool source tool panicked while being registered", `"default_withheld":true`))
 
 	got, present := regs[testDefaultAgentID].Get(name)
 	require.True(t, present, "registration succeeded on the first agent")

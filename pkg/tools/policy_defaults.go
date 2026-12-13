@@ -63,6 +63,9 @@ func RegisterPolicyDefaults(layer PolicyDefaults) {
 // loop, names published by one loop could give a same-named tool on the other
 // loop the default layer's decision (ask or deny). Ask is the case that matters
 // because without the layer, a tool with no stored policy resolves to deny.
+//
+// A registration panic on one agent withholds the policy default for that name
+// on every agent until the next refresh.
 func SetToolSourceNames(names []string) {
 	set := make(map[string]struct{}, len(names))
 	for _, n := range names {

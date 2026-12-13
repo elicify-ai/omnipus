@@ -65,6 +65,8 @@ import (
 // leaves the registries as they were. A panic in AssignableIDs counts as no
 // assignable ids. A tool whose Name panics is logged and left off every
 // agent, and withdrawn if the source had registered it.
+// If registering a tool panics on one agent, the policy default for that
+// name is withheld on every agent until the next refresh.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -367,7 +369,7 @@ func (al *AgentLoop) refreshToolSource() {
 				if _, logged := registerPanics[i]; !logged {
 					registerPanics[i] = struct{}{}
 					logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
-						map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", p)})
+						map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", p), "default_withheld": true})
 				}
 				continue
 			}
