@@ -239,7 +239,7 @@ To connect one:
 
 Each service's group header has an on/off switch that acts at once, **Test** (connects and counts its tools), **Edit** and **Remove**. Remove asks "Remove this service? Agents that use it lose its tools." first. A service that cannot connect shows the reason inside its group, with **Retry** and **Edit**.
 
-While `gateway.dev_mode_bypass` is on, the server refuses to add, edit, delete, or test an MCP server, including turning one on or off (see [troubleshooting](troubleshooting.md#every-request-returns-401-unauthorized)).
+While `gateway.dev_mode_bypass` is on, the REST API refuses requests to add, edit, delete, or test an MCP server, including turning one on or off. This applies to Settings and direct requests to `/api/v1/` routes. See [troubleshooting](troubleshooting.md#every-request-returns-401-unauthorized).
 
 Server tools carry the server's name, so you can tell where a tool came from. In an agent's **Tools & Permissions** panel, they sit in their own group under that name. One Allow, Ask or Deny control covers every tool from that server. Existing global policies still apply: the stricter-wins rule is the same as for any other tool.
 
