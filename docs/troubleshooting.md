@@ -127,7 +127,7 @@ The web app signs you in once, then rides a session cookie. Scripts must present
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
 | `unauthorized: invalid Bearer token` | The token matches no account and no CLI token | Re-issue the token, or fix `OMNIPUS_BEARER_TOKEN` |
 
-For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
+For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token. The gateway warns at boot and answers 503 on protected admin routes while it is on. This includes adding, editing, deleting, or testing an MCP server, and saving configuration that changes MCP server settings (`tools.mcp`). Never enable it on a machine others can reach.
 
 ## Chat replies with a limited-mode message
 

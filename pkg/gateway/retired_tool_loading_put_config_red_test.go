@@ -61,7 +61,7 @@ func rtlPut(api *restAPI, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	api.updateConfig(w, r)
+	api.configSnapshotMiddleware(http.HandlerFunc(api.updateConfig)).ServeHTTP(w, r)
 	return w
 }
 

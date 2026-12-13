@@ -19,6 +19,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -1023,6 +1024,22 @@ func (a *restAPI) refreshConfigAndRewireServices(configPath string, snapshots ..
 	return nil
 }
 
+func touchesMCPConfig(body map[string]any) bool {
+	mcpPath := jsonFoldKey("tools.mcp")
+	for path := range collectPaths(body) {
+		if path == mcpPath || strings.HasPrefix(path, mcpPath+".") {
+			return true
+		}
+	}
+	// Clearing the entire tools section also clears its MCP settings.
+	for key, value := range body {
+		if value == nil && strings.EqualFold(key, "tools") {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// Read the raw body once so we can decode it into two shapes: a RawMessage
 	// map for the existing deep-merge persistence path, and a fully-typed
@@ -1036,6 +1053,13 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	var updates map[string]json.RawMessage
 	if decodeErr := json.Unmarshal(rawBody, &updates); decodeErr != nil {
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	var typedBody map[string]any
+	typedErr := json.Unmarshal(rawBody, &typedBody)
+	if typedErr == nil && touchesMCPConfig(typedBody) &&
+		middleware.RejectIfBypass(w, r, "config_put_tools_mcp_") {
 		return
 	}
 
@@ -1056,8 +1080,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 	// keys ({"gateway.users":[...]}). Rejected requests persist NOTHING — we
 	// return before safeUpdateConfigJSON is ever called, so benign sibling
 	// keys in the same body are not written either.
-	var typedBody map[string]any
-	if decodeErr := json.Unmarshal(rawBody, &typedBody); decodeErr != nil {
+	if typedErr != nil {
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
