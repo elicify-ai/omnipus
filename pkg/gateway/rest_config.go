@@ -31,6 +31,9 @@ import (
 // gateway.go): mutating gateway config can change ports, dev_mode_bypass, and
 // provider settings, but under the single-account model the authenticated
 // caller IS the sole account, so no further role gate applies.
+// A PUT whose body touches tools.mcp or sets tools to null is also refused
+// with HTTP 503 if dev_mode_bypass is on or the request has no config snapshot
+// (see [middleware.RejectIfBypass]).
 func (a *restAPI) HandleConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
