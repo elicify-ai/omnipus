@@ -26,8 +26,8 @@ type rawAttrRecorder struct {
 }
 
 func (r *rawAttrRecorder) Enabled(context.Context, slog.Level) bool { return true }
-func (r *rawAttrRecorder) WithAttrs([]slog.Attr) slog.Handler        { return r }
-func (r *rawAttrRecorder) WithGroup(string) slog.Handler             { return r }
+func (r *rawAttrRecorder) WithAttrs([]slog.Attr) slog.Handler       { return r }
+func (r *rawAttrRecorder) WithGroup(string) slog.Handler            { return r }
 func (r *rawAttrRecorder) Handle(_ context.Context, rec slog.Record) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
