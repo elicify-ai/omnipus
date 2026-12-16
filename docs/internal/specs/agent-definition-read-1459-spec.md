@@ -2,7 +2,7 @@
 
 Lane: #1459 spec | Author model: Claude Sonnet 5.5 | Checker model: pending (Chief Architect, then grill-spec on ChatGPT)
 Base: origin/release/v0.1.1 at 152a094e72d94a868190514c0088043ef171b2bd | Date: 16 Dec 2026
-Status: DRAFT for checkpoint 1. Spec only. No product code, no tests, nothing pushed.
+Status: DRAFT for checkpoint 1, updated 16 Dec 2026 after the Chief Architect spec check (fits, with changes: https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329). Spec only. No product code, no tests, nothing pushed.
 
 Certainty labels: **[V]** verified by reading the code at the base commit (file:line or symbol given); **[I]** inferred, not run; **[U]** unknown, listed as OPEN with the check it needs. Nothing in this spec was run; every [V] is a code reading.
 
@@ -14,7 +14,7 @@ The issue text (written 27 Oct 2026 from release 75d48f041) is **largely out of 
 |---|---|---|
 | G1 `update_agent` does not return the effective chain. It returns the stored effort and fallbacks only when a model field was touched, and no `model_chain` | `agent_update_adr090.go` end of `executeADR090`; `agent_effort.go:169-200` `addStoredEffort` | [V] |
 | G2 `model_chain` does not reuse `switchCandidates`; it uses `pkg/modelresolve`. The two can disagree (see 3.3) and no test compares them | `effort_pair_switch.go:52`; `agent_model_chain.go`; `model_resolution.go:158-330` | [V] |
-| G3 `get_agent "all"` is not the full stored definition. Missing: `workspace`, `skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy `model.fallbacks` (only merged into the chain) | `AgentConfig` in `pkg/config/config.go:598`; `tools.AgentFieldNames` in `pkg/tools/fieldselect.go` | [V] |
+| G3 `get_agent "all"` is not the full stored definition. Missing: `skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy `model.fallbacks` (only merged into the chain) | `AgentConfig` in `pkg/config/config.go:598`; `tools.AgentFieldNames` in `pkg/tools/fieldselect.go` | [V] |
 | G4 `list_agents` reports `Type: "custom"` for every agent, while its own description promises core/Main/Subagent/subagent_3p. It has no summary | `pkg/agent/loop_wire.go:978`; `pkg/tools/task_query.go:319-325` | [V] |
 | G5 Docs describe `model_chain` for `get_agent` but say nothing about update read-back, the parity rule or the new fields | `docs/agents.md:57-63`, `docs/tools.md:121` | [V] |
 
@@ -88,13 +88,13 @@ Verified differences between the runtime chain and `model_chain` today (the reas
 | Primary without a provider pin | `buildModelListResolver` (model list), then `ParseModelRef` with the default provider | `modelresolve.Pair` rule 2 (exactly one provider offers it) | [V] code differs; whether results differ in practice is [U] |
 | Fallback whose provider is configured but does not offer the model | In the chain | Shown, `model_offered:false` | [V] |
 
-**Design decided by this spec (CA to confirm):** do not write a second resolver and do not move `switchCandidates`. Add a **parity test in package `agent`** (a test file may import `systools`, as many `pkg/agent` tests already do [V]) that, for a table of agents and configs, calls `switchCandidates` and the `get_agent` chain and asserts that the ordered `(provider, model)` list of routable rows is identical, and that every difference is one of the documented, labelled kinds in the table above. If the CA prefers a real code reuse, the alternative is Option B in Founder question Q1.
+**Design (confirmed by the Chief Architect, Q1 = A):** do not write a second resolver and do not move `switchCandidates`. Add a **parity test in package `agent`** (a test file may import `systools`, as many `pkg/agent` tests already do [V]) that, for a table of agents and configs, calls `switchCandidates` and the `get_agent` chain and asserts that the ordered `(provider, model)` list of routable rows is identical, and that every difference is one of the documented, labelled kinds in the table above. The routable rows must be in the same order as `switchCandidates`.
 
 ### 2.2 Ruling 2: tool output only, or a new wire shape?
 
 **Plain answer: the `effective` data is tool output only. No HTTP, WebSocket or frontend change is needed** [I, high confidence]. Reasons: `get_agent` and `update_agent` are tools; `AgentDetail` is documented as "Result of the get_agent tool" [V: `openapi_types.gen.go:15647`]; `rg` found `model_chain` only in generated type files under `src/lib/api/generated/` and no hand-written consumer [V: `rg -l model_chain src contracts` returned generated files and the contract only].
 
-**But** two items touch the shared contract file `contracts/components/schemas/AgentDetail.yaml` and so regenerate `src/lib/api/generated/*` and `pkg/api/generated/*`: (a) new `get_agent` fields (G3), (b) a typed `model_chain` on the `update_agent` result. That is a contract change even though no screen reads it. Per the ruling this goes to the Team B backend lead and the CA. It is **listed as Q2 below, not decided here.** Whether a REST `GET /agents/{id}` response shares `AgentDetail` is [U]. Check needed: `rg "AgentDetail" pkg/gateway` and the OpenAPI path table.
+**Decided by the Chief Architect (Q2 = A, https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329):** `AgentDetail` is not used by any gateway handler, so the change is tool output only (O-2 closed). Two items still touch the contract file `contracts/components/schemas/AgentDetail.yaml` and regenerate `src/lib/api/generated/*` and `pkg/api/generated/*`: (a) the new `get_agent` fields (G3), (b) the `model_chain` on the `update_agent` result, which **reuses the existing `AgentModelChainEntry`; no new type is added**. The contract owner is Team C's backend Opus inside #1459 (CA correction, 16 Dec 2026, 12:39Z): it edits `contracts/components/schemas/AgentDetail.yaml` (and the update_agent result schema if it has its own file), reuses `AgentModelChainEntry.yaml` unchanged, runs `make gen-contracts`, and lands it with #1459. The contract is written first, before the failing tests, and the CA checks its shape before the tests start.
 
 ### 2.3 Ruling 3: every field that can hold a secret or a reference to one
 
@@ -116,7 +116,7 @@ Full list of stored fields read from `AgentConfig` [V: `config.go:598-690`] plus
 | S-12 | `programs[]` | Ids of connected programs (a reference to a git login) | Returned | Ids only |
 | S-13 | `skills[]`, `skill_grants{}` | Names and a folder generation | `skills` returned, `skill_grants` not | Names and generation tokens only |
 | S-14 | `subagents.allow_agents`, `subagents.model` | Ids and a model slug | Not returned (G3) | If added: ids and slugs only |
-| S-15 | `workspace` (agent home path) | A filesystem path | Not returned | If added: it is a path, not a secret; Q2 decides whether it is exposed |
+| S-15 | `workspace` (agent home path) | A filesystem path | Not returned | Not added (Q2 = A: derived from the id, no story needs it); stays out of every output |
 | S-16 | `voice` | Free text id | Returned | As stored |
 | S-17 | `tools.builtin.policies`, `tools.skills.policies` | Tool names and allow/ask/deny | Returned (`stored_overrides`, `tool_permissions`) | No secret possible beyond a pasted key used as a tool name; keys are validated against the catalogue [I] |
 | S-18 | `program_warning` and the Settings-owned program text shown beside the executor | Paths and text from Settings | Returned | Treated like S-02 [U: see O-3] |
@@ -187,7 +187,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | No default model and no agent model | Primary row: model "", warning "no model set" |
 | Provider pin set, model empty | warning, no routing guessed |
 | Bare primary model offered by two providers | Unresolved; warning names no secret; parity with runtime is [U] (O-1) |
-| Fallback duplicates the primary | Runtime collapses it; chain must show it as `duplicate_of_primary` or be listed as a documented difference (Q6) |
+| Fallback duplicates the primary | Runtime collapses it; chain must show it as `duplicate_of_primary` with a label (Q6 = A) |
 | Unknown model in a configured provider | `model_offered:false`, warning with the model string as stored |
 | Legacy `model.fallbacks` strings | Shown as unpaired, "reported, never routed" |
 | Result over 48000 characters | Existing size bound cuts long text to 8000 and lists `truncated_fields` [V: `ResultBoundChars`] |
@@ -414,7 +414,7 @@ Rules for the test author (R2): never change product code to turn a test green; 
 | R-15 | S-04/05/06/07/16 free text | `PLANT-FREE-b9` in soul, agent_md, description, name, voice | returned as stored (limit) unless Q3 = scrub | BDD-13 |
 | R-16 | S-17 policy keys | tool name `PLANT-TOOL-2e` | stored overrides | BDD-13 |
 | R-17 | S-18 Settings-owned program text | a planted secret value | executor view | BDD-13 |
-| R-18 | S-15 workspace path | path allowed if Q2 exposes it | n/a | BDD-13 |
+| R-18 | S-15 workspace path | a planted path value | must not appear (the field is not added) | BDD-13 |
 
 Each planted string is unique so one string search can fail exactly one row.
 
@@ -435,7 +435,7 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 
 ## 12. Functional requirements
 
-- **FR-001** `get_agent` with `["all"]` MUST return every stored field of the agent definition: id, name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models (including each fallback's reasoning_effort), legacy model fallbacks (as unpaired entries), model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, skill_grants, tool permissions and stored overrides, connectors, programs, subagents (allow_agents, model, executor), workspace (if Q2 allows), created_at, updated_at, plus existing computed fields.
+- **FR-001** `get_agent` with `["all"]` MUST return every stored field of the agent definition: id, name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models (including each fallback's reasoning_effort), legacy model fallbacks (as unpaired entries), model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, skill_grants, tool permissions and stored overrides, connectors, programs, subagents (allow_agents, model, executor), created_at, updated_at, plus existing computed fields.
 - **FR-002** Newly selectable names MUST be appended in contract order and listed in `AgentFieldNames`, the contract YAML and the docs table.
 - **FR-003** `model_chain` MUST list the primary then each fallback in stored order with provider, provider_configured, model_offered, accepts_images (null when unknown) and a plain warning when a row cannot be used.
 - **FR-004** The ordered list of routable `(provider, model)` pairs in `model_chain` MUST equal `switchCandidates` for the same agent and config. Every allowed difference (duplicate collapse, unpaired drop, unconfigured provider) MUST be labelled in the row, not silent.
@@ -452,7 +452,7 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 - **FR-015** The permission rule for reading other agents MUST follow Q4 (default: unchanged).
 - **FR-016** Unknown facts MUST be `null`, never guessed; a nil config MUST NOT panic.
 - **FR-017** `docs/agents.md`, `docs/tools.md` and `docs/reference/built-in-tools.md` MUST describe FR-001 to FR-016.
-- **FR-018** No new HTTP route, WebSocket message or UI change is made (Ruling 2); contract-file changes follow Q2.
+- **FR-018** No new HTTP route, WebSocket message or UI change is made (Ruling 2); contract-file changes follow the CA decision Q2 = A (existing `AgentModelChainEntry` reused, no new type, contract edited first).
 
 ## 13. Success criteria
 
@@ -497,11 +497,11 @@ Every BDD scenario above traces to at least one FR (BDD-20 to FR-001/FR-011). Te
 | # | What is ambiguous | Likely agent assumption | Resolution |
 |---|---|---|---|
 | A-1 | "Available in the catalogue" | A live probe | Defined as configured plus offered; probes excluded (Non-behaviors) |
-| A-2 | Show duplicate fallbacks | Collapse like runtime | Q6 |
+| A-2 | Show duplicate fallbacks | Collapse like runtime | Decided Q6 = A: show all configured rows, label duplicates |
 | A-3 | How secret-bearing executor fields are masked | Mask the whole value | FR-010 |
 | A-4 | Are `soul`/`agent_md` secrets | Leave | FR-011, Q3 |
-| A-5 | New fields in `AgentDetail.yaml` | Just add | Q2 (CA/Team B) |
-| A-6 | Is `workspace` path exposed | Yes | Q2 |
+| A-5 | New fields in `AgentDetail.yaml` | Just add | Decided Q2 = A: Team C backend Opus edits and regenerates first, CA checks the shape |
+| A-6 | Is `workspace` path exposed | Yes | Decided Q2 = A: not added |
 | A-7 | `list_agents` summary | Add description | Q5 |
 | A-8 | Does bare primary resolve the same in runtime and `modelresolve.Pair` | Same | O-1, tested by D-2 rows 6-7 |
 | A-9 | Update reply for `create_agent` | Same as update | Out of scope; create already returns persistence info; noted O-4 |
@@ -517,23 +517,21 @@ Edge: H-6 Delete the provider of a fallback, then read the agent: the chain must
 
 One landing for the whole epic (rule 4). Lanes and owners:
 - **Lane A, backend Opus (one writer):** `pkg/sysagent/tools/agent_get.go`, `agent_model_chain.go`, `agent_update_adr090.go`, `agent_effort.go` (or a new `agent_chain_result.go`), `pkg/tools/fieldselect.go`, `pkg/tools/task_query.go`, `pkg/agent/loop_wire.go` (type only). The parity test file lives in `pkg/agent` (new test file, no production edit).
-- **Lane B, contract owner (Team B backend lead, written first):** `contracts/components/schemas/AgentDetail.yaml`, `AgentModelChainEntry.yaml`, update-result schema; regenerated `pkg/api/generated/*` and `src/lib/api/generated/*`. Nothing in lane A merges before B's contract is agreed (Q2).
+- **Lane B, contract owner (Team C backend Opus inside #1459, written first, before the failing tests; the CA checks the shape before the tests start):** `contracts/components/schemas/AgentDetail.yaml` and the update_agent result schema if it has its own file; `AgentModelChainEntry.yaml` is reused unchanged; then `make gen-contracts`, landing with #1459; regenerated `pkg/api/generated/*` and `src/lib/api/generated/*`. Nothing in lane A merges before B's contract is edited and regenerated (Q2 = A).
 - **Lane C, tests (test author, other model than the developer):** all tests in section 9, written failing first. Never the developer's model.
 - **Lane D, docs (small):** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` (descriptions come from tool Description text; regenerate per repo script [U]).
 - **No frontend lane** (Ruling 2; no screen reads this). So no frontend Opus is assigned; the standing rule "lanes with screens need a frontend Opus" does not apply. #815 owns any UI.
-Order: contract (B) then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date: set by the PM at the map review [U: not decided in this spec].
+Order: contract (B), CA checks its shape, then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date: set by the PM at the map review [U: not decided in this spec].
 
-## 18. Founder questions
+## 18. Questions and decisions
 
-**Q1. How do we reuse `switchCandidates` for the effective chain?** `switchCandidates` lives in the agent engine package, and the tool package cannot import it (that would create a loop). Today `get_agent` already uses the same shared helpers as the runtime, but nothing proves the two agree, and a few cases differ on purpose (for example a fallback with no configured provider appears in the runtime list but is flagged "will never be used" in the tool).
-- A (recommended): keep `get_agent` on the shared helpers and add a test that compares it with `switchCandidates` on 12 cases. Cheapest, no code moved, keeps the extra "configured/offered" facts. Risk: a new difference needs a new test case to be noticed.
-- B: move `switchCandidates` and its helpers into the shared `modelresolve` package and call it from both. True single code path. Costs a refactor of runtime code on a hot path, which is a change to how turns pick models.
-- C: export a thin function from `pkg/agent` and pass it into the tools at start-up (a callback). Reuses the exact function without moving it; adds a wiring point.
+**Q1. How do we reuse `switchCandidates` for the effective chain? Decided by the Chief Architect 16 Dec 2026 (issue comment https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).** Decision: A. `get_agent` stays on the shared helpers and a parity test in package `agent` compares it with `switchCandidates`; the routable rows must be in the same order. Options B (move the code into `modelresolve`) and C (export a callback) were not chosen.
 
-**Q2. Which contract changes are allowed, and who signs?** The effective block stays tool output (no HTTP, WebSocket or screen change). But new fields and a chain in the update reply change `AgentDetail.yaml` and regenerate the shared TypeScript types, which is a contract change owned through the Team B backend lead and the Chief Architect.
-- A (recommended): add the missing stored fields (`skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy fallbacks) and a typed chain on the update result; expose `workspace` path only as a relative home id. CA and Team B sign the contract first.
-- B: only add the chain to the update reply and apply the redaction rule; leave "full definition" at today's 32 fields. Smallest, but the issue's "every stored field" is not met.
-- C: add everything including the absolute `workspace` path. Most complete; shows a server path to every agent, which may be unwanted.
+**Q2. Which contract changes are allowed, and who signs? Decided by the Chief Architect 16 Dec 2026 (issue comment https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).** Decision: A without `workspace`. Add the missing stored fields (`skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy fallbacks); `workspace` is not added (derived from the id, no story needs it). The `update_agent` result reuses the existing `AgentModelChainEntry`, no new type. `AgentDetail` is not used by any gateway handler, so the change is tool output only (O-2 closed). The contract owner is Team C's backend Opus inside #1459 (CA correction, 16 Dec 2026, 12:39Z): it edits `contracts/components/schemas/AgentDetail.yaml` (and the update_agent result schema if it has its own file), reuses `AgentModelChainEntry.yaml` unchanged, runs `make gen-contracts`, and lands it with #1459. The contract is written first, before the failing tests, and the CA checks its shape before the tests start.
+
+**Q6. Should the chain show duplicates and unconfigured fallbacks as runtime does? Decided by the Chief Architect 16 Dec 2026 (issue comment https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).** Decision: A. Show every configured row, label duplicates "duplicate of an earlier entry, skipped at run time", and keep unconfigured rows with their warning.
+
+Open questions for the founder (product questions only, numbers kept):
 
 **Q3. How far does redaction go for free text a person types?** Structured secrets (provider keys, MCP credentials, secret-bearing executor fields) are kept out of tool output. But `soul`, `agent_md`, `description` and similar text can hold anything a person pasted, and code cannot tell a secret from normal text.
 - A (recommended): return free text as stored and state that limit in the docs. Simple and never mangles instructions.
@@ -550,14 +548,10 @@ Order: contract (B) then failing tests (C) then A and D in parallel (different f
 - B: add the first 80 characters of the description. Helpful for picking an agent; needs a contract choice and a test.
 - C: add description plus primary model name. More helpful; grows the list for large installs.
 
-**Q6. Should the chain show duplicates and unconfigured fallbacks as runtime does?** The runtime collapses duplicate pairs and keeps unconfigured providers in its list. The tool shows what a person configured.
-- A (recommended): show every configured row, label duplicates "duplicate of an earlier entry, skipped at run time", and keep unconfigured rows with their warning.
-- B: show exactly the runtime list and put differences in a separate `notes` list. Closer to the runtime; harder to read.
-
 ## 19. Open items (could not verify)
 
 - O-1 Whether a bare primary model resolves identically in `buildModelListResolver` (runtime) and `modelresolve.Pair` (tool). Needs: D-2 rows 6-7 run against real fixtures.
-- O-2 Whether REST `GET /agents/{id}` shares `AgentDetail` (affects Q2). Needs `rg AgentDetail pkg/gateway` plus the OpenAPI path table.
+- O-2 CLOSED by the Chief Architect: `AgentDetail` is not used by any gateway handler (https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).
 - O-3 Whether Settings-owned program text can hold a secret. Needs a read of the Settings validation code.
 - O-4 Whether `create_agent` results need the same chain (not asked in the issue; left out).
 - O-5 The name and path of the repo's doc-field-table check; if none exists, test 37 needs a new script (small, test-side).
