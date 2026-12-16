@@ -26,7 +26,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Workspace } from '@/lib/api'
 import type { KnowledgeBaseInfo } from '@/lib/api/generated/openapi-types'
 import { LibraryPanel } from './LibraryPanel'
 import { openLibraryAt } from './openLibraryAt'
@@ -104,10 +103,6 @@ function silenceKnowledge() {
       hits_capped_per_file: 0,
     },
   })
-}
-
-function wsRow(id: string, over: Partial<Workspace> = {}): Workspace {
-  return { id, name: `WS ${id}`, is_default: false, ...over } as Workspace
 }
 
 function renderDockedLibrary() {
