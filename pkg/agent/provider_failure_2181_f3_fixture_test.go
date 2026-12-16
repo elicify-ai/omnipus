@@ -111,8 +111,8 @@ func newIssue2181F3Turn(t *testing.T, primaryURL, backupURL, effort string, time
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close retained transcript store: %v", err)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Errorf("close retained transcript store: %v", closeErr)
 		}
 	})
 	meta, err := store.NewSession(session.SessionTypeChat, "web", a.ID)

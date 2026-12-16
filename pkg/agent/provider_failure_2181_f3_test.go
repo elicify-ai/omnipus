@@ -8,6 +8,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -148,8 +149,9 @@ func issue2181F3EffortRecovery(t *testing.T) {
 			t.Fatalf("Q3: effort rejection must recover, call=%d response=%+v error=%v", call+1, response, err)
 		}
 	}
-	var sent []string
-	for _, req := range primary.snapshot() {
+	primaryReqs := primary.snapshot()
+	sent := make([]string, 0, len(primaryReqs))
+	for _, req := range primaryReqs {
 		sent = append(sent, issue2181F3Effort(req.Body))
 	}
 	want := []string{"xhigh", "", ""} // FR-057: initial, one resend, remembered omission
@@ -229,7 +231,7 @@ func issue2181F3CancellationControl(t *testing.T) {
 	cancel()
 	f.rt.turnCtx = ctx
 	response, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
-	if err != context.Canceled || response != nil || len(primary.snapshot()) != 0 || len(backup.snapshot()) != 0 {
+	if !errors.Is(err, context.Canceled) || response != nil || len(primary.snapshot()) != 0 || len(backup.snapshot()) != 0 {
 		t.Errorf("cancel control: response=%+v err=%v primary=%d backup=%d, want context.Canceled and 0/0 requests", response, err, len(primary.snapshot()), len(backup.snapshot()))
 	}
 	if len(formatRulingFallbackEvents(f)) != 0 {
