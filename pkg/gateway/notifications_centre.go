@@ -223,7 +223,7 @@ func (a *restAPI) notificationMutation(w http.ResponseWriter, what string, run f
 func (a *restAPI) handleListNotifications(w http.ResponseWriter, user *config.UserConfig) {
 	list, revision, err := a.notifStore.List(user.Username)
 	if err != nil {
-		slog.Error("rest: notifications could not be listed", "error", err)
+		logsafeError("rest: notifications could not be listed", "error", err)
 		jsonErr(w, http.StatusInternalServerError, "failed to list notifications")
 		return
 	}
@@ -295,7 +295,7 @@ func (a *restAPI) patchNotificationPreferences(w http.ResponseWriter, r *http.Re
 		a.writePreferencesConflict(w, "Your saved notification settings could not be read.",
 			gen.NotificationPreferencesConflictCodePreferencesUnreadable, nil)
 	default:
-		slog.Error("rest: notification preferences could not be saved", "error", err)
+		logsafeError("rest: notification preferences could not be saved", "error", err)
 		jsonErr(w, http.StatusInternalServerError, "notification preferences could not be saved")
 	}
 }
