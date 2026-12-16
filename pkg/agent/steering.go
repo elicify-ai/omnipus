@@ -749,6 +749,32 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	if !rec.Terminal() && !rec.Stopped() {
 		return false, nil
 	}
+	// #1214: the stop has landed (record stopped, fence cleared) but the
+	// dying turn is still registered. Reviving now would store the
+	// instruction and mint a new generation, then admission would refuse the
+	// dispatch ("an execution is already registered"), leaving the record
+	// queued with nobody running it and the internal text in front of the
+	// caller. Wait (bounded) for the old turn to unregister and re-read the
+	// record, since a concurrent revive may have moved it meanwhile; if the
+	// turn is still registered, refuse visibly before anything is stored.
+	if al.getActiveTurnState(sessionID) != nil {
+		if !al.awaitTurnUnregistered(ctx, sessionID) {
+			return false, &curatedTurnError{text: fmt.Sprintf("steer: revive %q: session is still stopping (its previous turn has not exited yet); retry in a few seconds", sessionID)}
+		}
+		rec, err = lifecycle.Load(sessionID)
+		if err != nil {
+			return false, err
+		}
+		if lifecycleInFlightStopFence(rec) {
+			return false, &curatedTurnError{text: fmt.Sprintf("steer: revive %q: session is stopping (a stop is in flight for its current generation); retry once the stop has landed", sessionID)}
+		}
+		if !rec.Terminal() && !rec.Stopped() {
+			// Another revive won while we waited: the session is live
+			// again, so the caller's ordinary path (live steering queue)
+			// delivers this instruction once.
+			return false, nil
+		}
+	}
 	// N7 / FR-043: an external-CLI helper that already ran can only continue its
 	// retained native CLI conversation. When that conversation is gone (driver
 	// released at the end of its episode, or the gateway restarted) the revive
@@ -2505,5 +2531,26 @@ func (al *AgentLoop) DeliverSessionMessage(_ context.Context, childSessionKey, c
 		return enqErr
 	default:
 		return fmt.Errorf("%w: kind %q", ErrSessionMessageNotTurnInjectable, kind)
+	}
+}
+
+// awaitTurnUnregistered waits until sessionID has no registered turn (the
+// same registration checkNewAdmission refuses on), bounded by the forced
+// stop (cancelHardAbortDelay) plus stopSettleMargin, as AwaitStoppedTurns
+// is. It reports whether the registration is gone. #2181 / #1214.
+func (al *AgentLoop) awaitTurnUnregistered(ctx context.Context, sessionID string) bool {
+	deadline := time.Now().Add(cancelHardAbortDelay + stopSettleMargin)
+	for {
+		if al.getActiveTurnState(sessionID) == nil {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 }
