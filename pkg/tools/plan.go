@@ -461,6 +461,12 @@ func (t *PlanCreateTool) Execute(ctx context.Context, args map[string]any) *Tool
 		p.SourceChannel = channel
 		p.SourceChatID = ToolChatID(ctx)
 	}
+	// #2181 B4 / FR-020: a helper's plan names the ROOT person chat's own
+	// reply address, never the helper's session view; a helper chain with no
+	// person chat (a scheduled root) names none.
+	if carry, ok := toolChatOriginCarry(ctx); ok {
+		p.SourceChannel, p.SourceChatID = carry.channel, carry.chatID
+	}
 
 	if err := t.store.Create(p); err != nil {
 		return ErrorResult(fmt.Sprintf("create_plan failed: %v", err))

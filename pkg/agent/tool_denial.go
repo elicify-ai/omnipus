@@ -25,10 +25,42 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
+
+// unattendedAskCallMaxChars bounds the call text quoted in an unattended
+// Ask refusal, so a long script or payload cannot flood the model's result.
+const unattendedAskCallMaxChars = 400
+
+// unattendedAskCallDetail is the FR-019 addition to an unattended Ask
+// refusal (#2181 B4 case (c)): it names the tool, the exact command (a
+// shell call's "command" argument; any other tool's arguments as JSON) and
+// the rule that refused it, so the routine's owner can allow that one call
+// deliberately. Appended to the table row's ModelMessage; the row and its
+// classification are unchanged.
+func unattendedAskCallDetail(tool string, args map[string]any) string {
+	call := ""
+	if cmd, ok := args["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+		call = strings.TrimSpace(cmd)
+	} else if len(args) > 0 {
+		if b, err := json.Marshal(args); err == nil {
+			call = string(b)
+		}
+	}
+	if r := []rune(call); len(r) > unattendedAskCallMaxChars {
+		call = string(r[:unattendedAskCallMaxChars]) + "…"
+	}
+	if call == "" {
+		return fmt.Sprintf(" Refused call: tool %q. Rule: the tool's policy is ask, and nobody can answer an "+
+			"approval in this run.", tool)
+	}
+	return fmt.Sprintf(" Refused call: tool %q, command %q. Rule: the tool's policy is ask, and nobody can "+
+		"answer an approval in this run; to let it run unattended, allow this command for the tool.", tool, call)
+}
 
 // turnDenialBudget is the aggregate, per-turn ceiling on tool-call denial
 // responses a turn may accumulate — real or served from the quarantine

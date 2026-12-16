@@ -7,10 +7,12 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
 // attendanceMaxHops bounds the ParentSessionID walk (#1263 R1: the same
@@ -37,6 +39,17 @@ type turnAttendance struct {
 	// Cause explains an unresolved walk: the ancestor that failed and why
 	// (gate round 1, SF-05). Empty for every resolved class.
 	Cause string
+	// ApprovalSessionID is set only for an ATTENDED task root (#2181 B4):
+	// the session whose chat shows the approval — the run's own session
+	// when a person started the root (case (a)), or the person chat the
+	// task or plan was created from when an agent started it (case (b)).
+	// Empty for every other class: an ordinary chat asks in the calling
+	// turn's own session, exactly as before.
+	ApprovalSessionID string
+	// RootSessionID names the attended ordinary root (a chat a person
+	// reads) the walk ended at (#2181 B4, FR-020 carry-forward). Empty for
+	// every other class.
+	RootSessionID string
 }
 
 // unattendedOrigin reports whether an origin kind starts an unattended chain
@@ -112,10 +125,18 @@ func (al *AgentLoop) classifySessionChain(sessionID string, declared session.Ori
 		if err != nil || meta == nil {
 			return unresolved(sid, "session meta unreadable", err)
 		}
+		rec, err := lifecycle.Load(sid)
 		if meta.TaskID != "" {
+			// #2181 B4: a task run's own session (lifecycle origin task)
+			// is decided from what is stored on the run and the task —
+			// who started it. Any other session carrying task evidence
+			// (a verifier/Judge session, a record that is gone) keeps the
+			// #1263 R1 refusal.
+			if err == nil && rec != nil && rec.Origin != nil && rec.Origin.Kind == session.OriginKindTask {
+				return al.taskRootAttendance(sid, meta.TaskID, rec)
+			}
 			return turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
 		}
-		rec, err := lifecycle.Load(sid)
 		if hop == 0 && errors.Is(err, session.ErrLifecycleNotFound) && unattendedOrigin(declared) {
 			return turnAttendance{Unattended: true, RootKind: declared}
 		}
@@ -139,7 +160,7 @@ func (al *AgentLoop) classifySessionChain(sessionID string, declared session.Ori
 		if unattendedOrigin(kind) {
 			return turnAttendance{Unattended: true, RootKind: kind}
 		}
-		return turnAttendance{}
+		return turnAttendance{RootSessionID: sid}
 	}
 	return unresolved(sid, fmt.Sprintf("parent chain longer than %d hops", attendanceMaxHops), nil)
 }
@@ -161,6 +182,15 @@ func (al *AgentLoop) applyTurnAttendance(opts *processOptions) {
 	att := al.classifySessionChain(attendanceSessionID(opts), opts.OriginKind)
 	if att.Unattended {
 		opts.AutoDenyAsk = true
+	} else if att.ApprovalSessionID != "" {
+		// #2181 B4 (founder B4 answer A, 10 Dec 2026, superseding #1263 R5
+		// for person-started runs): a task root a person started, or an
+		// agent started from a person chat, is attended — "who started the
+		// root decides". The task executor's entry points still stamp every
+		// run unattended; the stored facts read here override that stamp
+		// for these roots only. Scheduled runs and agent starts with no
+		// person chat stay refused (classified Unattended above).
+		opts.AutoDenyAsk = false
 	}
 	if !opts.AutoDenyAsk {
 		return
@@ -221,4 +251,196 @@ func (al *AgentLoop) planOwningSession(sessionID string) (*plan.Plan, bool) {
 		}
 	}
 	return nil, false
+}
+
+// taskRootAttendance decides a task run's attendance from stored facts
+// (#2181 B4, spec §4 US-4 attendance table; Chief Architect spec check
+// 19:53Z 10 Dec 2026): never from a nil initiator alone.
+//
+//	T1 run kind scheduled                                    → (c) refuse
+//	T2 run kind manual, no agent initiator on the run record → (a) its own run chat
+//	T3 run kind manual, agent initiator, task has a person-chat
+//	   OriginSessionID                                        → (b) that chat
+//	T4 run kind manual, agent initiator, no person chat       → (c) refuse
+//	P* a plan member: the plan's InitiatedBy decides (planMemberAttendance)
+//
+// Every fact that cannot be read refuses (#1263 R1: fail toward the visible
+// refusal). runSessionID is the task run's own session; rec its lifecycle
+// record (origin task).
+func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *session.LifecycleRecord) turnAttendance {
+	refuse := turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
+	store := GetTaskStore(al)
+	if store == nil {
+		return refuse
+	}
+	t, err := store.Get(taskID)
+	if err != nil || t == nil {
+		return refuse
+	}
+	if t.PlanID != "" {
+		return al.planMemberAttendance(runSessionID, t.PlanID)
+	}
+	run, ok := taskRunForSession(store, taskID, runSessionID)
+	if !ok || run.Kind != task.RunKindManual {
+		return refuse
+	}
+	if rec.InitiatedBy == nil {
+		return turnAttendance{ApprovalSessionID: runSessionID}
+	}
+	if origin := strings.TrimSpace(t.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
+		return turnAttendance{ApprovalSessionID: origin}
+	}
+	return refuse
+}
+
+// planMemberAttendance is taskRootAttendance for a plan member's run: the
+// plan's InitiatedBy decides. Nil means a person approved or played the plan
+// (pkg/plan/plan.go, Plan.InitiatedBy) → (a) the member run's own chat. An
+// agent initiator → (b) when the plan's chat origin names a person chat
+// session, else (c).
+func (al *AgentLoop) planMemberAttendance(runSessionID, planID string) turnAttendance {
+	refuse := turnAttendance{Unattended: true, RootKind: session.OriginKindPlan}
+	store := al.GetPlanStore()
+	if store == nil {
+		return refuse
+	}
+	p, err := store.Get(planID)
+	if err != nil || p == nil {
+		return refuse
+	}
+	if p.InitiatedBy == nil {
+		return turnAttendance{ApprovalSessionID: runSessionID}
+	}
+	if p.SourceChannel == "webchat" {
+		if origin := strings.TrimSpace(p.SourceChatID); origin != "" && al.isPersonChatSession(origin) {
+			return turnAttendance{ApprovalSessionID: origin}
+		}
+	}
+	return refuse
+}
+
+// taskRunForSession returns the run of taskID bound to sessionID: the open
+// one when there is one, else the most recently started.
+func taskRunForSession(store *task.Store, taskID, sessionID string) (task.TaskRun, bool) {
+	runs, err := store.ListRuns(taskID)
+	if err != nil {
+		return task.TaskRun{}, false
+	}
+	var best task.TaskRun
+	found := false
+	for _, r := range runs {
+		if r.SessionID != sessionID {
+			continue
+		}
+		switch {
+		case !found:
+			best, found = r, true
+		case r.IsOpen() && !best.IsOpen():
+			best = r
+		case r.IsOpen() == best.IsOpen() && r.StartedAt > best.StartedAt:
+			best = r
+		}
+	}
+	return best, found
+}
+
+// isPersonChatSession reports whether sessionID is a chat a person reads:
+// it exists, is not a task run (no task evidence), and is not a helper, a
+// task, plan, scheduled, heartbeat or Judge session (CA-B4-4: an agent-made
+// task or plan with no person chat is case (c)). A chat session that has no
+// lifecycle record yet counts as a person chat.
+func (al *AgentLoop) isPersonChatSession(sessionID string) bool {
+	sessions := al.GetSessionStore()
+	if sessions == nil {
+		return false
+	}
+	meta, err := sessions.GetMeta(sessionID)
+	if err != nil || meta == nil || meta.TaskID != "" {
+		return false
+	}
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil {
+		return false
+	}
+	rec, err := lifecycle.Load(sessionID)
+	if errors.Is(err, session.ErrLifecycleNotFound) {
+		return true
+	}
+	if err != nil || rec == nil || rec.Origin == nil {
+		return false
+	}
+	kind := rec.Origin.Kind
+	return kind != session.OriginKindDelegate && !unattendedOrigin(kind)
+}
+
+// askApprovalSessionFor is the session an attended task root's approval is
+// raised in (#2181 B4): the run's own chat (a) or the person chat it came
+// from (b). Empty means the calling turn's own session, as before.
+func (al *AgentLoop) askApprovalSessionFor(ts *turnState) string {
+	if ts == nil {
+		return ""
+	}
+	att := al.classifySessionChain(attendanceSessionID(&ts.opts), ts.opts.OriginKind)
+	if att.Unattended {
+		return ""
+	}
+	return att.ApprovalSessionID
+}
+
+// chatOriginCarry is the person chat a helper's new task or plan records
+// (#2181 B4, FR-020, CA-B4-1): the session, and that session's own stable
+// reply address. All empty means "no person chat" (case (c)).
+type chatOriginCarry struct {
+	sessionID string
+	channel   string
+	chatID    string
+}
+
+// chatOriginCarryFor resolves, for a HELPER turn (lifecycle origin
+// delegate), the person chat its new task or plan must name: the chat an
+// attended task root asks in (a)/(b), or the ordinary chat at the root of the
+// helper chain. An unattended root (scheduled, heartbeat, plan, agent start
+// with no person chat) yields an empty carry, so the record names no chat.
+// A task run's own turn carries the same answer for create_plan only (a
+// scheduled run's plan names no person chat, CA-B4-4); its create_task keeps
+// the run session as OriginSessionID, because that link also steers the new
+// task's run under this one. ok is false for every other turn: those keep
+// their own turn context, exactly as on release. The chain is read at
+// creation, never at approval time.
+func (al *AgentLoop) chatOriginCarryFor(sessionID, toolName string) (chatOriginCarry, bool) {
+	lifecycle := al.GetSessionLifecycleStore()
+	sessions := al.GetSessionStore()
+	if sessionID == "" || lifecycle == nil || sessions == nil {
+		return chatOriginCarry{}, false
+	}
+	rec, err := lifecycle.Load(sessionID)
+	if err != nil || rec == nil || rec.Origin == nil {
+		return chatOriginCarry{}, false
+	}
+	switch rec.Origin.Kind {
+	case session.OriginKindDelegate:
+	case session.OriginKindTask:
+		if toolName != "create_plan" {
+			return chatOriginCarry{}, false
+		}
+	default:
+		return chatOriginCarry{}, false
+	}
+	att := al.classifySessionChain(sessionID, "")
+	if att.Unattended {
+		return chatOriginCarry{}, true
+	}
+	target := att.ApprovalSessionID
+	if target == "" {
+		target = att.RootSessionID
+	}
+	if target == "" {
+		return chatOriginCarry{}, true
+	}
+	meta, err := sessions.GetMeta(target)
+	if err != nil || meta == nil {
+		return chatOriginCarry{}, true
+	}
+	channel, chatID := wakeStreamAddress(meta)
+	return chatOriginCarry{sessionID: target, channel: channel, chatID: chatID}, true
 }
