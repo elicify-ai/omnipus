@@ -244,7 +244,7 @@ func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 // state), and the notice must still have been sent exactly once. Limit: the
 // executor/loop object is shared across the boots, so an "already sent" set kept
 // on it would not be caught; the review must check the fix keeps it on disk.
-// The channel observed is the existing owner-wake observer (asyncNotifier).
+// The channel observed is the message bus (what AsyncNotifier.Notify publishes to the owner).
 //
 // Round 4 (CA ruling 17:59Z): the existing notifier route is reused as is; "the
 // owner's chat" is where the routine already reports: its SourceChannel and
