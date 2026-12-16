@@ -12,10 +12,10 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// Oracle: CA's #2181 family-2 ruling, 2026-12-10 21:50Z addendum item 2.
-// The prompt's "leave the criterion out" is accepted; the rubric must say
-// "except an id you could not see in full: leave it out" on its one-entry-
-// per-id line. The lead confirmed that "the"/"that" is not a new text change.
+// Oracle: CA's #2181 family-2 "Reword it" ruling, 2026-12-16, round-5 brief.
+// The rubric must carry the full CA rule for decided outcomes, tools-based
+// omission and checker reporting, without the old contradictory instruction.
+// The accepted prompt's "the"/"that" distinction remains unchanged.
 // This pins the real rendered instructions, not a model's obedience to them.
 func TestJudgeEvidence2181PromptAndRubricOmitUnseenCriterion(t *testing.T) {
 	t.Run("prompt", func(t *testing.T) {
@@ -49,19 +49,14 @@ func TestJudgeEvidence2181PromptAndRubricOmitUnseenCriterion(t *testing.T) {
 	})
 
 	t.Run("rubric", func(t *testing.T) {
-		const exception = "except an id you could not see in full: leave it out"
+		const rule = "Every criterion you decide is met or unmet. If you cannot verify one with your tools, leave it out; the checker then reports it as could not be verified."
 		rubric := coreagent.JudgeDefaultRubric
-		if got := strings.Count(rubric, exception); got != 1 {
-			t.Errorf("rubric: CA exception %q must occur once, got %d", exception, got)
+		if got := strings.Count(rubric, rule); got != 1 {
+			t.Errorf("rubric: CA reworded leave-out rule %q must occur once, got %d", rule, got)
 		}
-		matchingLines := 0
-		for _, line := range strings.Split(rubric, "\n") {
-			if strings.Contains(line, "one entry per id") && strings.Contains(line, exception) {
-				matchingLines++
-			}
-		}
-		if matchingLines != 1 {
-			t.Errorf("rubric: one-entry-per-id line must carry CA exception %q exactly once; matching lines=%d", exception, matchingLines)
+		const contradiction = "There is no third outcome"
+		if strings.Contains(rubric, contradiction) {
+			t.Errorf("rubric: contradicting wording %q must not be present", contradiction)
 		}
 	})
 }
