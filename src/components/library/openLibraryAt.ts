@@ -74,7 +74,12 @@ export function openLibraryAt(target: LibraryOpenTarget): void {
   const outgoing = useUiStore.getState().activePanel?.id ?? null
   const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
   const lookup = target.workspaceId === activeWorkspaceId ? null : lookupLinkWorkspace(target.workspaceId)
-  if (lookup?.status === 'failed') {
+  // The workspace the open Library panel already shows was seen to exist;
+  // a failed list is no reason to refuse a link into it (it is not judged
+  // either way, only opened).
+  const activePanel = useUiStore.getState().activePanel
+  const shownWorkspaceId = activePanel?.id === 'library' ? activePanel.context?.workspaceId : undefined
+  if (lookup?.status === 'failed' && target.workspaceId !== shownWorkspaceId) {
     // The workspace list could not load: never call the link's workspace
     // missing and never switch blind; the Library shows its list error and
     // Retry (US-7 AS-6).
