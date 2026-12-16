@@ -1,6 +1,6 @@
 {
   "algorithm": "office-preview-env-pins/go-tokens-v1",
-  "reviewed_source": "1ebd33920378c7254843fcd21679853f8dd39375",
+  "reviewed_source": "803fc37c45c6813c6b23c9e4b30084dc52881173",
   "files": {
     "cmd/omnipus/main.go": {
       "declarations": {
@@ -15,38 +15,32 @@
     },
     "pkg/preview/confine.go": {
       "declarations": {
-        "confinement": "56d3a5beb76a5480fc56e5c764b3e4ea193daca78dc59355a04f9a91a711121f",
+        "confinement": "15d83d135aa74f39657ca94640a65f897675db9715583d7353b72d45befafdcb",
         "converterStart": "02bbe97de42cd53b18c1388aa1691d34fa8ab7ea4bfe549a631571c28afabd7c",
-        "foldersAbove": "1ccc2937140b6ed12aa69f1bc82f61b32610f1ce8ea5fb512faa24fb9649e510",
-        "realRulePath": "5f22b617b72c8b5cadb9457d0ba14fad186df702aa4db0996c85516ca5babcb4",
         "spawnHooks": "3f35229a40c2851c2f00b8ce6f732d45b508388683548f10395f86efa4ea4f50",
         "spawnHooks.observedBy": "9c4dc211a63713e8453890522ea7a05f78c2203732beebbcf378c09bf621ea26",
-        "testHookConverterStart": "98ec2993e7625450f1b23a73a096c526afd82b6175cce895eb474b1123c8dc52",
         "testHookRendererStart": "2e31b0c4ef066b72ed31ff4aaeb60f65ba8395259583941dd44175f50aaa3405"
       }
     },
     "pkg/preview/confine_darwin.go": {
       "declarations": {
-        "hooksFor": "a590985b96e5793bbf26d56906aa0b49d2dcd5c64770ebe7ddae49819f03531f",
-        "officeFontFolders": "926cf0cf7817dc1c779a00f06d152216002487a0864629d3cb12ba4c406e7edb"
+        "hooksFor": "a590985b96e5793bbf26d56906aa0b49d2dcd5c64770ebe7ddae49819f03531f"
       }
     },
     "pkg/preview/confine_linux.go": {
       "declarations": {
         "hooksFor": "04913335c46f742bc6a00cfc061e7fc938bed812b9f2b9665c472282b137fda4",
-        "linuxSystemReadExec": "0292fc215193a2aab5288b9ad5faf2717d2d14137aa92b856540a97939d21863",
-        "officeFontFolders": "6b46d94c7fdaa611fcee82582de8159d200e2d84ec36447d7ce8523bf535a637"
+        "linuxSystemReadExec": "0292fc215193a2aab5288b9ad5faf2717d2d14137aa92b856540a97939d21863"
       }
     },
     "pkg/preview/confine_unix.go": {
       "declarations": {
-        "confinement.policy": "72e043990ffa2958b69dc0f25868c2c18e48246763f01a83d288db61e387bb93"
+        "confinement.policy": "115065262c191e52d83b65343fc5fd1b9438c09fdf13dd61f7b60d162a6ef538"
       }
     },
     "pkg/preview/confine_windows.go": {
       "declarations": {
-        "hooksFor": "567e5c8c8ed12afebd5ae0a630480e7728bee2bcbc6781912e3640bfab562b90",
-        "officeFontFolders": "7d89b7049ade549d97d658118c2e4f4cd8f09f7fc24caf08c0b70cbe0b500f42"
+        "hooksFor": "567e5c8c8ed12afebd5ae0a630480e7728bee2bcbc6781912e3640bfab562b90"
       }
     },
     "pkg/preview/launcher/child_darwin.go": {
@@ -160,12 +154,6 @@
     },
     "pkg/preview/programs.go": {
       "declarations": {
-        "existingFolders": "1b0d170a646d96f98ad84dec1cb1a953cc595378bb85875d3c2957b51654d2ab",
-        "fileURL": "0805dedd244e34552ea2e190904e43a93ecfd152ea40c170409e490f38b3f416",
-        "officeConversion": "2a440324a3c417a113277e1743a5c37d77803975cb78021c2e7b6024eb7d53bf",
-        "officeConversion.run": "a0069a1ff0972e1c58d4239c09fa50a402f905ccada3fc4b40e4764f3a2d1b17",
-        "officeConversion.startOnce": "6c2ed50cebc8971f240fb1b95582eb31602bed03e4e9544a94119a566d324074",
-        "officeStartHooks": "31ccca225a029c38719de1377ce7ffdf9ccb89388efd6bed16467355b5093844",
         "protocolProgram": "7b9a059befd166dd292c4fafee2243afb2b2557b3f7f1017cdf1e363ccc810af",
         "protocolProgram.publishAndGo": "eeaf4f2f6beb3597ea6444f04499fb4be22c264f36a60d9e3d528766ff94bbe8",
         "protocolProgram.run": "b32fb5a9164ec55ce9cc5d8f73015de253c2256c3c19d6381dc9141b0de5f829"

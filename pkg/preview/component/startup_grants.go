@@ -14,10 +14,10 @@ import (
 
 // ConfinementStartupGrants lists the paths the confined Linux startup rules
 // grant read+execute on (office-preview spec §3.8 BR-2.1, founder Q100 A), in
-// BR-2.1's order: for LibreOffice the registered root (if any; on Linux only
-// one inside Omnipus's own folder, §3.9 OF-4) then the
-// packaged slots in PackagedCandidates order, the same for the PDF renderer,
-// then the omnipus program file itself — never its folder. Every path is real
+// BR-2.1's order: for the PDF renderer the registered root (if any; on Linux
+// only one inside Omnipus's own folder, §3.9 OF-4) then the packaged slots in
+// PackagedCandidates order, then the omnipus program file itself — never its
+// folder. Every path is real
 // (symlinks resolved) and listed once.
 //
 // A packaged slot is listed when it exists, whether or not it holds a
@@ -38,7 +38,7 @@ func ConfinementStartupGrants(r *Resolver) (grants []string, notes []string) {
 			grants = append(grants, p)
 		}
 	}
-	for _, kind := range []Kind{KindOffice, KindPDFRenderer} {
+	for _, kind := range []Kind{KindPDFRenderer} {
 		root, note := registeredStartupRoot(r, kind)
 		if note != "" {
 			notes = append(notes, note)
@@ -114,7 +114,7 @@ func missingOr(err error) string {
 }
 
 // StartupGrantRecord is what the confined Linux startup rules granted and
-// refused for the Office preview components, recorded when the rules were
+// refused for the document-preview component, recorded when the rules were
 // made (office-preview spec §3.8 BR-2.5). Landlock binds a rule to the folder
 // it opened, not to its name, so each granted folder keeps the identity
 // (device and inode) it had then. The zero value records nothing.

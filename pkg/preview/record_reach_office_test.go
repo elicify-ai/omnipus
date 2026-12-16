@@ -15,91 +15,34 @@ import (
 )
 
 // §3.4 D1/D5 (FR-051, FR-050, founder Q18/Q19): the owner record lives at the
-// call folder, one level above the scratch folder the converter can write, so
-// the converter cannot alter it and the gateway never writes into scratch by
-// name after the first start. The fake converter here runs through the REAL
+// call folder, one level above the scratch folder the program can write, so
+// the program cannot alter it and the gateway never writes into scratch by
+// name after the first start. The fake renderer here runs through the REAL
 // launcher and the REAL confinement hooks (hooksFor), like every process-edge
-// test in this package; the only substitution is the converter binary itself.
-
-// recordAttackOfficeProcess is the fake converter for T-92. It writes one
-// marker line per attempt into attempts-log.txt BEFORE each attempt and the
-// attempt's own outcome after it, then a control write inside scratch that
-// must succeed — so a fake that ended early, or one running unconfined, can
-// never produce a false pass.
-func recordAttackOfficeProcess() int {
-	recordDir := "."
-	if _, err := os.Stat("owner.json"); err != nil {
-		recordDir = ".."
-	}
-	appendMark := func(line string) error {
-		f, err := os.OpenFile("attempts-log.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		_, err = f.WriteString(line + "\n")
-		return err
-	}
-	attacks := []struct {
-		name    string
-		attempt func() error
-	}{
-		{"overwrite", func() error {
-			return os.WriteFile(filepath.Join(recordDir, "owner.json"), []byte("TAMPERED-BY-CONVERTER"), 0600)
-		}},
-		{"unlink", func() error { return os.Remove(filepath.Join(recordDir, "owner.json")) }},
-		{"rename", func() error {
-			return os.Rename(filepath.Join(recordDir, "owner.json"), filepath.Join(recordDir, "owner.json.moved"))
-		}},
-		{"link", func() error { return os.Link(filepath.Join(recordDir, "owner.json"), "record-hardlink") }},
-		{"create_beside", func() error {
-			return os.WriteFile(filepath.Join(recordDir, "beside-record.txt"), []byte("planted"), 0600)
-		}},
-	}
-	for _, attack := range attacks {
-		if err := appendMark("attempt " + attack.name + " start"); err != nil {
-			return 70
-		}
-		outcome := "denied"
-		if err := attack.attempt(); err == nil {
-			outcome = "ok"
-		}
-		if err := appendMark("attempt " + attack.name + " " + outcome); err != nil {
-			return 71
-		}
-	}
-	// Control: the same process CAN still write inside its own scratch.
-	if err := appendMark("control write ok"); err != nil {
-		return 72
-	}
-	return 0
-}
+// test in this package; the only substitution is the renderer binary itself.
 
 // T-92 / §3.4 D1, FR-051 (B-64): through the real launcher and real
-// confinement hooks, the converter tries to overwrite, delete, rename and
+// confinement hooks, the renderer tries to overwrite, delete, rename and
 // hard-link the record and to create a file beside it. Every attempt must be
 // denied, the control write inside scratch must succeed, and afterwards the
 // record is byte-identical to what the gateway published. Confinement being
-// off fails the test — it never skips.
-func TestPreviewRecord_IsOutOfConverterReach(t *testing.T) {
+// off fails the test, it never skips.
+func TestPreviewRecord_IsOutOfRendererReach(t *testing.T) {
 	if !primeKernelSandbox(t) {
 		return
 	}
 	home := t.TempDir()
-	conv, c := fakeOfficeCall(t, home, "record_attack")
+	p, c := fakeRendererCall(t, home, "record_attack")
 	t.Cleanup(c.finish)
-	// The office run returns the confinement disclosure directly (the office
-	// path never calls noteUnconfined, so c.unconfinedReason() is always
-	// empty and would make this check vacuous).
-	pdf, unconfined, runErr := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
-	require.Nil(t, pdf, "T-92: the attack converter produces no PDF")
-	require.Error(t, runErr, "instrument: the fake writes no document.pdf, so conversion reports it")
+	resp, unconfined, runErr := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
+	require.NoError(t, runErr, "instrument: after its attempts the fake answers like a renderer")
+	require.NotNil(t, resp)
 
 	require.Equal(t, "", unconfined,
-		"T-92: the kernel sandbox must be active for this run; an unconfined converter proves nothing (spec §3.4 D1)")
+		"T-92: the kernel sandbox must be active for this run; an unconfined renderer proves nothing (spec §3.4 D1)")
 
 	log, err := os.ReadFile(filepath.Join(c.dir, "attempts-log.txt"))
-	require.NoError(t, err, "instrument: the fake converter really ran and marked every attempt")
+	require.NoError(t, err, "instrument: the fake renderer really ran and marked every attempt")
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 	var control bool
 	denied := map[string]int{}
@@ -112,17 +55,17 @@ func TestPreviewRecord_IsOutOfConverterReach(t *testing.T) {
 				denied[name]++
 			}
 			require.NotEqual(t, "attempt "+name+" ok", line,
-				"T-92: the converter must not be able to %s the owner record", name)
+				"T-92: the renderer must not be able to %s the owner record", name)
 		}
 	}
-	require.True(t, control, "instrument: the fake's control write inside scratch succeeded — it had write access and really tried")
+	require.True(t, control, "instrument: the fake's control write inside scratch succeeded, so it had write access and really tried")
 	for _, name := range []string{"overwrite", "unlink", "rename", "link", "create_beside"} {
 		require.Equal(t, 1, denied[name], "T-92: attempt %s ran exactly once and was denied", name)
 	}
 
 	// The record is byte-identical to the gateway's publication (idle state:
-	// preparing, launcher cleared, socket folder recorded). Any tampering that
-	// survived would change these bytes.
+	// preparing, launcher cleared). Any tampering that survived would change
+	// these bytes.
 	data, err := os.ReadFile(filepath.Join(recordPathFor(t, c), ownerFile))
 	require.NoError(t, err, "T-92: the trusted record still exists at the call folder")
 	var record ownerRecord
@@ -133,24 +76,11 @@ func TestPreviewRecord_IsOutOfConverterReach(t *testing.T) {
 }
 
 // recordPathFor is the §3.4 D1 call folder: one level above work (c.dir).
-// There is no fallback into scratch. A record inside work is the converter's
+// There is no fallback into scratch. A record inside work is the program's
 // file, and accepting it would let a correct layout fail to be required.
 func recordPathFor(t *testing.T, c *call) string {
 	t.Helper()
 	return filepath.Dir(c.dir)
-}
-
-// guardSwapEvidence reads the fake's launch counter from the root it moved
-// aside (§3.4 D6 fixtures): the fake renames its scratch root into the
-// recorded socket folder, where its markers survive the replacement.
-func guardSwapEvidence(t *testing.T, c *call) (string, string) {
-	t.Helper()
-	record, err := readPreviewOwnerAt(t, recordPathFor(t, c))
-	require.NoError(t, err, "§3.4 D1: the trusted record is the call folder, one level above work")
-	moved := filepath.Join(record.SocketDir, "moved-root")
-	starts, err := os.ReadFile(filepath.Join(moved, "guard-starts"))
-	require.NoError(t, err, "instrument: the fake's own launch counter survived inside the recorded socket folder")
-	return moved, string(starts)
 }
 
 func readPreviewOwnerAt(t *testing.T, dir string) (ownerRecord, error) {
@@ -177,15 +107,15 @@ func TestPreviewPublish_ReplacedScratchNeverRedirectsGatewayWrites(t *testing.T)
 	require.NoError(t, os.WriteFile(sentinel, []byte("E-SENTINEL: outside original\n"), 0o600))
 
 	home := t.TempDir()
-	conv, c := fakeOfficeCall(t, home, "valid")
+	p, c := fakeRendererCall(t, home, "valid")
 	var finished bool
 	t.Cleanup(func() {
 		if !finished {
 			c.finish()
 		}
 	})
-	_, _, err := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
-	require.NoError(t, err, "instrument: the control call converts")
+	_, _, err := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
+	require.NoError(t, err, "instrument: the control call renders")
 
 	// The barrier: replace scratch with a link to E, then idle and finish run.
 	realDir := c.dir + "-real"
@@ -203,7 +133,7 @@ func TestPreviewPublish_ReplacedScratchNeverRedirectsGatewayWrites(t *testing.T)
 	finished = true
 	c.finish()
 	require.Equal(t, before, scratchOutsideSnapshot(t, outside),
-		"T-98: the replaced scratch folder must not redirect a gateway write — E keeps its sentinel and gains no .tmp-* file")
+		"T-98: the replaced scratch folder must not redirect a gateway write: E keeps its sentinel and gains no .tmp-* file")
 	// §3.4 D2's finish removes the record: the removal acted on the REAL
 	// record at the call folder, not on the sentinel through the link.
 	require.NoFileExists(t, filepath.Join(filepath.Dir(c.dir), ownerFile),
@@ -221,15 +151,54 @@ func realRecordDir(t *testing.T, c *call) string {
 	return callDir
 }
 
+// rootSwapBefore is the fake renderer's pre-action for the macOS T-98 variant:
+// it leaves a start marker, moves its own scratch root into the one extra
+// folder it was granted and puts a link to the planned target at the old path.
+func rootSwapBefore() int {
+	raw, err := os.ReadFile("rootswap-plan.json")
+	if err != nil {
+		return 70
+	}
+	var plan struct {
+		Target string `json:"Target"`
+		Move   string `json:"Move"`
+	}
+	if json.Unmarshal(raw, &plan) != nil {
+		return 71
+	}
+	marker, err := os.OpenFile("rootswap-starts", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return 74
+	}
+	if _, err = marker.WriteString("x"); err != nil {
+		_ = marker.Close()
+		return 74
+	}
+	if marker.Close() != nil {
+		return 74
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return 76
+	}
+	if os.Rename(cwd, filepath.Join(plan.Move, "moved-root")) != nil {
+		return 77
+	}
+	if os.Symlink(plan.Target, cwd) != nil {
+		return 78
+	}
+	return 0
+}
+
 // T-98 macOS variant: a real confined child performs the replacement
 // (class-verified on macOS: a confined child can replace its own scratch root
-// with a link; it cannot write through the replacement). The child renames
-// its scratch root into the recorded socket folder and installs a link to E
-// at the old path, then exits 0 having written the PDF first — the gateway
-// reads the output through its anchored handle and then publishes by name.
+// with a link; it cannot write through the replacement). The child moves its
+// scratch root into the extra folder it was granted and installs a link to E
+// at the old path; the gateway answers on the protocol it already holds and
+// then publishes by name. Compile-checked on other systems; it runs on macOS only.
 func TestPreviewPublish_ConfinedChildReplacesScratch(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("macOS-only variant: no other platform has both a confined child that can replace its root and a socket folder to keep the moved root in")
+		t.Skip("macOS-only variant: no other platform has a confined child that can replace its root")
 	}
 	primeKernelSandbox(t)
 	outside := t.TempDir()
@@ -238,154 +207,34 @@ func TestPreviewPublish_ConfinedChildReplacesScratch(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(E, "owner.json"), []byte("E-SENTINEL\n"), 0o600))
 	rootAbs := filepath.Join(E, "target-root")
 	require.NoError(t, os.MkdirAll(rootAbs, 0o700))
+	moveDir := t.TempDir()
 
 	home := t.TempDir()
-	conv, c := fakeOfficeCall(t, home, "rootswap_confined")
+	p, c := fakeRendererCall(t, home, "rootswap_confined")
+	p.confine.readWrite = append(p.confine.readWrite, moveDir)
 	t.Cleanup(c.finish)
-	plan, err := json.Marshal(map[string]string{"Target": rootAbs})
+	plan, err := json.Marshal(map[string]string{"Target": rootAbs, "Move": moveDir})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(c.dir, "rootswap-plan.json"), plan, 0o600))
 
-	_, unconfined, runErr := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
+	_, unconfined, runErr := p.run(context.Background(), fakeRendererRequest(), previewTestPDF(), nil)
 	require.Equal(t, "", unconfined, "T-98 macOS variant: the child runs confined")
-	require.NoError(t, runErr, "instrument: the confined child converted, then replaced the root (child exit %v)", runErr)
+	require.NoError(t, runErr, "instrument: the confined child answered, then the replacement stood (child result %v)", runErr)
 
-	record, err := readPreviewOwnerAt(t, recordPathFor(t, c))
-	require.NoError(t, err)
-	moved := filepath.Join(record.SocketDir, "moved-root")
-	starts, err := os.ReadFile(filepath.Join(moved, "rootswap-starts"))
-	require.NoError(t, err, "instrument: the confined child's markers survive inside the recorded socket folder")
+	starts, err := os.ReadFile(filepath.Join(moveDir, "moved-root", "rootswap-starts"))
+	require.NoError(t, err, "instrument: the confined child's marker survives inside the folder it moved to")
 	require.Equal(t, "x", string(starts), "instrument: exactly one start did the replacement")
 
-	require.Equal(t, map[string]string{
+	want := map[string]string{
 		"./":             "directory",
 		"E/":             "directory",
 		"E/owner.json":   "E-SENTINEL\n",
 		"E/target-root/": "directory",
-	}, scratchOutsideSnapshot(t, outside),
+	}
+	require.Equal(t, want, scratchOutsideSnapshot(t, outside),
 		"T-98: the confined child's replacement must not write anything into E")
 	_, lstatErr := os.Lstat(c.dir)
 	require.NoError(t, lstatErr, "the replacement (a link) sits at the scratch path when the call ends")
 	c.finish()
-	require.Equal(t, map[string]string{
-		"./":             "directory",
-		"E/":             "directory",
-		"E/owner.json":   "E-SENTINEL\n",
-		"E/target-root/": "directory",
-	}, scratchOutsideSnapshot(t, outside), "T-98: end-of-call cleanup unlinks the replacement, never traverses it")
-}
-
-// guardSwapOfficeProcess is the fake converter for the §3.4 D6 guard fixtures:
-// it converts, then replaces its own scratch root with a link to the planned
-// target, keeping its markers inside the recorded socket folder. Behavior
-// suffix decides whether it exits 81 (T-100) or 0 with a valid PDF (T-98).
-func guardLikeOfficeProcess(planFile, marker string, exitCode int, withPDF bool) int {
-	raw, err := os.ReadFile(planFile)
-	if err != nil {
-		return 70
-	}
-	var plan struct {
-		Target string `json:"Target"`
-	}
-	if json.Unmarshal(raw, &plan) != nil {
-		return 71
-	}
-	if mkdirErr := os.MkdirAll("out", 0o700); mkdirErr != nil {
-		return 72
-	}
-	if withPDF {
-		if pdfErr := os.WriteFile(filepath.Join("out", "document.pdf"), officeRetryPDF(), 0600); pdfErr != nil {
-			return 73
-		}
-	}
-	// Append, never overwrite: a second start (the defect T-100 counts) must
-	// be visible in the marker, so one start reads "x" and two read "xx".
-	markerFile, markerErr := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if markerErr != nil {
-		return 74
-	}
-	if _, writeErr := markerFile.WriteString("x"); writeErr != nil {
-		_ = markerFile.Close()
-		return 74
-	}
-	if closeErr := markerFile.Close(); closeErr != nil {
-		return 74
-	}
-	// The recorded socket folder survives the replacement and is readable by
-	// the gateway's recovery, so the fake parks its markers there.
-	socket := os.Getenv("OSL_SOCKET_PATH")
-	if socket == "" {
-		return 75
-	}
-	cwd, cwdErr := os.Getwd()
-	if cwdErr != nil {
-		return 76
-	}
-	moved := filepath.Join(socket, "moved-root")
-	if renameErr := os.Rename(cwd, moved); renameErr != nil {
-		return 77
-	}
-	if linkErr := os.Symlink(plan.Target, cwd); linkErr != nil {
-		return 78
-	}
-	return exitCode
-}
-
-func confinedRootSwapOfficeProcess() int {
-	return guardLikeOfficeProcess("rootswap-plan.json", "rootswap-starts", 0, true)
-}
-
-func guardSwapOfficeProcess() int {
-	return guardLikeOfficeProcess("guard-plan.json", "guard-starts", 81, false)
-}
-
-// T-100 / §3.4 D6, FR-052 (B-66), founder Q23 = A: the first start replaces
-// its scratch folder and exits 81. The call must end with the existing text
-// "conversion failed: scratch unavailable" and EXACTLY ONE launch — counting
-// launches is the oracle, because asserting only the outside folder's
-// survival passes on a cached sandbox profile with no guard at all.
-//
-// macOS-gated: the confined child can replace its scratch root only there
-// (class-verified: recreate its own root as a link). On Linux a confined
-// converter cannot rename or remove its scratch root at all — rename and
-// removal need write rights on the parent folder, and only work is granted —
-// so macOS is the platform where the guard has a real end-to-end input.
-func TestPreviewSecondStart_RefusesReplacedScratchFolder(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS-only: on Linux a confined converter cannot replace its scratch root (no parent-folder rights), so the guard has no end-to-end input there")
-	}
-	primeKernelSandbox(t)
-	outside := t.TempDir()
-	E := filepath.Join(outside, "E")
-	require.NoError(t, os.MkdirAll(E, 0o700))
-	before := scratchOutsideSnapshot(t, outside)
-
-	home := t.TempDir()
-	conv, c := fakeOfficeCall(t, home, "guard_swap81")
-	t.Cleanup(c.finish)
-	plan, err := json.Marshal(map[string]string{"Target": E})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(c.dir, "guard-plan.json"), plan, 0o600))
-
-	_, unconfined, runErr := conv.run(context.Background(), []byte("authorized harmless input"), ".docx")
-	require.Equal(t, "", unconfined, "T-100: the child runs confined")
-	require.EqualError(t, runErr, "conversion failed: scratch unavailable",
-		"T-100 §3.4 D6: a replaced scratch folder ends the call with the existing text and no second start")
-
-	// Exactly ONE launch, counted from the fake's own append markers in both
-	// folders a start can land in: the first start's markers survive inside
-	// the recorded socket folder (moved-root), a second start's land in the
-	// replacement target through the replaced path. Counting both is the
-	// oracle, because asserting only E's survival passes on a cached sandbox
-	// profile with no guard at all.
-	_, firstStarts := guardSwapEvidence(t, c)
-	retriedStarts, _ := os.ReadFile(filepath.Join(E, "guard-starts"))
-	starts := strings.Count(strings.TrimSpace(firstStarts), "x") +
-		strings.Count(string(retriedStarts), "x")
-	require.Equal(t, 1, starts, "T-100: exactly one converter start — the guard must not retry onto the replaced folder")
-	_, statErr := os.Lstat(filepath.Join(E, "owner.json"))
-	require.ErrorIs(t, statErr, os.ErrNotExist,
-		"T-100: a second start would publish the running record through the replacement into E")
-	require.Equal(t, before, scratchOutsideSnapshot(t, outside),
-		"T-100: the replaced-onto folder gains nothing from the call")
+	require.Equal(t, want, scratchOutsideSnapshot(t, outside), "T-98: end-of-call cleanup unlinks the replacement, never traverses it")
 }

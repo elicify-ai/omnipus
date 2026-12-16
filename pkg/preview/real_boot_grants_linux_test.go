@@ -22,13 +22,15 @@ package preview
 // a compile failure. The pure-policy RED that compiles today lives in
 // pkg/sandbox and pkg/preview/component.
 //
-// Oracles are the spec's texts and page counts, never a converter run: the
-// BR-2.5 after-start sentences, StatusReady + "packaged: <slot>" sources,
-// FX-DOCX6 → 6 pages with its source strings, the 30-page FX-PDF30 → 1
-// page image for page "3", EACCES for the agent's derived policy, and the
-// forced-re-exec machinery the T-114/Q1 B rows already use (the production
-// reExecProcess code path is unix.Exec of the pre-resolved executable with
-// the original argv and environment, pkg/gateway/rest_gateway_restart.go).
+// Oracles are the spec's texts, never a program run: EACCES for the agent's
+// derived policy, and the forced-re-exec machinery the T-114/Q1 B rows already
+// use (the production reExecProcess code path is unix.Exec of the
+// pre-resolved executable with the original argv and environment,
+// pkg/gateway/rest_gateway_restart.go).
+//
+// Stage 3 (#2054): LibreOffice is gone, so the world has only the packaged PDF
+// renderer slot; the Office slot, its manifest writer and the docx pages left
+// with the Office component.
 
 import (
 	"encoding/json"
@@ -160,9 +162,7 @@ type t126Layout struct {
 	Home        string // the gateway home (outside /tmp)
 	Bin         string // P/bin/omnipus (copy of the test binary = the program file)
 	ProbeBin    string // work-dir copy of the test binary: the per-turn rules cover the turn's WorkDir for exec and nothing else here, so probes must run from inside it
-	OfficeSlot  string // P/share/omnipus/office (present or absent per scenario)
 	PdfiumSlot  string // P/share/omnipus/pdfium
-	OfficeSrc   string // pristine real LibreOffice (staged outside P)
 	RendererSrc string // pristine real renderer release folder
 }
 
@@ -214,9 +214,9 @@ func t126RequirePrefixOutside(t *testing.T, prefix, home string) {
 // flags), P/bin/omnipus as a copy of the test binary, and a home outside
 // /tmp. The office slot's manifest is written by the production writer; the
 // renderer release folder ships its own packaged manifest.
-func t126StagePrefix(t *testing.T, withOffice, withRenderer bool) *t126Layout {
+func t126StagePrefix(t *testing.T, withRenderer bool) *t126Layout {
 	t.Helper()
-	officeSrc, rendererSrc := realprograms.Roots(t, true, true)
+	rendererSrc := realprograms.Roots(t, true)
 	base, err := os.MkdirTemp(t126PinBase(t), "bootgrant-")
 	require.NoError(t, err)
 	t126RemoveBaseAtExit(t, base)
@@ -224,12 +224,10 @@ func t126StagePrefix(t *testing.T, withOffice, withRenderer bool) *t126Layout {
 		Base:        base,
 		Prefix:      filepath.Join(base, "prefix"),
 		Home:        filepath.Join(base, "home"),
-		OfficeSrc:   officeSrc,
 		RendererSrc: rendererSrc,
 		Bin:         filepath.Join(base, "prefix", "bin", "omnipus"),
 		ProbeBin:    filepath.Join(base, "home", "scratch", "probe"),
 	}
-	layout.OfficeSlot = filepath.Join(layout.Prefix, "share", "omnipus", "office")
 	layout.PdfiumSlot = filepath.Join(layout.Prefix, "share", "omnipus", "pdfium")
 	// The prefix and home must EXIST before the outside-guard runs: it
 	// resolves them with EvalSymlinks, which fails ENOENT on a path that is
@@ -249,20 +247,8 @@ func t126StagePrefix(t *testing.T, withOffice, withRenderer bool) *t126Layout {
 	// probed — a denial for the wrong reason (false pass).
 	q1bCopyFile(t, self, layout.ProbeBin, 0o755)
 	// functionalCopyTree is `cp -a <src> <dst>`: the destination must NOT
-	// exist, or GNU cp nests the fixture inside it (office slot then lacks
-	// program/soffice at its root — the failure mode the first real-fixture
-	// run hit). cp -a creates the destination itself.
-	if withOffice {
-		functionalCopyTree(t, officeSrc, layout.OfficeSlot)
-		require.NoError(t, component.WritePackagedOfficeManifest(layout.OfficeSlot, component.PackagedOfficeOptions{
-			GOOS: "linux", GOARCH: runtime.GOARCH,
-		}))
-	} else {
-		// The after-start scenarios need the pristine tree outside P.
-		pristine := filepath.Join(base, "install-office")
-		functionalCopyTree(t, officeSrc, pristine)
-		layout.OfficeSrc = pristine
-	}
+	// exist, or GNU cp nests the fixture inside it. cp -a creates the
+	// destination itself.
 	if withRenderer {
 		functionalCopyTree(t, rendererSrc, layout.PdfiumSlot)
 	} else {
@@ -314,10 +300,10 @@ func t126RemoveBaseAtExit(t *testing.T, base string) {
 // the inherited startup rules and can create nothing outside them, and the
 // rules name the parent's exact slot paths, so the child must use the same
 // world, not a new one.
-func t126LayoutFor(t *testing.T, withOffice, withRenderer bool) *t126Layout {
+func t126LayoutFor(t *testing.T, withRenderer bool) *t126Layout {
 	t.Helper()
 	if os.Getenv(t126RoleEnv) == "" {
-		return t126StagePrefix(t, withOffice, withRenderer)
+		return t126StagePrefix(t, withRenderer)
 	}
 	base := os.Getenv(t126BaseEnv)
 	require.NotEmpty(t, base, "instrument: the re-exec'd image must carry the staged base")
@@ -329,7 +315,6 @@ func t126LayoutFor(t *testing.T, withOffice, withRenderer bool) *t126Layout {
 		Bin:      filepath.Join(base, "prefix", "bin", "omnipus"),
 		ProbeBin: filepath.Join(base, "home", "scratch", "probe"),
 	}
-	layout.OfficeSlot = filepath.Join(layout.Prefix, "share", "omnipus", "office")
 	layout.PdfiumSlot = filepath.Join(layout.Prefix, "share", "omnipus", "pdfium")
 	return layout
 }
@@ -397,16 +382,16 @@ func t126InstallStartupRules(t *testing.T, layout *t126Layout) {
 // TestT125B_RealAgentPolicyNeverReachesTheGrants (T-125 b, BR-2.4): under
 // T-126's startup rules applied to the whole process, a child started
 // through the agent shell spawn path with the agent's DERIVED PER-TURN
-// policy cannot read the office slot's manifest nor execute the renderer
+// policy cannot read the renderer slot's manifest nor execute the renderer
 // program (EACCES both); the same two actions by an unconfined control
 // process succeed.
 func TestT125B_RealAgentPolicyNeverReachesTheGrants(t *testing.T) {
-	layout := t126LayoutFor(t, true, true)
+	layout := t126LayoutFor(t, true)
 	if os.Getenv(t126RoleEnv) == "" {
 		// Unconfined controls, before any rule exists.
-		manifest := filepath.Join(layout.OfficeSlot, "manifest.json")
+		manifest := filepath.Join(layout.PdfiumSlot, "manifest.json")
 		controlRead := functionalRunProbe(t, nil, "read", manifest, layout.Home, layout.ProbeBin)
-		require.Equal(t, "ok", controlRead.Errno, "T-125(b) control: the manifest is readable before the rules")
+		require.Equal(t, "ok", controlRead.Errno, "T-125(b) control: the renderer manifest is readable before the rules")
 		rendererProgram := t126RendererProgram(t, layout)
 		controlExec := t126RunExecProbe(t, nil, rendererProgram, layout.Home, layout.ProbeBin)
 		require.Equal(t, "ok", controlExec, "T-125(b) control: the renderer program starts unconfined")
@@ -428,11 +413,11 @@ func TestT125B_RealAgentPolicyNeverReachesTheGrants(t *testing.T) {
 	hooks := spawnHooks{start: func(cmd *exec.Cmd) (func(), error) {
 		return sandbox.StartLockedWithPolicyHeld(cmd, agentPolicy)
 	}}
-	manifest := filepath.Join(layout.OfficeSlot, "manifest.json")
+	manifest := filepath.Join(layout.PdfiumSlot, "manifest.json")
 	deniedRead := functionalRunProbe(t, &hooks, "read", manifest, work, layout.ProbeBin)
 	t.Logf("T-125(b): agent-policy manifest read=%s", deniedRead.Errno)
 	require.Equal(t, "EACCES", deniedRead.Errno,
-		"T-125(b): the agent's derived per-turn policy must deny the startup-granted office slot (BR-2.4)")
+		"T-125(b): the agent's derived per-turn policy must deny the startup-granted renderer slot (BR-2.4)")
 
 	rendererProgram := t126RendererProgram(t, layout)
 	deniedExec := t126RunExecProbe(t, &hooks, rendererProgram, work, layout.ProbeBin)
@@ -453,19 +438,4 @@ func t126RendererProgram(t *testing.T, layout *t126Layout) string {
 	require.NoError(t, json.Unmarshal(raw, &manifest), "instrument: renderer manifest must name its executable")
 	require.NotEmpty(t, manifest.Executable)
 	return filepath.Join(layout.PdfiumSlot, filepath.FromSlash(manifest.Executable))
-}
-
-// t126DocxFixture returns the FX-DOCX6 source fixture, failing the test with
-// the same instrument message as before if the source fixtures lost it. It
-// returns a struct (never nil), so the not-found failure stays a loud Fatalf
-// rather than a nil result the caller would have to interpret.
-func t126DocxFixture(t *testing.T) functionalDocument {
-	t.Helper()
-	for _, doc := range functionalDocuments(t) {
-		if doc.ID == "FX-DOCX6" {
-			return doc
-		}
-	}
-	t.Fatalf("instrument: FX-DOCX6 missing from the source fixtures")
-	return functionalDocument{}
 }

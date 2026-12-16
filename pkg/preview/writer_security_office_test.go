@@ -46,8 +46,6 @@ func securityWrite(t *testing.T, work, target string, patterns ...string) {
 // prefix and quantified-last-character cases cover a sibling name, not just
 // descendants of the unquantified text (the security-critical distinction).
 func TestOfficeWriterExclusion_ActualRegexAuthorities(t *testing.T) {
-	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
-	t.Cleanup(preview.SetOfficeChromeForTest(".docx", false))
 	for _, name := range []string{"folder_form", "plain_prefix", "quantified_last_character", "alternation", "case_insensitive", "unanchored", "symlink"} {
 		t.Run(name, func(t *testing.T) {
 			home, base, work := t.TempDir(), officepreview.OwnRoot(t), t.TempDir()
@@ -64,10 +62,10 @@ func TestOfficeWriterExclusion_ActualRegexAuthorities(t *testing.T) {
 			case "quantified_last_character":
 				root = filepath.Join(base, "offic-sibling")
 			}
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			svc := securityWriterService(t, home, func() *config.Config { return cfg })
-			require.Equal(t, "ready", svc.ComponentStatus().Office, "positive control: fixture is trusted before authority is granted")
+			require.Equal(t, "ready", svc.ComponentStatus().Renderer, "positive control: fixture is trusted before authority is granted")
 			literal := regexp.QuoteMeta(root)
 			pattern := "^" + literal + "(?:/|$)"
 			switch name {
@@ -98,14 +96,12 @@ func TestOfficeWriterExclusion_ActualRegexAuthorities(t *testing.T) {
 // The writer was active before its source became unreadable. A failure to
 // enumerate that source is UNKNOWN authority, not evidence of no writers.
 func TestOfficeWriterExclusion_UnreadableAuthorityFailsClosed(t *testing.T) {
-	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
-	t.Cleanup(preview.SetOfficeChromeForTest(".docx", false))
 	for _, source := range []string{"mount_list", "configuration"} {
 		t.Run(source, func(t *testing.T) {
 			home, work := t.TempDir(), t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
 			root := officepreview.OwnRoot(t)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			current := cfg
 			svc := securityWriterService(t, home, func() *config.Config { return current })

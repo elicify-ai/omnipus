@@ -25,12 +25,12 @@ import (
 )
 
 // T-88 / office-preview-spec §3.2 point 5: write refusals never depend on
-// whether preview is running. The old LibreOffice barrier test remains
-// unchanged. This successor parks the real service at its existing Chrome
+// whether preview is running. This successor parks the real service at its existing Chrome
 // renderer boundary, not at a LibreOffice call folder that no longer exists.
 //
-// The protected registered folder is still LibreOffice's, matching the old
-// refusal intent (the rule applies even when that program is not rendering).
+// The protected registered folder is the PDF renderer's (#2054 Stage 3: the
+// LibreOffice component is gone), keeping the old refusal intent: the rule
+// applies even when that program is not rendering.
 // This does NOT claim Chrome was added to ProtectedFolders. Converter retry,
 // owner-record and scratch-cleanup observations are recorded separately as LOSS.
 func TestOfficePreview_ChromeBarrierRefusesShellMountAndConfig(t *testing.T) {
@@ -40,11 +40,14 @@ func TestOfficePreview_ChromeBarrierRefusesShellMountAndConfig(t *testing.T) {
 	require.NoError(t, err)
 	self, err := os.Executable()
 	require.NoError(t, err)
-	root := officepreview.RegisteredOfficeExecutable(t, home, filepath.Join(officepreview.OwnRoot(t), "office"), self)
+	rendererRoot := filepath.Join(officepreview.OwnRoot(t), "pdfium")
+	officepreview.RegisteredRendererFixture(t, home, rendererRoot, true)
+	root, err := filepath.EvalSymlinks(rendererRoot)
+	require.NoError(t, err)
 	resolver := &component.Resolver{Home: home, Executable: self}
-	office, problem := resolver.Resolve(component.KindOffice)
+	renderer, problem := resolver.Resolve(component.KindPDFRenderer)
 	require.Nil(t, problem, "instrument: protected registered fixture must be valid, not merely a damaged manifest")
-	require.Equal(t, root, office.Root)
+	require.Equal(t, root, renderer.Root)
 	svc, err := preview.New(preview.Config{Home: home, Self: self, Resolver: resolver})
 	require.NoError(t, err)
 
@@ -64,10 +67,10 @@ func TestOfficePreview_ChromeBarrierRefusesShellMountAndConfig(t *testing.T) {
 	var picture bytes.Buffer
 	require.NoError(t, png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 1, 1))))
 	page := preview.Page{Number: 1, Width: 1, Height: 1, PNG: picture.Bytes()}
-	renderer := &reaimChromeBarrierRenderer{
+	chromeRenderer := &reaimChromeBarrierRenderer{
 		entered: make(chan preview.OfficeRenderRequest, 1), release: make(chan struct{}), page: page,
 	}
-	preview.SetOfficeRenderer(renderer)
+	preview.SetOfficeRenderer(chromeRenderer)
 	t.Cleanup(func() { preview.SetOfficeRenderer(nil) })
 	// Use a real OOXML fixture already shared by Office preview tests. No
 	// real Chrome, network/download or LibreOffice child is started.
@@ -101,7 +104,7 @@ func TestOfficePreview_ChromeBarrierRefusesShellMountAndConfig(t *testing.T) {
 		}
 	}()
 	select {
-	case req := <-renderer.entered:
+	case req := <-chromeRenderer.entered:
 		require.Equal(t, "barrier.xlsx", req.Name)
 		require.Equal(t, ".xlsx", req.Ext)
 		require.Equal(t, data, req.Data, "the Chrome boundary receives authorized source bytes")
@@ -114,7 +117,7 @@ func TestOfficePreview_ChromeBarrierRefusesShellMountAndConfig(t *testing.T) {
 	reaimAssertPreviewStillParked(t, finished)
 	reaimAssertChromeBarrierRefusals(t, api, tool, ctx, approver, grants, home, root, protected)
 	reaimAssertPreviewStillParked(t, finished)
-	close(renderer.release)
+	close(chromeRenderer.release)
 	select {
 	case got := <-result:
 		require.NoError(t, got.err, "the refused overlaps must not stop or damage the Chrome preview")
@@ -135,7 +138,7 @@ func reaimAssertChromeBarrierRefusals(t *testing.T, api *restAPI, tool *tools.Ex
 	result := tool.Execute(ctx, map[string]any{"command": "touch '" + attempt + "'"})
 	require.NotNil(t, result)
 	assert.True(t, result.IsError, "shell: overlapping write must be refused while Chrome is parked")
-	assert.Equal(t, officepreview.ProgramShellRefusal(attempt, "LibreOffice", root), result.ForLLM)
+	assert.Equal(t, officepreview.ProgramShellRefusal(attempt, "PDF renderer", root), result.ForLLM)
 	assert.Equal(t, 0, approver.calls, "shell: no approval may be offered")
 	assert.Equal(t, beforeGrants, grants.AllPathGrants(), "shell: no write grant may be recorded")
 	assert.NoFileExists(t, attempt, "shell: refused command must not run")
@@ -146,7 +149,7 @@ func reaimAssertChromeBarrierRefusals(t *testing.T, api *restAPI, tool *tools.Ex
 	assert.ErrorIs(t, mountErr, workspace.ErrMountRefused)
 	var programErr *workspace.ProgramFolderError
 	if assert.ErrorAs(t, mountErr, &programErr, "mount: exact program-folder error type, not the home-directory guard") {
-		assert.Equal(t, officepreview.ProgramMountRefusal("LibreOffice", root), programErr.Reason(), "mount: exact person-facing refusal sentence")
+		assert.Equal(t, officepreview.ProgramMountRefusal("PDF renderer", root), programErr.Reason(), "mount: exact person-facing refusal sentence")
 	}
 
 	beforeConfig, err := os.ReadFile(api.configPath())
@@ -162,7 +165,7 @@ func reaimAssertChromeBarrierRefusals(t *testing.T, api *restAPI, tool *tools.Ex
 		raw["allow_write_paths"] = append(list, entry)
 		return nil
 	})
-	assert.EqualError(t, saveErr, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", root), "config: exact refusal before any write")
+	assert.EqualError(t, saveErr, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", root), "config: exact refusal before any write")
 	afterConfig, err := os.ReadFile(api.configPath())
 	require.NoError(t, err)
 	assert.Equal(t, beforeConfig, afterConfig, "config: refused save must leave config.json byte-identical")

@@ -1,10 +1,8 @@
 // OfficePreview — picks the viewer for a Library Office file (#2054 stage 1).
 //
 // The pane's `office` kind (libraryPreviewKind.ts, exactly docx/xlsx/pptx)
-// lands here. OFFICE_VIEWER is the plain code switch the stage-1 gate uses:
-// a format set to 'libreoffice' keeps today's path (the gateway's office-pdf
-// conversion drawn by LibraryPdfPreview), exactly as before. No setting and no
-// feature flag.
+// lands here. Every format opens in its in-browser viewer (Word, PowerPoint,
+// Excel); a name with none of the three extensions gets the download card.
 //
 // The 50 MB limit is checked here from the entry's size, before any byte is
 // fetched (ruling 2). Over the limit the pane says so and offers the original
@@ -14,10 +12,9 @@ import { Suspense, lazy } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import type { LibraryEntry } from '@/lib/api'
 import { MarkAsk } from '@/components/library/mark-ask/MarkAsk'
-import { LibraryPdfPreview } from './LibraryPdfPreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
 import { libraryEntryExt } from './libraryPreviewKind'
-import { OFFICE_PREVIEW_MAX_BYTES, OFFICE_TOO_LARGE_MESSAGE } from './OfficeRenderFrame'
+import { OFFICE_VIEW_MAX_BYTES, OFFICE_TOO_LARGE_MESSAGE } from './OfficeRenderFrame'
 import { WordPreview } from './WordPreview'
 import { PptxPreview } from './PptxPreview'
 
@@ -26,15 +23,6 @@ import { PptxPreview } from './PptxPreview'
 const XlsxPreview = lazy(() => import('./XlsxPreview'))
 
 export type OfficeFormat = 'docx' | 'xlsx' | 'pptx'
-export type OfficeViewer = 'renderer' | 'libreoffice'
-
-/** The per-format code switch. Setting a format back to 'libreoffice' returns
- *  it to today's path (the per-format rollback). */
-export const OFFICE_VIEWER: Readonly<Record<OfficeFormat, OfficeViewer>> = {
-  docx: 'renderer',
-  pptx: 'renderer',
-  xlsx: 'renderer',
-}
 
 export function officeFormatOf(name: string): OfficeFormat | null {
   const ext = libraryEntryExt(name)
@@ -49,10 +37,10 @@ export interface OfficePreviewProps {
 
 export function OfficePreview({ workspaceId, entry, onDownload }: OfficePreviewProps) {
   const format = officeFormatOf(entry.name)
-  if (format === null || OFFICE_VIEWER[format] === 'libreoffice') {
-    return <LibraryPdfPreview workspaceId={workspaceId} entry={entry} source="office-pdf" />
+  if (format === null) {
+    return <LibraryDownloadCard entry={entry} reason="unsupported" onDownload={onDownload} />
   }
-  if (entry.size > OFFICE_PREVIEW_MAX_BYTES) {
+  if (entry.size > OFFICE_VIEW_MAX_BYTES) {
     return (
       <div className="flex min-h-0 flex-1 flex-col" data-testid="library-office-too-large">
         <p

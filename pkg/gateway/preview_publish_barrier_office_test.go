@@ -2,167 +2,355 @@
 
 package gateway
 
-// T-88 / §3.2 point 5 (FR-049, B-62, R4 closure): a refusal never depends on
-// whether a preview runs. While a REAL preview.Service conversion is live,
-// three overlapping write accesses are attempted at three deterministic
-// barriers — after the component check (child parked before its first
-// instruction; the owner record's "running" state is published before the
-// go-byte, AD-8 step 3), after the first start ended 81 (the second start is
-// parked at entry until released), and while the second target is
-// demonstrably working — and each attempt must be refused with the §3.2
-// sentence. The conversion itself must complete: the target runs, the PDF
-// bytes reach the result, nothing is killed.
+// T-88 / §3.2 point 5 (FR-049, B-62, R4 closure), rebuilt for #2054 Stage 3 on
+// a live PDF renderer call: a refusal never depends on whether a preview
+// runs. While a REAL preview.Service call is live, the three refusal surfaces
+// (shell write approval, mount, configuration save) are attempted at three
+// deterministic barriers of the renderer program's life, and each attempt
+// must be refused with the §3.2 sentence naming the PDF renderer. The call
+// itself must complete: pages and text reach the result and nothing is killed.
 //
-// Only the external converter is fake: it is this test binary at --headless
-// (tests/officepreview's init already hosts launcher.ModeArg and
-// extracttext.ModeArg here). The launcher, retry decision, scratch record,
-// profile reseed, PDF reader, extract-text and the component check all run
-// for real. Barrier timing is file-driven: every wait polls a file the child
-// or the parent owns, with deadlines, never a fixed sleep against the parent.
+// Barriers (the exit-81 restart of the old LibreOffice call is gone; the
+// renderer is started once per operation, so the barriers follow its starts):
 //
-// RED at a0ad39455: the conversion completes, and every refusal assertion
-// fails — the approval is offered and the command runs, the mount is created,
-// the config save succeeds — exactly the §3.2 defect this row exists to
-// prevent. ("before the go-byte" is approximated by the earliest externally
-// observable point of the live call: no production seam exists between the
-// check and the go-byte, and adding one is production code, not a test.)
+//	a: the info start is parked before its first instruction, after the
+//	   owner record says "running" (the component check is behind us)
+//	c: the info start has ended; the render start is parked at entry
+//	b: the render start is working (it has read its request)
+//
+// Only the external renderer is fake: it is a copy of this test binary
+// installed as omnipus-pdfium in a registered renderer folder, speaking
+// protocol v1 through pkg/preview/protocol. The launcher, scratch record,
+// owner record, component check, confinement and the protocol reader run for
+// real. Barrier timing is file-driven: every wait polls a file the child or
+// the parent owns, with a deadline, never a fixed sleep.
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/pkg/preview/protocol"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
+	"github.com/stretchr/testify/require"
 )
 
 const (
-	publishPlanFile  = "publish-plan.json"
-	publishReleaseA  = "release-a"
-	publishReleaseC  = "release-c"
-	publishReleaseB  = "release-b"
-	publishStart1    = "start-1"
-	publishExiting81 = "exiting-81"
-	publishStart2    = "start-2"
-	publishWorking   = "working"
-	publishDone      = "start-2-done"
+	barrierRendererName = "omnipus-pdfium"
+	barrierCoordFile    = "barrier-coord"
+	barrierStart1       = "start-1"
+	barrierStart2       = "start-2"
+	barrierWorking      = "working"
+	barrierReleaseA     = "release-a"
+	barrierReleaseC     = "release-c"
+	barrierReleaseB     = "release-b"
+	barrierPageText     = "barrier page text"
 )
 
-// publishPDF is the fixture package's independently specified one-page PDF —
-// the info stage really parses it, and the result must be exactly these bytes.
-var publishPDF = officepreview.PDF(1)
+// barrierPagePNG is the one picture the fake renderer returns, built the same
+// way on both sides so the parent can compare bytes.
+func barrierPagePNG() []byte {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
 
-// publishCoord is the test-owned coordination directory: all choreography
-// markers and releases live there, NEVER in the production call dir — the
-// gateway removes the call dir (AD-8) the moment Preview returns, before the
-// test goroutine observes the result. Only out/document.pdf stays
-// CWD-relative, because producing it is the converter's real contract.
-var publishCoord = ""
+// The fake renderer is this test binary started under its installed name.
+func init() {
+	exe, err := os.Executable()
+	if err != nil || filepath.Base(exe) != barrierRendererName {
+		return
+	}
+	os.Exit(barrierRendererMain(filepath.Dir(exe)))
+}
 
-func officePublishPath(name string) string { return filepath.Join(publishCoord, name) }
-
-// The child polls for its plan: the parent writes it after the call dir
-// exists, which can be before or after this process was spawned.
-func officePublishChildProcess() int {
+func barrierWaitFor(path string) bool {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		raw, err := os.ReadFile(publishPlanFile)
-		if err == nil {
-			var plan struct {
-				Coord string `json:"coord"`
-			}
-			if json.Unmarshal(raw, &plan) != nil || plan.Coord == "" {
-				return 76
-			}
-			publishCoord = plan.Coord
-			break
+		if _, err := os.Stat(path); err == nil {
+			return true
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return 70
+			return false
 		}
 		if time.Now().After(deadline) {
-			return 71
+			return false
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := os.Stat(officePublishPath(publishStart1)); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+}
+
+func barrierMark(coord, name string) bool {
+	return os.WriteFile(filepath.Join(coord, name), []byte("x"), 0o600) == nil
+}
+
+func barrierRendererMain(rootDir string) int {
+	raw, err := os.ReadFile(filepath.Join(rootDir, barrierCoordFile))
+	if err != nil {
+		return 70
+	}
+	coord := strings.TrimSpace(string(raw))
+	exists := func(name string) bool {
+		_, statErr := os.Stat(filepath.Join(coord, name))
+		return statErr == nil
+	}
+	// The renderer is started once per operation, in the order info, render,
+	// text: the marker files say which start this is.
+	var want protocol.Op
+	switch {
+	case !exists(barrierStart1):
+		want = protocol.OpInfo
+		if !barrierMark(coord, barrierStart1) || !barrierWaitFor(filepath.Join(coord, barrierReleaseA)) {
+			return 71
+		}
+	case !exists(barrierStart2):
+		want = protocol.OpRender
+		if !barrierMark(coord, barrierStart2) || !barrierWaitFor(filepath.Join(coord, barrierReleaseC)) {
 			return 72
 		}
-		if os.WriteFile(officePublishPath(publishStart1), []byte("first start"), 0600) != nil {
-			return 73
+	default:
+		want = protocol.OpText
+	}
+	req, n, err := protocol.ReadRequest(os.Stdin)
+	if err != nil {
+		return 73
+	}
+	if _, err := io.CopyN(io.Discard, os.Stdin, n); err != nil {
+		return 74
+	}
+	fw := protocol.NewFrameWriter(os.Stdout)
+	if req.Op != want {
+		_ = fw.Error("unexpected_op", "barrier renderer: operation out of order")
+		return 0
+	}
+	if fw.Meta(protocol.Meta{ProtocolVersion: protocol.Version, BuildID: "barrier-fake", PageCount: 1}) != nil {
+		return 75
+	}
+	switch req.Op {
+	case protocol.OpInfo:
+		if fw.Done() != nil {
+			return 76
 		}
-		if officePublishWaitFor(publishReleaseA) != nil {
-			officePublishTrace("start 1: release-a wait failed")
-			return 74
+	case protocol.OpRender:
+		if !barrierMark(coord, barrierWorking) || !barrierWaitFor(filepath.Join(coord, barrierReleaseB)) {
+			return 77
 		}
-		if os.WriteFile(officePublishPath(publishExiting81), []byte("restart requested"), 0600) != nil {
-			return 75
+		pic := barrierPagePNG()
+		payload := make([]byte, 12, 12+len(pic))
+		binary.LittleEndian.PutUint32(payload[0:4], 1)
+		binary.LittleEndian.PutUint32(payload[4:8], 1)
+		binary.LittleEndian.PutUint32(payload[8:12], 1)
+		payload = append(payload, pic...)
+		if barrierRawFrame(protocol.FramePage, payload) != nil {
+			return 78
 		}
-		return 81
-	}
-	if os.WriteFile(officePublishPath(publishStart2), []byte("exit-81 retry start"), 0600) != nil {
-		return 77
-	}
-	// Parked at entry until the parent's barrier-(c) attempts are done: the
-	// second start cannot begin any work before release-c exists.
-	if officePublishWaitFor(publishReleaseC) != nil {
-		officePublishTrace("start 2: release-c wait failed")
-		return 78
-	}
-	if os.WriteFile(officePublishPath(publishWorking), []byte("target is running"), 0600) != nil {
-		return 79
-	}
-	if officePublishWaitFor(publishReleaseB) != nil {
-		officePublishTrace("start 2: release-b wait failed")
-		return 80
-	}
-	officePublishTrace("start 2: released, producing the PDF")
-	if os.WriteFile(filepath.Join("out", "document.pdf"), publishPDF, 0600) != nil {
-		officePublishTrace("write document.pdf failed")
-		return 81
-	}
-	if os.WriteFile(officePublishPath(publishDone), []byte("target finished"), 0600) != nil {
-		officePublishTrace("write start-2-done failed")
-		return 82
+		// META and PAGE were written; DONE counts itself.
+		var count [4]byte
+		binary.LittleEndian.PutUint32(count[:], 3)
+		if barrierRawFrame(protocol.FrameDone, count[:]) != nil {
+			return 79
+		}
+	case protocol.OpText:
+		if _, err := fw.Text(1, barrierPageText); err != nil || fw.Done() != nil {
+			return 80
+		}
 	}
 	return 0
 }
 
-// officePublishTrace appends the child's step progress to a file in the
-// coordination directory so a parent-side wait timeout can show exactly how
-// far the converter got. Diagnostic only; never asserted on.
-func officePublishTrace(step string) {
-	f, err := os.OpenFile(officePublishPath("publish-child-trace"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if err != nil {
-		return
+func barrierRawFrame(typ byte, payload []byte) error {
+	var h [5]byte
+	h[0] = typ
+	binary.LittleEndian.PutUint32(h[1:5], uint32(len(payload)))
+	if _, err := os.Stdout.Write(h[:]); err != nil {
+		return err
 	}
-	defer f.Close()
-	_, _ = f.WriteString(step + "\n")
+	_, err := os.Stdout.Write(payload)
+	return err
 }
 
-func officePublishWaitFor(name string) error {
+// barrierRegisterRenderer installs a copy of this test binary as the
+// registered renderer's program, with a harmless library beside it, and writes
+// the operator-registered manifest the resolver verifies (every file
+// fingerprinted). It returns the resolved root.
+func barrierRegisterRenderer(t *testing.T, home, root, self string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(root, 0o700))
+	realRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	installed := filepath.Join(realRoot, barrierRendererName)
+	if linkErr := os.Link(self, installed); linkErr != nil {
+		in, openErr := os.Open(self)
+		require.NoError(t, openErr)
+		defer in.Close()
+		out, createErr := os.OpenFile(installed, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+		require.NoError(t, createErr)
+		_, copyErr := io.Copy(out, in)
+		require.NoError(t, copyErr)
+		require.NoError(t, out.Close())
+	}
+	lib := "libpdfium.so"
+	if runtime.GOOS == "darwin" {
+		lib = "libpdfium.dylib"
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(realRoot, lib), []byte("harmless fixture, never executed: "+lib), 0o700))
+	files := map[string]string{}
+	for _, name := range []string{barrierRendererName, lib} {
+		sum, _, hashErr := component.HashFile(filepath.Join(realRoot, name))
+		require.NoError(t, hashErr)
+		files[name] = sum
+	}
+	m := component.Manifest{
+		Schema: 1, Component: component.KindPDFRenderer, Version: "test-fixture", BuildID: "test-fixture-v1", ProtocolVersion: 1,
+		Platform: runtime.GOOS + "-" + runtime.GOARCH, Executable: barrierRendererName, Files: files,
+		FileListSHA256: component.FileListDigest(files), Trust: component.TrustOperatorRegistered, Root: realRoot,
+	}
+	dir := component.RegisteredDir(home, component.KindPDFRenderer)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	raw, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, component.ManifestFile), raw, 0o600))
+	return realRoot
+}
+
+func waitForBarrierFile(t *testing.T, path string) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
-	path := officePublishPath(name)
 	for {
 		if _, err := os.Stat(path); err == nil {
-			return nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
+			return
 		}
-		if time.Now().After(deadline) {
-			return os.ErrDeadlineExceeded
+		if !time.Now().Before(deadline) {
+			require.FailNow(t, "barrier wait", "the renderer never reached %s", filepath.Base(path))
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
-func init() {
-	if len(os.Args) >= 2 && os.Args[1] == "--headless" {
-		os.Exit(officePublishChildProcess())
+func TestRendererPreviewRefusesOverlapsPublishedDuringPreview(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	t.Setenv(config.EnvHome, api.homePath)
+	home, err := filepath.EvalSymlinks(api.homePath)
+	require.NoError(t, err)
+	self, err := os.Executable()
+	require.NoError(t, err)
+
+	// The renderer root lives OUTSIDE Omnipus's home, inside the own folder
+	// (registered manifests are discovered from home, but a root under home
+	// would be refused by the older data-directory guard instead of the §3.2
+	// refusal under test). It is not a packaged slot, so only the REGISTERED
+	// root protects it.
+	root := barrierRegisterRenderer(t, home, filepath.Join(officepreview.OwnRoot(t), "barrier-renderer"), self)
+	resolver := &component.Resolver{Home: home, Executable: self}
+	renderer, problem := resolver.Resolve(component.KindPDFRenderer)
+	require.Nil(t, problem, "instrument: the registered fixture verifies cleanly before the preview")
+	require.Equal(t, root, renderer.Root, "instrument: the protected folder is the resolved renderer root")
+	svc, err := preview.New(preview.Config{Home: home, Self: self, Resolver: resolver})
+	require.NoError(t, err)
+
+	coord := filepath.Join(t.TempDir(), "coord")
+	require.NoError(t, os.MkdirAll(coord, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, barrierCoordFile), []byte(coord), 0o600))
+
+	sandbox.RegisterTurnPolicyBase(&sandbox.TurnPolicyInput{HomePath: home, Model: sandbox.FilesystemModelOpen})
+	t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
+	workDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	approver, grants := &publishApprover{}, security.NewApprovalGrantStore()
+	tool, err := tools.NewExecToolWithDeps(workDir, true, nil, tools.ExecToolDeps{
+		ShellMode: publishShellMode{}, ApprovalRequester: approver, ApprovalGrants: grants,
+	})
+	require.NoError(t, err)
+	ctx := tools.WithTurnID(tools.WithTranscriptSessionID(tools.WithAgentID(context.Background(), "agent-t88"), "session-t88"), "turn-t88")
+	protected := filepath.Join(root, "sub")
+	require.NoError(t, os.MkdirAll(protected, 0o700))
+
+	attempts := func(barrier string) {
+		t.Run(barrier, func(t *testing.T) {
+			reaimAssertChromeBarrierRefusals(t, api, tool, ctx, approver, grants, home, root, protected)
+		})
 	}
+
+	previewCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	adm, err := svc.Admit(previewCtx, false)
+	require.NoError(t, err)
+	defer adm.Release()
+	type outcome struct {
+		result *preview.Result
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, previewErr := svc.Preview(previewCtx, adm, preview.Request{Name: "barrier.pdf", Ext: ".pdf", Data: officepreview.PDF(1), Default: true})
+		done <- outcome{res, previewErr}
+	}()
+
+	// Barrier a: the info start is parked before its first instruction, and the
+	// owner record already says "running" (published before the go-byte).
+	waitForBarrierFile(t, filepath.Join(coord, barrierStart1))
+	callDir := ""
+	require.Eventually(t, func() bool {
+		entries, readErr := os.ReadDir(filepath.Join(home, "tmp", "preview-calls"))
+		if readErr != nil {
+			return false
+		}
+		for _, e := range entries {
+			dir := filepath.Join(home, "tmp", "preview-calls", e.Name())
+			raw, ownerErr := os.ReadFile(filepath.Join(dir, "owner.json"))
+			if ownerErr == nil && strings.Contains(string(raw), `"state":"running"`) {
+				callDir = dir
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 2*time.Millisecond, "the call must reach its running record (component check done)")
+	attempts("barrier a (info start parked at entry)")
+	require.NoError(t, os.WriteFile(filepath.Join(coord, barrierReleaseA), []byte("go"), 0o600))
+
+	// Barrier c: the info start has ended; the render start is parked at entry.
+	waitForBarrierFile(t, filepath.Join(coord, barrierStart2))
+	attempts("barrier c (render start parked at entry)")
+	require.NoError(t, os.WriteFile(filepath.Join(coord, barrierReleaseC), []byte("go"), 0o600))
+
+	// Barrier b: the render start is working.
+	waitForBarrierFile(t, filepath.Join(coord, barrierWorking))
+	attempts("barrier b (render start working)")
+	require.NoError(t, os.WriteFile(filepath.Join(coord, barrierReleaseB), []byte("go"), 0o600))
+
+	select {
+	case got := <-done:
+		require.NoError(t, got.err, "R4: the preview must complete untouched by the refused overlaps")
+		require.Equal(t, "rendered", got.result.Validity)
+		require.Len(t, got.result.Pages, 1)
+		require.Equal(t, barrierPagePNG(), got.result.Pages[0].PNG, "the page picture must be exactly the renderer's output")
+		require.Len(t, got.result.Text, 1)
+		require.Equal(t, barrierPageText, got.result.Text[0].Text)
+	case <-time.After(60 * time.Second):
+		t.Fatal("the preview never finished after all barriers were released")
+	}
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(callDir)
+		return errors.Is(statErr, os.ErrNotExist)
+	}, 10*time.Second, 2*time.Millisecond, "AD-8: the call's scratch folder is removed at the end")
 }
 
 // publishShellMode resolves Auto for every call — the T-88 shell attempt must

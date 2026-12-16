@@ -16,37 +16,26 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview/protocol"
 )
 
-// Office page pictures from the built-in Chrome (#2054 stage 2).
+// Office page pictures from the built-in Chrome (#2054).
 //
-// For .docx, .xlsx and .pptx, preview_document no longer converts the file
-// with LibreOffice: the built-in Chrome (ADR-052) opens the Office render
-// host page — the same viewers the person sees in the Library — and takes
-// one picture per page (Word), slide (PowerPoint) or sheet (Excel). The text
-// comes from pkg/docextract, the pure-Go extractor read_file uses, so it is
-// there with or without a browser (Chief Architect ruling Q1).
+// For .docx, .xlsx and .pptx, the built-in Chrome (ADR-052) opens the Office
+// render host page — the same viewers the person sees in the Library — and
+// takes one picture per page (Word), slide (PowerPoint) or sheet (Excel). The
+// text comes from pkg/docextract, the pure-Go extractor read_file uses, so it
+// is there with or without a browser (Chief Architect ruling Q1).
 //
 // A Chrome failure on one call is reported with its reason; there is no
-// per-call LibreOffice fallback (ruling Q2). LibreOffice stays only as the
-// per-format rollback switch below until stage 3.
-
-// officeChromeFormats is the per-format rollback switch (ruling Q2, design
-// §1): a format set to false goes back to today's LibreOffice → PDF →
-// pdfium path for every call. It is a plain code switch on purpose — a
-// format that fails a gate is switched back by a one-line change and a
-// release, never by a setting an agent or a file could flip.
-var officeChromeFormats = map[string]bool{
-	".docx": true,
-	".xlsx": true,
-	".pptx": true,
-}
-
-// OfficeUsesChrome reports whether ext's page pictures come from the
-// built-in Chrome (true) or from the LibreOffice rollback path (false).
-func OfficeUsesChrome(ext string) bool { return IsOffice(ext) && officeChromeFormats[ext] }
+// other picture path to fall back to (ruling Q2, stage 3).
 
 // ReasonBrowserMissing is the contract value (MediaPreview.unavailable_reason
 // browser_missing) for "no usable built-in Chrome on this machine".
 const ReasonBrowserMissing = "browser_missing"
+
+// ReasonPlatformUnsupported is the contract value
+// (MediaPreview.unavailable_reason platform_unsupported) for "Office page
+// pictures are not drawn on this operating system in this version" (Windows,
+// #2054 Windows C). The model still receives the text.
+const ReasonPlatformUnsupported = "platform_unsupported"
 
 // OfficeRenderRequest is one Office render.
 type OfficeRenderRequest struct {
@@ -104,6 +93,26 @@ func (e *BrowserMissingError) Error() string {
 		return "no browser"
 	}
 	return "no browser (" + e.Detail + ")"
+}
+
+// PlatformUnsupportedError is returned by an OfficeRenderer that never draws
+// pages on this operating system (the Windows stand-in, #2054 Windows C).
+// Detail is the plain sentence shown with the text. It unwraps to a
+// *BrowserMissingError with the same Detail (no built-in browser can be used
+// on this operating system), so a caller that only knows BrowserMissingError
+// still treats the preview as text only; previewOfficeChrome checks this
+// type first so the reason is platform_unsupported, not browser_missing.
+type PlatformUnsupportedError struct{ Detail string }
+
+func (e *PlatformUnsupportedError) Error() string {
+	if e.Detail == "" {
+		return "Office page pictures are not available on this operating system"
+	}
+	return e.Detail
+}
+
+func (e *PlatformUnsupportedError) Unwrap() error {
+	return &BrowserMissingError{Detail: e.Detail}
 }
 
 // officeRendererHolder wraps the interface so atomic.Pointer can hold it,
@@ -200,7 +209,10 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 			return nil, f
 		}
 		var missing *BrowserMissingError
-		if errors.As(err, &missing) {
+		var unsupported *PlatformUnsupportedError
+		if errors.As(err, &unsupported) {
+			res.RenderReason, res.RenderDetail = ReasonPlatformUnsupported, unsupported.Error()
+		} else if errors.As(err, &missing) {
 			res.RenderReason, res.RenderDetail = ReasonBrowserMissing, missing.Error()
 		} else {
 			logger.WarnCF("preview", "Office page pictures failed",

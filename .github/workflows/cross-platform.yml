@@ -60,7 +60,7 @@ jobs:
 
     env:
       CGO_ENABLED: "0"
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"

@@ -57,7 +57,7 @@ func officeSecurityBoot(t *testing.T, api *restAPI) *preview.Service {
 
 // officeSecurityChromeInRoot aims the Office preview's Chrome start at a
 // harmless executable inside root, the same agent-writable folder as the
-// LibreOffice fixture (#2054 AD-4, CA re-aim (a)): .docx pictures now come
+// renderer fixture (#2054 AD-4, CA re-aim (a)): .docx pictures now come
 // from the built-in Chrome, so the start-time writer check that must refuse
 // is the one before the Chrome start. The exec path goes in through the real
 // reload seam, and the renderer is installed exactly as startDocumentPreview
@@ -85,10 +85,10 @@ func TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant(t *testing.T) {
 	t.Cleanup(cleanup)
 	t.Setenv("OMNIPUS_HOME", api.homePath)
 	root := officepreview.OwnRoot(t)
-	target := officepreview.TrustedOffice(t, api.homePath, root)
+	target := trustedRendererFixture(t, api.homePath, root)
 	svc := officeSecurityBoot(t, api)
 	officeSecurityChromeInRoot(t, api, root)
-	require.Equal(t, "ready", svc.ComponentStatus().Office)
+	require.Equal(t, "ready", svc.ComponentStatus().Renderer)
 	grants := api.agentLoop.ApprovalGrants()
 	require.NotNil(t, grants)
 	work := t.TempDir()
@@ -108,7 +108,7 @@ func TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant(t *testing.T) {
 	// containment check and BEFORE requestPreflightApproval — so the
 	// fs_preflight approval card must never be offered, with either answer.
 	require.True(t, denied.IsError, "negative control: no stored path authority must deny the write")
-	require.Equal(t, officepreview.ProgramShellRefusal(resolvedTarget, "LibreOffice", resolvedRoot), denied.ForLLM,
+	require.Equal(t, officepreview.ProgramShellRefusal(resolvedTarget, "PDF renderer", resolvedRoot), denied.ForLLM,
 		"§3.2: the result is the fixed refusal sentence, not an approval denial")
 	require.Empty(t, approver.kinds, "§3.2: no approval card for a program-folder write — the old expectation of an offered fs_preflight card is the defect this assertion guards against")
 	original, err := os.ReadFile(target)
@@ -134,10 +134,10 @@ func TestOfficeWriterExclusion_GatewaySeesConfigAddedAfterBoot(t *testing.T) {
 	t.Cleanup(cleanup)
 	t.Setenv("OMNIPUS_HOME", api.homePath)
 	root := officepreview.OwnRoot(t)
-	target := officepreview.TrustedOffice(t, api.homePath, root)
+	target := trustedRendererFixture(t, api.homePath, root)
 	svc := officeSecurityBoot(t, api)
 	officeSecurityChromeInRoot(t, api, root)
-	require.Equal(t, "ready", svc.ComponentStatus().Office)
+	require.Equal(t, "ready", svc.ComponentStatus().Renderer)
 	before := api.agentLoop.GetConfig()
 	next, err := before.Clone()
 	require.NoError(t, err)

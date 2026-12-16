@@ -1,19 +1,27 @@
 name: Office Windows picture check
 
-# Manual only. The Windows picture check of #2054 stage 2 (checks W1 to W8 of
-# the Windows picture-check checklist): on a hosted Windows runner, the real
-# OfficeRenderer starts a real Chrome, the Office render host page draws a short
-# synthetic deck, a Word file and an Excel file, and the pictures are taken. It
-# also runs the Windows-only preview tests (renderer sandbox). It never skips:
-# a missing browser or SPA build is red, like any test.
+# Manual only. Windows check of #2054 stage 3 on a hosted Windows runner. It
+# checks three things:
+#   1. Text kept: the Windows preview keeps the Word file text (the
+#      TestOfficeRendererPlatform_* tests in pkg/gateway).
+#   2. platform_unsupported: on Windows the Office renderer reports the reason
+#      platform_unsupported, and still reports browser_missing when there is no
+#      browser (same tests).
+#   3. W8: the Windows-only preview tests (renderer sandbox and recovery) in
+#      pkg/preview.
+# The Verdict step is red on: a missing exit file, a nonzero exit, an empty or
+# missing log, a FAIL line, a SKIP line, "no tests to run", or no PASS line at
+# all. It does NOT pin the number of PASS lines: a single renamed or deleted
+# test is not caught. Expected counts: 7 platform tests, 3 W8 tests.
 #
-# Not covered here (a person on Windows with the Office app does these):
-# W9 (look next to real PowerPoint, Excel and Word), W10 (the old registration
-# text), W11 (installer or desktop app), and Edge for W7. A hosted runner has
-# fewer fonts than a desktop: W4 proves the fallback works, not how it looks on
-# a person's machine.
+# Out of scope (founder choice C): the Windows picture check. The TestWinCheck_
+# tests and their file stay in the repo unchanged, but this workflow no longer
+# runs them: no Chrome install, no page pictures. Also not covered here (a
+# person on Windows with the Office app does these): W9 (look next to real
+# PowerPoint, Excel and Word), W10 (the old registration text), W11 (installer
+# or desktop app).
 #
-# No secrets. The page pictures and logs go up as an artifact for 7 days.
+# No secrets. The logs go up as an artifact for 7 days.
 #
 # Manual start only (workflow_dispatch). A manual-start file runs only once it is
 # on the default branch.
@@ -69,52 +77,11 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-
-      - name: Build the SPA (holds the Office render host page)
+      - name: Add the SPA embed stub (pkg/gateway needs pkg/gateway/spa to compile)
         run: |
-          npm ci
-          npx vite build
-          test -f dist/spa/office-render.html
           mkdir -p pkg/gateway/spa/assets
           echo '<!doctype html>' > pkg/gateway/spa/index.html
           touch pkg/gateway/spa/assets/.keep
-
-      - name: Install Chrome (declared dependency)
-        id: chrome
-        uses: browser-actions/setup-chrome@v2
-        with:
-          chrome-version: stable
-
-      - name: W1 to W6 with the built-in Chrome (the renderer's own resolver)
-        continue-on-error: true
-        env:
-          OMNIPUS_WINCHECK_SPA_DIR: ${{ github.workspace }}/dist/spa
-          OMNIPUS_WINCHECK_OUT: ${{ github.workspace }}/windows-picture-check-out/builtin-chrome
-        run: |
-          set +e
-          go test -tags goolm,stdjson,realchrome -count=1 -p 1 -v -timeout 30m -run '^TestWinCheck_' ./pkg/gateway/ > "$OUT_DIR/builtin.log" 2>&1
-          code=$?
-          echo "$code" > "$OUT_DIR/builtin.exit"
-          tail -40 "$OUT_DIR/builtin.log"
-          exit $code
-
-      - name: W1 to W7 with the declared Chrome (setup-chrome)
-        continue-on-error: true
-        env:
-          OMNIPUS_WINCHECK_SPA_DIR: ${{ github.workspace }}/dist/spa
-          OMNIPUS_WINCHECK_CHROME: ${{ steps.chrome.outputs.chrome-path }}
-          OMNIPUS_WINCHECK_OUT: ${{ github.workspace }}/windows-picture-check-out/declared-chrome
-        run: |
-          set +e
-          go test -tags goolm,stdjson,realchrome -count=1 -p 1 -v -timeout 30m -run '^TestWinCheck_' ./pkg/gateway/ > "$OUT_DIR/declared.log" 2>&1
-          code=$?
-          echo "$code" > "$OUT_DIR/declared.exit"
-          tail -40 "$OUT_DIR/declared.log"
-          exit $code
 
       - name: W8 Windows-only preview tests (renderer sandbox and recovery)
         continue-on-error: true
@@ -126,7 +93,17 @@ jobs:
           tail -40 "$OUT_DIR/w8.log"
           exit $code
 
-      - name: Upload pictures and logs
+      - name: W-C Windows platform tests (text kept, platform_unsupported)
+        continue-on-error: true
+        run: |
+          set +e
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^TestOfficeRendererPlatform_' ./pkg/gateway/ > "$OUT_DIR/platformc.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/platformc.exit"
+          tail -40 "$OUT_DIR/platformc.log"
+          exit $code
+
+      - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -139,7 +116,7 @@ jobs:
         if: always()
         run: |
           red=()
-          for run in builtin declared w8; do
+          for run in platformc w8; do
             code="$(cat "$OUT_DIR/$run.exit" 2>/dev/null || true)"
             log="$OUT_DIR/$run.log"
             if [ "$code" != "0" ]; then red+=("$run exit code is '$code'"); fi
@@ -155,4 +132,4 @@ jobs:
             printf '::error::%s\n' "${red[@]}"
             exit 1
           fi
-          echo "PASS: W1 to W6 (built-in Chrome), W1 to W7 (declared Chrome), W8 ran green on $CANDIDATE_SHA"
+          echo "PASS: W-C (platform tests) and W8 ran green on $CANDIDATE_SHA"

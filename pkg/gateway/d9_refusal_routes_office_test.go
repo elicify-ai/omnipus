@@ -44,14 +44,14 @@ type d9Outcome struct {
 	before     []byte
 }
 
-// d9SeedOverlap registers a trusted LibreOffice under the fixture home and
+// d9SeedOverlap registers the PDF renderer under the fixture home and
 // writes an overlapping tools.allow_write_paths entry directly into
 // config.json. Returns the exact §3.2 refusal sentence this state produces
 // and the seeded file's bytes (the byte-identical oracle's baseline).
 func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	t.Helper()
 	root := officepreview.OwnRoot(t)
-	officepreview.TrustedOffice(t, api.homePath, root)
+	trustedRendererFixture(t, api.homePath, root)
 	resolved, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	entry := officeAllowancePattern(resolved)
@@ -76,7 +76,7 @@ func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(before), entry, "instrument: the overlap really sits on disk")
-	return officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", resolved), before
+	return officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", resolved), before
 }
 
 // d9BreakConfigWrite makes the config write fail with a plain write error —

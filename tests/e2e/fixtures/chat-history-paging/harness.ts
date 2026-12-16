@@ -53,16 +53,41 @@ export function observeTraffic(page: Page) {
       if (frame.type === 'message') sends.push(frame);
     });
   });
-  page.on('response', async (response) => {
-    const url = new URL(response.url());
-    if (!/^\/api\/v1\/sessions\/[^/]+\/messages$/.test(url.pathname)) return;
-    try {
-      pages.push({ url: response.url(), status: response.status(), body: await response.json() });
-    } catch (error) {
-      failures.push(`history response decoding failed: ${String(error)}`);
-    }
+  // In-flight history requests and their body reads. A document reload discards
+  // a response body that has not been read yet, so a caller that reloads first
+  // waits for historyIdle(). Tracking only gates that wait: it records nothing
+  // in failures, so callers that never wait observe exactly what they did before.
+  const historyInFlight = new Set<Promise<void>>();
+  const trackerErrors: string[] = [];
+  const isHistory = (raw: string) => /^\/api\/v1\/sessions\/[^/]+\/messages$/.test(new URL(raw).pathname);
+  const track = (work: Promise<void>) => {
+    const tracked = work.catch((error: unknown) => { trackerErrors.push(String(error)); });
+    historyInFlight.add(tracked);
+    void tracked.finally(() => historyInFlight.delete(tracked));
+  };
+  page.on('request', (request) => {
+    if (!isHistory(request.url())) return;
+    track((async () => {
+      const response = await request.response();
+      if (response) await response.finished();
+    })());
   });
-  return { frames, attaches, failures, pages, sends };
+  page.on('response', (response) => {
+    if (!isHistory(response.url())) return;
+    track((async () => {
+      try {
+        pages.push({ url: response.url(), status: response.status(), body: await response.json() });
+      } catch (error) {
+        failures.push(`history response decoding failed: ${String(error)}`);
+      }
+    })());
+  });
+  /** Resolve once every started history request has finished and its body read has completed. */
+  async function historyIdle() {
+    while (historyInFlight.size > 0) await Promise.all([...historyInFlight]);
+    if (trackerErrors.length > 0) throw new Error(`history request tracking failed: ${trackerErrors.join('; ')}`);
+  }
+  return { frames, attaches, failures, pages, sends, historyIdle };
 }
 
 /** CI prebuilds this test-tree appender once, just like the session test driver.

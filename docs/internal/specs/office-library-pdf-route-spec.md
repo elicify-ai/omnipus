@@ -2,6 +2,8 @@
 
 Status: Draft
 
+> **Superseded 2026-12-06 (#2054 Stage 3).** The Library no longer opens Office files through a PDF conversion. The route `getLibraryOfficePdf`, its `office_preview_*` error codes and the LibreOffice conversion behind it are deleted; Word, Excel and PowerPoint open in the person's browser. This spec is kept as history only. Current behaviour: [office-preview-stage3-spec.md](office-preview-stage3-spec.md) and `docs/library.md`.
+
 | | |
 |---|---|
 | **Created** | 2026-11-30 (backend-lead, plan-spec) |

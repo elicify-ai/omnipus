@@ -39,26 +39,18 @@ import (
 )
 
 func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
-	// G1 re-aim (CA 2026-12-06): check the LibreOffice rollback path.
-	prevDocx := officeChromeFormats[".docx"]
-	officeChromeFormats[".docx"] = false
-	t.Cleanup(func() { officeChromeFormats[".docx"] = prevDocx })
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: SF-R2-1 runs as a non-root user — required by the gate round-2 dispatch; as root a mode-000 ancestor is still traversable and the permission failure cannot be produced")
 	}
 	_, bin, own := t131StageProgramWorld(t)
 	home := t.TempDir()
-	officeRoot := t131PlantedOffice(t, home, own)
 	rendererRoot := t131PlantedRenderer(t, home, own)
 
-	// The registration folder for the registration subtest: a valid Linux
-	// layout inside OWN, created while the tree is still traversable.
-	registerFolder := filepath.Join(own, "register-lo")
-	program := filepath.Join(registerFolder, "program")
-	require.NoError(t, os.MkdirAll(program, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice.bin"), []byte("fixture program, never executed"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "soffice"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(program, "versionrc"), []byte("ProductVersion=26.8.1.1\n"), 0o600))
+	// The registration folder for the registration subtest: a renderer layout
+	// inside OWN, created while the tree is still traversable.
+	registerFolder := filepath.Join(own, "register-pdfium")
+	require.NoError(t, os.MkdirAll(registerFolder, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(registerFolder, "omnipus-pdfium"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
 
 	// The startup record for the RS-1 subtest is built BEFORE the lock:
 	// StartupGrantRecord.AddGranted stats the granted paths, and the locked
@@ -66,8 +58,10 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 	// resolution under the lock, not record construction.
 	rec := &component.StartupGrantRecord{}
 	require.NoError(t, rec.AddGranted(own))
-	require.NoError(t, rec.AddGranted(officeRoot))
 	require.NoError(t, rec.AddGranted(rendererRoot))
+
+	// The open watch is armed before the lock: adding a watch needs the path.
+	opens := t131ConverterFileOpenCount(t, filepath.Join(rendererRoot, "omnipus-pdfium"))
 
 	// The lock: OWN's parent becomes non-traversable. Cleanup restores the
 	// permission before the staged world's own removal cleanup runs.
@@ -81,7 +75,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 	_, evalErr := filepath.EvalSymlinks(own)
 	require.ErrorIs(t, evalErr, os.ErrPermission,
 		"SF-R2-1 precondition: resolving OWN must fail with the permission error the code must keep")
-	_, manifestReadErr := os.ReadFile(filepath.Join(component.RegisteredDir(home, component.KindOffice), component.ManifestFile))
+	_, manifestReadErr := os.ReadFile(filepath.Join(component.RegisteredDir(home, component.KindPDFRenderer), component.ManifestFile))
 	require.NoError(t, manifestReadErr,
 		"SF-R2-1 precondition: the registered manifest is readable; the defect under test is the discarded OWN error")
 
@@ -91,7 +85,6 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 			kind component.Kind
 			root string
 		}{
-			{component.KindOffice, officeRoot},
 			{component.KindPDFRenderer, rendererRoot},
 		} {
 			got, problem := resolver.Resolve(tc.kind)
@@ -114,7 +107,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 
 	t.Run("registration-reports-the-cause", func(t *testing.T) {
 		regHome := t.TempDir()
-		_, err := component.RegisterOffice(component.RegisterOptions{
+		_, err := component.RegisterRenderer(component.RegisterOptions{
 			Home: regHome, Folder: registerFolder, Operator: "sf-r2-1", GOOS: "linux",
 		})
 		require.Error(t, err, "SF-R2-1: the registration must be refused while its own folder cannot be resolved")
@@ -126,7 +119,7 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 			"SF-R2-1: the registration error must end with the approved access-check action; got %q", err)
 		require.NotContains(t, err.Error(), "outside Omnipus's own folder",
 			"SF-R2-1: never the OF-3 outside text — the folder is inside the folder the account cannot traverse")
-		require.NoFileExists(t, filepath.Join(component.RegisteredDir(regHome, component.KindOffice), component.ManifestFile),
+		require.NoFileExists(t, filepath.Join(component.RegisteredDir(regHome, component.KindPDFRenderer), component.ManifestFile),
 			"SF-R2-1: a refused registration writes nothing")
 	})
 
@@ -137,7 +130,6 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 			kind component.Kind
 			root string
 		}{
-			{component.KindOffice, officeRoot},
 			{component.KindPDFRenderer, rendererRoot},
 		} {
 			var note string
@@ -164,25 +156,9 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 		// rec was built before the share lock (AddGranted stats its paths).
 		component.SetStartupGrants(rec)
 		t.Cleanup(func() { component.SetStartupGrants(nil) })
-		officeStarts, rendererStarts := 0, 0
-		testHookConverterStart = func(converterStart) { officeStarts++ }
-		testHookRendererStart = func(converterStart) { rendererStarts++ }
-		t.Cleanup(func() { testHookConverterStart = nil; testHookRendererStart = nil })
+		rendererStarts := t132CountRendererStarts(t)
 
-		officeStarted, res, previewErr := t131ObserveCall(t, home, func() (*Result, error) { return t131PreviewDocx(t, svc) })
-		require.Error(t, previewErr, "SF-R2-1: the unreadable own folder must refuse the preview")
-		require.Nil(t, res)
-		errText := previewErr.Error()
-		require.True(t, strings.HasPrefix(errText, t132OfficeRSPrefix) && strings.HasSuffix(errText, t132OfficeRSTail),
-			"SF-R2-1: with an active startup record the office denial must be the RS-1 sentence; got %q", errText)
-		require.Contains(t, errText, "permission denied", "SF-R2-1: the RS-1 reason carries the permission cause")
-		require.NotContains(t, errText, "outside Omnipus's own folder",
-			"SF-R2-1: never the OF-4 outside text at the service boundary")
-		require.Zero(t, officeStarts, "SF-R2-1: the converter must never start")
-		require.False(t, officeStarted,
-			"SF-R2-1/TA-06: no launch happened, confined or not — the mid-call observer saw no work-folder marker")
-
-		rendererStarted, res, previewErr := t131ObserveCall(t, home, func() (*Result, error) { return t131PreviewPDF(t, svc) })
+		res, previewErr := t131PreviewPDF(t, svc)
 		require.NoError(t, previewErr, "SF-R2-1: the renderer denial is a degraded result")
 		require.NotNil(t, res)
 		require.Equal(t, "renderer_damaged", res.RenderReason, "SF-R2-1: the renderer denial reason code")
@@ -190,28 +166,29 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 			"SF-R2-1: the renderer denial must be the RS-1 sentence; got %q", res.RenderDetail)
 		require.NotContains(t, res.RenderDetail, "outside Omnipus's own folder",
 			"SF-R2-1: never the outside text on the renderer detail")
-		require.Zero(t, rendererStarts, "SF-R2-1: the renderer must never start")
-		require.False(t, rendererStarted, "SF-R2-1/TA-06: the renderer denial must not launch the converter either")
+		require.Zero(t, *rendererStarts, "SF-R2-1: the renderer must never start")
+		require.Zero(t, opens(), "SF-R2-1/TA-06: the renderer denial must not open the renderer executable")
 	})
 
 	t.Run("service-keeps-damaged-text-without-a-record", func(t *testing.T) {
 		resolver := &component.Resolver{Home: home, Executable: bin, GOOS: "linux"}
 		svc, err := New(Config{Home: home, Self: bin, Resolver: resolver})
 		require.NoError(t, err)
-		officeStarted, res, previewErr := t131ObserveCall(t, home, func() (*Result, error) { return t131PreviewDocx(t, svc) })
-		require.Error(t, previewErr, "SF-R2-1: the unreadable own folder must refuse the preview")
-		require.Nil(t, res)
-		errText := previewErr.Error()
-		require.True(t, strings.HasPrefix(errText, "Office preview is damaged (") && strings.HasSuffix(errText, "). Reinstall or re-register the Office preview component."),
-			"SF-R2-1: today's damaged text must stand without an active startup record; got %q", errText)
-		require.Contains(t, errText, "component folder unreadable:",
+		res, previewErr := t131PreviewPDF(t, svc)
+		require.NoError(t, previewErr, "SF-R2-1: the renderer denial is a degraded result")
+		require.NotNil(t, res)
+		require.Equal(t, "renderer_damaged", res.RenderReason, "SF-R2-1: the renderer denial reason code")
+		detail := res.RenderDetail
+		require.True(t, strings.HasPrefix(detail, "PDF renderer damaged (") && strings.HasSuffix(detail, ")"),
+			"SF-R2-1: today's damaged text must stand without an active startup record; got %q", detail)
+		require.Contains(t, detail, "component folder unreadable:",
 			"SF-R2-1: the damaged reason is the folder-unreadable cause")
-		require.Contains(t, errText, "permission denied", "SF-R2-1: the cause is the permission failure")
-		require.NotContains(t, errText, "outside Omnipus's own folder",
+		require.Contains(t, detail, "permission denied", "SF-R2-1: the cause is the permission failure")
+		require.NotContains(t, detail, "outside Omnipus's own folder",
 			"SF-R2-1: never the OF-4 outside text without a record either")
-		require.NotContains(t, errText, "stop and start Omnipus",
+		require.NotContains(t, detail, "stop and start Omnipus",
 			"SF-R2-1: no restart sentence without an active record")
-		require.False(t, officeStarted, "SF-R2-1/TA-06: the mid-call observer saw no converter start")
+		require.Zero(t, opens(), "SF-R2-1/TA-06: no open of the renderer executable")
 	})
 
 	t.Run("missing-own-still-refuses-as-outside", func(t *testing.T) {
@@ -227,10 +204,10 @@ func TestSFR2_1_UnreadableOwnAncestorKeepsThePermissionCause(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(share, 0o000) })
 		_, ctrlBin, ctrlOwn := t131StageProgramWorld(t)
 		ctrlHome := t.TempDir()
-		ctrlRoot := t131PlantedOffice(t, ctrlHome, ctrlOwn)
+		ctrlRoot := t131PlantedRenderer(t, ctrlHome, ctrlOwn)
 		require.NoError(t, os.RemoveAll(ctrlOwn))
 		resolver := &component.Resolver{Home: ctrlHome, Executable: ctrlBin, GOOS: "linux"}
-		got, problem := resolver.Resolve(component.KindOffice)
+		got, problem := resolver.Resolve(component.KindPDFRenderer)
 		require.Nil(t, got, "SF-R2-1 control: nothing resolves without the own folder")
 		require.NotNil(t, problem)
 		require.Equal(t, component.StatusOutsideOwn, problem.Status,

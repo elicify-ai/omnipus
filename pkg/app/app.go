@@ -485,7 +485,6 @@ Commands:
   credentials  Manage secrets: set, list, delete, rotate.
   audit        View the audit log.
   doctor       Diagnose configuration issues.
-  office       Register or unregister LibreOffice for Office document previews.
   pdf-renderer Register or unregister the PDF renderer for document previews.
   export       Export one custom agent to a .omnpkg package file.
   import       Import a .omnpkg package as a new agent.
@@ -500,7 +499,7 @@ Examples:
   omnipus start
   omnipus stop
 
-Reserved names (shadowed by subcommands): onboard, start, stop, credentials, audit, doctor, office, pdf-renderer, export, import, package, version.
+Reserved names (shadowed by subcommands): onboard, start, stop, credentials, audit, doctor, pdf-renderer, export, import, package, version.
 If an agent shares a name with a subcommand, use the agent's ID directly via the API or rename it.
 `, internal.Logo, config.GetVersion(), onboardHelpLine()),
 		Example: `  omnipus jim "summarize the last 10 commits"
@@ -553,7 +552,6 @@ If an agent shares a name with a subcommand, use the agent's ID directly via the
 		recordscmd.NewRecordsCommand(),
 		doctor.NewDoctorCommand(),
 		gateway.NewGatewayCommand(),
-		componentscmd.NewOfficeCommand(),
 		componentscmd.NewPDFRendererCommand(),
 		stopcmd.NewStopCommand(),
 		version.NewVersionCommand(),

@@ -1004,7 +1004,7 @@ type MediaPreview struct {
 	SourceName string `json:"source_name"`
 	// First 12 lowercase hex characters of the source SHA-256 at preview time.
 	SourceVersion string `json:"source_version"`
-	// Present iff outcome is "unavailable". browser_missing: no usable built-in Chrome on this machine for Office page pictures (text only).
+	// Present iff outcome is "unavailable". browser_missing: no usable built-in Chrome on this machine for Office page pictures (text only). platform_unsupported: Office page pictures are not drawn on this operating system in this version (Windows, #2054 Windows C); the model received text only (no Retry).
 	UnavailableReason *string `json:"unavailable_reason,omitempty"`
 }
 

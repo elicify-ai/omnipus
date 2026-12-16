@@ -2,6 +2,8 @@
 
 Status: Draft
 
+> **Superseded 2026-12-06 (#2054 Stage 3).** The wording in this spec was about setting up the LibreOffice component. That component no longer exists, so there is nothing left to set up for Office previews: Word, Excel and PowerPoint are drawn by the person's browser or the built-in Chrome. The `--without-office` option and `omnipus office register` are gone. Kept as history only. Current behaviour: [office-preview-stage3-spec.md](office-preview-stage3-spec.md) and `docs/documents.md`.
+
 | | |
 |---|---|
 | **Created** | 2026-12-01 (Team C lead, plan-spec). Rewritten the same day as wording-only after founder Q60 |

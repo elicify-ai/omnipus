@@ -3,7 +3,7 @@
 //
 // Oracles (never the implementation):
 //   - W-3 / row 3: the wrapper fetches via the versioned download read and
-//     `fetchLibraryOfficePdf` is never called for `.docx` (ruling 1: the
+//     no other fetch is used for `.docx` (ruling 1: the
 //     DOWNLOAD route, not the content route; `downloadLibraryFileVersioned`).
 //   - W-7 / AS-W4 / row 4: a `.docx` larger than 50 MiB is refused BEFORE any
 //     byte download, from `LibraryEntry.size` (ruling 2: client-side only).
@@ -59,7 +59,6 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     downloadLibraryFileVersioned: vi.fn(),
-    fetchLibraryOfficePdf: vi.fn(),
     mintLibraryPreviewToken: vi.fn(),
     revokeLibraryPreviewToken: vi.fn().mockResolvedValue(undefined),
   }
@@ -132,15 +131,13 @@ afterEach(() => {
 })
 
 describe('OfficePreview Word — bytes come from the versioned download read (W-3, ruling 1)', () => {
-  it('fetches (workspaceId, entry.path, signal) via downloadLibraryFileVersioned and NEVER the office-pdf route', async () => {
+  it('fetches (workspaceId, entry.path, signal) via downloadLibraryFileVersioned', async () => {
     renderOffice(DOCX_ENTRY)
     const spy = await downloadSpy()
     await vi.waitFor(() => expect(spy).toHaveBeenCalled())
     expect(spy.mock.calls[0]?.[0], 'the workspace id').toBe('ws-1')
     expect(spy.mock.calls[0]?.[1], 'the entry path (the versioned download read)').toBe('reports/report.docx')
     expect(spy.mock.calls[0]?.[2], 'the abort signal is passed through (P-3 sibling requirement)').toBeInstanceOf(AbortSignal)
-    const apiMod = await api()
-    expect(vi.mocked(apiMod.fetchLibraryOfficePdf), 'W-9: the office-pdf route stays for the fallback only').not.toHaveBeenCalled()
   })
 })
 

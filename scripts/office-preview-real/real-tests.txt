@@ -1,4 +1,4 @@
-# The tests that need real LibreOffice or the real PDF renderer.
+# The tests that need the real PDF renderer.
 # One line per top-level test: <package directory> <test name>.
 #
 # This list is the one source for all of these:
@@ -16,12 +16,4 @@ pkg/gateway TestOfficePreview_RetryMissingIs403AndChangedIs409
 pkg/gateway TestOfficePreview_RetryPersistsInBrowserHistoryWithoutModelMedia
 pkg/gateway TestOfficePreview_PersistenceFailureIsNotShownAsSuccess
 pkg/gateway TestOfficePreview_RetryOffpageSnapshotKeepsSavedGroup
-pkg/gateway TestLibraryOfficePDF_HappyPath
-pkg/gateway TestLibraryOfficePDF_ErrorCodesTable
-pkg/gateway TestLibraryOfficePDF_VaultFileServes
-pkg/gateway TestLibraryOfficePDF_CacheSecondOpenSingleConversion
-pkg/gateway TestLibraryOfficePDF_NoETagNoRange
-pkg/gateway TestLibraryOfficePDF_BusySlotTimesOut504
-pkg/gateway TestLibraryOfficePDF_RouteOwnsItsBudget504
-pkg/gateway TestLibraryOfficePDF_MissingRendererStillServes
 pkg/gateway TestLibrarySourceLocator_RetryRouteParity

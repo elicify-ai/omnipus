@@ -26,14 +26,14 @@ Two `Dockerfile`s ship in `docker/`. They are not two flavours of the same build
 
 | Image | Dockerfile | How it is built | Browser tools | Python / Node MCP |
 |---|---|---|---|---|
-| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with the release's own Chrome-for-Testing (x86-64 only), LibreOffice and the PDF renderer for document previews, the system libraries Chrome needs, and a basic font set | x86-64: yes — the release's bundled Chrome-for-Testing. ARM64: no | No |
+| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with the release's own Chrome-for-Testing (x86-64 only) and the PDF renderer for document previews, the system libraries Chrome needs, and a basic font set | x86-64: yes — the release's bundled Chrome-for-Testing. ARM64: no | No |
 | **Heavy** — build it yourself | [`docker/Dockerfile.heavy`](../docker/Dockerfile.heavy) | Builds the SPA and the Go binary from source, then layers a full browser and scripting runtime | Yes — bundled Chrome-for-Testing | Yes — Node 24, Python 3, `uv`/`uvx`, `git`, `jq` |
 
 ### One image is the intent, not yet the reality
 
 ADR-067 decided the project should ship **one** container image, the heavy one. That decision is recorded, and part of it has landed — but the consolidation is not finished, and this guide describes what exists today rather than what is planned:
 
-- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry LibreOffice and the PDF renderer for document previews (see "Document previews in the published image" below). The x86-64 image also carries a browser (see "The published image and browser tools"); it still has no Python or Node.
+- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry the PDF renderer for document previews (see "Document previews in the published image" below). The x86-64 image also carries a browser (see "The published image and browser tools"); it still has no Python or Node.
 - `Dockerfile.heavy` is still **build-it-yourself**. Nothing publishes it.
 - Merging the two is genuine redesign work, not a path swap: goreleaser's container model copies an already-built binary, while the heavy image compiles its own. A single Dockerfile would have to accept goreleaser's prebuilt binary *and* carry the heavy runtime. That is tracked as follow-up work. See ADR-067 §10.1.
 
@@ -69,16 +69,15 @@ The ARM64 published image has **no browser**: Chrome-for-Testing has no Linux AR
 
 ### Document previews in the published image
 
-The published image carries LibreOffice 26.8 and the PDF renderer, packaged. PDF page images need the PDF renderer. Word, Excel and PowerPoint page images are drawn by a Chrome, not by LibreOffice: the x86-64 image has one (see "The published image and browser tools" above), the ARM64 image does not. Without a browser those Office previews give the agent the document's text only, and the chat shows "Page previews unavailable — no browser is available to draw the pages". LibreOffice is used only for a format a release switches back to the older PDF conversion; in this version none is, and the image no longer installs the extra system libraries LibreOffice needs to start.
+The published image carries the PDF renderer, packaged. PDF page images need the PDF renderer. Word, Excel and PowerPoint page images are drawn by a Chrome: the x86-64 image has one (see "The published image and browser tools" above), the ARM64 image does not. Without a browser those Office previews give the agent the document's text only, and the chat shows "Page previews unavailable — no browser is available to draw the pages".
 
 | Component | Where it is in the image |
 |---|---|
-| LibreOffice 26.8 (Office files to PDF, only for a format switched back to that conversion) | `/usr/local/share/omnipus/office` |
 | PDF renderer (pages to images) | `/usr/local/share/omnipus/pdfium` |
 
-They sit next to the binary in the place Omnipus looks for packaged components, so you do not run `omnipus office register` or `omnipus pdf-renderer register` in the container. A LibreOffice mounted into the container anywhere other than inside `/usr/local/share/omnipus` cannot be registered. The image also ships `fontconfig` and the Liberation fonts, so documents that use common fonts render with metric-compatible ones. The LibreOffice files make the image considerably larger than the old Alpine one.
+It sits next to the binary in the place Omnipus looks for packaged components, so you do not run `omnipus pdf-renderer register` in the container. The image also ships `fontconfig` and the Liberation fonts, so documents that use common fonts render with metric-compatible ones.
 
-There is no image without the components. If you want a container without LibreOffice, build your own from the release binary. What previews need and how they behave are in [documents.md](documents.md).
+There is no image without the PDF renderer. If you want a container without it, build your own from the release binary. What previews need and how they behave are in [documents.md](documents.md).
 
 ### Building the heavy image
 

@@ -146,7 +146,7 @@ func TestOfficePreview_SKILLmd_OpensWithDecisionTable(t *testing.T) {
 		"| Check package structure | `scripts/inspect_docx.py`",
 		"| Missing dependency | `environment_setup`",
 		"| OCR, secure redaction, signature validation | not provided",
-		"| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | LibreOffice recalculation |",
+		"| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | recalculating with another program |",
 		"| Create / edit PDF | `reportlab` create; `pypdf` merge/split/rotate/fill | Poppler, `pypdfium2` |",
 	} {
 		if !strings.Contains(body, row) {
