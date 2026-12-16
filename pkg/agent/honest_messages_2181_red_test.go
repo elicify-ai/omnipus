@@ -286,6 +286,34 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 			}
 		}
 	}()
+	// R5 N1: the drain goroutine is asynchronous, so a duplicate or a wrong-route
+	// notice may still sit in the queue when a count is taken. settle waits
+	// until the bus queue is empty AND the received count has not moved for
+	// 250 ms (bounded at 5 s; still moving after that fails the test).
+	settle := func() {
+		t.Helper()
+		last, quiet := -1, 0
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			mu.Lock()
+			n := len(notices)
+			mu.Unlock()
+			if n == last && len(al.bus.InboundChan()) == 0 {
+				quiet++
+			} else {
+				quiet, last = 0, n
+			}
+			if quiet >= 5 {
+				return
+			}
+		}
+		t.Fatalf("BLOCKED: notices were still arriving 5 s after the boot")
+	}
+	// total is every notice that reached the bus, whatever its content or route.
+	total := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), notices...)
+	}
 	const tz = "America/Los_Angeles"
 	loc, lerr := time.LoadLocation(tz)
 	if lerr != nil {
@@ -369,6 +397,7 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 	if got := len(missedRuns(t, store, tsk.ID)); got != 1 {
 		t.Fatalf("BLOCKED: expected one missed run record, got %d", got)
 	}
+	settle()
 	if m, anyPred := count(); m != 1 {
 		t.Errorf("after the first boot: %d notices equal %q (%d mention the routine), want exactly 1", m, wantLine, anyPred)
 	}
@@ -376,6 +405,10 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 	boot(task.New(tasksDir)) // fresh store and scheduler: nothing kept in memory
 	clk.Advance(time.Minute)
 	boot(task.New(tasksDir))
+	settle()
+	if all := total(); len(all) != 1 {
+		t.Errorf("after three boots the owner's queue holds %d notices on any route, want exactly 1: %q", len(all), all)
+	}
 	mu.Lock()
 	if len(wrongChat) > 0 {
 		t.Errorf("the notice went somewhere other than %s:%s: %v", wantChannel, wantChat, wrongChat)
