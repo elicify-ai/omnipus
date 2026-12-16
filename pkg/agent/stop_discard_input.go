@@ -12,6 +12,8 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -71,4 +73,77 @@ func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string) ([]Discarded
 			map[string]any{"session_id": sessionID, "error": err.Error()})
 	}
 	return out, err
+}
+
+// #1512 (spec section 11 test 15; Chief Architect ruling option A, 16 Dec
+// 2026): a person's message that reaches a session while a Stop is still
+// winding it down (the Stop was accepted, its fence is in flight, the turn has
+// not ended) does not run. It is dropped and reported the same way as the
+// queued input the Stop itself discarded (discardUndeliveredHumanInput): its
+// archive entry is labelled discarded, its reply authority revoked, and the
+// Stop's OnInputDiscarded hook is told. Once the stop has landed, a message
+// revives the session exactly as before (ADR-093, #1231). No wall-clock window.
+
+type stopDiscardHookKey struct {
+	al        *AgentLoop
+	sessionID string
+}
+
+var (
+	stopDiscardHooksMu sync.Mutex
+	// stopDiscardHooks holds the OnInputDiscarded hook of the latest Stop of
+	// each session, for input that arrives while that Stop is in flight. An
+	// entry is removed when its session is read without a fence in flight.
+	stopDiscardHooks = map[stopDiscardHookKey]func(DiscardedInput){}
+)
+
+// noteStopDiscardHook keeps notify (may be nil) as sessionID's latest Stop
+// hook for #1512 drops.
+func (al *AgentLoop) noteStopDiscardHook(sessionID string, notify func(DiscardedInput)) {
+	sessionID = strings.TrimSpace(sessionID)
+	if al == nil || sessionID == "" {
+		return
+	}
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: sessionID}] = notify
+}
+
+// stopDiscardHook returns sessionID's latest Stop hook (nil when none).
+func (al *AgentLoop) stopDiscardHook(sessionID string) func(DiscardedInput) {
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	return stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}]
+}
+
+// forgetStopDiscardHook drops sessionID's kept Stop hook.
+func (al *AgentLoop) forgetStopDiscardHook(sessionID string) {
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	delete(stopDiscardHooks, stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)})
+}
+
+// discardStoppingInput drops a person's message that reached sessionID while
+// a Stop is in flight: no turn starts on it. entryID is the archive entry the
+// sender already wrote for it (bus.InboundMessage.TranscriptEntryID, never
+// empty here); it is labelled discarded / stopped_before_delivery, its reply
+// authority revoked, and notify (the Stop's OnInputDiscarded hook) told. A
+// label failure is returned; the message is still dropped and reported.
+func (al *AgentLoop) discardStoppingInput(sessionID, entryID string, notify func(DiscardedInput)) error {
+	var errs []error
+	if store := al.ResolveSessionStore(sessionID); store == nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: no session store owns %q", entryID, sessionID))
+	} else if err := store.RecordInputDiscarded(sessionID, entryID, ""); err != nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: %w", entryID, err))
+	}
+	if dErr := al.DiscardRequest(sessionID, entryID); dErr != nil {
+		errs = append(errs, fmt.Errorf("revoke reply authority of discarded input %q: %w", entryID, dErr))
+	}
+	notifyDiscarded(notify, []DiscardedInput{{SessionID: sessionID, MessageID: entryID}})
+	err := errors.Join(errs...)
+	if err != nil {
+		logger.ErrorCF("agent", "#1512: a message dropped while a Stop was in flight could not be labelled",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "error": err.Error()})
+	}
+	return err
 }

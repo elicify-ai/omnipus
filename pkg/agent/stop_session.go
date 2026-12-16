@@ -121,6 +121,13 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	// before its new turn starts drops that instruction. Only an accepted Stop
 	// drops it; one that fails leaves it waiting. The redirect's own stop and
 	// the continuation of an accepted control drop nothing.
+	// #1512 (CA ruling option A): while this Stop's fence is in flight, a
+	// person's message to the session is dropped and reported through this
+	// Stop's own hook, like the queued input the Stop discards. Kept before
+	// the fence is stamped; a refused Stop removes it again.
+	if !req.fromRedirect {
+		al.noteStopDiscardHook(req.SessionID, req.OnInputDiscarded)
+	}
 	var held *pendingRedirectStops
 	if !req.fromRedirect && req.Continue == nil {
 		held = al.holdPendingRedirects(req.SessionID)
@@ -131,6 +138,15 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	defer func() { held.settle(accepted) }()
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
+	if !req.fromRedirect {
+		if accepted {
+			for id := range res.Selected {
+				al.noteStopDiscardHook(id, req.OnInputDiscarded)
+			}
+		} else {
+			al.forgetStopDiscardHook(req.SessionID)
+		}
+	}
 	// The deferred settle above is then a no-op; it stays for a panic.
 	res.RedirectsDropped = held.settle(accepted)
 	return res, err
