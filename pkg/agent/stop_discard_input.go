@@ -171,8 +171,11 @@ func (al *AgentLoop) keepStopDiscardHookWhileStopping(sessionID string, notify f
 
 // endStopDiscardWindow removes sessionID's kept Stop hook: the window ended
 // because the stop landed (its fence was cleared) or the session was revived.
-// Called right after the landing or revive write; deletion is always
-// preceded by a Stop that landed.
+// Called right after the landing or revive write on the lifecycle record.
+// Entries are created only by an accepted Stop and removed by that write. No
+// delete path removes a lifecycle record whose stop is still open (pruning
+// takes terminal records only), so the landing still runs and removes the
+// entry even when the session's files were deleted first.
 func (al *AgentLoop) endStopDiscardWindow(sessionID string) {
 	key := stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}
 	stopDiscardHooksMu.Lock()
