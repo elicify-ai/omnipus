@@ -297,19 +297,7 @@ func (f *att2181Fixture) newAtt2181Task(t *testing.T, title, originSessionID str
 	return tk
 }
 
-// att2181AwaitRun waits for the scripted turn(s) to finish: the scenario
-// consumed every response AND the task reached a terminal status.
-func (f *att2181Fixture) att2181AwaitRun(t *testing.T, tkID string, wantCalls int) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		return f.prov.CallCount() >= wantCalls
-	}, 15*time.Second, 20*time.Millisecond,
-		"the run never consumed its %d scripted provider responses (consumed %d)", wantCalls, f.prov.CallCount())
-	require.Eventually(t, func() bool {
-		got, err := f.tasks.Get(tkID)
-		return err == nil && task.IsTerminal(got.Status)
-	}, 15*time.Second, 20*time.Millisecond, "the task never reached a terminal status")
-}
+// att2181AwaitRun was removed with the 9b narrowing (CA 10:31Z); #2196 restores the 9b terminal check.
 
 // att2181RunSession reads the run session a task record bound to.
 func (f *att2181Fixture) att2181RunSession(t *testing.T, tkID string) string {

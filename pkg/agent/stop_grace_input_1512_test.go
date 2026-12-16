@@ -380,8 +380,8 @@ func TestStopGraceMessage_AfterLandedRevivesOnce_1512(t *testing.T) {
 	// It ran to a normal end and was NOT discarded: post-landing input is
 	// handled as today (the revive), never as in-grace input.
 	require.Eventually(t, func() bool {
-		rec, err := al.GetSessionLifecycleStore().Load(sessionID)
-		return err == nil && rec.Terminal()
+		rec, loadErr := al.GetSessionLifecycleStore().Load(sessionID)
+		return loadErr == nil && rec.Terminal()
 	}, 20*time.Second, 20*time.Millisecond, "the post-landing revived turn never finished")
 	dispositions, err := store.InputDispositions(sr2181HelperSession)
 	require.NoError(t, err)
@@ -392,24 +392,14 @@ func TestStopGraceMessage_AfterLandedRevivesOnce_1512(t *testing.T) {
 			"as today (CA ruling 16 Dec 11:30Z; issue #1512 boundary row)")
 }
 
-// stopDiscardEntries1512 counts the Stop-hook map entries kept for sessionID
-// — the exact fact the fix's stopDiscardHookHeld reports (its doc: "Internal
-// observation point for tests: after the stop has landed it is false"). The
-// scan reads keys only, under the same mutex the code uses, so it compiles
-// on the red base 29dd059d2 (where the accessor does not exist yet) and on
-// the cleanup commit alike, and is immune to the map's value-type change
-// between them (func(DiscardedInput) → stopDiscardHookEntry).
-func stopDiscardEntries1512(al *AgentLoop, sessionID string) int {
-	stopDiscardHooksMu.Lock()
-	defer stopDiscardHooksMu.Unlock()
-	n := 0
-	for k := range stopDiscardHooks {
-		if k.sessionID == sessionID {
-			n++
-		}
-	}
-	return n
-}
+// The row reads the hook-map state through the production accessor
+// al.stopDiscardHookHeld(sessionID) — "Internal observation point for tests:
+// after the stop has landed it is false" (pkg/agent/stop_discard_input.go) —
+// the same fact the earlier key-scan helper (stopDiscardEntries1512, removed
+// with the lint round) reported; the accessor also keeps that production
+// symbol used, so it needs no nolint. (The scan existed to compile on the red
+// base 29dd059d2, where the accessor did not yet exist; on this combined tree
+// the accessor is the intended surface.)
 
 // TestStopHookEntry_RemovedAfterLanding_1512 — CA 12:15Z, relayed by the
 // lead (new row, not a re-aim): after the stop lands, the per-session Stop
@@ -427,7 +417,7 @@ func TestStopHookEntry_RemovedAfterLanding_1512(t *testing.T) {
 	// (the hook is noted during the Stop); otherwise the oracle below would
 	// be green by construction.
 	require.Eventually(t, func() bool {
-		return stopDiscardEntries1512(al, sessionID) >= 1
+		return al.stopDiscardHookHeld(sessionID)
 	}, 2*time.Second, 20*time.Millisecond,
 		"SETUP: the Stop kept no Stop-hook map entry, so there is nothing whose removal this row could pin")
 
@@ -437,7 +427,7 @@ func TestStopHookEntry_RemovedAfterLanding_1512(t *testing.T) {
 	// for this session. 5 s (the lead's bound) covers the event-driven
 	// removal at the landing point and the poll cadence comfortably.
 	require.Eventually(t, func() bool {
-		return stopDiscardEntries1512(al, sessionID) == 0
+		return !al.stopDiscardHookHeld(sessionID)
 	}, 5*time.Second, 25*time.Millisecond,
 		"the per-session Stop hook map still holds an entry for the landed session — CA 12:15Z: "+
 			"after the stop lands the map holds no entry; on the red base the kept entry leaks a "+

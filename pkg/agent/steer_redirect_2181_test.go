@@ -351,9 +351,10 @@ func sr2181ResumeHalf(t *testing.T, al *AgentLoop, parentID, instruction string)
 // closes; every later caller passes at once (an atomic CAS, not a sync.Once:
 // Once.Do's second caller blocks on the Once's own mutex until the first
 // caller's closure RETURNS — round 8f deadlocked exactly there). The hook is
-// restored by cleanup; clear restores it early (the #1214-fixed steer never
-// reaches the seam, so a later resume half must not park).
-func sr2181Seam(t *testing.T, sessionID string) (parkEntered, releaseBar chan struct{}, clear func()) {
+// restored by cleanup; the returned restore func restores it early (the
+// #1214-fixed steer never reaches the seam, so a later resume half must not
+// park).
+func sr2181Seam(t *testing.T, sessionID string) (parkEntered, releaseBar chan struct{}, restore func()) {
 	t.Helper()
 	parkEntered = make(chan struct{})
 	releaseBar = make(chan struct{})
@@ -597,8 +598,8 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 		// afterwards.
 		prov.releaseAll()
 		require.Eventually(t, func() bool {
-			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
-			return err == nil && rec.Terminal()
+			rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+			return loadErr == nil && rec.Terminal()
 		}, 20*time.Second, 20*time.Millisecond, "the helper never reached a terminal state after the race")
 
 		// FR-016: the race must not end the helper failed.
@@ -672,8 +673,8 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 
 		prov.releaseAll()
 		require.Eventually(t, func() bool {
-			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
-			return err == nil && rec.Terminal()
+			rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+			return loadErr == nil && rec.Terminal()
 		}, 20*time.Second, 20*time.Millisecond, "the helper never reached a terminal state after the race")
 
 		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
@@ -831,10 +832,9 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("the steer's revive never returned after the window closed")
 			}
-		} else {
-			// Fixed behaviour: the steer returned its queued result above; it
-			// must drain into the redirected turn (asserted below).
 		}
+		// Otherwise (fixed behaviour): the steer returned its queued result
+		// above; it must drain into the redirected turn (asserted below).
 		require.NotNil(t, steerRes, "the steer action returned no result")
 		requireNoInternal2181(t, "steer result", steerRes.ForLLM)
 
@@ -852,8 +852,8 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 
 		prov.releaseAll()
 		require.Eventually(t, func() bool {
-			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
-			return err == nil && rec.Terminal()
+			rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+			return loadErr == nil && rec.Terminal()
 		}, 20*time.Second, 20*time.Millisecond, "the helper never reached a terminal state after the window")
 
 		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)

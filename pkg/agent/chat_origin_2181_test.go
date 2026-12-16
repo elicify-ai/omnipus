@@ -101,7 +101,7 @@ func newChatOrigin2181Loop(t *testing.T, loopProvider providers.LLMProvider, age
 	t.Cleanup(restoreMem)
 
 	all := append([]string{testDefaultAgentID}, agents...)
-	var edges []graphEdge
+	edges := make([]graphEdge, 0, len(all)*len(all))
 	for _, from := range all {
 		for _, to := range all {
 			edges = append(edges, edge(from, to, []string{"task", "direct"}, nil))

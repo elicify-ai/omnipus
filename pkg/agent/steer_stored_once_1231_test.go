@@ -81,7 +81,6 @@ type sr1231BlockingBash struct {
 	mu      sync.Mutex
 	entered int
 	release chan struct{}
-	once    sync.Once
 }
 
 func newSr1231BlockingBash() *sr1231BlockingBash {
