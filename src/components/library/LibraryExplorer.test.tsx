@@ -1947,6 +1947,19 @@ describe('LibraryExplorer — one workspace, no way out (#2082 US-3/US-6)', () =
     renderExplorer('ws-1')
 
     await waitFor(() => expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument())
+    // Show hidden ON (the D-8 toggle): the strict own-listing check below
+    // identifies the explorer's OWN listing request by call shape. The
+    // transfer dialog's destination query fetches
+    // (destWorkspaceId, '', false) — root path and includeHidden hard-coded
+    // (LibraryTransferDialog.tsx destRootQuery) — while the explorer's own
+    // listing fetches (workspaceId, browsedDir, includeHidden)
+    // (LibraryExplorer.tsx entriesQuery). With the toggle on, ONLY the
+    // explorer's own listing can emit an entries call whose third argument
+    // is true, so the dialog's destination refetch can never satisfy it.
+    fireEvent.click(screen.getByTestId('library-show-hidden-toggle'))
+    // The toggle changes the listing's query key, so the listing refetches;
+    // wait for the toggled listing to render before driving the row menu.
+    await waitFor(() => expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument())
     fireEvent.click(screen.getByTestId('library-row-report.md'))
     await openRowMenuAndClick('report.md', /move/i)
     await waitFor(() => expect(screen.getByTestId('library-transfer-dialog')).toBeInTheDocument())
@@ -1978,6 +1991,31 @@ describe('LibraryExplorer — one workspace, no way out (#2082 US-3/US-6)', () =
     await waitFor(() => {
       const afterMove = mockedFetchEntries.mock.calls.slice(callsBeforeConfirm)
       expect(afterMove.some((call) => call[0] === 'ws-1')).toBe(true)
+    })
+    // Strict own-listing check (Grok CHECK [40] fix; spec US-3 scenario 4 —
+    // the person stays in ws-1): the LAST entries call made for the
+    // explorer's OWN listing after the confirm must still be the source
+    // workspace ws-1. "The explorer's own listing" is identified by call
+    // shape, derived from the two components' call arguments, not from an
+    // observed run: with Show hidden on (above), only the explorer's own
+    // listing (LibraryExplorer.tsx entriesQuery:
+    // (workspaceId, browsedDir, includeHidden)) can emit an entries call
+    // with includeHidden=true — the move dialog's destination refetch is
+    // (destWorkspaceId, '', false), hard-coded (LibraryTransferDialog.tsx
+    // destRootQuery) — so the last includeHidden=true call after the
+    // confirm is the explorer's own listing request, and per the spec it
+    // must still name the source workspace, at the browsed root, with the
+    // toggle's flag. A follow-the-move regression (the explorer listing the
+    // destination after the transfer) makes THIS the failing line: its own
+    // post-confirm call becomes ['ws-2', 'archive', true], which never
+    // equals the expected shape, so this waitFor times out before the crumb
+    // check below can fail instead.
+    await waitFor(() => {
+      const ownListing = mockedFetchEntries.mock.calls
+        .slice(callsBeforeConfirm)
+        .filter((call) => call[2] === true)
+      expect(ownListing.length).toBeGreaterThan(0)
+      expect(ownListing[ownListing.length - 1]).toEqual(['ws-1', '', true])
     })
     await waitFor(() => expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Website API'))
     expect(screen.getByTestId('library-crumb-workspace')).not.toHaveTextContent('Marketing')
