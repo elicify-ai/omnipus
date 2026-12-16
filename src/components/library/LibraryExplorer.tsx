@@ -240,6 +240,22 @@ function sortEntries(entries: LibraryEntry[]): LibraryEntry[] {
   })
 }
 
+/**
+ * #1157 (CA Q-C8): the address's path as the Library reads it — ONE trailing
+ * slash trimmed, once, so `notes/` opens the folder `notes` like `notes`
+ * does. A path that is only a slash names nothing.
+ */
+function readAddressPath(path: string | undefined | null): string | null {
+  if (!path) return null
+  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
+  return trimmed === '' ? null : trimmed
+}
+
+/** True when `dir` is `of` itself or one of its ancestor folders ('' is the root). */
+function isSameOrAncestorDir(dir: string, of: string): boolean {
+  return dir === '' || dir === of || of.startsWith(`${dir}/`)
+}
+
 /** Work-tree-relative parent folder of a file path; '' for a top-level file. */
 function parentDirOf(filePath: string): string {
   const cut = filePath.lastIndexOf('/')
@@ -310,10 +326,10 @@ export function LibraryExplorer({
   const [internalWorkspaceId, setInternalWorkspaceId] = useState<string | null>(
     initialWorkspaceId ?? address?.workspaceId ?? null,
   )
-  const [internalSelectedPath, setInternalSelectedPath] = useState<string | null>(address?.path ?? null)
+  const [internalSelectedPath, setInternalSelectedPath] = useState<string | null>(readAddressPath(address?.path))
   const addressed = address !== undefined && onAddressChange !== undefined
   const requestedWorkspaceId = addressed ? address?.workspaceId ?? null : internalWorkspaceId
-  const selectedPath = addressed ? address?.path ?? null : internalSelectedPath
+  const selectedPath = addressed ? readAddressPath(address?.path) : internalSelectedPath
 
   // #2082: which ONE workspace is shown — the named one, else the active one,
   // else (none active yet) the default or first from the workspace list. The
@@ -358,7 +374,10 @@ export function LibraryExplorer({
   // never remounts on a later address change, so this initializer running
   // exactly once at mount is precisely "the tab's starting folder", not an
   // ongoing sync.
-  const [browsedDir, setBrowsedDir] = useState(address?.path ? parentDirOf(address.path) : address?.folder ?? '')
+  const [browsedDir, setBrowsedDir] = useState(() => {
+    const seededPath = readAddressPath(address?.path)
+    return seededPath ? parentDirOf(seededPath) : address?.folder ?? ''
+  })
   const [includeHidden, setIncludeHidden] = useState(false)
   const [renameTarget, setRenameTarget] = useState<LibraryEntry | null>(null)
   const [renameError, setRenameError] = useState<string>()
@@ -574,6 +593,42 @@ export function LibraryExplorer({
   // (`refreshKey`), the listing on screen may predate a file an agent just
   // wrote. The claim then also waits for the refresh that open started, and
   // is never made from a listing that is still being refetched.
+  // #1157 (FR-025, CA Q-C7): when the folder that would hold an addressed
+  // path does not exist (its listing answers 404), the Library walks up to
+  // the nearest folder that exists — the workspace root at the least — and
+  // says so with the second wording below. Only a 404 walks up: a 5xx or a
+  // network failure keeps the folder's own error with Retry (BS-42). The walk
+  // remembers which path it is for, so it ends the moment the selection
+  // changes, and it only ever moves along that path's own ancestor chain.
+  const [walkedUpFor, setWalkedUpFor] = useState<string | null>(null)
+  const onDeepLinkChain =
+    selectedPath !== null &&
+    selectedDir !== null &&
+    (browsedDir === selectedDir || (walkedUpFor === selectedPath && isSameOrAncestorDir(browsedDir, selectedDir)))
+  const deepLinkFolderMissing =
+    onDeepLinkChain &&
+    workspaceId !== null &&
+    browsedDir !== '' &&
+    entriesQuery.isError &&
+    isApiError(entriesQuery.error) &&
+    entriesQuery.error.status === 404
+  useEffect(() => {
+    if (!deepLinkFolderMissing || selectedPath === null) return
+    setWalkedUpFor(selectedPath)
+    setBrowsedDir(parentDirOf(browsedDir))
+  }, [deepLinkFolderMissing, selectedPath, browsedDir])
+  const deepLinkWalkedUp =
+    selectedPath !== null &&
+    selectedEntry === null &&
+    workspaceId !== null &&
+    walkedUpFor === selectedPath &&
+    selectedDir !== null &&
+    browsedDir !== selectedDir &&
+    isSameOrAncestorDir(browsedDir, selectedDir) &&
+    entriesQuery.isSuccess &&
+    !entriesQuery.isFetching &&
+    (refreshKey === undefined || refreshedKey === refreshKey)
+
   const deepLinkUnresolved =
     selectedPath !== null &&
     selectedEntry === null &&
@@ -600,7 +655,9 @@ export function LibraryExplorer({
   // wording and the action that fixes it.
   const deepLinkHiddenFromView =
     deepLinkUnresolved && selectedPath !== null && baseNameOf(selectedPath).startsWith('.') && !includeHidden
-  const deepLinkMessage = !deepLinkUnresolved || deepLinkIsFolder
+  const deepLinkMessage = deepLinkWalkedUp
+    ? `"${selectedPath}" was not found. Showing the nearest folder that exists.`
+    : !deepLinkUnresolved || deepLinkIsFolder
     ? null
     : deepLinkHiddenFromView
       ? `"${selectedPath}" is a hidden file. Turn on Show hidden to open it.`
@@ -1409,8 +1466,8 @@ export function LibraryExplorer({
               return true
             }}
           >
-            {entriesQuery.isLoading && <ListSkeleton />}
-            {entriesQuery.isError && (
+            {(entriesQuery.isLoading || deepLinkFolderMissing) && <ListSkeleton />}
+            {entriesQuery.isError && !deepLinkFolderMissing && (
               <QueryErrorState
                 layout="fill"
                 message="Could not load this folder."
