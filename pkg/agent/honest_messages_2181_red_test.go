@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	_ "time/tzdata" // embed IANA zone data so the A7 America/Los_Angeles lookup never depends on the host (R4: no skip)
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -275,7 +276,7 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 	const tz = "America/Los_Angeles"
 	loc, lerr := time.LoadLocation(tz)
 	if lerr != nil {
-		t.Skipf("BLOCKED: time zone data unavailable: %v", lerr)
+		t.Fatalf("BLOCKED: time zone data unavailable: %v", lerr)
 	}
 	var wantLine string
 	count := func() (matching int, anyPred int) {
