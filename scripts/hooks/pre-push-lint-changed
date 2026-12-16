@@ -19,7 +19,8 @@
 #      and maps them to their package directories; each directory is linted
 #      once; a root-level .go file is package ".". Left out: directories
 #      that no longer exist in the working tree or no longer hold a .go file
-#      (the last one deleted or renamed away), and directories the go tool
+#      the go tool reads (the last one deleted or renamed away, or only
+#      files whose names start with "_" or "."), and directories the go tool
 #      itself ignores, the same ones CI's `./...` never lints: any path part
 #      named testdata or vendor, or starting with "." or "_" (for example
 #      pkg/agent/testdata/..., fixtures that may deliberately not compile).
@@ -131,11 +132,18 @@ nested_module() {
   return 1
 }
 
-# has_go_source DIR: true when DIR directly holds at least one .go file.
-# A directory whose last Go file was deleted or renamed away is no package.
+# has_go_source DIR: true when DIR directly holds at least one Go file the
+# go tool reads: a regular file whose name ends in .go and does not start
+# with "_" or "." (the go tool ignores those, `go help packages`). _test.go
+# files count. A directory whose last such file was deleted or renamed away,
+# or that holds only ignored ones, is no package.
 has_go_source() {
-  local f
+  local f name
   for f in "$1"/*.go; do
+    name="${f##*/}"
+    case "$name" in
+      _* | .*) continue ;;
+    esac
     [ -f "$f" ] && return 0
   done
   return 1
