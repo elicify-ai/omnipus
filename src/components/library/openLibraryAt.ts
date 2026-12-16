@@ -12,12 +12,33 @@
 //
 // The context is a workspace panel context WITHOUT `sessionId`: the Library
 // panel ignores any context that carries one (`LibraryPanel.tsx::asWorkspaceContext`).
+//
+// #2082 — the Library shows only the active workspace, so a link to a file of
+// ANOTHER workspace switches the active workspace and the chat to it, the
+// way the sidebar's workspace pick does (setter, then the workspace's chat
+// route, which opens the chat it remembers), and then shows the file
+// (FR-006). Order, after the leave gate passed: the panel opens for the
+// target first, so the route's SP-29 panel follow sees a panel that was not
+// opened in the previous workspace and leaves its path alone (spec R-1);
+// then the workspace and the route switch. The chat left behind keeps its
+// draft untouched (FR-009); one notice says where it is kept (FR-010); its
+// staged Attach-from-Library picks belong to the old workspace and are
+// dropped (FR-011, the existing header rule). A link to a workspace the
+// loaded workspace list does not contain switches nothing; the Library then
+// names the id (FR-012). When the list could not load at all, the link is
+// not judged: the Library opens on its own list error instead (US-7 AS-6).
 
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { getPanelDefinition } from '@/components/panel-shell/registry'
 import { getDiscardConfirmDialogOpen } from '@/components/library/preview/unsavedGuard'
 import { getMailDiscardConfirmDialogOpen } from '@/components/workspaces/mail/mailUnsavedGuard'
 import { useUiStore } from '@/store/ui'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { useSessionStore } from '@/store/session'
+import { getDraft, hasDraftInput, openDraftKey } from '@/store/chat/drafts'
+import { clearLibraryAttachments } from '@/lib/library-attachment'
+import { appNavigate } from '@/lib/appNavigate'
+import { lookupLinkWorkspace } from './useLibraryWorkspaceResolution'
 
 /** A Library location: workspace id plus a non-empty workspace-relative path. */
 export interface LibraryOpenTarget { // not-wire-format: SPA-internal open request, built from generated frame/ref fields
@@ -43,11 +64,58 @@ export function outgoingPanelNeedsLeaveConfirmation(): boolean {
   return definition.beforeLeaveRequired?.() !== false
 }
 
-/** Open the docked Library at `target`, through the leave gate. No-op while a leave decision is pending. */
+/**
+ * Open the docked Library at `target`, through the leave gate. No-op while a
+ * leave decision is pending. A target in another known workspace switches
+ * the active workspace and chat to it first (see the header).
+ */
 export function openLibraryAt(target: LibraryOpenTarget): void {
   if (isLeaveDecisionPending()) return
   const outgoing = useUiStore.getState().activePanel?.id ?? null
+  const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
+  const lookup = target.workspaceId === activeWorkspaceId ? null : lookupLinkWorkspace(target.workspaceId)
+  if (lookup?.status === 'failed') {
+    // The workspace list could not load: never call the link's workspace
+    // missing and never switch blind; the Library shows its list error and
+    // Retry (US-7 AS-6).
+    leaveGateThen(outgoing, () => {
+      useUiStore.getState().openPanel('library', activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {})
+    })
+    return
+  }
+  // An unverified workspace (no complete list loaded yet) is trusted, like a
+  // sidebar pick; a missing one switches nothing and the Library names it.
+  const switchTo =
+    lookup === null || lookup.status === 'missing'
+      ? null
+      : { id: target.workspaceId, name: lookup.status === 'known' ? lookup.name : target.workspaceId }
   leaveGateThen(outgoing, () => {
     useUiStore.getState().openPanel('library', { workspaceId: target.workspaceId, path: target.path })
+    if (switchTo) switchWorkspaceForLink(switchTo)
   })
+}
+
+/**
+ * The sidebar's workspace pick, run for a cross-workspace link: tells the
+ * person once where their unsent message is, drops the left chat's staged
+ * library picks, then sets the workspace and opens its chat route.
+ */
+function switchWorkspaceForLink(target: { id: string; name: string }): void {
+  const leftKey = openDraftKey()
+  const left = getDraft(leftKey)
+  const keptMessage = left.text.trim().length > 0 || left.files.length > 0
+  const droppedPicks = left.libraryPicks.length > 0
+  if (droppedPicks) clearLibraryAttachments()
+  if (hasDraftInput(left)) {
+    const chatTitle = useSessionStore.getState().attachedTaskTitle?.trim() || 'Untitled chat'
+    const parts = [`Switched to ${target.name}.`]
+    if (keptMessage) parts.push(`Your unsent message in ${chatTitle} is kept there.`)
+    if (droppedPicks) parts.push(`The files you attached from the Library in ${chatTitle} were removed, because they belong to the other workspace.`)
+    useUiStore.getState().addToast({ message: parts.join(' '), variant: 'default' })
+  }
+  useWorkspacesStore.getState().setActiveWorkspaceId(target.id)
+  // With no workspace chat route mounted the stores above have switched and
+  // the next workspace chat visit lands in the new workspace (the same
+  // fallback as openUnsentChat.ts::openSavedChat).
+  appNavigate({ workspaceId: target.id, open: '' })
 }
