@@ -19,6 +19,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,7 @@ type a6RowsHarness struct {
 	inboxDir     string
 	notices      []string
 	forceClass   *a6RowsClassifier // optional stub for one id
+	onNotice     func()            // optional hook run after each notice is recorded
 }
 
 func newA6RowsHarness(t *testing.T) (*a6RowsHarness, *session.LifecycleStore, *session.UnifiedStore) {
@@ -73,6 +75,14 @@ func newA6RowsHarness(t *testing.T) (*a6RowsHarness, *session.LifecycleStore, *s
 
 func (h *a6RowsHarness) boot() {
 	h.t.Helper()
+	if err := h.bootCtx(context.Background()); err != nil {
+		h.t.Fatalf("boot sweep (SteerBootRecovery.Run) returned an error: %v", err)
+	}
+}
+
+// bootCtx runs one boot sweep and returns the sweep's own error to the caller.
+func (h *a6RowsHarness) bootCtx(ctx context.Context) error {
+	h.t.Helper()
 	lifecycle := session.NewLifecycleStore(h.lifecycleDir)
 	unified, err := session.NewUnifiedStore(h.unifiedDir)
 	if err != nil {
@@ -86,13 +96,16 @@ func (h *a6RowsHarness) boot() {
 	}
 	r := &SteerBootRecovery{
 		Lifecycle: lifecycle, Sessions: unified,
-		Inbox:          session.NewMessageInboxStore(h.inboxDir),
-		Classifier:     classifier,
-		OperatorNotice: func(m string) { h.notices = append(h.notices, m) },
+		Inbox:      session.NewMessageInboxStore(h.inboxDir),
+		Classifier: classifier,
+		OperatorNotice: func(m string) {
+			h.notices = append(h.notices, m)
+			if h.onNotice != nil {
+				h.onNotice()
+			}
+		},
 	}
-	if err := r.Run(context.Background()); err != nil {
-		h.t.Fatalf("boot sweep (SteerBootRecovery.Run) returned an error: %v", err)
-	}
+	return r.Run(ctx)
 }
 
 // count is the number of notices that name the session and carry every needle.
@@ -262,5 +275,33 @@ func TestA6Rows2181_MarkerWriteFailureIsLoggedAndNoticeRepeatsNextBoot(t *testin
 	h.boot()
 	if got := h.count(id, "classification invalid_edge"); got != 2 {
 		t.Errorf("marker not saved: notices after two boots = %d, want 2 (the notice repeats next boot; notices: %v)", got, h.notices)
+	}
+}
+
+// TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice is the
+// R5 O4 row: one boot in which Run RETURNS AN ERROR and the expected refusal
+// notice is delivered together, and in which ANY other notice fails the test.
+// Two invalid_edge sessions exist; the first notice cancels the boot's context,
+// so the sweep returns context.Canceled at the next session (an error return
+// after a notice, a path no other row exercises). Exactly one notice must
+// exist, and it must be the invalid_edge refusal of one of the two sessions.
+func TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice(t *testing.T) {
+	h, lifecycle, unified := newA6RowsHarness(t)
+	idA := a6RowsInvalidEdge(t, lifecycle, unified)
+	idB := a6RowsInvalidEdge(t, lifecycle, unified)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.onNotice = cancel
+	err := h.bootCtx(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("BLOCKED: the boot sweep returned %v, want context.Canceled (the error half of the row)", err)
+	}
+	if len(h.notices) != 1 {
+		t.Fatalf("want exactly 1 notice in the boot that returned an error, got %d: %v", len(h.notices), h.notices)
+	}
+	n := h.notices[0]
+	named := strings.Contains(n, idA) != strings.Contains(n, idB) // exactly one of the two
+	if !named || !strings.Contains(n, "refused at boot: classification invalid_edge") {
+		t.Errorf("the one notice is not the invalid_edge refusal of one of %s / %s: %q", idA, idB, n)
 	}
 }
