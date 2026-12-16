@@ -109,7 +109,7 @@ import {
 } from './preview/unsavedGuard'
 import { getLibraryErrorMessage } from './libraryErrorMessage'
 import { useWorkspacesStore } from '@/store/workspacesStore'
-import { useLibraryWorkspaceResolution } from './useLibraryWorkspaceResolution'
+import { useLibrarySurfacePresence, useLibraryWorkspaceResolution } from './useLibraryWorkspaceResolution'
 import { defaultLibraryWorkspaceId } from './resolveLibraryWorkspace'
 
 /**
@@ -347,6 +347,8 @@ export function LibraryExplorer({
   // later link click know which workspaces exist), but it only DECIDES what
   // is shown when `needsWorkspaceList` says so.
   const workspaceList = useLibraryWorkspaceResolution(requestedWorkspaceId, { enabled: !allowWorkspaceRoot })
+  // #2082 liveness: a link waiting for the list applies only while a Library is on screen.
+  useLibrarySurfacePresence()
   const listReady = needsWorkspaceList && workspaceList.status === 'ready' ? workspaceList : null
   // The id a link (or the active workspace) names that the loaded list does
   // not contain: nothing is listed for it, and nothing is repaired (FR-012/013).
@@ -355,9 +357,13 @@ export function LibraryExplorer({
   // A named workspace other than the active one waits for the list, so a
   // link to a workspace that does not exist never lists it first.
   const waitingForWorkspaceList = needsWorkspaceList && workspaceList.status === 'loading'
+  // A named workspace that cannot be checked because the list failed is not
+  // shown either: only the list error with Retry (US-7 AS-6, CA ruling A),
+  // never that workspace's content.
+  const workspaceListFailed = needsWorkspaceList && workspaceList.status === 'error'
   const workspaceId: string | null = allowWorkspaceRoot
     ? requestedWorkspaceId
-    : unknownWorkspaceId !== null || waitingForWorkspaceList
+    : unknownWorkspaceId !== null || waitingForWorkspaceList || workspaceListFailed
       ? null
       : requestedWorkspaceId ?? activeWorkspaceId ?? listReady?.resolution.workspaceId ?? null
 

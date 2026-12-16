@@ -45,7 +45,12 @@ import { getDraft, hasDraftInput, openDraftKey } from '@/store/chat/drafts'
 import '@/store/chat'
 import { clearLibraryAttachments } from '@/lib/library-attachment'
 import { appNavigate } from '@/lib/appNavigate'
-import { lookupLinkWorkspace, workspaceListInFlight } from './useLibraryWorkspaceResolution'
+import {
+  libraryLeaveCount,
+  lookupLinkWorkspace,
+  onNextWorkspaceListRequest,
+  workspaceListInFlight,
+} from './useLibraryWorkspaceResolution'
 
 /** A Library location: workspace id plus a non-empty workspace-relative path. */
 export interface LibraryOpenTarget { // not-wire-format: SPA-internal open request, built from generated frame/ref fields
@@ -93,13 +98,66 @@ export function openLibraryAt(target: LibraryOpenTarget): void {
   if (target.workspaceId !== activeWorkspaceId && lookupLinkWorkspace(target.workspaceId).status === 'unverified') {
     const pendingList = workspaceListInFlight()
     if (pendingList) {
-      void pendingList.then(() => {
-        if (click === latestLinkClick) openLibraryAtNow(target)
-      })
+      waitForListThenOpen(target, { click, visit: libraryLeaveCount() }, pendingList)
       return
     }
   }
   openLibraryAtNow(target)
+}
+
+/**
+ * The wait itself. When the request settles, the link applies nothing if a
+ * newer click replaced it or the person has left the Library meanwhile
+ * (W-5); if the list failed, the Library shows the list error for this link
+ * (CA ruling A, 16 Dec, msg 1582820042809024646); otherwise the link is
+ * judged as usual.
+ */
+function waitForListThenOpen(target: LibraryOpenTarget, waiting: WaitingLink, pendingList: Promise<void>): void {
+  void pendingList.then(() => {
+    if (!stillWanted(waiting)) return
+    if (lookupLinkWorkspace(target.workspaceId).status === 'failed') {
+      showListFailureFor(target, waiting)
+      return
+    }
+    openLibraryAtNow(target)
+  })
+}
+
+/**
+ * The list failed while the link waited (US-7 AS-6, CA ruling A): the Library
+ * opens on the link's own address, where no workspace can be resolved, so it
+ * shows only the list error with Retry: no switch, no "does not exist", and
+ * never the content of another workspace. The next list request (Retry, or
+ * the query's own retry) runs the same wait again, then the usual rule.
+ */
+function showListFailureFor(target: LibraryOpenTarget, waiting: WaitingLink): void {
+  if (isLeaveDecisionPending()) return
+  const activePanel = useUiStore.getState().activePanel
+  const alreadyShown =
+    activePanel?.id === 'library' &&
+    activePanel.context?.workspaceId === target.workspaceId &&
+    activePanel.context?.path === target.path
+  if (!alreadyShown) {
+    leaveGateThen(activePanel?.id ?? null, () => {
+      useUiStore.getState().openPanel('library', { workspaceId: target.workspaceId, path: target.path })
+    })
+  }
+  onNextWorkspaceListRequest(() => {
+    if (!stillWanted(waiting)) return
+    const pendingList = workspaceListInFlight()
+    if (pendingList) waitForListThenOpen(target, waiting, pendingList)
+  })
+}
+
+/** A link click that waits for the workspace list: its click number and the Library visit it was made in. */
+interface WaitingLink {
+  click: number
+  visit: number
+}
+
+/** False once a newer link click replaced this one or the person left the Library since the click (W-5). */
+function stillWanted(waiting: WaitingLink): boolean {
+  return waiting.click === latestLinkClick && waiting.visit === libraryLeaveCount()
 }
 
 /** The judgement and open of one link, once its workspace can be judged (or never will be). */

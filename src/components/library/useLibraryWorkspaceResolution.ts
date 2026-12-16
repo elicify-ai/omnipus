@@ -30,6 +30,12 @@ type ListOutcome = { status: 'loaded'; list: readonly Workspace[] } | { status: 
 let lastOutcome: ListOutcome | null = null
 /** The workspace-list request now running, if any (see `workspaceListInFlight`). */
 let inFlightList: Promise<Workspace[]> | null = null
+/** One-shot watchers for the next workspace-list request (see `onNextWorkspaceListRequest`). */
+const listRequestWatchers = new Set<() => void>()
+/** How many Library explorers are on screen now (see `useLibrarySurfacePresence`). */
+let mountedLibrarySurfaces = 0
+/** How many times the person has left the Library (see `libraryLeaveCount`). */
+let libraryLeaves = 0
 
 export type LinkWorkspaceLookup =
   | { status: 'known'; name: string }
@@ -82,6 +88,11 @@ async function fetchLibraryWorkspaceList({ signal }: { signal: AbortSignal }): P
     },
   )
   inFlightList = request
+  // A link whose wait ended on a failed list waits again on this request
+  // (Retry, or the query's own retry): see `onNextWorkspaceListRequest`.
+  const watchers = [...listRequestWatchers]
+  listRequestWatchers.clear()
+  for (const watch of watchers) watch()
   try {
     return await request
   } finally {
@@ -98,6 +109,36 @@ async function fetchLibraryWorkspaceList({ signal }: { signal: AbortSignal }): P
  * `lookupLinkWorkspace`) and a failure is the list query's own error state,
  * shown with Retry.
  */
+export function onNextWorkspaceListRequest(watch: () => void): void {
+  listRequestWatchers.add(watch)
+}
+
+/**
+ * #2082 liveness (W-5): a Library explorer counts itself while it is on
+ * screen. When the last one goes and none has replaced it by the end of the
+ * same update (an explorer re-mounted on another workspace replaces itself in
+ * one commit), the person has left the Library: `libraryLeaveCount` goes up,
+ * and a link still waiting for the workspace list applies nothing.
+ */
+export function useLibrarySurfacePresence(): void {
+  useEffect(() => {
+    mountedLibrarySurfaces += 1
+    return () => {
+      mountedLibrarySurfaces -= 1
+      if (mountedLibrarySurfaces === 0) {
+        queueMicrotask(() => {
+          if (mountedLibrarySurfaces === 0) libraryLeaves += 1
+        })
+      }
+    }
+  }, [])
+}
+
+/** Goes up each time the person leaves the Library (no explorer left on screen). */
+export function libraryLeaveCount(): number {
+  return libraryLeaves
+}
+
 export function workspaceListInFlight(): Promise<void> | null {
   if (!inFlightList) return null
   return inFlightList.then(
