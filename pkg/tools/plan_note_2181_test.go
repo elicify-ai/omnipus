@@ -25,22 +25,23 @@
 //     plan-tool test uses. No model provider involved: execute_plan
 //     returns immediately (the engine promotes asynchronously out of
 //     scope).
-//   - Row 2 BLOCKED on release: the plan engine has no queue-position
-//     reporting at all (no field, no accessor — the BDD row's Given,
-//     "the plan engine reports a real queue position", cannot be
-//     constructed with today's code), and the spec does not design the
-//     mechanism. Per the RED rules the row still exists and fails loudly
-//     with BLOCKED rather than being skipped; the mechanism question is
-//     listed in the test author's report for the lead and the Chief
-//     Architect.
+//   - Row 2 MOVED-TO-FOLLOW-ON (Chief Architect ruling 16 Dec 2026 09:45Z,
+//     relayed by the lead; FR-013): FR-013's second half has nothing to
+//     apply to yet — the plan engine reports no queue position (no field,
+//     no accessor, no wire shape), so the row cannot leave its loud BLOCKED
+//     state. It is parked UNCHANGED on the follow-on branch
+//     teamb/2181-b7-queue-row (pkg/tools/plan_note_2181_queue_row.go,
+//     byte-identical including its comment) and removed from this file by
+//     the twin commit; the founder's Friday debt list names it. This file's
+//     test 8 keeps rows 1 and 3 unchanged. Not a skip: nothing of row 2
+//     remains on the landing branch.
 //   - What would break this (mutations, deferred to CHECK per RED scope):
 //     the note re-claims a queue without one (rows 1/3 catch it); the
 //     already-approved branch starts claiming approval happened now.
 //
 // RED expectation on release f3b441f5: both "queued behind cap" notes of
 // PlanExecuteTool.Execute fire today (the fresh-approval note and the
-// already-approved note), so rows 1 and 3 fail on the forbidden substring;
-// row 2 fails as BLOCKED.
+// already-approved note), so rows 1 and 3 fail on the forbidden substring.
 
 package tools
 
@@ -135,17 +136,9 @@ func TestExecutePlanNote_NoInventedQueue(t *testing.T) {
 		}
 	})
 
-	t.Run("row 2 real queue position: note names the position", func(t *testing.T) {
-		// FR-013: "when it does [report a queue], the note MUST include the
-		// position" and US-5 AS-2 / the BDD row "real queue position 2 ->
-		// position 2". The precondition does not exist on release: nothing in
-		// the plan engine or the tool carries a queue position (no field, no
-		// accessor, no wire shape). This row stays a loud BLOCKED until the
-		// reporting exists; it must never become a skip.
-		t.Fatalf("BLOCKED: the plan engine reports no queue position for execute_plan to name " +
-			"(required by spec US-5 AS-2 / FR-013 second clause / BDD outline row \"real queue " +
-			"position 2\"); the reporting mechanism must exist before this row can pin the note")
-	})
+	// Row 2 (real queue position) lives on the follow-on branch
+	// teamb/2181-b7-queue-row (MOVED-TO-FOLLOW-ON, CA ruling 16 Dec 09:45Z);
+	// see this file's header.
 
 	t.Run("row 3 already approved: note claims no queue", func(t *testing.T) {
 		f := newPlanNote2181Draft(t)
