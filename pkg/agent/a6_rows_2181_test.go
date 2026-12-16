@@ -22,6 +22,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -319,10 +321,13 @@ func TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice(t *t
 	if len(h.notices) != 1 {
 		t.Fatalf("want exactly 1 notice in the boot that returned an error, got %d: %v", len(h.notices), h.notices)
 	}
+	// Whole-line equality (R5 round 4, same pattern as A7 F3): the notice is
+	// exactly the refusal line for one of the two sessions, no prefix, no suffix.
+	lineA := "session " + idA + " refused at boot: classification invalid_edge"
+	lineB := "session " + idB + " refused at boot: classification invalid_edge"
 	n := h.notices[0]
-	named := strings.Contains(n, idA) != strings.Contains(n, idB) // exactly one of the two
-	if !named || !strings.Contains(n, "refused at boot: classification invalid_edge") {
-		t.Errorf("the one notice is not the invalid_edge refusal of one of %s / %s: %q", idA, idB, n)
+	if n != lineA && n != lineB {
+		t.Errorf("the one notice is not exactly %q or %q: %q", lineA, lineB, n)
 	}
 	// Phase 2 (R5 round 4): the cancelled boot returns before the sweep's
 	// end-of-sweep tail, so a second, COMPLETED boot with no error must tell the
@@ -331,7 +336,11 @@ func TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice(t *t
 	if err := h.bootCtx(context.Background()); err != nil {
 		t.Fatalf("BLOCKED: the completed second boot returned an error: %v", err)
 	}
-	if len(h.notices) != 2 || h.count(idA, "classification invalid_edge") != 1 || h.count(idB, "classification invalid_edge") != 1 {
-		t.Errorf("after the completed second boot want exactly one invalid_edge notice per session (%s, %s) and none other, got %q", idA, idB, h.notices)
+	got := append([]string(nil), h.notices...)
+	sort.Strings(got)
+	want := []string{lineA, lineB}
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("after the completed second boot want exactly the two lines %q (one per session, equal word for word) and none other, got %q", want, got)
 	}
 }
