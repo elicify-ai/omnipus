@@ -2,7 +2,7 @@
 
 Lane: #1459 spec | Author model: Claude Sonnet 5.5 | Checker model: pending (Chief Architect, then grill-spec on ChatGPT)
 Base: origin/release/v0.1.1 at 152a094e72d94a868190514c0088043ef171b2bd | Date: 16 Dec 2026
-Status: DRAFT for checkpoint 1, updated 16 Dec 2026 after the Chief Architect spec check (fits, with changes: https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329). Round 4 (16 Dec 2026) answers the ChatGPT grill (verdict REVISE: 9 major, 2 minor findings, plus 2 security items). Spec only. No product code, no tests, nothing pushed.
+Status: DRAFT for checkpoint 1, updated 16 Dec 2026 after the Chief Architect spec check (fits, with changes: https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329). Round 5 (16 Dec 2026) settles the six CA items O-9 to O-14 (Chief Architect message 1582754919826591817, on spec head fa1fd72d46). Round 4 answers the ChatGPT grill (verdict REVISE: 9 major, 2 minor findings, plus 2 security items). Spec only. No product code, no tests, nothing pushed.
 
 Certainty labels: **[V]** verified by reading the code at the base commit (file:line or symbol given); **[I]** inferred, not run; **[U]** unknown, listed as OPEN with the check it needs. Nothing in this spec was run; every [V] is a code reading.
 
@@ -85,14 +85,14 @@ Verified differences between the runtime chain and `model_chain` today (the reas
 | Fallback provider not configured | Entry **is in the chain**; fails at call time | Shown with warning "will never be used" | [V] |
 | Fallback with a model but no provider | Dropped (never routed) | Shown, warning "not paired with a provider" | [V] |
 | Same pair twice, or pairs that differ only in letter case | Collapsed to one candidate (the dedup key `ModelKey` lowercases the slug) | Two rows, the later one labelled as a duplicate | [V] |
-| Bare primary offered by two providers, default provider set | a candidate is built with `ParseModelRef` and the default provider (`providers/fallback.go:386-403`, `model_ref.go:14-32`) | unresolved (`modelresolve.Pair`, `modelChainEntry`) | [V] source-established divergence; the parity treatment is O-9 |
-| Resolved unpinned slug that already starts with its provider prefix | stripped when there are no fallbacks (`providers/fallback.go:351-359`); retained when paired fallbacks exist (`model_resolution.go:204-212`) | shown as stored | [V] divergence; O-9 |
+| Bare primary offered by two providers, default provider set | a candidate is built with `ParseModelRef` and the default provider (`providers/fallback.go:386-403`, `model_ref.go:14-32`) | unresolved (`modelresolve.Pair`, `modelChainEntry`) | [V] source-established divergence. Settled O-9(a) (B): the reader shows the provider the runtime actually picks (tool output only, no routing change) |
+| Resolved unpinned slug that already starts with its provider prefix | stripped when there are no fallbacks (`providers/fallback.go:351-359`); retained when paired fallbacks exist (`model_resolution.go:204-212`) | shown as stored | [V] divergence. Settled O-9(b) (A): a labelled exception in the parity test. Its "retained with paired fallbacks" behaviour is a runtime inconsistency that is not fixed here (follow-up F-1, section 6) |
 | Provider not configured | stays in the candidate list (`model_resolution.go:229-247`) | row with a warning | [V] |
 | Fallback whose provider is configured but does not offer the model | In the chain | Shown, `model_offered:false` | [V] |
 
 **Design (confirmed by the Chief Architect, Q1 = A):** do not write a second resolver and do not move `switchCandidates`. Add a **parity test in package `agent`** (a test file may import `systools`, as many `pkg/agent` tests already do [V]) that, for a table of agents and configs, calls `switchCandidates` and the `get_agent` chain and asserts that the ordered `(provider, model)` list of routable rows is identical, and that every difference is one of the documented, labelled kinds in the table above. The routable rows must be in the same order as `switchCandidates`.
 
-**Definitions and parity rules (round 4, grill MAJ-001).** *Effective* means the configured candidate list built from the stored agent and the config at read time. It is not a live session and not a network probe. *Routable* means a row that `switchCandidates` lists for the same inputs. That includes a row whose provider is not configured (the runtime keeps it and fails at call time); such a row is a diagnostic row with a label, not an exclusion. *Excluded* rows (duplicate, unpaired, empty model) appear in `model_chain` with an exclusion reason and are absent from the `switchCandidates` list. Rules: (1) reader and runtime inputs are separate, spec-defined fixtures (D-2), never one derived from the other; (2) the test asserts exact ordered pairs, row count and diagnostic rows, one to one; (3) only the documented exclusion reasons are allowed and the parity test never filters silently; (4) the domain covers pinned and unpinned primaries, zero and non-zero fallbacks, ambiguous, unknown and slash primaries, a duplicate of the primary or of an earlier fallback, case-only duplicates and an empty primary with a fallback; (5) a nil config is outside the parity domain (`switchCandidates` dereferences the config) and is tested on the reader alone (BDD-21); (6) the two source-established divergence kinds above are not silently filtered, and what the parity test does with them is **O-9**.
+**Definitions and parity rules (round 4, grill MAJ-001).** *Effective* means the configured candidate list built from the stored agent and the config at read time. It is not a live session and not a network probe. *Routable* means a row that `switchCandidates` lists for the same inputs. That includes a row whose provider is not configured (the runtime keeps it and fails at call time); such a row is a diagnostic row with a label, not an exclusion. *Excluded* rows (duplicate, unpaired, empty model) appear in `model_chain` with an exclusion reason and are absent from the `switchCandidates` list. Rules: (1) reader and runtime inputs are separate, spec-defined fixtures (D-2), never one derived from the other; (2) the test asserts exact ordered pairs, row count and diagnostic rows, one to one; (3) only the documented exclusion reasons are allowed and the parity test never filters silently; (4) the domain covers pinned and unpinned primaries, zero and non-zero fallbacks, ambiguous, unknown and slash primaries, a duplicate of the primary or of an earlier fallback, case-only duplicates and an empty primary with a fallback; (5) a nil config is outside the parity domain (`switchCandidates` dereferences the config) and is tested on the reader alone (BDD-21); (6) the two source-established divergence kinds above are not silently filtered, and both are settled by the CA (O-9): (a) a bare primary offered by two providers is shown as the runtime picks it, so it joins the parity domain; (b) the prefix strip is a labelled exception that the test asserts exactly.
 
 ### 2.2 Ruling 2: tool output only, or a new wire shape?
 
@@ -229,7 +229,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Agent with no `model` block, default model set | Primary row shows the default pair; `provider` field is stored value (empty), chain shows the default's provider [V: `AgentPrimaryProvider`] |
 | No default model and no agent model | Primary row: model "", warning "no model set" |
 | Provider pin set, model empty | warning, no routing guessed |
-| Bare primary model offered by two providers | Reader shows it unresolved with a warning that names no secret; the runtime builds a candidate with the default provider (source-established divergence, O-9) |
+| Bare primary model offered by two providers | Reader shows the provider the runtime actually picks (the default provider with the model slug) and a warning that names no secret (O-9(a), settled) |
 | Fallback duplicates the primary | Runtime collapses it; chain must show it as `duplicate_of_primary` with a label (Q6 = A) |
 | Unknown model in a configured provider | `model_offered:false`, warning with the model string as stored |
 | Legacy `model.fallbacks` strings | Shown as unpaired, "reported, never routed" |
@@ -237,7 +237,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Unreadable agent record elsewhere in the store | Name lookup refuses with `READ_FAILED` [V: `agentIDByExactName`]; id lookup still works |
 | Caller reads itself (no selector) | Works; id from context |
 | `subagent_3p` target | No `soul`/`agent_md`; no fallback or effort values returned as set [V] |
-| Config unavailable (`cfg` nil) | Reader rows report `provider_configured:false`, `model_offered:false`, `accepts_images:null`; no panic; today's behaviour [V: `agent_model_chain.go:49-55`]. The schema field is a non-nullable boolean (`AgentModelChainEntry.yaml:9,25-28`), so there is no null; whether that changes is O-10. Outside the parity domain. Separate tests: no `GetCfg` set, a callback returning nil, a non-nil empty config |
+| Config unavailable (`cfg` nil) | Reader rows report `provider_configured:false`, `model_offered:false`, `accepts_images:null`; no panic; today's behaviour [V: `agent_model_chain.go:49-55`]. The schema field is a non-nullable boolean (`AgentModelChainEntry.yaml:9,25-28`), so there is no null; settled O-10 (A): `false` is kept, documented, schema unchanged. Outside the parity domain. Separate tests: no `GetCfg` set, a callback returning nil, a non-nil empty config |
 | Structured result still over 48,000 encoded characters after text truncation | The existing refusal asks for fewer fields (`boundResult`); the limit is not widened (FR-019) |
 | Agent or config changes between the save and the read-back of an update | "Verification incomplete" with the saved revision (FR-006); the revision hashes only record and instruction files, not provider config (`state.go::revisionFor`) |
 
@@ -252,7 +252,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 - When a structured secret holder is read, the system returns its name or reference, never its value.
 - When `list_agents` runs, each row carries id, name and the real type only.
 - When a non-Omnipus main calls `get_agent` for another agent, the system applies the Q4 rule (default: allowed, as today).
-- When config is missing, the reader reports not configured, not offered and unknown image support, never a guessed value, and does not panic (O-10).
+- When config is missing, the reader reports not configured, not offered and unknown image support, never a guessed value, and does not panic (O-10 settled: `false` kept).
 - When a secret-bearing executor field exists, it is masked in every tool output and log of `get_agent`, `update_agent`, `create_agent` and `list_agents`.
 - When a structured result is still too large after text truncation, the system refuses and asks for fewer fields; it never silently drops data.
 
@@ -267,16 +267,19 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Change which models a turn runs on (this epic reads, never reroutes) | Out of scope; would change runtime behaviour |
 | Change `set_agent_permissions` rules or add per-agent permission editing to `update_agent` | Separate, shipped rule (FR-024) |
 | Call a provider or probe the network to decide "available" | "Available" means configured and offered in the catalogue; a live probe is a different feature (#815 scope, not this) |
+| Fix the prefix-strip inconsistency between D-2 rows 16 and 17 | Runtime behaviour; follow-up F-1 below |
 | Widen the 48,000-character result bound | Not in scope (MIN-001); the refusal is documented, not changed |
 | Let the parity test hide a difference silently | MAJ-001; only labelled exclusions are allowed |
 | Add an HTTP/WebSocket route or a UI screen | Ruling 2; UI is #815 |
+
+Follow-ups (not in this epic; no issue is filed; for an issue proposal to the PM): **F-1** the runtime keeps a provider prefix on an unpinned slug when paired fallbacks exist (`model_resolution.go:204-212`) but strips it when there are none (`providers/fallback.go:351-359`); the two paths are inconsistent.
 
 ## 7. Integration boundaries
 
 | System | Data in/out | Failure behaviour | Dev approach |
 |---|---|---|---|
 | Agent store (`agentstore`) | Reads the record, SOUL.md, AGENT.md, revision | `AGENT_NOT_FOUND`, `READ_FAILED` (existing) | Real store in a temp home (existing fixtures `t8ReadFixture`) |
-| Config (`Deps.GetCfg`) | Provider rows, default model | nil config gives not configured, not offered, `accepts_images:null` (O-10); missing `GetCfg`, a callback returning nil and a non-nil empty config are tested separately | Real `config.Config` structs in tests |
+| Config (`Deps.GetCfg`) | Provider rows, default model | nil config gives not configured, not offered, `accepts_images:null` (O-10 settled: schema unchanged); missing `GetCfg`, a callback returning nil and a non-nil empty config are tested separately | Real `config.Config` structs in tests |
 | Provider catalogue (`providers.ProviderCatalog()`) | "Does provider offer model" | Unknown model gives `model_offered:false`, `accepts_images:null` | Real in-process catalogue; no network |
 | Runtime resolver (`switchCandidates`) | Test oracle only | n/a | Real function, built `AgentInstance` with `FallbackModels` set |
 | Tool registry/field selection | Field validation, bound | Existing error texts pinned by tests | Real registry |
@@ -344,7 +347,7 @@ Given the doc script. Then every name in `AgentFieldNames` appears in the `docs/
 Given a non-Omnipus Main caller reading another agent, a Q4 option from 18.1 and a Q3 option. Then the result follows the 18.1 tables: option A allows the full read; option B returns the reduced view with the withheld groups named; option C refuses with the rule-naming error (a self-read still works).
 
 **BDD-20 3p agent read** (Edge). Traces to: US-1.1
-Given a `subagent_3p` target seeded with fallback and effort values. Then no `soul`/`agent_md`, the primary `reasoning_effort` is null, and the stored fallback entries are returned as stored (not cleared today; whether that changes is O-14). The test pins what is and is not cleared.
+Given a `subagent_3p` target seeded with fallback and effort values. Then no `soul`/`agent_md`, the primary `reasoning_effort` is null, and the stored fallback entries are returned as stored (not cleared; settled O-14 (A): keep as stored, pin in a test, document, no behaviour change). The test pins what is and is not cleared.
 
 **BDD-21 Nil config on the reader** (Edge). Traces to: US-2 (FR-016)
 Given no `GetCfg`, then a callback returning nil, then a non-nil empty config. Then each case yields `provider_configured:false`, `model_offered:false`, `accepts_images:null` and no panic; none of these cases is in the parity domain.
@@ -364,10 +367,13 @@ Given 0 agents, then a built-in `core` agent. Then `[]` (never null) and a `core
 **BDD-26 Secrets in create and update results and logs** (Error/security). Traces to: US-4.3
 Given planted values (D-4) and each of `get_agent`, `update_agent`, `create_agent` completing successfully, with the outer output filter disabled and again with a registered-secret canary. Then no `must_not_appear` value is in any result or emitted log and the positive controls are present.
 
+**BDD-28 Bare primary offered by two providers** (Alternate). Traces to: US-2 (FR-004)
+Given a bare primary `m1` offered by two providers and a default provider set. When the chain is read. Then the primary row shows the pair the runtime builds (default provider, `m1`), equal to `switchCandidates`, with no routing change.
+
 **BDD-27 No new route, import or type** (Alternate). Traces to: FR-018
 Given the diff. Then static review confirms no HTTP route, WebSocket message, UI change, `pkg/agent` import from `pkg/sysagent`, or new contract type (Q2 = A).
 
-Counts: 27 scenarios: Happy 4, Alternate 7, Error 9, Edge 7 (approximate by primary tag).
+Counts: 28 scenarios: Happy 4, Alternate 8, Error 9, Edge 7 (approximate by primary tag).
 
 ## 9. TDD plan (unit first, then integration, then E2E)
 
@@ -384,8 +390,8 @@ Test file names are proposals. Existing helpers: `t8ReadFixture`, `t8Read` in `p
 | 7 | `TestModelChain_ProviderPinNoModel` | Unit | 08 | Warning, nothing routed |
 | 8 | `TestModelChain_UnknownModelConfiguredProvider` | Unit | 09 | `model_offered:false` |
 | 9 | `TestModelChain_FallbackProviderNotConfigured` | Unit | 06 | Row present with warning |
-| 10 | `TestModelChain_CfgNil_ReaderOnly` | Unit | 21 | Not configured, not offered, `accepts_images:null`, no panic (O-10) |
-| 11 | `TestModelChainParity_SwitchCandidates` (package `agent`) | Unit | 05, 06 | Table D-2 parity domain; separate reader and runtime fixtures; exact ordered pairs, count and diagnostic rows against `switchCandidates`; no silent filter |
+| 10 | `TestModelChain_CfgNil_ReaderOnly` | Unit | 21 | Not configured, not offered, `accepts_images:null`, no panic (O-10 settled) |
+| 11 | `TestModelChainParity_SwitchCandidates` (package `agent`) | Unit | 05, 06, 28 | Table D-2 parity domain; separate reader and runtime fixtures; exact ordered pairs, count and diagnostic rows against `switchCandidates`; no silent filter |
 | 12 | `TestModelChainParity_ExclusionsOneToOne` | Unit | 05, 06 | Duplicate, case-only duplicate, unpaired and empty-model rows: each exclusion reason matches exactly one runtime omission |
 | 13 | `TestUpdateAgent_ModelChange_ReturnsChain` | Unit | 10 | Reply chain equals following `get_agent` chain |
 | 14 | `TestUpdateAgent_DescriptionOnly_NoChain` | Unit | 11 | Pointer text only |
@@ -471,8 +477,8 @@ Expected values are written from the rules in this spec, never read off the outp
 | 4 | pin openai, model empty | none | no default model | one row (openai,""; warning "no model set") | empty list | documented exclusion: empty model | BDD-08 |
 | 5 | pin openai, `no-such` | none | openai configured | (openai,no-such; `model_offered:false`) | (openai,no-such) | parity | BDD-09 |
 | 6 | bare `m1` | none | exactly one provider offers `m1`, and it is the default provider | (that provider,m1) | (default provider,m1) | parity | BDD-05 |
-| 7 | bare `m1` | none | two providers offer `m1`, default provider set | unresolved row with a warning | (default provider,m1) | divergence; treatment is O-9 | edge |
-| 8 | bare `m1` | none | one provider offers `m1`, default provider is another | (offering provider,m1) | (default provider,m1) | divergence; treatment is O-9 | edge |
+| 7 | bare `m1` | none | two providers offer `m1`, default provider set | (default provider,m1): the pair the runtime picks (O-9(a), settled B) | (default provider,m1) | parity | BDD-28 |
+| 8 | bare `m1` | none | one provider offers `m1`, default provider is another | (default provider,m1): the pair the runtime picks (same rule as row 7; CA to confirm this reading) | (default provider,m1) | parity | BDD-28 |
 | 9 | pin anthropic, `m1` | anthropic/`m1` | ok | two rows; row 2 labelled duplicate of the primary | (anthropic,m1) only | documented exclusion: duplicate | edge |
 | 10 | pin anthropic, `m1` | openai/`m2`, openai/`m2` | ok | three rows; row 3 labelled duplicate of an earlier fallback | two pairs | documented exclusion: duplicate | edge |
 | 11 | pin anthropic, `m1` | openai/`GPT-Y` then openai/`gpt-y` | ok | rows for both; row 3 labelled duplicate (case only) | one openai pair | documented exclusion: duplicate (the key lowercases) | edge |
@@ -480,12 +486,12 @@ Expected values are written from the rules in this spec, never read off the outp
 | 13 | pin anthropic, `m1` | legacy `model.fallbacks:["m2"]` only | ok | two rows; row 2 unpaired | (anthropic,m1) | documented exclusion: unpaired | edge |
 | 14 | pin anthropic, `m1` | modern paired list and legacy list both set | ok | modern list only (legacy replaced, not merged); legacy shown as unpaired entries in the full read | modern list only | parity | BDD-23 |
 | 15 | slug with a slash `z-ai/glm-5.2` pinned under `openrouter` | none | ok | (openrouter,z-ai/glm-5.2) | same | parity (slash is data) | edge |
-| 16 | unpinned slug that starts with its provider prefix | none | ok | slug shown as stored | prefix stripped (`providers/fallback.go:351-359`) | divergence; treatment is O-9 | edge |
-| 17 | same unpinned prefixed slug | one paired fallback | ok | slug shown as stored | prefix retained (`model_resolution.go:204-212`) | divergence; treatment is O-9 | edge |
+| 16 | unpinned slug that starts with its provider prefix | none | ok | slug shown as stored | prefix stripped (`providers/fallback.go:351-359`) | labelled exception, asserted exactly (O-9(b), settled A) | edge |
+| 17 | same unpinned prefixed slug | one paired fallback | ok | slug shown as stored | prefix retained (`model_resolution.go:204-212`) | labelled exception, asserted exactly (O-9(b)); the inconsistency with row 16 is follow-up F-1, not fixed | edge |
 | 18 | empty primary, no default | openai/`m2` | ok | (",") warning; (openai,m2) | (openai,m2) | documented exclusion: empty model [U: exact runtime result confirmed by the fixture] | edge |
 | 19 | any | any | config nil, missing `GetCfg`, callback nil, empty config | not configured, not offered, `accepts_images:null`, no panic | n/a (`switchCandidates` dereferences the config) | reader only, outside parity | BDD-21 |
 
-The parity test runs rows 1 to 6, 9 to 15 and 18. Rows 7, 8, 16 and 17 stay out of the domain until the CA answers O-9 (they are written as fixtures now so they are not forgotten). Row 19 is a reader-only test.
+The parity test runs rows 1 to 18: rows 1 to 15 and 18 equal `switchCandidates` (with the labelled exclusions), and rows 16 and 17 are labelled exceptions asserted exactly. Row 19 is a reader-only test, outside the domain.
 
 ### D-3 Update read-back
 
@@ -551,7 +557,7 @@ Each result builder and the logs of get, update and create are checked for the r
 ## 11. Regression
 
 Existing behaviour that must not change: field names and order of the current 32 names (pinned by `t8_agent_parity_test.go`, with new names appended per the contract order only after CA sign-off); `AMBIGUOUS`, `AGENT_NOT_FOUND`, `READ_FAILED` texts; existing masking of secret-bearing fields; the size bound and `truncated_fields`; `update_agent` existing result keys (`id`, `revision`, `persistence_status`, `activation_status`, `changed_fields`, `message`, `executor`); exclusion of System agents from `list_agents`; the shipped policy "every agent may call `get_agent`" unless Q4 changes it.
-Existing tests that must stay green unchanged: `TestGetAgent_ExactId`, `TestGetAgent_DetailAndModelChain`, `TestT8ModelChain_InheritanceLegacyAndUnknownCapability`, `TestGetAgent_FieldValidation_ThroughRegistry` (its valid-name string changes **only** if new names are added: that edit needs the CA's yes under R2). A **second protected oracle** exists: `t8_executor_settings_test.go::TestGetAgent_ExternalMaskAndNoSoul` independently enumerates the current fields and compares them to the returned keys plus `absent_fields`, so adding a selectable name breaks it too. Extending that list needs explicit authorization after contract approval (O-11); the test author must not replace it with a list read from `AgentFieldNames`. Also unchanged: `t8_nested_env_redaction_test`, the rest of `t8_executor_settings_test`, `effort_red_*`, `packages_t5_wired_red_test.go`.
+Existing tests that must stay green unchanged: `TestGetAgent_ExactId`, `TestGetAgent_DetailAndModelChain`, `TestT8ModelChain_InheritanceLegacyAndUnknownCapability`, `TestGetAgent_FieldValidation_ThroughRegistry` (its valid-name string changes **only** if new names are added: that edit needs the CA's yes under R2). A **second protected oracle** exists: `t8_executor_settings_test.go::TestGetAgent_ExternalMaskAndNoSoul` independently enumerates the current fields and compares them to the returned keys plus `absent_fields`, so adding a selectable name breaks it too. Settled O-11 (A): the list may be extended after the contract is approved, under R2, as an exact split of old and new names written in the test, never read from production or `AgentFieldNames`. Also unchanged: `t8_nested_env_redaction_test`, the rest of `t8_executor_settings_test`, `effort_red_*`, `packages_t5_wired_red_test.go`.
 New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 
 ## 12. Functional requirements
@@ -559,7 +565,7 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 - **FR-001** `get_agent` with `["all"]` MUST return every stored field of the agent definition: id, name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models (including each fallback's reasoning_effort), legacy model fallbacks (as unpaired entries; the modern list replaces the legacy list, no merge), model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, skill_grants, tool permissions and stored overrides, connectors, programs, subagents (allow_agents, model, executor), created_at, updated_at, plus existing computed fields, with the paths, types and null/absent/default semantics of table 2.3a (`workspace` excluded).
 - **FR-002** Newly selectable names MUST be appended in contract order and listed in `AgentFieldNames`, the contract YAML and the docs table.
 - **FR-003** `model_chain` MUST list the primary then each fallback in stored order with provider, provider_configured, model_offered, accepts_images (null when unknown) and a plain warning when a row cannot be used. A row excluded from the runtime list carries an exclusion reason (duplicate, unpaired, empty model).
-- **FR-004** For the parity domain of D-2, the ordered `(provider, model)` pairs, the row count and the diagnostic rows of `model_chain` MUST equal what `switchCandidates` lists for the same stored agent and config, asserted against fixture-derived expectations. The only allowed differences are the labelled exclusions (duplicate including case-only, unpaired, empty model); an unconfigured provider is a labelled diagnostic row, not an exclusion. The two source-established divergence kinds (bare primary offered by several providers, provider-prefix stripping) are handled as O-9 decides. A nil config is outside the domain.
+- **FR-004** For the parity domain of D-2, the ordered `(provider, model)` pairs, the row count and the diagnostic rows of `model_chain` MUST equal what `switchCandidates` lists for the same stored agent and config, asserted against fixture-derived expectations. The only allowed differences are the labelled exclusions (duplicate including case-only, unpaired, empty model); an unconfigured provider is a labelled diagnostic row, not an exclusion. A bare primary offered by several providers is shown as the runtime picks it (O-9(a), tool output only, no routing change); the provider-prefix strip is a labelled exception asserted exactly (O-9(b)). A nil config is outside the domain.
 - **FR-005** The system MUST NOT add a second resolver. It MUST call `modelresolve` helpers as today. The parity test shows agreement; a separate static source and dependency review (test 53) shows no second resolver and no new import.
 - **FR-006** When the call changed `model`, `provider`, `fallback_models` or `reasoning_effort`, `update_agent` MUST return `model_chain` computed from the saved record at the saved revision, and that chain equals a following `get_agent` read only when no agent or config change happened in between. If the revision or the provider config changed between save and read-back, the reply MUST say "verification incomplete" with the saved revision. The reply MUST keep the actual activation status.
 - **FR-007** `update_agent` MUST name `get_agent` as the pointer to the effective view in every other successful reply.
@@ -571,7 +577,7 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 - **FR-013** `list_agents` MUST keep excluding System agents.
 - **FR-014** Selection MUST remain by exact id or exact name; shared names refuse with `AMBIGUOUS`.
 - **FR-015** The permission rule for reading other agents MUST follow Q4 (default: unchanged), and the form of free text MUST follow Q3, per the tables in 18.1 for every option (Q3 A, B, C and Q4 A, B, C).
-- **FR-016** Unknown facts MUST NOT be guessed. With a nil config the reader reports `provider_configured:false`, `model_offered:false` and `accepts_images:null` and MUST NOT panic (the schema field is a non-nullable boolean; a change is O-10). Missing `GetCfg`, a callback returning nil and a non-nil empty config each have a test.
+- **FR-016** Unknown facts MUST NOT be guessed. With a nil config the reader reports `provider_configured:false`, `model_offered:false` and `accepts_images:null` and MUST NOT panic (the schema field is a non-nullable boolean; settled O-10 (A): schema unchanged, behaviour documented). Missing `GetCfg`, a callback returning nil and a non-nil empty config each have a test.
 - **FR-017** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` and the user-facing security page (`docs/security.md` and the relevant agents-doc section) MUST describe FR-001 to FR-016 and FR-019 to FR-022, checked by the docs-verifier for content, not only by the name table.
 - **FR-018** No new HTTP route, WebSocket message or UI change is made (Ruling 2); contract-file changes follow the CA decision Q2 = A (existing `AgentModelChainEntry` reused, no new type, contract edited first). This is a static review obligation (BDD-27, test 53), not a runtime behaviour.
 - **FR-019** `get_agent` MUST keep the existing bound: text cut at 8000 characters, then, if the structured result is still over 48,000 encoded characters, a refusal that asks for fewer fields. The promise of a one-call full read is qualified by this refusal. The limit is not widened.
@@ -582,11 +588,11 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 ## 13. Success criteria
 
 - **SC-001** 100% of rows R-01 to R-25 pass: every `must_not_appear` string is absent and every `must_appear` control is present. Rows R-12, R-14, R-15, R-16 and the rows marked "per Q3" intentionally show a stored value (the stated limit) and are checked for that.
-- **SC-002** For the parity-domain rows of D-2, the ordered pairs, count and diagnostic rows equal the fixture-derived expectation and `switchCandidates`; 0 unlabelled differences. Rows 7, 8, 16, 17 follow O-9. Row 19 is tested on the reader alone, outside the domain.
+- **SC-002** For the parity-domain rows of D-2, the ordered pairs, count and diagnostic rows equal the fixture-derived expectation and `switchCandidates`; 0 unlabelled differences. Rows 16 and 17 are labelled exceptions (O-9(b)). Row 19 is tested on the reader alone, outside the domain.
 - **SC-003** `get_agent all` on the full-fields agent returns 100% of FR-001 names; a missing name fails the build.
 - **SC-004** In the 5 model-related D-3 rows with no intervening change, the reply `model_chain` is byte-equal to the next `get_agent model_chain`; in D-3 rows 9 and 10 the reply says "verification incomplete".
 - **SC-005** `list_agents` for the 4 agent types (core, Main, Subagent, subagent_3p) returns 4 distinct correct types and 0 extra keys; 0 agents returns `[]`.
-- **SC-006** All existing tests named in section 11 pass unchanged except the allowed edits: the name-list string (CA yes) and the second protected oracle (O-11, once the CA answers).
+- **SC-006** All existing tests named in section 11 pass unchanged except the allowed edits: the name-list string (CA yes) and the second protected oracle (O-11 settled: extend as an exact split, after contract approval).
 - **SC-007** No new import of `pkg/agent` from `pkg/sysagent`; `go vet` clean on the touched packages.
 - **SC-008** Docs check passes; the three doc files and the security page mention update read-back and the "never returned" list, and the docs-verifier signs the content.
 - **SC-009** 100% of the campaign rows U-1 to U-9 (16.1) pass on the exact cut commit, each with its own tester and validator evidence.
@@ -599,7 +605,7 @@ New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 | FR-001 | US-1 | 01, 02, 23 | 1, 2, 3, 35, 41, 42 |
 | FR-002 | US-1, US-6 | 01, 18 | 1, 37 |
 | FR-003 | US-2 | 05, 06, 07, 08, 09 | 6, 7, 8, 9, 40 |
-| FR-004 | US-2 | 05, 06 | 11, 12, 40 |
+| FR-004 | US-2 | 05, 06, 28 | 11, 12, 40 |
 | FR-005 | US-2 | 05, 27 | 11, 53 |
 | FR-006 | US-3 | 10, 22 | 13, 36, 44 |
 | FR-007 | US-3 | 11 | 14 |
@@ -634,11 +640,11 @@ Every BDD scenario above traces to at least one FR (BDD-20 to FR-001/FR-011; BDD
 | A-5 | New fields in `AgentDetail.yaml` | Just add | Decided Q2 = A: Team C backend Opus edits and regenerates first, CA checks the shape |
 | A-6 | Is `workspace` path exposed | Yes | Decided Q2 = A: not added |
 | A-7 | `list_agents` summary | Add description | Q5 |
-| A-8 | Does bare primary resolve the same in runtime and `modelresolve.Pair` | Same | No: source-established divergence (D-2 rows 7, 8, 16, 17); the treatment is O-9 |
+| A-8 | Does bare primary resolve the same in runtime and `modelresolve.Pair` | Same | No: source-established divergence (D-2 rows 7, 8, 16, 17); settled O-9: (a) the reader shows the runtime's pick, (b) the prefix strip is a labelled exception |
 | A-9 | Update reply for `create_agent` | Same as update | No chain on create (O-4); secret masking of the create result is in scope (FR-020) |
 | A-10 | Parity test hides differences by filtering | Filter to make it pass | Forbidden; only labelled exclusions (2.1 rule 3) |
 | A-11 | What the update read-back certifies | The next get | The saved snapshot; a change in between gives "verification incomplete" (FR-006) |
-| A-12 | How a withheld property looks (Q3/Q4) | Absent | Defined per option in 18.1; precedence is O-13 |
+| A-12 | How a withheld property looks (Q3/Q4) | Absent | Defined per option in 18.1; settled O-13 (A): Q4 gates, Q3 applies only to what Q4 allows |
 
 ## 16. Holdout evaluation scenarios (NOT in the TDD plan or the matrix) and the UAT campaign
 
@@ -673,7 +679,7 @@ One landing for the whole epic (rule 4). Lanes and owners:
 - **Lane C, tests (test author, other model than the developer):** all tests in section 9, written failing first. Never the developer's model.
 - **Lane D, docs (small):** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` and the user-facing security page (`docs/security.md` plus the relevant agents-doc section; a user-facing promise changes). Reference docs are generated by `cmd/docsref` through `make docs-reference` (`Makefile:567-569`; `make gen-contracts` is `Makefile:462-463`). Lane D owns the generated and prose docs and must not edit lane A's Go files.
 - **No frontend lane** (Ruling 2; no screen reads this). So no frontend Opus is assigned; the standing rule "lanes with screens need a frontend Opus" does not apply. #815 owns any UI.
-Order: contract (B), CA checks its shape, then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date and named docs and test owners: set by the PM at the map review [U: not decided in this spec]. **OPEN: no-delete preflight.** `gen-contracts.sh:127` has a deletion and `check-docs-reference.sh:11-12` has a scratch-deletion trap, so a no-delete-compliant procedure is needed before lane B and D run them (O-12).
+Order: contract (B), CA checks its shape, then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date and named docs and test owners: set by the PM at the map review [U: not decided in this spec]. **Settled O-12, no-delete rule.** `gen-contracts.sh:127` has a deletion and `check-docs-reference.sh:11-12` has a scratch-deletion trap, settled O-12: neither a wrapper nor a clone. Lanes B and D run the repo's own generators; the generator runs only in the spec's own worktree, never a shared checkout; `git status --porcelain` and the list of files the run removed are recorded before and after, in the report; any removed file must be tracked and generated and shows in the commit diff as a visible deletion of generated output; if the run would remove anything untracked, a log, a report or a receipt, it STOPS and the lead is told.
 
 ## 18. Questions and decisions
 
@@ -716,7 +722,7 @@ Caller classes: Omnipus; an ordinary main; a native worker (Subagent); a system 
 | B | scrubbed | scrubbed | secret-looking patterns replaced with a fixed marker; cannot be complete |
 | C | as stored | length only (character count in place of the text) | the withheld property is shown as a length |
 
-The effort leaves, nested model leaves and stored policy keys (S-17, S-19, S-20) follow the Q3 row for free text. Precedence of Q3 against Q4 is O-13. FR-015 requires a test per cell (test 52), and BDD-19 covers the Q4 C result.
+The effort leaves, nested model leaves and stored policy keys (S-17, S-19, S-20) follow the Q3 row for free text. Precedence (settled O-13, A): Q4 (who may read) gates first; the Q3 form applies only to what Q4 allows. FR-015 requires a test per cell (test 52), and BDD-19 covers the Q4 C result.
 
 | Q5 option | Allowed keys of a `list_agents` row |
 |---|---|
@@ -728,39 +734,24 @@ Type values on the wire are the translated types (`core`, `Main`, `Subagent`, `s
 
 No ADR is needed: the structure decisions (Q1, Q2, Q6) are settled in the Chief Architect's issue comment and this spec records them. The items below are field-level or product choices.
 
-### Open for the CA (round 4; each needs a decision before the affected tests start)
+### Settled by the Chief Architect (round 5; Chief Architect message 1582754919826591817, on spec head fa1fd72d46)
 
-**O-9. What does the parity test do with the two source-established divergences?** (grill MAJ-001; D-2 rows 7, 8, 16, 17). Cases: a bare primary offered by two providers with a default provider set, and a resolved unpinned slug that starts with its provider prefix (stripped with no fallbacks, retained with paired fallbacks).
-- A: the reader stays as is; the parity test asserts each difference exactly, as a labelled exception.
-- B: the reader is changed to show the runtime candidate (a routing-visible change to shipped output; needs your approval).
+- **O-9 Settled, split.** (a) A bare primary offered by two providers: B. The reader shows the provider the runtime actually picks (tool output only, no routing change); the parity test compares to what `switchCandidates` really builds (D-2 rows 7, 8; BDD-28). (b) The provider-prefix strip: A, a labelled exception in the parity test (D-2 rows 16, 17). The "kept with paired fallbacks" behaviour is a runtime inconsistency: not fixed, recorded as follow-up F-1 (section 6) for an issue proposal to the PM.
+- **O-10 Settled, A.** `provider_configured:false` is kept for a nil config, documented, schema unchanged.
+- **O-11 Settled, A.** `TestGetAgent_ExternalMaskAndNoSoul` may be extended after the contract is approved, under R2, as an exact split of old and new names, not read from production.
+- **O-12 Settled.** No wrapper and no throwaway clone: run the repo's own generators. Conditions (PM msg 1582754955725381753): the generator runs only in the spec's own worktree, never a shared checkout; `git status --porcelain` and the list of files the run removed are recorded before and after, in the report; any removed file must be tracked and generated and shows in the commit diff as a visible deletion of generated output; if the run would remove anything untracked, a log, a report or a receipt, it STOPS and the lead is told.
+- **O-13 Settled, A.** Q4 (who may read) gates; Q3 (free-text form) applies only to what Q4 allows.
+- **O-14 Settled, A.** Raw fallback values of a `subagent_3p` target stay returned as stored; pinned in a test, documented, no behaviour change.
 
-**O-10. Nil config and the schema.** (grill MAJ-002). Today a nil config gives `provider_configured:false`; the schema field is a non-nullable boolean.
-- A: keep `false` (and `accepts_images:null`), and document it.
-- B: make `provider_configured` nullable in `AgentModelChainEntry.yaml` (changes the Q2 rule that this type is reused unchanged).
-
-**O-11. The second protected regression oracle.** (grill MAJ-006). `TestGetAgent_ExternalMaskAndNoSoul` lists the current fields and fails when a name is added.
-- A: authorize extending its list after contract approval, as an exact partition of old and new names; the test author may not read the list from production.
-- B: no authorization; the failure is reported at CHECK and decided case by case.
-
-**O-12. No-delete procedure for generation.** `gen-contracts.sh` and `check-docs-reference.sh` delete files. Rule R1 forbids deletion by the teams.
-- A: the lead or DevOps provides a wrapper that runs both with deletion limited to generated paths.
-- B: the lead runs both in a throwaway clone the lead owns and copies the result back.
-
-**O-13. Precedence of Q3 against Q4.** (grill MAJ-007). Needed once the founder answers.
-- A: Q4 first (a group Q4 withholds stays withheld whatever Q3 says); Q3 form applies to what Q4 allows.
-- B: per field group, the stricter of the two forms wins.
-
-**O-14. Raw fallback and effort values of a `subagent_3p` target.** (ledger V19). Today the instruction files are excluded and the primary effort is null, but stored fallback entries are returned as stored.
-- A: keep and pin that behaviour in a test, and say so in the docs.
-- B: clear the fallback entries and fallback effort for 3p targets (behaviour change).
+Still open for the founder: Q3, Q4 and Q5 only.
 
 ## 19. Open items (could not verify)
 
-- O-1 Source-established: a bare primary does not resolve identically in the runtime and in `modelresolve.Pair` (D-2 rows 7, 8). Fixtures confirm; the treatment is O-9.
+- O-1 Source-established: a bare primary does not resolve identically in the runtime and in `modelresolve.Pair` (D-2 rows 7, 8). Fixtures confirm; settled O-9 (a) and (b).
 - O-2 CLOSED by the Chief Architect: `AgentDetail` is not used by any gateway handler (https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).
 - O-3 CLOSED at source level: Settings-owned program text can hold a secret, so it is classed with the other executor classes (S-18).
 - O-4 Whether `create_agent` results need the same chain (not asked in the issue; left out). Masking of the create result is in scope (FR-020).
 - O-5 No doc-field-table check exists (no `AgentFieldNames`-based docs script was found); test 37 is owned by lane C and specified as a new test-side check.
-- O-6 Generators: `make gen-contracts` (`Makefile:462-463`) and `make docs-reference` (`Makefile:567-569`, `cmd/docsref`); the no-delete issue is O-12.
+- O-6 Generators: `make gen-contracts` (`Makefile:462-463`) and `make docs-reference` (`Makefile:567-569`, `cmd/docsref`); the no-delete rule is settled O-12.
 - O-7 Nothing here was executed; all tests are proposals and no test or build was run.
 - O-8 Whether #1458 (skills redesign) or #1455 change `get_agent` fields before this epic builds; not read.
