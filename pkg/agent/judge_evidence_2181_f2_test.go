@@ -208,7 +208,21 @@ func judgeEvidence2181AssertFeedback(
 	t.Helper()
 	switch mode {
 	case "missing_fourth_verdict":
+		// CA's 2026-12-10 21:50Z addendum pins the complete A5 line,
+		// not merely an uncertainty heading somewhere in the feedback.
+		wantLine := missingID + ": could not be verified (the checker gave no verdict)"
 		for _, actual := range []struct{ surface, text string }{{"returned steer", steer}, {"persisted worker feedback", feedback}} {
+			matches := 0
+			for _, line := range strings.Split(actual.text, "\n") {
+				// The bullet/criterion label is presentation, not part of
+				// the CA's <criterion>: <literal explanation> oracle.
+				if strings.TrimPrefix(line, "- criterion ") == wantLine {
+					matches++
+				}
+			}
+			if matches != 1 {
+				t.Errorf("A5: %s must contain exactly one complete line %q, got %d; feedback=%q", actual.surface, wantLine, matches, actual.text)
+			}
 			if strings.Contains(strings.ToUpper(actual.text), "UNMET") {
 				t.Errorf("A5: %s labels an omitted judge verdict UNMET instead of could-not-verify: %q", actual.surface, actual.text)
 			}
@@ -217,7 +231,8 @@ func judgeEvidence2181AssertFeedback(
 			}
 		}
 		if steer != "" {
-			// FR-022 specifies this distinction, but not a replacement sentence.
+			// Retain FR-022's distinction and criterion-identity check as well
+			// as the CA's exact criterion-specific line above.
 			if !strings.Contains(strings.ToLower(steer), "could not verify") || !strings.Contains(steer, missingID) {
 				t.Errorf("A5: nonempty feedback must identify could-not-verify criterion %q, got %q", missingID, steer)
 			}
