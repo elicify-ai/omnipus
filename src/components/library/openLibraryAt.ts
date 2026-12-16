@@ -143,6 +143,11 @@ function showListFailureFor(target: LibraryOpenTarget, waiting: WaitingLink): vo
       useUiStore.getState().openPanel('library', { workspaceId: target.workspaceId, path: target.path })
     })
   }
+  holdForNextListRequest(target, waiting)
+}
+
+/** The next workspace-list request (Retry, or the query's own retry) runs the wait for this link again. */
+function holdForNextListRequest(target: LibraryOpenTarget, waiting: WaitingLink): void {
   onNextWorkspaceListRequest(() => {
     if (!stillWanted(waiting)) return
     const pendingList = workspaceListInFlight()
@@ -184,14 +189,18 @@ function openLibraryAtNow(target: LibraryOpenTarget): void {
   }
   // An unverified workspace (no complete list loaded yet) is trusted, like a
   // sidebar pick; a missing one switches nothing and the Library names it.
+  // A failed list never switches: a link into the shown workspace is only
+  // opened again (that address may itself be a link whose list failed, so a
+  // switch here would be blind), and the next list request judges it.
   const switchTo =
-    lookup === null || lookup.status === 'missing'
+    lookup === null || lookup.status === 'missing' || lookup.status === 'failed'
       ? null
       : { id: target.workspaceId, name: lookup.status === 'known' ? lookup.name : target.workspaceId }
   leaveGateThen(outgoing, () => {
     useUiStore.getState().openPanel('library', { workspaceId: target.workspaceId, path: target.path })
     if (switchTo) switchWorkspaceForLink(switchTo)
   })
+  if (lookup?.status === 'failed') holdForNextListRequest(target, { click: latestLinkClick, visit: libraryLeaveCount() })
 }
 
 /**
