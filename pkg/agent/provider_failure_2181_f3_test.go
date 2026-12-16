@@ -97,19 +97,32 @@ func issue2181F3SignatureFallback(t *testing.T) {
 }
 
 func issue2181F3SignatureNotice(t *testing.T) {
-	primary, primaryURL := issue2181F3Endpoint(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any, _ int) {
-		issue2181F3Reject(w, issue2181F3SignatureError)
-	})
-	f := newIssue2181F3Turn(t, primaryURL, "", "", 0)
-	f.rf.response, f.rf.err = f.rt.callProviderOnce(f.rf.callMessages, nil)
-	if f.rf.err == nil || f.rf.response != nil || len(primary.snapshot()) != 1 {
-		t.Fatalf("Q1 error premise: response=%+v error=%v primary=%d, want one rejected request", f.rf.response, f.rf.err, len(primary.snapshot()))
+	for _, stream := range []bool{false, true} {
+		name := "plain"
+		if stream {
+			name = "stream"
+		}
+		t.Run(name, func(t *testing.T) {
+			primary, primaryURL := issue2181F3Endpoint(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any, _ int) {
+				issue2181F3Reject(w, issue2181F3SignatureError)
+			})
+			f := newIssue2181F3Turn(t, primaryURL, "", "", 0)
+			if stream {
+				issue2181F3StreamAuth(f, primaryURL, "")
+			}
+			f.rf.response, f.rf.err = f.rt.callProviderOnce(f.rf.callMessages, nil)
+			requests := primary.snapshot()
+			if f.rf.err == nil || f.rf.response != nil || len(requests) != 1 {
+				t.Fatalf("Q1 error premise: response=%+v error=%v primary=%d, want one rejected request", f.rf.response, f.rf.err, len(requests))
+			}
+			if requests[0].Body["model"] != issue2181F3Model || (requests[0].Body["stream"] == true) != stream {
+				t.Fatalf("Q1 reason wire premise: model=%v stream=%v, want configured model and stream=%v", requests[0].Body["model"], requests[0].Body["stream"], stream)
+			}
+			payload, _ := issue2181F3Notice(t, f)
+			// The issue specifies the reason, not the implementation's error code.
+			issue2181F3RequireThinkingReason(t, payload.Message)
+		})
 	}
-	payload, _ := issue2181F3Notice(t, f)
-	if payload.Code != "provider_request_rejected" {
-		t.Errorf("Q1: signature rejection code=%q, want provider_request_rejected", payload.Code)
-	}
-	issue2181F3RequireThinkingReason(t, payload.Message)
 }
 
 func issue2181F3EffortRecovery(t *testing.T) {

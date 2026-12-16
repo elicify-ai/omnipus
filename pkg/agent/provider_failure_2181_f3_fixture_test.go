@@ -164,6 +164,9 @@ func issue2181F3Notice(t *testing.T, f *routing1340ReviewFixture) (ErrorPayload,
 	if flow := f.rr.handleProviderResponse(); flow != agentLoopRunTurnResponseReturn {
 		t.Fatalf("failed provider response flow=%v, want return", flow)
 	}
+	// Typed exits queue their saved error until runTurn's deferred flush.
+	// Exercise that real stage before asserting live/saved equality.
+	f.rt.ts.flushExitNotice()
 	payload := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if payload.Message != entry.Content {
@@ -175,9 +178,10 @@ func issue2181F3Notice(t *testing.T, f *routing1340ReviewFixture) (ErrorPayload,
 
 func issue2181F3RequireThinkingReason(t *testing.T, message string) {
 	t.Helper()
-	lower := strings.ToLower(message)
-	if !(strings.Contains(lower, "thinking") || strings.Contains(lower, "reasoning")) ||
-		!(strings.Contains(lower, "conversation") || strings.Contains(lower, "chat")) {
-		t.Errorf("Q1/B1: chat must explain rejected reasoning from another conversation; got %q", message)
+	// Issue #2181 B1 proposed fix 3 gives this complete reason phrase.
+	// The generic Verbose-chat hint must not satisfy the origin explanation.
+	const reason = "reasoning notes from another chat were rejected"
+	if !strings.Contains(strings.ToLower(message), reason) {
+		t.Errorf("Q1/B1: chat reason must contain the complete issue phrase %q; got %q", reason, message)
 	}
 }
