@@ -148,13 +148,19 @@ describe('LibraryPanel — a link to a workspace that does not exist (US-7, BS-2
     const { container } = renderDockedLibrary()
     await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
 
-    openLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    // The link is a store update made outside React: act() lets React 19
+    // render the resulting panel state before the screen is read.
+    await act(async () => {
+      openLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
 
     // No switch: the active workspace is unchanged.
     expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-1')
     // The named sentence, exactly (container-scoped textContent: robust to
     // the id rendering inside a nested element).
-    expect(container).toHaveTextContent('This link points to workspace ws-ghost, which does not exist.')
+    await waitFor(() =>
+      expect(container).toHaveTextContent('This link points to workspace ws-ghost, which does not exist.'),
+    )
     expect(screen.getByRole('button', { name: 'Open the Library of Website API' })).toBeInTheDocument()
   })
 
@@ -165,8 +171,10 @@ describe('LibraryPanel — a link to a workspace that does not exist (US-7, BS-2
     await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
     mockedFetchEntries.mockClear()
 
-    openLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
-    fireEvent.click(screen.getByRole('button', { name: 'Open the Library of Website API' }))
+    await act(async () => {
+      openLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the Library of Website API' }))
 
     await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
     expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Website API')
@@ -182,9 +190,13 @@ describe('LibraryPanel — a link to a workspace that does not exist (US-7, BS-2
     await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
     mockedFetchEntries.mockClear()
 
-    openLibraryAt({ workspaceId: 'ws-1x', path: 'x.md' })
+    await act(async () => {
+      openLibraryAt({ workspaceId: 'ws-1x', path: 'x.md' })
+    })
 
-    expect(container).toHaveTextContent('This link points to workspace ws-1x, which does not exist.')
+    await waitFor(() =>
+      expect(container).toHaveTextContent('This link points to workspace ws-1x, which does not exist.'),
+    )
     expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-1')
     expect(mockedFetchEntries).not.toHaveBeenCalledWith('ws-1x', expect.anything(), expect.anything())
   })
