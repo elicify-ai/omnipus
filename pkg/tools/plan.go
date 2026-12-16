@@ -497,11 +497,11 @@ type planTaskError struct {
 // approved->running under the global concurrency cap is the engine's job
 // (pkg/agent's PlanEngine, out of this package's scope) and happens
 // asynchronously; this tool has no visibility into the engine's live cap
-// occupancy, so its "queued behind cap" note is reported unconditionally
-// for a freshly-approved plan (spec G5/FR-003: "the tool reports queued
-// behind cap semantics" — accurate whether or not a slot happens to be
-// free at the instant this call returns, since the outcome — wait at
-// approved, or promote — is the engine's async decision either way).
+// occupancy, so its note claims no queue (#2181 B7, FR-013: execute_plan
+// MUST NOT claim a queue unless the plan engine reports one). It says the
+// plan was approved and that the engine starts it; whether it waits at
+// approved or is promoted at once is the engine's async decision. The
+// engine reports no queue position today, so no note names one.
 //
 // Two INTENTIONAL differences remain from handlePlanApprove — not gaps,
 // flagged here for the Wave-2 shared-gate extraction that would fold both
@@ -629,7 +629,7 @@ func (t *PlanExecuteTool) Execute(ctx context.Context, args map[string]any) *Too
 			`{"plan_id":%q,"state":%q,"note":"already running — no action taken"}`, p.ID, p.State))
 	case plan.StateApproved:
 		return NewToolResult(fmt.Sprintf(
-			`{"plan_id":%q,"state":%q,"note":"already approved; queued behind cap — the engine promotes it to running when a slot frees"}`,
+			`{"plan_id":%q,"state":%q,"note":"already approved; no action taken — the plan engine starts it when it can run"}`,
 			p.ID, p.State))
 	case plan.StateDone, plan.StateFailed:
 		return ErrorResult(fmt.Sprintf("plan %q is %q; only a draft plan can be executed", planID, p.State))
@@ -757,6 +757,6 @@ func (t *PlanExecuteTool) Execute(ctx context.Context, args map[string]any) *Too
 	}
 
 	return NewToolResult(fmt.Sprintf(
-		`{"plan_id":%q,"state":%q,"note":"approved; queued behind cap — the engine promotes it to running under the global concurrency cap when a slot is available"}`,
+		`{"plan_id":%q,"state":%q,"note":"approved; the plan engine starts it when it can run"}`,
 		updated.ID, updated.State))
 }
