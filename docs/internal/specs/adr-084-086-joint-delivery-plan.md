@@ -136,6 +136,8 @@ competent human reviewer's standard. A criterion with no test, no diff and no co
 case, and the Judge decides it by reading the artifact and forming a view. Any implementation that
 turns the Judge into a checklist evaluator has failed ADR-084 whatever else it satisfies.
 
+> **Amended 2026-12-16:** a criterion that can't be verified counts as not done and shows as 'could not be verified'; see decisions/2026-12-10-ca-2181-judge-evidence-rulings.md
+
 ### The one sentence that matters most about ADR-085
 
 **Taking the browser wheel never stops the agent.** The turn keeps running; the agent's browser tool
