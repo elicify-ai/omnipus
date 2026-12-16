@@ -1438,19 +1438,23 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 	if cause != nil {
 		detail = cause.Error()
 	}
-	message := defaultUserMessage(code)
+	message, neutral := defaultUserMessage(code), ""
 	if code == CodeTurnTimedOut {
-		// Issue #2181 B12: the final line says how long the provider call
-		// waited, read off the fallback chain's own attempt record.
+		// Issue #2181 B12: the final line and the task/helper result say how
+		// long the last provider call waited, read off the fallback chain's
+		// own attempt record (CA ruling 2026-12-16 12:32Z).
 		if waited, ok := providerTimeoutWait(cause); ok {
-			message += timeoutWaitSentencePrefix + plainWaitDuration(waited) + "."
+			wait := timeoutWaitSentencePrefix + plainWaitDuration(waited) + "."
+			message += wait
+			neutral = neutralCatalogueSentence(code, "") + wait
 		}
 	}
 	return LLMError{
-		Code:      code,
-		Message:   message,
-		Retryable: isRetryable(code),
-		Detail:    buildDetail(nil, detail),
+		Code:           code,
+		Message:        message,
+		NeutralMessage: neutral,
+		Retryable:      isRetryable(code),
+		Detail:         buildDetail(nil, detail),
 	}
 }
 
