@@ -27,7 +27,7 @@ The Judge is its own agent, edited in **Settings → System agents**. You do not
 
 It reads work like a human reviewer: opens the artifact a criterion names, looks at what the agent did, forms a view. A criterion is met when the Judge is persuaded — never because a machine check passed. Each criterion gets its own verdict, met or unmet, with a reason.
 
-One consequence is deliberate: unproven is not done. A criterion the Judge could not verify counts as unmet, even if the work was finished. The reason names the missing evidence.
+One consequence is deliberate: unproven is not done. A criterion the Judge could not verify counts as not done and is shown as "could not be verified", even if the work was finished. The reason names the missing evidence.
 
 **What the Judge is shown.** Besides what it opens itself, each review starts with:
 
