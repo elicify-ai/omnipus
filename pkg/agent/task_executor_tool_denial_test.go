@@ -217,14 +217,14 @@ func TestTaskRun_ToolDenialBudgetAbort_TaskLandsFailedNamingToolReasonAgent(t *t
 	assert.Equal(t, task.StatusFailed, final.Status)
 
 	// --- AC-04's stub-resistance assertion (spec §8.2): the exact,
-	// hop-by-hop chain (§3.8) — the task run loop's "execution error: %v"
-	// wrapper around abortTurn's "turn aborted during %s: %s"
+	// hop-by-hop chain (§3.8) — the task run loop's "<code>: <plain>"
+	// wrapper (the "unknown" code for this abort) around abortTurn's "turn aborted during %s: %s"
 	// wrapper around toolDenialAbortReason's own pinned format. This is
 	// computed from the SAME production function the loop calls
 	// (toolDenialAbortReason), not hand-duplicated, so it tracks the real
 	// wording rather than asserting a stale copy of it. An implementation
 	// that failed every task with a generic
-	// "execution error: something went wrong" — which would still pass a
+	// "unknown: something went wrong" — which would still pass a
 	// bare "Status == failed" or "Result != ''" check — fails this exact
 	// match, because it cannot produce "bash", "timeout" and "mia" together
 	// in the pinned shape.

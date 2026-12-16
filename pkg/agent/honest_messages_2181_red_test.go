@@ -278,19 +278,19 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 		t.Skipf("BLOCKED: time zone data unavailable: %v", lerr)
 	}
 	var wantLine string
-	count := func() (matching int, any int) {
+	count := func() (matching int, anyPred int) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, c := range notices {
 			if !strings.Contains(c, "renewal-burn-sweep") {
 				continue
 			}
-			any++
+			anyPred++
 			if strings.Contains(c, wantLine) { // carries the line word for word
 				matching++
 			}
 		}
-		return matching, any
+		return matching, anyPred
 	}
 
 	dir := t.TempDir()
@@ -355,8 +355,8 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 	if got := len(missedRuns(t, store, tsk.ID)); got != 1 {
 		t.Fatalf("BLOCKED: expected one missed run record, got %d", got)
 	}
-	if m, any := count(); m != 1 {
-		t.Errorf("after the first boot: %d notices equal %q (%d mention the routine), want exactly 1", m, wantLine, any)
+	if m, anyPred := count(); m != 1 {
+		t.Errorf("after the first boot: %d notices equal %q (%d mention the routine), want exactly 1", m, wantLine, anyPred)
 	}
 	clk.Advance(time.Minute)
 	boot(task.New(tasksDir)) // fresh store and scheduler: nothing kept in memory
@@ -367,8 +367,8 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 		t.Errorf("the notice went somewhere other than %s:%s: %v", wantChannel, wantChat, wrongChat)
 	}
 	mu.Unlock()
-	if m, any := count(); m != 1 || any != 1 {
-		t.Errorf("after three boots: %d matching notices, %d notices for the routine; want 1 and 1 (saved durably, not repeated)", m, any)
+	if m, anyPred := count(); m != 1 || anyPred != 1 {
+		t.Errorf("after three boots: %d matching notices, %d notices for the routine; want 1 and 1 (saved durably, not repeated)", m, anyPred)
 	}
 }
 
