@@ -649,7 +649,11 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 		}
 		return true, nil
 	}
-	revived, rerr := al.ReviveStoppedSession(context.Background(), sessionID, by, msg.Content)
+	// #1231: msg.TranscriptEntryID is set by the producer only after it
+	// durably stored THIS message (the web chat send, a bound connector, the
+	// channel intake); the revive then names that entry instead of storing
+	// the text a second time.
+	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID))
 	if rerr != nil {
 		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 	}
@@ -716,6 +720,14 @@ var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
 // is what the SPA keys on to drop the "(interrupted)" marker of the redirected
 // turn after reload. Follow-ups, answers and steer completions pass false.
 func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool) (bool, error) {
+	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "")
+}
+
+// reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
+// of the transcript entry the caller already wrote for this instruction
+// (#1231, bus.InboundMessage.TranscriptEntryID), or empty when nobody stored
+// it. See appendSteeredInstruction.
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID string) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -829,7 +841,7 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	//     upward as a real result. Failing the revive is strictly better than
 	//     running the wrong instruction.
 	if trimmed := strings.TrimSpace(instruction); trimmed != "" {
-		if aerr := al.appendSteeredInstruction(sessionID, rec.AgentID, trimmed, asRedirect); aerr != nil {
+		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID); aerr != nil {
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
@@ -946,6 +958,13 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 // instruction (the convention the SPA's clearRedirectedTurnMarkers reads),
 // "<sid>-instruction-<uuid>" for every other revival.
 func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction string, asRedirect bool) error {
+	return al.appendSteeredInstructionWith(sessionID, agentID, instruction, asRedirect, "")
+}
+
+// appendSteeredInstructionWith is appendSteeredInstruction with storedEntryID,
+// the id of the transcript entry the caller already wrote for this
+// instruction (#1231), or empty.
+func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID string) error {
 	store := al.ResolveSessionStore(sessionID)
 	if store == nil {
 		return fmt.Errorf("record the new instruction for %q: no session store owns this session", sessionID)
@@ -957,12 +976,13 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 		return fmt.Errorf("record the new instruction for %q in the model history: %w", sessionID, err)
 	}
 	// #1231: a person's message into a stopped helper's chat is already in
-	// the transcript — the chat send persists it (with its client id) before
-	// this revive runs. Appending it again stored one message twice. When the
-	// newest transcript entry is that same user text, it is the entry the
-	// revived turn reads; nothing more is written or published. The model
+	// the transcript — the chat send persists it before this revive runs and
+	// says so with storedEntryID. Appending it again stored one message
+	// twice. The decision is by that explicit id only, never by text: when the
+	// caller's entry is the newest transcript entry, it is the entry the
+	// revived turn reads, and nothing more is written or published. The model
 	// history write above still lands: the chat send does not make it.
-	if !asRedirect && transcriptEndsWithUserText(store, sessionID, instruction) {
+	if !asRedirect && storedEntryID != "" && transcriptNewestEntryIs(store, sessionID, storedEntryID) {
 		return nil
 	}
 	entryID := sessionID + "-instruction-" + uuid.NewString()
@@ -2564,25 +2584,26 @@ func (al *AgentLoop) awaitTurnUnregistered(ctx context.Context, sessionID string
 	}
 }
 
-// transcriptEndsWithUserText reports whether the newest transcript entry of
-// sessionID is a user entry whose text is instruction and that is not itself a
-// revive instruction (#1231): the chat send already stored the person's
-// message, so the revive must not store it again. A transcript that cannot be
-// read answers false, so the instruction is appended as before (the revived
-// turn must never start without it).
-func transcriptEndsWithUserText(store *session.UnifiedStore, sessionID, instruction string) bool {
+// transcriptNewestEntryIs reports whether the newest transcript entry of
+// sessionID has the id entryID — the entry a caller already stored for the
+// instruction being revived (#1231). Identity only, never text. Any other
+// answer (a newer entry after it, an unknown id, an unreadable transcript) is
+// false, so the instruction is appended as before: the revived turn must never
+// start without reading it.
+func transcriptNewestEntryIs(store *session.UnifiedStore, sessionID, entryID string) bool {
 	entries, err := store.ReadTranscript(sessionID)
 	if err != nil {
 		logger.WarnCF("agent", "#1231: could not read the transcript before recording a revive instruction; appending it",
-			map[string]any{"session_id": sessionID, "error": err.Error()})
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "error": err.Error()})
 		return false
 	}
 	if len(entries) == 0 {
 		return false
 	}
-	last := entries[len(entries)-1]
-	if last.Role != "user" || strings.TrimSpace(last.Content) != strings.TrimSpace(instruction) {
+	if newest := entries[len(entries)-1].ID; newest != entryID {
+		logger.WarnCF("agent", "#1231: the stored message is not the newest transcript entry; appending the revive instruction",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "newest_entry_id": newest})
 		return false
 	}
-	return !strings.Contains(last.ID, "-instruction-") && !strings.HasPrefix(last.ID, "redirect-")
+	return true
 }
