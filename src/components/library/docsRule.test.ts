@@ -13,12 +13,14 @@
 // RED today: neither is true yet — the docs updates belong to the developer
 // lane (F) in the same change.
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 function repoRootRelative(path: string): string {
-  // This file sits at src/components/library/docsRule.test.ts — the repo
-  // root is three directories up.
-  return new URL(`../../../${path}`, import.meta.url).pathname
+  // vitest runs from the repo root; under jsdom import.meta.url does not
+  // yield a usable file path (it produced ".../library/undefined"), so the
+  // path is resolved from the working directory instead.
+  return resolve(process.cwd(), path)
 }
 
 describe('docs: the Library one-workspace rule is written down (BS-36)', () => {

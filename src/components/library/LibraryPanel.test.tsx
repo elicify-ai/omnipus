@@ -13,7 +13,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
-import { fetchWorkspaces, type Workspace } from '@/lib/api'
+import { fetchWorkspaces } from '@/lib/api'
 
 const explorerProps = vi.fn()
 vi.mock('./LibraryExplorer', () => ({

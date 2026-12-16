@@ -85,7 +85,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 import { ApiError, fetchWorkspaces, fetchLibraryWorkspaces, fetchLibraryEntries, fetchKnowledgeBaseInfo, fetchKnowledgeOutline, fetchKnowledgeGraph, searchVault, searchFiles } from '@/lib/api'
 // The REAL explorer — the banner is its render; mocking this module would
 // make every assertion below vacuous (see the file-placement note above).
-import { LibraryExplorer } from '@/components/library/LibraryExplorer'
 import { Route } from './library'
 
 const mockedFetchWorkspaces = vi.mocked(fetchWorkspaces)

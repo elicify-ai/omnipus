@@ -78,21 +78,25 @@ describe('ChatLibraryLink — a modified click is a new tab, not a switch (BS-17
     expect(useUiStore.getState().toasts).toHaveLength(0)
   })
 
-  // Positive control: a PLAIN click does open the Library here — the same
-  // link, the same stores, so the arm above can only pass because the click
-  // was modified, not because the link is dead.
-  it('plain click still opens the docked Library at the target (positive control)', () => {
-    render(<ChatLibraryLink target={TARGET}>the plan</ChatLibraryLink>)
+  // Positive control (re-aimed per CA ruling 16 Dec 11:35Z): a PLAIN click on
+  // a link to a file of the ACTIVE workspace (US-4 scenario 2) opens the
+  // docked Library at the target and switches nothing — the same link
+  // component, the same stores, so the arm above can only pass because the
+  // click was modified, not because the link is dead. A plain click on a
+  // link to ANOTHER workspace does switch and navigate (US-4 scenario 1,
+  // FR-006): that is T-I-16's job in openLibraryAt.switch.test.tsx.
+  it('plain click on a link in the active workspace opens the docked Library there and switches nothing (positive control)', () => {
+    const sameWorkspaceTarget = { workspaceId: 'ws-X', path: 'notes/plan.md' }
+    render(<ChatLibraryLink target={sameWorkspaceTarget}>the plan</ChatLibraryLink>)
 
     fireEvent.click(screen.getByTestId('markdown-link'))
 
     expect(useUiStore.getState().activePanel).toEqual({
       id: 'library',
-      context: { workspaceId: 'ws-Y', path: 'notes/plan.md' },
+      context: { workspaceId: 'ws-X', path: 'notes/plan.md' },
     })
-    // A plain click is not a workspace switch by itself (BS-15's territory
-    // — openLibraryAt.switch.test.tsx pins the switch); here it must not
-    // navigate on its own either.
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-X')
+    expect(useSessionStore.getState().activeSessionId).toBe('chat-x')
     expect(navigateSpy).not.toHaveBeenCalled()
   })
 })

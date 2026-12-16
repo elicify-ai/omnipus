@@ -149,7 +149,7 @@ Bookmarks, a new tab from Expand or an old link `/#/library` may omit `workspace
 2. **Given** the link target is in the active workspace, **When** clicked, **Then** nothing is switched; the file opens as today.
 3. **Given** the Library panel has unsaved edits when a cross-workspace link is clicked, **When** the leave gate asks and the person cancels, **Then** nothing is switched.
 4. **Given** the person Ctrl/Cmd/middle-clicks a link, **When** the browser opens a new tab on `/#/library?workspace=ws-Y&path=...`, **Then** the new tab follows US-2 (3) and the first tab is not switched.
-5. **Given** a switch to `ws-Y` whose chat attach fails because the connection is lost, **When** the failure happens, **Then** the workspace is rolled back and the existing "Connection lost" toast shows, as the sidebar and search paths do (`useSelectSession.ts:147-156`). [I: applies only if the implementation attaches through that path; question C2]
+5. **Given** a switch to `ws-Y` whose chat attach fails because the connection is lost, **When** the failure happens, **Then** the workspace is rolled back and the existing "Connection lost" toast shows, as the sidebar and search paths do (`useSelectSession.ts:147-156`). [I: applies only if the implementation attaches through that path; question C2] C2 settled 16 Dec: Sidebar pattern; scenario 5 becomes parity with the sidebar pick.
 
 ### US-5 (P0) An unsent message is not lost silently when a link switches chats (trap 1)
 
