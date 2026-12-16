@@ -20,6 +20,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // terminalAskFixture builds a terminal (answered) PendingSet like the one
@@ -209,4 +210,118 @@ func TestLoadTerminalAskRecord(t *testing.T) {
 	assert.Equal(t, askuser.StatusAnswered, got.Status)
 	require.Len(t, got.Answers, 1)
 	assert.True(t, strings.HasPrefix(got.Answers[0].QuestionText, "Which scope"))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #1229 — a PARKED AskUserQuestion call must not replay as Failed
+// ─────────────────────────────────────────────────────────────────────────────
+
+// parkedAskParams builds the AskUserQuestion arguments a parked turn stores:
+// one question, two options.
+func parkedAskParams() map[string]any {
+	return map[string]any{
+		"questions": []any{map[string]any{
+			"header":   "Scope",
+			"question": "Single or multiplayer?",
+			"options": []any{
+				map[string]any{"label": "Single", "description": "one player"},
+				map[string]any{"label": "Multi", "description": "two players"},
+			},
+		}},
+	}
+}
+
+// parkedAskResultStub is the park-time tool result stored beside the parked
+// call: the card reference, status still pending — the card is NOT answered,
+// so there is no terminal ask record to hand to streamReplay (terminalAsk nil,
+// the reload/restart shape of #1229).
+func parkedAskResultStub(cardID string) map[string]any {
+	return map[string]any{"status": "pending", "card_id": cardID, "question_count": float64(1)}
+}
+
+// replayResultStatusesForCall returns the status carried by every
+// tool_call_result frame replay emits for callID.
+func replayResultStatusesForCall(t *testing.T, entries []session.TranscriptEntry, callID string) []string {
+	t.Helper()
+	frames, _ := runReplay(t, entries)
+	var statuses []string
+	for _, f := range frames {
+		if f.Type == "tool_call_result" && f.CallID == callID {
+			statuses = append(statuses, f.Status)
+		}
+	}
+	return statuses
+}
+
+// TestReplay_ParkedAskUserQuestionCallIsNotFailed pins the #1229 contract:
+// a person must never be told that a parked AskUserQuestion call failed.
+//
+// Oracle (CA ruling 06:26Z 16 Dec 2026 + contracts/components/schemas/
+// ToolCallResultFrame.yaml): the wire result-frame status enum is exactly
+// success|error|cancelled — none is truthful for a call that is WAITING for
+// the person's answer. Replay must therefore WITHHOLD the result frame for a
+// stored parked call whose card is still pending, exactly as it already does
+// while a call is pending/running. The parked chip itself (tool_call_start)
+// must still exist — the call happened; it just has no outcome yet.
+//
+// The defect #1229 records: a stored parked status falls through to the
+// result builder, the only legal wire values force a clamp, and the person
+// reloading (or after a restart) sees a red Failed chip for a card that is
+// still waiting. Companion subtests pin the contracted terminal statuses so a
+// fix cannot loosen them for real failures.
+func TestReplay_ParkedAskUserQuestionCallIsNotFailed(t *testing.T) {
+	t.Run("replay_withholds_result_frame_for_parked_call", func(t *testing.T) {
+		tc := toolCall("ask-park-1", tools.AskUserQuestionToolName, "parked", 6,
+			parkedAskParams(), parkedAskResultStub("ask_park_card"))
+		entries := []session.TranscriptEntry{
+			userEntry("please deploy the feature"),
+			assistantEntry("Let me confirm the scope first.", "mia", tc),
+		}
+		frames, _ := runReplay(t, entries)
+
+		starts, results := 0, 0
+		for _, f := range frames {
+			if f.CallID != "ask-park-1" {
+				continue
+			}
+			switch f.Type {
+			case "tool_call_start":
+				starts++
+			case "tool_call_result":
+				results++
+				t.Logf("forbidden result frame observed: status=%q result=%v", f.Status, f.Result)
+			}
+		}
+		assert.Equal(t, 1, starts,
+			"the parked chip must exist: exactly one tool_call_start for the parked AskUserQuestion call")
+		assert.Equal(t, 0, results,
+			"a parked AskUserQuestion call whose card is still pending must replay with NO tool_call_result frame: "+
+				"the result-status enum (success|error|cancelled) has no truthful waiting value, and emitting any of them — "+
+				"today error — shows the person a Failed chip for a card that is still waiting (#1229)")
+	})
+
+	t.Run("stored_error_still_replays_as_error", func(t *testing.T) {
+		tc := toolCall("ask-err-1", tools.AskUserQuestionToolName, "error", 6,
+			parkedAskParams(), nil)
+		statuses := replayResultStatusesForCall(t, []session.TranscriptEntry{assistantEntry("", "mia", tc)}, "ask-err-1")
+		require.Len(t, statuses, 1, "an errored call replays exactly one result frame")
+		assert.Equal(t, "error", statuses[0],
+			"a genuinely failed call must keep its error result — the #1229 fix must not withhold real failures")
+	})
+
+	t.Run("stored_success_still_replays_as_success", func(t *testing.T) {
+		tc := toolCall("ask-ok-1", tools.AskUserQuestionToolName, "success", 6,
+			parkedAskParams(), map[string]any{"answer": "Single"})
+		statuses := replayResultStatusesForCall(t, []session.TranscriptEntry{assistantEntry("", "mia", tc)}, "ask-ok-1")
+		require.Len(t, statuses, 1, "a succeeded call replays exactly one result frame")
+		assert.Equal(t, "success", statuses[0], "a succeeded call keeps its success result")
+	})
+
+	t.Run("stored_cancelled_still_replays_as_cancelled", func(t *testing.T) {
+		tc := toolCall("ask-cancel-1", tools.AskUserQuestionToolName, "cancelled", 6,
+			parkedAskParams(), nil)
+		statuses := replayResultStatusesForCall(t, []session.TranscriptEntry{assistantEntry("", "mia", tc)}, "ask-cancel-1")
+		require.Len(t, statuses, 1, "a cancelled call replays exactly one result frame")
+		assert.Equal(t, "cancelled", statuses[0], "a cancelled call keeps its cancelled result")
+	})
 }
