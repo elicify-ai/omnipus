@@ -815,4 +815,95 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       process.off('unhandledRejection', onUnhandled)
     }
   })
+
+  // ROW W-8 — added 16 Dec 2026, test author GLM. Closes the Opus fix
+  // report's OPEN-1 (reviews-teamc-2082/fix-edge2-opus-2082-2026-12-16.md):
+  // after the first click the Library shows the link's own unresolved
+  // address, so a SECOND click on THE SAME link walks into the
+  // shown-workspace exception with a FAILED lookup. Oracle (rulings, never
+  // the code): the CA 20:08Z ruling (msg 1582851491767779439, "same as
+  // ruling A") and ruling A (msg 1582820042809024646) — while the workspace
+  // list is down NOTHING is switched blind; the shown address is not a
+  // workspace the list ever confirmed, so the shown-workspace trust must not
+  // apply to a failed lookup. Expected RED on the pre-fix head: the second
+  // click switched the active workspace to ws-ghost (the blind-switch
+  // mutant's `expected 'ws-ghost' to be 'ws-1'`, fix report §3 item 2,
+  // log round3-09's shape) — mutant g survived all 15 rows before this one
+  // because no row clicked the link again while the banner showed
+  // (fix report §4, mutant g row).
+  it('W-8: with the list already failed, clicking the same link again still switches nothing: the banner stays and the active workspace stays', async () => {
+    // Files in two workspaces, so any workspace listing would be visible.
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) =>
+      workspaceId === 'ws-1' ? [fileEntry('website-only.md')] : [fileEntry('marketing-only.md')],
+    )
+    const { container } = renderFreshDockedLibrary()
+    // Positive control: the active workspace's file is listed before the failure.
+    await waitFor(() => expect(screen.getByText('website-only.md')).toBeInTheDocument())
+
+    // The list fails BEFORE any click (retry:false, as W-7: at click time
+    // nothing is in flight and the link is judged immediately, no wait).
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    // No unhandled rejection may escape either click (W-7's listener shape;
+    // vitest's own run summary is the second net).
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      // First click: the Library opens on the link's address — banner only.
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+      })
+      await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+      expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+        'ws-ghost',
+        expect.anything(),
+        expect.anything(),
+      )
+      expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+
+      // THE SAME link clicked a second time, while the banner still shows:
+      // the panel now shows the link's address, but that is not a workspace
+      // the failed list ever confirmed — trusting it would switch blind.
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+      })
+
+      // The active workspace NEVER became the link's (no blind switch — the
+      // assertion the blind-switch mutant dies on, checked first so its
+      // failure message names the switch itself).
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      // The SAME end state again (US-7 AS-6; ruling A; the 20:08Z ruling):
+      // the banner with Retry is still the only thing shown…
+      expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      // …no content or name of any workspace…
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+      // …the ghost's listing is still never requested (FR-012)…
+      expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+        'ws-ghost',
+        expect.anything(),
+        expect.anything(),
+      )
+      // …never judged "does not exist" (a failed list cannot judge)…
+      expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+      // …and no unhandled rejection escaped either click.
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })
