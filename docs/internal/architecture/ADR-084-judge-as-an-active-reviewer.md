@@ -579,6 +579,8 @@ and records the three resolutions. It withdraws nothing.
 
 `AcceptanceCriterion.status` keeps its three existing values — `pending`, `met`, `unmet` — where **pending means "not yet judged"**, not "judged and undecidable". No fourth value is added anywhere.
 
+> **Amendment 2026-12-16 (issue #2181 family 2; CA ruling, `/workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-judge-evidence-rulings.md`, 21:50Z follow-up and 2026-12-16 12:05Z amendment).** Only the rubric **wording** changes: the sentence "There is no third outcome" is replaced by "Every criterion you decide is met or unmet. If you cannot verify one with your tools, leave it out; the checker then reports it as could not be verified." The two-value contract is **unchanged**: a verdict is met or unmet, and there is no third value the Judge may return. A criterion the Judge leaves out counts as **not done** for completion (unproven is not done); it is reported as "could not be verified", never as met.
+
 ### What "proof" means here — and what it does not
 
 > **Operator clarification, 2026-09-10:** *"proof does not necessarily mean deterministic proof — the judge has to judge, not just checking a checklist"*
