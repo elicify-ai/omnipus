@@ -998,6 +998,118 @@ case_ta3_target_order() {
   cmp -s "$CASE_DIR/ta3-ordered-targets.expected" "$SELFTEST_TRACE/run-targets" || fail_assert 'characterization: expected target order pkg/alpha then pkg/beta'
 }
 
+# Round 4 oracle: lead brief and CHECK round 3, g02/g03/d04/n07/m23/N1.
+# Go's `go help packages` excludes files starting with '_' or '.', and source
+# in a child directory does not make its parent a package. Retain the N1 RED.
+case_ta4_child_source_not_parent() {
+  local blob child_tree parent_tree remote_sha
+  mkdir -p "$WORK/pkg/retired/sub"
+  printf 'package sub\nconst Value = 1\n' > "$WORK/pkg/retired/sub/x.go"
+  "$GIT_BIN" -C "$WORK" add pkg/retired/sub/x.go
+  child_tree="$("$GIT_BIN" -C "$WORK" write-tree)"
+  # The deleted direct source exists only in Git, never on disk: NO-DELETE.
+  printf 'package retired\nconst Value = 1\n' > "$CASE_DIR/historical-last.go"
+  blob="$("$GIT_BIN" -C "$WORK" hash-object -w "$CASE_DIR/historical-last.go")"
+  GIT_INDEX_FILE="$CASE_DIR/with-parent-source.index" "$GIT_BIN" -C "$WORK" read-tree "$child_tree"
+  GIT_INDEX_FILE="$CASE_DIR/with-parent-source.index" "$GIT_BIN" -C "$WORK" update-index --add --cacheinfo "100644,$blob,pkg/retired/last.go"
+  parent_tree="$(GIT_INDEX_FILE="$CASE_DIR/with-parent-source.index" "$GIT_BIN" -C "$WORK" write-tree)"
+  remote_sha="$("$GIT_BIN" -C "$WORK" commit-tree "$parent_tree" -p "$BASE" -m ta4-parent-with-direct-and-child-source)"
+  LOCAL="$("$GIT_BIN" -C "$WORK" commit-tree "$child_tree" -p "$remote_sha" -m ta4-delete-direct-source-retain-child)"
+  "$GIT_BIN" -C "$WORK" update-ref HEAD "$LOCAL" "$BASE"
+  "$GIT_BIN" -C "$WORK" cat-file -e "$remote_sha:pkg/retired/last.go"
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-status "$remote_sha" "$LOCAL")" == $'D\tpkg/retired/last.go' ]]
+  [[ "$("$GIT_BIN" -C "$WORK" rev-parse "$remote_sha:pkg/retired/sub/x.go")" == "$("$GIT_BIN" -C "$WORK" rev-parse "$LOCAL:pkg/retired/sub/x.go")" ]]
+  [[ -f "$WORK/pkg/retired/sub/x.go" && ! -e "$WORK/pkg/retired/last.go" ]]
+  printf 'refs/heads/work/existing %s refs/heads/work/existing %s\n' "$LOCAL" "$remote_sha" > "$INPUT"
+  ta3_strict_linter_path
+  ta3_linter_control parent-has-no-direct-source "$WORK" 66 ./pkg/retired
+  grep -Fq 'no go files to analyze' "$CASE_DIR/parent-has-no-direct-source.out"
+  ta3_linter_control child-is-own-package "$WORK" 0 ./pkg/retired/sub
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+  assert_lines "$SELFTEST_TRACE/selection-attempts.tsv" 0
+}
+
+case_ta4_test_only_package() {
+  # Unlike ta2-test-go-only, this directory has no non-test Go source at all.
+  mkdir -p "$WORK/pkg/testonly"
+  printf 'package testonly\nimport "testing"\nfunc TestOnly(t *testing.T) {}\n' > "$WORK/pkg/testonly/one_test.go"
+  commit_fixture ta4-test-only-package; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" ls-tree --name-only "$LOCAL:pkg/testonly")" == one_test.go ]]
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/testonly/one_test.go ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/testonly; assert_checks pkg/testonly
+}
+
+case_ta4_top_level_module() {
+  # Depth one must be excluded just like the deeper nested module in ta3.
+  # A main-module change in the same push must still be linted.
+  mkdir -p "$WORK/tools"
+  printf 'module selftest.invalid/top-level-tool\n\ngo 1.24.0\n' > "$WORK/tools/go.mod"
+  printf 'package tool\nconst Value = 1\n' > "$WORK/tools/a.go"
+  change_alpha; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL" -- '*.go')" == $'pkg/alpha/one.go\ntools/a.go' ]]
+  ta3_strict_linter_path
+  ta3_linter_control top-level-wrong-root "$WORK" 65 ./tools
+  grep -Fq 'main module does not contain package' "$CASE_DIR/top-level-wrong-root.out"
+  ta3_linter_control top-level-own-module "$WORK/tools" 0 .
+  ta3_linter_control main-module-still-valid "$WORK" 0 ./pkg/alpha
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
+  assert_lines "$SELFTEST_TRACE/wrong-module-attempts.tsv" 0
+  assert_lines "$SELFTEST_TRACE/selection-attempts.tsv" 1
+  assert_message 'skipping nested Go module tools'
+  [[ "$(grep -Fc 'skipping nested Go module tools' "$OUTPUT")" -eq 1 ]] || fail_assert 'expected exactly one tools module skip line'
+}
+
+case_ta4_status_not_root_path() {
+  # A real but unchanged root package must not turn a diff status "0" into '.'.
+  printf 'package rootfixture\nconst Value = 1\n' > "$WORK/unchanged_root.go"
+  commit_fixture ta4-seed-unchanged-root
+  BASE="$LOCAL"
+  "$GIT_BIN" -C "$WORK" push -q origin HEAD:refs/heads/work/existing
+  change_alpha; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/alpha/one.go ]]
+  [[ "$("$GIT_BIN" -C "$WORK" rev-parse "$BASE:unchanged_root.go")" == "$("$GIT_BIN" -C "$WORK" rev-parse "$LOCAL:unchanged_root.go")" ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_ta2_targets pkg/alpha; assert_checks pkg/alpha
+}
+
+case_ta4_readme_in_package() {
+  # Non-Go changes inside an otherwise real Go package must not select it.
+  printf 'Only package documentation changes in this push.\n' > "$WORK/pkg/alpha/README.md"
+  commit_fixture ta4-readme-in-package; existing_input
+  [[ -f "$WORK/pkg/alpha/one.go" ]]
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == pkg/alpha/README.md ]]
+  [[ -z "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL" -- '*.go')" ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow; assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+}
+
+# N1's oracle is the Go file-name rule, not the current hook's glob behaviour.
+# Keep both rows active; an underscore-only regression is a real suite failure.
+ta4_ignored_source_fixture() {
+  local directory="$1" source="$2"
+  mkdir -p "$WORK/$directory"
+  printf 'package ignoredfixture\nconst Value = 1\n' > "$WORK/$directory/$source"
+  commit_fixture ta4-ignored-source-only; existing_input
+  [[ "$("$GIT_BIN" -C "$WORK" ls-tree --name-only "$LOCAL:$directory")" == "$source" ]]
+  [[ "$("$GIT_BIN" -C "$WORK" diff --name-only "$BASE" "$LOCAL")" == "$directory/$source" ]]
+  require_source "$LINT_SRC"; capture_hook "$LINT_SRC"
+  assert_exit allow
+  if [[ -s "$SELFTEST_TRACE/run-targets" ]]; then
+    printf 'ACTUAL LINT TARGETS:\n'; cat "$SELFTEST_TRACE/run-targets"
+    fail_assert "Go ignores $source: expected zero lint targets, actual list shown above"
+  fi
+  assert_message 'nothing to lint'
+  assert_lines "$OUTPUT" 1; assert_no_checks; assert_no_run
+}
+
+case_ta4_underscore_only() { ta4_ignored_source_fixture pkg/underscoreonly _only.go; }
+case_ta4_dot_only() { ta4_ignored_source_fixture pkg/dotonly .only.go; }
+
 run_case a nonzero pkg/alpha case_a
 run_case b 0 '(no success wording specified; exact check receipts)' case_b
 run_case c 0 'nothing to lint' case_c
@@ -1046,6 +1158,16 @@ run_case ta3-dot-substring 0 '(exact pkg/v1.2)' case_ta3_dot_substring
 run_case ta3-underscore-substring 0 '(exact pkg/my_pkg)' case_ta3_underscore_substring
 run_case ta3-target-order 0 '(characterization only: pkg/alpha then pkg/beta)' case_ta3_target_order
 printf '[selftest] round-3 combined: %s passed, %s failed, %s harness errors; 41 product rows (27 previous + 14 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+# All 41 earlier rows and summaries above remain unchanged. The N1 regression
+# below must make the combined exit RED until the production writer fixes it.
+run_case ta4-child-source-not-parent 0 'nothing to lint; child source is not parent source' case_ta4_child_source_not_parent
+run_case ta4-test-only-package 0 '(exact pkg/testonly; no non-test Go files)' case_ta4_test_only_package
+run_case ta4-top-level-module 0 '(skip tools; still lint exactly pkg/alpha)' case_ta4_top_level_module
+run_case ta4-status-not-root-path 0 '(exact pkg/alpha; unchanged root excluded)' case_ta4_status_not_root_path
+run_case ta4-readme-in-package 0 'nothing to lint; README-only inside a Go package' case_ta4_readme_in_package
+run_case ta4-underscore-only 0 'nothing to lint; Go ignores _only.go' case_ta4_underscore_only
+run_case ta4-dot-only 0 'nothing to lint; Go ignores .only.go' case_ta4_dot_only
+printf '[selftest] round-4 combined: %s passed, %s failed, %s harness errors; 48 product rows (41 previous + 7 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0
