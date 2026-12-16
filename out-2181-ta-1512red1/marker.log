@@ -1,0 +1,12 @@
+copy marker: worktree 2181-reaim at no-git
+stop_grace_input_1512_test.go sha256: e4400158903663a78e1df5b8fe9e5103736f928b730b8286e359f63649c42906
+row markers (1=discarded-not-run, 1=control-runs-normally): 1/1
+verdict lines:
+--- FAIL: TestStopGraceMessage_DiscardedNotRun_1512 (1.54s)
+--- PASS: TestStopGraceMessage_AfterGraceRunsNormally_1512 (1.69s)
+--- FAIL: TestStopGraceMessage_DiscardedNotRun_1512 (0.39s)
+--- PASS: TestStopGraceMessage_AfterGraceRunsNormally_1512 (1.70s)
+--- FAIL: TestStopGraceMessage_DiscardedNotRun_1512 (0.39s)
+--- PASS: TestStopGraceMessage_AfterGraceRunsNormally_1512 (1.71s)
+race detector lines:
+0
