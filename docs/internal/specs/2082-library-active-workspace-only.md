@@ -713,3 +713,170 @@ Counts: 10 user stories; 42 acceptance scenarios (3+3+4+5+5+5+6+4+5+2); 36 BDD s
 
 Commands run (all read-only except the worktree and this file): `gh api repos/elicify-ai/omnipus/issues/comments/7597570442`; `gh issue view 2082 --comments`; `git fetch engine-upstream release/v0.1.1` (head `f3b441f55`); `git worktree add -b teamc/2082-spec-20261210 /workspace/wt-2082-spec FETCH_HEAD`; `sed -n` and `grep -n` over the files cited in sections 2 and 3; reads of `decisions/2026-12-04-ca-library-workspace-bound.md`, `2026-12-05-ca-2054-attach-from-library-shape.md`, `2026-12-04-founder-2085-chats-delete-with-workspace.md` and `reviews-teamc-planning-2026-12-10/size-2082-1969-2026-12-10.md`. The `origin` remote of `/workspace/omnipus-ai` is `omnipus-ai` and has no `release/v0.1.1`; `engine-upstream` (elicify-ai/omnipus) is the base, as in the sizing note.
 Not done: no test or build was run; the #2054 picker code was not found in any readable tree; the full bodies of the re-run test files were not read.
+
+---
+
+## 19. Addendum: US-11 (#1157) an invalid Library path shows the not-found message
+
+Added 16 Dec 2026 by Claude Sonnet 5.5 (lane: #2082 spec addendum #1157). PM ruling: #1157 rides in #2082. Issue: elicify-ai/omnipus#1157 "Library: two of four wrong paths show the root with no not-found message" (defect X13, UAT 1 Oct, build `a34b927c`; ask: "Show the same not-found message for every invalid path"). Evidence: sweep validator `closing-sweep-2026-12-10/results/validator-opus-1157-2026-12-16.md` (FAIL) and tester `1157-tester-sonnet-2-2026-12-10.md` lines 8-12 on build `f3b441f55`. Code read at the worktree base `afaf215b9f` (same product code as `f3b441f55`; the RED pack only adds tests). The numbering continues sections 4 to 12: the existing US-9 is the Attach picker, so this story is **US-11**; the issue's wording "US-9" was not used to avoid two stories with one id.
+
+### 19.1 What the code does today (the facts the story rests on)
+
+**The existing not-found message.** Text: `"<path>" was not found. Showing the folder that would contain it.` [V `src/components/library/LibraryExplorer.tsx:558`]. Shown in a `LibraryErrorBanner` (`role="alert"`, test id `library-deeplink-unresolved`) above the listing, not dismissible [V `LibraryExplorer.tsx:1163-1172`; `LibraryErrorBanner.tsx:25-34`]. Two sibling texts exist and are NOT "not found": a hidden file says `"<path>" is a hidden file. Turn on Show hidden to open it.` [V `:556`], and a path that names a folder opens that folder with no banner [V `:541-548`]. The message is claimed only when: a path is selected, no entry matches, a workspace is open, the shown folder is the folder that would hold the path, and its listing loaded and is not refetching [V `:528-535`]. While loading, or when the listing failed, no claim is made [V comment `:519-523`].
+
+**Which routes exist** (the router is a hash router [V `src/main.tsx:29`], so only what follows `#` is a route [I: standard TanStack hash history; the testers' non-hash URLs ending on the chat page agree]):
+
+| Route (after `#`) | Real? | How `path` reaches the Library | Shows the message today |
+|---|---|---|---|
+| `/library?workspace=<id>&path=<p>` | Yes [V `routeTree.gen.ts:89-90`, `routes/_app/library.tsx:29-32`] | `address={{workspaceId, path}}` [V `library.tsx:84`] | Yes for a missing file or folder directly in a listed folder: test `LibraryExplorer.address.test.tsx:152-156` [V read, not run]. Not tested on the real route. |
+| `/panel/library?workspace=<id>&path=<p>` (full-screen) | Yes [V `routeTree.gen.ts:145-146`, `_fullscreen.panel.$panelId.tsx`; `registry.tsx:147-162` `fromSearch` reads `workspace` and `path`] | panel context path | Same explorer, so yes by the same rule [I]. Not tested. |
+| `/workspaces/<id>/chat?panel=library` (docked panel) | Yes | A URL `path` is **not read**: `validateSearch` sets every key but `panel`, `agent`, `open` to undefined [V `routes/_app/workspaces.$workspaceId.chat.tsx:25-38`] and `usePanelDeepLink` replaces the URL without it [V `usePanelDeepLink.ts:52-57, 244, 262`; adoption context carries only the workspace, `:136-146`]. The panel gets a path only from `openPanel('library', {workspaceId, path})` (chat links, `openLibraryAt.ts:51`) | Yes for a chat link to a missing file: `LibraryPanel.missingRefresh.test.tsx:133` [V read, not run] |
+| `/library/nope`, `/workspaces/<id>/library`, `/workspaces/<id>/library/nope` | **No**: not in the route tree (only `/library` and `/panel/$panelId` name the Library) [V grep `routeTree.gen.ts`] | none | App 404 "This page drifted into the deep." [V `routes/__root.tsx:8-31`; tester line 8 and extras] |
+
+**The four URLs of the issue, classified** (build `f3b441f55`, tester 2; the exact original four of lane-P D5 are only on the Mac, validator caveat 1):
+
+| # | URL as tried | What it is | Seen | In scope of US-11 |
+|---|---|---|---|---|
+| 1 | `#/library/nope` | Not a route (`/library` takes no path segment) | app 404 | No: route question, section 19.6 Q-C5 |
+| 2 | `/?panel=library&path=nope` | Query before the `#`: not read by a hash router [I]; the app opens the chat | normal chat, no panel | No: not an address of the product. The product address of a docked panel is row 3 of the table above |
+| 3 | `/panel/library?path=nope` | A path without `#`: not a route [I]; the product route is `#/panel/library?...` | chat, no panel | No for this spelling. The real `#/panel/library?path=nope` was never tried: OPEN, covered by BS-37 and BS-38 |
+| 4 | `/workspaces/<id>/library/nope` | Not a route | chat (non-hash) / app 404 (hash) | No: not a route |
+| 5 | `#/workspaces/<id>/chat?panel=library&path=nope` | Real panel URL; `path` dropped by design | Library root "No files in this workspace yet." | See 19.6 Q-C6: the URL carries no path, so nothing "invalid" reaches the Library |
+
+**Gaps inside the Library that the code shows** (these are what US-11 fixes):
+
+- **G-1, no workspace in the address.** With no workspace the explorer holds `workspaceId = null`, so the "not found" claim cannot be made (`workspaceId !== null` is a condition [V `:531`]) and the person sees the all-workspaces root (the behaviour #2082 removes). `#/library?path=nope` and `#/panel/library?path=nope` therefore show the root with no message today [I from `:528-535`; not run]. After US-2 (the Library resolves the active workspace) the condition holds and the message appears; US-11 pins that this order of work is not skipped.
+- **G-2, a missing parent folder.** For `a/b/nope.md` where `a/b` does not exist, the folder that would hold the path is `a/b`; its listing is requested [V `LibraryExplorer.tsx:316, 388-392, 434-436`], is refused (the server maps "not found" to 404 [V `pkg/gateway/rest_library.go:189-190`]; that the listing of a missing directory takes this branch is [I, not run]) and the screen shows `Could not load this folder.` with Retry [V `LibraryExplorer.tsx:1316-1322`], with no not-found message, because the claim needs a loaded listing. A missing folder is as invalid as a missing file (ask: "every invalid path").
+
+### 19.2 Pass rule (observable)
+
+An **invalid path** is any path in the Library address (file or folder, at any depth) that does not exist in the active workspace. The observable rule: **for every invalid path the person sees the existing not-found message, same text and same place (the `library-deeplink-unresolved` banner above the listing); never silently the root listing, never the generic "Could not load this folder." for a path that simply does not exist.** The text is the existing one (`LibraryExplorer.tsx:558`); this story adds no new wording. Not changed: the hidden-file wording, the folder-opens-the-folder rule, and the "say nothing until the listing has loaded" rule.
+
+### US-11 (P1) An invalid Library path shows the not-found message (#1157)
+
+*Why P1:* a person who follows a stale address or link sees the root as if nothing was asked; defect X13 (Minor) is on the release epic and the PM put it in this landing.
+*Independent test:* open the Library on `path=nope` in the active workspace, on each Library address (standalone page, full-screen panel, docked panel by chat link).
+
+1. **Given** the active workspace has no `nope.md`, **When** the person opens the Library page with `workspace=<active>&path=nope.md`, **Then** the not-found message `"nope.md" was not found. Showing the folder that would contain it.` is shown above the root listing.
+2. **Given** the same, **When** the address has `path=nope.md` and **no** `workspace`, **Then** the Library resolves the active workspace (US-2) and shows the same message; it does not show the root without a message.
+3. **Given** the same on the full-screen panel `#/panel/library?path=nope.md` (with and without `workspace`), **Then** the same message shows.
+4. **Given** the docked panel is opened with a path that does not exist (a chat link to a deleted file), **Then** the same message shows (existing behaviour, kept).
+5. **Given** a path whose parent folder does not exist (`gone/dir/nope.md`), **When** the Library opens on it, **Then** the same message shows (naming `gone/dir/nope.md`), and the person does not get "Could not load this folder." for it. [I: depends on the listing of a missing folder returning 404; the CA decides the folder shown, Q-C7.]
+6. **Given** a path that names a folder that does not exist (`nope`), **Then** the same message shows; **Given** it names an existing folder, **Then** that folder opens with no message (D-36, kept); **Given** it names an existing hidden file, **Then** the hidden-file wording shows (kept).
+7. **Given** the folder listing is still loading, or the listing itself failed for another reason (5xx, network), **Then** no not-found claim is made; the loading skeleton or the existing `Could not load this folder.` with Retry shows (kept).
+8. **Given** the message is shown and the person opens another folder or file, **Then** the message goes away (kept).
+9. **Given** an address that is not a Library route (`#/library/nope`, `#/workspaces/<id>/library/nope`), **Then** nothing in this story changes it (section 19.5).
+
+### 19.3 BDD scenarios
+
+### Feature: invalid Library path (#1157)
+
+**BS-37 Standalone page, missing file, workspace named** [Error]
+Given the active workspace `ws-1` whose root has `plan.md` only. When `#/library?workspace=ws-1&path=nope.md` opens. Then the banner `library-deeplink-unresolved` shows `"nope.md" was not found. Showing the folder that would contain it.` And the root listing shows `plan.md`.
+Traces to: US-11 AS-1
+
+**BS-38 No workspace in the address resolves the active workspace and still shows the message** [Edge]
+Given active `ws-1` and the address `#/library?path=nope.md` (and `#/panel/library?path=nope.md`). When it opens. Then the same banner shows. And no list of workspaces is shown.
+Traces to: US-11 AS-2, AS-3
+
+**BS-39 Docked panel, link to a deleted file** [Error]
+Given the docked Library and a chat link to `notes/gone.md` in the active workspace. When the link is clicked. Then the same banner names `notes/gone.md` (after the refresh the open performs).
+Traces to: US-11 AS-4
+
+**BS-40 Missing parent folder shows the same message** [Error]
+Given `gone/dir` does not exist and its listing is answered 404. When the Library opens on `gone/dir/nope.md`. Then the same banner names `gone/dir/nope.md`. And `library-entries-error` ("Could not load this folder.") is not shown for this address.
+Traces to: US-11 AS-5
+
+**BS-41 Missing folder, existing folder and hidden file keep their own results** [Edge, Scenario Outline]
+Examples: `nope` (absent) gives the not-found banner; `notes` (existing folder) opens `notes` with no banner; `.secret.md` (existing hidden) gives the hidden-file wording.
+Traces to: US-11 AS-6
+
+**BS-42 No claim from a loading or failed listing** [Error]
+Given the folder listing never settles, or fails with 500. When the Library opens on `nope.md`. Then no not-found banner shows; the skeleton, or `Could not load this folder.` with Retry, shows.
+Traces to: US-11 AS-7
+
+**BS-43 The message clears when the address changes** [Edge]
+Given the banner shows. When the person opens a folder. Then the banner is gone.
+Traces to: US-11 AS-8
+
+**BS-44 Non-Library addresses are untouched** [Edge]
+Given `#/library/nope`. When it opens. Then the app 404 "This page drifted into the deep." shows, as today. (Pins the out-of-scope decision until the CA rules on Q-C5.)
+Traces to: US-11 AS-9
+
+### 19.4 Tests (TDD plan addition) and requirements
+
+Test names continue sections 10.1 and 10.2. The test author writes them failing first where the behaviour is new (BS-38, BS-40) and as pinning tests where the behaviour exists (BS-37, BS-39, BS-41, BS-43). Product code is not changed to make a test pass (R2).
+
+| ID | Level | Test name | File | Traces |
+|---|---|---|---|---|
+| T-I-38 | Integration | `LibraryExplorer addressed: missing file in a loaded folder shows the existing not-found text` (pins; text equals the quoted string) | `LibraryExplorer.address.test.tsx` (new case beside line 152) | BS-37 |
+| T-I-39 | Integration | `/library route: workspace and missing path shows the not-found banner` | `src/routes/_app/-library.test.tsx` new case | BS-37 |
+| T-I-40 | Integration | `/library route: path with no workspace resolves the active workspace and shows the not-found banner, no workspace rows` | `-library.test.tsx` new case (RED until US-2 is built) | BS-38 |
+| T-I-41 | Integration | `full-screen panel route: path with and without workspace shows the not-found banner` | new `src/routes/_fullscreen/-panel.library.invalidPath.test.tsx` (the existing `-fullscreen.*.test.tsx` files sit in `src/routes/`; the author picks the name beside them) | BS-38 |
+| T-I-42 | Integration | `LibraryPanel docked: link to a deleted file shows the not-found banner` (pins) | `LibraryPanel.missingRefresh.test.tsx` already holds it at `:133`; add the assertion that the text equals the quoted string if absent | BS-39 |
+| T-I-43 | Integration | `LibraryExplorer addressed: a path under a missing folder (listing 404) shows the not-found banner, not library-entries-error` | `LibraryExplorer.address.test.tsx` new case (RED today) | BS-40 |
+| T-I-44 | Integration | `LibraryExplorer addressed: missing folder, existing folder, hidden file each keep their result` (dataset D-5) | same | BS-41 |
+| T-I-45 | Integration | `LibraryExplorer addressed: no not-found claim while loading or after a 500 listing` | same (the in-flight case exists at `LibraryExplorer.test.tsx:1462-1470`; add the 500 case) | BS-42 |
+| T-I-46 | Integration | `LibraryExplorer addressed: the banner clears after opening another folder` (pins; exists at `LibraryExplorer.test.tsx:1408-1429`, re-run only) | `LibraryExplorer.test.tsx` | BS-43 |
+| T-I-47 | Integration | `app router: #/library/nope still renders the app 404` | `src/routes/_app/-library.test.tsx` new case, or the existing `-wu11-retired-routes.test.tsx` pattern at `:203-249` | BS-44 |
+| T-E-05 | E2E (CI-only, Fly UAT gateway, one targeted file) | `library-active-workspace: invalid path on #/library and #/panel/library shows the not-found banner; root is never shown silently` | `tests/e2e/library-active-workspace.spec.ts` new case | BS-37, BS-38 |
+
+**D-5 Invalid-path dataset** (T-I-44; workspace `ws-1`, root holds `notes/` with `plan.md` and `.secret.md`)
+
+| Row | `path` | Expected |
+|---|---|---|
+| 1 | `nope.md` | not-found banner naming `nope.md` |
+| 2 | `nope` | not-found banner naming `nope` |
+| 3 | `notes/nope.md` | not-found banner; `notes` listing shown |
+| 4 | `gone/dir/nope.md` (listing of `gone/dir` answers 404) | not-found banner naming the whole path; no `library-entries-error` |
+| 5 | `notes` | folder `notes` opens; no banner |
+| 6 | `notes/.secret.md` (Show hidden off) | hidden-file wording |
+| 7 | `notes/plan.md` | file opens; no banner |
+
+Functional requirements and success criteria (continuing 12):
+
+| ID | Requirement |
+|---|---|
+| FR-020 | For a path (file or folder, any depth) that does not exist in the active workspace, every Library address that carries a path (the `/library` page, the full-screen panel, the docked panel opened with a path) MUST show the existing not-found message (`LibraryExplorer.tsx:558`) in the existing place (`library-deeplink-unresolved`). |
+| FR-021 | The Library MUST NOT show the root listing, or the generic `Could not load this folder.`, as the only answer to a path that does not exist. |
+| FR-022 | A path with no `workspace` MUST resolve the active workspace (FR-002) before the not-found claim is made; the claim MUST NOT be made while the listing is loading or failed, and the existing results for an existing folder and a hidden file MUST stay. |
+| FR-023 | No new message text is added by this story; no server, contract or generated file changes (FR-017 holds). |
+
+| ID | Success criterion |
+|---|---|
+| SC-007 | For every row of D-5, the rendered Library shows exactly the expected result (T-I-44), and T-I-43 fails on base `f3b441f55` and passes after the fix. |
+| SC-008 | On the Fly UAT gateway, T-E-05 shows the banner on `#/library?workspace=<id>&path=nope` and `#/panel/library?path=nope`; the screenshot carries the address bar (validator condition). |
+
+Traceability (continuing the matrix):
+
+| Requirement | Story | BDD | Tests |
+|---|---|---|---|
+| FR-020 | US-11 | BS-37, BS-38, BS-39, BS-40 | T-I-38 to 43, T-E-05 |
+| FR-021 | US-11 | BS-38, BS-40 | T-I-40, T-I-43 |
+| FR-022 | US-11, US-2 | BS-38, BS-41, BS-42, BS-43 | T-I-40, T-I-44 to 46 |
+| FR-023 | US-11 | none by design (a diff property) | SC-004, run by the checker lane |
+
+BS-44 and T-I-47 pin the out-of-scope decision (no requirement; they trace to US-11 AS-9). Addendum counts: 1 story; 9 acceptance scenarios; 8 BDD scenarios (BS-37 to BS-44); 11 tests (10 integration, 1 e2e CI-only; no unit test: the text is inside the component and a unit would need a new extracted function, which this story does not ask for); 1 dataset (D-5, 7 rows); 4 FR (FR-020 to FR-023); 2 SC (SC-007, SC-008).
+
+### 19.5 Out of scope (with reasons)
+
+| Item | Why it is out |
+|---|---|
+| `#/library/nope` (generic app 404) | `/library` is a route with query parameters only; `/library/nope` matches no route [V `routeTree.gen.ts`], so the app's 404 is the router's answer for any unknown address [V `__root.tsx:8-31`]. Not a Library path. Route question: Q-C5 |
+| `#/workspaces/<id>/library` and `/library/nope` | No such route [V]; same reason |
+| `/?panel=library&path=nope` and `/panel/library?path=nope` without `#` | Not addresses of a hash-routed app [I]; the app opens the chat. The real forms are covered (BS-37, BS-38) |
+| `#/workspaces/<id>/chat?panel=library&path=nope` | The chat route drops every key but `panel`, `agent`, `open` by design [V `chat.tsx:25-38`, `usePanelDeepLink.ts:52-57`]; no path reaches the Library, so the root listing is the answer to "open the Library". Q-C6 |
+| Other not-found texts (workspace, hidden file) | Own wording, own stories (US-7, hidden-file rule) |
+
+### 19.6 Questions for the CA or the owner (not for the founder)
+
+- **Q-C5.** Is `#/library/nope` (and `#/workspaces/<id>/library[/nope]`) to stay the app 404 (recommendation: yes, they are not Library routes and the Library takes its path as a query parameter), or should an unknown sub-path of `/library` redirect to `#/library?path=<rest>` and so show the message? The second adds a route (a product change, not a defect fix).
+- **Q-C6.** Should the chat URL `?panel=library&path=...` adopt `path` (it drops it today by design; panel-shell spec US-7 AS-4)? Recommendation: no; it would be a new part of the shareable URL contract and a mark-and-ask leak surface (SP-28 comment in `usePanelDeepLink.ts`). The founder's ask is met for every address that does carry a path.
+- **Q-C7.** For a missing parent folder (AS-5), which folder does the screen list under the same message, whose text says "Showing the folder that would contain it"? Options: the workspace root, or the nearest existing ancestor. Recommendation: the nearest existing ancestor, so the sentence stays true; the root if that is hard. The text itself does not change.
+
+### 19.7 Open items
+
+- OPEN-1: the four lane-P D5 paths are on the Mac only; the original four may differ from the validator's list (validator caveat 1).
+- OPEN-2: `#/library?workspace=<id>&path=nope` and `#/panel/library?path=nope` were never opened by a tester on a live build; T-E-05 does that.
+- OPEN-3: that the listing of a missing directory answers 404 (G-2) is inferred from `mapLibraryErr`; T-I-43 uses an assumed 404; the test author checks the real handler.
+- OPEN-4: US-2 must be built first for T-I-40 and T-I-41 (no workspace in the address).
