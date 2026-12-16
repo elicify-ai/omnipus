@@ -172,9 +172,14 @@ function openLibraryAtNow(target: LibraryOpenTarget): void {
   const outgoing = useUiStore.getState().activePanel?.id ?? null
   const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
   const lookup = target.workspaceId === activeWorkspaceId ? null : lookupLinkWorkspace(target.workspaceId)
-  // The workspace the open Library panel already shows was seen to exist;
-  // a failed list is no reason to refuse a link into it (it is not judged
-  // either way, only opened).
+  // One rule for every link when the workspace list has failed (CA 16 Dec
+  // 21:53Z): never switch. There is no exception for the workspace the open
+  // Library panel "shows" any more: its address can be stale, or be the
+  // unresolved address of a link whose list failed, so it proves nothing.
+  // A link to another address opens the list error with Retry
+  // (`showListFailureFor`); a link to the address already shown is opened
+  // again (its refresh) without switching, and the next list request judges
+  // it (below).
   const activePanel = useUiStore.getState().activePanel
   const shownWorkspaceId = activePanel?.id === 'library' ? activePanel.context?.workspaceId : undefined
   if (lookup?.status === 'failed' && target.workspaceId !== shownWorkspaceId) {
