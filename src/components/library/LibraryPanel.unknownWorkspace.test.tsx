@@ -428,6 +428,114 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
     expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
   })
 
+  // ROWS W-3b, W-3c and W-3d — added by the developer for CA ruling A (Discord
+  // msg 1582820042809024646), next to GLM's W-3, which they leave untouched.
+  // Oracle (ruling A, conditions 1 and 2; founder rule "only the active workspace"):
+  // (1) the failed-list state shows ONLY the error with Retry — never the
+  //     active workspace's listing, never any other workspace's content and
+  //     never a list of workspaces;
+  // (2) Retry runs the same wait again, then the normal rule: a known id
+  //     switches, an unknown id shows the not-found sentence exactly once.
+  type FreshEntry = Awaited<ReturnType<typeof freshApi.fetchLibraryEntries>>[number]
+  function fileEntry(name: string): FreshEntry {
+    return {
+      name,
+      path: name,
+      is_dir: false,
+      is_hidden: false,
+      size: 3,
+      modified_at: '2026-12-16T00:00:00Z',
+      mime: 'text/markdown',
+      is_text_editable: true,
+    } as FreshEntry
+  }
+
+  it('W-3b: a failed list during the wait shows only the error with Retry: no listing of the active workspace, no other workspace, no workspace list', async () => {
+    // Each workspace has a file of its own, so any listing would be visible.
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) =>
+      workspaceId === 'ws-1' ? [fileEntry('website-only.md')] : [fileEntry('marketing-only.md')],
+    )
+    const { container } = renderFreshDockedLibrary()
+    // Positive control: before the click the active workspace's file is listed.
+    await waitFor(() => expect(screen.getByText('website-only.md')).toBeInTheDocument())
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    // Nothing of any workspace is shown in that state: no file, no workspace
+    // crumb, no workspace names.
+    expect(container.textContent).not.toContain('website-only.md')
+    expect(container.textContent).not.toContain('marketing-only.md')
+    expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+    expect(container.textContent).not.toContain('Website API')
+    expect(container.textContent).not.toContain('Marketing')
+    // …and the unknown workspace was never listed.
+    expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+      'ws-ghost',
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  it('W-3c: Retry after a failed list runs the wait again; a known workspace then switches', async () => {
+    renderFreshDockedLibrary()
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+    })
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+    await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    // The next list request is held open, so the wait itself is visible.
+    let resolveRetry: (list: Workspace[]) => void = () => {}
+    vi.mocked(freshApi.fetchWorkspaces).mockImplementation(
+      () => new Promise<Workspace[]>((resolve) => { resolveRetry = resolve }),
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    })
+    // The wait again: no switch while the retried request runs.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    await act(async () => {
+      resolveRetry([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    })
+    // The normal rule: the known workspace becomes active.
+    await waitFor(() => expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-2'))
+  })
+
+  it('W-3d: Retry after a failed list runs the wait again; an unknown workspace then shows the not-found sentence exactly once', async () => {
+    const { container } = renderFreshDockedLibrary()
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+    await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+
+    vi.mocked(freshApi.fetchWorkspaces).mockResolvedValue([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    })
+
+    const sentence = 'This link points to workspace ws-ghost, which does not exist.'
+    await waitFor(() => expect(sentenceCount(container, sentence)).toBe(1))
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(screen.queryByTestId('library-workspaces-error')).toBeNull()
+  })
+
   // ROW W-4. Several clicks while the same request is pending: a ghost link,
   // then a known one. Oracle (ruling: last click wins): when the list
   // arrives ONLY the last click is applied — the known workspace is active
