@@ -141,11 +141,11 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
 	if !req.fromRedirect {
 		if accepted {
-			// Each kept hook is removed when its session's window ends.
-			al.watchStopDiscardWindow(req.SessionID, rootHook)
+			// Kept only while a fence is in flight; its landing removes it.
+			al.keepStopDiscardHookWhileStopping(req.SessionID, req.OnInputDiscarded)
 			for id := range res.Selected {
 				if id != req.SessionID {
-					al.watchStopDiscardWindow(id, al.noteStopDiscardHook(id, req.OnInputDiscarded))
+					al.keepStopDiscardHookWhileStopping(id, req.OnInputDiscarded)
 				}
 			}
 		} else {

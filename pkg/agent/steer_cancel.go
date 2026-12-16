@@ -290,6 +290,7 @@ func (al *AgentLoop) landSteeredStopReportAtCut(ctx context.Context, sessionID s
 	}
 	switch {
 	case mutateErr == nil:
+		al.endStopDiscardWindow(sessionID) // #1512: the stop landed
 		if stateErr := al.publishCurrentStoppedState(landedRecord); stateErr != nil {
 			return stateErr
 		}
@@ -768,6 +769,9 @@ func (c *SteerCanceller) reviveWithExecution(ctx context.Context, sessionID stri
 	})
 	if err != nil {
 		return 0, err
+	}
+	if revived {
+		c.endStopDiscardWindow(sessionID) // #1512: a revive ends the window
 	}
 	if revived && c.revivalStateWriter != nil {
 		if err := c.revivalStateWriter(ctx, sessionID, generation); err != nil {

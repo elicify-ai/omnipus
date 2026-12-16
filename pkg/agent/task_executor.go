@@ -497,9 +497,14 @@ func (te *TaskExecutor) transitionTaskLifecycle(sessionID string, state session.
 	if te.agentLoop != nil {
 		us = te.agentLoop.ResolveSessionStore(sessionID)
 	}
-	if err := session.TransitionSession(ls, us, sessionID, state, failedReason, note); err != nil {
+	err := session.TransitionSession(ls, us, sessionID, state, failedReason, note)
+	if err != nil {
 		logger.WarnCF("task_executor", "transitionTaskLifecycle: dual-store transition failed",
 			map[string]any{"session_id": sessionID, "state": string(state), "error": err.Error()})
+	}
+	if err == nil && te.agentLoop != nil && (state == session.LifecycleStopped || state == session.LifecycleCompleted || state == session.LifecycleFailed) {
+		// #1512: a stopped or terminal landing ends the stop window.
+		te.agentLoop.endStopDiscardWindow(sessionID)
 	}
 }
 
