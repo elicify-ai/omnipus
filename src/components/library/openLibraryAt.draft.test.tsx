@@ -40,7 +40,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
-import { fetchWorkspaces } from '@/lib/api'
+import { fetchWorkspaces, workspacesQueryKeys } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 
 const Y = { id: 'ws-Y', name: 'Beta' }
 const LINK_TARGET = { workspaceId: 'ws-Y', path: 'notes/plan.md' }
@@ -58,12 +59,22 @@ function switchToWorldY() {
   expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y')
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
   vi.mocked(fetchWorkspaces).mockResolvedValue([
     wsRow({ id: 'ws-X', name: 'Alpha' }),
     wsRow(Y),
   ])
+  // The notice names the workspace by the name the page already knows (the
+  // app's workspace list, the same cache the sidebar fills). A real page
+  // has loaded that list long before a link is clicked, so the test loads
+  // it too — from the mocked fetchWorkspaces — instead of leaving the name
+  // source empty (an empty source is the "unverified, name = id" edge).
+  appQueryClient.clear()
+  await appQueryClient.fetchQuery({
+    queryKey: workspacesQueryKeys.list({ status: 'all' }),
+    queryFn: () => fetchWorkspaces({ status: 'all' }),
+  })
   // Drafts are page-lifetime state; a fresh page (each test) starts with
   // none — without this reset one test's draft would leak into the next and
   // hollow out the empty-draft anchor.
@@ -78,6 +89,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  appQueryClient.clear()
   unregisterNavigate()
   unregisterNavigate = () => {}
   act(() => {
@@ -110,7 +122,10 @@ describe('openLibraryAt — the unsent draft survives a link switch (US-5, trap 
   // SC-003's byte-identity at the boundary (D-2 row 5): a large draft with
   // several files and picks comes back whole — nothing truncated, nothing
   // reordered by the switch.
-  it('a 10,000-character draft with 3 files and 2 picks survives whole (D-2 row 5)', () => {
+  // D-2 row 5 (CA ruling 16 Dec 11:33Z): the text and the files survive
+  // whole; the 2 staged Library picks are DROPPED, with the notice (FR-011,
+  // BS-22, same rule as T-I-25).
+  it('a 10,000-character draft with 3 files survives whole and its 2 picks are dropped with the notice (D-2 row 5)', () => {
     const big = 'x'.repeat(10_000)
     setDraftText(X_KEY, big)
     addDraftFiles(X_KEY, [
@@ -126,7 +141,10 @@ describe('openLibraryAt — the unsent draft survives a link switch (US-5, trap 
     const draft = getDraft(X_KEY)
     expect(draft.text).toBe(big)
     expect(draft.files).toHaveLength(3)
-    expect(draft.libraryPicks).toHaveLength(2)
+    expect(draft.libraryPicks).toHaveLength(0)
+    const toasts = useUiStore.getState().toasts
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0].message).toMatch(/removed/i)
   })
 
   // BS-20 / US-5 AS-2 / FR-010 (Q2 A, in force): exactly ONE notice,
