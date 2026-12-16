@@ -45,7 +45,7 @@ import { getDraft, hasDraftInput, openDraftKey } from '@/store/chat/drafts'
 import '@/store/chat'
 import { clearLibraryAttachments } from '@/lib/library-attachment'
 import { appNavigate } from '@/lib/appNavigate'
-import { lookupLinkWorkspace } from './useLibraryWorkspaceResolution'
+import { lookupLinkWorkspace, workspaceListInFlight } from './useLibraryWorkspaceResolution'
 
 /** A Library location: workspace id plus a non-empty workspace-relative path. */
 export interface LibraryOpenTarget { // not-wire-format: SPA-internal open request, built from generated frame/ref fields
@@ -71,12 +71,39 @@ export function outgoingPanelNeedsLeaveConfirmation(): boolean {
   return definition.beforeLeaveRequired?.() !== false
 }
 
+/** Counts link clicks, so a link waiting for the workspace list knows when a newer click replaced it. */
+let latestLinkClick = 0
+
 /**
  * Open the docked Library at `target`, through the leave gate. No-op while a
  * leave decision is pending. A target in another known workspace switches
  * the active workspace and chat to it first (see the header).
  */
 export function openLibraryAt(target: LibraryOpenTarget): void {
+  if (isLeaveDecisionPending()) return
+  const click = ++latestLinkClick
+  // #2082 wait rule (CA, 16 Dec 13:06Z, "wait, don't refuse"): a link to
+  // another workspace that cannot be judged yet because the workspace list
+  // is still loading waits for that request; nothing switches meanwhile.
+  // When it settles the link is judged as usual (known: switch; missing:
+  // the Library names it; failed: the list error). A newer link click
+  // supersedes a waiting one. With no request running, nothing is waited
+  // for and the link is judged now, as before.
+  const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
+  if (target.workspaceId !== activeWorkspaceId && lookupLinkWorkspace(target.workspaceId).status === 'unverified') {
+    const pendingList = workspaceListInFlight()
+    if (pendingList) {
+      void pendingList.then(() => {
+        if (click === latestLinkClick) openLibraryAtNow(target)
+      })
+      return
+    }
+  }
+  openLibraryAtNow(target)
+}
+
+/** The judgement and open of one link, once its workspace can be judged (or never will be). */
+function openLibraryAtNow(target: LibraryOpenTarget): void {
   if (isLeaveDecisionPending()) return
   const outgoing = useUiStore.getState().activePanel?.id ?? null
   const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId

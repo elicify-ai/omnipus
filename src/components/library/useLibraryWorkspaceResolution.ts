@@ -28,6 +28,8 @@ const LIBRARY_WORKSPACE_LIST_KEY = workspacesQueryKeys.list({ status: 'all' })
 /** The latest outcome of the Library's workspace list, for code outside React. */
 type ListOutcome = { status: 'loaded'; list: readonly Workspace[] } | { status: 'failed' }
 let lastOutcome: ListOutcome | null = null
+/** The workspace-list request now running, if any (see `workspaceListInFlight`). */
+let inFlightList: Promise<Workspace[]> | null = null
 
 export type LinkWorkspaceLookup =
   | { status: 'known'; name: string }
@@ -69,14 +71,39 @@ function completeWorkspaceList(): readonly Workspace[] | undefined {
  * after an earlier success keeps the earlier list.
  */
 async function fetchLibraryWorkspaceList({ signal }: { signal: AbortSignal }): Promise<Workspace[]> {
+  const request = fetchWorkspaces({ status: 'all', signal }).then(
+    (list) => {
+      if (Array.isArray(list)) lastOutcome = { status: 'loaded', list }
+      return list
+    },
+    (err: unknown) => {
+      if (lastOutcome?.status !== 'loaded') lastOutcome = { status: 'failed' }
+      throw err
+    },
+  )
+  inFlightList = request
   try {
-    const list = await fetchWorkspaces({ status: 'all', signal })
-    if (Array.isArray(list)) lastOutcome = { status: 'loaded', list }
-    return list
-  } catch (err) {
-    if (lastOutcome?.status !== 'loaded') lastOutcome = { status: 'failed' }
-    throw err
+    return await request
+  } finally {
+    if (inFlightList === request) inFlightList = null
   }
+}
+
+/**
+ * #2082 wait rule (CA, 16 Dec 13:06Z): a link clicked while the workspace
+ * list is still loading waits for THAT request instead of being judged
+ * blind. Returns a promise that settles when the running request settles,
+ * whatever its outcome, or null when no request is running. The outcome is
+ * not lost here: it is recorded in `lastOutcome` (read by
+ * `lookupLinkWorkspace`) and a failure is the list query's own error state,
+ * shown with Retry.
+ */
+export function workspaceListInFlight(): Promise<void> | null {
+  if (!inFlightList) return null
+  return inFlightList.then(
+    () => undefined,
+    () => undefined,
+  )
 }
 
 export type LibraryWorkspaceListState =
