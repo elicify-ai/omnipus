@@ -265,14 +265,27 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 	var notices []string
 	var wrongChat []string
 	wantChannel, wantChat := srcChannel, srcChat
-	al.asyncNotifier.registerObserver(func(ev AsyncNotifyEvent) {
-		mu.Lock()
-		notices = append(notices, ev.Content)
-		if ev.Channel != wantChannel || ev.ChatID != wantChat {
-			wrongChat = append(wrongChat, ev.Channel+":"+ev.ChatID)
+	// R5 F2: observe AT the bus, after AsyncNotifier.Notify published the notice
+	// (PublishInbound), not at the observer hook that runs before the publish.
+	// The notifier wraps the line in an inbound "system" message addressed to
+	// "<channel>:<chat>"; that is what reaches the owner's chat.
+	stopDrain := make(chan struct{})
+	t.Cleanup(func() { close(stopDrain) })
+	go func() {
+		for {
+			select {
+			case <-stopDrain:
+				return
+			case m := <-al.bus.InboundChan():
+				mu.Lock()
+				notices = append(notices, m.Content)
+				if m.Channel != "system" || m.ChatID != wantChannel+":"+wantChat {
+					wrongChat = append(wrongChat, m.Channel+"|"+m.ChatID)
+				}
+				mu.Unlock()
+			}
 		}
-		mu.Unlock()
-	})
+	}()
 	const tz = "America/Los_Angeles"
 	loc, lerr := time.LoadLocation(tz)
 	if lerr != nil {
