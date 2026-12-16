@@ -402,6 +402,8 @@ Reason style — cite, don't characterize:
 
 For each criterion, report what grounded your verdict — this is reporting, not a gate; an absent or unconvincing entry never overrides the met/unmet decision above. evidence_quote is the single clearest excerpt (a diff hunk, a machine-check line, a transcript passage, or something you read yourself); leave it "" if nothing was cleanly quotable. evidence_source and evidence_target name where that excerpt came from: source is one of "diff", "transcript", "machine_check", "file_read", "session_read"; target is the file path or session id. Where a criterion has more than one part, or you have more than one piece of grounding, also populate evidence: an array of one entry per part, each {"part": "<the clause it answers>", "source": "...", "target": "...", "quote": "..."}.
 
+Return one entry per id in the criteria list, except an id you could not see in full: leave it out.
+
 Return ONLY valid JSON, in this field order:
 {"criteria": [{"id": "<criterion-id>", "evidence_quote": "<exact evidence or \"\">", "evidence_source": "<diff|transcript|machine_check|file_read|session_read, or \"\">", "evidence_target": "<path or session id, or \"\">", "evidence": [{"part": "<clause>", "source": "<...>", "target": "<...>", "quote": "<...>"}], "met": <bool>, "reason": "<why>"}], "summary": "<one-line overall reason>", "met": <bool>}`
 
