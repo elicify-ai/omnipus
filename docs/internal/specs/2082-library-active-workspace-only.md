@@ -767,7 +767,8 @@ An **invalid path** is any path in the Library address (file or folder, at any d
 8. **Given** the message is shown and the person opens another folder or file, **Then** the message goes away (kept).
 9. **Given** an address that is not a Library route (`#/library/nope`, `#/workspaces/<id>/library/nope`), **Then** nothing in this story changes it: the generic app 404 stays. **DECIDED** (CA Q-C5 YES, 07:40Z 16 Dec); pinned by T-I-47 (section 19.5).
 10. **Given** a missing folder-like path (a last segment with no file extension, e.g. `notes/nope` or `gone/dir`), **When** the Library opens on it, **Then** the not-found message shows, never a silent listing; the direct parent exists gives the existing sentence and that parent's listing, the direct parent missing gives the second sentence and the nearest existing folder's listing (FR-024, FR-025).
-11. **Given** a missing path typed with a trailing slash (`nope/`), **Then** the rule of AS-5 applies to it as the code reads it (its "parent" is `nope`, which does not exist): the second sentence, naming `nope/`, and the nearest existing folder. An existing folder typed with a trailing slash (`notes/`) is OPEN (Q-C8, 19.6): no expected result is pinned.
+11. **Given** a missing path typed with a trailing slash (`nope/`), **Then** the path is trimmed first (one slash, once, FR-026) and FR-025 is applied to the trimmed path `nope`: its direct parent is the root, which exists, so the FIRST sentence shows, naming the trimmed path: `"nope" was not found. Showing the folder that would contain it.`, with the root listing. (DECIDED, CA 09:20Z 16 Dec: "TRIM FIRST, then apply FR-025 to the trimmed path"; OPEN-7 = A.)
+12. **Given** an EXISTING folder typed with one trailing slash (`notes/`), **When** the Library opens on it, **Then** it opens the folder `notes` exactly like `notes` (the listing of `notes` shows, no not-found banner); one trailing slash is trimmed, once, where the path is read (FR-026). **And** a path with two trailing slashes (`notes//`) loses only one: it is NOT read as `notes` (decided, CA 09:20Z, OPEN-8: it trims once to `notes/`, a banner shows, `notes` is NOT opened, no wording pinned).
 
 ### 19.3 BDD scenarios
 
@@ -817,9 +818,17 @@ Traces to: US-11 AS-10
 Given `notes` exists, `notes/gone` does not (listing 404). When the Library opens on `notes/gone/nope.md`. Then the banner shows `"notes/gone/nope.md" was not found. Showing the nearest folder that exists.` And the `notes` listing shows (not the root).
 Traces to: US-11 AS-5
 
-**BS-48 Missing path with a trailing slash** [Edge]
-Given `nope` does not exist. When the Library opens on `nope/`. Then the banner shows `"nope/" was not found. Showing the nearest folder that exists.` And the root listing shows. (An existing folder written `notes/` is OPEN, Q-C8: not pinned.)
+**BS-48 Missing path with a trailing slash: trim first, then the parent rule** [Edge]
+Given `nope` does not exist (the root exists). When the Library opens on `nope/`. Then the path is read as `nope` (one slash trimmed), the banner shows `"nope" was not found. Showing the folder that would contain it.` And the root listing shows. And the second sentence is NOT shown. (CA 09:20Z, OPEN-7 = A.)
 Traces to: US-11 AS-11
+
+**BS-49 An existing folder with one trailing slash opens like the folder** [Edge]
+Given the root holds `notes/` with `plan.md`. When the Library opens on `notes/` (`#/library?workspace=ws-1&path=notes/`). Then the listing of `notes` shows (`plan.md`). And no banner `library-deeplink-unresolved` shows. (Same result as `path=notes`, D-5 row 5.)
+Traces to: US-11 AS-12
+
+**BS-50 Only one trailing slash is trimmed, not two** [Edge]
+Given the root holds `notes/`. When the Library opens on `notes//`. Then the path is read as `notes/` (one slash trimmed once), no entry has that path, and the banner `library-deeplink-unresolved` shows; the Library does NOT open the folder `notes` as if `notes//` were `notes`. (No wording pinned: decided, CA 09:20Z, OPEN-8.)
+Traces to: US-11 AS-12
 
 ### 19.4 Tests (TDD plan addition) and requirements
 
@@ -837,9 +846,12 @@ Test names continue sections 10.1 and 10.2. The test author writes them failing 
 | T-I-45 | Integration | `LibraryExplorer addressed: no not-found claim while loading or after a 500 listing` | same (the in-flight case exists at `LibraryExplorer.test.tsx:1462-1470`; add the 500 case) | BS-42 |
 | T-I-46 | Integration | `LibraryExplorer addressed: the banner clears after opening another folder` (pins; exists at `LibraryExplorer.test.tsx:1408-1429`, re-run only) | `LibraryExplorer.test.tsx` | BS-43 |
 | T-I-47 | Integration | `app router: #/library/nope still renders the app 404` (DECIDED, CA Q-C5 YES: a permanent pin, not a placeholder) | `src/routes/_app/-library.test.tsx` new case, or the existing `-wu11-retired-routes.test.tsx` pattern at `:203-249` (GLM: `-library.notFoundRoute.test.tsx`) | BS-44 |
-| T-I-48 | Integration | `LibraryExplorer addressed: missing parent (direct parent absent) shows the second sentence and lists the nearest existing folder` (D-5 rows 4, 9, 10, 11; a mock with 404 for every missing ancestor, 200 for the existing ones) | `LibraryExplorer.address.test.tsx` new case (RED today) | BS-40, BS-46, BS-47, BS-48 |
+| T-I-48 | Integration | `LibraryExplorer addressed: missing parent (direct parent absent) shows the second sentence and lists the nearest existing folder` (D-5 rows 4, 9, 10 expect the second sentence. **Row 11 (`nope/`) is RE-AIMED 16 Dec (CA 09:20Z, OPEN-7 = A): trim first, then FR-025 on `nope`, parent = root exists, so it expects the FIRST sentence `"nope" was not found. Showing the folder that would contain it.` and the root listing, NOT the second sentence.** A mock with 404 for every missing ancestor, 200 for the existing ones) | `LibraryExplorer.address.test.tsx` new case (RED today) | BS-40, BS-46, BS-47, BS-48 |
 | T-I-49 | Integration | `LibraryExplorer addressed: missing folder-like path with an existing parent shows the first sentence and the parent's listing, never silently` (D-5 rows 2, 8; and the second sentence is NOT shown) | same (row 2 exists in GLM's it.each and is green; row 8 is new) | BS-45 |
 | T-I-50 | Integration | `/library route: workspace and path under a missing folder shows the second sentence` (real route, `path=gone/dir`) | `src/routes/_app/-library.invalidPath.test.tsx` new case (RED today) | BS-46 |
+| T-I-51 | Integration | `LibraryExplorer addressed: an existing folder with one trailing slash opens that folder, no banner` (D-5 row 12; asserts the `notes` listing and that `library-deeplink-unresolved` is absent, the same as row 5) | `LibraryExplorer.address.test.tsx` new case | BS-49 |
+| T-I-52 | Integration | `LibraryExplorer addressed: only one trailing slash is trimmed (notes// is not read as notes)` (D-5 row 13; asserts that the `notes` folder is NOT opened silently and that the banner shows; no wording pinned: DECIDED, CA 09:20Z, OPEN-8) | same | BS-50 |
+| T-I-53 | Integration | `LibraryExplorer addressed: an existing folder without a slash still opens (guard)` (D-5 row 5, `notes`, asserted together with row 12 in one it.each so that `notes` and `notes/` give the same listing and no banner; guards against the trim breaking the plain path) | same | BS-41, BS-49 |
 | T-E-05 | E2E (CI-only, Fly UAT gateway, one targeted file) | `library-active-workspace: invalid path on #/library and #/panel/library shows the not-found banner; root is never shown silently` | `tests/e2e/library-active-workspace.spec.ts` new case | BS-37, BS-38 |
 
 **D-5 Invalid-path dataset** (T-I-44; workspace `ws-1`, root holds `notes/` with `plan.md` and `.secret.md`)
@@ -856,8 +868,9 @@ Test names continue sections 10.1 and 10.2. The test author writes them failing 
 | 8 | `notes/nope` (missing folder-like path, direct parent `notes` exists) | first sentence naming `notes/nope`; `notes` listing |
 | 9 | `gone/dir` (missing folder-like path, direct parent `gone` missing, 404) | second sentence naming `gone/dir`; root listing; no `library-entries-error` |
 | 10 | `notes/gone/nope.md` (`notes` exists, `notes/gone` 404) | second sentence naming the whole path; `notes` listing (nearest existing ancestor, not the root) |
-| 11 | `nope/` (missing, trailing slash; the code reads its parent as `nope`, which is missing) | second sentence naming `nope/`; root listing; no `library-entries-error` |
-| 12 | `notes/` (EXISTING folder, trailing slash) | OPEN (Q-C8): no expected result, no test. Today [I] it shows `"notes/" was not found...` for a folder that exists |
+| 11 | `nope/` (missing, one trailing slash; trim first, the path is read as `nope`, direct parent = root, which exists) | FIRST sentence naming the trimmed path: `"nope" was not found. Showing the folder that would contain it.`; root listing; no second sentence; no `library-entries-error` (CA 09:20Z, OPEN-7 = A; was: second sentence naming `nope/`) |
+| 12 | `notes/` (EXISTING folder, one trailing slash) | **DECIDED (CA Q-C8 YES, 08:32Z 16 Dec):** the folder `notes` opens, its listing shows (`plan.md`), no banner, the same as row 5. Expected RED on today's code (inferred, not run): `parentDirOf('notes/')` is `notes`, no entry has the path `notes/`, so `"notes/" was not found...` shows for a folder that exists |
+| 13 | `notes//` (two trailing slashes) | trimmed once to `notes/` (not a valid folder name, matches no entry): a not-found banner shows and `notes` is NOT opened. No wording is pinned (DECIDED, CA 09:20Z, OPEN-8). Likely green today (inferred, not run) |
 
 Functional requirements and success criteria (continuing 12):
 
@@ -870,10 +883,12 @@ Functional requirements and success criteria (continuing 12):
 | FR-024 | A missing folder-like path (a last segment with no file extension, such as `nope`, `notes/nope`, `gone/dir`) MUST show the not-found message exactly like a missing file; it MUST NOT show a listing with no message. The code has no extension test: a path that matches no listing entry is handled the same whatever its shape [V `LibraryExplorer.tsx:528-560`], so this requirement pins that and the missing-parent case below. |
 | FR-025 | The wording follows the direct parent: when the direct parent folder of the missing path exists, the sentence stays `"<path>" was not found. Showing the folder that would contain it.` and that parent is listed; when the direct parent does not exist, the Library MUST list the nearest existing folder (nearest existing ancestor, the workspace root at the least) and MUST show `"<path>" was not found. Showing the nearest folder that exists.` Founder-facing text is the CA's wording (Q-C7, 07:40Z 16 Dec). |
 
+| FR-026 | **One trailing slash is trimmed, once, at the single place where the Library reads the path** (CA Q-C8 YES, 08:32Z 16 Dec): an existing folder typed `notes/` opens the existing folder `notes` (its listing shows, no not-found banner); a missing `nope/` gets the not-found banner with the parent rule of FR-025 (D-5 row 11 stays); `notes//` loses one slash only. Not in every caller. Code location (read at head `98f112e5ef`): the `path` field of the `address` prop (`LibraryExplorer.tsx:135`) is read at `:298` (`internalSelectedPath` initial value), `:301` (`selectedPath = addressed ? address?.path ?? null : ...`) and `:316` (initial `browsedDir`, `address?.path ? parentDirOf(address.path) : ...`); `parentDirOf` is `:230-233` and does not trim. The requirement is one read of `address?.path` with the trim applied there, so that `selectedPath`, `selectedDir` (`:388`), the entry match (`:492`, `:543`) and the banner all see the same value; `parentDirOf` itself is NOT changed, and no other caller trims. The `:596` comparison (`address?.path` against the next path, to skip a no-op navigation) reads the raw prop and is not a read of the path for display; whether it needs the same value is the implementer's check. |
+
 | ID | Success criterion |
 |---|---|
 | SC-007 | For every row of D-5, the rendered Library shows exactly the expected result (T-I-44), and T-I-43 fails on base `f3b441f55` and passes after the fix. |
-| SC-009 | For every row of D-5 except row 12, the rendered Library shows exactly the expected sentence and listing (T-I-44, T-I-48 to 50); T-I-48 and T-I-50 fail on the current product code and pass after the fix. |
+| SC-009 | For every row of D-5 except the wording of row 13 (no wording pinned, decided), the rendered Library shows exactly the expected sentence and listing (T-I-44, T-I-48 to 53); T-I-48 (rows 4, 9, 10), T-I-50 and T-I-51 fail on the current product code (T-I-51 inferred, not run) and pass after the fix; T-I-48 row 11 is also RED today because the current code gives the second sentence naming `nope/` (inferred, not run). |
 | SC-008 | On the Fly UAT gateway, T-E-05 shows the banner on `#/library?workspace=<id>&path=nope` and `#/panel/library?path=nope`; the screenshot carries the address bar (validator condition). |
 
 Traceability (continuing the matrix):
@@ -886,8 +901,11 @@ Traceability (continuing the matrix):
 | FR-023 | US-11 | none by design (a diff property) | SC-004, run by the checker lane |
 | FR-024 | US-11 | BS-45, BS-46, BS-48 | T-I-44, T-I-48, T-I-49 |
 | FR-025 | US-11 | BS-40, BS-45, BS-46, BS-47, BS-48 | T-I-43, T-I-48 to 50 |
+| FR-026 | US-11 | BS-41, BS-48, BS-49, BS-50 | T-I-44, T-I-48, T-I-51, T-I-52, T-I-53 |
 
-BS-44 and T-I-47 pin the decided out-of-scope ruling (CA Q-C5 YES; no requirement; they trace to US-11 AS-9). Addendum counts (amended 16 Dec): 1 story; 11 acceptance scenarios; 12 BDD scenarios (BS-37 to BS-48); 14 tests (13 integration T-I-38 to T-I-50, 1 e2e CI-only; no unit test: the text is inside the component and a unit would need a new extracted function, which this story does not ask for); 1 dataset (D-5, 12 rows, row 12 OPEN); 6 FR (FR-020 to FR-025); 3 SC (SC-007 to SC-009).
+BS-44 and T-I-47 pin the decided out-of-scope ruling (CA Q-C5 YES; no requirement; they trace to US-11 AS-9). Addendum counts (amended 16 Dec): 1 story; 12 acceptance scenarios; 14 BDD scenarios (BS-37 to BS-50); 17 tests (16 integration T-I-38 to T-I-53, 1 e2e CI-only; no unit test and no exported helper: DECIDED, CA 09:20Z, OPEN-9); 1 dataset (D-5, 13 rows, none OPEN); 7 FR (FR-020 to FR-026); 3 SC (SC-007 to SC-009). (Amended 16 Dec, Q-C8/Q-C9: AS-12, BS-49/50, T-I-51/52, D-5 row 13, FR-026; 09:20Z: T-I-53 guard, row 11 re-aimed.)
+
+**Existing GLM tests that stay valid after this amendment (list from this spec, inferred: the GLM files were not re-read by this lane):** T-I-38, T-I-39, T-I-42, T-I-44 for rows 1 to 10 (none uses a trailing slash), T-I-45, T-I-46, T-I-47; T-I-43, T-I-48 (rows 4, 9, 10), T-I-49 and T-I-50 keep the status they already had (Q-C7); the original pre-existing tests of section 3.2. **Needing a new GLM run 5:** T-I-48 row 11 (re-aimed to the first sentence naming `nope`), T-I-51 (row 12, RED expected today, inferred, not run), T-I-52 (row 13, no wording pinned), T-I-53 (the `notes` no-slash guard). Coverage of the four addresses together: `notes` = T-I-53 (and T-I-44 row 5), `notes/` = T-I-51, `nope/` = T-I-48 row 11, `notes//` = T-I-52.
 
 ### 19.5 Out of scope (with reasons)
 
@@ -904,8 +922,8 @@ BS-44 and T-I-47 pin the decided out-of-scope ruling (CA Q-C5 YES; no requiremen
 - **Q-C5 DECIDED, YES (CA, 07:40Z 16 Dec 2026).** `#/library/nope` and `/workspaces/<id>/library/nope` stay the generic app 404; they are not Library routes. Pinned by T-I-47 (BS-44).
 - **Q-C6 DECIDED, NO (CA, 07:40Z 16 Dec 2026).** The chat link `?panel=library` keeps dropping `path`; not part of #1157.
 - **Q-C7 DECIDED (CA, 07:40Z 16 Dec 2026).** For a missing path whose direct parent also does not exist (e.g. `gone/dir/x.md`) the Library lists the nearest existing folder and shows the second sentence `"<path>" was not found. Showing the nearest folder that exists.`; when the direct parent exists, the existing sentence `"<path>" was not found. Showing the folder that would contain it.` (`LibraryExplorer.tsx:558`) stays unchanged (FR-025). Reading note: the CA's words "a SECOND sentence" are taken as a second variant of the one banner (the whole text above replaces the first sentence's tail), not as two sentences in one banner; confirm in Q-C9.
-- **Q-C8 (new, for the CA).** A path with a trailing slash. The code does not trim it: `parentDirOf('notes/')` is `notes` [V `LibraryExplorer.tsx:230-233`], so for an EXISTING folder written `notes/` the listing of `notes` loads, no entry has path `notes/`, and the banner `"notes/" was not found` shows for a folder that exists [I; not run]. Options: A) leave as is (it is an unusual address); B) trim one trailing slash before matching so `notes/` opens `notes` like `notes`. Recommendation: B, one small change, but it is a behaviour the CA owns. D-5 row 12 pins nothing until answered.
-- **Q-C9 (new, for the CA, minor).** Confirm the reading of "second sentence" in Q-C7 (one banner, two variants).
+- **Q-C8 DECIDED, YES (CA, 08:32Z 16 Dec 2026).** Trim ONE trailing slash, once, at the point where the path is read (not in every caller). An existing folder typed `notes/` opens the existing folder `notes` (listing shown, no not-found banner); a missing `nope/` gets the not-found banner with the same parent rule as FR-025 (D-5 row 11 stays as is). Recorded as FR-026, AS-12, BS-49/50, D-5 rows 12 and 13, T-I-51/52. (Earlier text, replaced: code did not trim, `parentDirOf('notes/')` is `notes` [V `:230-233`], so the banner `"notes/" was not found` showed for a folder that exists [I; not run].)
+- **Q-C9 DECIDED, YES (CA, 08:32Z 16 Dec 2026).** The "second sentence" of Q-C7 is a second WORDING of the one existing banner: same component (`LibraryErrorBanner`), same place (`library-deeplink-unresolved`), same style, chosen by whether the direct parent exists. No new component. This confirms the reading used in FR-025; the reading note of Q-C7 is now closed.
 
 ### 19.7 Open items
 
@@ -913,7 +931,10 @@ BS-44 and T-I-47 pin the decided out-of-scope ruling (CA Q-C5 YES; no requiremen
 - OPEN-2: `#/library?workspace=<id>&path=nope` and `#/panel/library?path=nope` were never opened by a tester on a live build; T-E-05 does that.
 - OPEN-3: that the listing of a missing directory answers 404 (G-2) is inferred from `mapLibraryErr`; T-I-43 uses an assumed 404; the test author checks the real handler.
 - OPEN-4: US-2 must be built first for T-I-40 and T-I-41 (no workspace in the address).
-- OPEN-5: Q-C8 (trailing slash on an existing folder) and Q-C9 (reading of "second sentence"), 19.6.
+- OPEN-5: CLOSED 16 Dec (Q-C8 YES and Q-C9 YES, 19.6).
+- OPEN-7: DECIDED (CA 09:20Z 16 Dec, option A): "TRIM FIRST, then apply FR-025 to the trimmed path". `nope/` reads as `nope`, parent = root (exists), so D-5 row 11, BS-48, AS-11 and T-I-48 row 11 expect the FIRST sentence naming `nope`.
+- OPEN-8: DECIDED (CA 09:20Z 16 Dec): `notes//` trims once to `notes/` (not a valid folder name); assert only that a banner shows and `notes` is NOT opened, no wording pinned (BS-50, T-I-52).
+- OPEN-9: DECIDED (CA 09:20Z 16 Dec): integration rows only, no exported helper, no T-U-10. The four addresses are covered by T-I-53 (`notes`), T-I-51 (`notes/`), T-I-48 row 11 (`nope/`), T-I-52 (`notes//`).
 - OPEN-6: the CA's suspected cause of "two of four" (message null when `deepLinkIsFolder`) is NOT confirmed by the code, see 19.8.
 
 ### 19.8 Amendment of 16 Dec 2026 (CA answers) and one finding
@@ -922,6 +943,6 @@ Amended by Claude Sonnet 5.5 (lane: #2082 spec amendment #1157) from the CA's an
 
 **The CA's suspected cause, checked against the code.** The CA said the message is null when `deepLinkIsFolder` is true, so a missing folder-like path shows a listing with no message. The code: `deepLinkMessage = !deepLinkUnresolved || deepLinkIsFolder ? null : ...` [V `LibraryExplorer.tsx:554-558`], but `deepLinkIsFolder = deepLinkUnresolved && selectedPath !== null && sortedEntries.some((e) => e.is_dir && e.path === selectedPath)` [V `:542-543`]: it is true only when the listing CONTAINS a directory entry with that exact path, i.e. the folder exists (the D-36 rule, comment `:536-541`). For a missing folder-like path with an existing parent, no entry matches, `deepLinkIsFolder` is false and the message shows. GLM's D-5 row 2 (`nope`) passes on today's code, which agrees (GLM report, `address-t-i-38-43-44-45.run3.log`; read from the report, not re-run by this lane). So the lines 553-555 are not a cause of a silent listing. 🔶 Inferred (medium-high): the silent or wrong cases are, instead, (a) no workspace in the address (G-1, `:531`), (b) a missing parent, which gave `Could not load this folder.` (G-2), and (c) a trailing slash (Q-C8). FR-024 is added as asked; it is a pin for the existing-parent case (green today) and RED only for the missing-parent case (T-I-48).
 
-**"Folder-like", defined from the code.** The code has no folder-like test: no file-extension check exists; the only name test is the dot-prefix (hidden file) test [V `:551`]. A path is either a file entry match (`!e.is_dir`, `:492`), a directory entry match (`:543`), or no match (the not-found branch). So "folder-like" in this spec is a naming aid for rows only: a last segment without an extension. A trailing slash is NOT treated as a folder marker: it stays part of `selectedPath`, and `parentDirOf` cuts at the last `/` [V `:230-233`], so `nope/` has parent `nope`. Hence D-5 rows 11 and 12 and Q-C8.
+**"Folder-like", defined from the code.** The code has no folder-like test: no file-extension check exists; the only name test is the dot-prefix (hidden file) test [V `:551`]. A path is either a file entry match (`!e.is_dir`, `:492`), a directory entry match (`:543`), or no match (the not-found branch). So "folder-like" in this spec is a naming aid for rows only: a last segment without an extension. A trailing slash is NOT treated as a folder marker: it stays part of `selectedPath`, and `parentDirOf` cuts at the last `/` [V `:230-233`], so before the Q-C8 decision `nope/` had parent `nope`; since the decision the trim comes first and `nope/` reads as `nope` (parent = root). Hence D-5 rows 11 and 12 and Q-C8.
 
 **Code note for the implementer (not a requirement on how).** Today the claim needs `selectedDir === browsedDir` and a loaded listing [V `:528-535`]; the second sentence needs the Library to walk up to the nearest ancestor whose listing loads. That is a change in the component (not in the server: FR-017 holds) and the existing "no claim while loading or after a 5xx" rule (BS-42) must still hold: only a 404-class answer for a missing folder may lead to the walk-up, not a 5xx or a network error [I].

@@ -524,6 +524,39 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
 
+  // T-I-51 (BS-49; D-5 row 12; FR-026; AS-12; NEW in the amendment of 16 Dec,
+  // CA Q-C8 YES): an EXISTING folder typed with ONE trailing slash (`notes/`)
+  // opens the existing folder `notes` exactly like `notes` — the notes
+  // listing shows and NO not-found banner shows (BS-49; "same result as
+  // path=notes, D-5 row 5"). FR-026: one trailing slash is trimmed, once, at
+  // the single place where the path is read, so the entry match, the browsed
+  // folder and the banner all see the same value `notes`.
+  // RED today (D-5 row 12's Expected, "inferred, not run" there): nothing
+  // trims, so `parentDirOf('notes/')` is `notes` — the browsed folder is
+  // right — but `selectedPath` stays `notes/`, no entry has that exact path,
+  // and the banner `"notes/" was not found…` shows for a folder that EXISTS.
+  // The listing rows and the banner derive from the same settled listing
+  // state, so they render in the same commit and the row wait below cannot
+  // miss the banner.
+  it('an existing folder with one trailing slash opens that folder, no banner (T-I-51, BS-49)', async () => {
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
+      if (wsId !== 'ws-1') return []
+      const all = !folder ? d5Root : folder === 'notes' ? d5Notes : []
+      return includeHidden ? all : all.filter((e) => !e.is_hidden)
+    })
+
+    renderAddressed({ workspaceId: 'ws-1', path: 'notes/' })
+
+    // BS-49: the listing OF `notes` shows — `plan.md` is on screen.
+    await waitFor(() => expect(screen.getByTestId('library-row-notes/plan.md')).toBeInTheDocument())
+    // D-5 row 12: the FOLDER `notes` opened — the root listing (whose row for
+    // the notes dir entry is `library-row-notes`) is not the answer.
+    expect(screen.queryByTestId('library-row-notes')).not.toBeInTheDocument()
+    // BS-49 And-clause / FR-026: NO not-found banner — `notes/` must be read
+    // as the existing folder `notes`, never claimed missing.
+    expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
+  })
+
   // T-I-45 (BS-42): a 500 on the listing is NOT a verdict about the path.
   // The existing folder-failure rule is kept — `library-entries-error` with
   // Retry shows, and no not-found claim is made. (The in-flight half of
