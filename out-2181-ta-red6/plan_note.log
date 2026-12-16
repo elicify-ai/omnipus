@@ -1,0 +1,16 @@
+=== RUN   TestExecutePlanNote_NoInventedQueue
+=== RUN   TestExecutePlanNote_NoInventedQueue/row_1_free_slots:_approval_note_claims_no_queue
+2026/12/10 21:52:39 INFO task: planning-status migration: completed tasks_remapped=0
+    plan_note_2181_test.go:132: note after approving a draft plan = "approved; queued behind cap — the engine promotes it to running under the global concurrency cap when a slot is available" — it claims "queued behind cap" although nothing reports a queue; FR-013 / US-5 AS-1 forbid inventing a queue claim the plan engine never reported
+=== RUN   TestExecutePlanNote_NoInventedQueue/row_2_real_queue_position:_note_names_the_position
+    plan_note_2181_test.go:145: BLOCKED: the plan engine reports no queue position for execute_plan to name (required by spec US-5 AS-2 / FR-013 second clause / BDD outline row "real queue position 2"); the reporting mechanism must exist before this row can pin the note
+=== RUN   TestExecutePlanNote_NoInventedQueue/row_3_already_approved:_note_claims_no_queue
+2026/12/10 21:52:39 INFO task: planning-status migration: completed tasks_remapped=0
+    plan_note_2181_test.go:159: note on re-executing an approved plan = "already approved; queued behind cap — the engine promotes it to running when a slot frees" — it claims "queued behind cap"; FR-013 / US-5 AS-3 forbid a queue claim on the already-approved path
+--- FAIL: TestExecutePlanNote_NoInventedQueue (0.00s)
+    --- FAIL: TestExecutePlanNote_NoInventedQueue/row_1_free_slots:_approval_note_claims_no_queue (0.00s)
+    --- FAIL: TestExecutePlanNote_NoInventedQueue/row_2_real_queue_position:_note_names_the_position (0.00s)
+    --- FAIL: TestExecutePlanNote_NoInventedQueue/row_3_already_approved:_note_claims_no_queue (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/tools	0.034s
+FAIL

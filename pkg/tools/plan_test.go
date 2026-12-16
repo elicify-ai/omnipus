@@ -711,7 +711,17 @@ func TestPlanExecuteTool_AlreadyRunning_Idempotent(t *testing.T) {
 }
 
 // TestPlanExecuteTool_AlreadyApproved_Idempotent proves execute_plan on an
-// already-approved plan reports the queue note without re-approving.
+// already-approved plan reports an idempotent success note that says the
+// plan is already approved and invents no queue (FR-013: execute_plan MUST
+// NOT claim a queue unless the plan engine reports one).
+//
+// REAIM-B7 (16 Dec 2026, lead order): the committed text assertion required
+// "queued behind cap" — the invented queue claim FR-013 forbids; it pinned
+// the defect the rule removes. The oracle is FR-013 + US-5 AS-3, never the
+// implementation: the note must say the plan is already approved and must
+// NOT claim a queue the engine never reported. Red on release (the release
+// note still claims "queued behind cap"), green on the B7 change. The
+// idempotence assertions are unchanged.
 func TestPlanExecuteTool_AlreadyApproved_Idempotent(t *testing.T) {
 	t.Parallel()
 	planStore, taskStore := newPlanAndTaskStores(t)
@@ -727,8 +737,13 @@ func TestPlanExecuteTool_AlreadyApproved_Idempotent(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("expected idempotent success, got error: %s", res.ForLLM)
 	}
-	if !strings.Contains(res.ForLLM, "queued behind cap") {
-		t.Errorf("unexpected result: %s", res.ForLLM)
+	if !strings.Contains(strings.ToLower(res.ForLLM), "already approved") {
+		t.Errorf("note on re-executing an approved plan = %q, want it to say the plan is already "+
+			"approved (US-5 AS-3)", res.ForLLM)
+	}
+	if strings.Contains(strings.ToLower(res.ForLLM), "queued behind cap") {
+		t.Errorf("note on re-executing an approved plan = %q — it claims \"queued behind cap\"; "+
+			"FR-013 forbids claiming a queue the plan engine never reported (US-5 AS-3)", res.ForLLM)
 	}
 }
 

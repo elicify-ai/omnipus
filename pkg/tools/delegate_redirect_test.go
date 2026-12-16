@@ -14,7 +14,8 @@
 //	stopped  → the redirect is the resume: the reviver revives the SAME
 //	           conversation and generation with the instruction as newest input;
 //	done/failed → non-error, nothing started, pointing at action="resume";
-//	3P       → named not_steerable, pointing at stop_all/resume.
+//	3P       → named not_steerable, pointing at resume (stop_all advice
+//	           removed — CA Q3 B ruling 17:29Z / 20:18Z exact-text ruling).
 package tools
 
 import (
@@ -197,7 +198,12 @@ func TestDelegateTool_Redirect_FinishedChild_IsNonErrorPointingAtResume(t *testi
 
 // TestDelegateTool_Redirect_3PChild_NotSteerable pins the 3P row: an external
 // command-line child has no steerable live turn to replace — a named
-// not_steerable error pointing at stop_all/resume, with nothing delivered.
+// not_steerable error pointing at resume, with nothing delivered.
+// Re-aimed 2026-12-10 by lead authorisation (R2): CA Q3 option B ruling
+// 17:29Z (coord decisions/2026-12-10-ca-2181-brief-and-1979-combine.md) and
+// the CA 20:18Z ruling relayed by team-lead — the stop_all advice here is
+// removed, so the refusal must NOT point at stop_all. Only this pinned
+// string changed; every other assertion in this test is unchanged.
 func TestDelegateTool_Redirect_3PChild_NotSteerable(t *testing.T) {
 	tool, lc, _, _ := newADR053TestTool(t)
 	sink := &fakeRedirecterSink{}
@@ -214,10 +220,12 @@ func TestDelegateTool_Redirect_3PChild_NotSteerable(t *testing.T) {
 	if !strings.Contains(result.ForLLM, "not_steerable") {
 		t.Errorf("the refusal must be the named not_steerable result, got: %s", result.ForLLM)
 	}
-	for _, verb := range []string{"stop_all", "resume"} {
-		if !strings.Contains(result.ForLLM, verb) {
-			t.Errorf("the not_steerable refusal must point at %q, got: %s", verb, result.ForLLM)
-		}
+	if !strings.Contains(result.ForLLM, "resume") {
+		t.Errorf("the not_steerable refusal must point at \"resume\", got: %s", result.ForLLM)
+	}
+	if strings.Contains(result.ForLLM, "stop_all") {
+		t.Errorf("the not_steerable refusal must not point at stop_all — the CA Q3 B ruling removed "+
+			"the stop_all advice: %s", result.ForLLM)
 	}
 	sink.mu.Lock()
 	called, queued := sink.redirectCalled, len(sink.queued)

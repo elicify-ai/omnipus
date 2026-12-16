@@ -1,0 +1,6 @@
+=== RUN   TestDelegateTool_Redirect_3PChild_NotSteerable
+    delegate_redirect_test.go:227: the not_steerable refusal must not point at stop_all — the CA Q3 B ruling removed the stop_all advice: delegate: redirect: not_steerable: external command-line session child-redirect-3p runs on an external CLI (claude-code/codex/opencode) with no steerable live turn to replace; action="steer" instructs one with a CLI run in flight, action="stop_all" stops it, and action="resume" continues a stopped or finished one whose CLI conversation this gateway still retains, or runs one that never started its CLI for the first time (otherwise start a new delegation)
+--- FAIL: TestDelegateTool_Redirect_3PChild_NotSteerable (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/tools	0.029s
+FAIL
