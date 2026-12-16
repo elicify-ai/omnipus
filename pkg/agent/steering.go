@@ -956,6 +956,15 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 	if err := store.AddMessage(sessionID, "user", instruction); err != nil {
 		return fmt.Errorf("record the new instruction for %q in the model history: %w", sessionID, err)
 	}
+	// #1231: a person's message into a stopped helper's chat is already in
+	// the transcript — the chat send persists it (with its client id) before
+	// this revive runs. Appending it again stored one message twice. When the
+	// newest transcript entry is that same user text, it is the entry the
+	// revived turn reads; nothing more is written or published. The model
+	// history write above still lands: the chat send does not make it.
+	if !asRedirect && transcriptEndsWithUserText(store, sessionID, instruction) {
+		return nil
+	}
 	entryID := sessionID + "-instruction-" + uuid.NewString()
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
@@ -2553,4 +2562,27 @@ func (al *AgentLoop) awaitTurnUnregistered(ctx context.Context, sessionID string
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
+}
+
+// transcriptEndsWithUserText reports whether the newest transcript entry of
+// sessionID is a user entry whose text is instruction and that is not itself a
+// revive instruction (#1231): the chat send already stored the person's
+// message, so the revive must not store it again. A transcript that cannot be
+// read answers false, so the instruction is appended as before (the revived
+// turn must never start without it).
+func transcriptEndsWithUserText(store *session.UnifiedStore, sessionID, instruction string) bool {
+	entries, err := store.ReadTranscript(sessionID)
+	if err != nil {
+		logger.WarnCF("agent", "#1231: could not read the transcript before recording a revive instruction; appending it",
+			map[string]any{"session_id": sessionID, "error": err.Error()})
+		return false
+	}
+	if len(entries) == 0 {
+		return false
+	}
+	last := entries[len(entries)-1]
+	if last.Role != "user" || strings.TrimSpace(last.Content) != strings.TrimSpace(instruction) {
+		return false
+	}
+	return !strings.Contains(last.ID, "-instruction-") && !strings.HasPrefix(last.ID, "redirect-")
 }
