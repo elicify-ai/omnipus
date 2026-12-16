@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -89,38 +90,117 @@ type stopDiscardHookKey struct {
 	sessionID string
 }
 
+// stopDiscardHookEntry is one Stop's kept hook; token tells a later Stop's
+// entry for the same session apart, so a window's cleanup never removes it.
+type stopDiscardHookEntry struct {
+	notify func(DiscardedInput)
+	token  uint64
+}
+
 var (
-	stopDiscardHooksMu sync.Mutex
+	stopDiscardHooksMu  sync.Mutex
+	stopDiscardHooksSeq uint64 // last token handed out; guarded by stopDiscardHooksMu
 	// stopDiscardHooks holds the OnInputDiscarded hook of the latest Stop of
-	// each session, for input that arrives while that Stop is in flight. An
-	// entry is removed when its session is read without a fence in flight.
-	stopDiscardHooks = map[stopDiscardHookKey]func(DiscardedInput){}
+	// each session, only while that Stop winds the session down. The entry is
+	// removed when the window ends (watchStopDiscardWindow): the stop has
+	// landed (no fence in flight and no live turn), the record is gone
+	// (deleted), or the Stop was refused; a revive happens only after the
+	// stop landed. A bound on the watch keeps the map from growing even if a
+	// stop never lands.
+	stopDiscardHooks = map[stopDiscardHookKey]stopDiscardHookEntry{}
 )
 
+// stopDiscardWindowPoll is how often watchStopDiscardWindow re-reads the
+// session; a var so tests can shrink it.
+var stopDiscardWindowPoll = 25 * time.Millisecond
+
 // noteStopDiscardHook keeps notify (may be nil) as sessionID's latest Stop
-// hook for #1512 drops.
-func (al *AgentLoop) noteStopDiscardHook(sessionID string, notify func(DiscardedInput)) {
+// hook for #1512 drops and returns the entry's token (0: nothing kept).
+func (al *AgentLoop) noteStopDiscardHook(sessionID string, notify func(DiscardedInput)) uint64 {
 	sessionID = strings.TrimSpace(sessionID)
 	if al == nil || sessionID == "" {
-		return
+		return 0
 	}
 	stopDiscardHooksMu.Lock()
 	defer stopDiscardHooksMu.Unlock()
-	stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: sessionID}] = notify
+	stopDiscardHooksSeq++
+	stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: sessionID}] = stopDiscardHookEntry{notify: notify, token: stopDiscardHooksSeq}
+	return stopDiscardHooksSeq
 }
 
 // stopDiscardHook returns sessionID's latest Stop hook (nil when none).
 func (al *AgentLoop) stopDiscardHook(sessionID string) func(DiscardedInput) {
 	stopDiscardHooksMu.Lock()
 	defer stopDiscardHooksMu.Unlock()
-	return stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}]
+	return stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}].notify
 }
 
-// forgetStopDiscardHook drops sessionID's kept Stop hook.
-func (al *AgentLoop) forgetStopDiscardHook(sessionID string) {
+// stopDiscardHookHeld reports whether a Stop hook entry is kept for
+// sessionID. Internal observation point for tests: after the stop has landed
+// it is false.
+func (al *AgentLoop) stopDiscardHookHeld(sessionID string) bool {
 	stopDiscardHooksMu.Lock()
 	defer stopDiscardHooksMu.Unlock()
-	delete(stopDiscardHooks, stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)})
+	_, ok := stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}]
+	return ok
+}
+
+// forgetStopDiscardHook removes sessionID's kept hook if it is still the
+// entry token named; a newer Stop's entry is left alone.
+func (al *AgentLoop) forgetStopDiscardHook(sessionID string, token uint64) {
+	key := stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	if entry, ok := stopDiscardHooks[key]; ok && entry.token == token {
+		delete(stopDiscardHooks, key)
+	}
+}
+
+// stopDiscardWindowOpen reports whether a Stop is still winding sessionID
+// down: its lifecycle record carries an in-flight stop fence, or the stopped
+// generation's turn is still registered. stoppedGen is the record's
+// generation when the Stop was accepted (-1: the session has no record, so
+// only the live turn counts). A revive mints a new generation, so its new
+// turn does not hold the window open; a record that is gone (deleted) or
+// unreadable closes it.
+func (al *AgentLoop) stopDiscardWindowOpen(sessionID string, stoppedGen int) bool {
+	live := al.liveTurnForSession(sessionID) != nil
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil || stoppedGen < 0 {
+		return live
+	}
+	rec, err := lifecycle.Load(sessionID)
+	if err != nil || rec == nil {
+		return false
+	}
+	if lifecycleInFlightStopFence(rec) {
+		return true
+	}
+	return live && rec.Generation == stoppedGen
+}
+
+// watchStopDiscardWindow removes the Stop hook entry token of sessionID once
+// the window ends (stopDiscardWindowOpen is false), and at the latest when
+// the Stop's own escalation is over (hard abort, detach and the settle
+// margin), so no entry outlives its Stop.
+func (al *AgentLoop) watchStopDiscardWindow(sessionID string, token uint64) {
+	if token == 0 {
+		return
+	}
+	deadline := time.Now().Add(cancelHardAbortDelay + cancelDetachDelay + stopSettleMargin)
+	poll := stopDiscardWindowPoll
+	stoppedGen := -1
+	if lifecycle := al.GetSessionLifecycleStore(); lifecycle != nil {
+		if rec, err := lifecycle.Load(sessionID); err == nil && rec != nil {
+			stoppedGen = rec.Generation
+		}
+	}
+	go func() {
+		defer al.forgetStopDiscardHook(sessionID, token)
+		for time.Now().Before(deadline) && al.stopDiscardWindowOpen(sessionID, stoppedGen) {
+			time.Sleep(poll)
+		}
+	}()
 }
 
 // discardStoppingInput drops a person's message that reached sessionID while

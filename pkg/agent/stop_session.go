@@ -125,8 +125,9 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	// person's message to the session is dropped and reported through this
 	// Stop's own hook, like the queued input the Stop discards. Kept before
 	// the fence is stamped; a refused Stop removes it again.
+	var rootHook uint64
 	if !req.fromRedirect {
-		al.noteStopDiscardHook(req.SessionID, req.OnInputDiscarded)
+		rootHook = al.noteStopDiscardHook(req.SessionID, req.OnInputDiscarded)
 	}
 	var held *pendingRedirectStops
 	if !req.fromRedirect && req.Continue == nil {
@@ -140,11 +141,15 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
 	if !req.fromRedirect {
 		if accepted {
+			// Each kept hook is removed when its session's window ends.
+			al.watchStopDiscardWindow(req.SessionID, rootHook)
 			for id := range res.Selected {
-				al.noteStopDiscardHook(id, req.OnInputDiscarded)
+				if id != req.SessionID {
+					al.watchStopDiscardWindow(id, al.noteStopDiscardHook(id, req.OnInputDiscarded))
+				}
 			}
 		} else {
-			al.forgetStopDiscardHook(req.SessionID)
+			al.forgetStopDiscardHook(req.SessionID, rootHook)
 		}
 	}
 	// The deferred settle above is then a no-op; it stays for a panic.

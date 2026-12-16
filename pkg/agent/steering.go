@@ -632,8 +632,6 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 		// written (translate_error.go::userVisibleTurnError).
 		return false, &curatedTurnError{text: fmt.Sprintf("enqueueSteeringFromMessage: session %q is stopping (a stop is in flight for its current generation); retry once the stop has landed", sessionID)}
 	}
-	// #1512: no Stop is in flight any more; its kept hook is done.
-	al.forgetStopDiscardHook(sessionID)
 	if !rec.Terminal() && !rec.Stopped() {
 		return false, nil
 	}
