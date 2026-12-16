@@ -18,7 +18,7 @@
 // (T-I-16/17/21) or pins unchanged behaviour that must SURVIVE the switch
 // (T-I-18/19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { LibraryEntry, Workspace } from '@/lib/api'
@@ -294,28 +294,29 @@ describe('openLibraryAt — a link to another workspace switches workspace and c
     expect(isLibraryEditorDirty()).toBe(true)
   })
 
-  // BS-18 / US-4 AS-5 / FR-019 (C2-conditional): when the switch's chat
-  // attach fails because the connection is lost, the previous workspace is
-  // restored and the EXISTING "Connection lost" toast shows — the same
-  // contract the sidebar and search paths already honour
-  // (useSelectSession.ts's reportAttachFailure). RED today: no switch path
-  // exists at all, so nothing reports the failure. The rollback assertion
-  // is not vacuous here: T-I-16 proves the workspace DOES move to Y when
-  // the switch succeeds, so "still X" can only mean the switch aborted.
-  // If GREEN lands on the pure Sidebar shape (no attach inside the switch),
-  // this scenario is vacuous by construction and moves to that attach's
-  // owner with the lead's yes — recorded in the lane report, never silently
-  // dropped.
-  it('failed attach rolls the workspace back and shows the toast', () => {
-    // Socket down: no connection is bound in this harness, so an attach of
-    // Y's chat cannot be sent (attachToSession returns false — the same
-    // mid-reconnect shape the sidebar paths handle).
+  // BS-18 / US-4 AS-5 / FR-019 — re-aimed 16 Dec 2026 to PARITY (CA ruling,
+  // Discord 1582721201858551851, 16 Dec 11:33Z). C2 is settled as the
+  // Sidebar pattern: setter plus navigate (Sidebar.tsx:595-596), NO chat
+  // attach inside the switch and NO rollback in this epic. Under a lost
+  // connection the link switch therefore must give what a sidebar pick of Y
+  // gives under the same failure. The sidebar pick itself runs no attach
+  // and shows no notice: the workspace becomes Y, the router is told to
+  // open Y's chat route, and nothing else happens (the chat route owns its
+  // own attach and its own failure handling). Socket down: no connection is
+  // bound in this harness, so any attach of Y's chat could not be sent.
+  // What happens on the chat route's attach under a lost connection is the
+  // route's behaviour, not specified for the sidebar pick either: OPEN /
+  // follow-on, not invented here.
+  it('under a lost connection the link switch ends where a sidebar pick of Y ends (parity, no rollback)', () => {
     openLibraryAt(LINK_TARGET)
 
-    // The workspace is rolled back — still X.
-    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-X')
-    // …and the failure is reported with the existing toast, once.
-    const toasts = useUiStore.getState().toasts
-    expect(toasts.filter((toast) => toast.message.includes('Connection lost'))).toHaveLength(1)
+    // Same active workspace as the sidebar pick: Y (not rolled back to X).
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y')
+    // Same navigation as the sidebar pick: the workspace's chat route.
+    expect(navigateSpy).toHaveBeenCalledTimes(1)
+    expect(navigateSpy).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-Y' }))
+    // Same notice as the sidebar pick: none. No "Connection lost" toast, and
+    // (the draft is empty) no other notice either.
+    expect(useUiStore.getState().toasts).toHaveLength(0)
   })
 })
