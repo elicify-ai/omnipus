@@ -148,13 +148,21 @@ func TestMessageToStoppedHelper_StoredOnce_1231(t *testing.T) {
 	}
 	require.NoError(t, store.AppendTranscriptWithProvenance(sr2181HelperSession, browserEntry, "r1231-user"),
 		"SETUP: the browser-side user entry did not persist")
+	// REAIM-1231-row1 (16 Dec, CA yes in principle 10:35Z, R2): the setup
+	// mirrors production — the real web send sets TranscriptEntryID only
+	// AFTER its own durable write (websocket_chat.go:1055-1059 append, then
+	// acceptPersistedUserMessage at :1104-1106 storing entry.ID; the inbound
+	// message carries it at :1169). The #1231 rework (17fd4e65b) decides the
+	// duplicate-store skip by that id, never by text; a send without it is
+	// not the send production makes. Oracle unchanged: exactly ONE entry.
 	require.NoError(t, al.enqueueSteeringFromMessage(bus.InboundMessage{
-		Channel:       "webchat",
-		ChatID:        "chat-" + sr2181HelperSession,
-		Content:       msg1231,
-		SessionID:     sr2181HelperSession,
-		SessionKey:    "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
-		GatewayUserID: "r1231-user",
+		Channel:           "webchat",
+		ChatID:            "chat-" + sr2181HelperSession,
+		Content:           msg1231,
+		SessionID:         sr2181HelperSession,
+		SessionKey:        "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
+		GatewayUserID:     "r1231-user",
+		TranscriptEntryID: "r1231-browser-entry-1",
 	}), "SETUP: the send was refused before reaching the revive path")
 
 	// The helper revives and runs again (the report: lifecycle "working").
@@ -272,13 +280,17 @@ func TestMessageToStoppedHelper_InterruptedToolCall_1231(t *testing.T) {
 		Timestamp:       time.Now().UTC(),
 		ClientMessageID: "r1231-client-2",
 	}, "r1231-user"), "SETUP: the browser-side user entry did not persist")
+	// REAIM-1231-row1: same production-shape re-aim as row 1 — the restart
+	// row's send carries the TranscriptEntryID of the browser entry it just
+	// persisted ("r1231-browser-entry-2"), as websocket_chat.go does.
 	require.NoError(t, al.enqueueSteeringFromMessage(bus.InboundMessage{
-		Channel:       "webchat",
-		ChatID:        "chat-" + sr2181HelperSession,
-		Content:       msg1231b,
-		SessionID:     sr2181HelperSession,
-		SessionKey:    "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
-		GatewayUserID: "r1231-user",
+		Channel:           "webchat",
+		ChatID:            "chat-" + sr2181HelperSession,
+		Content:           msg1231b,
+		SessionID:         sr2181HelperSession,
+		SessionKey:        "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
+		GatewayUserID:     "r1231-user",
+		TranscriptEntryID: "r1231-browser-entry-2",
 	}), "SETUP: the send was refused before reaching the revive path")
 
 	require.Eventually(t, func() bool {
@@ -337,4 +349,213 @@ func lastTurnText2181(t *testing.T, al *AgentLoop) string {
 		}
 	}
 	return last
+}
+
+// TestMessageToStoppedHelper_SameTextRows_1231 — the two same-text rows the
+// lead ordered 16 Dec 2026 (CA row definitions, relayed; row 1 and the
+// restart row above stay UNCHANGED). Both go through the same real entry
+// points as row 1 (the two-half composer send; the real delegate steer
+// path). Oracle (the CA's): the text a participant actually sent is stored
+// once PER SEND, as distinct transcript entries.
+//
+// Why these rows exist: the #1231 fix (d0de976b7) dedupes the revive path's
+// instruction append by TEXT MATCH against the transcript's NEWEST entry
+// (steering.go::appendSteeredInstruction, the !asRedirect branch, via
+// transcriptEndsWithUserText). These rows pin that the text match stays
+// scoped to that one append and never swallows a DISTINCT send that happens
+// to carry the same text.
+//
+// Expected colour (mechanism-derived against BOTH fixes, to be proven by
+// runs; person sends carry TranscriptEntryID as production does — REAIM-
+// 1231-row1):
+//   - row (a) hits the dedupe directly: the parent follow-up goes through
+//     the revive path's instruction append while the person's identical
+//     text is the transcript's newest entry. RED on d0de976b7 (the text
+//     match suppresses the follow-up's append — a distinct parent
+//     instruction is lost); GREEN on 17fd4e65b (the follow-up is a delegate
+//     steer: it carries no TranscriptEntryID, so the id-based skip never
+//     fires and the append lands); RED on release (the original doubling:
+//     browser + instruction + follow-up = 3).
+//   - row (b) is RED on release (each send doubles: 4 entries) and GREEN on
+//     BOTH fixes. RED on d0de976b7 is mechanically impossible and this row
+//     shows why not: both fixes suppress only the REVIVE path's instruction
+//     append — the browser half always stores its entry (d0de976b7's own
+//     commit: "the chat send already stores the person's message"; the
+//     rework decides by the sender's entry id, which the browser half
+//     satisfies). Two person sends therefore always store two browser
+//     entries; the row is the canary that pins exactly that.
+const msg1231Same = `r1231-same-text: repeat me exactly.`
+
+// countSameText1231 counts the user entries carrying msg1231Same verbatim
+// and returns their ids, for the count and distinct-id oracles.
+func countSameText1231(t *testing.T, al *AgentLoop) (int, []string) {
+	t.Helper()
+	entries, err := al.GetSessionStore().ReadTranscript(sr2181HelperSession)
+	require.NoError(t, err)
+	ids := []string{}
+	for _, e := range entries {
+		if e.Role == "user" && e.Content == msg1231Same {
+			ids = append(ids, e.ID)
+		}
+	}
+	return len(ids), ids
+}
+
+func TestMessageToStoppedHelper_SameTextRows_1231(t *testing.T) {
+	t.Run("row a parent follow-up with the person's text is stored as its own entry", func(t *testing.T) {
+		// Given: row 1's shape, plus a second Stop so the helper is STOPPED
+		// again with the person's text still the transcript's newest entry —
+		// the exact state where the fix's text-match dedupe fires.
+		al, prov, parentID := newSR2181Loop(t, 2 /* parks: turn 1 and the first revived turn */, false)
+		sr2181Launch(t, al, parentID)
+		prov.awaitEntered2181(t, 1, "the helper's first turn")
+		sr2181StopHalf(t, al, parentID)
+		sr2181AwaitLanded(t, al)
+
+		store := al.GetSessionStore()
+		require.NotNil(t, store, "SETUP: no session store wired")
+		require.NoError(t, store.AppendTranscriptWithProvenance(sr2181HelperSession, session.TranscriptEntry{
+			ID:              "r1231-same-person-1",
+			Role:            "user",
+			AgentID:         sr2181HelperID,
+			Content:         msg1231Same,
+			Timestamp:       time.Now().UTC(),
+			ClientMessageID: "r1231-same-person-1-client",
+		}, "r1231-user"), "SETUP: the person's browser entry did not persist")
+		require.NoError(t, al.enqueueSteeringFromMessage(bus.InboundMessage{
+			Channel:           "webchat",
+			ChatID:            "chat-" + sr2181HelperSession,
+			Content:           msg1231Same,
+			SessionID:         sr2181HelperSession,
+			SessionKey:        "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
+			GatewayUserID:     "r1231-user",
+			TranscriptEntryID: "r1231-same-person-1",
+		}), "SETUP: the person's send was refused before reaching the revive path")
+		prov.awaitEntered2181(t, 2, "the first revived turn")
+
+		// Stop again while the revived turn parks: the record lands stopped.
+		// RE-AIM (CA re-rule 10:24Z, run iii diagnosis): every cancelled turn
+		// leaves the transcript's newest entries NON-user (a "This turn was
+		// stopped before it finished…" note and a …_canceled_<turn> marker —
+		// seen in the diagnostic dump, out-2181-ta-mut-rowa-diag1), so the
+		// superseded fix's dedupe condition ("the newest transcript entry is
+		// that same user text") can never hold at a post-Stop steer. The GIVEN
+		// therefore writes that condition explicitly: the person's text as a
+		// plain user entry, newest, exactly what the text-equality dedupe keys
+		// on. The oracle then counts the follow-up's OWN "-instruction-"
+		// entry, so a dedupe that swallows the follow-up is red even though
+		// the seeded entry keeps the same-text count at its base value.
+		sr2181StopHalf(t, al, parentID)
+		sr2181AwaitLanded(t, al)
+		require.NoError(t, store.AppendTranscriptWithProvenance(sr2181HelperSession, session.TranscriptEntry{
+			ID:              "r1231-same-person-newest",
+			Role:            "user",
+			AgentID:         sr2181HelperID,
+			Content:         msg1231Same,
+			Timestamp:       time.Now().UTC(),
+			ClientMessageID: "r1231-same-person-newest-client",
+		}, "r1231-user"), "SETUP: the newest plain-user entry did not persist")
+
+		// When: the parent sends a FOLLOW-UP whose text equals the person's
+		// last message, through the real delegate steer path. The helper is
+		// stopped, so the steer takes the revive path's instruction append —
+		// the code both fixes guard. A delegate steer carries no
+		// TranscriptEntryID (it persists nothing itself), so the rework's
+		// id-based skip must not fire for it; the superseded text-match
+		// dedupe, by construction of the GIVEN, fires instead and swallows
+		// the follow-up.
+		res := sr2181Steer(t, al, parentID, msg1231Same)
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "SETUP: the parent follow-up was refused: %s", res.ForLLM)
+		prov.awaitEntered2181(t, 3, "the follow-up's revived turn")
+		prov.releaseAll()
+		require.Eventually(t, func() bool {
+			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+			return err == nil && rec.Terminal()
+		}, 20*time.Second, 20*time.Millisecond, "the helper never reached a terminal state after the follow-up")
+
+		// Then: the follow-up must be stored as its OWN "-instruction-"
+		// entry — exactly one, never zero and never two. The person's browser
+		// entry and the seeded newest entry are the row's GIVEN, not the
+		// follow-up. Colours this row must show: GREEN on the fix head (the
+		// id-based skip does not cover steers — the follow-up appends), RED
+		// on release (no dedupe at all: the person's send appends too — two
+		// instruction entries), RED on the d0 text-match mutant (the guard
+		// swallows the follow-up — zero instruction entries).
+		n, ids := countSameText1231(t, al)
+		instructionIDs := []string{}
+		for _, id := range ids {
+			if strings.Contains(id, "-instruction-") {
+				instructionIDs = append(instructionIDs, id)
+			}
+		}
+		require.Len(t, instructionIDs, 1,
+			"the parent's follow-up (same text) is stored as %d instruction entries (ids %v, all same-text ids %v, %d same-text entries) — "+
+				"exactly one is required: zero means a dedupe swallowed the follow-up the parent actually sent "+
+				"(the superseded text-match defect), two or more means one message was stored once per revive "+
+				"(the #1231 defect, release behaviour)", len(instructionIDs), instructionIDs, ids, n)
+		require.Equal(t, 3, n,
+			"same-text entries = %d (ids %v), want exactly 3 — the person's browser entry, the "+
+				"newest plain-user entry the row seeded as the dedupe condition, and the follow-up's own "+
+				"instruction entry", n, ids)
+		prov.releaseAll()
+	})
+
+	t.Run("row b person sends the same text twice stores two entries", func(t *testing.T) {
+		// Given: row 1's stopped-helper shape. Both sends go through the
+		// revive path (the second after an intermediate Stop), so the shape
+		// is deterministic and never depends on the live-steer path: each
+		// send's browser entry is the transcript's newest when its revive
+		// decides.
+		al, prov, parentID := newSR2181Loop(t, 2 /* parks: turn 1 and the first revived turn */, false)
+		sr2181Launch(t, al, parentID)
+		prov.awaitEntered2181(t, 1, "the helper's first turn")
+		sr2181StopHalf(t, al, parentID)
+		sr2181AwaitLanded(t, al)
+
+		// When: the person sends the SAME text twice through the real chat
+		// send (two halves each, TranscriptEntryID set as production sets it).
+		store := al.GetSessionStore()
+		require.NotNil(t, store, "SETUP: no session store wired")
+		for i, entryID := range []string{"r1231-same-person-b1", "r1231-same-person-b2"} {
+			require.NoError(t, store.AppendTranscriptWithProvenance(sr2181HelperSession, session.TranscriptEntry{
+				ID:              entryID,
+				Role:            "user",
+				AgentID:         sr2181HelperID,
+				Content:         msg1231Same,
+				Timestamp:       time.Now().UTC(),
+				ClientMessageID: entryID + "-client",
+			}, "r1231-user"), "SETUP: person send %d did not persist", i+1)
+			require.NoError(t, al.enqueueSteeringFromMessage(bus.InboundMessage{
+				Channel:           "webchat",
+				ChatID:            "chat-" + sr2181HelperSession,
+				Content:           msg1231Same,
+				SessionID:         sr2181HelperSession,
+				SessionKey:        "agent:" + sr2181HelperID + ":session:" + sr2181HelperSession,
+				GatewayUserID:     "r1231-user",
+				TranscriptEntryID: entryID,
+			}), "SETUP: person send %d was refused before reaching the session", i+1)
+			prov.awaitEntered2181(t, 2+i, "the revived turn after the person's sends")
+			if i == 0 {
+				// Stop again so the second send takes the revive path too.
+				sr2181StopHalf(t, al, parentID)
+				sr2181AwaitLanded(t, al)
+			}
+		}
+
+		// Then: each send is its own entry — two entries with this text,
+		// distinct ids.
+		n, ids := countSameText1231(t, al)
+		require.Equal(t, 2, n,
+			"two person sends of the same text are stored as %d entries (want exactly 2, distinct "+
+				"ids %v) — a dedupe that swallows a second person send loses a message a person "+
+				"actually sent (issue #1231 same-text row b)", n, ids)
+		require.True(t, len(ids) == 2 && ids[0] != ids[1],
+			"the two same-text entries share one id: %v — each send must be its own entry", ids)
+		prov.releaseAll()
+		require.Eventually(t, func() bool {
+			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+			return err == nil && rec.Terminal()
+		}, 20*time.Second, 20*time.Millisecond, "the helper never reached a terminal state after the two sends")
+	})
 }
