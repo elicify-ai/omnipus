@@ -67,10 +67,12 @@ func issue2181F3SignatureFallback(t *testing.T) {
 			}
 			f.rt.ts.writePendingFallbackNotes()
 			events := formatRulingFallbackEvents(f)
-			// Provider-messages §7.4/D17: a later iteration re-frames,
-			// but the persisted note remains once per chat/pair.
-			if len(events) != 2 {
-				t.Fatalf("Q1: fallback live events=%d, want two per-success frames (§7.4/D17)", len(events))
+			// Founder ruling D17 (10 Dec) = spec FB-4 = MIN-102, CA ruling
+			// 16 Dec 11:54Z: the note appears at most once per chat per
+			// (primary, fallback) pair. Both calls use the same pair in the
+			// same chat, so exactly one live frame and one saved note.
+			if len(events) != 1 {
+				t.Fatalf("Q1: fallback live events=%d, want one frame for the repeated same pair (D17/FB-4/MIN-102)", len(events))
 			}
 			payload, ok := events[0].Payload.(ProviderFallbackPayload)
 			if !ok || payload.AnsweredModel != issue2181F3Backup || payload.UnavailableModel != issue2181F3Model {
