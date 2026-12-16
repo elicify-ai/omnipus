@@ -90,7 +90,9 @@ func (h *a6RowsHarness) boot() {
 		Classifier:     classifier,
 		OperatorNotice: func(m string) { h.notices = append(h.notices, m) },
 	}
-	_ = r.Run(context.Background())
+	if err := r.Run(context.Background()); err != nil {
+		h.t.Fatalf("boot sweep (SteerBootRecovery.Run) returned an error: %v", err)
+	}
 }
 
 // count is the number of notices that name the session and carry every needle.

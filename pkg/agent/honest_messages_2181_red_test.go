@@ -498,7 +498,9 @@ func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) 
 			Classifier:     NewSteerRecordClassifier(lifecycle, unified),
 			OperatorNotice: func(m string) { notices = append(notices, m) },
 		}
-		_ = r.Run(context.Background())
+		if err := r.Run(context.Background()); err != nil {
+			t.Fatalf("boot sweep (SteerBootRecovery.Run) returned an error: %v", err)
+		}
 	}
 	refused := func() int {
 		n := 0
