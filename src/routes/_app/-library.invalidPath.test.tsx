@@ -23,6 +23,10 @@
 //     Showing the folder that would contain it.` above the root listing.
 //   - BS-38 / FR-021/FR-022: `#/library?path=nope.md` with active ws-1 → the
 //     same banner; and NO list of workspaces (no `library-workspace-node-*`).
+//   - BS-46 / FR-025 (T-I-50, amendment of 16 Dec): `#/library?workspace=ws-1
+//     &path=gone/dir`, whose direct parent `gone` is missing → the SECOND
+//     sentence `"gone/dir" was not found. Showing the nearest folder that
+//     exists.` above the root listing; never `library-entries-error`.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, act } from '@testing-library/react'
@@ -78,7 +82,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   }
 })
 
-import { fetchWorkspaces, fetchLibraryWorkspaces, fetchLibraryEntries, fetchKnowledgeBaseInfo, fetchKnowledgeOutline, fetchKnowledgeGraph, searchVault, searchFiles } from '@/lib/api'
+import { ApiError, fetchWorkspaces, fetchLibraryWorkspaces, fetchLibraryEntries, fetchKnowledgeBaseInfo, fetchKnowledgeOutline, fetchKnowledgeGraph, searchVault, searchFiles } from '@/lib/api'
 // The REAL explorer — the banner is its render; mocking this module would
 // make every assertion below vacuous (see the file-placement note above).
 import { LibraryExplorer } from '@/components/library/LibraryExplorer'
@@ -130,6 +134,10 @@ function entry(name: string, path: string, over: Partial<LibraryEntry> = {}): Li
     is_text_editable: true,
     ...over,
   }
+}
+
+function dir(name: string, path: string): LibraryEntry {
+  return entry(name, path, { is_dir: true, is_text_editable: false, size: 0 })
 }
 
 function silenceKnowledge() {
@@ -234,5 +242,38 @@ describe('/library route — an invalid path shows the not-found banner (#1157 U
     // …and NO list of workspaces: the all-workspaces root must not answer a
     // path that does not exist (FR-021).
     expect(screen.queryByTestId(/^library-workspace-node-/)).not.toBeInTheDocument()
+  })
+
+  // T-I-50 (BS-46; NEW in the amendment of 16 Dec, CA Q-C7): the second
+  // sentence on the REAL /library route. The address `workspace=ws-1&path=
+  // gone/dir` names a folder-like missing path whose direct parent `gone` is
+  // also missing; FR-025 then requires the SECOND sentence and the nearest
+  // existing folder's listing (the workspace root), never the generic folder
+  // error. Mock per the amendment: the listings of both missing ancestors
+  // (`gone/dir`, `gone`) answer 404; the root loads. RED today (§19.1 G-2):
+  // the claim needs a loaded listing, so no banner shows at all and
+  // "Could not load this folder." answers instead.
+  it('/library route: workspace and path under a missing folder shows the second sentence (T-I-50, BS-46)', async () => {
+    mockSearch = { workspace: 'ws-1', path: 'gone/dir' }
+    mockedFetchLibraryWorkspaces.mockResolvedValue([node('ws-1', 'UAT Build')])
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string) => {
+      if (wsId === 'ws-1' && (folder === 'gone/dir' || folder === 'gone')) {
+        throw new ApiError(404, 'The requested resource was not found.', {
+          body: JSON.stringify({ error: 'not found' }),
+        })
+      }
+      return !folder ? [dir('notes', 'notes')] : []
+    })
+
+    renderRoute()
+
+    const banner = await screen.findByTestId('library-deeplink-unresolved')
+    expect(banner).toHaveTextContent('"gone/dir" was not found. Showing the nearest folder that exists.')
+    // BS-46: the root listing — the nearest existing folder — shows under
+    // the message…
+    expect(screen.getByTestId('library-row-notes')).toBeInTheDocument()
+    // …and the generic folder error does not answer a path that simply does
+    // not exist (FR-021).
+    expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
 })

@@ -210,34 +210,46 @@ describe('LibraryExplorer — D-122 an un-imported Obsidian vault says so', () =
 // ── #1157 US-11 (spec §19): every invalid path gets the honest banner ──────
 // Oracles, all spec-derived (docs/internal/specs/2082-library-active-workspace-only.md
 // §19): the not-found sentence is `"<path>" was not found. Showing the folder
-// that would contain it.` (BS-37); the folder error state is
+// that would contain it.` (BS-37) while the path's DIRECT parent exists; when
+// the direct parent does not exist, the second sentence `"<path>" was not
+// found. Showing the nearest folder that exists.` shows instead and the
+// nearest existing folder is listed (FR-025, amended 16 Dec, CA Q-C7); the
+// folder error state is
 // `library-entries-error` ("Could not load this folder.", BS-40/BS-42); the
 // hidden-file wording is `"<path>" is a hidden file. Turn on Show hidden to
 // open it.` (§19.1, kept). The D-5 Expected column is the per-row oracle.
 describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
-  // T-I-43 (BS-40): a path under a MISSING parent folder is as invalid as a
-  // missing file (the ask: "every invalid path"). The listing of the folder
-  // that would hold the path is answered 404 by the server
-  // (pkg/gateway/rest_library.go::mapLibraryErr: library.ErrNotFound → 404;
-  // the entries handler routes list errors through it). RED today: the claim
-  // needs a loaded listing, so the person gets "Could not load this folder."
+  // T-I-43 (BS-40, AMENDED 16 Dec, CA Q-C7): a path under a MISSING parent
+  // folder is as invalid as a missing file (the ask: "every invalid path").
+  // The oracle is the AMENDED FR-025 rule: when the direct parent does not
+  // exist, the SECOND sentence `"<path>" was not found. Showing the nearest
+  // folder that exists.` shows and the nearest existing folder (here the
+  // root) is listed. (The pre-amendment version of this test asserted the
+  // FIRST sentence for the same address — the oracle re-aim the spec states;
+  // old and new assertion are listed in the run-3 report.) The listings of
+  // BOTH missing ancestors answer 404 (the amended BS-40 Given), so the
+  // walk-up the fix adds may probe them. RED today: the claim needs a loaded
+  // listing (§19.1 G-2), so the person gets "Could not load this folder."
   // and NO not-found message.
   it('a path under a missing folder (listing 404) shows the not-found banner, not library-entries-error (T-I-43, BS-40)', async () => {
     mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string) => {
-      if (wsId === 'ws-1' && folder === 'gone/dir') {
+      if (wsId === 'ws-1' && (folder === 'gone/dir' || folder === 'gone')) {
         throw new ApiError(404, 'The requested resource was not found.', {
           body: JSON.stringify({ error: 'not found' }),
         })
       }
       // The root listing itself loads (the always-root mounts query reads it
-      // too); only the missing parent is refused.
+      // too); only the missing ancestors are refused.
       return !folder ? [dir('notes', 'notes')] : []
     })
 
     renderAddressed({ workspaceId: 'ws-1', path: 'gone/dir/nope.md' })
 
     const banner = await screen.findByTestId('library-deeplink-unresolved')
-    expect(banner).toHaveTextContent('"gone/dir/nope.md" was not found. Showing the folder that would contain it.')
+    expect(banner).toHaveTextContent('"gone/dir/nope.md" was not found. Showing the nearest folder that exists.')
+    // BS-40 (amended): the nearest existing folder — the workspace root here —
+    // is the listing shown under the message.
+    expect(screen.getByTestId('library-row-notes')).toBeInTheDocument()
     // BS-40: the generic folder error must NOT be the answer to a path that
     // simply does not exist (FR-021).
     expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
@@ -286,11 +298,11 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     },
     {
       row: 4,
-      label: 'path under a missing parent (listing 404) shows the banner, no folder error',
+      label: 'path under a missing parent (listing 404) shows the second sentence, root listing, no folder error',
       path: 'gone/dir/nope.md',
       kind: 'banner',
-      text: '"gone/dir/nope.md" was not found. Showing the folder that would contain it.',
-      also: 'no-entries-error',
+      text: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
+      also: 'root-listing',
       missingParent: true,
     },
     {
@@ -328,8 +340,10 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       })
     }
     if (missingParent) {
+      // D-5 row 4 (amended Given): the listings of BOTH missing ancestors,
+      // `gone/dir` and `gone`, answer 404; the root listing loads.
       mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string) => {
-        if (wsId === 'ws-1' && folder === 'gone/dir') {
+        if (wsId === 'ws-1' && (folder === 'gone/dir' || folder === 'gone')) {
           throw new ApiError(404, 'The requested resource was not found.', {
             body: JSON.stringify({ error: 'not found' }),
           })
@@ -354,6 +368,11 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       if (also === 'no-entries-error') {
         expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
       }
+      if (missingParent) {
+        // D-5 row 4 (amended): the generic folder error is never the answer
+        // to a path that simply does not exist (FR-021).
+        expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
+      }
     } else if (kind === 'folder-opens') {
       await waitFor(() => expect(screen.getByTestId('library-row-notes/plan.md')).toBeInTheDocument())
       expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
@@ -365,6 +384,144 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       expect(await screen.findByTestId('library-preview-pane')).toBeInTheDocument()
       expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
     }
+  })
+
+  // T-I-48 (BS-40, BS-46, BS-47, BS-48; D-5 rows 4, 9, 10, 11; FR-025; NEW in
+  // the amendment of 16 Dec, CA Q-C7): when the DIRECT parent of the missing
+  // path does not exist, the SECOND sentence shows and the NEAREST EXISTING
+  // ancestor's listing shows — the workspace root at the least, a nearer
+  // existing ancestor (`notes`) where one exists — never the generic folder
+  // error. Mock per the amendment: 404 for EVERY missing ancestor (`gone/dir`,
+  // `gone`, `notes/gone`, `nope`), 200 for the existing ones (root, notes).
+  // RED today: the claim needs the parent's own listing to load (§19.1 G-2),
+  // so every address here gets "Could not load this folder." and no message.
+  type MissingParentCase = {
+    row: number
+    bdd: string
+    label: string
+    path: string
+    sentence: string
+    listedRow: string
+    nearestIsNotRoot?: boolean
+  }
+  const missingParentCases: MissingParentCase[] = [
+    {
+      row: 4,
+      bdd: 'BS-40',
+      label: 'path under a missing parent lists the nearest existing folder, here the root',
+      path: 'gone/dir/nope.md',
+      sentence: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
+      listedRow: 'library-row-notes',
+    },
+    {
+      row: 9,
+      bdd: 'BS-46',
+      label: 'missing folder-like path with a missing parent names the whole path and lists the root',
+      path: 'gone/dir',
+      sentence: '"gone/dir" was not found. Showing the nearest folder that exists.',
+      listedRow: 'library-row-notes',
+    },
+    {
+      row: 10,
+      bdd: 'BS-47',
+      label: 'the nearest existing ANCESTOR is listed, not always the root',
+      path: 'notes/gone/nope.md',
+      sentence: '"notes/gone/nope.md" was not found. Showing the nearest folder that exists.',
+      listedRow: 'library-row-notes/plan.md',
+      nearestIsNotRoot: true,
+    },
+    {
+      row: 11,
+      bdd: 'BS-48',
+      label: 'missing path with a trailing slash: the code reads parent nope (missing), the root is listed',
+      path: 'nope/',
+      sentence: '"nope/" was not found. Showing the nearest folder that exists.',
+      listedRow: 'library-row-notes',
+    },
+  ]
+  it.each(missingParentCases)('T-I-48 row $row — $label (T-I-48, $bdd)', async ({ path, sentence, listedRow, nearestIsNotRoot }) => {
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
+      if (wsId !== 'ws-1') return []
+      const f = folder ?? ''
+      // Every MISSING ancestor is refused exactly as the server refuses a
+      // missing directory (mapLibraryErr → 404); existing ones answer 200.
+      if (f === 'gone/dir' || f === 'gone' || f === 'notes/gone' || f === 'nope') {
+        throw new ApiError(404, 'The requested resource was not found.', {
+          body: JSON.stringify({ error: 'not found' }),
+        })
+      }
+      const all = f === '' ? d5Root : f === 'notes' ? d5Notes : []
+      return includeHidden ? all : all.filter((e) => !e.is_hidden)
+    })
+
+    renderAddressed({ workspaceId: 'ws-1', path })
+
+    const banner = await screen.findByTestId('library-deeplink-unresolved')
+    expect(banner).toHaveTextContent(sentence)
+    // FR-025: the nearest existing ancestor's listing is the one shown.
+    expect(screen.getByTestId(listedRow)).toBeInTheDocument()
+    if (nearestIsNotRoot) {
+      // BS-47: the ROOT listing must not be the answer when a nearer
+      // existing ancestor (`notes`) exists.
+      expect(screen.queryByTestId('library-row-notes')).not.toBeInTheDocument()
+    }
+    // FR-021: the generic folder error is never the answer to a path that
+    // simply does not exist.
+    expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
+  })
+
+  // T-I-49 (BS-45; D-5 rows 2 and 8; FR-024; NEW in the amendment of 16 Dec):
+  // a missing FOLDER-LIKE path (a last segment with no extension — the code
+  // has no extension test, §19.8) with an EXISTING direct parent must be
+  // claimed exactly like a missing file: the FIRST sentence, the parent's
+  // listing, never a silent listing, and never the second sentence (FR-025
+  // keeps the two variants apart). GUARD, not RED: the amendment checked the
+  // code and found `deepLinkIsFolder` true only when the listing CONTAINS the
+  // path as a directory — i.e. the folder EXISTS — so both rows are predicted
+  // green on today's product code (§19.8; the amendment's own finding,
+  // Inferred there). This run observes them; they pin FR-024 so a later
+  // regression cannot reintroduce a silent listing or a swapped sentence.
+  type FolderLikeCase = {
+    row: number
+    label: string
+    path: string
+    sentence: string
+    parentListedRow: string
+  }
+  const folderLikeCases: FolderLikeCase[] = [
+    {
+      row: 2,
+      label: 'missing folder-like path at the root (parent root exists) shows the first sentence and the root listing',
+      path: 'nope',
+      sentence: '"nope" was not found. Showing the folder that would contain it.',
+      parentListedRow: 'library-row-notes',
+    },
+    {
+      row: 8,
+      label: 'missing folder-like path under notes (parent notes exists) shows the first sentence and the notes listing',
+      path: 'notes/nope',
+      sentence: '"notes/nope" was not found. Showing the folder that would contain it.',
+      parentListedRow: 'library-row-notes/plan.md',
+    },
+  ]
+  it.each(folderLikeCases)('T-I-49 row $row — $label (T-I-49, BS-45)', async ({ path, sentence, parentListedRow }) => {
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
+      if (wsId !== 'ws-1') return []
+      const all = !folder ? d5Root : folder === 'notes' ? d5Notes : []
+      return includeHidden ? all : all.filter((e) => !e.is_hidden)
+    })
+
+    renderAddressed({ workspaceId: 'ws-1', path })
+
+    // Never silent (FR-024): the banner is there, with the FIRST sentence…
+    const banner = await screen.findByTestId('library-deeplink-unresolved')
+    expect(banner).toHaveTextContent(sentence)
+    // …and NOT the second one (FR-025: the direct parent exists, so the
+    // wording stays "the folder that would contain it").
+    expect(banner).not.toHaveTextContent('Showing the nearest folder that exists.')
+    // BS-45: the parent's listing shows under the message.
+    expect(screen.getByTestId(parentListedRow)).toBeInTheDocument()
+    expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
 
   // T-I-45 (BS-42): a 500 on the listing is NOT a verdict about the path.
