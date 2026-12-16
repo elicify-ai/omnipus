@@ -330,10 +330,16 @@ func TestChatOrigin_AgentCreatedPlanAndTask_CarryPersonChat_AtDepth(t *testing.T
 		require.Equal(t, "webchat", p.SourceChannel,
 			"row 13.4: helper B's plan.SourceChannel = %q, want webchat — FR-020: an agent-created "+
 				"plan carries the person chat it came from, at any helper depth", p.SourceChannel)
-		require.Equal(t, co2181WebChatID, p.SourceChatID,
+		// REAIM-b4-3 (16 Dec, CA ruling 09:30Z): the person chat as
+		// production STORES it — the (channel, chat id) pair; for a web chat
+		// ("webchat", <session id>). The setup never feeds "chat-2181-x" to
+		// production in this row (X is built by newTestSteeringSession, the
+		// launch goes through the real delegate path), so the stored pair's
+		// chat id is xSession. Meaning unchanged: the plan names X, not B.
+		require.Equal(t, xSession, p.SourceChatID,
 			"row 13.4: helper B's plan.SourceChatID = %q, want the person chat %q — the helper's own "+
 				"session/stream address must never replace the person chat (spec §11 row 13.4)",
-			p.SourceChatID, co2181WebChatID)
+			p.SourceChatID, xSession)
 
 		tk := co2181FindTaskByTitle(t, f, "CO-2181 r13.4 task")
 		require.Equal(t, xSession, tk.OriginSessionID,
@@ -358,9 +364,12 @@ func TestChatOrigin_AgentCreatedPlanAndTask_CarryPersonChat_AtDepth(t *testing.T
 		co2181Launch(t, f, xSession, co2181B, "delegate the work one level down")
 
 		p := co2181FindPlanByTitle(t, f, "CO-2181 r13.5 plan")
-		require.Equal(t, co2181WebChatID, p.SourceChatID,
+		// REAIM-b4-3: same stored-pair re-aim as row 13.4 — the expectation
+		// is X's session id (the stored pair ("webchat", xSession)), meaning
+		// unchanged: depth 2 must not lose the origin.
+		require.Equal(t, xSession, p.SourceChatID,
 			"row 13.5: depth-2 helper C's plan.SourceChatID = %q, want the person chat %q — FR-020: "+
-				"several levels down must not lose the origin", p.SourceChatID, co2181WebChatID)
+				"several levels down must not lose the origin", p.SourceChatID, xSession)
 		tk := co2181FindTaskByTitle(t, f, "CO-2181 r13.5 task")
 		require.Equal(t, xSession, tk.OriginSessionID,
 			"row 13.5: depth-2 helper C's task.OriginSessionID = %q, want the person chat's session %q",

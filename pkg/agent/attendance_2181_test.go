@@ -156,6 +156,17 @@ func (a *att2181Approver) RequestApproval(_ context.Context, req PolicyApprovalR
 	switch mode {
 	case "approve":
 		return true, "", false
+	case "hold":
+		// REAIM-b4-1 (16 Dec): the person has NOT answered yet — the request
+		// stays open until release2181 (the row's "the person answers"
+		// step), then approves. The bounded wait is a deadlock guard, not
+		// the oracle: a released row never reaches it.
+		select {
+		case <-a.release:
+			return true, "", false
+		case <-time.After(30 * time.Second):
+			return false, "timeout", false
+		}
 	case "block":
 		select {
 		case <-a.release:
@@ -338,10 +349,22 @@ func (f *att2181Fixture) att2181ModelFacingDenial(t *testing.T) string {
 // own oracle asserts decide; this wait never fatal-replaces them.
 func (f *att2181Fixture) att2181AwaitRunFor(t *testing.T, tkID string, wantCalls int, wantRaised bool) {
 	t.Helper()
+	// REAIM-b4-1 repair (green round, out-2181-ta-b4-green1): a hold-mode
+	// row's run parks at the ask-policy after the FIRST provider response
+	// (the tool request) — the second response is consumed only after the
+	// person's answer is released, downstream of this wait. Gating on the
+	// full count here deadlocked every attended row inside its own hold
+	// (fatal "consumed 0/1" after 15 s, three counts). Attended rows gate on
+	// the first response; the settle loop below then returns on the raise.
+	// Unattended rows keep the full count: their denial path never parks.
+	gateCalls := wantCalls
+	if wantRaised {
+		gateCalls = 1
+	}
 	require.Eventually(t, func() bool {
-		return f.prov.CallCount() >= wantCalls
+		return f.prov.CallCount() >= gateCalls
 	}, 15*time.Second, 20*time.Millisecond,
-		"the run never consumed its %d scripted provider responses (consumed %d)", wantCalls, f.prov.CallCount())
+		"the run never consumed its first scripted provider response (consumed %d)", f.prov.CallCount())
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if tk, err := f.tasks.Get(tkID); err == nil && task.IsTerminal(tk.Status) {
@@ -402,6 +425,16 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				scenario = scenario.WithText("nothing further to add")
 			}
 			f := newAtt2181Fixture(t, scenario)
+			// REAIM-b4-1 (16 Dec): (a)/(b) rows hold the approval OPEN so the
+			// ordering oracle ("a person must answer before it runs") is
+			// observable — mode "approve" answered instantaneously, which
+			// made the old never-executed check unsatisfiable by the
+			// fixture's own semantics. (c) rows never see an approval; their
+			// mode is irrelevant and stays "approve".
+			if tc.wantRaised {
+				f.approver.mode = "hold"
+				t.Cleanup(f.approver.release2181) // a failing row must not park its turn forever
+			}
 
 			var runSession, originChat string
 			switch tc.kind {
@@ -480,8 +513,31 @@ func TestAttendance_WhoStartedRoot_Table(t *testing.T) {
 				require.NotEmpty(t, reqs,
 					"no approval was raised for the ask-policy bash call — the run was treated as "+
 						"unattended; US-4/FR-011/FR-012 require a person-started root to ask a person")
+				// US-4, the ORDERING form (REAIM-b4-1): while the person's
+				// answer is pending, the call must not have executed.
 				require.False(t, f.stub.wasCalled2181(),
-					"the bash call must not execute before a person answers")
+					"the bash call executed while the person's answer was still pending — a person "+
+						"must answer before it runs (US-4/FR-011/FR-012)")
+				// The person answers (approves); the call then executes —
+				// execution AFTER the answer is the expected outcome.
+				f.approver.release2181()
+				require.Eventually(t, func() bool {
+					return f.stub.wasCalled2181()
+				}, 15*time.Second, 20*time.Millisecond,
+					"after the person approved, the ask-policy call still never executed — an attended "+
+						"approval must let the call run (US-4)")
+				// REAIM-b4-2 (green round 2, out-2181-ta-b4-green2): the tool
+				// stub executes as soon as the approval is released, but the
+				// TURN's next provider call — the one that carries the tool
+				// result and any denial payload — is asynchronous to that.
+				// att2181ModelFacingDenial asserted len(requests) >= 2 with no
+				// wait and raced it; await the second request here (the (c)
+				// rows already wait for it inside att2181AwaitRunFor's
+				// unattended consumption gate).
+				require.Eventually(t, func() bool {
+					return len(f.prov.AllRequests()) >= 2
+				}, 15*time.Second, 20*time.Millisecond,
+					"after the ask-policy call executed, the model was never called again with its result")
 				switch tc.wantDest {
 				case "run":
 					require.Equal(t, runSession, reqs[0].SessionID,
@@ -562,9 +618,22 @@ func TestAttendance_OpenApprovalKeepsWaiting(t *testing.T) {
 		}
 	}
 
-	// Release: the person answers. The run continues to its end.
+	// Release: the person answers (block = a denial). The run continues:
+	// the turn consumes its next scripted response. The task's terminal
+	// status is deliberately NOT asserted here (REAIM-b4-2): after a
+	// denial, release's goal loop drops the failed-run outcome and leaves
+	// the task in_progress — the documented release shape the table rows'
+	// att2181AwaitRunFor already tolerates (rounds 6/7). That lifecycle
+	// fact is not US-4 AS-5's oracle; the row owns "kept waiting, nothing
+	// auto-settled", asserted above.
 	f.approver.release2181()
-	f.att2181AwaitRun(t, tk.ID, 2)
+	require.Eventually(t, func() bool {
+		return f.prov.CallCount() >= 2
+	}, 15*time.Second, 20*time.Millisecond,
+		"the run never consumed a provider response after the person's answer (consumed %d of 2) — "+
+			"the answered approval must let the run continue (US-4 AS-5)", f.prov.CallCount())
+	require.Len(t, f.approver.recorded(), 1,
+		"the person's answer must settle the open approval — no second raise and no refusal may appear")
 }
 
 // TestAttendance_ScheduledRootHandBackStaysUnattended — spec §11 test 9c
