@@ -236,7 +236,7 @@ func TestJudgeDefaultRubric_NoThirdOutcomeValue(t *testing.T) {
 		"revision 9 §10: unable_to_verify must not appear anywhere in the rubric")
 	assert.NotContains(t, rubric, `"outcome"`,
 		"revision 9 §10/C-02/D-H: no Outcome field may be declared in the rubric's JSON contract")
-	assert.Contains(t, rubric, "There is no third outcome",
+	assert.Contains(t, rubric, "Every criterion you decide is met or unmet",
 		"revision 9 §10: the rubric must state plainly that every criterion resolves met or unmet")
 }
 
