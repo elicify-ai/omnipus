@@ -72,6 +72,45 @@
 //     revival that bumps the generation without dispatching is
 //     indistinguishable from the single correct one here; the spec fixes
 //     no distinct observable for it.
+//
+// REAIM (16 Dec 2026, lead order; release base moved to 5fc34298e): the
+// committed rows drove the redirect's two halves by hand (sr2181StopHalf +
+// sr2181ResumeHalf), which builds "stopped, NO redirect mark, redirect
+// revive pending". In production that state is unreachable through the real
+// redirect: RedirectSteeredSession (pkg/agent/steer_redirect.go:60) marks
+// the session first (markRedirectStop, steer_redirect.go:83 →
+// task_redirect_stop.go:75) BEFORE its stop (:96), and the mark ends only
+// after the revive attempt (the waiter's endRedirectStop defer). The #1214
+// fix decides on that mark; against a markless stopped record a steer is a
+// plain stop-revive — correct, and the wrong branch for this test. Rows 1
+// and 2 now enter through RedirectSteeredSession itself; row 2b keeps the
+// fixture halves (its determinism needs the TEST to invoke the revival —
+// the real waiter self-polls and would race the steer into the seam) and
+// makes the mark explicitly, verbatim production's mark → stop → revive →
+// end sequence. sr2181StopHalf stays markless: the #1231 rider reuses it for
+// a plain person Stop, which carries no mark. The oracle is unchanged (the
+// steer delivered once, not lost, not failed; FR-014/016, SC-003). REAIM
+// oracle note (16 Dec, Grok CHECK): the old require.True(revived) in row 1
+// was the fixture's proxy for delivery; its replacement is the RUN-LEVEL
+// oracle (the helper's second provider call carries the replacement), NOT
+// the transcript counts, which stay as the separate "delivered exactly
+// once" fact (kept, binding Grok condition 1).
+//
+// V4 ORACLE (16 Dec, CA 11:40Z yes in principle; Grok CHECK-reaim-test10-v4
+// binding conditions): the run-level oracle is the ORDER FORM — in the
+// post-window call the replacement instruction is present, and a steer text
+// in the same call comes AFTER it (firstRedir >= 0 && (firstSteer < 0 ||
+// firstRedir < firstSteer)). Reason: the fixed behaviour delivers the queued
+// steer INTO the redirected turn after the replacement (fix diagnostic:
+// input [system, task, REDIR@2, STEER@3, scaffold]), so the previous
+// last-message require.Contains picked the steer text and failed on correct
+// behaviour; the replacement's POSITION, not the last message, is the
+// run-level fact. MANDATORY companion (the CA): reportUndeliveredRedirect
+// must never fire — requireParentClean2181 is nil-safe on e.SubagentMessage
+// and rejects the steer_redirect.go:261 frame sentence ("Re-issue delegate
+// redirect, or use delegate resume."), the deterministic release defect
+// signal; rows 1 and 2b also assert it early (require.Never) so the release
+// red is ON this check, independent of the input race's order.
 
 package agent
 
@@ -306,6 +345,58 @@ func sr2181ResumeHalf(t *testing.T, al *AgentLoop, parentID, instruction string)
 	return al.reviveStoppedSession(context.Background(), sr2181HelperSession, by, instruction, true)
 }
 
+// sr2181Seam installs the CA-sanctioned reviveBeforeReservationTestHook
+// (steering.go, nil by default, decisions/2026-12-04-ca-l4-test-seams.md) so
+// that the FIRST caller of the seam on sessionID parks until releaseBar
+// closes; every later caller passes at once (an atomic CAS, not a sync.Once:
+// Once.Do's second caller blocks on the Once's own mutex until the first
+// caller's closure RETURNS — round 8f deadlocked exactly there). The hook is
+// restored by cleanup; clear restores it early (the #1214-fixed steer never
+// reaches the seam, so a later resume half must not park).
+func sr2181Seam(t *testing.T, sessionID string) (parkEntered, releaseBar chan struct{}, clear func()) {
+	t.Helper()
+	parkEntered = make(chan struct{})
+	releaseBar = make(chan struct{})
+	var parked int32
+	prevHook := reviveBeforeReservationTestHook
+	t.Cleanup(func() { reviveBeforeReservationTestHook = prevHook })
+	reviveBeforeReservationTestHook = func(sid string) {
+		if sid != sessionID {
+			return
+		}
+		if atomic.CompareAndSwapInt32(&parked, 0, 1) {
+			close(parkEntered)
+			<-releaseBar
+		}
+	}
+	return parkEntered, releaseBar, func() { reviveBeforeReservationTestHook = prevHook }
+}
+
+// sr2181Redirect runs the REAL redirect entry, RedirectSteeredSession
+// (steer_redirect.go:60 — markRedirectStop :83, StopSession :96, the waiter
+// awaitStoppedAndRevive), on its own goroutine. done closes when the CALL
+// returns — steer_redirect.go:137-142 starts the waiter in a goroutine and
+// returns nil BEFORE the waiter finishes its revive attempt, so done does
+// NOT mean the waiter finished, and a nil error on the call is the call's
+// acceptance, not the revival's outcome (Grok CHECK, 16 Dec). The
+// revival's outcome is observed downstream by condition waits
+// (awaitEntered2181, then the run-level oracle), never by done alone.
+// REAIM (16 Dec): the committed rows drove the two halves by hand, which
+// builds "stopped, no redirect mark, redirect revive pending" — a state no
+// live production redirect creates, because the mark always precedes the
+// stop and ends only after the revive attempt.
+func sr2181Redirect(t *testing.T, al *AgentLoop, parentID, instruction string) (chan struct{}, *error) {
+	t.Helper()
+	by := steer.Principal{Kind: steer.PrincipalKindAgent, ID: parentID}
+	done := make(chan struct{})
+	var rerr error
+	go func() {
+		defer close(done)
+		rerr = al.RedirectSteeredSession(context.Background(), sr2181HelperSession, by, instruction)
+	}()
+	return done, &rerr
+}
+
 // sr2181CountEntries counts the helper's transcript entries carrying the
 // exact text — the delivery count of an instruction (a steered instruction
 // enters the turn's input exactly once as one entry).
@@ -332,8 +423,33 @@ func requireNoInternal2181(t *testing.T, where, text string) {
 	}
 }
 
+// sr2181UndeliveredRedirectFrame2181 reports whether the parent's transcript
+// carries reportUndeliveredRedirect's subagent_message frame — the
+// steer_redirect.go:261 sentence, matched by its unique tail "Re-issue
+// delegate redirect" (stop_redirect_root.go:267's different "was not
+// applied" sentence goes to the chat as an outbound message and does not
+// match). Nil-safe by construction: the frame rides e.SubagentMessage.Text,
+// not e.Content, which is why the Content scan below cannot see it (Grok
+// CHECK finding, condition 2).
+func sr2181UndeliveredRedirectFrame2181(t *testing.T, al *AgentLoop, parentID string) bool {
+	t.Helper()
+	entries, err := al.GetSessionStore().ReadTranscript(parentID)
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.SubagentMessage == nil || e.SubagentMessage.Text == nil {
+			continue
+		}
+		if strings.Contains(*e.SubagentMessage.Text, "Re-issue delegate redirect") {
+			return true
+		}
+	}
+	return false
+}
+
 // requireParentClean2181 asserts FR-015 across the parent's transcript —
-// the surface reportUndeliveredRedirect and every subagent error use.
+// the surface reportUndeliveredRedirect and every subagent error use — and
+// the MANDATORY error-frame check (CA 11:40Z): reportUndeliveredRedirect
+// (steer_redirect.go:255-263) must never have fired at the parent.
 func requireParentClean2181(t *testing.T, al *AgentLoop, parentID string) {
 	t.Helper()
 	entries, err := al.GetSessionStore().ReadTranscript(parentID)
@@ -345,51 +461,140 @@ func requireParentClean2181(t *testing.T, al *AgentLoop, parentID string) {
 					"parent-facing message: %s", forbidden, e.Content)
 		}
 	}
+	require.False(t, sr2181UndeliveredRedirectFrame2181(t, al, parentID),
+		"reportUndeliveredRedirect fired at the parent (steer_redirect.go:255-263): the redirect's "+
+			"replacement instruction was NOT delivered — US-6 AS-1 requires the redirected turn to "+
+			"run with the replacement, never an undelivered drop")
 }
 
 // TestSteerDuringRedirect_DeliveredOnceNotFailed — spec §11 test 10
 // (US-6 AS-1/AS-3, FR-014, FR-016, SC-003). Run under -race -count=3.
 func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 	t.Run("row 1 steer arrives first while a redirect is pending", func(t *testing.T) {
-		// Release expectation: RED on release f3b441f5 — the steer's own
-		// revival consumes the stopped state, so the redirect's revival is
-		// declined and the replacement instruction is lost.
+		// REAIM (16 Dec): the redirect enters through the REAL
+		// RedirectSteeredSession (markRedirectStop → StopSession → the waiter
+		// awaitStoppedAndRevive), not the fixture's hand-driven halves. The
+		// committed row built "stopped, no redirect mark, redirect revive
+		// pending" — a state no live production redirect creates: the mark
+		// always precedes the stop (steer_redirect.go:83 before :96) and ends
+		// only after the revive attempt (the waiter's endRedirectStop defer).
+		// The CA seam parks the redirect's own WAITER mid-revive, which is
+		// exactly the production pending window: mark held, record
+		// LifecycleStopped, replacement not yet applied. The steer then fully
+		// acts inside that window, and only then is the waiter released.
+		// Release expectation: RED — the mark-blind steer
+		// (delegate_followup.go:237-239 routes any LifecycleStopped record to
+		// steerReviveStopped without consulting the mark) revives the helper
+		// itself, so the waiter's revival declines and the replacement
+		// instruction is LOST (reportUndeliveredRedirect tells the parent).
 		al, prov, parentID := newSR2181Loop(t, 2 /* parks */, false)
 		sr2181Launch(t, al, parentID)
 		prov.awaitEntered2181(t, 1, "the helper's first turn")
 
-		sr2181StopHalf(t, al, parentID)
-		sr2181AwaitLanded(t, al)
+		parkEntered, releaseBar, _ := sr2181Seam(t, sr2181HelperSession)
+		redirDone, redirErr := sr2181Redirect(t, al, parentID, sr2181RedirText)
+		select {
+		case <-parkEntered:
+		case <-time.After(15 * time.Second):
+			t.Fatal("SETUP: the redirect's waiter never reached the reservation seam — " +
+				"the pending window did not open")
+		}
 
-		// The steer arrives while the record is stopped and nothing else is
-		// running: exactly US-6 AS-1's "revival pending". No turn await here
-		// on purpose: the FIXED behaviour queues the steer without
-		// dispatching anything (the redirected turn only exists after the
-		// resume half below), while on release the steer's own revival
-		// dispatches one — either way the assertions below decide.
+		// The steer arrives INSIDE the pending window (mark held, record
+		// stopped, revival suspended before its reservation) and fully acts.
+		// No turn await here on purpose: the FIXED behaviour queues the steer
+		// without dispatching anything (the redirected turn only exists once
+		// the waiter is released below), while on release the steer's own
+		// revival dispatches one — either way the assertions below decide.
 		steerRes := sr2181Steer(t, al, parentID, sr2181SteerText)
 		requireNoInternal2181(t, "steer result", steerRes.ForLLM)
 
-		// The redirect's revival must still run and apply the instruction.
-		revived, rerr := sr2181ResumeHalf(t, al, parentID, sr2181RedirText)
-		require.NoError(t, rerr, "the redirect's revival errored during the race")
-		require.True(t, revived,
-			"the redirect's revival was declined (revived=false) — the steer consumed the stopped "+
-				"state with its own revival and the redirect instruction is LOST; US-6 AS-1 / FR-014 "+
-				"require the steer to be queued so the redirected turn still runs")
+		// Release the waiter: its revival now runs on whatever the steer
+		// left. done closes when the CALL returns — steer_redirect.go:137-142
+		// returns before the waiter finishes — so the NoError below is the
+		// call's acceptance, not the revival's outcome; the outcome is
+		// observed by the condition waits that follow.
+		close(releaseBar)
+		select {
+		case <-redirDone:
+		case <-time.After(20 * time.Second):
+			t.Fatal("SETUP: RedirectSteeredSession never returned (the call returns before its waiter finishes — steer_redirect.go:137-142; the revival's outcome is observed downstream)")
+		}
+		require.NoError(t, *redirErr, "SETUP: RedirectSteeredSession returned an error (the call's acceptance — the revival's outcome is observed by the run-level oracle below)")
 
-		// The generation the redirect's own revival left: whatever its shape
-		// (same-generation continuation or a minted G+1), the queued steer
-		// must add ZERO to it — a second revival is what US-6 AS-1 forbids.
+		// THE RUN-LEVEL ORACLE (US-6 AS-1's operative clause): the redirected
+		// turn must RUN WITH THE REPLACEMENT — the helper's next provider call
+		// carries the replacement as its instruction. A transcript count alone
+		// cannot see the release defect this row hunts: on release the
+		// append-before-dispatch race still lands the redirect TEXT while the
+		// redirect's own dispatch FAILS ("the replacement instruction could
+		// not be delivered … stale generation: an execution is already
+		// registered"; reportUndeliveredRedirect tells the parent to re-issue)
+		// — the re-aim's first run passed on exactly that false ground. The
+		// FIXED behaviour queues the steer, so the post-window call is the
+		// redirected turn itself.
+		prov.awaitEntered2181(t, 2, "the post-window turn")
+
+		// THE MANDATORY ERROR-FRAME CHECK (CA 11:40Z; Grok v4 condition 2),
+		// asserted EARLY so the release red lands ON this check and cannot
+		// depend on the input race's order: on release the waiter's revive
+		// declines ("an execution is already registered") and the frame lands
+		// within the waiter's first polls (redirectPollInterval = 200ms,
+		// steer_redirect.go:38); on the fixed behaviour both deliveries
+		// succeed and no frame ever exists. The 3 s window is 15 polls —
+		// generous for the waiter to have finished, fast (ms) to fail.
+		require.Never(t, func() bool {
+			return sr2181UndeliveredRedirectFrame2181(t, al, parentID)
+		}, 3*time.Second, 20*time.Millisecond,
+			"reportUndeliveredRedirect fired: the redirect's replacement was not delivered to the "+
+				"redirected turn (steer_redirect.go:255-263) — US-6 AS-1; the CA's mandatory check")
+
+		// THE RUN-LEVEL ORACLE (US-6 AS-1's operative clause), v4 ORDER FORM:
+		// the replacement instruction is present in the post-window call and
+		// a steer text in the same call comes AFTER it. The fixed behaviour
+		// delivers replacement-then-queued-steer into the redirected turn
+		// (diagnostic: [system, task, REDIR@2, STEER@3, scaffold]); release's
+		// race-append carries both in a race-dependent order into the
+		// steer-revived turn ([.., STEER@2, REDIR@3, ..] and variants), where
+		// the redirect's own dispatch FAILED (reportUndeliveredRedirect —
+		// caught by the mandatory check above). The old last-message
+		// require.Contains failed on the FIX (it picked the steer text) and
+		// is what v4 replaces; the steer may also legitimately arrive only in
+		// a later call (firstSteer stays -1, the predicate holds).
+		postWindowReq := prov.AllRequests()[1]
+		firstRedir, firstSteer := -1, -1
+		for i, m := range postWindowReq {
+			if m.Role != "user" || strings.HasPrefix(m.Content, "## Current Time") {
+				continue
+			}
+			if firstRedir < 0 && strings.Contains(m.Content, sr2181RedirText) {
+				firstRedir = i
+			}
+			if firstSteer < 0 && strings.Contains(m.Content, sr2181SteerText) {
+				firstSteer = i
+			}
+		}
+		require.True(t, firstRedir >= 0 && (firstSteer < 0 || firstRedir < firstSteer),
+			"the post-window call must carry the replacement instruction, and a steer text in the "+
+				"same call must come AFTER it (got firstRedir=%d, firstSteer=%d, input %v) — the "+
+				"replacement is the redirected turn's framing instruction (US-6 AS-1); a "+
+				"steer-before-replacement order is the release race's steer-revived turn, not the "+
+				"redirected one", firstRedir, firstSteer, postWindowReq)
+
+		// The generation after the redirect's revival settled: whatever its
+		// shape (same-generation continuation or a minted G+1), nothing may
+		// move it afterwards — a second revival is what US-6 AS-1 forbids.
 		// (Release note: reviveWithExecution continues a LANDED stopped
-		// record on the SAME generation, so postResumeGen == baseGen there;
-		// the oracle deliberately does not pin that shape.)
-		recAfterResume, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		// record on the SAME generation, and the waiter's decline moves
+		// nothing, so postRevivalGen == the pre-stop generation there; the
+		// oracle deliberately does not pin that shape.)
+		recAfterRevival, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
 		require.NoError(t, err)
-		postResumeGen := recAfterResume.Generation
+		postRevivalGen := recAfterRevival.Generation
 
-		// Let the redirected turn finish (its park releases; the queued steer
-		// drains into the same conversation afterwards).
+		// Let the redirected (or steer-revived) turn finish; on the FIXED
+		// behaviour the queued steer drains into the redirected turn
+		// afterwards.
 		prov.releaseAll()
 		require.Eventually(t, func() bool {
 			rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
@@ -404,11 +609,18 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 
 		// No second revival: the generation never moves after the redirect's
 		// own revival.
-		require.Equal(t, postResumeGen, rec.Generation,
+		require.Equal(t, postRevivalGen, rec.Generation,
 			"the generation moved from %d to %d during the redirected turn — the queued steer must "+
-				"be delivered without a second revival (US-6 AS-1)", postResumeGen, rec.Generation)
+				"be delivered without a second revival (US-6 AS-1)", postRevivalGen, rec.Generation)
 
-		// Delivered once, and the redirect instruction is not lost.
+		// Delivered once, and the redirect instruction is not lost. (The old
+		// require.True(revived) was the fixture's PROXY for delivery; its
+		// replacement is the RUN-LEVEL oracle above — the second provider
+		// call carrying the replacement. These transcript counts are NOT
+		// that oracle: on release they false-passed while the redirect's
+		// delivery failed (reaim1, the append-before-dispatch race). They
+		// pin the separate "delivered exactly once, never duplicated" fact,
+		// US-6 AS-1 / FR-014.)
 		require.Equal(t, 1, sr2181CountEntries(t, al, sr2181SteerText),
 			"the steer text was delivered %d times — US-6 AS-1 / FR-014 require it delivered once",
 			sr2181CountEntries(t, al, sr2181SteerText))
@@ -421,26 +633,31 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 	})
 
 	t.Run("row 2 redirect revives first and then the steer arrives", func(t *testing.T) {
-		// Release expectation: may pass on release (a steer into a live turn
-		// queues and drains) — this row pins the invariant under -race in
-		// the second interleaving; a pass is reported, not hidden.
+		// REAIM (16 Dec): the redirect is the REAL RedirectSteeredSession run
+		// to completion (mark → stop → waiter's revival → the mark ends in
+		// the waiter's defer, exactly as production). Release expectation:
+		// may pass on release (a steer into a live turn queues and drains) —
+		// this row pins the invariant under -race in the second interleaving;
+		// a pass is reported, not hidden.
 		al, prov, parentID := newSR2181Loop(t, 2 /* parks */, false)
 		sr2181Launch(t, al, parentID)
 		prov.awaitEntered2181(t, 1, "the helper's first turn")
 
-		sr2181StopHalf(t, al, parentID)
-		sr2181AwaitLanded(t, al)
-
-		// The redirect revives first: the redirected turn runs and parks.
-		revived, rerr := sr2181ResumeHalf(t, al, parentID, sr2181RedirText)
-		require.NoError(t, rerr, "SETUP: the redirect's revival errored")
-		require.True(t, revived, "SETUP: the redirect's revival was declined before any steer — "+
-			"the redirect half itself is broken")
+		// The redirect runs its full production sequence; the redirected turn
+		// dispatches and parks.
+		redirDone, redirErr := sr2181Redirect(t, al, parentID, sr2181RedirText)
 		prov.awaitEntered2181(t, 2, "the redirected turn")
+		select {
+		case <-redirDone:
+		case <-time.After(20 * time.Second):
+			t.Fatal("SETUP: RedirectSteeredSession never returned")
+		}
+		require.NoError(t, *redirErr, "SETUP: RedirectSteeredSession returned an error")
 
-		// Now the steer arrives while the REDIRECTED turn is live: it must
-		// queue into that turn's steering and be delivered there, without a
-		// second revival.
+		// Now the steer arrives while the REDIRECTED turn is live (and the
+		// mark has ended in the waiter's defer, exactly as production): it
+		// must queue into that turn's steering and be delivered there,
+		// without a second revival.
 		steerRes := sr2181Steer(t, al, parentID, sr2181SteerText)
 		requireNoInternal2181(t, "steer result", steerRes.ForLLM)
 		require.False(t, steerRes.IsError, "steering a live redirected turn refused: %s", steerRes.ForLLM)
@@ -482,6 +699,15 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 	// queued into the redirected turn and delivered once, never lost, never
 	// a second revival, never an internal error text.
 	//
+	// REAIM (16 Dec): the redirect's mark now precedes the stop (the real
+	// markRedirectStop call, verbatim RedirectSteeredSession steer_redirect.go
+	// :83 → :96, and endRedirectStop after the revive attempt, verbatim the
+	// waiter's defer) — the committed row built the markless shape, which no
+	// live production redirect creates. This row keeps the fixture halves
+	// (not the real RedirectSteeredSession) because its determinism needs the
+	// TEST to invoke the revival — the real waiter self-polls and would race
+	// the steer into the seam.
+	//
 	// Determinism (no sleeps, no product change): the CA-sanctioned test
 	// seam reviveBeforeReservationTestHook (steering.go, nil by default,
 	// decisions/2026-12-04-ca-l4-test-seams.md) suspends the steer's revive
@@ -489,43 +715,37 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 	// instruction — inside the window. While it is parked there, the
 	// redirect's own revival runs to completion and the redirected turn is
 	// live; releasing the hook then resumes the steer's revive on the live
-	// record. The interleaving is a fact, not a race.
+	// record. On the #1214-FIXED behaviour the steer never reaches the seam
+	// at all — it sees the mark and queues — so the wait accepts either
+	// shape: the steer parked in the seam (release), or the steer returned
+	// (queued; fix). Both shapes then run the SAME assertions below.
 	t.Run("row 2b steer saw the stop, the redirect revives first, the steer revives last", func(t *testing.T) {
-		// Release expectation: RED — release's steer-revive path neither
-		// queues into the now-live redirected turn nor re-delivers the text;
-		// the developer expects the steer lost ("could not be revived").
+		// Release expectation: PASS pin (round 8g) — release's steer-revive
+		// path delivers the steer into the now-live redirected turn once;
+		// fixed expectation: the steer queues at the mark and drains into the
+		// redirected turn (same assertions).
 		al, prov, parentID := newSR2181Loop(t, 2 /* parks */, false)
 		sr2181Launch(t, al, parentID)
 		prov.awaitEntered2181(t, 1, "the helper's first turn")
 
+		// The redirect's mark, verbatim RedirectSteeredSession (:83) — a
+		// plain person Stop carries NO mark (sr2181StopHalf stays markless;
+		// the #1231 rider reuses it for exactly that), so the mark is made
+		// here, in the row, before the stop half.
+		markID := al.taskExecutor.markRedirectStop(sr2181HelperSession)
+		require.NotZero(t, markID, "SETUP: markRedirectStop marked nothing")
 		sr2181StopHalf(t, al, parentID)
 		sr2181AwaitLanded(t, al)
 
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		// The FIRST caller of the seam parks (the steer's revive — the test
-		// waits for entered before starting the resume half, so the ordering
-		// is guaranteed); every LATER caller (the redirect's revival) must
-		// pass through at once. A sync.Once cannot express this: its second
+		// The FIRST caller of the seam parks; every later caller passes at
+		// once (atomic CAS — a sync.Once cannot express this: its second
 		// caller blocks on the Once's own mutex until the first caller's
-		// closure RETURNS (round 8f deadlocked exactly there — the resume
-		// half's hook call hung for the full 45-minute budget). An atomic
-		// CAS parks exactly one caller and lets the rest through.
-		var parked int32
-		prevHook := reviveBeforeReservationTestHook
-		t.Cleanup(func() { reviveBeforeReservationTestHook = prevHook })
-		reviveBeforeReservationTestHook = func(sessionID string) {
-			if sessionID != sr2181HelperSession {
-				return
-			}
-			if atomic.CompareAndSwapInt32(&parked, 0, 1) {
-				close(entered)
-				<-release
-			}
-		}
+		// closure RETURNS; round 8f deadlocked exactly there).
+		entered, release, clearSeam := sr2181Seam(t, sr2181HelperSession)
 
-		// The steer runs on its own goroutine (the hook parks it mid-revive);
-		// every require happens on the test goroutine after it returns.
+		// The steer runs on its own goroutine (on release the hook parks it
+		// mid-revive); every require happens on the test goroutine after it
+		// returns.
 		delegate := delegateToolFor(t, al)
 		steerDone := make(chan struct{})
 		var steerRes *tools.ToolResult
@@ -538,29 +758,90 @@ func TestSteerDuringRedirect_DeliveredOnceNotFailed(t *testing.T) {
 				"action": "steer", "session_id": sr2181HelperSession, "text": sr2181SteerText,
 			})
 		}()
+		// Either the steer parked in the seam (release: it entered the revive
+		// path) or it already returned (fixed: it saw the mark and queued,
+		// never entering the revive path). Bounded, not an oracle.
+		var steerParked bool
 		select {
 		case <-entered:
-		case <-time.After(10 * time.Second):
-			t.Fatal("the steer's revive never reached the reservation seam — the loss window did not open")
+			steerParked = true
+		case <-steerDone:
+			steerParked = false
+		case <-time.After(15 * time.Second):
+			t.Fatal("the steer neither reached the reservation seam nor returned — the window is broken")
+		}
+		if !steerParked {
+			// Fixed behaviour: the queued steer never reaches the seam, so
+			// the resume half below (the first seam caller) must not park.
+			clearSeam()
 		}
 
 		// Inside the window: the redirect's revival lands (same-generation
-		// continuation) and dispatches the redirected turn, which parks.
+		// continuation) and dispatches the redirected turn, which parks. The
+		// record still reads stopped here in BOTH shapes (release: the steer
+		// is parked BEFORE its reservation; fixed: the steer queued without
+		// reviving) — so the revival must succeed.
 		revived, rerr := sr2181ResumeHalf(t, al, parentID, sr2181RedirText)
 		require.NoError(t, rerr, "the redirect's revival errored inside the window")
 		require.True(t, revived,
 			"SETUP: the redirect's revival was declined inside the window — the window fixture is broken")
 		prov.awaitEntered2181(t, 2, "the redirected turn")
 
-		// Resume the steer's revive: it now runs on a LIVE record.
-		close(release)
-		select {
-		case <-steerDone:
-		case <-time.After(20 * time.Second):
-			t.Fatal("the steer's revive never returned after the window closed")
+		// THE MANDATORY ERROR-FRAME CHECK (CA 11:40Z; Grok v4 condition 2),
+		// same early form as row 1: the redirect's revival succeeds inside the
+		// window in BOTH shapes (release: the steer is parked before its
+		// reservation; fixed: the steer queued without reviving), so no frame
+		// may ever exist here either.
+		require.Never(t, func() bool {
+			return sr2181UndeliveredRedirectFrame2181(t, al, parentID)
+		}, 3*time.Second, 20*time.Millisecond,
+			"reportUndeliveredRedirect fired: the redirect's replacement was not delivered to the "+
+				"redirected turn (steer_redirect.go:255-263) — US-6 AS-1; the CA's mandatory check")
+
+		// The redirected turn runs WITH THE REPLACEMENT (US-6 AS-1), not
+		// merely the text in the transcript — v4 ORDER FORM, same as row 1:
+		// the replacement present, a steer text in the same call after it.
+		// Row 2b's steer may legitimately drain into a LATER call (release:
+		// it queues into the live redirected turn after this call is composed)
+		// — firstSteer stays -1 there and the predicate holds; the steer's
+		// delivery is pinned by the once-count below.
+		redirReq := prov.AllRequests()[1]
+		firstRedir, firstSteer := -1, -1
+		for i, m := range redirReq {
+			if m.Role != "user" || strings.HasPrefix(m.Content, "## Current Time") {
+				continue
+			}
+			if firstRedir < 0 && strings.Contains(m.Content, sr2181RedirText) {
+				firstRedir = i
+			}
+			if firstSteer < 0 && strings.Contains(m.Content, sr2181SteerText) {
+				firstSteer = i
+			}
+		}
+		require.True(t, firstRedir >= 0 && (firstSteer < 0 || firstRedir < firstSteer),
+			"the redirected turn's provider call must carry the replacement instruction, and a "+
+				"steer text in the same call must come after it (got firstRedir=%d, firstSteer=%d) "+
+				"— US-6 AS-1", firstRedir, firstSteer)
+
+		if steerParked {
+			// Resume the steer's revive: it now runs on a LIVE record.
+			close(release)
+			select {
+			case <-steerDone:
+			case <-time.After(20 * time.Second):
+				t.Fatal("the steer's revive never returned after the window closed")
+			}
+		} else {
+			// Fixed behaviour: the steer returned its queued result above; it
+			// must drain into the redirected turn (asserted below).
 		}
 		require.NotNil(t, steerRes, "the steer action returned no result")
 		requireNoInternal2181(t, "steer result", steerRes.ForLLM)
+
+		// The waiter's defer, verbatim production: the mark ends after the
+		// revive attempt (RedirectSteeredSession's waiter defer /
+		// task_redirect_stop.go endRedirectStop).
+		al.taskExecutor.endRedirectStop(sr2181HelperSession, markID)
 
 		// No second revival: capture the generation the redirect's own
 		// revival left BEFORE the turns finish — whatever the steer's revive
