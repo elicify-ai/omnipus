@@ -56,8 +56,8 @@ func TestJudgeEvidence2181A5_MissingVerdictIsNotWorkerFailure(t *testing.T) {
 			}
 			entries = append(entries, session.TranscriptEntry{Role: "assistant", Content: claim})
 			for _, entry := range entries {
-				if err := store.AppendTranscript(meta.ID, entry); err != nil {
-					t.Fatalf("SETUP AppendTranscript: %v", err)
+				if appendErr := store.AppendTranscript(meta.ID, entry); appendErr != nil {
+					t.Fatalf("SETUP AppendTranscript: %v", appendErr)
 				}
 			}
 			stored := mustCreateInProgressTask(t, al, &task.Task{
@@ -94,9 +94,9 @@ func TestJudgeEvidence2181A5_MissingVerdictIsNotWorkerFailure(t *testing.T) {
 					}
 					response.Criteria = append(response.Criteria, v)
 				}
-				body, err := json.Marshal(response)
-				if err != nil {
-					return nil, err
+				body, marshalErr := json.Marshal(response)
+				if marshalErr != nil {
+					return nil, marshalErr
 				}
 				return &providers.LLMResponse{Content: string(body)}, nil
 			}}

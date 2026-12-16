@@ -98,7 +98,7 @@ func TestJudgeEvidence2181A1_DroppedHistoryIsRecoveredBeforeWholeRunVerdict(t *t
 					t.Fatalf("SETUP: real inspect_session must report the injected filesystem read error, got %q", recovered)
 				}
 				lower := strings.ToLower(steer)
-				if !strings.Contains(steer, criterionID) || !(strings.Contains(lower, "could not verify") || strings.Contains(lower, "could not be verified")) {
+				if !strings.Contains(steer, criterionID) || (!strings.Contains(lower, "could not verify") && !strings.Contains(lower, "could not be verified")) {
 					t.Errorf("A1: failed inspect_session must identify the criterion as could-not-verify, got %q", steer)
 				}
 				if strings.Contains(strings.ToUpper(steer), "UNMET") || strings.Contains(lower, "keep working") {

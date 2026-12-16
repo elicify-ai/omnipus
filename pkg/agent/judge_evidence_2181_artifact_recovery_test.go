@@ -138,10 +138,10 @@ func judgeEvidence2181RunFullArtifact(t *testing.T, name, artifact, criterion, r
 	}
 	// The worker already read the complete section successfully, exactly
 	// once. Only the Judge's projection will cut this persisted output.
-	if err := store.AppendTranscript(meta.ID, session.TranscriptEntry{Role: "assistant", Type: session.EntryTypeToolCall,
+	if appendErr := store.AppendTranscript(meta.ID, session.TranscriptEntry{Role: "assistant", Type: session.EntryTypeToolCall,
 		ToolCalls: []session.ToolCall{{ID: "worker-full-read", Tool: "read_file", Status: "success",
-			Parameters: map[string]any{"path": path}, Result: map[string]any{"text": artifact}}}}); err != nil {
-		t.Fatalf("SETUP persist successful full section read: %v", err)
+			Parameters: map[string]any{"path": path}, Result: map[string]any{"text": artifact}}}}); appendErr != nil {
+		t.Fatalf("SETUP persist successful full section read: %v", appendErr)
 	}
 	stored := mustCreateInProgressTask(t, al, &task.Task{
 		AgentID: "native-agent", WorkspaceID: testHarnessWorkspaceMembershipID, SessionID: meta.ID,
