@@ -213,7 +213,9 @@ func (p *Provider) Chat(
 
 	// OAuth/setup-tokens require streaming; API keys use non-streaming.
 	if p.tokenSource != nil {
-		return p.chatStreaming(ctx, params, opts)
+		resp, streamErr := p.chatStreaming(ctx, params, opts)
+		p.rememberThinking(messages, model, resp, streamErr)
+		return resp, streamErr
 	}
 
 	boundary := sdkErrorBoundary{baseURL: p.baseURL}
@@ -228,7 +230,19 @@ func (p *Provider) Chat(
 		return nil, fmt.Errorf("claude API call: %w", err)
 	}
 
-	return parseResponse(resp)
+	parsed, err := parseResponse(resp)
+	p.rememberThinking(messages, model, parsed, err)
+	return parsed, err
+}
+
+// rememberThinking records, for the preserved-thinking replay rule, the
+// conversation the response's thinking blocks were minted in (#2181 B1,
+// thinking_provenance.go).
+func (p *Provider) rememberThinking(messages []Message, model string, resp *LLMResponse, err error) {
+	if err != nil || !p.bindsThinking(model) {
+		return
+	}
+	rememberMintedThinking(conversationFingerprint(messages), resp)
 }
 
 // ChatStream implements providers.StreamingProvider.
@@ -253,7 +267,9 @@ func (p *Provider) ChatStream(
 		return nil, err
 	}
 
-	return p.streamWithCallbacks(ctx, params, opts, onChunk, onProgress)
+	resp, err := p.streamWithCallbacks(ctx, params, opts, onChunk, onProgress)
+	p.rememberThinking(messages, model, resp, err)
+	return resp, err
 }
 
 // prepareRequest builds the request body and its options: OAuth auth when a
@@ -280,6 +296,9 @@ func (p *Provider) prepareRequest(
 	source, earlier := messages, 0
 	if bind {
 		source, earlier = withoutEarlierTurnThinking(messages)
+		var foreign int
+		source, foreign = withoutForeignThinking(source, conversationFingerprint(messages))
+		logForeignThinking(model, foreign)
 	}
 	params, err := buildParams(source, tools, model, options)
 	if err != nil {

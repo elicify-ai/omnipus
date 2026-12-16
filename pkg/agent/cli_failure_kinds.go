@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
@@ -618,6 +619,13 @@ func persistedCatalogueMessage(code LLMErrorCode, message string) string {
 	if !catalogueCodeHasSlots(code) {
 		for _, variant := range generated.LLMErrorMessageVariants[string(code)] {
 			if message == variant {
+				return message
+			}
+		}
+		// Issue #2181 B12: a timeout keeps its catalogue sentence plus the
+		// Omnipus-written wait sentence (typedExitError), nothing else.
+		if code == CodeTurnTimedOut {
+			if base, ok := cutTimeoutWaitSentence(message); ok && slices.Contains(catalogueSentences(code), base) {
 				return message
 			}
 		}

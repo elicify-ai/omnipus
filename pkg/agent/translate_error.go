@@ -17,7 +17,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -1247,7 +1249,46 @@ func TranslateTurnError(err error) LLMError {
 			llm.ProviderMessage = true
 		}
 	}
+	if llm.Code == CodeProviderRequestRejected && isForeignThinkingRejection(pe, err) {
+		llm.Message = strings.Replace(llm.Message, requestRejectedFormatReason, "HTTP 400: "+foreignThinkingReason, 1)
+	}
 	return llm
+}
+
+// requestRejectedFormatReason is the generic reason inside both
+// provider_request_rejected sentences (catalogue and provider-attributed).
+const requestRejectedFormatReason = "HTTP 400: Bad Request; format"
+
+// foreignThinkingReason is issue #2181 B1's user-visible reason for a
+// provider 400 that refused a thinking block signed for another conversation.
+const foreignThinkingReason = "reasoning notes from another chat were rejected"
+
+// foreignThinkingPhrases are the provider's own words for that refusal
+// (Anthropic: "Invalid signature in thinking block. The block is bound to a
+// different conversation.").
+var foreignThinkingPhrases = []string{
+	"invalid signature in thinking block",
+	"bound to a different conversation",
+}
+
+// isForeignThinkingRejection reports whether the provider's 400 refused a
+// thinking block signed for another conversation: read from the structured
+// body when one was captured, else from the error chain's own text.
+func isForeignThinkingRejection(pe *ProviderError, err error) bool {
+	text := ""
+	if pe != nil {
+		text = pe.Body
+	}
+	if text == "" && err != nil {
+		text = err.Error()
+	}
+	text = strings.ToLower(text)
+	for _, phrase := range foreignThinkingPhrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // previousReplyStillFinishingMessage is the user text for an admission refused
@@ -1397,11 +1438,71 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 	if cause != nil {
 		detail = cause.Error()
 	}
+	message := defaultUserMessage(code)
+	if code == CodeTurnTimedOut {
+		// Issue #2181 B12: the final line says how long the provider call
+		// waited, read off the fallback chain's own attempt record.
+		if waited, ok := providerTimeoutWait(cause); ok {
+			message += timeoutWaitSentencePrefix + plainWaitDuration(waited) + "."
+		}
+	}
 	return LLMError{
 		Code:      code,
-		Message:   defaultUserMessage(code),
+		Message:   message,
 		Retryable: isRetryable(code),
 		Detail:    buildDetail(nil, detail),
+	}
+}
+
+// providerTimeoutWait returns how long the last timed-out provider attempt
+// in err's fallback chain waited. ok is false when err carries no such
+// attempt record (a bare deadline error names no wait).
+func providerTimeoutWait(err error) (time.Duration, bool) {
+	var exhausted *providers.FallbackExhaustedError
+	if !errors.As(err, &exhausted) {
+		return 0, false
+	}
+	for i := len(exhausted.Attempts) - 1; i >= 0; i-- {
+		a := exhausted.Attempts[i]
+		if !a.Skipped && a.Duration > 0 && errors.Is(a.Error, context.DeadlineExceeded) {
+			return a.Duration, true
+		}
+	}
+	return 0, false
+}
+
+// timeoutWaitSentencePrefix starts the wait sentence typedExitError appends
+// to a timeout's catalogue sentence.
+const timeoutWaitSentencePrefix = " The provider call waited "
+
+// timeoutWaitSentence matches exactly that sentence as plainWaitDuration
+// renders it, at the end of a message.
+var timeoutWaitSentence = regexp.MustCompile(regexp.QuoteMeta(timeoutWaitSentencePrefix) + `[0-9]+ (?:ms|seconds?|minutes)\.$`)
+
+// cutTimeoutWaitSentence returns message without a trailing wait sentence,
+// and whether it had one.
+func cutTimeoutWaitSentence(message string) (string, bool) {
+	loc := timeoutWaitSentence.FindStringIndex(message)
+	if loc == nil {
+		return message, false
+	}
+	return message[:loc[0]], true
+}
+
+// plainWaitDuration renders a wait for a person: milliseconds under one
+// second, whole seconds under two minutes, whole minutes above.
+func plainWaitDuration(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		return fmt.Sprintf("%d ms", d.Milliseconds())
+	case d < 2*time.Minute:
+		s := int64(d.Round(time.Second) / time.Second)
+		if s == 1 {
+			return "1 second"
+		}
+		return fmt.Sprintf("%d seconds", s)
+	default:
+		return fmt.Sprintf("%d minutes", int64(d.Round(time.Minute)/time.Minute))
 	}
 }
 

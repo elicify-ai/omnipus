@@ -4,8 +4,9 @@
 
 // fallback_note.go — provider-messages spec §7.4 fallback note (D7, MAJ-010,
 // MIN-102/MIN-103, C-17/C-18). On fallback success the agent emits one
-// provider_fallback frame per fallback event and queues ONE transcript note
-// per (session/answered pair). Notes are written at turn end AFTER the
+// provider_fallback frame and queues ONE transcript note per chat per
+// (unavailable, answered) pair (D17 = FB-4, CA ruling 2026-12-16): a repeated
+// same pair adds neither. Notes are written at turn end AFTER the
 // assistant answer entry (MIN-103/FB-2) — the queue is registered in
 // runTurn's defer chain (loop.go) to run after finalizeStreamer.
 package agent
@@ -156,11 +157,12 @@ func safeProviderErrorCode(err error) string {
 }
 
 // queueProviderFallbackNote is the §7.4 fallback-success hook, called from
-// callProviderOnce on every fallback success. Always emits the
-// EventKindProviderFallback frame (§7.4: a later iteration re-frames); queues
-// the transcript note only when the (unavailable, answered) pair is fresh —
-// checked against this turn's queued set (MIN-102) and the session transcript
-// (restart-safe once-per-pair, C-17/C-18).
+// callProviderOnce on every fallback success. The EventKindProviderFallback
+// frame and the transcript note appear at most once per chat per
+// (unavailable, answered) pair (D17 = FB-4 = MIN-102, CA ruling 2026-12-16):
+// a pair already queued this turn (MIN-102) or already noted in the session
+// transcript (restart-safe once-per-pair, C-17/C-18) adds no second frame and
+// no second note. Only a pair change frames and notes again.
 func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []providers.FallbackAttempt) {
 	if ts.transcriptStore == nil || ts.transcriptSessionID == "" {
 		fallbackNoteSuppressed.Add(1)
@@ -173,22 +175,9 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		return
 	}
 	code := fallbackUnavailableCode(attemptErr)
-	ts.al.emitEvent(
-		EventKindProviderFallback,
-		ts.eventMeta("runTurn", "turn.llm.fallback"),
-		ProviderFallbackPayload{
-			// A helper's cancellation scope can be its parent; this notice
-			// belongs to the producing session, just like the saved note.
-			SessionID:        ts.transcriptSessionID,
-			TurnID:           ts.turnID,
-			AnsweredModel:    answeredModel,
-			UnavailableModel: unavailableModel,
-			UnavailableCode:  code,
-		},
-	)
 
 	// Within-turn check first (MIN-102): a pair already queued this turn is
-	// not re-queued.
+	// neither re-framed nor re-queued.
 	ts.mu.Lock()
 	for _, e := range ts.pendingFallbackNotes {
 		if e.UnavailableModel == unavailableModel && e.Model == answeredModel {
@@ -202,10 +191,12 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 	// the authority.
 	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, unavailableModel, answeredModel)
 	if err != nil {
-		// Read failure: suppress the note (fail toward silence, never toward
-		// duplicate notes — a chat must not fill with notes, C-17).
+		// Read failure: the chat still learns that the fallback answered (the
+		// live frame), but the note is suppressed (fail toward silence, never
+		// toward duplicate notes — a chat must not fill with notes, C-17).
 		logger.WarnCF("agent", "fallback note: transcript read failed; note suppressed",
 			map[string]any{"session_id": ts.transcriptSessionID, "error": err.Error()})
+		ts.emitProviderFallbackFrame(answeredModel, unavailableModel, code)
 		return
 	}
 	if noted {
@@ -233,6 +224,24 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 	}
 	ts.pendingFallbackNotes = append(ts.pendingFallbackNotes, note)
 	ts.mu.Unlock()
+	ts.emitProviderFallbackFrame(answeredModel, unavailableModel, code)
+}
+
+// emitProviderFallbackFrame emits the §7.4 live provider_fallback frame.
+func (ts *turnState) emitProviderFallbackFrame(answeredModel, unavailableModel, code string) {
+	ts.al.emitEvent(
+		EventKindProviderFallback,
+		ts.eventMeta("runTurn", "turn.llm.fallback"),
+		ProviderFallbackPayload{
+			// A helper's cancellation scope can be its parent; this notice
+			// belongs to the producing session, just like the saved note.
+			SessionID:        ts.transcriptSessionID,
+			TurnID:           ts.turnID,
+			AnsweredModel:    answeredModel,
+			UnavailableModel: unavailableModel,
+			UnavailableCode:  code,
+		},
+	)
 }
 
 // writePendingFallbackNotes writes the turn's queued fallback notes to the
