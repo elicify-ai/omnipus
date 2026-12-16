@@ -108,6 +108,23 @@ func (h *a6RowsHarness) bootCtx(ctx context.Context) error {
 	return r.Run(ctx)
 }
 
+// a6RequireNoOtherNotice is the shared "no other notice" assertion (R5 round 4,
+// same rule as A7): every notice an operator received must be one the test
+// expects, i.e. name the session and carry every needle. Anything else, from
+// any code path of the sweep (including its end-of-sweep tail), fails the test.
+func a6RequireNoOtherNotice(t *testing.T, notices []string, id string, needles ...string) {
+	t.Helper()
+	for _, m := range notices {
+		ok := strings.Contains(m, id)
+		for _, needle := range needles {
+			ok = ok && strings.Contains(m, needle)
+		}
+		if !ok {
+			t.Errorf("unexpected notice that is not the expected refusal of %s (%q): %q (all: %q)", id, needles, m, notices)
+		}
+	}
+}
+
 // count is the number of notices that name the session and carry every needle.
 func (h *a6RowsHarness) count(id string, needles ...string) int {
 	n := 0
@@ -209,6 +226,7 @@ func TestA6Rows2181_RefusalKindIsNoticedOnceAcrossTwoBoots(t *testing.T) {
 			if got := h.count(id, needles...); got != 1 {
 				t.Errorf("%s: notices after two boots = %d, want 1 (one notice, then stop; notices: %v)", k.name, got, h.notices)
 			}
+			a6RequireNoOtherNotice(t, h.notices, id, needles...)
 		})
 	}
 }
@@ -239,6 +257,7 @@ func TestA6Rows2181_UnreadableMarkerNoticesAgainAndWarns(t *testing.T) {
 	if got := h.count(id, "classification invalid_edge"); got != 2 {
 		t.Errorf("unreadable marker: notices after two boots = %d, want 2 (an unreadable marker means the notice happens again; notices: %v)", got, h.notices)
 	}
+	a6RequireNoOtherNotice(t, h.notices, id, "classification invalid_edge")
 	if log := readWarn(); !strings.Contains(log, id) {
 		t.Errorf("unreadable marker was not logged at WARN or above (no WARN-level line names %s):\n%q", id, log)
 	}
@@ -276,6 +295,7 @@ func TestA6Rows2181_MarkerWriteFailureIsLoggedAndNoticeRepeatsNextBoot(t *testin
 	if got := h.count(id, "classification invalid_edge"); got != 2 {
 		t.Errorf("marker not saved: notices after two boots = %d, want 2 (the notice repeats next boot; notices: %v)", got, h.notices)
 	}
+	a6RequireNoOtherNotice(t, h.notices, id, "classification invalid_edge")
 }
 
 // TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice is the
@@ -303,5 +323,15 @@ func TestA6Rows2181_BootErrorAndExpectedNoticeTogetherWithNoUnrelatedNotice(t *t
 	named := strings.Contains(n, idA) != strings.Contains(n, idB) // exactly one of the two
 	if !named || !strings.Contains(n, "refused at boot: classification invalid_edge") {
 		t.Errorf("the one notice is not the invalid_edge refusal of one of %s / %s: %q", idA, idB, n)
+	}
+	// Phase 2 (R5 round 4): the cancelled boot returns before the sweep's
+	// end-of-sweep tail, so a second, COMPLETED boot with no error must tell the
+	// owner about the other session only, and nothing else (a late unrelated
+	// notice from the tail fails here).
+	if err := h.bootCtx(context.Background()); err != nil {
+		t.Fatalf("BLOCKED: the completed second boot returned an error: %v", err)
+	}
+	if len(h.notices) != 2 || h.count(idA, "classification invalid_edge") != 1 || h.count(idB, "classification invalid_edge") != 1 {
+		t.Errorf("after the completed second boot want exactly one invalid_edge notice per session (%s, %s) and none other, got %q", idA, idB, h.notices)
 	}
 }

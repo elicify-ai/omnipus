@@ -553,4 +553,5 @@ func TestHonest2181_A6_InvalidEdgeSessionIsNoticedOnceAcrossBoots(t *testing.T) 
 	if got := refused(); got != 1 {
 		t.Errorf("invalid_edge notices after three boots = %d, want 1 (one notice, then stop)", got)
 	}
+	a6RequireNoOtherNotice(t, notices, child, "classification invalid_edge")
 }
