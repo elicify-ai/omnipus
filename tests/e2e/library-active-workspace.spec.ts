@@ -18,6 +18,9 @@
  *     under chat X and is back in X's composer when X is opened again.
  *   T-E-04 / BS-28 — a link to a workspace that does not exist changes
  *     nothing and shows the plain unknown-workspace state naming the id.
+ *   T-E-05 / BS-37+BS-38 (#1157 US-11, spec §19) — an invalid Library path
+ *     shows the existing not-found banner on `#/library` (workspace named
+ *     and not) and `#/panel/library`; the root is never shown silently.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +31,12 @@ import { E2E_MODEL } from './fixtures/e2e-model';
 import { chatInput, openSidebar } from './fixtures/selectors';
 import { startTerminalOutcomeProvider } from './fixtures/terminal-outcome-provider';
 import { createTerminalSession, openTerminalSession } from './fixtures/terminal-outcome-acceptance';
-import { Workspace } from '../src/lib/api/generated/schemas';
+// Repair (this run, reported): the import was '../src/…', which resolves to
+// tests/src/… and made the WHOLE spec fail module resolution (playwright
+// --list error, red-logs-1157/e2e-parse-preflight.run1.log) — no test in
+// this file could ever be collected, CI included. Every sibling spec uses
+// the two-level path.
+import { Workspace } from '../../src/lib/api/generated/schemas';
 
 const PLAN_BODY = 'library-active-workspace e2e plan body';
 
@@ -195,6 +203,54 @@ test('library-active-workspace: an unknown workspace link shows the plain state 
     expect(await page.locator('body').textContent()).toContain('This link points to workspace ws-ghost, which does not exist.');
     await expect(page).not.toHaveURL(/ws-ghost/);
     await expect(page.getByRole('button', { name: 'Open the Library of Terminal acceptance' })).toBeVisible();
+  } finally {
+    await mock.close();
+    await gw?.stop();
+  }
+});
+
+test('library-active-workspace: invalid path on #/library and #/panel/library shows the not-found banner; root is never shown silently (BS-37, BS-38, T-E-05)', async ({ page }) => {
+  // #1157 US-11 (spec §19). Oracle: the EXISTING not-found sentence
+  // (`"<path>" was not found. Showing the folder that would contain it.`) in
+  // the `library-deeplink-unresolved` banner — never the all-workspaces root
+  // without a message (FR-021), on both Library addresses that carry a path.
+  // SC-008's "the screenshot carries the address bar" is the UAT validator's
+  // evidence condition; this spec only drives the two addresses.
+  // RED today on the no-workspace arms (spec OPEN-4: US-2 not built) — the
+  // all-workspaces root shows instead of the banner.
+  const mock = await startTerminalOutcomeProvider();
+  let gw: GatewayProcess | undefined;
+  try {
+    gw = await GatewayProcess.start({ apiBase: mock.url, model: E2E_MODEL, adminUsername: 'library-links' });
+    const { session } = await createTerminalSession(gw);
+    const wsX = session.workspace_id;
+    if (!wsX) throw new Error('the chat session has no workspace, so the invalid-path address has nothing to resolve against');
+
+    await page.goto(gw.baseURL);
+    await expect(page.locator('#login-username')).toBeVisible();
+    await page.locator('#login-username').pressSequentially(gw.adminUsername);
+    await page.locator('#login-password').pressSequentially(gw.adminPassword);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.locator('#login-username')).toBeHidden();
+    await openTerminalSession(page, gw.baseURL, session.id);
+
+    // BS-37 (pin): the standalone page with the workspace NAMED.
+    await page.goto(`${gw.baseURL}/#/library?${new URLSearchParams({ workspace: wsX, path: 'nope' }).toString()}`);
+    await expect(page.getByTestId('library-deeplink-unresolved')).toContainText(
+      '"nope" was not found. Showing the folder that would contain it.',
+      { timeout: 20_000 },
+    );
+    await expect(page.locator('[data-testid^="library-workspace-node-"]')).toHaveCount(0);
+
+    // BS-38 (RED today): the full-screen panel with NO workspace in the
+    // address — the active workspace must be resolved (US-2) and the banner
+    // still shown; the root must not answer silently.
+    await page.goto(`${gw.baseURL}/#/panel/library?${new URLSearchParams({ path: 'nope' }).toString()}`);
+    await expect(page.getByTestId('library-deeplink-unresolved')).toContainText(
+      '"nope" was not found. Showing the folder that would contain it.',
+      { timeout: 20_000 },
+    );
+    await expect(page.locator('[data-testid^="library-workspace-node-"]')).toHaveCount(0);
   } finally {
     await mock.close();
     await gw?.stop();
