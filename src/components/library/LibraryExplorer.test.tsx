@@ -191,13 +191,9 @@ function makeWorkspaceItem(over: Partial<Workspace> = {}): Workspace {
   return { id: 'ws-1', name: 'Website API', is_default: false, ...over } as Workspace
 }
 
-/** The active workspace is a page-level fact; the explorer resolves against
- *  it when no workspace is named (US-6). Reset to null (nothing active yet)
- *  before every test so the resolution arms cannot leak. */
-function setActiveWorkspace(id: string | null) {
-  act_setActiveWorkspace(id)
-}
-
+// The active workspace is a page-level fact; the explorer resolves against
+// it when no workspace is named (US-6). It is reset to null (nothing active
+// yet) in beforeEach so the resolution arms cannot leak.
 beforeEach(() => {
   vi.clearAllMocks()
   act_setToasts()
@@ -363,6 +359,10 @@ describe('LibraryExplorer — one workspace, no way out (sidebar entry point, #2
 
     await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
 
+    // The listing reaches the screen one tick after the request (TanStack
+    // Query hands data over in a later task): wait for the VISIBLE outcome —
+    // the bar enabled — instead of asserting right after the request.
+    await waitFor(() => expect(screen.getAllByRole('searchbox')[0]).toBeEnabled())
     const boxes = screen.getAllByRole('searchbox')
     expect(boxes).toHaveLength(1)
     expect(boxes[0]).toBeEnabled()
@@ -386,7 +386,8 @@ describe('LibraryExplorer — one workspace, no way out (sidebar entry point, #2
       expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false)
     })
     expect(screen.queryByTestId('library-workspace-node-ws-1')).not.toBeInTheDocument()
-    expect(screen.getByText('notes')).toBeInTheDocument()
+    // Wait for the listing to render (data arrives one task after the request).
+    expect(await screen.findByText('notes')).toBeInTheDocument()
     expect(screen.getByText('Website API')).toBeInTheDocument() // the breadcrumb workspace crumb
   })
 })
@@ -1955,6 +1956,7 @@ describe('LibraryExplorer — one workspace, no way out (#2082 US-3/US-6)', () =
     fireEvent.change(screen.getByTestId('library-transfer-path'), {
       target: { value: 'archive/report.md' },
     })
+    const callsBeforeConfirm = mockedFetchEntries.mock.calls.length
     fireEvent.click(screen.getByTestId('library-transfer-confirm'))
 
     // The transfer call goes out, from ws-1 to ws-2.
@@ -1966,14 +1968,21 @@ describe('LibraryExplorer — one workspace, no way out (#2082 US-3/US-6)', () =
         to_path: 'archive/report.md',
       }),
     )
-    // …and the person STAYS in ws-1: the listing refreshes for ws-1, the
-    // workspace crumb still names it, and no workspace list appears.
+    // …and the person STAYS in ws-1. The transfer dialog's own destination
+    // query (ws-2, still mounted) also lists entries, so "the last entries
+    // request" is not the explorer's. What the explorer does is pinned
+    // directly: its listing of ws-1 is requested again after the move, its
+    // crumb names ws-1, its rows are ws-1's, it never navigates into ws-2
+    // (no ws-2 workspace crumb, no workspace list), and the active
+    // workspace is unchanged.
     await waitFor(() => {
-      const lastCall = mockedFetchEntries.mock.calls[mockedFetchEntries.mock.calls.length - 1]
-      expect(lastCall[0]).toBe('ws-1')
+      const afterMove = mockedFetchEntries.mock.calls.slice(callsBeforeConfirm)
+      expect(afterMove.some((call) => call[0] === 'ws-1')).toBe(true)
     })
+    await waitFor(() => expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Website API'))
+    expect(screen.getByTestId('library-crumb-workspace')).not.toHaveTextContent('Marketing')
+    expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument()
     expect(screen.queryByTestId(/^library-workspace-node-/)).not.toBeInTheDocument()
-    expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Website API')
     expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-1')
   })
 })
