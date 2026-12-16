@@ -243,6 +243,7 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
   let freshApi: typeof import('@/lib/api')
   let unregisterFreshNavigate: () => void = () => {}
   let resolveList: (list: Workspace[]) => void = () => {}
+  let rejectList: (err: unknown) => void = () => {}
   let pendingList: Promise<Workspace[]> = Promise.resolve([])
 
   /** The file's knowledge silences, re-applied on the fresh api module. */
@@ -303,8 +304,9 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
     FreshLibraryPanel = (await import('./LibraryPanel')).LibraryPanel
     freshAppNavigate = await import('@/lib/appNavigate')
 
-    pendingList = new Promise<Workspace[]>((resolve) => {
+    pendingList = new Promise<Workspace[]>((resolve, reject) => {
       resolveList = resolve
+      rejectList = reject
     })
     vi.mocked(freshApi.fetchWorkspaces).mockImplementation(() => pendingList)
     vi.mocked(freshApi.fetchLibraryWorkspaces).mockResolvedValue([
@@ -365,25 +367,210 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
     expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
   })
 
-  // ROW W-2 (CONTROL). The same wait for a KNOWN id: once the list arrives,
-  // the switch happens (the active workspace is the link's workspace) and no
-  // not-found notice shows. May be green on the current head (the link is
-  // trusted and switches at once); it pins that the fixed WAIT keeps the
-  // switch for a known id (ruling: "known id -> switch"; US-4 AS-1 path).
-  it('W-2: a link to a known workspace clicked before the list loads switches once the list arrives, with no not-found notice', async () => {
+  // ROW W-2 (CONTROL, STRENGTHENED per the CA's answer, Discord message
+  // 1582805979257643240). The same wait for a KNOWN id: while the list
+  // request is STILL PENDING the click must not have switched yet (the wait,
+  // not only a correct switch after), and once the list arrives the switch
+  // happens (the active workspace is the link's workspace) with no not-found
+  // notice. The mid-wait assertion is what makes this row die when the wait
+  // is removed (mutant a): a waitless head judges the link at once against
+  // no list, trusts it ('unverified') and has already switched to ws-2 here.
+  it('W-2: a link to a known workspace clicked before the list loads does not switch while the list is pending, then switches once it arrives, with no not-found notice', async () => {
     const { container } = renderFreshDockedLibrary()
 
     await act(async () => {
       freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
     })
 
+    // While the list is pending, nothing may switch (ruling: WAIT)…
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
     await act(async () => {
       resolveList([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
     })
 
-    // The switch happened: the active workspace is the link's workspace.
+    // …then the switch happened: the active workspace is the link's workspace.
     await waitFor(() => expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-2'))
     // …and no not-found notice for the known id.
     expect(container.textContent).not.toContain('This link points to workspace ws-2, which does not exist.')
+  })
+
+  // ROW W-3. The pending request FAILS while a link waits (US-7 AS-6: "the
+  // workspace list could not load at all"). Oracle (spec + ruling, never the
+  // code): no switch (a failed list judges the link like "not known"), the
+  // person sees the list's EXISTING error state — the explorer's
+  // `library-workspaces-error` banner with its Retry control, the same state
+  // LibraryPanel.resolution.test.tsx pins — never the not-found sentence (a
+  // failed list cannot know the id is absent) and never a silent drop.
+  it('W-3: a list request that fails during the wait: no switch, the list error state shows, no not-found sentence', async () => {
+    const { container } = renderFreshDockedLibrary()
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+
+    // The WAIT itself: still nothing applied while the request runs.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    // The pending workspace-list request fails.
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    // No switch: the failed link is judged like "not known".
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    // The person sees the list's existing error state, Retry included
+    // (US-7 AS-6: "the list error state shows instead").
+    await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    // …and never the not-found sentence (US-7 AS-6: NOT shown as "does not
+    // exist" — the unknown verdict needs a loaded list).
+    expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+  })
+
+  // ROW W-4. Several clicks while the same request is pending: a ghost link,
+  // then a known one. Oracle (ruling: last click wins): when the list
+  // arrives ONLY the last click is applied — the known workspace is active
+  // AND shown (crumb "Marketing"), the superseded ghost click produced no
+  // not-found sentence and never even requested the ghost's listing
+  // (FR-012: a link to a workspace the list does not contain never lists it).
+  it('W-4: of two clicks during the wait only the last is applied: the known workspace becomes active, no not-found sentence from the first', async () => {
+    const { container } = renderFreshDockedLibrary()
+
+    // First click while the list is loading: a ghost id.
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+    // Second click, same still-pending request: a known id.
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+    })
+    // Mid-wait: NEITHER click may have applied yet.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    await act(async () => {
+      resolveList([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    })
+
+    // Only the last click applied: ws-2 active…
+    await waitFor(() => expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-2'))
+    // …and shown: the Library's crumb names Marketing.
+    expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Marketing')
+    // The superseded ghost click applied nothing: no not-found sentence…
+    expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+    // …and the ghost's listing was never requested.
+    expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+      'ws-ghost',
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  // ROW W-4b — the same "last click wins" rule with the clicks in the
+  // REVERSED order (known first, ghost second). Added because mutant c (the
+  // click counter removed) SURVIVED W-4: in the ghost→known order the
+  // superseded click's judging is overwritten by the last click's within one
+  // committed render, leaving no durable trace to assert. Reversed, the
+  // superseded KNOWN click's workspace SWITCH is durable store state: on a
+  // head without the counter the first click switches to ws-2 and stays
+  // there; the ruling requires ws-1 still active with only the ghost's
+  // not-found state shown (the general rule: ONLY the last click applies).
+  it('W-4b: with the clicks reversed (known, then ghost) only the ghost is applied: no switch from the superseded known click', async () => {
+    const { container } = renderFreshDockedLibrary()
+
+    // First click while the list is loading: a KNOWN id.
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+    })
+    // Second click, same still-pending request: a ghost id.
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+    })
+    // Mid-wait: NEITHER click may have applied yet.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    await act(async () => {
+      resolveList([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    })
+
+    // Only the last (ghost) click applied: the known click's switch never
+    // happened — the active workspace is still ws-1…
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    // …the Library shows the ghost's not-found state, exactly once, with its
+    // way back to the ACTIVE workspace's library (US-7 AS-2 / BS-28 — the
+    // plain state replaces the listing, so orientation is asserted by the
+    // way-back control, not by a workspace crumb)…
+    const sentence = 'This link points to workspace ws-ghost, which does not exist.'
+    await waitFor(() => expect(sentenceCount(container, sentence)).toBe(1))
+    expect(screen.getByRole('button', { name: 'Open the Library of Website API' })).toBeInTheDocument()
+    // …and the superseded known click's listing was never requested.
+    expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+      'ws-2',
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  // ROW W-5. The person leaves the page while the link waits (the panel
+  // unmounts; the request is still running). Oracle (ruling row 4): nothing
+  // is applied afterwards — no switch, no notice, no unhandled error, no
+  // state-update warning. RED on the current head is a FINDING, not
+  // something this test-author round fixes (R2): the lead sends the exact
+  // line to the developer.
+  it('W-5: leaving during the wait (panel unmounted) applies nothing afterwards: no switch, no notice', async () => {
+    const { unmount } = renderFreshDockedLibrary()
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+    })
+    // Mid-wait: nothing applied yet.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    // The person leaves: the panel unmounts while the request still runs.
+    unmount()
+
+    await act(async () => {
+      resolveList([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    })
+
+    // Nothing may be applied afterwards: no switch…
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    // …and no notice.
+    expect(freshUi.getState().toasts).toEqual([])
+  })
+
+  // ROW W-6. A leave decision (a discard dialog) becomes pending WHILE the
+  // link waits. openLibraryAtNow re-checks the leave gate after the wait
+  // (its first statement), so the waiting link must be dropped: no switch,
+  // nothing opened. This row pins that re-check; it is green on a head that
+  // re-checks the gate and dies on one that skips it.
+  it('W-6: a leave decision taken during the wait drops the waiting link (the gate is re-checked after the wait)', async () => {
+    const { container } = renderFreshDockedLibrary()
+
+    await act(async () => {
+      freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+    })
+    // Mid-wait: the gate was clear at click time, so the link is waiting.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+
+    // A discard decision becomes pending while the link waits.
+    await act(async () => {
+      freshUi.setState({ guardPending: true })
+    })
+
+    await act(async () => {
+      resolveList([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+    })
+
+    // The waiting link is dropped: no switch…
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    // …nothing was opened for it…
+    expect(vi.mocked(freshApi.fetchLibraryEntries)).not.toHaveBeenCalledWith(
+      'ws-2',
+      expect.anything(),
+      expect.anything(),
+    )
+    // …and no notice of any kind rendered.
+    expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
   })
 })
