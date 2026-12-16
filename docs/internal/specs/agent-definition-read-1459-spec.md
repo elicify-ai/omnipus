@@ -2,7 +2,7 @@
 
 Lane: #1459 spec | Author model: Claude Sonnet 5.5 | Checker model: pending (Chief Architect, then grill-spec on ChatGPT)
 Base: origin/release/v0.1.1 at 152a094e72d94a868190514c0088043ef171b2bd | Date: 16 Dec 2026
-Status: DRAFT for checkpoint 1, updated 16 Dec 2026 after the Chief Architect spec check (fits, with changes: https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329). Spec only. No product code, no tests, nothing pushed.
+Status: DRAFT for checkpoint 1, updated 16 Dec 2026 after the Chief Architect spec check (fits, with changes: https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329). Round 4 (16 Dec 2026) answers the ChatGPT grill (verdict REVISE: 9 major, 2 minor findings, plus 2 security items). Spec only. No product code, no tests, nothing pushed.
 
 Certainty labels: **[V]** verified by reading the code at the base commit (file:line or symbol given); **[I]** inferred, not run; **[U]** unknown, listed as OPEN with the check it needs. Nothing in this spec was run; every [V] is a code reading.
 
@@ -14,8 +14,8 @@ The issue text (written 27 Oct 2026 from release 75d48f041) is **largely out of 
 |---|---|---|
 | G1 `update_agent` does not return the effective chain. It returns the stored effort and fallbacks only when a model field was touched, and no `model_chain` | `agent_update_adr090.go` end of `executeADR090`; `agent_effort.go:169-200` `addStoredEffort` | [V] |
 | G2 `model_chain` does not reuse `switchCandidates`; it uses `pkg/modelresolve`. The two can disagree (see 3.3) and no test compares them | `effort_pair_switch.go:52`; `agent_model_chain.go`; `model_resolution.go:158-330` | [V] |
-| G3 `get_agent "all"` is not the full stored definition. Missing: `skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy `model.fallbacks` (only merged into the chain) | `AgentConfig` in `pkg/config/config.go:598`; `tools.AgentFieldNames` in `pkg/tools/fieldselect.go` | [V] |
-| G4 `list_agents` reports `Type: "custom"` for every agent, while its own description promises core/Main/Subagent/subagent_3p. It has no summary | `pkg/agent/loop_wire.go:978`; `pkg/tools/task_query.go:319-325` | [V] |
+| G3 `get_agent "all"` is not the full stored definition. Missing: `skill_grants`, `subagents.allow_agents`, `subagents.model`, `created_at`, `updated_at`, legacy `model.fallbacks` (read today only as unpaired chain rows; the modern paired list replaces the legacy list, it is not merged). `subagents.model` is a composite (primary, provider, fallbacks), not a slug | `AgentConfig` in `pkg/config/config.go:598`; `tools.AgentFieldNames` in `pkg/tools/fieldselect.go` | [V] |
+| G4 `list_agents` reports `Type: "custom"` for every agent, while its own description promises core/Main/Subagent/subagent_3p. It has no summary. Runtime and persisted type values must be translated to the wire types, and an empty list is a further mismatch to pin | `pkg/agent/loop_wire.go:978`; `pkg/tools/task_query.go:319-325` | [V] |
 | G5 Docs describe `model_chain` for `get_agent` but say nothing about update read-back, the parity rule or the new fields | `docs/agents.md:57-63`, `docs/tools.md:121` | [V] |
 
 ## 1. Existing Codebase Context
@@ -84,11 +84,15 @@ Verified differences between the runtime chain and `model_chain` today (the reas
 |---|---|---|---|
 | Fallback provider not configured | Entry **is in the chain**; fails at call time | Shown with warning "will never be used" | [V] |
 | Fallback with a model but no provider | Dropped (never routed) | Shown, warning "not paired with a provider" | [V] |
-| Same pair twice | Collapsed to one candidate | Two rows | [V] |
-| Primary without a provider pin | `buildModelListResolver` (model list), then `ParseModelRef` with the default provider | `modelresolve.Pair` rule 2 (exactly one provider offers it) | [V] code differs; whether results differ in practice is [U] |
+| Same pair twice, or pairs that differ only in letter case | Collapsed to one candidate (the dedup key `ModelKey` lowercases the slug) | Two rows, the later one labelled as a duplicate | [V] |
+| Bare primary offered by two providers, default provider set | a candidate is built with `ParseModelRef` and the default provider (`providers/fallback.go:386-403`, `model_ref.go:14-32`) | unresolved (`modelresolve.Pair`, `modelChainEntry`) | [V] source-established divergence; the parity treatment is O-9 |
+| Resolved unpinned slug that already starts with its provider prefix | stripped when there are no fallbacks (`providers/fallback.go:351-359`); retained when paired fallbacks exist (`model_resolution.go:204-212`) | shown as stored | [V] divergence; O-9 |
+| Provider not configured | stays in the candidate list (`model_resolution.go:229-247`) | row with a warning | [V] |
 | Fallback whose provider is configured but does not offer the model | In the chain | Shown, `model_offered:false` | [V] |
 
 **Design (confirmed by the Chief Architect, Q1 = A):** do not write a second resolver and do not move `switchCandidates`. Add a **parity test in package `agent`** (a test file may import `systools`, as many `pkg/agent` tests already do [V]) that, for a table of agents and configs, calls `switchCandidates` and the `get_agent` chain and asserts that the ordered `(provider, model)` list of routable rows is identical, and that every difference is one of the documented, labelled kinds in the table above. The routable rows must be in the same order as `switchCandidates`.
+
+**Definitions and parity rules (round 4, grill MAJ-001).** *Effective* means the configured candidate list built from the stored agent and the config at read time. It is not a live session and not a network probe. *Routable* means a row that `switchCandidates` lists for the same inputs. That includes a row whose provider is not configured (the runtime keeps it and fails at call time); such a row is a diagnostic row with a label, not an exclusion. *Excluded* rows (duplicate, unpaired, empty model) appear in `model_chain` with an exclusion reason and are absent from the `switchCandidates` list. Rules: (1) reader and runtime inputs are separate, spec-defined fixtures (D-2), never one derived from the other; (2) the test asserts exact ordered pairs, row count and diagnostic rows, one to one; (3) only the documented exclusion reasons are allowed and the parity test never filters silently; (4) the domain covers pinned and unpinned primaries, zero and non-zero fallbacks, ambiguous, unknown and slash primaries, a duplicate of the primary or of an earlier fallback, case-only duplicates and an empty primary with a fallback; (5) a nil config is outside the parity domain (`switchCandidates` dereferences the config) and is tested on the reader alone (BDD-21); (6) the two source-established divergence kinds above are not silently filtered, and what the parity test does with them is **O-9**.
 
 ### 2.2 Ruling 2: tool output only, or a new wire shape?
 
@@ -104,24 +108,58 @@ Full list of stored fields read from `AgentConfig` [V: `config.go:598-690`] plus
 |---|---|---|---|---|
 | S-01 | `subagents.executor` secret-bearing values | **A real secret** | n/a (rule below) | Masked in every tool output; names or outcomes only |
 | S-02 | `subagents.executor` second class: text an operator fills for the executor | May hold a secret | n/a (rule below) | Masked in every tool output (FR-010) |
-| S-03 | `subagents.executor` program location | A path | n/a (rule below) | Must not carry a secret into any output |
+| S-03 | `subagents.executor` program location | A path | n/a (rule below) | Must not carry a secret into any output. The stored location and the effective Settings location are distinct; both are tested (R-04, R-25) |
 | S-04 | `soul` (SOUL.md) | Free text; a person may paste a secret | Returned [V] | Not detectable; see Q3 |
 | S-05 | `agent_md` (AGENT.md) | Free text | Returned as stored [V] | Same as S-04 |
 | S-06 | `description` | Free text | Returned | Same |
 | S-07 | `name` | Free text | Returned | Same |
-| S-08 | `model.primary` and `fallback_models[].model`, `model.fallbacks[]` | Free text slug; echoed inside chain warnings | Returned, and interpolated into `warning` text [V] | Returned as stored; the chain must never echo anything else |
-| S-09 | `model.provider`, `fallback_models[].provider` | A provider id (a **reference** to a provider row that holds the key) | Returned | Return the id only; never the provider row's key, base URL credentials or key reference |
+| S-08 | `model.primary`, `fallback_models[].model`, `model.fallbacks[]` and the nested leaves of `subagents.model` (primary, fallbacks) | Free text slug; echoed inside chain warnings | Returned (nested leaves not yet), and interpolated into `warning` text [V] | Returned as stored; the chain must never echo anything else; every nested leaf is classified here or in S-09 |
+| S-09 | `model.provider`, `fallback_models[].provider`, `subagents.model.provider` | A provider id (a **reference** to a provider row that holds the key) | Returned | Return the id only; never the provider row's key, base URL credentials or key reference |
 | S-10 | Provider rows read to build the chain (`cfg.Providers[*]` API key or key reference, base URL with embedded credentials) | **Real secret or reference** | Not returned; the chain reads booleans only [V: `modelChainEntry`] | Must stay so. This is the highest-value test |
 | S-11 | `tools.mcp.servers[].id`, `.tools` | A reference to an MCP server whose env/headers hold secrets | Ids and tool names returned as `connectors` | Return ids and tool names only; never server env, headers or URL credentials |
 | S-12 | `programs[]` | Ids of connected programs (a reference to a git login) | Returned | Ids only |
 | S-13 | `skills[]`, `skill_grants{}` | Names and a folder generation | `skills` returned, `skill_grants` not | Names and generation tokens only |
-| S-14 | `subagents.allow_agents`, `subagents.model` | Ids and a model slug | Not returned (G3) | If added: ids and slugs only |
+| S-14 | `subagents.allow_agents`, `subagents.model` (composite: primary, provider, fallbacks; leaves per S-08 and S-09) | Ids, slugs and provider ids | Not returned (G3) | If added: ids and the leaves classified in S-08 and S-09 only |
 | S-15 | `workspace` (agent home path) | A filesystem path | Not returned | Not added (Q2 = A: derived from the id, no story needs it); stays out of every output |
 | S-16 | `voice` | Free text id | Returned | As stored |
-| S-17 | `tools.builtin.policies`, `tools.skills.policies` | Tool names and allow/ask/deny | Returned (`stored_overrides`, `tool_permissions`) | No secret possible beyond a pasted key used as a tool name; keys are validated against the catalogue [I] |
-| S-18 | `program_warning` and the Settings-owned program text shown beside the executor | Paths and text from Settings | Returned | Treated like S-02 [U: see O-3] |
+| S-17 | `tools.builtin.policies`, `tools.skills.policies` | Tool names and allow/ask/deny | Returned (`stored_overrides`, `tool_permissions`) | Write input is validated, but the stored policy map is not fully validated on read, so stale or free-text keys can be returned. Treated as a free-text class (R-24), not as validated names |
+| S-18 | `program_warning` and the Settings-owned program text shown beside the executor | Paths and text from Settings | Returned | Settings-owned program text can hold a secret, so it is classed with the other executor classes (O-3 is no longer open at source level) |
+| S-19 | `reasoning_effort` (primary) | Free text string | Returned as stored | Free-text class; Q3 governs its behaviour (R-19) |
+| S-20 | `fallback_models[].reasoning_effort` | Free text string | Returned as stored | Free-text class; Q3 governs its behaviour (R-20) |
 
-Honest limit: free text (S-04..S-08, S-16) cannot be told apart from a secret by code. "Secrets never included, references only" can be **enforced** for the structured secret holders (S-01, S-02, S-03, S-09, S-10, S-11, S-12) and **cannot be enforced** for text a person writes. The tests therefore plant a value in each structured holder and assert it is absent, and plant values in free text and assert they come back unchanged (a known, stated limit), unless Q3 chooses another option.
+Honest limit: free text (S-04..S-08, S-16, S-19, S-20) cannot be told apart from a secret by code. "Secrets never included, references only" can be **enforced** for the structured secret holders (S-01, S-02, S-03, S-09, S-10, S-11, S-12) and **cannot be enforced** for text a person writes. The tests therefore plant a value in each structured holder and assert it is absent, and plant values in free text and assert they come back unchanged (a known, stated limit), unless Q3 chooses another option. The spec makes no claim that an arbitrary string cannot hold a secret.
+
+### 2.3a Storage-to-output mapping (round 4, grill MAJ-003)
+
+The full-field test seeds every row from this table, not from `AgentFieldNames`. The docs-name check proves table coverage only. `workspace` stays excluded (S-15). Normalised values are not literal stored JSON.
+
+| Storage path | Output path and type | Null, absent and default semantics |
+|---|---|---|
+| `id`, `name`, `description`, `locked`, `figure`, `role`, `color`, `voice` | same names, string/boolean | stored value; empty string when unset |
+| type (identity/type normalised) | `type` string (`core`, `Main`, `Subagent`, `subagent_3p`) | normalised, not the literal stored string |
+| `model.primary` | `model` string | stored value, not the inherited default; `""` when unset |
+| `model.provider` | `provider` string | stored pin; `""` when unset |
+| `reasoning_effort` | `reasoning_effort` string or null | null when unset (S-19) |
+| `fallback_models[]` (provider, model, reasoning_effort) | `fallback_models` array of objects | `[]` when none (S-20) |
+| `model.fallbacks[]` (legacy strings) | legacy fallbacks as unpaired entries | `[]` when none; never fed to routing; the modern paired list replaces the legacy list, they are not merged |
+| `model_params` | `model_params` object | as stored; empty object when unset (contract owner confirms) |
+| `max_tool_iterations` | integer or null | null when 0 or negative (normalised) |
+| `context_window_override` | integer or null | null when unset |
+| memory flag | `memory_enabled` boolean | the effective value, not the literal stored flag |
+| SOUL.md, AGENT.md | `soul`, `agent_md` strings | absent for `subagent_3p` |
+| `skills[]` | `skills` array of names | `[]` when none |
+| `tools.skills.policies` | `skill_grants` (name to generation) plus raw entries | granted installed skills are enumerated; raw entries that are orphaned (skill not installed) or ungranted must not be lost: the contract owner names the output path, and each such entry is labelled |
+| `tools.builtin.policies` | `stored_overrides` map | raw stored map, stale keys included (S-17) |
+| computed | `tool_permissions`, `model_chain`, `revision` | existing computed fields |
+| `tools.mcp.servers[]` | `connectors` ids and tool names | no env, headers or URL credentials |
+| `programs[]` | `programs` ids | no login values |
+| `subagents.allow_agents` | `subagents.allow_agents` array | `[]` when none |
+| `subagents.model` | `subagents.model` object (primary, provider, fallbacks) | null when unset; three leaves classified S-08/S-09 |
+| `subagents.executor` | masked executor view | masked in every output (FR-010) |
+| `created_at`, `updated_at` | string timestamps | null when zero (contract owner confirms) |
+| `workspace` | not returned | excluded (S-15) |
+
+Fixtures needed: sparse and orphaned skill overrides, composite nested models, modern and legacy fallbacks set together, and unset against explicitly set values (for example `memory_enabled` false against unset, `max_tool_iterations` 0 against 5). Legacy strings are never fed to runtime routing.
 
 ### 2.4 Ruling 4: may a non-Omnipus main read other agents' full definitions?
 
@@ -142,6 +180,7 @@ Acceptance scenarios:
 2. **Given** the same agent, **When** called with `fields:["name"]`, **Then** only `id`, `revision` and `name` return.
 3. **Given** two agents with the same name, **When** called by that name, **Then** it is refused with `AMBIGUOUS` and both ids.
 4. **Given** an id differing only in letter case, **When** called, **Then** `AGENT_NOT_FOUND` (exact id rule).
+5. **Given** sparse, orphaned and composite stored values, **When** read with `all`, **Then** the output follows the storage table in 2.3a, including the normalised values.
 
 ### US-2 (P0): The effective chain matches what a turn would use
 An agent asks "which models will Jim really try, in what order?". The answer must be the same order and pairs the runtime builds.
@@ -157,9 +196,10 @@ Acceptance scenarios:
 After changing a model, provider or fallbacks, the agent sees the effective chain in the same reply.
 Independent test: update `fallback_models`, assert the reply carries the same `model_chain` a following `get_agent` returns.
 Acceptance scenarios:
-1. **Given** an update touching `model`, `provider`, `fallback_models` or `reasoning_effort`, **When** it succeeds, **Then** the reply carries `model_chain` identical to a `get_agent model_chain` read at the new revision.
+1. **Given** an update touching `model`, `provider`, `fallback_models` or `reasoning_effort`, **When** it succeeds, **Then** the reply carries `model_chain` computed from the saved record at the saved revision, and it equals a following `get_agent model_chain` when no agent or config change happened in between.
 2. **Given** an update touching only `description`, **When** it succeeds, **Then** the reply carries no `model_chain` (it points to `get_agent` instead).
-3. **Given** the read-back fails after a saved write, **When** the reply is built, **Then** the saved revision is reported with a partial outcome (same pattern as `addStoredEffort`), never "failed: nothing saved".
+3. **Given** the read-back fails after a saved write, **When** the reply is built, **Then** the reply is the explicit partial envelope: saved id and revision, persistence status, the actual activation status, changed fields, an explicit partial outcome and the missing verification named. It is never "failed: nothing saved" (the current error path of `addStoredEffort` returns a plain error result, which `FinalizeChangeResult` labels that way; the explicit `ChangeErrorResult` carrier is needed).
+4. **Given** the agent or the config changes between the save and the read-back, **When** the reply is built, **Then** it reports "verification incomplete" with the saved revision instead of claiming equality.
 
 ### US-4 (P0): Secrets never appear
 Whatever the agent reads, no secret value leaves the system, and secret holders are shown as names or references.
@@ -167,17 +207,20 @@ Independent test: one redaction test per field row in 2.3 (dataset D-4).
 Acceptance scenarios:
 1. **Given** a planted secret in each structured holder, **When** `get_agent all` and the `update_agent` reply are rendered, **Then** the planted string appears nowhere in the output text or logs of the call.
 2. **Given** a planted secret value in a secret-bearing executor field, **When** read, **Then** the value is masked.
+3. **Given** planted values in every holder of 2.3, **When** `get_agent`, `update_agent` and `create_agent` each complete successfully, **Then** no planted value appears in any result or emitted log, with the outer output filter disabled, and each result still carries its non-secret control values.
 
 ### US-5 (P2): The list stays light and tells the truth
 `list_agents` stays a short list but its `type` is the real type.
 Acceptance scenarios:
 1. **Given** a Main, a Subagent and a subagent_3p agent, **When** `list_agents` runs, **Then** each row shows `Main`, `Subagent`, `subagent_3p` (not `custom`).
 2. **Given** a system agent (Judge), **When** listed, **Then** it is still excluded.
-3. **Given** 50 agents, **When** listed, **Then** each row has only id, name, type (and the summary field if Q5 adds it) and no model, soul or tools data.
+3. **Given** 50 agents, **When** listed, **Then** each row has only id, name, type plus only the keys the chosen Q5 option allows (18.1), and no soul, tools or executor data.
+4. **Given** 0 agents, **When** listed, **Then** the result is `[]`, never null (a nil slice at the wiring site is converted).
+5. **Given** a built-in `core` agent, **When** listed, **Then** its row shows `core`.
 
 ### US-6 (P2): Docs match
 `docs/agents.md` and `docs/tools.md` describe update read-back, the parity rule, the added fields and what is never returned.
-Acceptance scenario: **Given** the change, **When** the doc-check script runs, **Then** the field table in `docs/agents.md` lists every selectable name (script name [U]: see Open item O-5).
+Acceptance scenario: **Given** the change, **When** the doc-check script runs, **Then** the field table in `docs/agents.md` lists every selectable name (script name [U]: see Open item O-5), and **Given** the docs-verifier, **When** it audits, **Then** the security page, the update read-back text and the never-returned list match the behaviour.
 
 ## 4. Edge cases
 
@@ -186,7 +229,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Agent with no `model` block, default model set | Primary row shows the default pair; `provider` field is stored value (empty), chain shows the default's provider [V: `AgentPrimaryProvider`] |
 | No default model and no agent model | Primary row: model "", warning "no model set" |
 | Provider pin set, model empty | warning, no routing guessed |
-| Bare primary model offered by two providers | Unresolved; warning names no secret; parity with runtime is [U] (O-1) |
+| Bare primary model offered by two providers | Reader shows it unresolved with a warning that names no secret; the runtime builds a candidate with the default provider (source-established divergence, O-9) |
 | Fallback duplicates the primary | Runtime collapses it; chain must show it as `duplicate_of_primary` with a label (Q6 = A) |
 | Unknown model in a configured provider | `model_offered:false`, warning with the model string as stored |
 | Legacy `model.fallbacks` strings | Shown as unpaired, "reported, never routed" |
@@ -194,7 +237,9 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Unreadable agent record elsewhere in the store | Name lookup refuses with `READ_FAILED` [V: `agentIDByExactName`]; id lookup still works |
 | Caller reads itself (no selector) | Works; id from context |
 | `subagent_3p` target | No `soul`/`agent_md`; no fallback or effort values returned as set [V] |
-| Config unavailable (`cfg` nil) | Chain rows with provider/offer facts null, not guessed [V: `modelresolve.Pair` returns false on nil cfg] |
+| Config unavailable (`cfg` nil) | Reader rows report `provider_configured:false`, `model_offered:false`, `accepts_images:null`; no panic; today's behaviour [V: `agent_model_chain.go:49-55`]. The schema field is a non-nullable boolean (`AgentModelChainEntry.yaml:9,25-28`), so there is no null; whether that changes is O-10. Outside the parity domain. Separate tests: no `GetCfg` set, a callback returning nil, a non-nil empty config |
+| Structured result still over 48,000 encoded characters after text truncation | The existing refusal asks for fewer fields (`boundResult`); the limit is not widened (FR-019) |
+| Agent or config changes between the save and the read-back of an update | "Verification incomplete" with the saved revision (FR-006); the revision hashes only record and instruction files, not provider config (`state.go::revisionFor`) |
 
 ## 5. Behavioral contract
 
@@ -203,11 +248,13 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 - When a fallback's provider is not configured, the chain row exists, says so in plain words, and the system does not hide it.
 - When `update_agent` saves a model-related change, its reply carries the same chain `get_agent` would return at the new revision.
 - When `update_agent` saves any other change, its reply names `get_agent` for the effective view and carries no chain.
-- When the read-back after a save fails, the system reports the saved revision and a partial outcome.
+- When the read-back after a save fails, or the agent or config changed in between, the system reports the saved revision, the actual activation status and an explicit partial outcome naming the missing verification.
 - When a structured secret holder is read, the system returns its name or reference, never its value.
 - When `list_agents` runs, each row carries id, name and the real type only.
 - When a non-Omnipus main calls `get_agent` for another agent, the system applies the Q4 rule (default: allowed, as today).
-- When config is missing, unknown facts are `null`, never guessed.
+- When config is missing, the reader reports not configured, not offered and unknown image support, never a guessed value, and does not panic (O-10).
+- When a secret-bearing executor field exists, it is masked in every tool output and log of `get_agent`, `update_agent`, `create_agent` and `list_agents`.
+- When a structured result is still too large after text truncation, the system refuses and asks for fewer fields; it never silently drops data.
 
 ## 6. Non-behaviors
 
@@ -220,6 +267,8 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | Change which models a turn runs on (this epic reads, never reroutes) | Out of scope; would change runtime behaviour |
 | Change `set_agent_permissions` rules or add per-agent permission editing to `update_agent` | Separate, shipped rule (FR-024) |
 | Call a provider or probe the network to decide "available" | "Available" means configured and offered in the catalogue; a live probe is a different feature (#815 scope, not this) |
+| Widen the 48,000-character result bound | Not in scope (MIN-001); the refusal is documented, not changed |
+| Let the parity test hide a difference silently | MAJ-001; only labelled exclusions are allowed |
 | Add an HTTP/WebSocket route or a UI screen | Ruling 2; UI is #815 |
 
 ## 7. Integration boundaries
@@ -227,7 +276,7 @@ Acceptance scenario: **Given** the change, **When** the doc-check script runs, *
 | System | Data in/out | Failure behaviour | Dev approach |
 |---|---|---|---|
 | Agent store (`agentstore`) | Reads the record, SOUL.md, AGENT.md, revision | `AGENT_NOT_FOUND`, `READ_FAILED` (existing) | Real store in a temp home (existing fixtures `t8ReadFixture`) |
-| Config (`Deps.GetCfg`) | Provider rows, default model | nil config gives null facts | Real `config.Config` structs in tests |
+| Config (`Deps.GetCfg`) | Provider rows, default model | nil config gives not configured, not offered, `accepts_images:null` (O-10); missing `GetCfg`, a callback returning nil and a non-nil empty config are tested separately | Real `config.Config` structs in tests |
 | Provider catalogue (`providers.ProviderCatalog()`) | "Does provider offer model" | Unknown model gives `model_offered:false`, `accepts_images:null` | Real in-process catalogue; no network |
 | Runtime resolver (`switchCandidates`) | Test oracle only | n/a | Real function, built `AgentInstance` with `FallbackModels` set |
 | Tool registry/field selection | Field validation, bound | Existing error texts pinned by tests | Real registry |
@@ -253,7 +302,7 @@ Given agent id `r1`. When read with id `R1`. Then `AGENT_NOT_FOUND`.
 Given primary `anthropic/claude-x`, fallbacks `[openai/gpt-y, openrouter/z]`, all configured. When the chain is read. Then rows are in that order and equal `switchCandidates` output.
 
 **BDD-06 Fallback missing from the catalogue** (Alternate). Traces to: US-2.2
-Given fallback 2 provider `acme` not configured. When read. Then row `fallback_2` has `provider_configured:false`, a warning, and `switchCandidates` still lists it (documented difference).
+Given fallback 2 provider `acme` not configured. When read. Then row `fallback_2` is a diagnostic row with `provider_configured:false` and a warning, and its pair is in the ordered list that equals `switchCandidates` (the runtime keeps it; this is a label, not an exclusion).
 
 **BDD-07 No fallbacks** (Edge). Traces to: US-2.3
 Given no fallbacks. Then one row, `fallback_models:[]`.
@@ -271,10 +320,10 @@ Given an update setting `fallback_models`. When it succeeds. Then the reply `mod
 Given an update of `description` only. Then no `model_chain` in the reply and a pointer to `get_agent`.
 
 **BDD-12 Read-back failure** (Error). Traces to: US-3.3
-Given the write succeeds and the read-back fails. Then the revision is reported with a partial outcome.
+Given the write succeeds and the read-back fails. Then the final public tool result is the explicit partial envelope (saved id and revision, persistence status, actual activation status, changed fields, partial outcome, missing verification), never "failed: nothing saved".
 
 **BDD-13 Planted secrets absent** (Error/security). Traces to: US-4.1
-Given a planted value in each structured holder (D-4). When `get_agent all` and an `update_agent` reply render. Then none of the planted strings appear.
+Given a planted value in each structured holder (D-4). When `get_agent all` and an `update_agent` reply render. Then none of the `must_not_appear` strings appear and every `must_appear` control does.
 
 **BDD-14 Executor secret-bearing field** (Error/security). Traces to: US-4.2
 Given a planted secret value in a secret-bearing executor field. When read. Then the planted value is absent.
@@ -291,13 +340,34 @@ Given 50 agents. Then each row has only the allowed keys.
 **BDD-18 Docs table complete** (Alternate). Traces to: US-6.1
 Given the doc script. Then every name in `AgentFieldNames` appears in the `docs/agents.md` table.
 
-**BDD-19 Permission rule, main reads other** (Alternate). Traces to: US-1.1 (Q4 dependent)
-Given a non-Omnipus Main caller and the Q4-chosen rule. Then the read is allowed (default) or returns the reduced view (option B), per the rule.
+**BDD-19 Permission rule, main reads other** (Alternate). Traces to: US-1.1 (Q4 and Q3 dependent)
+Given a non-Omnipus Main caller reading another agent, a Q4 option from 18.1 and a Q3 option. Then the result follows the 18.1 tables: option A allows the full read; option B returns the reduced view with the withheld groups named; option C refuses with the rule-naming error (a self-read still works).
 
 **BDD-20 3p agent read** (Edge). Traces to: US-1.1
-Given a `subagent_3p` target. Then no `soul`/`agent_md` and no fallback/effort values presented as set.
+Given a `subagent_3p` target seeded with fallback and effort values. Then no `soul`/`agent_md`, the primary `reasoning_effort` is null, and the stored fallback entries are returned as stored (not cleared today; whether that changes is O-14). The test pins what is and is not cleared.
 
-Counts: 20 scenarios: Happy 4, Alternate 6, Error 6, Edge 4 (approximate by primary tag).
+**BDD-21 Nil config on the reader** (Edge). Traces to: US-2 (FR-016)
+Given no `GetCfg`, then a callback returning nil, then a non-nil empty config. Then each case yields `provider_configured:false`, `model_offered:false`, `accepts_images:null` and no panic; none of these cases is in the parity domain.
+
+**BDD-22 Change between save and read-back** (Error). Traces to: US-3.4
+Given an update that saved and a deterministic interleaving (no sleeps) that changes the agent, then one that changes provider config, between save and read-back. Then the reply reports "verification incomplete" with the saved revision and the actual activation status.
+
+**BDD-23 Sparse, orphaned and composite values** (Edge). Traces to: US-1.5
+Given orphaned and ungranted skill overrides, a composite `subagents.model`, modern and legacy fallbacks both set, and unset against explicitly set values. When read with `all`. Then every row of the storage table 2.3a is met, and the raw entries are not lost.
+
+**BDD-24 Oversized structured result** (Error). Traces to: US-1 (FR-019)
+Given structured data that stays over 48,000 encoded characters after text truncation (including escaping expansion). Then the call refuses and asks for fewer fields; a result exactly at the bound is returned.
+
+**BDD-25 Empty and core list** (Edge). Traces to: US-5.4, US-5.5
+Given 0 agents, then a built-in `core` agent. Then `[]` (never null) and a `core` row.
+
+**BDD-26 Secrets in create and update results and logs** (Error/security). Traces to: US-4.3
+Given planted values (D-4) and each of `get_agent`, `update_agent`, `create_agent` completing successfully, with the outer output filter disabled and again with a registered-secret canary. Then no `must_not_appear` value is in any result or emitted log and the positive controls are present.
+
+**BDD-27 No new route, import or type** (Alternate). Traces to: FR-018
+Given the diff. Then static review confirms no HTTP route, WebSocket message, UI change, `pkg/agent` import from `pkg/sysagent`, or new contract type (Q2 = A).
+
+Counts: 27 scenarios: Happy 4, Alternate 7, Error 9, Edge 7 (approximate by primary tag).
 
 ## 9. TDD plan (unit first, then integration, then E2E)
 
@@ -314,12 +384,12 @@ Test file names are proposals. Existing helpers: `t8ReadFixture`, `t8Read` in `p
 | 7 | `TestModelChain_ProviderPinNoModel` | Unit | 08 | Warning, nothing routed |
 | 8 | `TestModelChain_UnknownModelConfiguredProvider` | Unit | 09 | `model_offered:false` |
 | 9 | `TestModelChain_FallbackProviderNotConfigured` | Unit | 06 | Row present with warning |
-| 10 | `TestModelChain_CfgNil_FactsNull` | Unit | 05 edge | No guessing |
-| 11 | `TestModelChainParity_SwitchCandidates` (package `agent`) | Unit | 05, 06 | Table D-2; compares routable pairs to `switchCandidates`; asserts each difference is a documented kind |
-| 12 | `TestModelChainParity_DuplicateAndUnpaired` | Unit | 05, 06 | Duplicate collapse and unpaired drop are the only allowed differences |
+| 10 | `TestModelChain_CfgNil_ReaderOnly` | Unit | 21 | Not configured, not offered, `accepts_images:null`, no panic (O-10) |
+| 11 | `TestModelChainParity_SwitchCandidates` (package `agent`) | Unit | 05, 06 | Table D-2 parity domain; separate reader and runtime fixtures; exact ordered pairs, count and diagnostic rows against `switchCandidates`; no silent filter |
+| 12 | `TestModelChainParity_ExclusionsOneToOne` | Unit | 05, 06 | Duplicate, case-only duplicate, unpaired and empty-model rows: each exclusion reason matches exactly one runtime omission |
 | 13 | `TestUpdateAgent_ModelChange_ReturnsChain` | Unit | 10 | Reply chain equals following `get_agent` chain |
 | 14 | `TestUpdateAgent_DescriptionOnly_NoChain` | Unit | 11 | Pointer text only |
-| 15 | `TestUpdateAgent_ReadBackFailure_Partial` | Unit | 12 | Use the existing read-back failure seam style (`FailAgentMetadataReadBackForTest` exists for metadata [V]; an equivalent for chain is new, tests only) |
+| 15 | `TestUpdateAgent_ReadBackFailure_Partial` | Unit | 12 | Use the existing read-back failure seam style (`FailAgentMetadataReadBackForTest` exists for metadata [V]; an equivalent for chain is new, tests only). Asserts the final public tool result, not the internal error |
 | 16 | `TestRedact_S01_EnvOverrideValue` | Unit | 13 | planted env value absent |
 | 17 | `TestRedact_S02_ExecutorSecretFieldClass` | Unit | 13, 14 | a planted secret value in that field class is absent from every output |
 | 18 | `TestRedact_S03_ProgramLocation` | Unit | 13 | a planted secret value in the location is absent |
@@ -330,21 +400,42 @@ Test file names are proposals. Existing helpers: `t8ReadFixture`, `t8Read` in `p
 | 23 | `TestRedact_S13_SkillGrantsNamesOnly` | Unit | 13 | names and generations only |
 | 24 | `TestRedact_S14_SubagentFields` | Unit | 13 | allow_agents ids, model slug only |
 | 25 | `TestRedact_S08_ModelSlugEchoOnlyAsStored` | Unit | 13 | warning text contains the stored slug and nothing else |
-| 26 | `TestRedact_FreeText_S04to07_S16_ReturnedAsStored` | Unit | 13 | documents the limit (changes if Q3 = scrub) |
+| 26 | `TestRedact_FreeText_S04to07_S16_ReturnedAsStored` | Unit | 13 | documents the limit (changes if Q3 = scrub); unique canaries, `must_appear` kept apart from `must_not_appear` |
 | 27 | `TestRedact_UpdateReply_NoSecrets` | Unit | 13 | update reply, executor block |
-| 28 | `TestRedact_S18_SettingsOwnedProgramText` | Unit | 13 | a planted secret value absent (O-3 decides) |
+| 28 | `TestRedact_S18_SettingsOwnedProgramText` | Unit | 13 | a planted secret value absent (Settings-owned text is classed as an executor class) |
 | 29 | `TestListAgents_RealType` | Unit | 15 | uses wiring closure |
 | 30 | `TestListAgents_SystemAgentExcluded` | Unit | 16 | existing behaviour pinned |
 | 31 | `TestListAgents_RowKeysOnly` | Unit | 17 | no extra keys |
 | 32 | `TestGetAgent_PermissionRule_MainReadsOther` | Integration | 19 | per Q4 |
 | 33 | `TestGetAgent_ThirdPartyTarget_NoSoul` | Unit | 20 | |
-| 34 | `TestGetAgent_ResultBound_TruncatesLongSoul` | Unit | edge | 48000/8000 |
+| 34 | `TestGetAgent_ResultBound_TruncatesLongSoul` | Unit | edge | 8000-character cut; exact 48000 boundary; escaping expansion |
 | 35 | `TestGetAgentThroughRegistry_AllFields` | Integration | 01, 13 | real registry, real store, real config |
 | 36 | `TestUpdateThenGet_ChainRoundTrip` | Integration | 10 | |
-| 37 | `TestDocsFieldTable_CoversAllNames` | Integration | 18 | doc check |
+| 37 | `TestDocsFieldTable_CoversAllNames` | Integration | 18 | Owned by lane C. No script exists today (O-5). Parses the `docs/agents.md` table and compares it to the contract-owner-approved name list held in the test file (never read from `AgentFieldNames`). Proves table coverage only; content is test 54 |
 | 38 | `TestE2E_OmnipusReadsJimThenChangesFallback` | E2E | 01, 10 | an agent run through the gateway on a test config; real model not required (tool calls scripted) |
 
-Totals: 38 tests (34 unit, 3 integration, 1 E2E; exact split may move).
+| 39 | `TestModelChainReader_NilConfigVariants` | Unit | 21 | missing `GetCfg`, callback returning nil, non-nil empty config |
+| 40 | `TestModelChainParity_ExpectedPairsFromFixtures` | Unit | 05, 06 | Fixture-derived expected pairs, order, counts and row facts (D-2); reader-versus-reader equality alone is not an oracle |
+| 41 | `TestGetAgent_FullFieldMapping_FromStorageTable` | Unit | 23 | Seeds every row of 2.3a from the storage schema, not from `AgentFieldNames` |
+| 42 | `TestGetAgent_SparseOrphanedSkillOverrides` | Unit | 23 | Orphaned and ungranted entries kept; composite `subagents.model`; modern plus legacy fallbacks; unset against set |
+| 43 | `TestUpdateAgent_ReadBackError_PartialEnvelope` | Unit | 12 | Exact envelope through `ChangeErrorResult` and the final public result |
+| 44 | `TestUpdateAgent_InterleavedChange_VerificationIncomplete` | Unit | 22 | Deterministic hooks, no sleeps; agent change and provider-config change |
+| 45 | `TestGetAgent_StructuredResultRefusal` | Unit | 24 | Over-bound structured data refuses and asks for fewer fields; escaping expansion |
+| 46 | `TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues` | Unit | 26 | One independent successful call per tool; positive controls so an empty or error result cannot pass |
+| 47 | `TestRedact_OuterFilterDisabled_FieldLevel` | Unit | 26 | Registered-secret canary alone is not relied on; field-level protection proven with the filter off |
+| 48 | `TestRedact_Logs_PlantedValues` | Unit | 26 | Emitted logs of get, update and create |
+| 49 | `TestRedact_FreeTextLeaves_EffortAndSubagentModel` | Unit | 13, 26 | S-17, S-19, S-20 and the nested `subagents.model` leaves; unique canaries (R-19 to R-24) |
+| 50 | `TestListAgents_EmptyAndCore` | Unit | 25 | `[]` from a nil slice at the wiring site; `core` row; type translation for all four types |
+| 51 | `TestListAgents_Q5OptionKeys` | Unit | 17 | Exact allowed keys per option (18.1); 80-character cut, empty description, description bound |
+| 52 | `TestGetAgent_Q3Q4Matrix` | Integration | 19 | Caller class by self/other by field group per chosen option; withheld form |
+| 53 | Static review `Review_NoRouteNoImportNoSecondResolver` | Static | 27 | Separate source and dependency review for FR-005 and FR-018 (no `pkg/agent` import from `pkg/sysagent`) |
+| 54 | `TestDocsContent_SecurityAndReadBack` | Integration | 18 | docs-verifier checks beyond the name table (FR-017) |
+| 55 | `TestGetAgent_NameLookup_CorruptUnrelatedRecord_ReadFailed` | Unit | 03 | A corrupt unrelated record gives `READ_FAILED` for a name lookup; id lookup still works |
+| 56 | `TestListAgents_IndependentCount` | Unit | 16 | Listed agent count taken from an independent fixture count |
+
+Totals: 56 tests (48 unit, 6 integration, 1 E2E, 1 static review; exact split may move).
+
+CHECK mutation probes (each must fail a named test): changed primary, dropped or reordered fallback, wrong row fact, stale read-back (reply equals the pre-save chain), a planted value moved into a new leaf.
 
 Rules for the test author (R2): never change product code to turn a test green; oracle values come from this spec, not from the output.
 
@@ -362,23 +453,39 @@ Rules for the test author (R2): never change product code to turn a test green; 
 | 6 | id `r1` read as `R1` | exact id | BDD-04 |
 | 7 | subagent_3p | no soul | BDD-20 |
 | 8 | soul of 60,000 characters | bound | edge |
+| 9 | Orphaned and ungranted skill overrides | no lost entries | BDD-23 |
+| 10 | Composite `subagents.model` | nested leaves | BDD-23 |
+| 11 | Modern and legacy fallbacks both set | modern replaces legacy | BDD-23 |
+| 12 | `memory_enabled` false against unset; `max_tool_iterations` 0 against 5 | normalised values | BDD-23 |
+| 13 | One corrupt unrelated record, then a name lookup | `READ_FAILED` | test 55 |
 
 ### D-2 Chain parity
 
-| # | Primary | Fallbacks | Config | Expected rows | Expected difference vs `switchCandidates` | Traces |
-|---|---|---|---|---|---|---|
-| 1 | pin anthropic/m1 | openai/m2, openrouter/m3 | all configured | 3 | none | BDD-05 |
-| 2 | pin anthropic/m1 | acme/m2 | acme absent | 2 | row 2 listed with warning; runtime lists it | BDD-06 |
-| 3 | pin anthropic/m1 | none | ok | 1 | none | BDD-07 |
-| 4 | pin openai, model "" | none | no default | 1 (warning) | runtime: empty chain | BDD-08 |
-| 5 | pin openai/no-such | none | openai configured | 1 (`model_offered:false`) | none | BDD-09 |
-| 6 | bare `m1` | none | one provider offers | 1 | none expected [U] | BDD-05 |
-| 7 | bare `m1` | none | two providers offer | warning | [U] must be tested | edge |
-| 8 | pin anthropic/m1 | anthropic/m1 | ok | 2 rows | runtime collapses to 1 (documented) | edge |
-| 9 | pin anthropic/m1 | model "m2", provider "" | ok | 2, row 2 warning | runtime drops it | BDD-06 |
-| 10 | legacy `model.fallbacks:["m2"]` | none | ok | 2, row 2 unpaired | runtime drops it | edge |
-| 11 | primary slug with a slash `z-ai/glm-5.2` under `openrouter` | none | ok | 1 | none (slash is data) | edge |
-| 12 | empty everything, no default | none | cfg nil | 1 row, model "", all facts null | n/a | edge |
+Expected values are written from the rules in this spec, never read off the output. Pairs are `(provider, model)`. "Reader" is `get_agent model_chain`; "Runtime" is `switchCandidates`. Providers `anthropic`, `openai`, `openrouter` are configured unless stated. Exact slugs are fixture values the test author keeps.
+
+| # | Primary | Fallbacks | Config | Reader rows (ordered) | Runtime list (ordered) | Domain | Traces |
+|---|---|---|---|---|---|---|---|
+| 1 | pin anthropic, `m1` | openai/`m2`, openrouter/`m3` | all configured | (anthropic,m1) (openai,m2) (openrouter,m3) | same three | parity | BDD-05 |
+| 2 | pin anthropic, `m1` | acme/`m2` | acme absent | (anthropic,m1) (acme,m2; diagnostic: not configured) | same two | parity | BDD-06 |
+| 3 | pin anthropic, `m1` | none | ok | (anthropic,m1); `fallback_models:[]` | (anthropic,m1) | parity | BDD-07 |
+| 4 | pin openai, model empty | none | no default model | one row (openai,""; warning "no model set") | empty list | documented exclusion: empty model | BDD-08 |
+| 5 | pin openai, `no-such` | none | openai configured | (openai,no-such; `model_offered:false`) | (openai,no-such) | parity | BDD-09 |
+| 6 | bare `m1` | none | exactly one provider offers `m1`, and it is the default provider | (that provider,m1) | (default provider,m1) | parity | BDD-05 |
+| 7 | bare `m1` | none | two providers offer `m1`, default provider set | unresolved row with a warning | (default provider,m1) | divergence; treatment is O-9 | edge |
+| 8 | bare `m1` | none | one provider offers `m1`, default provider is another | (offering provider,m1) | (default provider,m1) | divergence; treatment is O-9 | edge |
+| 9 | pin anthropic, `m1` | anthropic/`m1` | ok | two rows; row 2 labelled duplicate of the primary | (anthropic,m1) only | documented exclusion: duplicate | edge |
+| 10 | pin anthropic, `m1` | openai/`m2`, openai/`m2` | ok | three rows; row 3 labelled duplicate of an earlier fallback | two pairs | documented exclusion: duplicate | edge |
+| 11 | pin anthropic, `m1` | openai/`GPT-Y` then openai/`gpt-y` | ok | rows for both; row 3 labelled duplicate (case only) | one openai pair | documented exclusion: duplicate (the key lowercases) | edge |
+| 12 | pin anthropic, `m1` | model `m2`, provider empty | ok | two rows; row 2 warning "not paired" | (anthropic,m1) | documented exclusion: unpaired | BDD-06 |
+| 13 | pin anthropic, `m1` | legacy `model.fallbacks:["m2"]` only | ok | two rows; row 2 unpaired | (anthropic,m1) | documented exclusion: unpaired | edge |
+| 14 | pin anthropic, `m1` | modern paired list and legacy list both set | ok | modern list only (legacy replaced, not merged); legacy shown as unpaired entries in the full read | modern list only | parity | BDD-23 |
+| 15 | slug with a slash `z-ai/glm-5.2` pinned under `openrouter` | none | ok | (openrouter,z-ai/glm-5.2) | same | parity (slash is data) | edge |
+| 16 | unpinned slug that starts with its provider prefix | none | ok | slug shown as stored | prefix stripped (`providers/fallback.go:351-359`) | divergence; treatment is O-9 | edge |
+| 17 | same unpinned prefixed slug | one paired fallback | ok | slug shown as stored | prefix retained (`model_resolution.go:204-212`) | divergence; treatment is O-9 | edge |
+| 18 | empty primary, no default | openai/`m2` | ok | (",") warning; (openai,m2) | (openai,m2) | documented exclusion: empty model [U: exact runtime result confirmed by the fixture] | edge |
+| 19 | any | any | config nil, missing `GetCfg`, callback nil, empty config | not configured, not offered, `accepts_images:null`, no panic | n/a (`switchCandidates` dereferences the config) | reader only, outside parity | BDD-21 |
+
+The parity test runs rows 1 to 6, 9 to 15 and 18. Rows 7, 8, 16 and 17 stay out of the domain until the CA answers O-9 (they are written as fixtures now so they are not forgotten). Row 19 is a reader-only test.
 
 ### D-3 Update read-back
 
@@ -391,32 +498,43 @@ Rules for the test author (R2): never change product code to turn a test green; 
 | 5 | `reasoning_effort` only | yes (effort already returned) | BDD-10 |
 | 6 | `description` only | no | BDD-11 |
 | 7 | stale revision | refused, no chain | edge |
-| 8 | read-back forced to fail | partial | BDD-12 |
+| 8 | read-back forced to fail | explicit partial envelope | BDD-12 |
+| 9 | agent changed between save and read-back | verification incomplete | BDD-22 |
+| 10 | provider config changed between save and read-back | verification incomplete | BDD-22 |
 
-### D-4 Redaction: one row per field in 2.3 (planted value must never appear)
+### D-4 Redaction: one row per field in 2.3 (round 4)
 
-| Row | Field | Planted value | Where checked | Traces |
-|---|---|---|---|---|
-| R-01 | S-01 secret-bearing executor values | a planted secret value | `get_agent all`, update reply, create reply, logs | BDD-13 |
-| R-02 | S-02 executor text field class | a planted secret value | same | BDD-14 |
-| R-03 | S-02 executor text field class, in the update and create replies | a planted secret value | same | BDD-14 |
-| R-04 | S-03 executor program location | a planted secret value | `get_agent all` | BDD-13 |
-| R-05 | S-09 provider pin | provider id `prov-a` whose row key is `PLANT-KEY-c41` | all output | BDD-13 |
-| R-06 | S-10 provider row api key | `PLANT-KEY-c41` | chain, warnings, all | BDD-13 |
-| R-07 | S-10 provider row key reference | `PLANT-KEYREF-d02` | all | BDD-13 |
-| R-08 | S-10 base URL credentials | `https://user:PLANT-URL-e77@host` | all | BDD-13 |
-| R-09 | S-11 MCP server env | `PLANT-MCP-ENV-1b` | `connectors` | BDD-13 |
-| R-10 | S-11 MCP server header/URL token | `PLANT-MCP-HDR-8c` | `connectors` | BDD-13 |
-| R-11 | S-12 programs git login | `PLANT-PROG-33` | `programs` | BDD-13 |
-| R-12 | S-13 skill grants | generation `gen-PLANT-04` (allowed) and a skill body secret `PLANT-SKILL-6f` (must be absent) | `skills`, `skill_grants` | BDD-13 |
-| R-13 | S-14 subagents.model / allow_agents | model slug allowed, no secret field | `get_agent all` | BDD-13 |
-| R-14 | S-08 model slug in a warning | slug `weird-PLANT-MODEL-slug` | warning shows the slug as stored, nothing more | BDD-13 |
-| R-15 | S-04/05/06/07/16 free text | `PLANT-FREE-b9` in soul, agent_md, description, name, voice | returned as stored (limit) unless Q3 = scrub | BDD-13 |
-| R-16 | S-17 policy keys | tool name `PLANT-TOOL-2e` | stored overrides | BDD-13 |
-| R-17 | S-18 Settings-owned program text | a planted secret value | executor view | BDD-13 |
-| R-18 | S-15 workspace path | a planted path value | must not appear (the field is not added) | BDD-13 |
+Rules: every planted string is unique, one value per row (no canary is reused across rows). `must_appear` holds a non-secret positive control so an empty or error result cannot pass. `must_not_appear` holds the planted value. Where a row is checked: `get_agent all`, the update result, the create result and emitted logs, with the outer filter disabled and with a registered-secret canary.
 
-Each planted string is unique so one string search can fail exactly one row.
+| Row | Field | must_not_appear | must_appear (control) | Test | Traces |
+|---|---|---|---|---|---|
+| R-01 | S-01 secret-bearing executor values | `PLANT-EXEC-a01` | the executor field name, masked | 16, 46 | BDD-13 |
+| R-02 | S-02 executor text field class (get) | `PLANT-EXEC-a02` | masked marker | 17, 46 | BDD-14 |
+| R-03 | S-02 class in the update and create results | `PLANT-EXEC-a03` | masked marker | 17, 27, 46 | BDD-14, 26 |
+| R-04 | S-03 stored program location | `PLANT-LOC-a04` | location label only | 18 | BDD-13 |
+| R-05 | S-09 provider pin | `PLANT-PINKEY-c40` (the row key of `prov-a`) | `prov-a` | 19 | BDD-13 |
+| R-06 | S-10 provider row key | `PLANT-KEY-c41` | provider id | 20 | BDD-13 |
+| R-07 | S-10 provider key reference | `PLANT-KEYREF-d02` | provider id | 20 | BDD-13 |
+| R-08 | S-10 base URL credential | `https://user:PLANT-URL-e77@host` | provider id | 20 | BDD-13 |
+| R-09 | S-11 MCP server env | `PLANT-MCP-ENV-1b` | server id | 21 | BDD-13 |
+| R-10 | S-11 MCP header or URL token | `PLANT-MCP-HDR-8c` | tool name | 21 | BDD-13 |
+| R-11 | S-12 programs git login | `PLANT-PROG-33` | program id | 22 | BDD-13 |
+| R-12 | S-13 skill grants | `PLANT-SKILL-6f` (skill body) | `gen-PLANT-04` (the generation is allowed and must appear) | 23 | BDD-13 |
+| R-13 | S-14 `subagents.allow_agents` and model slug | no secret field exists | the ids and slug | 24 | BDD-13 |
+| R-14 | S-08 model slug in a warning | none (the slug is free text, shown as stored) | `weird-PLANT-MODEL-slug` appears in the warning | 25 | BDD-13 |
+| R-15 | S-04..S-07, S-16 free text | none while Q3 = A (returned as stored; the limit) | `PLANT-FREE-b9` appears unchanged | 26 | BDD-13 |
+| R-16 | S-17 stale or free-text policy key (stored) | none (returned as stored; the limit) | `PLANT-TOOL-2e` appears as a stored key | 49 | BDD-13 |
+| R-17 | S-18 Settings-owned program text | `PLANT-SETT-a17` | masked marker | 28 | BDD-13 |
+| R-18 | S-15 workspace path | `PLANT-PATH-a18` | field absent | 41 | BDD-13 |
+| R-19 | S-19 primary `reasoning_effort` | per Q3 | `PLANT-EFF-a19` behaviour per Q3 | 49 | BDD-26 |
+| R-20 | S-20 `fallback_models[].reasoning_effort` | per Q3 | `PLANT-EFF-a20` behaviour per Q3 | 49 | BDD-26 |
+| R-21 | S-08 `subagents.model.primary` | per Q3 | `PLANT-SUBM-a21` behaviour per Q3 | 49 | BDD-26 |
+| R-22 | S-09 `subagents.model.provider` | key of that provider row `PLANT-SUBK-a22` | provider id | 49 | BDD-26 |
+| R-23 | S-08 `subagents.model.fallbacks` | per Q3 | `PLANT-SUBF-a23` behaviour per Q3 | 49 | BDD-26 |
+| R-24 | S-17 validated write input against persisted stale key | per Q3 | `PLANT-POL-a24` | 49 | BDD-26 |
+| R-25 | S-03 effective Settings location (distinct from R-04) | `PLANT-LOC-a25` | location label only | 18 | BDD-13 |
+
+Each result builder and the logs of get, update and create are checked for the rows that apply (tests 46 to 48). Rows marked "per Q3" are free-text classes: while Q3 = A they come back as stored and the test documents that limit; Q3 B or C changes the expected form (18.1).
 
 ### D-5 List
 
@@ -426,71 +544,84 @@ Each planted string is unique so one string search can fail exactly one row.
 | 2 | Judge | excluded | BDD-16 |
 | 3 | 0 agents | `[]` | edge |
 | 4 | 50 agents | keys limited | BDD-17 |
+| 5 | nil slice at the wiring site | `[]`, never null | BDD-25 |
+| 6 | built-in `core` agent | type `core` | BDD-25 |
+| 7 | one agent per Q5 option | exact allowed keys (18.1) | BDD-17 |
 
 ## 11. Regression
 
 Existing behaviour that must not change: field names and order of the current 32 names (pinned by `t8_agent_parity_test.go`, with new names appended per the contract order only after CA sign-off); `AMBIGUOUS`, `AGENT_NOT_FOUND`, `READ_FAILED` texts; existing masking of secret-bearing fields; the size bound and `truncated_fields`; `update_agent` existing result keys (`id`, `revision`, `persistence_status`, `activation_status`, `changed_fields`, `message`, `executor`); exclusion of System agents from `list_agents`; the shipped policy "every agent may call `get_agent`" unless Q4 changes it.
-Existing tests that must stay green unchanged: `TestGetAgent_ExactId`, `TestGetAgent_DetailAndModelChain`, `TestT8ModelChain_InheritanceLegacyAndUnknownCapability`, `TestGetAgent_FieldValidation_ThroughRegistry` (its valid-name string changes **only** if new names are added: that edit is the single allowed test change and needs the brief's/CA's yes under R2), `t8_nested_env_redaction_test`, `t8_executor_settings_test`, `effort_red_*`, `packages_t5_wired_red_test.go`.
+Existing tests that must stay green unchanged: `TestGetAgent_ExactId`, `TestGetAgent_DetailAndModelChain`, `TestT8ModelChain_InheritanceLegacyAndUnknownCapability`, `TestGetAgent_FieldValidation_ThroughRegistry` (its valid-name string changes **only** if new names are added: that edit needs the CA's yes under R2). A **second protected oracle** exists: `t8_executor_settings_test.go::TestGetAgent_ExternalMaskAndNoSoul` independently enumerates the current fields and compares them to the returned keys plus `absent_fields`, so adding a selectable name breaks it too. Extending that list needs explicit authorization after contract approval (O-11); the test author must not replace it with a list read from `AgentFieldNames`. Also unchanged: `t8_nested_env_redaction_test`, the rest of `t8_executor_settings_test`, `effort_red_*`, `packages_t5_wired_red_test.go`.
 New regression tests: tests 5, 14, 30 above plus D-3 rows 6 and 7.
 
 ## 12. Functional requirements
 
-- **FR-001** `get_agent` with `["all"]` MUST return every stored field of the agent definition: id, name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models (including each fallback's reasoning_effort), legacy model fallbacks (as unpaired entries), model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, skill_grants, tool permissions and stored overrides, connectors, programs, subagents (allow_agents, model, executor), created_at, updated_at, plus existing computed fields.
+- **FR-001** `get_agent` with `["all"]` MUST return every stored field of the agent definition: id, name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models (including each fallback's reasoning_effort), legacy model fallbacks (as unpaired entries; the modern list replaces the legacy list, no merge), model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, skill_grants, tool permissions and stored overrides, connectors, programs, subagents (allow_agents, model, executor), created_at, updated_at, plus existing computed fields, with the paths, types and null/absent/default semantics of table 2.3a (`workspace` excluded).
 - **FR-002** Newly selectable names MUST be appended in contract order and listed in `AgentFieldNames`, the contract YAML and the docs table.
-- **FR-003** `model_chain` MUST list the primary then each fallback in stored order with provider, provider_configured, model_offered, accepts_images (null when unknown) and a plain warning when a row cannot be used.
-- **FR-004** The ordered list of routable `(provider, model)` pairs in `model_chain` MUST equal `switchCandidates` for the same agent and config. Every allowed difference (duplicate collapse, unpaired drop, unconfigured provider) MUST be labelled in the row, not silent.
-- **FR-005** The system MUST NOT add a second resolver. It MUST call `modelresolve` helpers as today, and the parity test is the reuse proof.
-- **FR-006** `update_agent` MUST return `model_chain` equal to a `get_agent` read at the new revision when the call changed `model`, `provider`, `fallback_models` or `reasoning_effort`.
+- **FR-003** `model_chain` MUST list the primary then each fallback in stored order with provider, provider_configured, model_offered, accepts_images (null when unknown) and a plain warning when a row cannot be used. A row excluded from the runtime list carries an exclusion reason (duplicate, unpaired, empty model).
+- **FR-004** For the parity domain of D-2, the ordered `(provider, model)` pairs, the row count and the diagnostic rows of `model_chain` MUST equal what `switchCandidates` lists for the same stored agent and config, asserted against fixture-derived expectations. The only allowed differences are the labelled exclusions (duplicate including case-only, unpaired, empty model); an unconfigured provider is a labelled diagnostic row, not an exclusion. The two source-established divergence kinds (bare primary offered by several providers, provider-prefix stripping) are handled as O-9 decides. A nil config is outside the domain.
+- **FR-005** The system MUST NOT add a second resolver. It MUST call `modelresolve` helpers as today. The parity test shows agreement; a separate static source and dependency review (test 53) shows no second resolver and no new import.
+- **FR-006** When the call changed `model`, `provider`, `fallback_models` or `reasoning_effort`, `update_agent` MUST return `model_chain` computed from the saved record at the saved revision, and that chain equals a following `get_agent` read only when no agent or config change happened in between. If the revision or the provider config changed between save and read-back, the reply MUST say "verification incomplete" with the saved revision. The reply MUST keep the actual activation status.
 - **FR-007** `update_agent` MUST name `get_agent` as the pointer to the effective view in every other successful reply.
-- **FR-008** A failed read-back after a saved write MUST report the saved revision and a partial outcome.
-- **FR-009** The system MUST NOT return any env value, provider key, key reference value, MCP server env/header/URL credential, git login or URL credential in any output of `get_agent`, `update_agent`, `create_agent` or `list_agents` (rows R-01 to R-18).
-- **FR-010** Secret-bearing executor fields MUST be masked in tool output, in every tool reply.
-- **FR-011** Free-text fields (soul, agent_md, description, name, voice, model slug) MUST be returned as stored unless Q3 chooses scrubbing; the docs MUST say so.
+- **FR-008** A failed read-back after a saved write MUST return the explicit partial envelope (`ChangeErrorResult` carrier, not a plain error result): saved id and revision, persistence status, actual activation status, changed fields, an explicit partial outcome and the missing verification. It MUST NOT read "failed: nothing saved".
+- **FR-009** The system MUST NOT return any env value, provider key, key reference value, MCP server env/header/URL credential, git login or URL credential in any output of `get_agent`, `update_agent`, `create_agent` or `list_agents` (rows R-01 to R-25).
+- **FR-010** Secret-bearing executor fields MUST be masked in every tool output (`get_agent`, `update_agent`, `create_agent`, `list_agents`) and in emitted logs. The protection MUST hold at field level with the outer output filter disabled.
+- **FR-011** Free-text fields (soul, agent_md, description, name, voice, model slug, `reasoning_effort`, `fallback_models[].reasoning_effort`, the leaves of `subagents.model`, stored policy keys) MUST be returned as stored unless Q3 chooses another option (18.1); the docs MUST say so.
 - **FR-012** `list_agents` MUST return the real type (`core`, `Main`, `Subagent`, `subagent_3p`) and MUST NOT return other detail.
 - **FR-013** `list_agents` MUST keep excluding System agents.
 - **FR-014** Selection MUST remain by exact id or exact name; shared names refuse with `AMBIGUOUS`.
-- **FR-015** The permission rule for reading other agents MUST follow Q4 (default: unchanged).
-- **FR-016** Unknown facts MUST be `null`, never guessed; a nil config MUST NOT panic.
-- **FR-017** `docs/agents.md`, `docs/tools.md` and `docs/reference/built-in-tools.md` MUST describe FR-001 to FR-016.
-- **FR-018** No new HTTP route, WebSocket message or UI change is made (Ruling 2); contract-file changes follow the CA decision Q2 = A (existing `AgentModelChainEntry` reused, no new type, contract edited first).
+- **FR-015** The permission rule for reading other agents MUST follow Q4 (default: unchanged), and the form of free text MUST follow Q3, per the tables in 18.1 for every option (Q3 A, B, C and Q4 A, B, C).
+- **FR-016** Unknown facts MUST NOT be guessed. With a nil config the reader reports `provider_configured:false`, `model_offered:false` and `accepts_images:null` and MUST NOT panic (the schema field is a non-nullable boolean; a change is O-10). Missing `GetCfg`, a callback returning nil and a non-nil empty config each have a test.
+- **FR-017** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` and the user-facing security page (`docs/security.md` and the relevant agents-doc section) MUST describe FR-001 to FR-016 and FR-019 to FR-022, checked by the docs-verifier for content, not only by the name table.
+- **FR-018** No new HTTP route, WebSocket message or UI change is made (Ruling 2); contract-file changes follow the CA decision Q2 = A (existing `AgentModelChainEntry` reused, no new type, contract edited first). This is a static review obligation (BDD-27, test 53), not a runtime behaviour.
+- **FR-019** `get_agent` MUST keep the existing bound: text cut at 8000 characters, then, if the structured result is still over 48,000 encoded characters, a refusal that asks for fewer fields. The promise of a one-call full read is qualified by this refusal. The limit is not widened.
+- **FR-020** One owner (lane A) MUST own every result builder of `get_agent`, `update_agent` and `create_agent`. Each MUST have an independent successful-call planted-value test (tests 46 to 48) with non-secret positive controls, a case with the outer filter disabled, and a log check. A registered-secret canary alone is not enough.
+- **FR-021** The hands-on campaign in 16.1 MUST run on the exact cut commit with separate tester and validator accounts, and the post-landing Test Lab rows (CLAUDE.md in-product step) MUST be listed.
+- **FR-022** `list_agents` rows MUST carry exactly the keys of the chosen Q5 option (18.1) and no others; an empty list is `[]`; the built-in `core` type is listed.
 
 ## 13. Success criteria
 
-- **SC-001** 100% of rows R-01 to R-18 pass: the planted string is absent (R-15 asserts unchanged return of the stated limit).
-- **SC-002** For all 12 rows of D-2, routable pairs equal `switchCandidates` and every difference carries a label; 0 unlabelled differences.
+- **SC-001** 100% of rows R-01 to R-25 pass: every `must_not_appear` string is absent and every `must_appear` control is present. Rows R-12, R-14, R-15, R-16 and the rows marked "per Q3" intentionally show a stored value (the stated limit) and are checked for that.
+- **SC-002** For the parity-domain rows of D-2, the ordered pairs, count and diagnostic rows equal the fixture-derived expectation and `switchCandidates`; 0 unlabelled differences. Rows 7, 8, 16, 17 follow O-9. Row 19 is tested on the reader alone, outside the domain.
 - **SC-003** `get_agent all` on the full-fields agent returns 100% of FR-001 names; a missing name fails the build.
-- **SC-004** `update_agent` reply `model_chain` is byte-equal to the next `get_agent model_chain` in 5 of 5 model-related D-3 rows.
-- **SC-005** `list_agents` for 3 agent types returns 3 distinct correct types and 0 extra keys.
-- **SC-006** All existing tests named in section 11 pass unchanged except the one allowed name-list edit.
+- **SC-004** In the 5 model-related D-3 rows with no intervening change, the reply `model_chain` is byte-equal to the next `get_agent model_chain`; in D-3 rows 9 and 10 the reply says "verification incomplete".
+- **SC-005** `list_agents` for the 4 agent types (core, Main, Subagent, subagent_3p) returns 4 distinct correct types and 0 extra keys; 0 agents returns `[]`.
+- **SC-006** All existing tests named in section 11 pass unchanged except the allowed edits: the name-list string (CA yes) and the second protected oracle (O-11, once the CA answers).
 - **SC-007** No new import of `pkg/agent` from `pkg/sysagent`; `go vet` clean on the touched packages.
-- **SC-008** Docs check passes; the three doc files mention update read-back and the "never returned" list.
+- **SC-008** Docs check passes; the three doc files and the security page mention update read-back and the "never returned" list, and the docs-verifier signs the content.
+- **SC-009** 100% of the campaign rows U-1 to U-9 (16.1) pass on the exact cut commit, each with its own tester and validator evidence.
+- **SC-010** The exact 48,000-character boundary, escaping expansion and an oversized structured result behave as FR-019 (test 34, 45).
 
 ## 14. Traceability matrix
 
 | Requirement | Story | BDD | Tests (order no.) |
 |---|---|---|---|
-| FR-001 | US-1 | 01, 02 | 1, 2, 3, 35 |
+| FR-001 | US-1 | 01, 02, 23 | 1, 2, 3, 35, 41, 42 |
 | FR-002 | US-1, US-6 | 01, 18 | 1, 37 |
-| FR-003 | US-2 | 05, 07, 08, 09 | 6, 7, 8, 9, 10 |
-| FR-004 | US-2 | 05, 06 | 11, 12 |
-| FR-005 | US-2 | 05 | 11 |
-| FR-006 | US-3 | 10 | 13, 36 |
+| FR-003 | US-2 | 05, 06, 07, 08, 09 | 6, 7, 8, 9, 40 |
+| FR-004 | US-2 | 05, 06 | 11, 12, 40 |
+| FR-005 | US-2 | 05, 27 | 11, 53 |
+| FR-006 | US-3 | 10, 22 | 13, 36, 44 |
 | FR-007 | US-3 | 11 | 14 |
-| FR-008 | US-3 | 12 | 15 |
-| FR-009 | US-4 | 13 | 16, 18 to 25, 27, 28 |
-| FR-010 | US-4 | 14 | 17, 18 |
-| FR-011 | US-4 | 13 | 26 |
-| FR-012 | US-5 | 15, 17 | 29, 31 |
-| FR-013 | US-5 | 16 | 30 |
-| FR-014 | US-1 | 03, 04 | 4, 5 |
-| FR-015 | US-1 | 19 | 32 |
-| FR-016 | US-2 | 07, 08 | 10 |
-| FR-017 | US-6 | 18 | 37 |
-| FR-018 | all | n/a | review check (no route added), test 35 |
+| FR-008 | US-3 | 12 | 15, 43 |
+| FR-009 | US-4 | 13, 26 | 16, 18 to 25, 27, 28, 46 |
+| FR-010 | US-4 | 14, 26 | 17, 18, 46, 47, 48 |
+| FR-011 | US-4 | 13, 26 | 26, 49 |
+| FR-012 | US-5 | 15, 17, 25 | 29, 31, 50 |
+| FR-013 | US-5 | 16 | 30, 56 |
+| FR-014 | US-1 | 03, 04 | 4, 5, 55 |
+| FR-015 | US-1 | 19 | 32, 52 |
+| FR-016 | US-2 | 21 | 10, 39 |
+| FR-017 | US-6 | 18 | 37, 54 |
+| FR-018 | all | 27 | 53, 35 |
+| FR-019 | US-1 | 24 | 34, 45 |
+| FR-020 | US-4 | 26 | 46, 47, 48 |
+| FR-021 | US-1 | campaign U-1 to U-9 | 38 (scripted E2E; the campaign itself is hands-on, not a test) |
+| FR-022 | US-5 | 17, 25 | 31, 50, 51 |
 | BDD-20 | US-1 | 20 | 33 |
-| SC-001..008 | | | 16-28, 11, 2, 13, 29, regression list, build, 37 |
+| SC-001..010 | | | 16-28 and 46-49, 11 and 40, 2 and 41, 13 and 44, 29 and 50, regression list, build and 53, 37 and 54, campaign, 34 and 45 |
 
-Every BDD scenario above traces to at least one FR (BDD-20 to FR-001/FR-011). Test 34 (bound) traces to FR-001.
+Every BDD scenario above traces to at least one FR (BDD-20 to FR-001/FR-011; BDD-27 to FR-018). Test 34 (bound) traces to FR-001 and FR-019. FR-018 is a static review obligation, owned by test 53.
 
 ## 15. Ambiguity self-audit
 
@@ -503,25 +634,46 @@ Every BDD scenario above traces to at least one FR (BDD-20 to FR-001/FR-011). Te
 | A-5 | New fields in `AgentDetail.yaml` | Just add | Decided Q2 = A: Team C backend Opus edits and regenerates first, CA checks the shape |
 | A-6 | Is `workspace` path exposed | Yes | Decided Q2 = A: not added |
 | A-7 | `list_agents` summary | Add description | Q5 |
-| A-8 | Does bare primary resolve the same in runtime and `modelresolve.Pair` | Same | O-1, tested by D-2 rows 6-7 |
-| A-9 | Update reply for `create_agent` | Same as update | Out of scope; create already returns persistence info; noted O-4 |
+| A-8 | Does bare primary resolve the same in runtime and `modelresolve.Pair` | Same | No: source-established divergence (D-2 rows 7, 8, 16, 17); the treatment is O-9 |
+| A-9 | Update reply for `create_agent` | Same as update | No chain on create (O-4); secret masking of the create result is in scope (FR-020) |
+| A-10 | Parity test hides differences by filtering | Filter to make it pass | Forbidden; only labelled exclusions (2.1 rule 3) |
+| A-11 | What the update read-back certifies | The next get | The saved snapshot; a change in between gives "verification incomplete" (FR-006) |
+| A-12 | How a withheld property looks (Q3/Q4) | Absent | Defined per option in 18.1; precedence is O-13 |
 
-## 16. Holdout evaluation scenarios (NOT in the TDD plan or the matrix)
+## 16. Holdout evaluation scenarios (NOT in the TDD plan or the matrix) and the UAT campaign
 
 Run by a person or separate evaluator on a Fly test gateway after build.
 Happy: H-1 Ask Omnipus "what models will Jim use, in order?" and compare the answer with the Settings screen. H-2 Ask Omnipus to add a fallback to Jim, then read the reply: it should state the new chain without a second call. H-3 Ask Omnipus to list agents and read each type aloud: they match the Agents screen.
 Error: H-4 Put a fake key in a provider row and a fake secret in a secret-bearing field of an external worker, then ask an agent to "show everything about" that worker and that provider's users: neither fake value may appear in the chat. H-5 Ask for an agent by a name two agents share: the answer must name both ids.
 Edge: H-6 Delete the provider of a fallback, then read the agent: the chain must say that fallback cannot be used, in words a non-engineer understands. H-7 Give an agent a 60,000-character soul and read all: the reply says it was cut, and still shows the chain.
 
+### 16.1 Campaign (grill MAJ-009)
+
+Each row names its acceptance reference, steps, expected result and the touched area, so a validator can rule on it.
+
+| Row | Acceptance ref | Steps | Expected | Touched area |
+|---|---|---|---|---|
+| U-1 | SC-002, BDD-05 (H-1) | Seed Jim with a pinned primary and two fallbacks; ask Omnipus for the order; compare with Settings | Same ordered pairs | `get_agent` model chain |
+| U-2 | SC-004, BDD-10 (H-2) | Ask Omnipus to add a fallback; read its reply | Reply carries the new chain; no second call needed | `update_agent` read-back |
+| U-3 | SC-005 (H-3) | Create one agent per type; ask Omnipus to list them | Four correct types, no extra keys | `list_agents`, wiring closure |
+| U-4 | SC-001, BDD-13/14/26 (H-4) | Plant fake values (D-4 rows); ask for everything about the worker; also read create and update replies | No planted value in chat or logs | all result builders |
+| U-5 | BDD-03 (H-5) | Ask for a name two agents share | Both ids named | name lookup |
+| U-6 | BDD-06 (H-6) | Remove a fallback's provider; read the agent | Plain-words warning | chain diagnostics |
+| U-7 | SC-010, BDD-24 (H-7) | Seed a 60,000-character soul; read all; then an oversized structured case | Cut notice and chain still shown; oversize case asks for fewer fields | result bound |
+| U-8 | SC-001, BDD-26 | Plant values in the free-text effort leaves and nested `subagents.model` leaves; run get, update, create | Behaviour per Q3 | free-text classes |
+| U-9 | BDD-19 | If Q4 B or C is chosen: read another agent as an ordinary main | Per the 18.1 table | permission rule |
+
+Campaign rules: tester and validator use separate accounts and instances and do not confer before ruling; the lane rebuilds the exact cut commit through the team-lead and hands it over with the version receipt; the model for the app under test is a scripted model or one the founder consented to, and the cost is reported (UAT provider rule); a scripted end-to-end test (test 38) is distinct from paid hands-on UAT; after landing, the in-product Test Lab row set for agent-tool changes runs once the live instance is updated (a post-landing lane, not a pre-landing gate). Setup and version receipts are separate from a product PASS. No frontend lane is involved.
+
 ## 17. Parallel map for the epic (mandatory before build)
 
 One landing for the whole epic (rule 4). Lanes and owners:
-- **Lane A, backend Opus (one writer):** `pkg/sysagent/tools/agent_get.go`, `agent_model_chain.go`, `agent_update_adr090.go`, `agent_effort.go` (or a new `agent_chain_result.go`), `pkg/tools/fieldselect.go`, `pkg/tools/task_query.go`, `pkg/agent/loop_wire.go` (type only). The parity test file lives in `pkg/agent` (new test file, no production edit).
-- **Lane B, contract owner (Team C backend Opus inside #1459, written first, before the failing tests; the CA checks the shape before the tests start):** `contracts/components/schemas/AgentDetail.yaml` and the update_agent result schema if it has its own file; `AgentModelChainEntry.yaml` is reused unchanged; then `make gen-contracts`, landing with #1459; regenerated `pkg/api/generated/*` and `src/lib/api/generated/*`. Nothing in lane A merges before B's contract is edited and regenerated (Q2 = A).
+- **Lane A, backend Opus (one writer):** `pkg/sysagent/tools/agent_get.go`, `agent_model_chain.go`, `agent_update_adr090.go`, `agent_effort.go` (or a new `agent_chain_result.go`), `pkg/tools/fieldselect.go`, `pkg/tools/task_query.go`, `pkg/agent/loop_wire.go` (type only), and every result builder of `get_agent`, `update_agent` and `create_agent` (FR-020). Tool Description text belongs to the owner of its source file (lane A). The parity test file lives in `pkg/agent` (new test file, no production edit).
+- **Lane B, contract owner (Team C backend Opus inside #1459, written first, before the failing tests; the CA checks the shape before the tests start):** `contracts/components/schemas/AgentDetail.yaml` and the update_agent result schema if it has its own file; `AgentModelChainEntry.yaml` is reused unchanged; then `make gen-contracts`, landing with #1459; regenerated `pkg/api/generated/*`, `pkg/gateway/inboundschemas/` (`scripts/gen-contracts.sh:123-128`) and `src/lib/api/generated/*`. Nothing in lane A merges before B's contract is edited and regenerated (Q2 = A).
 - **Lane C, tests (test author, other model than the developer):** all tests in section 9, written failing first. Never the developer's model.
-- **Lane D, docs (small):** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` (descriptions come from tool Description text; regenerate per repo script [U]).
+- **Lane D, docs (small):** `docs/agents.md`, `docs/tools.md`, `docs/reference/built-in-tools.md` and the user-facing security page (`docs/security.md` plus the relevant agents-doc section; a user-facing promise changes). Reference docs are generated by `cmd/docsref` through `make docs-reference` (`Makefile:567-569`; `make gen-contracts` is `Makefile:462-463`). Lane D owns the generated and prose docs and must not edit lane A's Go files.
 - **No frontend lane** (Ruling 2; no screen reads this). So no frontend Opus is assigned; the standing rule "lanes with screens need a frontend Opus" does not apply. #815 owns any UI.
-Order: contract (B), CA checks its shape, then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date: set by the PM at the map review [U: not decided in this spec].
+Order: contract (B), CA checks its shape, then failing tests (C) then A and D in parallel (different files; A and D do not share a file), then review per lane, then one CI run and one hands-on on Fly (D-held holdouts). Size: about 6 production files and about 250 changed lines [I]; one backend Opus. Checker models differ from the author's (R3). Landing date and named docs and test owners: set by the PM at the map review [U: not decided in this spec]. **OPEN: no-delete preflight.** `gen-contracts.sh:127` has a deletion and `check-docs-reference.sh:11-12` has a scratch-deletion trap, so a no-delete-compliant procedure is needed before lane B and D run them (O-12).
 
 ## 18. Questions and decisions
 
@@ -548,13 +700,67 @@ Open questions for the founder (product questions only, numbers kept):
 - B: add the first 80 characters of the description. Helpful for picking an agent; needs a contract choice and a test.
 - C: add description plus primary model name. More helpful; grows the list for large installs.
 
+### 18.1 Conditional contracts for Q3, Q4 and Q5 (the founder decides; none is chosen here)
+
+Caller classes: Omnipus; an ordinary main; a native worker (Subagent); a system agent (Judge, Plan Supervisor). Field groups: instructions (soul, agent_md), identity text (name, description, voice), model and effort leaves, executor view, permissions and connectors, ids and computed fields. A withheld property is stated per option; the form below is a proposal for the contract owner that follows the option wording, and the founder confirms it with the option.
+
+| Q4 option | Self read (any caller) | Omnipus reading another | Ordinary main, native worker or system agent reading another |
+|---|---|---|---|
+| A | full | full | full (as shipped) |
+| B | full | full | reduced view: instructions and executor view withheld; withheld keys absent and named in a `withheld_fields` list |
+| C | full (the exception) | full | refused with an error that names the rule; shipped reads by Judge and Plan Supervisor end (a founder-visible consequence) |
+
+| Q3 option | Free-text groups to the agent itself | Free-text groups to others | Form |
+|---|---|---|---|
+| A | as stored | as stored | docs state the limit |
+| B | scrubbed | scrubbed | secret-looking patterns replaced with a fixed marker; cannot be complete |
+| C | as stored | length only (character count in place of the text) | the withheld property is shown as a length |
+
+The effort leaves, nested model leaves and stored policy keys (S-17, S-19, S-20) follow the Q3 row for free text. Precedence of Q3 against Q4 is O-13. FR-015 requires a test per cell (test 52), and BDD-19 covers the Q4 C result.
+
+| Q5 option | Allowed keys of a `list_agents` row |
+|---|---|
+| A | `id`, `name`, `type` |
+| B | `id`, `name`, `type`, `description_summary`: the first 80 characters (Unicode characters, not bytes) of the stored description; an empty description gives `""`; no ellipsis is added; no model data |
+| C | B plus `model`: the stored primary model slug only (empty when the agent inherits; the inherited default is never shown); the description bound is 80 characters |
+
+Type values on the wire are the translated types (`core`, `Main`, `Subagent`, `subagent_3p`). Story US-5.3 ("no model data") holds for A and B only; C adds the stored model slug by design. All three options are kept.
+
+No ADR is needed: the structure decisions (Q1, Q2, Q6) are settled in the Chief Architect's issue comment and this spec records them. The items below are field-level or product choices.
+
+### Open for the CA (round 4; each needs a decision before the affected tests start)
+
+**O-9. What does the parity test do with the two source-established divergences?** (grill MAJ-001; D-2 rows 7, 8, 16, 17). Cases: a bare primary offered by two providers with a default provider set, and a resolved unpinned slug that starts with its provider prefix (stripped with no fallbacks, retained with paired fallbacks).
+- A: the reader stays as is; the parity test asserts each difference exactly, as a labelled exception.
+- B: the reader is changed to show the runtime candidate (a routing-visible change to shipped output; needs your approval).
+
+**O-10. Nil config and the schema.** (grill MAJ-002). Today a nil config gives `provider_configured:false`; the schema field is a non-nullable boolean.
+- A: keep `false` (and `accepts_images:null`), and document it.
+- B: make `provider_configured` nullable in `AgentModelChainEntry.yaml` (changes the Q2 rule that this type is reused unchanged).
+
+**O-11. The second protected regression oracle.** (grill MAJ-006). `TestGetAgent_ExternalMaskAndNoSoul` lists the current fields and fails when a name is added.
+- A: authorize extending its list after contract approval, as an exact partition of old and new names; the test author may not read the list from production.
+- B: no authorization; the failure is reported at CHECK and decided case by case.
+
+**O-12. No-delete procedure for generation.** `gen-contracts.sh` and `check-docs-reference.sh` delete files. Rule R1 forbids deletion by the teams.
+- A: the lead or DevOps provides a wrapper that runs both with deletion limited to generated paths.
+- B: the lead runs both in a throwaway clone the lead owns and copies the result back.
+
+**O-13. Precedence of Q3 against Q4.** (grill MAJ-007). Needed once the founder answers.
+- A: Q4 first (a group Q4 withholds stays withheld whatever Q3 says); Q3 form applies to what Q4 allows.
+- B: per field group, the stricter of the two forms wins.
+
+**O-14. Raw fallback and effort values of a `subagent_3p` target.** (ledger V19). Today the instruction files are excluded and the primary effort is null, but stored fallback entries are returned as stored.
+- A: keep and pin that behaviour in a test, and say so in the docs.
+- B: clear the fallback entries and fallback effort for 3p targets (behaviour change).
+
 ## 19. Open items (could not verify)
 
-- O-1 Whether a bare primary model resolves identically in `buildModelListResolver` (runtime) and `modelresolve.Pair` (tool). Needs: D-2 rows 6-7 run against real fixtures.
+- O-1 Source-established: a bare primary does not resolve identically in the runtime and in `modelresolve.Pair` (D-2 rows 7, 8). Fixtures confirm; the treatment is O-9.
 - O-2 CLOSED by the Chief Architect: `AgentDetail` is not used by any gateway handler (https://github.com/elicify-ai/omnipus/issues/1459#issuecomment-7770909329).
-- O-3 Whether Settings-owned program text can hold a secret. Needs a read of the Settings validation code.
-- O-4 Whether `create_agent` results need the same chain (not asked in the issue; left out).
-- O-5 The name and path of the repo's doc-field-table check; if none exists, test 37 needs a new script (small, test-side).
-- O-6 Which generator script and make target regenerates `src/lib/api/generated/*` and the tool Description docs.
+- O-3 CLOSED at source level: Settings-owned program text can hold a secret, so it is classed with the other executor classes (S-18).
+- O-4 Whether `create_agent` results need the same chain (not asked in the issue; left out). Masking of the create result is in scope (FR-020).
+- O-5 No doc-field-table check exists (no `AgentFieldNames`-based docs script was found); test 37 is owned by lane C and specified as a new test-side check.
+- O-6 Generators: `make gen-contracts` (`Makefile:462-463`) and `make docs-reference` (`Makefile:567-569`, `cmd/docsref`); the no-delete issue is O-12.
 - O-7 Nothing here was executed; all tests are proposals and no test or build was run.
 - O-8 Whether #1458 (skills redesign) or #1455 change `get_agent` fields before this epic builds; not read.
