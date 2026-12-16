@@ -622,6 +622,18 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	if !rec.Terminal() && !rec.Stopped() {
 		return false, nil
 	}
+	// #1512: inside the Stop grace a person's message to the stopped session
+	// is dropped and reported like the queued input the Stop discarded; no
+	// turn starts on it. Handled, so the caller does not run it either.
+	if rec.Stopped() {
+		if notify, inGrace := al.inStopGrace(sessionID, time.Now()); inGrace {
+			if derr := al.discardStopGraceInput(sessionID, msg.TranscriptEntryID, notify); derr != nil {
+				logger.WarnCF("agent", "#1512: in-grace message dropped; its discarded label failed",
+					map[string]any{"session_id": sessionID, "error": derr.Error()})
+			}
+			return true, nil
+		}
+	}
 	classifier := NewSteerRecordClassifier(lifecycle, al.ResolveSessionStore(sessionID))
 	class, cerr := classifier.Classify(context.Background(), sessionID)
 	if cerr != nil {

@@ -12,6 +12,9 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -71,4 +74,93 @@ func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string) ([]Discarded
 			map[string]any{"session_id": sessionID, "error": err.Error()})
 	}
 	return out, err
+}
+
+// #1512 (spec section 11 test 15; Chief Architect pass value relayed 16 Dec
+// 2026 06:04Z): a person's message that reaches a STOPPED session within the
+// Stop grace (cancelHardAbortDelay after the Stop) does not run. It is dropped
+// and reported the same way as the queued input the Stop itself discarded
+// (discardUndeliveredHumanInput): its archive entry is labelled discarded,
+// its reply authority revoked, and the Stop caller's OnInputDiscarded hook is
+// told. A message after the grace runs normally.
+
+type stopGraceKey struct {
+	al        *AgentLoop
+	sessionID string
+}
+
+type stopGraceEntry struct {
+	until  time.Time
+	notify func(DiscardedInput)
+}
+
+var (
+	stopGraceMu sync.Mutex
+	// stopGraces holds each session's open Stop grace; an entry is removed
+	// when it is read after its end.
+	stopGraces = map[stopGraceKey]stopGraceEntry{}
+)
+
+// noteStopGrace opens sessionID's Stop grace: from start until start plus
+// cancelHardAbortDelay (read once, here). notify is the accepted Stop's
+// OnInputDiscarded hook (may be nil).
+func (al *AgentLoop) noteStopGrace(sessionID string, start time.Time, notify func(DiscardedInput)) {
+	sessionID = strings.TrimSpace(sessionID)
+	if al == nil || sessionID == "" {
+		return
+	}
+	until := start.Add(cancelHardAbortDelay)
+	stopGraceMu.Lock()
+	defer stopGraceMu.Unlock()
+	stopGraces[stopGraceKey{al: al, sessionID: sessionID}] = stopGraceEntry{until: until, notify: notify}
+}
+
+// inStopGrace reports whether sessionID is inside an open Stop grace now, and
+// the hook of the Stop that opened it. An ended grace is removed.
+func (al *AgentLoop) inStopGrace(sessionID string, now time.Time) (func(DiscardedInput), bool) {
+	key := stopGraceKey{al: al, sessionID: strings.TrimSpace(sessionID)}
+	stopGraceMu.Lock()
+	defer stopGraceMu.Unlock()
+	entry, ok := stopGraces[key]
+	if !ok {
+		return nil, false
+	}
+	if !now.Before(entry.until) {
+		delete(stopGraces, key)
+		return nil, false
+	}
+	return entry.notify, true
+}
+
+// discardStopGraceInput drops a person's message that reached sessionID inside
+// its Stop grace: no turn starts on it. entryID is the archive entry the
+// sender already wrote for it (bus.InboundMessage.TranscriptEntryID); it is
+// labelled discarded / stopped_before_delivery, its reply authority revoked,
+// and notify (the Stop's OnInputDiscarded hook) told. A message with no
+// archive entry has nothing to label and is dropped, as queued input with no
+// entry is at Stop. A label failure is returned; the message is still dropped
+// and reported.
+func (al *AgentLoop) discardStopGraceInput(sessionID, entryID string, notify func(DiscardedInput)) error {
+	entryID = strings.TrimSpace(entryID)
+	if entryID == "" {
+		logger.WarnCF("agent", "#1512: a message without an archive entry reached a stopped session inside the Stop grace; dropped",
+			map[string]any{"session_id": sessionID})
+		return nil
+	}
+	var errs []error
+	if store := al.ResolveSessionStore(sessionID); store == nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: no session store owns %q", entryID, sessionID))
+	} else if err := store.RecordInputDiscarded(sessionID, entryID, ""); err != nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: %w", entryID, err))
+	}
+	if dErr := al.DiscardRequest(sessionID, entryID); dErr != nil {
+		errs = append(errs, fmt.Errorf("revoke reply authority of discarded input %q: %w", entryID, dErr))
+	}
+	notifyDiscarded(notify, []DiscardedInput{{SessionID: sessionID, MessageID: entryID}})
+	err := errors.Join(errs...)
+	if err != nil {
+		logger.ErrorCF("agent", "#1512: a message dropped inside the Stop grace could not be labelled",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "error": err.Error()})
+	}
+	return err
 }

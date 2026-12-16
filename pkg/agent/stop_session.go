@@ -121,6 +121,8 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	// before its new turn starts drops that instruction. Only an accepted Stop
 	// drops it; one that fails leaves it waiting. The redirect's own stop and
 	// the continuation of an accepted control drop nothing.
+	// #1512: the Stop grace (cancelHardAbortDelay) is measured from here.
+	graceStart := time.Now()
 	var held *pendingRedirectStops
 	if !req.fromRedirect && req.Continue == nil {
 		held = al.holdPendingRedirects(req.SessionID)
@@ -131,6 +133,16 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	defer func() { held.settle(accepted) }()
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
+	if accepted && !req.fromRedirect {
+		// #1512: a person's message that reaches a stopped session inside
+		// the grace is dropped and reported like queued input at this Stop,
+		// never run (reviveInactiveInbound). A redirect's own stop opens no
+		// grace: its revive follows at once.
+		al.noteStopGrace(req.SessionID, graceStart, req.OnInputDiscarded)
+		for id := range res.Selected {
+			al.noteStopGrace(id, graceStart, req.OnInputDiscarded)
+		}
+	}
 	// The deferred settle above is then a no-op; it stays for a panic.
 	res.RedirectsDropped = held.settle(accepted)
 	return res, err
