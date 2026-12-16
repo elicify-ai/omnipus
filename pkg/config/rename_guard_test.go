@@ -257,6 +257,14 @@ var allowedWorkspaceIdentifierSites = map[string]map[string]bool{
 	"pkg/gateway/rest_packages_host_workspace.go": {
 		`if err := d.api.ensureMainsForTeamFor(st.Workspace, w.actor); err != nil {`: true,
 	},
+	// #1094 round-2 log-site test: all three selectors below read workspace.State.Workspace,
+	// the shared workspace record, never AgentConfig or an agent-home field.
+	// Each receiver comes directly from workspace.ReadState.
+	"pkg/gateway/codeql_1094_log_sites_2_test.go": {
+		`require.Equal(t, codeQL1094R2Name, stored.Workspace.Name,`:                                                    true,
+		`return fmt.Errorf("codeql1094R2 baseline storage failure: %s", stored.Workspace.Name)`:                        true,
+		`require.Equal(t, codeQL1094R2Name, stored.Workspace.Name, "log escaping must never change stored user text")`: true,
+	},
 	// #1094 / CA185: ExportState.Workspace is workspace.Workspace. The first
 	// exact line occurs twice (Catalog and Dependencies), so one content key
 	// covers both reviewed sites without changing the scanner.
