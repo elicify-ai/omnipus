@@ -391,10 +391,20 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
   // path does not exist, the SECOND sentence shows and the NEAREST EXISTING
   // ancestor's listing shows — the workspace root at the least, a nearer
   // existing ancestor (`notes`) where one exists — never the generic folder
-  // error. Mock per the amendment: 404 for EVERY missing ancestor (`gone/dir`,
-  // `gone`, `notes/gone`, `nope`), 200 for the existing ones (root, notes).
-  // RED today: the claim needs the parent's own listing to load (§19.1 G-2),
-  // so every address here gets "Could not load this folder." and no message.
+  // error. Rows 4, 9 and 10 carry that second-sentence oracle. ROW 11 IS
+  // RE-AIMED (16 Dec, CA 09:20Z, OPEN-7 = A: "TRIM FIRST, then apply FR-025
+  // to the trimmed path"): `nope/` is trimmed once and READ as `nope`, whose
+  // direct parent — the root — EXISTS, so it expects the FIRST sentence
+  // naming the trimmed path, with the root listing, and NOT the second
+  // sentence (BS-48's And-clause; D-5 row 11). Mock per the amendment: 404
+  // for EVERY missing ancestor (`gone/dir`, `gone`, `notes/gone`, `nope`),
+  // 200 for the existing ones (root, notes) — the same mock serves both
+  // readings, because today's untrimmed read browses `nope` (404) while the
+  // fixed read browses the root (200).
+  // RED today (all four rows, §19.1 G-2): the claim needs a loaded listing.
+  // Rows 4/9/10 browse a missing ancestor directly; row 11 browses
+  // `parentDirOf('nope/')` = `nope` (nothing trims yet) — every address here
+  // gets "Could not load this folder." and no message.
   type MissingParentCase = {
     row: number
     bdd: string
@@ -403,6 +413,7 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     sentence: string
     listedRow: string
     nearestIsNotRoot?: boolean
+    secondSentenceForbidden?: boolean
   }
   const missingParentCases: MissingParentCase[] = [
     {
@@ -431,15 +442,23 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       nearestIsNotRoot: true,
     },
     {
+      // RE-AIMED 16 Dec (CA 09:20Z, OPEN-7 = A — trim first, then FR-025 on
+      // the trimmed path): the oracle moved from the SECOND sentence naming
+      // `nope/` ("nope/" was not found. Showing the nearest folder that
+      // exists.") to the FIRST sentence naming the trimmed path `nope` plus
+      // the root listing and the absence of the second sentence (D-5 row 11;
+      // BS-48's And-clause). Old and new assertion are listed in the run-5
+      // report. Listed row and the no-entries-error clause are unchanged.
       row: 11,
       bdd: 'BS-48',
-      label: 'missing path with a trailing slash: the code reads parent nope (missing), the root is listed',
+      label: 'missing path with a trailing slash: trimmed first, reads nope, the first sentence and the root listing',
       path: 'nope/',
-      sentence: '"nope/" was not found. Showing the nearest folder that exists.',
+      sentence: '"nope" was not found. Showing the folder that would contain it.',
       listedRow: 'library-row-notes',
+      secondSentenceForbidden: true,
     },
   ]
-  it.each(missingParentCases)('T-I-48 row $row — $label (T-I-48, $bdd)', async ({ path, sentence, listedRow, nearestIsNotRoot }) => {
+  it.each(missingParentCases)('T-I-48 row $row — $label (T-I-48, $bdd)', async ({ path, sentence, listedRow, nearestIsNotRoot, secondSentenceForbidden }) => {
     mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
       if (wsId !== 'ws-1') return []
       const f = folder ?? ''
@@ -464,6 +483,12 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       // BS-47: the ROOT listing must not be the answer when a nearer
       // existing ancestor (`notes`) exists.
       expect(screen.queryByTestId('library-row-notes')).not.toBeInTheDocument()
+    }
+    if (secondSentenceForbidden) {
+      // BS-48 / D-5 row 11 (CA 09:20Z, OPEN-7 = A): the trimmed path's
+      // direct parent — the root — EXISTS, so FR-025 keeps the first
+      // sentence and the second sentence must NOT appear.
+      expect(banner).not.toHaveTextContent('Showing the nearest folder that exists.')
     }
     // FR-021: the generic folder error is never the answer to a path that
     // simply does not exist.
@@ -554,6 +579,98 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     expect(screen.queryByTestId('library-row-notes')).not.toBeInTheDocument()
     // BS-49 And-clause / FR-026: NO not-found banner — `notes/` must be read
     // as the existing folder `notes`, never claimed missing.
+    expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
+  })
+
+  // T-I-52 (BS-50; D-5 row 13; FR-026; AS-12; NEW in the CA answers of
+  // 09:20Z 16 Dec, OPEN-8): only ONE trailing slash is trimmed. `notes//`
+  // loses one slash and reads as `notes/` — not a valid folder name, it
+  // matches no entry — so a NOT-FOUND banner shows and the folder `notes` is
+  // NOT opened as if `notes//` were `notes`. DECIDED (CA 09:20Z, OPEN-8): no
+  // banner wording is pinned. The brief rules this run's assertions to
+  // EXACTLY the two the ruling allows:
+  //   (1) the banner `library-deeplink-unresolved` shows — an over-trim
+  //       (reading `notes//` as `notes`) would OPEN the folder per the kept
+  //       D-36 rule and show NO banner, so this assertion alone kills the
+  //       trim-twice mutant;
+  //   (2) `notes` is NOT opened — in the kept D-36 contract "the folder
+  //       opened" is observable as the address being rewritten with the path
+  //       dropped, `onAddressChange({ workspaceId, path: undefined })` (the
+  //       green D-36 test of this file). It must never fire for an address
+  //       that matches no entry.
+  // Deliberately NOT asserted, per the ruling: the banner wording (pinned by
+  // nothing), and the presence/absence of the notes rows — after the fix the
+  // trimmed `notes/` implies its parent folder `notes` ("the folder that
+  // would contain it"), so the notes rows can legitimately sit under the
+  // banner; pinning their absence would contradict D-5 row 13's own fix.
+  // GUARD, predicted green today (spec, D-5 row 13: "Likely green today"):
+  // nothing trims today, `parentDirOf('notes//')` is `notes/`, the empty
+  // listing for it loads, so the banner already shows and nothing opens
+  // `notes`. Observed result goes in the run-5 report as observed.
+  it('only one trailing slash is trimmed — notes// shows the banner and never opens notes (T-I-52, BS-50)', async () => {
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
+      if (wsId !== 'ws-1') return []
+      const all = !folder ? d5Root : folder === 'notes' ? d5Notes : []
+      return includeHidden ? all : all.filter((e) => !e.is_hidden)
+    })
+
+    const { onAddressChange } = renderAddressed({ workspaceId: 'ws-1', path: 'notes//' })
+
+    // D-5 row 13 / BS-50: the banner shows — `notes//` is never silently
+    // resolved to the existing folder `notes`.
+    expect(await screen.findByTestId('library-deeplink-unresolved')).toBeInTheDocument()
+    // D-5 row 13: `notes` is NOT opened — the kept D-36 open contract (the
+    // address rewrite with the path dropped, pinned by the green D-36 test
+    // of this file) never fires for an address that matches no entry.
+    expect(onAddressChange).not.toHaveBeenCalled()
+  })
+
+  // T-I-53 (BS-41, BS-49; D-5 rows 5 and 12; FR-026; NEW in the CA answers
+  // of 09:20Z 16 Dec, OPEN-9): the GUARD for the plain path. `notes` — an
+  // existing folder typed WITHOUT a slash — must keep opening the folder
+  // exactly as before any trim exists (D-5 row 5, BS-41), asserted TOGETHER
+  // WITH row 12 in one it.each so that `notes` and `notes/` are pinned to
+  // the SAME result: the same listing (the notes rows show) and no banner
+  // (BS-49). If the FR-026 trim ever breaks the plain path — a trim applied
+  // where the slash-less path is read too — the row-5 member dies.
+  // Row 5 is predicted GREEN today (the kept D-36 rule opens the folder;
+  // T-I-44 row 5 already pins it). The row-12 member shares row 12's oracle
+  // with the standalone T-I-51 above and is RED today for the same reason —
+  // both are kept: nothing is deleted in a RED run; the duplication is the
+  // spec's own final shape (its test table holds T-I-51 AND T-I-53 with row
+  // 12 in the pair). Observed result goes in the run-5 report as observed.
+  type FolderAddressCase = { row: number; label: string; address: string }
+  const folderAddressCases: FolderAddressCase[] = [
+    {
+      row: 5,
+      label: 'the plain path notes still opens the folder — same listing, no banner',
+      address: 'notes',
+    },
+    {
+      row: 12,
+      label: 'notes/ opens the same folder as notes — same listing, no banner',
+      address: 'notes/',
+    },
+  ]
+  it.each(folderAddressCases)('T-I-53 guard, D-5 row $row — $label (T-I-53, BS-41/BS-49)', async ({ address }) => {
+    mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
+      if (wsId !== 'ws-1') return []
+      const all = !folder ? d5Root : folder === 'notes' ? d5Notes : []
+      return includeHidden ? all : all.filter((e) => !e.is_hidden)
+    })
+
+    renderAddressed({ workspaceId: 'ws-1', path: address })
+
+    // THE SAME LISTING for both addresses: the notes rows show — the folder
+    // `notes` opened (D-5 row 5 / row 12; BS-49 "the listing of notes
+    // shows (`plan.md`)").
+    await waitFor(() => expect(screen.getByTestId('library-row-notes/plan.md')).toBeInTheDocument())
+    // The folder opened — the root listing (whose row for the notes dir
+    // entry is `library-row-notes`) is not the answer (D-5 row 12's
+    // contrast, the same assertion the standalone T-I-51 makes).
+    expect(screen.queryByTestId('library-row-notes')).not.toBeInTheDocument()
+    // NO banner for either address (BS-49 And-clause; BS-41 row 5): an
+    // existing folder is never claimed missing, with or without the slash.
     expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
   })
 
