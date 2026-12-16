@@ -124,7 +124,8 @@ function waitForListThenOpen(target: LibraryOpenTarget, waiting: WaitingLink, pe
 }
 
 /**
- * The list failed while the link waited (US-7 AS-6, CA ruling A): the Library
+ * The list failed while the link waited, or had failed before the click
+ * (US-7 AS-6, CA ruling A and the 20:08Z ruling): the Library
  * opens on the link's own address, where no workspace can be resolved, so it
  * shows only the list error with Retry: no switch, no "does not exist", and
  * never the content of another workspace. The next list request (Retry, or
@@ -172,12 +173,13 @@ function openLibraryAtNow(target: LibraryOpenTarget): void {
   const activePanel = useUiStore.getState().activePanel
   const shownWorkspaceId = activePanel?.id === 'library' ? activePanel.context?.workspaceId : undefined
   if (lookup?.status === 'failed' && target.workspaceId !== shownWorkspaceId) {
-    // The workspace list could not load: never call the link's workspace
-    // missing and never switch blind; the Library shows its list error and
-    // Retry (US-7 AS-6).
-    leaveGateThen(outgoing, () => {
-      useUiStore.getState().openPanel('library', activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {})
-    })
+    // The workspace list could not load before the click: never call the
+    // link's workspace missing and never switch blind. As when it fails
+    // during a wait, the Library opens with no workspace resolved and shows
+    // only its list error with Retry, never the active workspace (US-7 AS-6;
+    // CA 16 Dec 20:08Z, msg 1582851491767779439, same as ruling A). Retry
+    // runs the wait for this link.
+    showListFailureFor(target, { click: latestLinkClick, visit: libraryLeaveCount() })
     return
   }
   // An unverified workspace (no complete list loaded yet) is trusted, like a
