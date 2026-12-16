@@ -138,9 +138,8 @@ func a6RowsInvalidEdge(t *testing.T, lifecycle *session.LifecycleStore, unified 
 // (fixtures follow the steer_classify_test.go rows 4/5/6/7/8).
 func TestA6Rows2181_RefusalKindIsNoticedOnceAcrossTwoBoots(t *testing.T) {
 	type kind struct {
-		name   string
-		build  func(t *testing.T, h *a6RowsHarness, l *session.LifecycleStore, u *session.UnifiedStore) (id string, needles []string)
-		stable bool
+		name  string
+		build func(t *testing.T, h *a6RowsHarness, l *session.LifecycleStore, u *session.UnifiedStore) (id string, needles []string)
 	}
 	kinds := []kind{
 		{name: "invalid_edge", build: func(t *testing.T, _ *a6RowsHarness, l *session.LifecycleStore, u *session.UnifiedStore) (string, []string) {
