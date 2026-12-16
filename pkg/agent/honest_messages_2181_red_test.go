@@ -287,7 +287,7 @@ func a7MissedFire(t *testing.T, srcChannel, srcChat string) {
 				continue
 			}
 			anyPred++
-			if strings.Contains(c, wantLine) { // carries the line word for word
+			if c == wantLine { // exactly the ruled line: nothing before, nothing after (R4)
 				matching++
 			}
 		}
