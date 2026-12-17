@@ -248,7 +248,13 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
   it('renders the mini-map once the frame is smaller than the content', () => {
     const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
     const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 5 })
+    // D18 (CA 21:16Z, canvas width only): the faked canvas width is 400, not
+    // 5 — under FR-032a (019da0a5b4) a 5 px canvas leaves room far below the
+    // 132 px floor and would draw no mini-map, while 400 leaves room
+    // 400 − 0 − 8 − 0 = 392 ≥ 132 with the jsdom-measured 0×0 pill (the
+    // pill has no layout in jsdom). Height stays 5 so the content still
+    // exceeds the frame and the drawn side of this test is unchanged.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 400 })
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 5 })
     try {
       const { container } = renderGraph()
