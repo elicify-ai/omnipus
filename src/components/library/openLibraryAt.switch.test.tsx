@@ -630,4 +630,130 @@ describe('openLibraryAt — BS-28 with no Library open and only the active works
       context: { workspaceId: 'ws-ghost', path: 'notes/x.md' },
     })
   })
+
+  // =========================================================================
+  // Added 17 Dec 2026, test author GLM — CA ruling A (Discord message
+  // 1583108022367162532, 17 Dec 13:08Z): with NO full workspace list loaded,
+  // a link to a workspace that IS in the sidebar's cached ACTIVE list
+  // switches AT ONCE — a hit is enough. Only a MISS starts the full-list
+  // request and waits, which is the T-E-04 rule the two rows above already
+  // pin. Oracles: the ruling plus the already-pinned switch end state
+  // (US-4/FR-006, the BS-13 row in the top describe) — active workspace, the
+  // sidebar-path navigation, the panel context, and NO status=all request.
+  // Never the code. Row A asserts the switch SYNCHRONOUSLY on purpose: "at
+  // once" is the ruling, and a head that waits for the full list fails the
+  // first assert (the mutant this row must kill: the active-cache hit
+  // dropped from lookupLinkWorkspace — mutant m1 of the lane report).
+  // =========================================================================
+  it('positive hit: a link to a workspace on the sidebar active list switches at once and starts no full-list request', () => {
+    // GIVEN: the sidebar's cached ACTIVE list knows Y as well as X (stale by
+    // premise — the full list is nowhere: no status=all cache, no archived
+    // list, no loaded outcome); the Library is closed.
+    freshAppQueryClient.setQueryData(freshApi.workspacesQueryKeys.list({ status: 'active' }), [
+      wsRow({ id: 'ws-1', name: 'Website API' }),
+      wsRow(Y),
+    ])
+    expect(freshUi.getState().activePanel).toBeNull()
+
+    // WHEN the link to Y is opened while X is active.
+    freshOpenLibraryAt(LINK_TARGET)
+
+    // THEN the switch happened AT ONCE (no list request, no waiting): Y is
+    // the active workspace, the chat route was told (the sidebar path), and
+    // the Library opened on the file.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-Y')
+    expect(navigateSpy).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-Y' }))
+    expect(freshUi.getState().activePanel).toEqual({
+      id: 'library',
+      context: { workspaceId: 'ws-Y', path: 'notes/plan.md' },
+    })
+    // A hit is enough: the full-list request was NEVER started — only a miss
+    // starts it (the miss arm is the two rows above).
+    expect(freshApi.fetchWorkspaces).not.toHaveBeenCalled()
+  })
+
+  // =========================================================================
+  // Row S — re-pinned 17 Dec 2026 to TODAY'S behaviour per the CA's second
+  // ruling (#cross-team message 1583117693752705162, 13:49Z: "A. Accept it
+  // and pin it. No product change today."). The first ruling (msg
+  // 1583108022367162532) expected the "does not exist" sentence or the
+  // failed-list banner; the red run (rowsAS-logs/gate-switch-file-r1.log)
+  // showed that outcome is NOT reachable after ruling A's at-once switch:
+  // the panel mounts straight onto the vanished workspace and its entries
+  // fetch alone decides what renders. The CA accepted that behaviour, and
+  // this row now pins it — a characterization pin BY the ruling, not a
+  // weakening: the folder error's full visible text is asserted in full
+  // (anchored, not a partial match), so a later wording or behaviour
+  // improvement must change this row deliberately. NOT asserted, per the
+  // ruling: the raw id in the crumb, the absence of the "does not exist"
+  // sentence, and the workspace-list banner (that expectation is withdrawn;
+  // the withdrawn text stays in the lane report for auditability).
+  //
+  // One case, not two: the old second case (the full-list request fails)
+  // has no separate behaviour to pin — after the hit-switch the panel never
+  // starts the full-list request at all (`needsWorkspaceList` is false:
+  // LibraryExplorer.tsx::needsWorkspaceList requires
+  // requestedWorkspaceId !== activeWorkspaceId, and a hit-switch makes them
+  // equal), so a list failure cannot surface on this path; what renders is
+  // decided by the vanished workspace's entries fetch alone, which for a
+  // deleted workspace (404 — the terminal class shouldRetryQuery never
+  // retries) is the same folder error this row pins.
+  //
+  // Premise note (unchanged): the full list is fetched with status=all and
+  // an ARCHIVED workspace stays in it (spec C3, the hook header), so
+  // deletion is the real-world event that can leave the switched-to
+  // workspace out of the loaded list; a deleted workspace's file tree is
+  // gone server-side (its entries request 404s).
+  // =========================================================================
+  it('stale sidebar: the link switches onto the deleted workspace and the Library shows the folder error in full, with Retry', async () => {
+    // GIVEN: the sidebar active list still knows Y; the link switches at
+    // once (ruling A's hit rule, the row above) and starts no list request.
+    freshAppQueryClient.setQueryData(freshApi.workspacesQueryKeys.list({ status: 'active' }), [
+      wsRow({ id: 'ws-1', name: 'Website API' }),
+      wsRow(Y),
+    ])
+    expect(freshUi.getState().activePanel).toBeNull()
+    freshOpenLibraryAt(LINK_TARGET)
+    expect(freshApi.fetchWorkspaces).not.toHaveBeenCalled()
+
+    // Y was deleted: its file tree is gone server-side (entries 404 — the
+    // terminal class the app's shouldRetryQuery never retries, as the
+    // failed-request row above), X still lists empty.
+    const { ApiError: FreshGraphApiError } = await import('@/lib/api-error')
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) => {
+      if (workspaceId === 'ws-Y') throw new FreshGraphApiError(404, 'workspace removed')
+      return []
+    })
+
+    // The Library panel mounts on the switched-to address (no list request
+    // starts — the switch already made the addressed workspace the active
+    // one, see the comment above).
+    const { container } = render(
+      <QueryClientProvider client={freshAppQueryClient}>
+        <FreshLibraryPanel />
+      </QueryClientProvider>,
+    )
+
+    // THEN (the re-pin, the CA ruling msg 1583117693752705162): the switch
+    // itself went through — Y is the active workspace and the Library did
+    // not stay on the previous one (X) — and the person sees today's
+    // entries-level folder error, its full visible text asserted in full,
+    // with a Retry control.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-Y')
+    expect(freshUi.getState().activePanel).toEqual({
+      id: 'library',
+      context: { workspaceId: 'ws-Y', path: 'notes/plan.md' },
+    })
+    const folderError = await waitFor(() => {
+      const el = within(container).getByTestId('library-entries-error')
+      expect(el).toHaveRole('alert')
+      return el
+    })
+    // FULL visible text: the anchored regex matches only when the message
+    // element's whole text is exactly the ruling's sentence — a later
+    // wording change (a longer or different message) fails this row and
+    // must be a deliberate test change, never a partial match.
+    expect(within(folderError).getByText(/^Could not load this folder\.$/)).toBeInTheDocument()
+    expect(within(folderError).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
 })
