@@ -38,12 +38,15 @@ func TestL11263B_TaskStart_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitPersonApproval(t, runSession)
 	h.requireApprovalFrameTargets(t, entry, runSession, "the person's Board Run now")
-	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	// The pre-answer read asserts the ERROR only (file absent → read fails);
+	// its bytes are meaningless on the error path, so the value is discarded
+	// (golangci-lint ineffassign fix, lead 22:51Z) — no assertion changed.
+	_, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
 	require.Error(t, err, "the probe must not execute before the person answers")
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	data, err = os.ReadFile(filepath.Join(h.workDir, l11263File))
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
 	require.NoError(t, err, "the person's approve lets the real write_file execute")
 	require.Equal(t, l11263Content, string(data))
 	result, ok := worker.result("approval-write")
