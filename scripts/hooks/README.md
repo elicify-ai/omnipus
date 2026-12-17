@@ -90,7 +90,7 @@ This replaces the single-file ledger install above (the wrapper takes the
   finding or the runner fails. There is no environment-variable bypass.
 
   Environment note: when the diff of a push touches `./pkg/gateway` (for
-  example any branch based on a landing branch), the hook lints that package,
+  example a branch based on `landing/train-b`), the hook lints that package,
   and Go cannot typecheck it without the folder `pkg/gateway/spa/` (the web
   build, gitignored; a fresh worktree has none). The failure reads
   `pkg/gateway/embed.go: pattern all:spa: no matching files found (typecheck)`.
