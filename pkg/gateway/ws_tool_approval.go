@@ -398,9 +398,10 @@ func (h *WSHandler) sessionStateBytes(wc *wsConn, sessionID string, historyState
 	// ADR-092 (review finding D): carry this session's per-chat Auto-approve
 	// modifier so a reloading SPA re-learns it instead of falling back to
 	// the global default while the server still applies the chat's
-	// own. Absent when no session is bound yet or no modifier is set — the
-	// store is in memory, so after a gateway restart it is absent too and
-	// the UI follows the server.
+	// own. Absent when no session is bound yet or no modifier is set. A
+	// per-chat OFF is stored with the chat and restored at startup, so it is
+	// still carried after a gateway restart; a per-chat ON is session-only,
+	// so after a restart it is absent and the UI follows the server.
 	if sessionID != "" && h.agentLoop != nil {
 		if v, ok := h.agentLoop.SessionModes().Get(sessionID); ok {
 			frame.AutoApproveModifier = &v
