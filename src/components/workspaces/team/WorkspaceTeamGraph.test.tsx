@@ -529,14 +529,31 @@ interface TeamGraphFilterShape { // not-wire-format: RED-stage prop bag for the 
   kind: 'all' | 'conversation' | 'worker'
 }
 
+// Named filter values (lead 12:55Z item 7). The design-system lock reads a
+// `filter` prop key as the CSS `filter` paint property (ts-colors), so the
+// value must reach the component through a helper's parameter forwarding —
+// never as a bare `{ search, kind }` literal or a const read directly at the
+// key; either resolves to an object literal and fails ts-colors/unsupported.
+const FILTER_WORKERS_ONLY: TeamGraphFilterShape = { search: '', kind: 'worker' }
+const FILTER_MI: TeamGraphFilterShape = { search: 'mi', kind: 'all' }
+const FILTER_SC_WORKERS: TeamGraphFilterShape = { search: 'sc', kind: 'worker' }
+const FILTER_ZZZ: TeamGraphFilterShape = { search: 'zzz', kind: 'all' }
+const FILTER_MAIN_AGENT: TeamGraphFilterShape = { search: 'Main agent', kind: 'all' }
+const FILTER_MODEL: TeamGraphFilterShape = { search: 'graph-model-x', kind: 'all' }
+const FILTER_WRITER: TeamGraphFilterShape = { search: 'writer', kind: 'all' }
+const FILTER_GHOST: TeamGraphFilterShape = { search: 'ghost', kind: 'all' }
+
 // Dataset D: the 5-agent team of Dataset A (+ the Verifier in the agents
 // list), with 3 delegation lines.
-const D_STATE = {
+// Annotated with the product type (lead 12:55Z item 6: fix the fixture, the
+// product type stays) — contextual typing gives `modes` its DelegationMode[]
+// without a readonly `as const` tuple.
+const D_STATE: TeamEditState = {
   members: ['mia', 'jim', 'ada', 'ops', 'scout'],
   edges: [
-    { from: 'mia', to: 'jim', modes: ['direct'] as const },
-    { from: 'jim', to: 'ops', modes: ['task'] as const },
-    { from: 'ada', to: 'scout', modes: ['direct'] as const },
+    { from: 'mia', to: 'jim', modes: ['direct'] },
+    { from: 'jim', to: 'ops', modes: ['task'] },
+    { from: 'ada', to: 'scout', modes: ['direct'] },
   ],
   defaultDepth: 3,
 }
@@ -613,7 +630,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('search "mi" fades the four non-matching members and keeps Mia and the Verifier full (US-7 AS-1)', () => {
-    renderFilteredGraph({ search: 'mi', kind: 'all' })
+    renderFilteredGraph(FILTER_MI)
     expectFullStrength('mia')
     expectFaded('jim')
     expectFaded('ada')
@@ -623,7 +640,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('no node is removed while a filter is active (FR-020)', () => {
-    renderFilteredGraph({ search: 'mi', kind: 'all' })
+    renderFilteredGraph(FILTER_MI)
     for (const id of ['mia', 'jim', 'ada', 'ops', 'scout', 'judge']) {
       expect(screen.getByTestId(`team-node-${id}`)).toBeInTheDocument()
     }
@@ -636,7 +653,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
     unmount()
     cleanup()
     capturedEdgesCalls.length = 0
-    renderFilteredGraph({ search: 'mi', kind: 'all' })
+    renderFilteredGraph(FILTER_MI)
     const filtered = [...(capturedEdgesCalls.at(-1) ?? [])]
     const key = (edges: Array<{ source: string; target: string }>) =>
       edges.map((e) => `${e.source}->${e.target}`).sort().join('|')
@@ -645,7 +662,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('Kind "Workers" fades the conversation agents (US-7 AS-2, Dataset D row 3)', () => {
-    renderFilteredGraph({ search: '', kind: 'worker' })
+    renderFilteredGraph(FILTER_WORKERS_ONLY)
     expectFullStrength('ops')
     expectFullStrength('scout')
     expectFaded('mia')
@@ -655,7 +672,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('Kind and search combine — only Scout stays full (US-7 AS-3, Dataset D row 4)', () => {
-    renderFilteredGraph({ search: 'sc', kind: 'worker' })
+    renderFilteredGraph(FILTER_SC_WORKERS)
     expectFullStrength('scout')
     expectFaded('mia')
     expectFaded('jim')
@@ -664,7 +681,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('a search with no match fades every member node and keeps the canvas editable on screen (US-7 AS-4, FR-026)', () => {
-    renderFilteredGraph({ search: 'zzz', kind: 'all' })
+    renderFilteredGraph(FILTER_ZZZ)
     for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
       expectFaded(id)
     }
@@ -676,7 +693,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('the node type subtitle is not searched ("Main agent" finds nothing, Dataset D row 9)', () => {
-    renderFilteredGraph({ search: 'Main agent', kind: 'all' })
+    renderFilteredGraph(FILTER_MAIN_AGENT)
     // Ada IS a Main agent — her node's "Main agent" subtitle must not make
     // her match (FR-005: name, role label, unknown id — nothing else).
     for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
@@ -685,14 +702,14 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
   })
 
   it('model text is not searched on the Graph (FR-005, Dataset D note)', () => {
-    renderFilteredGraph({ search: 'graph-model-x', kind: 'all' })
+    renderFilteredGraph(FILTER_MODEL)
     for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
       expectFaded(id)
     }
   })
 
   it('the role label is searched ("writer" keeps Jim full, FR-005)', () => {
-    renderFilteredGraph({ search: 'writer', kind: 'all' })
+    renderFilteredGraph(FILTER_WRITER)
     expectFullStrength('jim')
     expectFaded('mia')
     expectFaded('ada')
@@ -718,7 +735,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
     const renderGhost = (filter: TeamGraphFilterShape) =>
       render(<WorkspaceTeamGraph {...({ ...props, filter } as unknown as WorkspaceTeamGraphProps)} />)
 
-    const first = renderGhost({ search: 'ghost', kind: 'all' })
+    const first = renderGhost(FILTER_GHOST)
     expectFullStrength('ghost-1')
     for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) expectFaded(id)
     first.unmount()
@@ -726,7 +743,7 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
 
     // CA-2 accepted: the deleted member is filed as an agent you chat with,
     // so Kind "Workers" fades it, exactly as the List hides it there.
-    const second = renderGhost({ search: '', kind: 'worker' })
+    const second = renderGhost(FILTER_WORKERS_ONLY)
     expectFaded('ghost-1')
     second.unmount()
     cleanup()
@@ -744,27 +761,31 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
       agent('omnipus', { name: 'Omnipus', type: 'core' }),
     ]
     const model = buildTeamGraphModel(state, agents)
-    render(
-      <WorkspaceTeamGraph
-        {...(
-          {
-            nodes: model.nodes,
-            edges: model.edges,
-            workerIds: new Set<string>(),
-            editState: state,
-            defaultDepth: model.defaultDepth,
-            onConnect: vi.fn(),
-            onToggleMode: vi.fn(),
-            onSetDepth: vi.fn(),
-            onDeleteEdge: vi.fn(),
-            onRemoveMember: vi.fn(),
-            onRejectConnection: vi.fn(),
-            onOpenAgent: vi.fn(),
-            filter: { search: '', kind: 'worker' },
-          } as unknown as WorkspaceTeamGraphProps
-        )}
-      />,
-    )
+    // Parameter forwarding — the shape the design-system lock accepts for the
+    // `filter` paint-property key (see the consts block above).
+    const renderOwnNode = (filter: TeamGraphFilterShape) =>
+      render(
+        <WorkspaceTeamGraph
+          {...(
+            {
+              nodes: model.nodes,
+              edges: model.edges,
+              workerIds: new Set<string>(),
+              editState: state,
+              defaultDepth: model.defaultDepth,
+              onConnect: vi.fn(),
+              onToggleMode: vi.fn(),
+              onSetDepth: vi.fn(),
+              onDeleteEdge: vi.fn(),
+              onRemoveMember: vi.fn(),
+              onRejectConnection: vi.fn(),
+              onOpenAgent: vi.fn(),
+              filter,
+            } as unknown as WorkspaceTeamGraphProps
+          )}
+        />,
+      )
+    renderOwnNode(FILTER_WORKERS_ONLY)
     expectFullStrength('omnipus')
     expectFaded('mia')
     expectFaded('jim')
@@ -773,14 +794,14 @@ describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 U
 
 describe('WorkspaceTeamGraph — a faded node stays operable and legible (#2063 US-7 AS-6/7/8, FR-023/024)', () => {
   it('a faded node still opens the editor by keyboard (US-7 AS-6)', () => {
-    const { props } = renderFilteredGraph({ search: 'mi', kind: 'all' })
+    const { props } = renderFilteredGraph(FILTER_MI)
     expectFaded('jim')
     fireEvent.keyDown(screen.getByTestId('team-node-jim'), { key: 'Enter' })
     expect(props.onOpenAgent).toHaveBeenCalledWith('jim')
   })
 
   it('a faded node is at full strength while focused and faded again after blur (US-7 AS-7)', () => {
-    renderFilteredGraph({ search: 'mi', kind: 'all' })
+    renderFilteredGraph(FILTER_MI)
     const jim = screen.getByTestId('team-node-jim')
     expectFaded('jim')
     jim.focus()
@@ -789,8 +810,21 @@ describe('WorkspaceTeamGraph — a faded node stays operable and legible (#2063 
     expectFaded('jim')
   })
 
+  it('a faded node is at full strength while the pointer is over it and faded again after it leaves (FR-023)', () => {
+    // FR-023: "MUST show at full strength while it has keyboard focus OR THE
+    // POINTER IS OVER IT" — the hover half (CHECK round 2; the sibling test
+    // above covers focus/blur only).
+    renderFilteredGraph(FILTER_MI)
+    const jim = screen.getByTestId('team-node-jim')
+    expectFaded('jim')
+    fireEvent.mouseOver(jim)
+    expectFullStrength('jim')
+    fireEvent.mouseOut(jim)
+    expectFaded('jim')
+  })
+
   it('a faded node exposes "does not match the filters" after its name; an unfaded node does not (US-7 AS-8, FR-024)', () => {
-    renderFilteredGraph({ search: 'mi', kind: 'all' })
+    renderFilteredGraph(FILTER_MI)
     expect(spokenText('jim')).toMatch(/Jim.*does not match the filters/s)
     expect(spokenText('mia')).not.toMatch(/does not match the filters/)
     expect(spokenText('judge')).not.toMatch(/does not match the filters/)
