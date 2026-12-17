@@ -948,12 +948,17 @@ func TestSteerDuringRedirect_NoInternalErrorText(t *testing.T) {
 //     the text, which is why the transcript count alone is not a delivery
 //     oracle), with any steer text in or after that boundary coming after
 //     the replacement (the committed v4 order form, extended across
-//     requests); the helper's transcript carries the steer text exactly once
-//     and the replacement exactly once; "no second revival" = observed
-//     through the lifecycle generation and the provider's entry counter,
-//     both frozen after the redirected turn settles (the spec fixes no
-//     distinct internal observable for a revival count — the committed
-//     precedent's known-gaps note applies here too).
+//     requests); "exactly once" is counted at the MODEL EDGE (F1): the
+//     steer text appears exactly once across EVERY message of EVERY
+//     provider request and zero times in the dying turn's requests; the
+//     helper's transcript carries the steer text exactly once and the
+//     replacement exactly once; "no second revival" = the dying turn's
+//     provider-call count frozen AT THE STOP (F2, == 1 there) and the
+//     helper's exact total of 2 provider calls, plus the lifecycle
+//     generation and entry counter frozen after the redirected turn
+//     settles (the spec fixes no distinct internal observable for a
+//     revival count — the committed precedent's known-gaps note applies
+//     here too).
 //   - Determinism (no sleeps): the window is held OPEN mechanically — the
 //     dying turn parks inside its provider call with the park IGNORING the
 //     stop's cancellation (the same shape the committed FR-015 row uses),
@@ -981,10 +986,13 @@ func TestSteerDuringRedirect_NoInternalErrorText(t *testing.T) {
 //     drain take the queued steer (steer text in a pre-replacement request);
 //     the drain dequeuing and then ABANDONING the queued steer (the
 //     non-vacuous delivery assert: no provider request ever carries the
-//     text — mutant-verified this session, mut3); a post-finish revival or
-//     second run (generation/entry-count movement after the settled
-//     observation); losing the replacement (reportUndeliveredRedirect's
-//     frame — requireParentClean2181).
+//     text — mutant-verified this session, mut3); appending the steer TWICE
+//     to the provider messages (the Sonnet checker's M-DUP — killed by the
+//     F1 exactly-once model-edge count); a post-finish revival or second
+//     run (generation/entry-count movement after the settled observation +
+//     the F2 exact total of 2 provider calls, frozen from the stop); losing
+//     the replacement (reportUndeliveredRedirect's frame —
+//     requireParentClean2181).
 //   - Known gaps: a same-generation continuation is not distinguished from
 //     a minted G+1 for the redirect's own revival (release detail, not the
 //     oracle); a steer delivered in a drain continuation call AFTER the
@@ -1029,6 +1037,24 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 	// revives with the replacement, the redirected turn runs — and the
 	// queued steer must reach THAT turn and nowhere else.
 	prov.releaseAll()
+	// F2 (Sonnet CHECK-2181-h5-sonnet.md, lead 20:52Z): the dying turn's
+	// provider-call count freezes AT THE STOP — the moment the redirect's
+	// stop has landed on the record (fence cleared, LifecycleStopped) or the
+	// helper went terminal — NOT only at the settled observation. Everything
+	// the count does from here is the redirected turn's, and the exact total
+	// is asserted at the end.
+	require.Eventually(t, func() bool {
+		rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		if loadErr != nil {
+			return false
+		}
+		return (rec.State == session.LifecycleStopped && rec.Stop == nil) || rec.Terminal()
+	}, 30*time.Second, 20*time.Millisecond,
+		"SETUP: the redirect's stop never landed on the helper (neither LifecycleStopped with the fence cleared nor terminal)")
+	dyingCallsAtStop := prov.enteredCount()
+	require.Equal(t, 1, dyingCallsAtStop,
+		"the dying turn must have made exactly one provider call before the redirect's stop landed — "+
+			"more would mean it consumed steering or ran again inside the in-flight window")
 	select {
 	case <-redirDone:
 	case <-time.After(30 * time.Second):
@@ -1105,6 +1131,35 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 			firstSteerReq, firstSteerMsg, firstRedirReq, firstRedirMsg)
 	}
 
+	// F1 (Sonnet CHECK-2181-h5-sonnet.md, lead 20:52Z): "delivered exactly
+	// once" at the MODEL EDGE — the steer text appears EXACTLY ONCE across
+	// every message of every provider request the model sees (not only in
+	// the first request that carries it), and ZERO times in any request of
+	// the dying turn. Counted WITHOUT the role/time-scaffold filter: delivery
+	// under another role must not be invisible (checker F3). This kills the
+	// checker's M-DUP double-delivery mutant, which appends the steer twice
+	// to the provider messages and keeps the transcript at one entry.
+	steerOccurrencesAll := 0
+	steerOccurrencesDying := 0
+	for ri, req := range requests {
+		for _, m := range req {
+			n := strings.Count(m.Content, sr2181SteerText)
+			steerOccurrencesAll += n
+			if firstRedirReq >= 0 && ri < firstRedirReq {
+				steerOccurrencesDying += n
+			}
+		}
+	}
+	require.Equal(t, 1, steerOccurrencesAll,
+		"the steer text appears %d times across every message of every provider request the model "+
+			"sees — FR-014 requires it delivered to the redirected turn EXACTLY ONCE at the model "+
+			"edge; twice is the double-delivery shape (the transcript can still show one entry)",
+		steerOccurrencesAll)
+	require.Equal(t, 0, steerOccurrencesDying,
+		"the steer text appears %d times in the dying turn's provider requests (every request "+
+			"before the first replacement-carrying one) — FR-014 forbids the dying turn consuming "+
+			"it at all", steerOccurrencesDying)
+
 	// Delivered exactly once, and the replacement is not lost (the committed
 	// transcript counts, kept binding).
 	require.Equal(t, 1, sr2181CountEntries(t, al, sr2181SteerText),
@@ -1128,6 +1183,19 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 		"CA pin 2: after the redirected turn settled the generation moved from %d or another "+
 			"provider call started (entered %d before) — a second revival or second run is what "+
 			"FR-014 forbids", settledGen, settledEntered)
+
+	// F2 exact total (Sonnet CHECK-2181-h5-sonnet.md): the helper's TOTAL
+	// provider calls are EXACTLY 2 — one dying turn + ONE redirected-turn
+	// call whose initial steering poll delivers the replacement and the
+	// queued steer in the same input (the committed row-1 fix-diagnostic
+	// shape [system, task, REDIR@2, STEER@3, scaffold]; observed uniformly
+	// 2 across -count=3 on the fix tree, fix3). More is a second run or
+	// revival (FR-014); fewer means the steer never reached the model edge.
+	require.Equal(t, 2, prov.enteredCount(),
+		"the helper made %d provider calls in total — FR-014 allows exactly 2 in this fixture "+
+			"(1 dying + the redirected turn's single call delivering replacement and steer); "+
+			"more is a second run/revival, fewer means the steer never reached the model edge",
+		prov.enteredCount())
 
 	requireParentClean2181(t, al, parentID)
 }
