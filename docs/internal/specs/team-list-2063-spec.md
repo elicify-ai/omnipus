@@ -153,7 +153,7 @@ A person works with the Team panel docked beside the chat, sometimes narrow, som
 **Acceptance Scenarios**:
 
 1. **Given** the Team panel docked at 400 px on a 1440 px window, **When** the List view shows an open group, **Then** cards sit in one column.
-2. **Given** an agent named with a 60-character word and a 120-character model id, **When** its card shows, **Then** the full name and the full model text are visible, wrapped over several lines, and the card is not wider than its column.
+2. **Given** an agent named with a 61-character word and a 120-character model id, **When** its card shows, **Then** the full name and the full model text are visible, wrapped over several lines, and the card is not wider than its column.
 3. **Given** any card at any width from 320 px up, **When** its ⋯ menu opens, **Then** the menu is not wider than the card.
 4. **Given** a 390 px wide phone, **When** the Team panel shows the list, **Then** there is no sideways page scroll and every control is at least 44 × 44 px.
 
@@ -870,7 +870,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 |---|---|---|---|---|---|
 | 1 | container 320 px | panel minimum | 1 column | Docked one column | PANEL_MIN_PX |
 | 2 | container 559 / 560 px | column boundary | 1 / 2 columns | Docked one column | — |
-| 3 | name "Averyveryveryverylongagentnamewithoutanyspacesatall1234567890" (60 chars), model of 120 chars | long unbroken text | all text visible, wrapped, no overflow | Long name and model wrap | — |
+| 3 | name "Averyveryveryverylongagentnamewithoutanyspacesatall1234567890" (61 chars), model of 120 chars | long unbroken text | all text visible, wrapped, no overflow | Long name and model wrap | — |
 | 4 | container 899 / 900 px | column boundary | 2 / 3 columns | Docked one column | full screen |
 | 5 | 390 px window, touch | phone | panel takes the row; 1 column; no sideways scroll | Phone width | below 680 px takeover |
 | 6 | 1440 px window, panel docked 400 px | F19 case | 1 column; menu ≤ card | Docked one column; Menu not wider | the audit's case |
