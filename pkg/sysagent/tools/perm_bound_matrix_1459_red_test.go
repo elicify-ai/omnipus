@@ -165,10 +165,17 @@ func TestGetAgent_ResultBound_TruncatesLongSoul(t *testing.T) {
 	exactAtBound(t, s, d, 1)
 }
 
+// matrixResultBound is the spec's independent literal for FR-019's structured
+// bound: "48,000 encoded characters" (section 4, FR-019, MIN-001: not
+// widened). It is pinned here, never taken from a production constant — the
+// construction below builds its fixtures against THIS number.
+const matrixResultBound = 48000
+
 // exactAtBound seeds an agent whose projected {id, revision, soul} output is
-// exactly ResultBoundChars encoded characters plus delta soul characters, and
-// asserts the bound contract: delta 0 is returned whole with no
-// truncated_fields; delta 1 is cut at CutChars with the contract marker.
+// exactly matrixResultBound encoded characters plus delta soul characters, and
+// asserts the bound contract against that literal: delta 0 is returned WHOLE —
+// exact original content, exact encoded size, no truncated_fields — and delta
+// 1 is cut at CutChars with the contract marker.
 func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int) {
 	t.Helper()
 	id := fmt.Sprintf("bound%d", delta)
@@ -187,15 +194,15 @@ func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int
 		require.NoError(t, err)
 		return utf8.RuneCount(b)
 	}
-	pad := tools.ResultBoundChars - probe(0)
-	for probe(pad) < tools.ResultBoundChars {
+	pad := matrixResultBound - probe(0)
+	for probe(pad) < matrixResultBound {
 		pad++
 	}
-	for probe(pad) > tools.ResultBoundChars {
+	for probe(pad) > matrixResultBound {
 		pad--
 	}
-	require.Equal(t, tools.ResultBoundChars, probe(pad),
-		"construction (%s): the projected output shape is exactly %d encoded characters", id, tools.ResultBoundChars)
+	require.Equal(t, matrixResultBound, probe(pad),
+		"construction (%s): the projected output shape is exactly %d encoded characters", id, matrixResultBound)
 	require.NoError(t, s.Delete(id), "fixture: reseed with the measured soul")
 	_, err = s.CreateState(id, &agent, strings.Repeat("b", pad+delta))
 	require.NoError(t, err)
@@ -204,7 +211,15 @@ func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int
 	soul, _ := got["soul"].(string)
 	require.NotEmpty(t, soul)
 	if delta == 0 {
-		assert.Contains(t, got, "soul", "a result at the bound is returned")
+		// At the bound the result is the ORIGINAL content, whole: exact soul,
+		// exact encoded size, and no truncation metadata. A silently
+		// shortened or replaced soul, or a result measured under the bound,
+		// fails here.
+		assert.Equal(t, strings.Repeat("b", pad), soul, "exactly at the bound: the soul is returned whole, unshortened")
+		b, err := json.Marshal(got)
+		require.NoError(t, err)
+		assert.Equal(t, matrixResultBound, utf8.RuneCount(b),
+			"exactly at the bound: the returned result is exactly %d encoded characters", matrixResultBound)
 		assert.NotContains(t, got, "truncated_fields", "exactly at the bound: returned whole, nothing cut")
 		return
 	}
