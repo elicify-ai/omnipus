@@ -316,7 +316,9 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 // from (#2181 B4 rule (b), spec §4 US-4 row T3): the initiating session
 // itself when it is a person chat, or the person chat its helper (delegate)
 // chain hangs from. A task, plan, scheduled or unreadable session on the way
-// names no person chat: "" (case (c)). The walk follows delegate hops only,
+// names no person chat: "" (case (c)). Every hop needs a readable lifecycle
+// record (fail closed, unlike isPersonChatSession), and a session the plan
+// engine owns is never a person chat. The walk follows delegate hops only,
 // so it never re-enters another task root's classification.
 func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
 	sessions := al.GetSessionStore()
@@ -325,30 +327,54 @@ func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
 	if sid == "" || sessions == nil || lifecycle == nil {
 		return ""
 	}
+	// refused logs why the walk could not read its way to a person chat, so
+	// an operator can tell damaged ancestry from a plain "no person chat"
+	// (session ids and the reason only, never session content).
+	refused := func(at, reason string, err error) string {
+		fields := map[string]any{"initiator_session_id": sessionID, "session_id": at, "reason": reason}
+		if err != nil {
+			fields["error"] = err.Error()
+		}
+		logger.InfoCF("agent", "run_task chat origin not found; the run is refused (no person chat proven)", fields)
+		return ""
+	}
 	seen := make(map[string]struct{}, 4)
 	for hop := 0; hop < attendanceMaxHops; hop++ {
 		if _, dup := seen[sid]; dup {
-			return ""
+			return refused(sid, "helper chain has a cycle", nil)
 		}
 		seen[sid] = struct{}{}
 		meta, err := sessions.GetMeta(sid)
-		if err != nil || meta == nil || meta.TaskID != "" {
+		if err != nil || meta == nil {
+			return refused(sid, "session meta unreadable", err)
+		}
+		if meta.TaskID != "" {
 			return ""
 		}
 		rec, err := lifecycle.Load(sid)
-		if err == nil && rec != nil && rec.Origin != nil && rec.Origin.Kind == session.OriginKindDelegate {
+		if err != nil || rec == nil || rec.Origin == nil {
+			// Fail closed: a missing or unreadable record proves no person
+			// chat (plan owner, plan supervision and Judge sessions have
+			// none), so the run is refused, never asked in a session nobody
+			// watches.
+			if errors.Is(err, session.ErrLifecycleNotFound) {
+				return refused(sid, "session has no lifecycle record", nil)
+			}
+			return refused(sid, "lifecycle record unreadable or has no origin", err)
+		}
+		if rec.Origin.Kind == session.OriginKindDelegate {
 			if meta.ParentSessionID == "" {
 				return ""
 			}
 			sid = meta.ParentSessionID
 			continue
 		}
-		if al.isPersonChatSession(sid) {
-			return sid
+		if unattendedOrigin(rec.Origin.Kind) || al.planEngineOwnsSession(sid) {
+			return ""
 		}
-		return ""
+		return sid
 	}
-	return ""
+	return refused(sid, fmt.Sprintf("helper chain longer than %d hops", attendanceMaxHops), nil)
 }
 
 // planMemberAttendance is taskRootAttendance for a plan member's run: the
