@@ -15,6 +15,7 @@ import {
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { clearLibraryAttachments, getLibraryAttachments } from '@/lib/library-attachment'
 import type { MediaLibraryEntry } from '@/lib/api'
+import type { LibraryExplorerProps } from '../library/LibraryExplorer'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -22,6 +23,35 @@ vi.mock('@/lib/api', async (importOriginal) => {
     ...actual,
     fetchWorkspaceMedia: vi.fn(),
     attachWorkspaceMedia: vi.fn(),
+  }
+})
+
+// T-I-35 (BS-33) oracle: the picker never mounts the shared explorer with the
+// all-workspaces root enabled (spec 2082-library-active-workspace-only.md
+// BS-33: "Given the picker reuses the explorer. When it mounts. Then
+// `allowWorkspaceRoot` is not true."). The skip reason from the spec row is
+// gone — #2054 is closed and its stage-3 work (35959d547, 192f84f16) is in
+// the base, and the test-only `allowWorkspaceRoot` switch now exists on
+// LibraryExplorer (default false) — so the guard below runs.
+//
+// BS-33's oracle is the mount-time prop value: this module mock makes every
+// LibraryExplorer mount record its props (the picker itself stays real; the
+// stub renders nothing so a mutant dies at the props assertion, not at an
+// explorer render crash). Today the picker mounts no explorer at all — its
+// dialog lists fetchWorkspaceMedia(activeWorkspaceId) directly — so zero
+// root mounts is the green shape; the guard fires the day a migration mounts
+// the explorer with the root enabled.
+const { explorerMountProps } = vi.hoisted(() => ({
+  explorerMountProps: [] as LibraryExplorerProps[],
+}))
+vi.mock('../library/LibraryExplorer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../library/LibraryExplorer')>()
+  return {
+    ...actual,
+    LibraryExplorer: (props: LibraryExplorerProps) => {
+      explorerMountProps.push({ ...props })
+      return null
+    },
   }
 })
 
@@ -170,23 +200,21 @@ describe('ComposerMediaLibrary — one workspace only (#2082 US-8)', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
-  // T-I-35: the picker never gains the all-workspaces root. SKIPPED with a
-  // named reason per the spec's explicit instruction: the shared explorer
-  // switch (`allowWorkspaceRoot`) does not exist until #2082's base work /
-  // #2054 is in the base, so there is no mechanism to guard yet — the spec
-  // says this row stays skipped (never deleted) until then. When the
-  // mechanism lands, unskip: the body then pins that the picker either never
-  // mounts LibraryExplorer or mounts it WITHOUT the root.
-  it.skip('the picker never mounts an all-workspaces root (BS-33; skipped until the allowWorkspaceRoot mechanism exists — #2054/#2082 base)', async () => {
-    const explorer = await import('./ComposerMediaLibrary')
-    // If a future change mounts the real explorer inside the picker, this
-    // guard records its props through the module's own render path.
-    expect(explorer).toBeDefined()
-    const { fetchWorkspaceMedia } = await import('@/lib/api')
-    vi.mocked(fetchWorkspaceMedia).mockResolvedValue([makeEntry({ id: 'm-1', filename: 'diagram.png' })])
+  // T-I-35 (BS-33): oracle and recorder at the top of the file (module mock
+  // is file-wide). Un-skipped once the skip reason expired: #2054 in the
+  // base + the test-only `allowWorkspaceRoot` switch on LibraryExplorer.
+  it('attach picker: never mounts the explorer with allowWorkspaceRoot (BS-33)', async () => {
+    explorerMountProps.length = 0
+    mockedFetch.mockResolvedValue([makeEntry({ id: 'm-1', filename: 'diagram.png' })])
     renderPicker()
     fireEvent.click(screen.getByTestId('composer-library-attach'))
     await waitFor(() => expect(screen.getByTestId('library-pick-m-1')).toBeInTheDocument())
+
+    // BS-33: "Given the picker reuses the explorer. When it mounts. Then
+    // `allowWorkspaceRoot` is not true."
+    const rootMounts = explorerMountProps.filter((p) => p.allowWorkspaceRoot === true)
+    expect(rootMounts).toEqual([])
+    // And the rendered picker never shows an all-workspaces node either.
     expect(screen.queryByTestId(/^library-workspace-node-/)).not.toBeInTheDocument()
   })
 
