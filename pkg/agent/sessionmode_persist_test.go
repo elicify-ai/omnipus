@@ -259,15 +259,31 @@ func TestPersistAutoApprove_A4_DeletedChatLeavesNothing(t *testing.T) {
 	assert.False(t, ok, "a deleted chat's OFF must not come back")
 	assert.True(t, al2.SessionAutoApprove(chat), "global default")
 
-	// No stray file anywhere under the home mentions the key.
-	_ = filepath.Walk(home, func(p string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			if b, rerr := os.ReadFile(p); rerr == nil && bytes.Contains(b, []byte(persistAutoApproveKey)) {
-				t.Errorf("leftover reference to %q in %s after delete", persistAutoApproveKey, p)
+	// No stray file anywhere under the home mentions the key. A walk or read
+	// error must fail the test, not hide a leftover. A file that vanished
+	// between the listing and the read (os.ErrNotExist) is the one explicit
+	// exception: it is gone, so it cannot be a leftover.
+	if werr := filepath.Walk(home, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			if errors.Is(rerr, os.ErrNotExist) {
+				return nil
 			}
+			return rerr
+		}
+		if bytes.Contains(b, []byte(persistAutoApproveKey)) {
+			t.Errorf("leftover reference to %q in %s after delete", persistAutoApproveKey, p)
 		}
 		return nil
-	})
+	}); werr != nil {
+		t.Fatalf("scanning %s for leftovers: %v", home, werr)
+	}
 }
 
 // A5: chat A OFF and chat B untouched: after a restart only A is OFF; B

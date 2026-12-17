@@ -131,9 +131,11 @@ func TestSessionModePersist_G5_FirstMessageOffSurvivesRestart(t *testing.T) {
 // Set the chat to ask-first (auto_approve=false) while the global default is
 // ON, restart the gateway on the same sessions folder (the seam G5 uses),
 // then a screen that reconnects afterwards receives the chat's STORED setting
-// in its session_state frame (never the global default), and the first tool
-// call that needs approval still asks — exactly one prompt, with the tool
-// running only after it.
+// in its session_state frame (never the global default), and the approver is
+// called for the first tool call that needs approval. This row proves the
+// stored setting (persistence and the frame) and that the approval is asked
+// for; it does not hold the call pending, so it does not claim exactly one
+// prompt or that the tool runs only after the approval.
 // SPEC: docs/internal/specs/1604-q2-chat-auto-approve-off-survives-restart.md
 // (B2, B12) plus the reconnect rule stated in
 // ws_session_state_automode_test.go (ADR-092 review finding D). Expected
