@@ -132,11 +132,14 @@ it('R6 safety floor: appearance, composer Enter and Escape preserve focus/pendin
   expect(useToolApprovalStore.getState().resolvedIds).toEqual([])
 })
 
+// Typed so the literal action names are not widened to string[] (tsc TS2345 on 6c87aae03).
+const cancelOfferedFrame: ToolApprovalRequiredFrame = { ...request, offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'] }
+
 it.each([
   { label: /^Approve Once$/i, action: 'allow_once', frame: request },
   { label: /^Deny$/i, action: 'deny', frame: request },
   // CA ruling 17 Dec 2026 (Q1 converse): Cancel posts {action:'cancel'} only from a frame whose offered_actions list it.
-  { label: /^Cancel$/i, action: 'cancel', frame: { ...request, offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'] } },
+  { label: /^Cancel$/i, action: 'cancel', frame: cancelOfferedFrame },
 ])('R6 / ADR-092 D4: explicit $action resolves only through authenticated id-keyed POST, without scope', async ({ label, action, frame }) => {
   mount()
   enqueue(frame)
