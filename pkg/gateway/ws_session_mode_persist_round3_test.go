@@ -124,3 +124,111 @@ func TestSessionModePersist_G5_FirstMessageOffSurvivesRestart(t *testing.T) {
 		t.Fatal("timed out waiting for the prompt after the restart")
 	}
 }
+
+// G7 (QC1 row, CA design 17 Dec 2026): the founder rule that a chat keeps its
+// own Auto-approve choice across a gateway restart, observed the way a person
+// meets it — for BOTH chat kinds, the Omnipus main session and a normal chat.
+// Set the chat to ask-first (auto_approve=false) while the global default is
+// ON, restart the gateway on the same sessions folder (the seam G5 uses),
+// then a screen that reconnects afterwards receives the chat's STORED setting
+// in its session_state frame (never the global default), and the first tool
+// call that needs approval still asks — exactly one prompt, with the tool
+// running only after it.
+// SPEC: docs/internal/specs/1604-q2-chat-auto-approve-off-survives-restart.md
+// (B2, B12) plus the reconnect rule stated in
+// ws_session_state_automode_test.go (ADR-092 review finding D). Expected
+// values come from the founder rule and that spec, never from this code.
+func TestSessionModePersist_G7_StoredOffAfterRestartReachesScreenAndStillPrompts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mainChat bool
+	}{
+		{name: "main_session", mainChat: true},
+		{name: "normal_chat", mainChat: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, _, _ := newFirstMessageAutoApproveHarness(t, true) // global Auto ON
+			al1 := handler.agentLoop
+			cfg := al1.GetConfig()
+			store1 := al1.GetSessionStore()
+
+			// The chat under test. The main_session case is the chat kind the
+			// restart repro used: SessionTypeMain under its computed
+			// main-session id (owned here by the harness's registered agent).
+			var sessionID string
+			if tc.mainChat {
+				mainMeta, err := store1.GetOrCreateMainSession(testHarnessWorkspaceMembershipID, "mia")
+				require.NoError(t, err)
+				sessionID = mainMeta.ID
+			} else {
+				meta, err := store1.NewSession(session.SessionTypeChat, "webchat", "mia")
+				require.NoError(t, err)
+				sessionID = meta.ID
+			}
+
+			// The person sets this chat to ask-first over the WebSocket path
+			// (applySessionModeChoice, shared by the session_mode_update frame
+			// and the first-message choice); the global default stays ON.
+			off := false
+			handler.applySessionModeChoice(context.Background(), "mia", sessionID, &off, "session_mode_update")
+			require.False(t, al1.SessionAutoApprove(sessionID), "SETUP: the chat is ask-first before the restart")
+
+			// Restart the gateway: close the loop, build a new one on the SAME
+			// config (same sessions folder) — the seam G5 uses.
+			al1.Close()
+			msgBus := bus.NewMessageBus()
+			al2 := mustAgentLoop(t, cfg, msgBus, &adr092FirstMsgTurnProvider{})
+			probe2 := &adr092FirstMsgProbeTool{ran: make(chan struct{})}
+			al2.RegisterTool(probe2)
+			offerToolLevels(al2.GetConfig(), "browser_navigate")
+			approver2 := &adr092FirstMsgApprover{calls: make(chan agent.PolicyApprovalReq, 4), approve: true}
+			al2.SetToolApprover(approver2)
+			runCtx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			go al2.Run(runCtx)
+			handler2 := newWSHandler(msgBus, al2, "")
+			t.Cleanup(handler2.Wait)
+
+			// The chat still resolves to its own ask-first choice. An assert,
+			// not a require: when this is wrong the screen assertion below is
+			// the one a person meets, and both failures must be reported.
+			assert.False(t, al2.SessionAutoApprove(sessionID),
+				"after the restart the chat must still resolve ask-first (false), not the global default (true)")
+
+			// A screen that reconnects after the restart receives the chat's
+			// STORED setting in its session_state frame.
+			wc := &wsConn{sendCh: make(chan []byte, 4), doneCh: make(chan struct{})}
+			handler2.emitSessionState(wc, sessionID)
+			mod, present, sid := readSessionStateModifier(t, wc.sendCh)
+			require.NotNil(t, sid)
+			assert.Equal(t, sessionID, *sid, "the frame must be this chat's snapshot, not another's")
+			require.True(t, present, "after the restart the session_state frame must still carry the chat's own Auto-approve setting")
+			require.NotNil(t, mod)
+			assert.False(t, *mod, "the frame must carry the chat's stored ask-first (false), never the global default (true)")
+
+			// The first tool call that needs approval still asks: exactly one
+			// prompt, and the tool runs only after it.
+			handler2.handleChatMessageWithClientID(
+				context.Background(), "g7-"+tc.name, sessionID, "go browse", "mia", nil,
+				"", "", "client-msg-g7-"+tc.name, nil, makeTestConn(),
+			)
+			select {
+			case req := <-approver2.calls:
+				assert.Equal(t, "browser_navigate", req.ToolName, "after the restart the ask tool call prompts")
+			case <-probe2.ran:
+				t.Fatal("after the restart the tool ran without prompting: the chat's ask-first setting did not survive")
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for the prompt after the restart")
+			}
+			select {
+			case <-probe2.ran:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for the approved tool to run")
+			}
+			// The scripted provider issues exactly one tool call per turn, so
+			// one prompt was consumed above and nothing else may remain.
+			require.Empty(t, approver2.calls,
+				"exactly one prompt: the turn's single tool call must be the only one that asked")
+		})
+	}
+}
