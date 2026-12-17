@@ -690,14 +690,14 @@ describe('openLibraryAt — BS-28 with no Library open and only the active works
   // the withdrawn text stays in the lane report for auditability).
   //
   // One case, not two: the old second case (the full-list request fails)
-  // has no separate behaviour to pin — after the hit-switch the panel never
-  // starts the full-list request at all (`needsWorkspaceList` is false:
-  // LibraryExplorer.tsx::needsWorkspaceList requires
-  // requestedWorkspaceId !== activeWorkspaceId, and a hit-switch makes them
-  // equal), so a list failure cannot surface on this path; what renders is
-  // decided by the vanished workspace's entries fetch alone, which for a
-  // deleted workspace (404 — the terminal class shouldRetryQuery never
-  // retries) is the same folder error this row pins.
+  // is not pinned by this row. After the hit-switch the requested and the
+  // active workspace are equal, so the list result no longer decides what is
+  // shown (LibraryExplorer.tsx::needsWorkspaceList is false). The mounted
+  // Explorer may still load the full list in the background; this row leaves
+  // that request pending and does not prove behaviour after either list
+  // outcome. What renders is decided by the vanished workspace's entries
+  // fetch alone, which for a deleted workspace (404 — the terminal class
+  // shouldRetryQuery never retries) is the same folder error this row pins.
   //
   // Premise note (unchanged): the full list is fetched with status=all and
   // an ARCHIVED workspace stays in it (spec C3, the hook header), so
@@ -725,9 +725,9 @@ describe('openLibraryAt — BS-28 with no Library open and only the active works
       return []
     })
 
-    // The Library panel mounts on the switched-to address (no list request
-    // starts — the switch already made the addressed workspace the active
-    // one, see the comment above).
+    // The Library panel mounts on the switched-to address (the link itself
+    // starts no list request; the switch already made the addressed workspace
+    // the active one, see the comment above).
     const { container } = render(
       <QueryClientProvider client={freshAppQueryClient}>
         <FreshLibraryPanel />
