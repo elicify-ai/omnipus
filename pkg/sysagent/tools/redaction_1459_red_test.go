@@ -451,12 +451,26 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	d, cfg := redactDeps(t)
 	cfg.Providers = append(cfg.Providers, &config.ModelConfig{Provider: "prov-r", Custom: true,
 		Protocol: "openai-compatible", APIBase: "https://prov-r.invalid", APIKeyRef: "PLANT-KEYREF-d02"})
+	// R-12 (R4): the persisted grant must really exist, so the skill is
+	// installed with its identity file before the persist — agentstore's
+	// bindSkillGrants replaces a bare grant map with the bound one (a grant
+	// map alone is discarded at CreateState) — and the persisted grants are
+	// asserted BEFORE the read under verification.
+	a1459InstallSkill(t, d.Home, "alpha-skill", "gen-PLANT-04")
+	body := "skill body plant PLANT-SKILL-6f\n"
+	require.NoError(t, os.WriteFile(filepath.Join(d.Home, "skills", "alpha-skill", "SKILL.md"), []byte(body), 0o644),
+		"fixture: the skill body carries the R-12 plant")
 	s := agentstore.New(d.Home)
 	a := config.AgentConfig{ID: "r46", Name: "R46 One", Type: config.AgentTypeCustom,
 		Model:       &config.AgentModelConfig{Primary: "m1", Provider: "prov-r"},
+		Skills:      []string{"alpha-skill"},
 		SkillGrants: map[string]string{"alpha-skill": "gen-PLANT-04"}}
 	_, err := s.CreateState(a.ID, &a, "PLANT-FREE-b9 soul")
 	require.NoError(t, err)
+	st, err := s.ReadState("r46")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(st.Agent.SkillGrants),
+		"fixture read-back FIRST: the persisted grant exists with its bound generation")
 
 	get := t8Read(t, d, map[string]any{"id": "r46", "fields": []any{"all"}})
 	getBody, _ := json.Marshal(get)
@@ -465,6 +479,9 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001 / D-4 R-12 (the generation control cannot be checked without the field)")
 	}
 	assert.Contains(t, string(getBody), "gen-PLANT-04", "get: skill_grants generation control present")
+	for _, str := range redactScanJSON(t, get) {
+		assert.NotContains(t, str, "PLANT-SKILL-6f", "get: the R-12 skill-body plant never appears (recursive scan)")
+	}
 
 	state, err := s.ReadState("r46")
 	require.NoError(t, err)
