@@ -385,6 +385,28 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     });
   }
 
+  // Round 12: the requested panel width does NOT translate 1:1 into the
+  // list container's width — padding and the scrollbar take their share
+  // (the gate run measured a 546 px list for a 559 px panel). Solve the
+  // panel width from a measured probe, exactly like the mini-map rows, then
+  // assert the list really measures the target before any column count.
+  async function openAtListWidth(page: Page, workspaceId: string, rowName: string, target: number): Promise<number> {
+    await dockPanelAt(page, target);
+    await openTeamPanel(page, workspaceId);
+    await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+    const probe = await measureColumns(page);
+    const dock = Math.round(target + (target - probe.containerW));
+    await dockPanelAt(page, dock);
+    await page.reload();
+    await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+    const solved = await measureColumns(page);
+    expect(
+      Math.abs(solved.containerW - target),
+      `W1-list (${rowName}): the solved panel width ${dock} px makes the list measure ${target} ± 1 px (probe ${probe.containerW} at dock ${target}, measured ${solved.containerW})`,
+    ).toBeLessThanOrEqual(1);
+    return solved.containerW;
+  }
+
   test('columns: 559 px container = 1 column, from 560 px = 2 (Dataset C row 2, FR-013)', async ({ page }) => {
     // RED on the base (static): today's grid keys on WINDOW breakpoints
     // (sm:/xl: on the viewport) — on a 1440 window even a 559 px panel
@@ -404,27 +426,22 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     try {
       wsId = await seedWorkspace(`2063-cols-559-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
-      await dockPanelAt(page, 559);
-      await openTeamPanel(page, wsId);
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const narrow = await measureColumns(page);
-      // Round 4 (lead 13:52Z): the measured width must sit on row 2's named
-      // side of the boundary before any column count is asserted.
-      expect(narrow.containerW, `PREREQUISITE: the measured list width is below 560 (saw ${narrow.containerW})`).toBeLessThan(560);
+      // Round 12: the two sides of the boundary are reached by SOLVED panel
+      // widths (openAtListWidth asserts the list measures 559 / 560 ± 1);
+      // the oracle — expectedColumns(measured width) — is unchanged.
+      const narrow = await openAtListWidth(page, wsId, 'row 2 @ 559', 559);
+      expect(narrow, `PREREQUISITE: the measured list width is below 560 (saw ${narrow})`).toBeLessThan(560);
       expect(
-        narrow.distinctLefts,
-        `Dataset C row 2: a ${narrow.containerW} px container renders 1 column (saw ${narrow.distinctLefts})`,
-      ).toBe(expectedColumns(narrow.containerW));
-      await dockPanelAt(page, 585);
-      await page.reload();
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const wide = await measureColumns(page);
-      expect(wide.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${wide.containerW})`).toBeGreaterThanOrEqual(560);
-      expect(wide.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide.containerW})`).toBeLessThan(900);
+        (await measureColumns(page)).distinctLefts,
+        `Dataset C row 2: a ${narrow} px container renders 1 column`,
+      ).toBe(expectedColumns(narrow));
+      const wide = await openAtListWidth(page, wsId, 'row 2 @ 560', 560);
+      expect(wide, `PREREQUISITE: the measured list width is 560 or above (saw ${wide})`).toBeGreaterThanOrEqual(560);
+      expect(wide, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide})`).toBeLessThan(900);
       expect(
-        wide.distinctLefts,
-        `Dataset C row 2: a ${wide.containerW} px container renders 2 columns (saw ${wide.distinctLefts})`,
-      ).toBe(expectedColumns(wide.containerW));
+        (await measureColumns(page)).distinctLefts,
+        `Dataset C row 2: a ${wide} px container renders 2 columns`,
+      ).toBe(expectedColumns(wide));
     } finally {
       await cleanup(wsId, agents);
     }
@@ -446,12 +463,25 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       suffix,
     );
     let wsId: string | undefined;
+    // Round 12 (lead 21:53Z): on the old build this test measured a list
+    // width of 0 three of three times while the list code is identical on
+    // both builds — a timing race right after the panel/group open, not a
+    // width defect. Wait for the list to be laid out (measured width > 0)
+    // before each measurement below.
+    const waitListLaidOut = () =>
+      expect
+        .poll(async () => (await measureColumns(page)).containerW, {
+          timeout: 15000,
+          message: 'PREREQUISITE: the list is laid out (the measured width must be above 0)',
+        })
+        .toBeGreaterThan(0);
     try {
       wsId = await seedWorkspace(`2063-cols-900-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
       await dockPanelAt(page, 700);
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      await waitListLaidOut();
       const two = await measureColumns(page);
       expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
       expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
@@ -465,6 +495,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await page.goto(`/#/panel/team?workspace=${wsId}`);
       await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      await waitListLaidOut();
       const three = await measureColumns(page);
       expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
@@ -631,7 +662,12 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
 
 // ══ US-9 — the real opening zoom, view and layout (items 11 and 12) ══════════
 
-test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+// Round 12 (lead 21:53Z): the rows are independent — each opens its own
+// page and only reads the beforeAll-seeded workspace — so a failing row
+// must not stop the rows after it from reporting (the gate run lost every
+// row after the 320 px H10 row on the old build). The config keeps
+// workers at 1 and fullyParallel false, so in-file order is unchanged.
+test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
   const suffix = `r1-${Date.now().toString(36)}`;
   let agents: SeededAgent[] = [];
   let wsId: string | undefined;
@@ -1076,17 +1112,22 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     ).toBeLessThanOrEqual(1);
   });
 
-  test('Dataset E row 8: at room 132 to 133 px the mini-map is drawn at the room width (FR-032a)', async ({ page }) => {
+  test('Dataset E row 8 (re-aimed, CA answer A): at the narrowest supported layout the mini-map is drawn at the measured room width (FR-032a)', async ({ page }) => {
     test.setTimeout(180_000);
     await installDockOverride(page);
-    const row = await openAtRoom(page, 'row 8', 132.5);
-    expect(row.room, `Dataset E row 8 (${row.where}): room is at least 132 px (measured ${row.room.toFixed(1)})`).toBeGreaterThanOrEqual(132);
-    expect(row.room, `Dataset E row 8 (${row.where}): room is at most 133 px (measured ${row.room.toFixed(1)})`).toBeLessThanOrEqual(133);
-    const { hidden, sample } = await probeAt(page, `row 8, ${row.where}`, row.dock);
-    expect(hidden, `Dataset E row 8 (${row.where}): the mini-map is drawn at the floor`).toBe(false);
+    // CA answer A (#cross-team 1583238058726269132): no supported layout
+    // reaches the old 132.5 px room window (the 320 px panel minimum
+    // measures room 135), so this row is re-aimed to the narrowest layout
+    // itself — the room is measured from the page (FR-032a formula) and the
+    // drawn width must equal it. The 132 px floor itself is covered by the
+    // teamMinimapWidth unit rows added this round.
+    await openAtDock(page, PANEL_MIN);
+    const row = await measureRoom(page, `row 8 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
+    const { hidden, sample } = await probeAt(page, `row 8, docked ${PANEL_MIN} (panel minimum)`, PANEL_MIN);
+    expect(hidden, `Dataset E row 8 (docked ${PANEL_MIN}): the mini-map is drawn at the narrowest layout (room ${row.room.toFixed(1)} px)`).toBe(false);
     expect(
       Math.abs(sample!.minimap.width - row.room),
-      `Dataset E row 8 (${row.where}): the drawn width equals the room ± 1 px (drawn ${sample!.minimap.width.toFixed(1)}, room ${row.room.toFixed(1)})`,
+      `Dataset E row 8 (docked ${PANEL_MIN}): the drawn width equals the room ± 1 px (drawn ${sample!.minimap.width.toFixed(1)}, room ${row.room.toFixed(1)})`,
     ).toBeLessThanOrEqual(1);
   });
 
@@ -1264,7 +1305,29 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
             return `${Math.round(box.x)},${Math.round(box.y)}`;
           }),
         );
-      await page.goto(`/#/workspaces/${wsId}/graph`);
+      // Round 12: /graph and /board are redirect stubs (ADR-051, board
+      // SP-6/SP-38) that land on the Tasks panel (chat?panel=tasks), which
+      // opens on its BOARD view — WorkspaceTasksTab defaults to 'board', so
+      // no task node renders until the Graph view is selected. Navigate to
+      // the canonical deep link, switch to the graph view (ViewSwitch,
+      // tasks-view-graph), assert the real canvas, then wait on the node
+      // count with the page state in the failure message.
+      await page.goto(`/#/workspaces/${wsId}/chat?panel=tasks`);
+      await expect(
+        page.getByTestId('tasks-view-graph'),
+        `PREREQUISITE: the Tasks panel is open (url ${page.url()})`,
+      ).toBeVisible();
+      await page.getByTestId('tasks-view-graph').click();
+      await expect(
+        page.getByTestId('task-graph-viewport'),
+        `PREREQUISITE: the Tasks graph view is open (url ${page.url()})`,
+      ).toBeVisible();
+      await expect
+        .poll(async () => page.locator('.react-flow__node').count(), {
+          timeout: 15000,
+          message: `US-9 AS-8: task nodes render on the Tasks graph (url ${page.url()})`,
+        })
+        .toBeGreaterThan(0);
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
       const percent = await readZoomPercent(page);
@@ -1279,6 +1342,9 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
       ).toBe(true);
       const positions = await readPositions();
       await page.reload();
+      // The view choice is component state — a reload lands back on the
+      // board view, so select the graph view again before comparing.
+      await page.getByTestId('tasks-view-graph').click();
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
       expect(
@@ -1449,11 +1515,20 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       // Choosing a target used to open that node's editor (tester H9, O-4);
       // with the O-4 fix it no longer does (lead 21:03Z — the developer's
       // green r9b run failed this row waiting for a sheet that never opens).
-      // The editor is not part of the F-1 oracle: close one only if it is
-      // actually present (immediate presence read, no wait, no catch), then
-      // continue — pointer and focus still leave the node either way.
+      // The editor is not part of the F-1 oracle. Round 12 (CHECK r11 Sonnet
+      // F2): wait BRIEFLY for one to mount before the close-if-present
+      // branch — on the old build the editor really opens and is closed
+      // here, so the F-1 path is exercised on both builds; on the fixed
+      // build the wait ends empty (the deliberate absence tolerance, not a
+      // swallowed failure) and the oracle below is untouched.
       const sheet = page.getByTestId('agent-profile-sheet');
-      if (await sheet.isVisible()) {
+      const editorAppeared = await sheet
+        .waitFor({ state: 'visible', timeout: 1000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (editorAppeared) {
         await page.keyboard.press('Escape');
         await expect(sheet, `US-7 AS-7 (${mode}): the incidental editor is closed before the oracle`).toBeHidden();
       }
@@ -1545,6 +1620,15 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         page.getByTestId(`team-edge-${jim!.id}-${mia!.id}`),
         'O-4: the delegation line is created from the picker choice',
       ).toBeVisible();
+      // Round 12 (CHECK r11 Sonnet F1): the editor reads used to run the
+      // instant the edge appeared — a late-mounting editor could slip past
+      // them. Settle the page first (two animation frames), then hold the
+      // zero-editor oracle over a 500 ms window (waitForTimeout, precedent
+      // in five e2e specs) so an editor that mounts late still fails this
+      // test. expect.poll cannot express this hold: it returns on the first
+      // passing read.
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.waitForTimeout(500);
       await expect(
         page.getByTestId('agent-profile-sheet'),
         'O-4: no editor sheet may open when a Delegate target is chosen (release b6431d36b9 opens one — tester O-4, validator STEP 2)',

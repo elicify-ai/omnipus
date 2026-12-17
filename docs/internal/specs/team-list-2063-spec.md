@@ -900,7 +900,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | 5 | panel 320 px, Graph toolbar | hint line, narrowest | hint text whole, wrapped | The hint line wraps | — |
 | 6 | a panel width where room (FR-032a) is 160 px | mini-map shrinks | mini-map drawn, width 160 ± 1 px, not overlapping the zoom control, zoom control centre clickable | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; catches a fixed-size mini-map |
 | 7 | a canvas where room (FR-032a) is 131 px or less | below the 132 px floor | no mini-map drawn; Fit and dragging work | Fit shows the whole graph below 80 % | CA 19:20Z, testability; reach it with the narrowest supported layout |
-| 8 | a canvas where room (FR-032a) is 132 to 133 px | at the floor | mini-map drawn, width = room ± 1 px (at least 132) | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; the floor is inclusive |
+| 8 | a canvas where room (FR-032a) is 132 to 133 px | at the floor | mini-map drawn, width = room ± 1 px (at least 132) | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; the floor is inclusive; re-aimed to the narrowest layout, 318 px needed is below the 320 px minimum, CA 22:48Z |
 | 6 | Tasks graph, 50 tasks | regression | zoom ≥ 80 %; top-left card whole; positions unchanged | The task graph opens as before | unchanged code |
 | 7 | Same setup as row 1 | layout wrap | picture width at opening zoom ≤ canvas width; conversation agents and Verifier in rows above workers; same 6 lines | A wide team is arranged in rows that fit the panel width | today: one wide top-down picture needing sideways drag |
 
