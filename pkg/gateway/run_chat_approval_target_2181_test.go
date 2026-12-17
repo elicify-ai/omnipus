@@ -72,7 +72,26 @@ func (s *h3aAskBashStub) Execute(_ context.Context, _ map[string]any) *tools.Too
 }
 
 // TestRunNow_ApprovalTargetsTheRunChat_H3a_2181 — spec §16 H-3a / T2 / AS-1.
+//
+// STRENGTHENED (Grok CHECK round; lead 09:33Z, CA yes 09:37Z): one client on
+// the run chat, one on the main chat; the answer goes through the production
+// entry from one client and the OTHER client must receive
+// tool_approval_resolved for the same approval id, with the card GONE from
+// each chat's pending list (the session_state a reload or fresh fetch shows)
+// — not just the frame arrival. Production's resolution entry carries no
+// chat identity (resolveAnswer takes the approval id and the answering
+// user), so "from the run chat" and "from the main chat" drive the same
+// entry; both orders are exercised as sub-cases over independent harnesses.
 func TestRunNow_ApprovalTargetsTheRunChat_H3a_2181(t *testing.T) {
+	t.Run("answer from the run chat's client", func(t *testing.T) {
+		driveH3aRunChatApproval(t, true)
+	})
+	t.Run("answer from the main chat's client", func(t *testing.T) {
+		driveH3aRunChatApproval(t, false)
+	})
+}
+
+func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 	// The live H-3a topology: the person's Run-now run (mia) DELEGATES a
 	// helper; the HELPER's ask-policy bash call is the approval that must
 	// target the run's own chat. The helper session is a delegate child of
@@ -195,24 +214,62 @@ func TestRunNow_ApprovalTargetsTheRunChat_H3a_2181(t *testing.T) {
 	require.NotEmpty(t, runMeta.ParentSessionID,
 		"SETUP: the run session must be a child of mia's main (the chain the card walk follows)")
 
-	wc := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
+	// Two clients, two chats (lead 09:33Z): one on the run chat, one on the
+	// main chat. Production broadcasts fan out to every connected client, so
+	// both tabs hold the card; the chats differ in which chat the card
+	// TARGETS (the oracle below) and which client counts as the answerer.
+	wcRun := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
+	wcMain := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
 	handler.mu.Lock()
 	if handler.sessions == nil {
 		handler.sessions = make(map[string]*wsConn)
 	}
-	handler.sessions["mia"] = wc
+	handler.sessions["mia-run-chat"] = wcRun
+	handler.sessions["mia-main-chat"] = wcMain
 	handler.mu.Unlock()
 	handler.broadcastToolApprovalRequired(entry)
 
 	var raw map[string]any
-	select {
-	case b := <-wc.sendCh:
-		require.NoError(t, json.Unmarshal(b, &raw))
-	case <-time.After(5 * time.Second):
-		t.Fatal("no tool_approval_required frame was broadcast for the run's approval")
+	for name, wc := range map[string]*wsConn{"the run chat": wcRun, "the main chat": wcMain} {
+		var required map[string]any
+		select {
+		case b := <-wc.sendCh:
+			require.NoError(t, json.Unmarshal(b, &required))
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no tool_approval_required frame reached %s client", name)
+		}
+		require.Equal(t, entry.ApprovalID, required["approval_id"],
+			"%s client: one approval id, no duplicate card", name)
+		if wc == wcRun {
+			raw = required
+		}
 	}
-	require.Equal(t, entry.ApprovalID, raw["approval_id"], "one approval id, no duplicate card")
 	require.Equal(t, actingSession, raw["session_id"], "the acting session is the session the ask surfaced under")
+	// The two chats' ids, as the frame names them: the run chat is the run
+	// session; the main chat is the frame's current target (today the walk
+	// root, post-fix wherever production points the card).
+	mainChatID, _ := raw["root_session_id"].(string)
+	if mainChatID == "" {
+		mainChatID, _ = raw["session_id"].(string)
+	}
+	// Instrument check: BEFORE the answer, a fresh fetch (session_state) for
+	// each chat must show the card in its pending list — otherwise the
+	// gone-after assertions further down would be vacuous.
+	for _, f := range []struct {
+		name   string
+		wc     *wsConn
+		chatID string
+	}{{"the run chat", wcRun, runSession}, {"the main chat", wcMain, mainChatID}} {
+		snap := h3aDecodePendingList(t, handler.sessionStateBytes(f.wc, f.chatID), f.name)
+		found := false
+		for _, p := range snap {
+			if p == entry.ApprovalID {
+				found = true
+			}
+		}
+		require.True(t, found,
+			"%s: the pending card must be visible to a fresh fetch BEFORE the answer (instrument check)", f.name)
+	}
 
 	// ORACLE (spec §16 H-3a, case (a) / T2 / AS-1), stated as the person sees
 	// it: the RUN chat must receive an ANSWERABLE approval — the chat a person
@@ -243,20 +300,73 @@ func TestRunNow_ApprovalTargetsTheRunChat_H3a_2181(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "the approval entry never settled after the answer")
 	require.Empty(t, reg.pendingApprovals(),
 		"no card may stay pending in either chat after the answer (one approval, resolved once)")
-	// The answer in one chat must resolve the card in BOTH (CA 06:27Z): one
-	// entry, one terminal transition, and the production resolution broadcast
-	// (wired above exactly as gateway.go wires it) reaching every connected
-	// client — the frame that clears the card in the other chat without a
-	// reload.
-	select {
-	case b := <-wc.sendCh:
-		var resolved map[string]any
-		require.NoError(t, json.Unmarshal(b, &resolved))
-		require.Equal(t, "tool_approval_resolved", resolved["type"],
-			"the answer's resolution must be broadcast — it is the mechanism that clears the card in the other chat")
-		require.Equal(t, entry.ApprovalID, resolved["approval_id"],
-			"the resolution broadcast must name the answered approval")
-	case <-time.After(5 * time.Second):
-		t.Fatal("no tool_approval_resolved frame was broadcast — an answer in one chat would leave the other chat's card pending")
+
+	// The answer in one chat must resolve the card in BOTH (CA 06:27Z; lead
+	// 09:33Z + CA 09:37Z): the production resolution broadcast — wired above
+	// exactly as gateway.go wires it — must reach the OTHER client, and the
+	// card must be GONE from each chat's pending list (the session_state a
+	// reload or a fresh fetch shows), not merely cleared on the answering
+	// tab. Production's resolution entry has no chat parameter, so the
+	// sub-case's answerFromRunChat chooses which client counts as the
+	// answerer; the entry call is identical either way.
+	answerer, other := wcRun, wcMain
+	answerName, otherName := "the run chat", "the main chat"
+	if !answerFromRunChat {
+		answerer, other = wcMain, wcRun
+		answerName, otherName = "the main chat", "the run chat"
 	}
+	readResolved := func(wc *wsConn, label string) {
+		var resolved map[string]any
+		select {
+		case b := <-wc.sendCh:
+			require.NoError(t, json.Unmarshal(b, &resolved))
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no tool_approval_resolved frame reached the %s client — an answer in one chat would leave the other chat's card pending", label)
+		}
+		require.Equal(t, "tool_approval_resolved", resolved["type"],
+			"%s: the answer's resolution must be broadcast — it is the mechanism that clears the card in the other chat", label)
+		require.Equal(t, entry.ApprovalID, resolved["approval_id"],
+			"%s: the resolution broadcast must name the answered approval", label)
+	}
+	readResolved(answerer, "answering client, "+answerName)
+	readResolved(other, "OTHER client, "+otherName)
+
+	// Gone from each chat's pending list — the state a reload or a fresh
+	// fetch shows for that chat. The OTHER chat first (the lead's 09:37Z
+	// addition), then the answering chat.
+	otherChatID := mainChatID
+	answerChatID := runSession
+	if !answerFromRunChat {
+		otherChatID = runSession
+		answerChatID = mainChatID
+	}
+	for _, f := range []struct {
+		name   string
+		wc     *wsConn
+		chatID string
+	}{{"OTHER (" + otherName + ")", other, otherChatID}, {"answering (" + answerName + ")", answerer, answerChatID}} {
+		snap := h3aDecodePendingList(t, handler.sessionStateBytes(f.wc, f.chatID), f.name)
+		for _, p := range snap {
+			require.NotEqual(t, entry.ApprovalID, p,
+				"%s chat: the answered card must be GONE from the chat's pending list — what a reload or a fresh fetch shows", f.name)
+		}
+	}
+}
+
+// h3aDecodePendingList decodes the pending-approval ids out of a session_state
+// payload (the reload/fresh-fetch view of a chat's cards).
+func h3aDecodePendingList(t *testing.T, b []byte, label string) []string {
+	t.Helper()
+	require.NotNil(t, b, "%s: a fresh fetch must return a session_state payload", label)
+	var snap struct {
+		PendingApprovals []struct {
+			ApprovalID string `json:"approval_id"`
+		} `json:"pending_approvals"`
+	}
+	require.NoError(t, json.Unmarshal(b, &snap), "%s: session_state payload must decode", label)
+	ids := make([]string, 0, len(snap.PendingApprovals))
+	for _, p := range snap.PendingApprovals {
+		ids = append(ids, p.ApprovalID)
+	}
+	return ids
 }

@@ -187,6 +187,19 @@ func TestPlanMemberFromChat_AsksInChatOrigin_H3b_2181(t *testing.T) {
 	require.Equal(t, xSession, reqs[0].SessionID,
 		"the approval must target the plan's chat origin session %q (AS-3: the approval request "+
 			"appears in that person chat); got %q", xSession, reqs[0].SessionID)
+	// STRENGTHENED (Grok CHECK round, lead 09:33Z): the ONE approval must be
+	// FOR the member helper's ask-policy bash call with the exact command the
+	// test scripts — as production stores them (PolicyApprovalReq.ToolName and
+	// .Args) — so a decoy approval for the chat origin cannot pass while the
+	// bash ask itself stays auto-denied.
+	require.Equal(t, att2181AskTool, reqs[0].ToolName,
+		"the ONE approval must be raised FOR the member helper's ask-policy tool %q "+
+			"(the bash call the member run scripts); got tool %q — a decoy approval for the chat "+
+			"origin must not satisfy this while the bash ask stays auto-denied",
+		att2181AskTool, reqs[0].ToolName)
+	require.Equal(t, att2181AskCommand, reqs[0].Args["command"],
+		"the approval must carry the exact scripted command %q as production stores it "+
+			"(PolicyApprovalReq.Args[\"command\"]); got %v", att2181AskCommand, reqs[0].Args["command"])
 
 	// ORACLE 2 (CA 07:15Z): the member run is never opened as a scheduled run.
 	runs, err := GetTaskStore(f.al).ListRuns(tk.ID)
