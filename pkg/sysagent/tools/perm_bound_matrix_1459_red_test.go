@@ -352,6 +352,13 @@ func TestGetAgent_Q3Q4Matrix(t *testing.T) {
 				// model and effort leaves — exact unset forms.
 				assert.Equal(t, "", got["model"], "model leaf: empty string when unset (2.3a)")
 				assert.Equal(t, "", got["provider"], "model leaf: provider empty string when unset (2.3a)")
+				// reasoning_effort is a required AND nullable key of the detail
+				// contract (2.3a/S-19): the KEY must be present for every
+				// target — including the subagent_3p target, whose unset value
+				// is null, not an omitted key (BDD-20: "the primary
+				// reasoning_effort is null"). Restored round-3 predicate (W11):
+				// a bare Nil alone passes while the key is missing.
+				assert.Contains(t, got, "reasoning_effort", "effort leaf: the required reasoning_effort key is present (contract), any target, any caller")
 				assert.Nil(t, got["reasoning_effort"], "effort leaf: null when unset (2.3a/S-19)")
 				assert.Equal(t, []any{}, got["fallback_models"], "effort leaf: [] when none (2.3a/S-20)")
 				// permissions and connectors — exact empty composites.
