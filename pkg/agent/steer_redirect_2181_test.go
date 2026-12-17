@@ -954,7 +954,7 @@ func TestSteerDuringRedirect_NoInternalErrorText(t *testing.T) {
 //     helper's transcript carries the steer text exactly once and the
 //     replacement exactly once; "no second revival" = the dying turn's
 //     provider-call count frozen AT THE STOP (F2, == 1 there) and the
-//     helper's exact total of 2 provider calls, plus the lifecycle
+//     helper's total provider calls bounded 2..3, plus the lifecycle
 //     generation and entry counter frozen after the redirected turn
 //     settles (the spec fixes no distinct internal observable for a
 //     revival count — the committed precedent's known-gaps note applies
@@ -990,7 +990,8 @@ func TestSteerDuringRedirect_NoInternalErrorText(t *testing.T) {
 //     to the provider messages (the Sonnet checker's M-DUP — killed by the
 //     F1 exactly-once model-edge count); a post-finish revival or second
 //     run (generation/entry-count movement after the settled observation +
-//     the F2 exact total of 2 provider calls, frozen from the stop); losing
+//     the F2 total bound of 2..3 provider calls and final ≤ start+1,
+//     frozen from the stop); losing
 //     the replacement (reportUndeliveredRedirect's frame —
 //     requireParentClean2181).
 //   - Known gaps: a same-generation continuation is not distinguished from
@@ -1002,6 +1003,13 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 	al, prov, parentID := newSR2181Loop(t, 2 /* parks */, true /* ignoreCtx: the dying turn stays registered while parked, so the fence is genuinely in flight */)
 	sr2181Launch(t, al, parentID)
 	prov.awaitEntered2181(t, 1, "the helper's dying turn")
+	// F2's generation anchor (lead 21:24Z brief change): the helper's START
+	// generation, read once the dying turn is parked on its provider call —
+	// before any redirect activity, so the final-generation bound is
+	// final ≤ start+1 against the launch generation.
+	recStart, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+	require.NoError(t, err)
+	startGen := recStart.Generation
 
 	// The REAL redirect entry on its own goroutine: markRedirectStop →
 	// StopSession stamps the fence → the waiter polls. The call returns
@@ -1041,8 +1049,8 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 	// provider-call count freezes AT THE STOP — the moment the redirect's
 	// stop has landed on the record (fence cleared, LifecycleStopped) or the
 	// helper went terminal — NOT only at the settled observation. Everything
-	// the count does from here is the redirected turn's, and the exact total
-	// is asserted at the end.
+	// the count does from here is the redirected turn's, and the total is
+	// bounded at the end.
 	require.Eventually(t, func() bool {
 		rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
 		if loadErr != nil {
@@ -1184,18 +1192,31 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 			"provider call started (entered %d before) — a second revival or second run is what "+
 			"FR-014 forbids", settledGen, settledEntered)
 
-	// F2 exact total (Sonnet CHECK-2181-h5-sonnet.md): the helper's TOTAL
-	// provider calls are EXACTLY 2 — one dying turn + ONE redirected-turn
-	// call whose initial steering poll delivers the replacement and the
-	// queued steer in the same input (the committed row-1 fix-diagnostic
-	// shape [system, task, REDIR@2, STEER@3, scaffold]; observed uniformly
-	// 2 across -count=3 on the fix tree, fix3). More is a second run or
-	// revival (FR-014); fewer means the steer never reached the model edge.
-	require.Equal(t, 2, prov.enteredCount(),
-		"the helper made %d provider calls in total — FR-014 allows exactly 2 in this fixture "+
-			"(1 dying + the redirected turn's single call delivering replacement and steer); "+
-			"more is a second run/revival, fewer means the steer never reached the model edge",
-		prov.enteredCount())
+	// F2 total bound (Sonnet CHECK-2181-h5-r2-sonnet.md; lead 21:24Z brief
+	// change, R9): the pins (FR-014, CA 14:53Z) fix no call count, and the
+	// drain-continuation shape — the queued steer delivered in a second
+	// redirected-turn call — is a legitimate release variant this fixture's
+	// known-gaps note already names, so the previous "exactly 2" over-pinned
+	// today's product. The SPEC bound instead: the helper's total provider
+	// calls are 2 or 3 — exactly one dying call (frozen above at the stop)
+	// plus one redirected-turn call (its initial steering poll delivering
+	// replacement and steer) or a second one carrying the steer as a drain
+	// continuation. More than 3 is a second run or revival (FR-014); fewer
+	// than 2 means the steer never reached the model edge. And the final
+	// generation is at most start+1: the redirect's own revival may continue
+	// the start generation or mint exactly one more — any further movement
+	// is a revival.
+	totalCalls := prov.enteredCount()
+	require.GreaterOrEqual(t, totalCalls, 2,
+		"the helper made %d provider calls in total — fewer than the spec bound of 2 means the "+
+			"steer never reached the model edge", totalCalls)
+	require.LessOrEqual(t, totalCalls, 3,
+		"the helper made %d provider calls in total — the spec bound allows at most 3 "+
+			"(exactly 1 dying + the redirected turn's one or two calls); more is a second "+
+			"run/revival, which FR-014 forbids", totalCalls)
+	require.LessOrEqual(t, rec.Generation, startGen+1,
+		"the helper's final generation is %d with start %d — more than start+1 means a second "+
+			"revival minted a further generation, which FR-014 forbids", rec.Generation, startGen)
 
 	requireParentClean2181(t, al, parentID)
 }
