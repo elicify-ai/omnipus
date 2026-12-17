@@ -35,14 +35,13 @@ import { getMailDiscardConfirmDialogOpen } from '@/components/workspaces/mail/ma
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useSessionStore } from '@/store/session'
+// The draft reader needs the chat store to have bound the draft state
+// (drafts.ts::bindDraftHost, run when the store module loads). This module
+// must NOT load the store itself: the store's open-in-library slice imports
+// this module, so that import is a cycle (CA ruling 17 Dec 19:48Z). A surface
+// that can open the Library before anything else loaded the store loads it
+// in its own module (AssistantMediaItem.tsx).
 import { getDraft, hasDraftInput, openDraftKey } from '@/store/chat/drafts'
-// The draft reader above needs the chat store to have bound the draft state
-// (drafts.ts::bindDraftHost, run when the store module loads). A surface that
-// opens the Library without having loaded the chat store yet (a media card)
-// must not throw on the switch, so this module loads it. Nothing from it is
-// used at load time, so the cycle through the store's open-in-library slice
-// is harmless.
-import '@/store/chat'
 import { clearLibraryAttachments } from '@/lib/library-attachment'
 import { appNavigate } from '@/lib/appNavigate'
 import {
