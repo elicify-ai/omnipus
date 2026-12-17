@@ -214,7 +214,12 @@ describe('openLibraryAt — a link to another workspace switches workspace and c
   it('the panel keeps the file path after the SP-29 follow', async () => {
     openLibraryAt(LINK_TARGET)
 
-    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y')
+    // The end state waits (the same form as the row above): with no full list
+    // loaded the link starts the status=all request and the switch lands once
+    // it resolves. The old synchronous assert only passed when an earlier row
+    // had already left the list outcome loaded (module state in
+    // useLibraryWorkspaceResolution), so this row was a false red alone.
+    await vi.waitFor(() => expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y'))
     // The panel opened for Y carries the file path…
     expect(useUiStore.getState().activePanel).toEqual({
       id: 'library',
@@ -317,11 +322,13 @@ describe('openLibraryAt — a link to another workspace switches workspace and c
   // What happens on the chat route's attach under a lost connection is the
   // route's behaviour, not specified for the sidebar pick either: OPEN /
   // follow-on, not invented here.
-  it('under a lost connection the link switch ends where a sidebar pick of Y ends (parity, no rollback)', () => {
+  it('under a lost connection the link switch ends where a sidebar pick of Y ends (parity, no rollback)', async () => {
     openLibraryAt(LINK_TARGET)
 
-    // Same active workspace as the sidebar pick: Y (not rolled back to X).
-    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y')
+    // Same end-state wait as the rows above (see the SP-29 row's note): the
+    // switch lands once the link's list request resolves, so the assert waits
+    // instead of depending on an earlier row's loaded list.
+    await vi.waitFor(() => expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y'))
     // Same navigation as the sidebar pick: the workspace's chat route.
     expect(navigateSpy).toHaveBeenCalledTimes(1)
     expect(navigateSpy).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-Y' }))
@@ -523,5 +530,104 @@ describe('openLibraryAt — BS-28 with no Library open and only the active works
     expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
     expect(navigateSpy).not.toHaveBeenCalled()
     expect(freshApi.fetchWorkspaces).toHaveBeenCalledTimes(1)
+  })
+
+  // Row 2 of the CA single rule (17 Dec 07:04Z; Grok delta-7 check OPEN item
+  // 2): the list request the link STARTED FAILS while the Library is closed.
+  // Oracles, spec-derived (never the code): the CA rule's failed arm — no
+  // switch (the active workspace stays ws-1), the Library opens on the link's
+  // own address and shows only the list error with its Retry control, never
+  // the "does not exist" sentence (US-7 AS-6, spec line 188: "this is NOT
+  // shown as 'does not exist'; the list error state shows instead"; FR-012).
+  // After Retry, with the list loaded and ws-ghost still not in it, the
+  // NORMAL judgement lands: the sentence (US-7 AS-2, spec line 185) and still
+  // no switch. The failure edge is a 404 ApiError built from THIS row's fresh
+  // module graph — the app's own shouldRetryQuery never retries a 404
+  // (src/lib/queryClient.ts), so the failure is terminal and the row is
+  // deterministic without touching any timeout. No total call count is
+  // pinned after the panel mounts: the mounted Library starts its own list
+  // requests on the same app client (the app's retry-on-mount of an errored
+  // query), which is the app's real behaviour, not this row's oracle.
+  it('a failed full-list request while the Library is closed: no switch, the list error with Retry on the link address, Retry lands the sentence', async () => {
+    // GIVEN: the Library is closed; only the sidebar's cached active list
+    // (ws-1) exists — the describe's beforeEach premise, asserted.
+    expect(freshUi.getState().activePanel).toBeNull()
+
+    // The list fails until the row lets it succeed (the Retry phase). A
+    // call-count-shaped mock would have to guess how many requests the
+    // mounted panel itself starts; the flag stays honest about the sequence
+    // the row actually drives.
+    //
+    // The 404 is built from the REAL, unmocked '@/lib/api-error' of this
+    // row's module graph — the class src/lib/queryClient.ts's
+    // shouldRetryQuery checks with instanceof. The mocked '@/lib/api'
+    // re-export must NOT be used here: after vi.resetModules its factory
+    // spread can carry the previous graph's class object, an old-class
+    // instance fails the predicate's instanceof check, and a terminal 404
+    // silently becomes three retried attempts (observed: a pending 2000ms
+    // query-core retry timer at teardown, run 01 of 17 Dec).
+    const { ApiError: FreshGraphApiError } = await import('@/lib/api-error')
+    const listDown = new FreshGraphApiError(404, 'workspace list unavailable')
+    let listFails = true
+    vi.mocked(freshApi.fetchWorkspaces).mockImplementation(() => {
+      if (listFails) return Promise.reject(listDown)
+      return Promise.resolve([wsRow({ id: 'ws-1', name: 'Website API' })])
+    })
+
+    // WHEN the link is opened.
+    freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'notes/x.md' })
+
+    // THEN the rule's WAIT, on a request that is about to fail: nothing
+    // switched, and the link STARTED the full-list request itself. (Red
+    // anchor of the judge-now revert: that mutant trusts ws-ghost and
+    // switches before any request exists.)
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+    expect(freshApi.fetchWorkspaces).toHaveBeenCalledTimes(1)
+    expect(freshApi.fetchWorkspaces).toHaveBeenCalledWith(expect.objectContaining({ status: 'all' }))
+
+    // The failure lands (US-7 AS-6): the Library opens on the LINK's own
+    // address, still with no switch anywhere. (Red anchor of the catch
+    // mutant: treating the failed fetch as a known list switches to
+    // ws-ghost, and this is where the row names it.)
+    await vi.waitFor(() =>
+      expect(freshUi.getState().activePanel).toEqual({
+        id: 'library',
+        context: { workspaceId: 'ws-ghost', path: 'notes/x.md' },
+      }),
+    )
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+
+    // The REAL panel, against the SAME app client the link's request failed
+    // in: the list error with its Retry control — and never the sentence
+    // (a failed list is not "does not exist", US-7 AS-6).
+    const { container } = render(
+      <QueryClientProvider client={freshAppQueryClient}>
+        <FreshLibraryPanel />
+      </QueryClientProvider>,
+    )
+    const banner = await waitFor(() => {
+      const el = within(container).getByTestId('library-workspaces-error')
+      expect(el).toHaveRole('alert')
+      return el
+    })
+    expect(within(banner).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(container).not.toHaveTextContent('This link points to workspace ws-ghost, which does not exist.')
+
+    // RETRY, with the list now loading (and ws-ghost still not in it): the
+    // normal judgement is the sentence (FR-012 / US-7 AS-2) — and still no
+    // switch, no navigation, the panel still on the link's own address.
+    listFails = false
+    fireEvent.click(within(banner).getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(container).toHaveTextContent('This link points to workspace ws-ghost, which does not exist.'),
+    )
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+    expect(freshUi.getState().activePanel).toEqual({
+      id: 'library',
+      context: { workspaceId: 'ws-ghost', path: 'notes/x.md' },
+    })
   })
 })
