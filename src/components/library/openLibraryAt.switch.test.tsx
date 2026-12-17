@@ -18,7 +18,7 @@
 // (T-I-16/17/21) or pins unchanged behaviour that must SURVIVE the switch
 // (T-I-18/19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { LibraryEntry, Workspace } from '@/lib/api'
@@ -318,5 +318,200 @@ describe('openLibraryAt — a link to another workspace switches workspace and c
     // Same notice as the sidebar pick: none. No "Connection lost" toast, and
     // (the draft is empty) no other notice either.
     expect(useUiStore.getState().toasts).toHaveLength(0)
+  })
+})
+
+// ===========================================================================
+// Added 17 Dec 2026, test author GLM — the SINGLE LINK RULE (CA ruling,
+// Discord message 1583016777850290288, 17 Dec 07:04Z, Q-c): with no FULL
+// workspace list loaded, a workspace link STARTS the existing list request
+// (or joins one that is running) and WAITS. The sidebar's cached
+// active-workspaces list does NOT count as verification. The old rule —
+// "no request running: judge the link now" — is withdrawn: judging now
+// trusted a workspace that does not exist and switched to it, against FR-012
+// (T-E-04's real-browser trace: the route became #/workspaces/ws-ghost/chat).
+// Outcomes are unchanged: known → switch; missing → the sentence; failed →
+// the list error with Retry.
+//
+// Row: "BS-28 with no Library open and only the active workspace cached".
+// Oracles, spec-derived (never the code): FR-012 / US-7 AS-1 / BS-28 of
+// docs/internal/specs/2082-library-active-workspace-only.md — a link to a
+// workspace that does not exist must not switch anything and the Library
+// must name the id (the sentence exactly "This link points to workspace
+// ws-ghost, which does not exist.", LibraryExplorer's unknown state); plus
+// the CA rule above — while the list request is pending NOTHING happens (no
+// switch, no navigation, nothing opened: "no ws-ghost anywhere"), and the
+// link itself starts the status=all request.
+//
+// FILE PLACEMENT (reported, per the dispatch brief): THIS file, not
+// LibraryPanel.unknownWorkspace.test.tsx — that file's harness MOUNTS the
+// docked Library before the click, and a mounted Library starts the
+// workspace-list request itself, which is exactly the state this row must
+// exclude (the Library is closed; only the sidebar's cached active list
+// exists). This file's unit boundary — real openLibraryAt, real stores, a
+// registered navigate stand-in, mocked network — is the closed-Library
+// surface.
+//
+// HARNESS NOTE: fresh module graph per row (vi.resetModules + dynamic
+// imports), the same pattern as the wait-rule rows in
+// LibraryPanel.unknownWorkspace.test.tsx: useLibraryWorkspaceResolution
+// keeps the latest list outcome in its module-level `lastOutcome`, and any
+// earlier row that mounted a Library surface has already set it — a stale
+// loaded list would let lookupLinkWorkspace answer 'missing' with no fetch
+// at all, the premise "no full list loaded" would be false, and the row
+// would pass for the wrong reason. The fresh graph also gives an empty app
+// query client, so the seeded active list below is the ONLY cache — the
+// exact premise. The sentence is rendered by the REAL LibraryPanel/explorer
+// reading the SAME app query client the link's list request wrote, so one
+// request feeds the whole path (the app has exactly one client, src/main.tsx).
+// ===========================================================================
+describe('openLibraryAt — BS-28 with no Library open and only the active workspace cached (CA single link rule, 17 Dec 07:04Z)', () => {
+  let freshApi: typeof import('@/lib/api')
+  let freshOpenLibraryAt: typeof openLibraryAt
+  let FreshLibraryPanel: typeof import('./LibraryPanel')['LibraryPanel']
+  let freshUi: typeof useUiStore
+  let freshWorkspaces: typeof useWorkspacesStore
+  let freshAppNavigate: typeof import('@/lib/appNavigate')
+  let freshAppQueryClient: typeof import('@/lib/queryClient')['queryClient']
+  let unregisterFreshNavigate: () => void = () => {}
+  let navigateSpy: ReturnType<typeof vi.fn>
+  let resolveList: (list: Workspace[]) => void = () => {}
+  let pendingList: Promise<Workspace[]> = Promise.resolve([])
+
+  /** The file's knowledge silences, re-applied on the fresh api module. */
+  function silenceFreshKnowledge() {
+    vi.mocked(freshApi.fetchKnowledgeBaseInfo).mockResolvedValue({
+      workspace_id: 'ws-1',
+      root_path: 'notes',
+      is_knowledge_base: false,
+      marker: 'none',
+      collection_id: 'kb_1',
+    } as KnowledgeBaseInfo)
+    vi.mocked(freshApi.fetchKnowledgeOutline).mockResolvedValue({ path: 'notes/x.md', is_knowledge_base: false, headings: [] })
+    vi.mocked(freshApi.fetchKnowledgeGraph).mockResolvedValue({
+      collection_id: 'kb_1',
+      kind: 'backlinks',
+      nodes: [],
+      edges: [],
+      skipped: [],
+      truncated: false,
+    })
+    vi.mocked(freshApi.searchVault).mockResolvedValue({ collection_id: 'kb_1', complete: true, notes: [], records: [], views: [] })
+    vi.mocked(freshApi.searchFiles).mockResolvedValue({
+      hits: [],
+      truncated: false,
+      limits_applied: {
+        files: 50000,
+        bytes: 268435456,
+        matches: 1000,
+        matches_per_file: 50,
+        depth: 32,
+        deadline_ms: 3000,
+        output_bytes: 1048576,
+      },
+      stats: {
+        files_visited: 0,
+        bytes_scanned: 0,
+        files_skipped_problems: 0,
+        files_pruned_ignored: 0,
+        files_skipped_per_file_cap: 0,
+        hits_capped_per_file: 0,
+      },
+    })
+  }
+
+  beforeEach(async () => {
+    vi.resetModules()
+    freshApi = await import('@/lib/api')
+    freshUi = (await import('@/store/ui')).useUiStore
+    freshWorkspaces = (await import('@/store/workspacesStore')).useWorkspacesStore
+    freshOpenLibraryAt = (await import('./openLibraryAt')).openLibraryAt
+    FreshLibraryPanel = (await import('./LibraryPanel')).LibraryPanel
+    freshAppNavigate = await import('@/lib/appNavigate')
+    freshAppQueryClient = (await import('@/lib/queryClient')).queryClient
+
+    // The full list request is deferred under the row's control: it resolves
+    // WITHOUT ws-ghost only when the row releases it (BS-28's premise: "a
+    // list without ws-ghost", and the CA rule's "waits").
+    pendingList = new Promise<Workspace[]>((resolve) => {
+      resolveList = resolve
+    })
+    vi.mocked(freshApi.fetchWorkspaces).mockImplementation(() => pendingList)
+    // Silence (not oracles): the explorer's names/destination list, entries
+    // and knowledge reads — the unknown state must render from the workspace
+    // LIST alone.
+    vi.mocked(freshApi.fetchLibraryWorkspaces).mockResolvedValue([])
+    vi.mocked(freshApi.fetchLibraryEntries).mockResolvedValue([])
+    silenceFreshKnowledge()
+
+    // GIVEN (the premise): the sidebar's cached ACTIVE list is the only cache
+    // — ws-1 is in it, ws-ghost is in no cache, no full list is loaded.
+    freshAppQueryClient.setQueryData(freshApi.workspacesQueryKeys.list({ status: 'active' }), [
+      wsRow({ id: 'ws-1', name: 'Website API' }),
+    ])
+
+    navigateSpy = vi.fn()
+    unregisterFreshNavigate = freshAppNavigate.registerAppNavigate(navigateSpy as unknown as AppNavigate)
+    act(() => {
+      freshUi.setState({ activePanel: null, toasts: [], guardPending: false })
+      freshWorkspaces.setState({ activeWorkspaceId: 'ws-1' })
+    })
+  })
+
+  afterEach(() => {
+    unregisterFreshNavigate()
+    unregisterFreshNavigate = () => {}
+  })
+
+  it('link to ws-ghost with the Library closed: starts the list request, waits, then the sentence names the id — no switch', async () => {
+    // GIVEN: the Library is closed (the premise the real browser had).
+    expect(freshUi.getState().activePanel).toBeNull()
+
+    // WHEN the link is opened.
+    freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'notes/x.md' })
+
+    // THEN the single rule's WAIT: nothing switched. RED anchor on the
+    // withdrawn rule — it judged the link now, trusted ws-ghost and
+    // switched, so this assertion dies with activeWorkspaceId already
+    // 'ws-ghost' (the switch to ws-ghost, named expected vs actual).
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+    expect(freshUi.getState().activePanel).toBeNull()
+    // …and the link STARTED the full list request itself (join-or-start; the
+    // sidebar's cached active list is not verification, so judging without
+    // the request is the defect).
+    expect(freshApi.fetchWorkspaces).toHaveBeenCalledTimes(1)
+    expect(freshApi.fetchWorkspaces).toHaveBeenCalledWith(expect.objectContaining({ status: 'all' }))
+
+    // The list resolves WITHOUT ws-ghost.
+    await act(async () => {
+      resolveList([wsRow({ id: 'ws-1', name: 'Website API' })])
+    })
+
+    // STILL no switch (US-7 AS-1), and the Library opened on the link's own
+    // address — the state under which the unknown-workspace sentence shows.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+    await vi.waitFor(() =>
+      expect(freshUi.getState().activePanel).toEqual({
+        id: 'library',
+        context: { workspaceId: 'ws-ghost', path: 'notes/x.md' },
+      }),
+    )
+
+    // The sentence (US-7 AS-2), rendered by the REAL explorer from the SAME
+    // cached list the link's request wrote — one request, no second fetch.
+    const { container } = render(
+      <QueryClientProvider client={freshAppQueryClient}>
+        <FreshLibraryPanel />
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      expect(container).toHaveTextContent('This link points to workspace ws-ghost, which does not exist.'),
+    )
+    // No switch, before or after the judgement (FR-012); still one request.
+    expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+    expect(navigateSpy).not.toHaveBeenCalled()
+    expect(freshApi.fetchWorkspaces).toHaveBeenCalledTimes(1)
   })
 })
