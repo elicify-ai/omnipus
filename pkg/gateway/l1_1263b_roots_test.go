@@ -11,28 +11,59 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Most fixtures intentionally exercise independent task roots. Cover the
-// production MAIN-mode dispatch too: a task child of its assignee's main is
-// still a task run (R5), never an interactive apply helper (R3).
-func TestL11263B_MainModeTaskAndPlanNeverPrompt(t *testing.T) {
-	for _, route := range []string{"board", "plan"} {
-		t.Run(route, func(t *testing.T) {
-			worker := l11263Script(l11263Write(), l11263Claim())
-			h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-			h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
-			id := h.startRoute(t, route)
-			current, err := h.api.taskStore.Get(id)
-			require.NoError(t, err)
-			meta, err := h.api.agentLoop.GetSessionStore().GetMeta(current.SessionID)
-			require.NoError(t, err)
-			mainID, err := session.MainSessionID(testHarnessWorkspaceMembershipID, l11263Agent)
-			require.NoError(t, err)
-			require.Equal(t, mainID, meta.ParentSessionID, "must drive the real MAIN child branch, not another isolated run")
-			final := h.awaitTask(t, id)
-			h.requireTaskOrigin(t, final.SessionID)
-			h.requireRefusal(t, final.SessionID, worker)
-		})
-	}
+// Most fixtures intentionally exercise independent task roots. These cover
+// the production MAIN-mode dispatch too: a task child of its assignee's main
+// is still a task run.
+
+// RE-AIMED to B4 (a) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L189/L453): the person's Board Run now through the REAL MAIN child branch
+// — the MAIN-child run chat IS the run's own chat — raises exactly ONE
+// approval for the probe's write_file call there, never a refusal; the
+// person's approve lets the real write execute and the run settles. The
+// main-parenting asserts (real main resolver, ParentSessionID == main) are
+// unchanged.
+func TestL11263B_MainModeTask_PersonRun_AsksOnce_InRunChat(t *testing.T) {
+	worker := l11263Script(l11263Write(), l11263Claim())
+	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	id := h.startRoute(t, "board")
+	current, err := h.api.taskStore.Get(id)
+	require.NoError(t, err)
+	meta, err := h.api.agentLoop.GetSessionStore().GetMeta(current.SessionID)
+	require.NoError(t, err)
+	mainID, err := session.MainSessionID(testHarnessWorkspaceMembershipID, l11263Agent)
+	require.NoError(t, err)
+	require.Equal(t, mainID, meta.ParentSessionID, "must drive the real MAIN child branch, not another isolated run")
+	entry := h.awaitPersonApproval(t, current.SessionID)
+	h.requireApprovalFrameTargets(t, entry, current.SessionID, "the person's Board Run now (main child branch)")
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	h.requireOneApprovalEntryTotal(t)
+}
+
+// The plan half of the old MainModeTaskAndPlanNeverPrompt: a MAIN-child
+// member of an agent-started plan (c) stays refused — nobody can answer —
+// naming the exact call (CA 10:42Z option B).
+func TestL11263B_MainModePlanNeverPrompts(t *testing.T) {
+	worker := l11263Script(l11263Write(), l11263Claim())
+	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	id := h.startRoute(t, "plan")
+	current, err := h.api.taskStore.Get(id)
+	require.NoError(t, err)
+	meta, err := h.api.agentLoop.GetSessionStore().GetMeta(current.SessionID)
+	require.NoError(t, err)
+	mainID, err := session.MainSessionID(testHarnessWorkspaceMembershipID, l11263Agent)
+	require.NoError(t, err)
+	require.Equal(t, mainID, meta.ParentSessionID, "must drive the real MAIN child branch, not another isolated run")
+	final := h.awaitTask(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
 }
 
 // R2: a receiver main is not a helper. A real unattended plan member sends a

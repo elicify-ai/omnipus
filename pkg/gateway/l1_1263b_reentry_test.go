@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -10,37 +12,76 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// R1/R5: persisted root origin decides even when the next turn has no
-// dispatcher context. Every fixture first creates and RUNS a task or plan
-// through its real start entry. No test stamps WithAutoDenyAsk itself.
+// RE-AIMED per U3 (CA 13:58Z: a person's re-entry follows the ROOT): a
+// person typing into a FINISHED board-started (person's Run now) root is a
+// person-driven turn — the re-entry's ask-policy probe call raises exactly
+// ONE approval in that run chat, answerable there; the person's approve lets
+// the real write execute and the turn settles.
+func TestL11263B_Reentry_PersonIntoBoardRoot_AsksOnce_InRunChat(t *testing.T) {
+	initial := l11263Script(l11263Claim())
+	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	id := h.startRoute(t, "board")
+	final := h.awaitTask(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	probe := l11263Script(l11263Write())
+	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
+	require.True(t, ok)
+	inst.Provider = probe
+	h.startPump(t)
+	h.reenter(t, "human", final.SessionID, l11263Agent)
+	entry := h.awaitOneAskApproval(t)
+	h.requireApprovalFrameTargets(t, entry, final.SessionID,
+		"U3: the person's re-entry turn asks in that run chat")
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	h.awaitObservedWithoutPrompt(t, probe)
+	h.awaitTurnSettled(t, final.SessionID)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	h.requireOneApprovalEntryTotal(t)
+}
+
+// The three still-unattended re-entry sub-cases (CA 13:58Z): a system wake
+// has no person driving (board root), and a person typing into a
+// plan-started root does not relabel it — the ROOT's start decides (U2/U3;
+// #875 stays for scheduled roots). R1/R5: the persisted root origin decides
+// even when the next turn has no dispatcher context. Every fixture first
+// creates and RUNS a task or plan through its real start entry. No test
+// stamps WithAutoDenyAsk itself.
 func TestL11263B_ReentryKeepsTaskAndPlanUnattended(t *testing.T) {
-	for _, route := range []string{"board", "plan"} {
-		for _, entry := range []string{"human", "system"} {
-			t.Run(route+"/"+entry, func(t *testing.T) {
-				initial := l11263Script(l11263Claim())
-				h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial})
-				id := h.startRoute(t, route)
-				final := h.awaitTask(t, id)
-				h.requireTaskOrigin(t, final.SessionID)
-				probe := l11263Script(l11263Write())
-				inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
-				require.True(t, ok)
-				inst.Provider = probe
-				h.startPump(t)
-				h.reenter(t, entry, final.SessionID, l11263Agent)
-				h.awaitObservedWithoutPrompt(t, probe)
-				h.awaitTurnSettled(t, final.SessionID)
-				h.requireNoApprovals(t)
-				h.requireRefusal(t, final.SessionID, probe)
-			})
-		}
+	for _, sub := range []struct{ route, entry string }{
+		{"board", "system"}, {"plan", "human"}, {"plan", "system"},
+	} {
+		t.Run(sub.route+"/"+sub.entry, func(t *testing.T) {
+			initial := l11263Script(l11263Claim())
+			h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial})
+			id := h.startRoute(t, sub.route)
+			final := h.awaitTask(t, id)
+			h.requireTaskOrigin(t, final.SessionID)
+			probe := l11263Script(l11263Write())
+			inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
+			require.True(t, ok)
+			inst.Provider = probe
+			h.startPump(t)
+			h.reenter(t, sub.entry, final.SessionID, l11263Agent)
+			h.awaitObservedWithoutPrompt(t, probe)
+			h.awaitTurnSettled(t, final.SessionID)
+			h.requireNoApprovals(t)
+			h.requireRefusal(t, final.SessionID, probe, l11263UnattendedRefusalMessage("write_file",
+				map[string]any{"path": l11263File, "content": l11263Content}))
+		})
 	}
 }
 
-// The plan dispatch already marks a child unattended today; a human writing
-// into that actual child's session must NOT clear it. This is the real
-// plan-chain pending-approval regression, separate from the first turn's old
-// scheduled refusal wording.
+// U2 settled (CA 13:58Z): refused — the ROOT's start decides. The plan
+// dispatch already marks a child unattended; a human writing into that
+// actual child's session must NOT clear it. This is the real plan-chain
+// pending-approval regression, separate from the first turn's old scheduled
+// refusal wording.
 func TestL11263B_PlanHelperHumanReentryNeverPrompts(t *testing.T) {
 	gate := newL11263Latch()
 	root := l11263Script(l11263Delegate(l11263Leaf), l11263Claim())
@@ -68,7 +109,8 @@ func TestL11263B_PlanHelperHumanReentryNeverPrompts(t *testing.T) {
 	h.awaitObservedWithoutPrompt(t, probe)
 	h.awaitTurnSettled(t, childID)
 	h.requireNoApprovals(t)
-	h.requireRefusal(t, childID, probe)
+	h.requireRefusal(t, childID, probe, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
 }
 
 func (h *l11263Harness) startPump(t *testing.T) {
