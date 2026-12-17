@@ -706,8 +706,15 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				case d2Null:
 					assert.Nil(t, row["accepts_images"], "D-2 row %d row %d: accepts_images must be JSON null (unknown, FR-003)", tc.n, i)
 				}
-				_, hasEffort := row["effort_options"].([]any)
+				// Contract-required AND nullable key on every row
+				// (AgentModelChainEntry.yaml): the key must be present, and this
+				// fixture's catalogue publishes no reasoning levels, so the
+				// contract's value here is JSON null ("the model does not
+				// reason") — a present-but-array value fails this assertion
+				// exactly like a missing key does.
+				opts, hasEffort := row["effort_options"]
 				assert.True(t, hasEffort, "D-2 row %d row %d: effort_options must be present (contract-required key)", tc.n, i)
+				assert.Nil(t, opts, "D-2 row %d row %d: effort_options must be JSON null (fixture catalogue: no reasoning support on any D-2 pair)", tc.n, i)
 				w, hasWarning := row["warning"].(string)
 				if want.warnSub != "" {
 					require.True(t, hasWarning, "D-2 row %d row %d: a warning must be present", tc.n, i)

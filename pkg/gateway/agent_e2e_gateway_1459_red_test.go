@@ -289,12 +289,14 @@ func e2e1459AssertChain(t *testing.T, what string, raw any, want []e2e1459Want) 
 		}
 		_, hasWarning := row["warning"]
 		assert.Equal(t, w.warn, hasWarning, "%s row %d: warning presence (D-3a)", what, i)
+		// effort_options is contract-REQUIRED and NULLABLE: the key must be
+		// present, and this fixture's catalogue publishes no reasoning levels
+		// on any chain model, so the contract's value on every row here is
+		// JSON null ("the model does not reason"). A present-but-array value
+		// fails this assertion exactly like a missing key does.
 		opts, hasOpts := row["effort_options"]
-		assert.True(t, hasOpts, "%s row %d: effort_options present (contract AgentModelChainEntry)", what, i)
-		if hasOpts {
-			_, isList := opts.([]any)
-			assert.True(t, isList, "%s row %d: effort_options is an array (contract)", what, i)
-		}
+		assert.True(t, hasOpts, "%s row %d: effort_options present (contract-required key AgentModelChainEntry)", what, i)
+		assert.Nil(t, opts, "%s row %d: effort_options JSON null (fixture has no reasoning support; contract nullable)", what, i)
 	}
 }
 
