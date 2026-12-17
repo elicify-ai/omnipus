@@ -1153,3 +1153,147 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
     }
   });
 });
+
+// ══ US-7 AS-7 — a faded node returns to its faded look after the Delegate picker ═══
+//
+// Regression for UAT finding F-1 (tester REPORT-1.md, section H9): on build
+// b6431d36b9, after a Delegate target was chosen WITH THE MOUSE in a node's
+// picker, the node stayed at computed opacity 1 while a faded peer beside it
+// sat at 0.35 — data-faded="true", inline style empty, :hover false,
+// :focus-within false. Spec oracle (US-7 AS-7, line 190): a faded node is
+// shown at full strength ONLY "until focus or the pointer leaves" — once both
+// are gone it must look faded again, i.e. its computed opacity must equal its
+// faded peers'. The peer's opacity is read live as the reference: no constant.
+//
+// RED proof status: this lane cannot execute the browser file (no gateway or
+// browser here — see the header note at the top of this spec). The observed
+// failure of this exact flow is the tester's H9 record on b6431d36b9 (stuck
+// node 1 vs peer 0.35, reproduced twice: Wren with the search already active,
+// Jim with the filter typed afterwards); the static red reason per step is in
+// the comments. Judged red→green by the full CI e2e gate at the cut.
+
+test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegate picker (browser regression, UAT F-1)', () => {
+  // The search string "mia" is deterministic by construction: the three seeded
+  // names ("Mia Alpha", "Jim Bravo", "Ops Charlie"), roles and seed
+  // descriptions contain "mia" only inside Mia's own fields, so exactly one
+  // node matches whichever field the filter reads. (A generated suffix could
+  // itself contain the search substring — fixed names remove that risk.)
+  const AGENTS: SeedAgentSpec[] = [
+    { key: 'mia', type: 'Main', role: 'general', name: 'Mia Alpha' },
+    { key: 'jim', type: 'Main', role: 'writer', name: 'Jim Bravo' },
+    { key: 'ops', type: 'Subagent', role: 'itops', name: 'Ops Charlie' },
+  ];
+
+  /**
+   * The whole F-1 scenario, shared by the mouse and keyboard variants; only
+   * how the picker's target is chosen differs (click vs arrow keys + Enter).
+   * Oracle: after Escape closed the editor, the pointer sits on empty canvas
+   * and focus sits in the search field, the delegated-from node's computed
+   * opacity must equal the other faded node's (read both; no constant).
+   */
+  async function runDelegateFadeScenario(page: Page, mode: 'mouse' | 'keyboard'): Promise<void> {
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(AGENTS, suffix);
+    const [mia, jim, ops] = agents;
+    const opacityOf = (id: string) =>
+      page.getByTestId(`team-node-${id}`).evaluate((el) => Number(getComputedStyle(el).opacity));
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-fade-picker-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 400);
+      await openTeamPanel(page, wsId);
+      await openGraphView(page);
+
+      // A search the node does not match (the tester's H9 precondition).
+      await page.getByRole('searchbox', { name: 'Search agents' }).fill('mia');
+      expect(await opacityOf(mia!.id), 'PREREQUISITE: the matching node is at full strength — the search filters').toBe(1);
+      // Settle the 150 ms fade, then pin the starting state: both
+      // non-matching nodes sit at the SAME faded opacity (US-7 AS-2/3).
+      await expect
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .toBe(0);
+      await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
+      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
+      expect(await opacityOf(jim!.id), 'PREREQUISITE: both non-matching nodes start faded at the same opacity').toBe(
+        await opacityOf(ops!.id),
+      );
+
+      // Open the node's Delegate… picker ("Delegate to…").
+      const trigger = page.getByTestId(`team-node-delegate-${jim!.id}`);
+      if (mode === 'mouse') {
+        await page.getByTestId(`team-node-${jim!.id}`).hover();
+        await trigger.click();
+      } else {
+        await trigger.focus();
+        await page.keyboard.press('Enter');
+      }
+
+      // Choose the target — the only step that differs between the variants.
+      const targetId = `team-node-delegate-target-${jim!.id}-${mia!.id}`;
+      const targetItem = page.getByTestId(targetId);
+      if (mode === 'mouse') {
+        await targetItem.click();
+      } else {
+        const menuItems = page.getByRole('menuitem');
+        await expect(menuItems.first()).toBeFocused();
+        const index = await menuItems.evaluateAll(
+          (els, wanted: string) => els.findIndex((el) => el.getAttribute('data-testid') === wanted),
+          targetId,
+        );
+        expect(index, 'PREREQUISITE: the picker lists the target among its items').toBeGreaterThanOrEqual(0);
+        for (let step = 0; step < index; step += 1) await page.keyboard.press('ArrowDown');
+        await expect(targetItem).toBeFocused();
+        await page.keyboard.press('Enter');
+      }
+
+      // Choosing a target also opens that node's editor (tester H9, O-4);
+      // close it with Escape exactly as the reproduction does.
+      await expect(page.getByTestId('agent-profile-sheet')).toBeVisible();
+      await expect(page.getByRole('heading', { name: `Edit ${jim!.name}` })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('agent-profile-sheet')).toBeHidden();
+
+      // Move the pointer to empty canvas and move focus to the search field —
+      // both markers the spec names are now gone.
+      const canvas = await canvasRect(page);
+      await page.mouse.move(canvas.x + 40, canvas.y + canvas.height - 40);
+      await page.getByRole('searchbox', { name: 'Search agents' }).focus();
+
+      // THE ORACLE: the node must look faded again — its computed opacity
+      // equals the other faded node's. Settle the fade first (a single
+      // immediate read can catch the transition mid-flight on a fixed build).
+      await expect
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .toBe(0);
+      await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
+      const jimAfter = await opacityOf(jim!.id);
+      const opsAfter = await opacityOf(ops!.id);
+      expect(
+        jimAfter,
+        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its faded peer's (read ${jimAfter} vs ${opsAfter}; the peer is the live reference, no constant)`,
+      ).toBe(opsAfter);
+    } finally {
+      await cleanup(wsId, agents);
+    }
+  }
+
+  test('a target chosen with the MOUSE does not leave the faded node at full strength', async ({ page }) => {
+    // RED on b6431d36b9 (tester H9, Wren): this exact flow left the node at
+    // computed opacity 1 while Nora and Ada beside it sat at 0.35 — the final
+    // equality assert reads 1 vs 0.35 and fails.
+    test.setTimeout(120_000);
+    await runDelegateFadeScenario(page, 'mouse');
+  });
+
+  test('a target chosen with ARROW KEYS + ENTER does not leave the faded node at full strength', async ({ page }) => {
+    // The keyboard target-choice is the tester's H9 untried path; the same
+    // oracle applies — after Enter selects the item, the node must return to
+    // its faded look once pointer and focus have left (AS-7). Static red
+    // reason: the keyboard open-and-cancel flow already holds (H9), so the
+    // candidate regression is the selection itself; judged red→green at the
+    // cut CI.
+    test.setTimeout(120_000);
+    await runDelegateFadeScenario(page, 'keyboard');
+  });
+});
