@@ -231,11 +231,11 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
 
   test('a long name and model wrap inside a 320 px panel, nothing is cut (US-5 AS-2, Dataset C row 3)', async ({ page }) => {
     // Dataset C row 3: the unbreakable long name, VERBATIM from the spec's
-    // table — it is 61 characters although the spec text says "60 chars"
-    // (a spec miscount, flagged to the lead 13:52Z; deliberately not pinned
-    // here) — and a 120-character model id, the long-UNBROKEN-text case the
-    // dataset exists for. Both full strings must be visible, with no "…"
-    // and no sideways overflow.
+    // table — 61 characters (the spec text's original "60 chars" count was
+    // corrected to 61, a310fb5ff0; deliberately not pinned here) — and a
+    // 120-character model id, the long-UNBROKEN-text case the dataset
+    // exists for. Both full strings must be visible, with no "…" and no
+    // sideways overflow.
     // RED on the base (static): the card grid cells and the name/model line
     // do not wrap to the container — the long text overflows or ellipsises.
     test.setTimeout(120_000);

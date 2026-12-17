@@ -127,6 +127,10 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     const client = renderTeam()
     await listReady(client)
     await openConversationGroup(user)
+    // Round 5 (lead 14:17Z): the card set spans BOTH groups — SALES has Mia
+    // plus two workers — so the workers group is opened too before the
+    // assertions. Steps only; no assertion changes.
+    await openWorkersGroup(user)
     expect(screen.getByText('Mia', { exact: true })).toBeVisible()
     expect(screen.getByText(/conversation agent/i)).toBeVisible()
     expect(screen.getByText('sales-model', { exact: true })).toBeVisible()
@@ -137,6 +141,10 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     const user = userEvent.setup()
     const client = renderTeam()
     await listReady(client)
+    // Round 5 (lead 14:17Z): "Mia" lives in the still-closed conversation
+    // group, so that group is opened as well before the assertions. Steps
+    // only; no assertion changes.
+    await openConversationGroup(user)
     await openWorkersGroup(user)
     // CA ruling A (12:52Z): LOCATOR ONLY — the group's DisclosureRow BUTTON
     // with the same visible name replaces the heading role (no getByText, no
