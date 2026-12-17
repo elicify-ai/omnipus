@@ -225,7 +225,7 @@ test('library-active-workspace: an unknown workspace link shows the plain state 
     // BS-28: no switch (the route never names ws-ghost) and the plain state
     // names the id. RED today: the panel just lists ws-ghost's (empty) root
     // — no sentence anywhere, so this fails first.
-    expect(await page.locator('body').textContent()).toContain('This link points to workspace ws-ghost, which does not exist.');
+    await expect(page.locator('body')).toContainText('This link points to workspace ws-ghost, which does not exist.');
     await expect(page).not.toHaveURL(/ws-ghost/);
     await expect(page.getByRole('button', { name: 'Open the Library of Terminal acceptance' })).toBeVisible();
   } finally {
