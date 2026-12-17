@@ -31,7 +31,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { DotsThree, UsersThree } from '@phosphor-icons/react'
 import type { Agent, Workspace } from '@/lib/api'
 import { deleteAgent } from '@/lib/api'
-import { teamKindOf } from '@/lib/omnipus'
+import { isOmnipusAgentId, teamKindOf } from '@/lib/omnipus'
 import { ROLE_VOCABULARY } from '@/lib/agentIdentity'
 import { mutationFailureMessage } from '@/lib/mutationOutcome'
 import { useUiStore } from '@/store/ui'
@@ -77,10 +77,12 @@ export function teamRoleLabel(agent: Agent): string | undefined {
 
 /**
  * Whether a core_team id is shown on the team list: an unknown id (no loaded
- * agent) is, so it stays visible and removable; Omnipus and system agents
- * (teamKindOf null) never are.
+ * agent) is, so it stays visible and removable; Omnipus — by its id, even when
+ * its agent record is not loaded — and system agents (teamKindOf null) never
+ * are.
  */
-export function isTeamListMember(agent: Agent | undefined): boolean {
+export function isTeamListMember(id: string, agent: Agent | undefined): boolean {
+  if (isOmnipusAgentId(id)) return false
   return !agent || teamKindOf(agent) !== null
 }
 
@@ -111,7 +113,7 @@ export function teamListMembers(workspace: Workspace, agents: Agent[]): Member[]
   const byId = new Map(agents.map((agent) => [agent.id, agent]))
   return (workspace.core_team ?? [])
     .map((id) => ({ id, agent: byId.get(id) }))
-    .filter((member) => isTeamListMember(member.agent))
+    .filter((member) => isTeamListMember(member.id, member.agent))
 }
 
 export interface TeamListViewProps {

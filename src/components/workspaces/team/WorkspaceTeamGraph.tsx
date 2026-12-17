@@ -151,8 +151,10 @@ function useNodeFade(id: string) {
         if (event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) return
         flushSync(() => setFocused(false))
       },
-      onPointerEnter: () => flushSync(() => setPointerOver(true)),
-      onPointerLeave: () => flushSync(() => setPointerOver(false)),
+      // Mouse enter/leave (React derives them from mouseover/mouseout):
+      // hover is a mouse state; a touch has no hover to light the node.
+      onMouseEnter: () => flushSync(() => setPointerOver(true)),
+      onMouseLeave: () => flushSync(() => setPointerOver(false)),
     },
   }
 }
@@ -597,7 +599,7 @@ function WorkspaceTeamGraphInner({
     if (!filter || !isTeamFilterActive(filter)) return new Set()
     const faded = new Set<string>()
     for (const node of nodes) {
-      if (node.isImplicit || !isTeamListMember(node.agent)) continue
+      if (node.isImplicit || !isTeamListMember(node.id, node.agent)) continue
       if (!teamMemberMatches(node.id, node.agent, filter)) faded.add(node.id)
     }
     return faded
