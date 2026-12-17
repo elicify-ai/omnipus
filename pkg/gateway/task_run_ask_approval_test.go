@@ -26,6 +26,21 @@
 // This fixture runs with Auto-approve off, so the positive control is the
 // allow-ceiling call; the Auto-settled variant of the same control is
 // TestL11263B_AutoApprovedTaskAndPlanRun.
+//
+// RE-AIMED again by the #2181 CA ruling (#cross-team 1583057385797455903,
+// 09:55Z 17 Dec 2026; founder B4 answer A 10 Dec 17:59:58Z; spec
+// delegation-control-2181-spec.md L199): WHO STARTED the root decides, not
+// the kind of root. #1263 R5 (every task run is unattended) is superseded
+// for PERSON-STARTED runs only: the person's REST Start Task (Run now,
+// RunKindManual) raises exactly ONE approval for the ask call, raised in the
+// run's OWN chat (frame target = the run session, the H-3a rule), and no
+// refusal — the two PersonRun tests below assert that. SCHEDULED runs keep
+// R5 unchanged: refused at once with the amendment's fixed reason, no
+// approval entry, no frame, the denied row, the run continues, and the
+// blocked claim ends the task Failed — the two ScheduledRun variants keep
+// every original assertion word for word and start through the real
+// scheduler dispatch entry (TaskExecutor.ExecuteTask, which records
+// RunKindScheduled itself), never a faked kind.
 package gateway
 
 import (
@@ -45,6 +60,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -60,6 +76,20 @@ const (
 )
 
 const askProbeToolName = "probe_write_report"
+
+// denialWithoutMessage returns the denial map minus its "message" entry — the
+// message itself is asserted separately (ScheduledRun variant): the
+// amendment's base sentence must survive verbatim and, on the scheduled path,
+// spec L199's command naming is appended to it.
+func denialWithoutMessage(denial map[string]any) map[string]any {
+	trimmed := make(map[string]any, len(denial))
+	for k, v := range denial {
+		if k != "message" {
+			trimmed[k] = v
+		}
+	}
+	return trimmed
+}
 
 // askProbeTool is a stand-in for a file-writing tool whose policy is "ask".
 type askProbeTool struct {
@@ -188,6 +218,12 @@ func newAskTaskHarness(t *testing.T) *askTaskHarness {
 	// snapshot.
 	wsHandler := &WSHandler{agentLoop: api.agentLoop, approvalRegV2: reg}
 	api.agentLoop.SetToolApprover(newPolicyApproverAdapter(reg, wsHandler))
+	// The gateway's REAL main resolver on the executor — the exact pair
+	// gateway_boot wires. Without it the run session launches parentless and
+	// the person-run card walk lands on the run chat for the wrong reason
+	// (no chain to walk), hiding the live H-3a defect the person forms below
+	// exist to catch.
+	api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: api})
 	wsID := ensureTestWorkspace(t, api)
 	setWorkspaceCoreTeam(t, api, wsID, []string{"mia", "builder"})
 	t.Cleanup(func() {
@@ -219,6 +255,86 @@ func (h *askTaskHarness) startBuilderTask(t *testing.T) gen.Task {
 }
 
 const http200 = 200
+
+// startBuilderTaskScheduled creates the task over REST, advances it to Next,
+// and starts it the way production starts a scheduled run: the real
+// scheduler dispatch entry (TaskExecutor.ExecuteTask), which records
+// RunKindScheduled itself (task_executor.go::ExecuteTask) — the kind is
+// pinned here, never faked by the test.
+func (h *askTaskHarness) startBuilderTaskScheduled(t *testing.T) gen.Task {
+	t.Helper()
+	created := postTaskForAgent(t, h.api, h.wsID, "builder")
+	advanceTaskToNext(t, h.api, created.Id)
+	require.NoError(t, h.api.taskExecutor.ExecuteTask(context.Background(), created.Id, nil),
+		"the scheduler dispatch entry must accept the task")
+	// The dispatch opens the run asynchronously; wait for the record before
+	// pinning its kind (bounded wait, not an absence oracle — the kind assert
+	// below is the oracle).
+	var runKind task.RunKind
+	require.Eventually(t, func() bool {
+		runs, err := agent.GetTaskStore(h.api.agentLoop).ListRuns(created.Id)
+		if err != nil || len(runs) == 0 {
+			return false
+		}
+		runKind = runs[0].Kind
+		return true
+	}, 10*time.Second, 20*time.Millisecond, "the scheduled start must open a run")
+	require.Equal(t, task.RunKindScheduled, runKind,
+		"the scheduled variant must be started by the real scheduler dispatch entry (RunKindScheduled), not a faked kind")
+	return created
+}
+
+// awaitTerminal waits for the task to end WITHOUT the scheduled-run
+// no-pending guard: the person-started form EXPECTS an approval to be
+// pending along the way (B4), so requireNoPendingApproval would fire wrongly.
+func (h *askTaskHarness) awaitTerminal(t *testing.T, id string) gen.Task {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	var cur gen.Task
+	for time.Now().Before(deadline) {
+		cur = getTaskFull(t, h.api, id)
+		if cur.Status == gen.TaskStatusFailed || cur.Status == gen.TaskStatusDone {
+			h.api.taskExecutor.Drain(10 * time.Second)
+			return cur
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("task %s did not end; status=%s", id, cur.Status)
+	return cur
+}
+
+// requireExactlyOneApprovalEntry pins B4's "exactly one approval": the
+// registry holds exactly one entry for the harness's Ask call — pending or
+// already resolved — never zero (the superseded never-ask) and never two.
+func (h *askTaskHarness) requireExactlyOneApprovalEntry(t *testing.T) {
+	t.Helper()
+	h.reg.mu.Lock()
+	defer h.reg.mu.Unlock()
+	require.Len(t, h.reg.entries, 1,
+		"B4: exactly ONE approval for the person-started run's Ask call, resolved once")
+}
+
+// requireOneApprovalFrame drains a connected tab's frame buffer, requires
+// exactly one tool_approval_required frame in it, and returns that frame.
+func requireOneApprovalFrame(t *testing.T, wc *wsConn, label string) map[string]any {
+	t.Helper()
+	var found map[string]any
+	count := 0
+	for {
+		select {
+		case raw := <-wc.sendCh:
+			var frame map[string]any
+			require.NoError(t, json.Unmarshal(raw, &frame))
+			if frame["type"] == "tool_approval_required" {
+				count++
+				found = frame
+			}
+		default:
+			require.Equal(t, 1, count, "%s: exactly one tool_approval_required frame (B4), got %d", label, count)
+			return found
+		}
+	}
+}
 
 // requireNoPendingApproval is the amendment's fail-fast guard: a pending Ask
 // inside a task chain is the superseded behaviour itself, so its appearance
@@ -282,16 +398,80 @@ func assertNoApprovalFrame(t *testing.T, wc *wsConn, tab int) {
 }
 
 // Given a task whose worker calls an "ask" tool and then an allow-ceiling
-// control tool in the same run, with no browser connected
+// control tool in the same run, STARTED BY A PERSON over REST (today's
+// Start Task), with a browser tab connected
 // When the run executes
-// Then no approval is ever registered, the probe is refused with the
-// amendment's fixed reason and never executes, the control call still runs
-// (the run continues past the refusal), and the blocked claim ends the task
-// Failed.
-func TestTaskRun_AskTool_NeverAsks_RefusedWithVisibleReason_RunContinues(t *testing.T) {
+// Then B4 (founder B4 answer A 10 Dec 2026; CA ruling 09:55Z; spec L199)
+// holds: the Ask call raises exactly ONE approval, raised in the run's OWN
+// chat (frame target = the run session, the H-3a rule), no refusal is handed
+// to the worker, the person's approve lets the probe execute, the run
+// continues past it (the control call runs), and the registry ends with
+// exactly one entry.
+func TestTaskRun_AskTool_PersonRun_AsksOnce_InRunChat_NoRefusal_RunContinues(t *testing.T) {
 	h := newAskTaskHarness(t)
 	writeTaskControlFile(t, h)
+	tabs := apprResAttachConns(t, h.ws, 1)
 	created := h.startBuilderTask(t)
+
+	var entry *approvalEntry
+	require.Eventually(t, func() bool {
+		pending := h.reg.pendingApprovals()
+		if len(pending) >= 1 {
+			entry = pending[0]
+			return true
+		}
+		return false
+	}, 20*time.Second, 20*time.Millisecond,
+		"B4 (founder B4 answer A 10 Dec 2026; CA ruling 09:55Z; spec L199): the person-started "+
+			"run's ask-policy call must raise an approval in the run's own chat — today (c744c5451) "+
+			"it is refused instead with \"auto-denied: ask-policy tool not allowed in a task or plan run\"")
+	require.Len(t, h.reg.pendingApprovals(), 1, "B4: exactly ONE approval for that Ask call")
+	runSession := getTaskSessionID(t, h.api, created.Id)
+	require.Equal(t, runSession, entry.SessionID,
+		"B4: the ONE approval is raised in the run's OWN chat (the acting session is the run session); got %q",
+		entry.SessionID)
+
+	frame := requireOneApprovalFrame(t, tabs[0], "the person's tab")
+	require.Equal(t, entry.ApprovalID, frame["approval_id"], "the frame is the Ask call's approval")
+	targetChat := frame["root_session_id"]
+	if targetChat == nil {
+		targetChat = frame["session_id"]
+	}
+	require.Equal(t, runSession, targetChat,
+		"B4: the card's target chat is the run's own chat (frame root_session_id ?? session_id, the H-3a rule); got %v",
+		targetChat)
+
+	ok, _ := h.reg.resolveAnswer(entry.ApprovalID, ApprovalActionApprove, false, "mia", nil, 0)
+	require.True(t, ok, "the production resolution entry settles the pending approval")
+
+	final := h.awaitTerminal(t, created.Id)
+	_, results := h.worker.snapshot()
+	require.GreaterOrEqual(t, len(results), 2, "the worker was handed the probe result and the control result")
+	assert.NotContains(t, results[0], "permission_denied",
+		"B4: no refusal is handed to the worker for the person-started run's Ask call")
+	assert.Contains(t, results[0], "report.md written", "the approved probe executed")
+	assert.Contains(t, results[1], taskControlFileText,
+		"the allow-ceiling control call in the SAME run executed (the run continues)")
+	assert.Equal(t, 1, h.tool.runs(), "the approved ask tool runs exactly once")
+	require.NotNil(t, final.Result)
+	assert.Contains(t, *final.Result, taskControlFileText, "the task's claim evidence names the control result")
+	h.requireExactlyOneApprovalEntry(t)
+	assert.Equal(t, gen.TaskStatusFailed, final.Status,
+		"the worker's script still ends the run with a blocked claim, not pending approval")
+}
+
+// Given a task whose worker calls an "ask" tool and then an allow-ceiling
+// control tool in the same run, STARTED BY ITS SCHEDULE (the real scheduler
+// dispatch entry, RunKindScheduled), with no browser connected
+// When the run executes
+// Then R5 keeps everything it always asserted: no approval is ever
+// registered, the probe is refused with the amendment's fixed reason and
+// never executes, the control call still runs (the run continues past the
+// refusal), and the blocked claim ends the task Failed.
+func TestTaskRun_AskTool_ScheduledRun_NeverAsks_RefusedWithVisibleReason_RunContinues(t *testing.T) {
+	h := newAskTaskHarness(t)
+	writeTaskControlFile(t, h)
+	created := h.startBuilderTaskScheduled(t)
 
 	final := h.awaitTerminalRefused(t, created.Id)
 	h.requireNoApprovalEntries(t)
@@ -301,10 +481,21 @@ func TestTaskRun_AskTool_NeverAsks_RefusedWithVisibleReason_RunContinues(t *test
 	require.GreaterOrEqual(t, len(results), 2, "the worker was handed the probe refusal and the control result")
 	var denial map[string]any
 	require.NoError(t, json.Unmarshal([]byte(results[0]), &denial), "the refusal is a structured result: %s", results[0])
+	// CA 10:42Z (option B): EXACT EQUALITY with the new full text. B4 rule
+	// (c) appended the call naming to the scheduled refusal; the amendment's
+	// fixed sentence is kept WHOLE and the naming line is built here with the
+	// fixture's literal tool name, exactly as production appends it
+	// (pkg/agent/tool_denial.go::unattendedAskCallDetail, the no-command
+	// branch) — never read from a production helper.
+	scheduledRefusalMessage := taskPlanDenialModelText +
+		" Refused call: tool \"probe_write_report\". Rule: the tool's policy is ask, " +
+		"and nobody can answer an approval in this run."
 	assert.Equal(t, map[string]any{
 		"error": "permission_denied", "tool": askProbeToolName,
-		"reason": taskPlanDenialReason, "permanent": true, "message": taskPlanDenialModelText,
-	}, denial, "R4: the fixed visible refusal, permanent, no retry in the turn")
+		"reason": taskPlanDenialReason, "permanent": true,
+	}, denialWithoutMessage(denial), "R4: the fixed visible refusal envelope, permanent, no retry in the turn")
+	assert.Equal(t, scheduledRefusalMessage, denial["message"],
+		"R4: the delivered refusal message with the B4 rule (c) call naming, exact")
 	assert.Contains(t, results[1], taskControlFileText,
 		"the allow-ceiling control call in the SAME run executed (positive control)")
 	require.NotNil(t, final.Result)
@@ -313,17 +504,81 @@ func TestTaskRun_AskTool_NeverAsks_RefusedWithVisibleReason_RunContinues(t *test
 	assert.Equal(t, gen.TaskStatusFailed, final.Status, "the blocked claim ends the task Failed (Q2 A), not pending approval")
 }
 
-// Given a task whose worker calls an "ask" tool while a browser tab is
-// connected
-// When the run executes
-// Then the tab never receives a tool_approval_required frame, the registry
-// never holds an entry, the transcript keeps one settled "denied" row with
-// the amendment's "Not run:" text, and the refusal classifies as the
-// amendment's permanent task/plan denial.
-func TestTaskRun_AskTool_NeverBroadcasts_FrameAndRowPinTheRefusal(t *testing.T) {
+// Given the same person-started task with a browser tab connected
+// When the run executes and the person answers
+// Then exactly one tool_approval_required frame targeted the run chat (the
+// H-3a rule), the registry ends with exactly one entry, and the transcript
+// keeps one settled row for the call that is NOT the amendment's denial row
+// — a person-run row records an executed call, not "Not run:".
+func TestTaskRun_AskTool_PersonRun_AsksOnce_FrameTargetsRunChat_RowNotDenied(t *testing.T) {
 	h := newAskTaskHarness(t)
 	tabs := apprResAttachConns(t, h.ws, 1)
 	created := h.startBuilderTask(t)
+
+	var appr *approvalEntry
+	require.Eventually(t, func() bool {
+		pending := h.reg.pendingApprovals()
+		if len(pending) >= 1 {
+			appr = pending[0]
+			return true
+		}
+		return false
+	}, 20*time.Second, 20*time.Millisecond,
+		"B4 (founder B4 answer A 10 Dec 2026; CA ruling 09:55Z; spec L199): the person-started "+
+			"run's ask-policy call must raise an approval — today (c744c5451) it is refused instead")
+	runSession := getTaskSessionID(t, h.api, created.Id)
+	require.Equal(t, runSession, appr.SessionID,
+		"B4: the ONE approval is raised in the run's OWN chat; got %q", appr.SessionID)
+	frame := requireOneApprovalFrame(t, tabs[0], "the person's tab")
+	require.Equal(t, appr.ApprovalID, frame["approval_id"], "the frame is the Ask call's approval")
+	targetChat := frame["root_session_id"]
+	if targetChat == nil {
+		targetChat = frame["session_id"]
+	}
+	require.Equal(t, runSession, targetChat,
+		"B4: the card's target chat is the run's own chat (the H-3a rule); got %v", targetChat)
+
+	ok, _ := h.reg.resolveAnswer(appr.ApprovalID, ApprovalActionApprove, false, "mia", nil, 0)
+	require.True(t, ok, "the production resolution entry settles the pending approval")
+
+	final := h.awaitTerminal(t, created.Id)
+	h.requireExactlyOneApprovalEntry(t)
+
+	sessionID := getTaskSessionID(t, h.api, created.Id)
+	rows, err := h.api.agentLoop.GetSessionStore().ReadTranscript(sessionID)
+	require.NoError(t, err)
+	var probeRows []session.ToolCall
+	for _, entry := range rows {
+		for _, call := range entry.ToolCalls {
+			if string(call.ID) == "call-report" {
+				probeRows = append(probeRows, call)
+			}
+		}
+	}
+	require.Len(t, probeRows, 1, "one settled visible row for the call, not missing and not pending")
+	assert.Equal(t, askProbeToolName, probeRows[0].Tool)
+	assert.NotEqual(t, "denied", probeRows[0].Status,
+		"B4: the person-run row is not the amendment's denial row")
+	rowJSON, mErr := json.Marshal(probeRows[0].Result)
+	require.NoError(t, mErr)
+	assert.NotContains(t, string(rowJSON), taskPlanDenialReason,
+		"B4: the person-run row does not carry the scheduled-run denial reason")
+	assert.Equal(t, gen.TaskStatusFailed, final.Status)
+}
+
+// Given a task whose worker calls an "ask" tool while a browser tab is
+// connected, STARTED BY ITS SCHEDULE (the real scheduler dispatch entry,
+// RunKindScheduled)
+// When the run executes
+// Then R5 keeps everything it always asserted: the tab never receives a
+// tool_approval_required frame, the registry never holds an entry, the
+// transcript keeps one settled "denied" row with the amendment's "Not run:"
+// text, and the refusal classifies as the amendment's permanent task/plan
+// denial.
+func TestTaskRun_AskTool_ScheduledRun_NeverBroadcasts_FrameAndRowPinTheRefusal(t *testing.T) {
+	h := newAskTaskHarness(t)
+	tabs := apprResAttachConns(t, h.ws, 1)
+	created := h.startBuilderTaskScheduled(t)
 
 	final := h.awaitTerminalRefused(t, created.Id)
 
