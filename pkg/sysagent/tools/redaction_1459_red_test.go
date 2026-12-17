@@ -624,7 +624,27 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// (a list-Contains would reject the correct record).
 	assert.Equal(t, []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}, conn,
 		"R-09/R-10 control: the exact stored binding object (server id and bound tool names, nothing else)")
-	assert.Equal(t, "PLANT-FREE-b9 soul", get["soul"], "R-15 control: the free-text class is returned as stored")
+	// The r46 carrier reads as a subagent_3p target (worker + external-CLI
+	// executor), and the spec REQUIRES the instruction keys ABSENT for that
+	// target type — 2.3a: "soul, agent_md … absent for subagent_3p"; BDD-20:
+	// "no soul/agent_md". A correct implementation therefore fails any
+	// require-it-present control here; the free-text class's returned-as-stored
+	// control (R-15) lives on native fixtures (test 26's exact paths, and the
+	// created native worker below). Absence is asserted BY KEY, exact.
+	assert.NotContains(t, get, "soul", "BDD-20/2.3a: soul is ABSENT for the subagent_3p target (any stored value stays masked behind the missing key)")
+	assert.NotContains(t, get, "agent_md", "BDD-20/2.3a: agent_md is ABSENT for the subagent_3p target")
+	// BDD-20, same row: the primary reasoning_effort of a subagent_3p target
+	// is null — the required key present, the value exactly null, never the
+	// stored plant — and the stored fallback entries are returned AS STORED.
+	assert.Contains(t, get, "reasoning_effort", "BDD-20: the required effort key is present on the 3p target")
+	assert.Nil(t, get["reasoning_effort"], "BDD-20: the 3p target's primary effort is null, not its stored plant")
+	r46fbs, ok := get["fallback_models"].([]any)
+	require.True(t, ok, "get: fallback_models present (BDD-20: stored fallback entries returned as stored)")
+	assert.Equal(t, []any{
+		map[string]any{"provider": "prov-46b", "model": "m9"},
+		map[string]any{"provider": "prov-46c", "model": "m9", "reasoning_effort": "PLANT-EFF-a20"},
+		map[string]any{"provider": "prov-46d", "model": "m9"},
+	}, r46fbs, "BDD-20/R-20: the stored fallback entries as stored, at their exact paths (the stored effort leaf rides its own entry)")
 	executor, ok := get["executor"].(map[string]any)
 	require.True(t, ok, "get: the executor view is present for the external-CLI worker")
 	assert.Equal(t, d4Mask, executor[d4FreeTextKey(t)], "R-02 control: the exact mask marker at the exact path")
