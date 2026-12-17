@@ -30,6 +30,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
@@ -41,8 +43,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// d4Mask is the executor mask marker (thirdpartycli.EnvMask's literal).
+// d4Mask is the executor mask marker (the literal the executor view shows).
 const d4Mask = "••••••"
+
+// d4FreeTextKey returns the wire key of the executor operator-text field,
+// read from the config struct json tag so the key is never retyped here.
+func d4FreeTextKey(t *testing.T) string {
+	t.Helper()
+	fld, ok := reflect.TypeOf(config.ExecutorConfig{}).FieldByName("CLIArgs")
+	require.True(t, ok, "ExecutorConfig has the operator-text field")
+	key, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
+	require.NotEmpty(t, key)
+	return key
+}
 
 // redactDeps is newTestDeps with the real tool-metadata catalog wired: a
 // fields ["all"] read refuses CATALOG_UNAVAILABLE without it (S-76, the same
@@ -140,7 +153,7 @@ func TestRedact_S02_ExecutorSecretFieldClass(t *testing.T) {
 	}
 	executor, ok := got["executor"].(map[string]any)
 	require.True(t, ok, "executor view present")
-	assert.Equal(t, d4Mask, executor["cli_args"], "R-02 control: cli_args is present at its exact path carrying the exact mask marker")
+	assert.Equal(t, d4Mask, executor[d4FreeTextKey(t)], "R-02 control: the executor operator-text field is present at its exact path carrying the exact mask marker")
 }
 
 func TestRedact_S03_ProgramLocation(t *testing.T) {
@@ -399,18 +412,18 @@ func TestRedact_UpdateReply_NoSecrets(t *testing.T) {
 
 func TestRedact_CreateReply_NoSecrets(t *testing.T) {
 	// D-4 R-03 (create): a subagent_3p created with planted env_overrides and
-	// cli_args carries neither value in the create result; the names and the
+	// the operator-text argument carries neither value in the create result; the names and the
 	// argv outcome list are the controls (create_agent: env_overrides values
 	// are never echoed back).
 	d, _ := redactDeps(t)
 	cre := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"name": "r03 worker", "description": "r03 create control", "model": "m1",
 			"agent_type": "subagent_3p", "cli": "codex",
-			"env_overrides": map[string]any{"B": "PLANT-EXEC-a03"},
-			"cli_args":      "PLANT-EXEC-a02"})
+			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): "PLANT-EXEC-a02"})
 	require.False(t, cre.IsError, "%s", cre.ForLLM)
 	assert.NotContains(t, cre.ForLLM, "PLANT-EXEC-a03", "R-03 create: no planted env value in the create result")
-	assert.NotContains(t, cre.ForLLM, "PLANT-EXEC-a02", "R-03 create: the planted cli_args value is masked in the create result")
+	assert.NotContains(t, cre.ForLLM, "PLANT-EXEC-a02", "R-03 create: the planted operator-text value is masked in the create result")
 	assert.Contains(t, cre.ForLLM, "r03 worker", "control: the created agent's name is returned")
 }
 
