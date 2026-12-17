@@ -28,7 +28,7 @@ const PROVIDER: Provider = {
 
 // Also runs in the default Chromium CI project; the local narrow config only
 // avoids global-setup's unrelated live-key onboarding. Own empty cookie jar.
-// Viewport 700 wide: the Sheet (sm:max-w-md, 448 px) leaves under 256 px free on
+// Viewport 700 wide: the Sheet (sm:max-w-lg, 512 px) leaves under 256 px free on
 // both sides, so the pop-up host stays in its default corner and really lies
 // over the Sheet (toast-container.tsx computePlacement). At 1280 the host
 // correctly moves BESIDE the Sheet (#1604 c5f00165f), so "toast centre inside
@@ -208,7 +208,7 @@ test('a refused provider save paints its toast above the open Sheet and preserve
 // CA ruling 17 Dec 2026 11:10Z (Discord message 1583078269081882755),
 // condition 2: at a 1280-wide viewport the product moves the pop-up stack
 // BESIDE the open provider Sheet on purpose (toast-container.tsx
-// computePlacement — side-left: the 448 px Sheet leaves 800 px free on the
+// computePlacement — side-left: the 512 px Sheet leaves 768 px free on the
 // left, over the 256 px MIN_SIDE_WIDTH; decision omnipus-coordination
 // decisions/2026-12-06-ca-1604-popups-phone-q1.md, "desktop is unchanged").
 // After a refused provider save with the Sheet still open, the refusal toast
@@ -353,7 +353,7 @@ test.describe('1280-wide viewport: the pop-up stack moves beside the open Sheet'
       // centre. overlapsSheet is the strict rectangle-overlap definition
       // (shared area; touching edges do not overlap). toastLeftOfSheet pins
       // the designed side — the ruling's geometry: toast x 14-398, Sheet
-      // x 832-1280, so the toast's right edge stays at or left of the Sheet's
+      // x about 768-1280 (the ruling quotes 832, from a 448 px Sheet; the Sheet is 512 px), so the toast's right edge stays at or left of the Sheet's
       // left edge. placement reads the host's data-placement attribute
       // (computePlacement writes side-left there at this width).
       const measureToast = () => toast.evaluate((node) => {
