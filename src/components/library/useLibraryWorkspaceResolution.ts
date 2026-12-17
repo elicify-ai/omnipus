@@ -139,6 +139,25 @@ export function libraryLeaveCount(): number {
   return libraryLeaves
 }
 
+/**
+ * #2082 T-E-04: starts the Library's workspace-list request on the app's
+ * shared query client (same key and fetcher as the hook below), for a link
+ * whose workspace cannot be judged while no list request is running — the
+ * usual case for a chat link clicked before any Library was opened, since
+ * the sidebar caches only the active list. Settles like
+ * `workspaceListInFlight`; the outcome is recorded in `lastOutcome` by
+ * `fetchLibraryWorkspaceList` (a failure becomes `failed`, which the waiting
+ * link turns into the list error with Retry).
+ */
+export function requestWorkspaceList(): Promise<void> {
+  return appQueryClient
+    .fetchQuery({ queryKey: LIBRARY_WORKSPACE_LIST_KEY, queryFn: fetchLibraryWorkspaceList, staleTime: 30_000 })
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+}
+
 export function workspaceListInFlight(): Promise<void> | null {
   if (!inFlightList) return null
   return inFlightList.then(

@@ -49,6 +49,7 @@ import {
   libraryLeaveCount,
   lookupLinkWorkspace,
   onNextWorkspaceListRequest,
+  requestWorkspaceList,
   workspaceListInFlight,
 } from './useLibraryWorkspaceResolution'
 
@@ -92,15 +93,15 @@ export function openLibraryAt(target: LibraryOpenTarget): void {
   // is still loading waits for that request; nothing switches meanwhile.
   // When it settles the link is judged as usual (known: switch; missing:
   // the Library names it; failed: the list error). A newer link click
-  // supersedes a waiting one. With no request running, nothing is waited
-  // for and the link is judged now, as before.
+  // supersedes a waiting one. With no request running, the link starts one
+  // and waits on it (T-E-04: a chat link clicked before any Library opened
+  // has only the sidebar's active list to go on, so judging it "now" trusted
+  // a workspace that does not exist and switched to it, against FR-012).
   const activeWorkspaceId = useWorkspacesStore.getState().activeWorkspaceId
   if (target.workspaceId !== activeWorkspaceId && lookupLinkWorkspace(target.workspaceId).status === 'unverified') {
-    const pendingList = workspaceListInFlight()
-    if (pendingList) {
-      waitForListThenOpen(target, { click, visit: libraryLeaveCount() }, pendingList)
-      return
-    }
+    const pendingList = workspaceListInFlight() ?? requestWorkspaceList()
+    waitForListThenOpen(target, { click, visit: libraryLeaveCount() }, pendingList)
+    return
   }
   openLibraryAtNow(target)
 }
