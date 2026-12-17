@@ -133,11 +133,13 @@ it('R6 safety floor: appearance, composer Enter and Escape preserve focus/pendin
 })
 
 it.each([
-  { label: /^Approve Once$/i, action: 'allow_once' },
-  { label: /^Deny$/i, action: 'deny' },
-])('R6 / ADR-092 D4: explicit $action resolves only through authenticated id-keyed POST, without scope', async ({ label, action }) => {
+  { label: /^Approve Once$/i, action: 'allow_once', frame: request },
+  { label: /^Deny$/i, action: 'deny', frame: request },
+  // CA ruling 17 Dec 2026 (Q1 converse): Cancel posts {action:'cancel'} only from a frame whose offered_actions list it.
+  { label: /^Cancel$/i, action: 'cancel', frame: { ...request, offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'] } },
+])('R6 / ADR-092 D4: explicit $action resolves only through authenticated id-keyed POST, without scope', async ({ label, action, frame }) => {
   mount()
-  enqueue()
+  enqueue(frame)
   fireEvent.click(screen.getByRole('button', { name: label }))
   await waitFor(() => expect(useToolApprovalStore.getState().queue).toEqual([]))
   expect(approvalPosts()).toEqual([{ id: 'appr-l1', body: { action } }])
