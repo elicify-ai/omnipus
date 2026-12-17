@@ -36,6 +36,10 @@ func TestL11263B_Reentry_PersonIntoBoardRoot_AsksOnce_InRunChat(t *testing.T) {
 	entry := h.awaitOneAskApproval(t)
 	h.requireApprovalFrameTargets(t, entry, final.SessionID,
 		"U3: the person's re-entry turn asks in that run chat")
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md): the probe file must
+	// still be ABSENT before the person answers (as TaskStart already does).
+	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),
+		"the probe must not execute before the person answers")
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	h.awaitObservedWithoutPrompt(t, probe)
 	h.awaitTurnSettled(t, final.SessionID)

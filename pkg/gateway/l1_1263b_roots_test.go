@@ -36,6 +36,10 @@ func TestL11263B_MainModeTask_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	require.Equal(t, mainID, meta.ParentSessionID, "must drive the real MAIN child branch, not another isolated run")
 	entry := h.awaitPersonApproval(t, current.SessionID)
 	h.requireApprovalFrameTargets(t, entry, current.SessionID, "the person's Board Run now (main child branch)")
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md): the probe file must
+	// still be ABSENT before the person answers (as TaskStart already does).
+	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),
+		"the probe must not execute before the person answers")
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	final := h.awaitTaskAnswered(t, id)
 	h.requireTaskOrigin(t, final.SessionID)
