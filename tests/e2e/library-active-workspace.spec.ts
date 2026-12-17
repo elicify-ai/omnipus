@@ -21,6 +21,9 @@
  *   T-E-05 / BS-37+BS-38 (#1157 US-11, spec §19) — an invalid Library path
  *     shows the existing not-found banner on `#/library` (workspace named
  *     and not) and `#/panel/library`; the root is never shown silently.
+ *
+ * Test notes: workspaces in this spec are created with a team so the setup
+ * offer (FR-047) does not run.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,12 +34,14 @@ import { E2E_MODEL } from './fixtures/e2e-model';
 import { chatInput, openSidebar } from './fixtures/selectors';
 import { startTerminalOutcomeProvider } from './fixtures/terminal-outcome-provider';
 import { createTerminalSession, openTerminalSession } from './fixtures/terminal-outcome-acceptance';
+import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
+import { AgentCreateRequestMain, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types';
 // Repair (this run, reported): the import was '../src/…', which resolves to
 // tests/src/… and made the WHOLE spec fail module resolution (playwright
 // --list error, red-logs-1157/e2e-parse-preflight.run1.log) — no test in
 // this file could ever be collected, CI included. Every sibling spec uses
 // the two-level path.
-import { Workspace } from '../../src/lib/api/generated/schemas';
+import { Agent, Workspace } from '../../src/lib/api/generated/schemas';
 
 const PLAN_BODY = 'library-active-workspace e2e plan body';
 
@@ -47,7 +52,17 @@ test.setTimeout(240_000);
  * always BEFORE the UI login, which replaces the admin's single session
  * token and would strand this fixture's cookie jar. */
 async function createWorkspaceY(gw: GatewayProcess, name: string) {
-  const result = await gw.apiFetch('POST', '/api/v1/workspaces', { name });
+  // FR-047: a workspace created without a team runs a setup-offer turn that
+  // would take the stub's single allowed streaming call, so Y gets a team
+  // member first — createTerminalSession's own order (acceptance fixture
+  // lines 15-27); member creation makes no provider call.
+  const memberResult = await gw.apiFetch('POST', '/api/v1/agents', {
+    type: 'Main', name: `${name} team`, soul: 'Team member of this workspace.',
+    ...e2eAgentModelFields('mock'),
+  } satisfies AgentCreateRequestMain);
+  expect(memberResult.ok, memberResult.raw).toBe(true);
+  const member = Agent.parse(memberResult.body);
+  const result = await gw.apiFetch('POST', '/api/v1/workspaces', { name, core_team: [member.id] } satisfies WorkspaceCreateRequest);
   expect(result.ok, result.raw).toBe(true);
   return Workspace.parse(result.body);
 }
