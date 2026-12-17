@@ -253,7 +253,18 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	// queue, never revive; the caller retries once the stop has landed.
 	// (A fence for an EARLIER generation is inert history — Stopped() is
 	// false for it — and takes the ordinary queueing path below.)
-	if rec.Stop != nil && rec.Stop.Generation == rec.Generation {
+	//
+	// #2181 FR-014 (US-6 AS-1, CA ruling 17 Dec 2026, hands-on H-5): the
+	// one exception is a fence stamped by a redirect still in progress. The
+	// redirect revives the session with its own replacement once the stop
+	// lands, so a steer accepted now is queued for that redirected turn
+	// below (behindRedirect) — never refused, never a second revival. A Stop
+	// supersedes only steers accepted BEFORE it (supersedePendingSteers,
+	// F1); the dying turn's post-turn drain refuses a stopped generation
+	// (steer_turn_drain.go::steeredDrainRecord), and a steer the dying turn
+	// still consumes at a tool boundary is first written durably into the
+	// conversation the redirected turn continues (D4).
+	if rec.Stop != nil && rec.Stop.Generation == rec.Generation && !t.redirectPending(sessionID) {
 		return ErrorResult(fmt.Sprintf("delegate: steer: session %s is stopping (a stop is in flight for its current generation); retry the steer once it has stopped", sessionID))
 	}
 
@@ -329,6 +340,14 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 			return nil
 		}
 		if cur.Stop != nil && cur.Stop.Generation == cur.Generation {
+			if t.redirectPending(sessionID) {
+				// #2181 FR-014: the in-flight fence is a redirect's; queue
+				// the steer for the redirected turn (see the branch above).
+				joinSteeringProvenance(ctx, cur)
+				behindRedirect = true
+				rec = cur
+				return nil
+			}
 			return &followupRefusalError{fmt.Sprintf("session %s is stopping (a stop is in flight for its current generation); retry the steer once it has stopped", sessionID)}
 		}
 		// FR-041 / S-110: this steer changes the session's instructions, so

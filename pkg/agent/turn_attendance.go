@@ -296,7 +296,8 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 // planMemberAttendance is taskRootAttendance for a plan member's run: the
 // plan's InitiatedBy decides. Nil means a person approved or played the plan
 // (pkg/plan/plan.go, Plan.InitiatedBy) → (a) the member run's own chat. An
-// agent initiator → (b) when the plan's chat origin names a person chat
+// agent initiator → (b) when the plan's chat origin (Plan.OriginSessionID,
+// or a web-chat SourceChatID that is itself a session) names a person chat
 // session, else (c).
 func (al *AgentLoop) planMemberAttendance(runSessionID, planID string) turnAttendance {
 	refuse := turnAttendance{Unattended: true, RootKind: session.OriginKindPlan}
@@ -310,6 +311,13 @@ func (al *AgentLoop) planMemberAttendance(runSessionID, planID string) turnAtten
 	}
 	if p.InitiatedBy == nil {
 		return turnAttendance{ApprovalSessionID: runSessionID}
+	}
+	// P2: the plan's stored origin session (set at creation, carried forward
+	// for a helper or task run). A web chat's SourceChatID is its connection
+	// id, never a session, so it alone could not name the chat (hands-on
+	// H-3b on c744c5451: every member was refused).
+	if origin := strings.TrimSpace(p.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
+		return turnAttendance{ApprovalSessionID: origin}
 	}
 	if p.SourceChannel == "webchat" {
 		if origin := strings.TrimSpace(p.SourceChatID); origin != "" && al.isPersonChatSession(origin) {
