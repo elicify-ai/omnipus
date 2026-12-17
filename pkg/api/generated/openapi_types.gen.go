@@ -15825,9 +15825,9 @@ type AgentDetail struct {
 	// StoredSkillOverrides The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none.
 	StoredSkillOverrides *map[string]AgentDetailStoredSkillOverrides `json:"stored_skill_overrides,omitempty"`
 
-	// Subagents The stored subagent settings. The executor of an external worker is returned masked under executor, not here.
+	// Subagents The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here.
 	Subagents *struct {
-		// AllowAgents The stored agent ids this agent may delegate to. Empty when none.
+		// AllowAgents The stored agent ids this agent may delegate to; [] when none.
 		AllowAgents []string `json:"allow_agents"`
 
 		// Model The stored model for this agent's subagents, as stored; absent when not set.

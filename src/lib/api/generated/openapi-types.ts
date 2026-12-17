@@ -9945,9 +9945,9 @@ export interface components {
             stored_skill_overrides?: {
                 [key: string]: "allow" | "ask" | "deny";
             };
-            /** @description The stored subagent settings. The executor of an external worker is returned masked under executor, not here. */
+            /** @description The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here. */
             subagents?: {
-                /** @description The stored agent ids this agent may delegate to. Empty when none. */
+                /** @description The stored agent ids this agent may delegate to; [] when none. */
                 allow_agents: string[];
                 /** @description The stored model for this agent's subagents, as stored; absent when not set. */
                 model?: {
