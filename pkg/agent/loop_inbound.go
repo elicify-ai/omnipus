@@ -673,6 +673,7 @@ func (al *AgentLoop) processSystemMessage(
 		TranscriptStore:      transcriptStore,
 		WorkspaceID:          workspaceID,
 		NoHistory:            noHistory,
+		systemWake:           true,
 	}
 	if ordinaryGoalFollowUp(msg) {
 		return al.runOrdinaryGoalFollowUp(ctx, agent, msg, opts)

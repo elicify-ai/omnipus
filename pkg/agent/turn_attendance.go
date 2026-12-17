@@ -50,6 +50,10 @@ type turnAttendance struct {
 	// reads) the walk ended at (#2181 B4, FR-020 carry-forward). Empty for
 	// every other class.
 	RootSessionID string
+	// RootFinished is set with ApprovalSessionID when the attended task
+	// root's task has already ended (#2181 B4, CA U3 13:58Z): a person's
+	// re-entry still asks there, a system re-entry is refused (case (c)).
+	RootFinished bool
 }
 
 // unattendedOrigin reports whether an origin kind starts an unattended chain
@@ -180,6 +184,12 @@ func (al *AgentLoop) applyTurnAttendance(opts *processOptions) {
 		return
 	}
 	att := al.classifySessionChain(attendanceSessionID(opts), opts.OriginKind)
+	if opts.systemWake && att.ApprovalSessionID != "" && att.RootFinished {
+		// #2181 B4 (CA U3 13:58Z, spec L27 rule (c)): a system wake into a
+		// finished task or plan root has nobody driving it — the person who
+		// started the root is not on this turn. Refused at once, no prompt.
+		att = turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
+	}
 	if att.Unattended {
 		opts.AutoDenyAsk = true
 	} else if att.ApprovalSessionID != "" {
@@ -277,20 +287,68 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 	if err != nil || t == nil {
 		return refuse
 	}
+	finished := task.IsTerminal(t.Status)
 	if t.PlanID != "" {
-		return al.planMemberAttendance(runSessionID, t.PlanID)
+		att := al.planMemberAttendance(runSessionID, t.PlanID)
+		att.RootFinished = att.ApprovalSessionID != "" && finished
+		return att
 	}
 	run, ok := taskRunForSession(store, taskID, runSessionID)
 	if !ok || run.Kind != task.RunKindManual {
 		return refuse
 	}
 	if rec.InitiatedBy == nil {
-		return turnAttendance{ApprovalSessionID: runSessionID}
+		return turnAttendance{ApprovalSessionID: runSessionID, RootFinished: finished}
 	}
 	if origin := strings.TrimSpace(t.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
-		return turnAttendance{ApprovalSessionID: origin}
+		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished}
+	}
+	// T3 (spec L199, rule (b)): an agent's run_task from a person's chat
+	// turn — the initiating turn's session, or the person chat its helper
+	// chain hangs from — is the chat that started the run.
+	if origin := al.initiatorPersonChat(rec.InitiatedBy.SessionID); origin != "" {
+		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished}
 	}
 	return refuse
+}
+
+// initiatorPersonChat names the person chat an agent's run_task was called
+// from (#2181 B4 rule (b), spec §4 US-4 row T3): the initiating session
+// itself when it is a person chat, or the person chat its helper (delegate)
+// chain hangs from. A task, plan, scheduled or unreadable session on the way
+// names no person chat: "" (case (c)). The walk follows delegate hops only,
+// so it never re-enters another task root's classification.
+func (al *AgentLoop) initiatorPersonChat(sessionID string) string {
+	sessions := al.GetSessionStore()
+	lifecycle := al.GetSessionLifecycleStore()
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || sessions == nil || lifecycle == nil {
+		return ""
+	}
+	seen := make(map[string]struct{}, 4)
+	for hop := 0; hop < attendanceMaxHops; hop++ {
+		if _, dup := seen[sid]; dup {
+			return ""
+		}
+		seen[sid] = struct{}{}
+		meta, err := sessions.GetMeta(sid)
+		if err != nil || meta == nil || meta.TaskID != "" {
+			return ""
+		}
+		rec, err := lifecycle.Load(sid)
+		if err == nil && rec != nil && rec.Origin != nil && rec.Origin.Kind == session.OriginKindDelegate {
+			if meta.ParentSessionID == "" {
+				return ""
+			}
+			sid = meta.ParentSessionID
+			continue
+		}
+		if al.isPersonChatSession(sid) {
+			return sid
+		}
+		return ""
+	}
+	return ""
 }
 
 // planMemberAttendance is taskRootAttendance for a plan member's run: the
