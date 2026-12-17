@@ -381,6 +381,21 @@ describe('SkillsToolsPage — development-mode bypass', () => {
     expect(api.fetchAppState).toHaveBeenCalled()
     expect(screen.queryByTestId('mcp-bypass-unavailable-note')).not.toBeInTheDocument()
   })
+
+  it('adds the bypass note to the existing live region when app state resolves', async () => {
+    let resolveAppState!: (state: AppState) => void
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    const liveRegion = screen.getByRole('tabpanel').querySelector('[aria-live="polite"]')
+    expect(liveRegion).toBeEmptyDOMElement()
+
+    resolveAppState({ ...APP_STATE, dev_mode_bypass: true })
+
+    const note = await screen.findByTestId('mcp-bypass-unavailable-note')
+    expect(liveRegion).toContainElement(note)
+  })
 })
 
 describe('SkillsToolsPage — External tools tab, service groups', () => {

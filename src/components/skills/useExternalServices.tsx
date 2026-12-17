@@ -169,14 +169,17 @@ export function useExternalServices(disabled: boolean) {
     </Button>
   )
 
-  const bypassNote = known && (
-    <p
-      id={bypassNoteId}
-      data-testid="mcp-bypass-unavailable-note"
-      className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic"
-    >
-      Not available while development-mode bypass is active.
-    </p>
+  const bypassNote = (
+    <div id={bypassNoteId} aria-live="polite" className="empty:absolute">
+      {known && (
+        <p
+          data-testid="mcp-bypass-unavailable-note"
+          className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic"
+        >
+          Not available while development-mode bypass is active.
+        </p>
+      )}
+    </div>
   )
 
   const dialogs = (
