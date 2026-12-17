@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './fixtures/console-errors';
 import { newAdminApiContext } from './fixtures/admin-api';
 import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
@@ -230,17 +230,19 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
   });
 
   test('a long name and model wrap inside a 320 px panel, nothing is cut (US-5 AS-2, Dataset C row 3)', async ({ page }) => {
-    // Dataset C row 3: the unbreakable 60-character name and a 120-character
-    // model id — the long-UNBROKEN-text case the dataset exists for. Both
-    // full strings must be visible, with no "…" and no sideways overflow.
+    // Dataset C row 3: the unbreakable long name, VERBATIM from the spec's
+    // table — it is 61 characters although the spec text says "60 chars"
+    // (a spec miscount, flagged to the lead 13:52Z; deliberately not pinned
+    // here) — and a 120-character model id, the long-UNBROKEN-text case the
+    // dataset exists for. Both full strings must be visible, with no "…"
+    // and no sideways overflow.
     // RED on the base (static): the card grid cells and the name/model line
     // do not wrap to the container — the long text overflows or ellipsises.
     test.setTimeout(120_000);
     const suffix = Date.now().toString(36);
-    const row3Name = 'Averyveryveryverylongagentnamewithoutanyspacesatall1234567890'; // Dataset C row 3, 60 chars
+    const row3Name = 'Averyveryveryverylongagentnamewithoutanyspacesatall1234567890'; // Dataset C row 3, verbatim
     const model120 = `mock/${'segment-'.repeat(14)}abc`; // Dataset C row 3: a 120-char model id
     expect(model120.length, 'PREREQUISITE: the Dataset C row 3 model id is 120 characters').toBe(120);
-    expect(row3Name.length, 'PREREQUISITE: the Dataset C row 3 name is 60 characters').toBe(60);
     const agents = await seedAgents(
       [{ key: 'long', type: 'Main', role: 'historian', name: row3Name, model: model120 }],
       suffix,
@@ -257,7 +259,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       // The WHOLE unbreakable name AND the WHOLE 120-char model are present
       // as rendered text — neither is ellipsised.
       const cardText = await card.innerText();
-      expect(cardText, 'US-5 AS-2 / Dataset C row 3: the whole 60-char unbreakable name is visible').toContain(row3Name);
+      expect(cardText, 'US-5 AS-2 / Dataset C row 3: the whole unbreakable name, verbatim from the spec, is visible').toContain(row3Name);
       expect(cardText, 'US-5 AS-2 / Dataset C row 3: the whole 120-char model id is visible').toContain(model120);
       expect(cardText, 'US-5 AS-2: no ellipsis is added to the card text').not.toContain('…');
       const overflow = await card.evaluate((el) => ({
@@ -390,6 +392,9 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
       const narrow = await measureColumns(page);
+      // Round 4 (lead 13:52Z): the measured width must sit on row 2's named
+      // side of the boundary before any column count is asserted.
+      expect(narrow.containerW, `PREREQUISITE: the measured list width is below 560 (saw ${narrow.containerW})`).toBeLessThan(560);
       expect(
         narrow.distinctLefts,
         `Dataset C row 2: a ${narrow.containerW} px container renders 1 column (saw ${narrow.distinctLefts})`,
@@ -398,6 +403,8 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await page.reload();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
       const wide = await measureColumns(page);
+      expect(wide.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${wide.containerW})`).toBeGreaterThanOrEqual(560);
+      expect(wide.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide.containerW})`).toBeLessThan(900);
       expect(
         wide.distinctLefts,
         `Dataset C row 2: a ${wide.containerW} px container renders 2 columns (saw ${wide.distinctLefts})`,
@@ -430,6 +437,8 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
       const two = await measureColumns(page);
+      expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
+      expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
       expect(
         two.distinctLefts,
         `Dataset C row 4: a ${two.containerW} px container renders 2 columns (saw ${two.distinctLefts})`,
@@ -441,6 +450,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
       const three = await measureColumns(page);
+      expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
         three.distinctLefts,
         `Dataset C row 4: a ${three.containerW} px container renders 3 columns (saw ${three.distinctLefts})`,
@@ -488,8 +498,32 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
     }
   });
 
+  // The fade duration as CSS Transitions actually resolves it: the LAST
+  // entry in the computed transition-property list whose name is `opacity`
+  // or the catch-all `all` wins. Round 4 (lead 13:52Z): `transition: all
+  // <d>` and shorthand lists animate the fade without ever naming opacity,
+  // so a lookup that only matches "opacity" misses them.
+  function fadeTransitionOf(node: Locator): Promise<{ property: string; matched: string | null; hasFade: boolean; duration: string }> {
+    return node.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const props = style.transitionProperty.split(',').map((p) => p.trim());
+      const durations = style.transitionDuration.split(',').map((d) => d.trim());
+      let index = -1;
+      for (let i = 0; i < props.length; i += 1) {
+        const name = props[i]!.toLowerCase();
+        if (name === 'opacity' || name === 'all') index = i;
+      }
+      return {
+        property: props.join(','),
+        matched: index >= 0 ? props[index]!.toLowerCase() : null,
+        hasFade: index >= 0,
+        duration: index >= 0 ? durations[index] ?? '' : '',
+      };
+    });
+  }
+
   test.describe('reduced motion (US-7 AS-12)', () => {
-    test('the fade change has no opacity transition', async ({ page }) => {
+    test('under prefers-reduced-motion the fade change is instant (FR-025)', async ({ page }) => {
       // The repo's fixtures declare no `reducedMotion` context option, so the
       // setting is emulated at runtime (lead 12:55Z item 6).
       await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -512,25 +546,15 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
         await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
         const node = page.getByTestId(`team-node-${agents[1]!.id}`);
         await expect(node).toBeVisible();
-        const { property, present, duration } = await node.evaluate((el) => {
-          const style = getComputedStyle(el);
-          const props = style.transitionProperty.split(',').map((p) => p.trim());
-          const durations = style.transitionDuration.split(',').map((d) => d.trim());
-          const index = props.indexOf('opacity');
-          return {
-            property: props.join(','),
-            present: index >= 0,
-            duration: index >= 0 ? durations[index] ?? '' : '',
-          };
-        });
-        // FR-025 (CHECK round 2): a MISSING opacity entry is a failure here —
-        // `transition: all 150ms` animates opacity without naming it, and
-        // under reduced motion that must not pass.
-        expect(present, `US-7 AS-12: an opacity transition must exist by name (computed transition-property: ${property})`).toBe(true);
-        expect(
-          duration,
-          `US-7 AS-12: under prefers-reduced-motion the opacity change is instant (computed ${duration})`,
-        ).toBe('0s');
+        const { property, matched, hasFade, duration } = await fadeTransitionOf(node);
+        // FR-025 (round 4, lead 13:52Z): an instant change is a pass whether
+        // or not opacity is named — no fade entry at all, `transition: none`
+        // and 0s all pass; only a NON-ZERO fade fails.
+        if (hasFade) {
+          const seconds = Number.parseFloat(duration);
+          expect(Number.isNaN(seconds), `PREREQUISITE: a readable fade duration (matched ${matched}; computed transition-property: ${property})`).toBe(false);
+          expect(seconds, `US-7 AS-12: under prefers-reduced-motion the fade is instant (matched ${matched}, computed ${duration})`).toBe(0);
+        }
       } finally {
         await cleanup(wsId, agents);
       }
@@ -538,9 +562,10 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
   });
 
   test('with motion allowed the fade animation lasts at most 150 ms (FR-025)', async ({ page }) => {
-    // FR-025: "otherwise any animation MUST last at most 150 ms". No
-    // transition at all is instant and also satisfies the cap; an opacity
-    // entry longer than 0.15 s does not.
+    // FR-025: "otherwise any animation MUST last at most 150 ms". No fade
+    // entry at all is instant and also satisfies the cap; a fade entry —
+    // named `opacity` or the catch-all `all` — longer than 0.15 s does not
+    // (round 4, lead 13:52Z: `all <d>` and shorthand lists are caught too).
     test.setTimeout(120_000);
     const suffix = Date.now().toString(36);
     const agents = await seedAgents(
@@ -560,17 +585,11 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
       const node = page.getByTestId(`team-node-${agents[1]!.id}`);
       await expect(node).toBeVisible();
-      const { present, duration } = await node.evaluate((el) => {
-        const style = getComputedStyle(el);
-        const props = style.transitionProperty.split(',').map((p) => p.trim());
-        const durations = style.transitionDuration.split(',').map((d) => d.trim());
-        const index = props.indexOf('opacity');
-        return { present: index >= 0, duration: index >= 0 ? durations[index] ?? '' : '' };
-      });
-      if (present) {
+      const { property, matched, hasFade, duration } = await fadeTransitionOf(node);
+      if (hasFade) {
         const seconds = Number.parseFloat(duration);
-        expect(Number.isNaN(seconds), `PREREQUISITE: a readable opacity transition duration (saw ${JSON.stringify(duration)})`).toBe(false);
-        expect(seconds, `FR-025: the fade animation lasts at most 150 ms (computed ${duration})`).toBeLessThanOrEqual(0.15);
+        expect(Number.isNaN(seconds), `PREREQUISITE: a readable fade duration (matched ${matched}; computed transition-property: ${property})`).toBe(false);
+        expect(seconds, `FR-025: the fade animation lasts at most 150 ms (matched ${matched}, computed ${duration})`).toBeLessThanOrEqual(0.15);
       }
     } finally {
       await cleanup(wsId, agents);
