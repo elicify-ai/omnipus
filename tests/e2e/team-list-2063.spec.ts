@@ -174,13 +174,20 @@ const ROW1_AGENTS: SeedAgentSpec[] = [
   { key: 'mia', type: 'Main', role: 'general' },
   { key: 'jim', type: 'Main', role: 'writer' },
   { key: 'ada', type: 'Main', role: 'analyst' },
-  { key: 'noah', type: 'Main', role: 'planner' },
-  { key: 'liv', type: 'Main', role: 'reviewer' },
-  { key: 'sam', type: 'Main', role: 'scribe' },
+  // Round 11 (S1): planner/reviewer/scribe/runner/watcher are not curated
+  // role slugs — POST /api/v1/agents answers HTTP 400 "role must be one of
+  // the curated role slugs" (developer e2e log, green r7 line 119) and the
+  // whole serial US-9 block never ran. Slugs now come from
+  // contracts/components/schemas/AgentRole.yaml; names and kinds unchanged:
+  //   planner → project, reviewer → quality, scribe → writer,
+  //   runner → developer, watcher → analyst.
+  { key: 'noah', type: 'Main', role: 'project' },
+  { key: 'liv', type: 'Main', role: 'quality' },
+  { key: 'sam', type: 'Main', role: 'writer' },
   { key: 'ops', type: 'Subagent', role: 'itops' },
   { key: 'scout', type: 'Subagent', role: 'researcher' },
-  { key: 'rex', type: 'Subagent', role: 'runner' },
-  { key: 'zed', type: 'Subagent', role: 'watcher' },
+  { key: 'rex', type: 'Subagent', role: 'developer' },
+  { key: 'zed', type: 'Subagent', role: 'analyst' },
 ];
 const ROW1_LINES: [string, string][] = [
   ['mia', 'jim'],
@@ -244,7 +251,10 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     const model120 = `mock/${'segment-'.repeat(14)}abc`; // Dataset C row 3: a 120-char model id
     expect(model120.length, 'PREREQUISITE: the Dataset C row 3 model id is 120 characters').toBe(120);
     const agents = await seedAgents(
-      [{ key: 'long', type: 'Main', role: 'historian', name: row3Name, model: model120 }],
+      // Round 11 (S2): historian is not a curated slug (same HTTP 400 as S1);
+      // knowledge is the contract slug (AgentRole.yaml) — name and kind
+      // unchanged (Dataset C row 3's long name/model are what this row tests).
+      [{ key: 'long', type: 'Main', role: 'knowledge', name: row3Name, model: model120 }],
       suffix,
     );
     let wsId: string | undefined;
@@ -362,7 +372,13 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
   }
   async function measureColumns(page: Page): Promise<{ containerW: number; distinctLefts: number }> {
     return page.getByTestId('workspace-team-tab').evaluate((tab) => {
-      const cards = Array.from(tab.querySelectorAll('[data-testid^="team-card-"]'));
+      // Round 11 (T1): the bare [data-testid^="team-card-"] prefix also
+      // matched the cards' INNER ids (team-card-kind-, -model-, -workspaces-,
+      // -actions-) and inflated the distinct-left count (saw 3 / saw 6 in
+      // the developer's e2e logs). The card element is the direct child of
+      // the list item (TeamListView.tsx: li > Card), the inner ids live
+      // deeper, so selecting at the list-item level returns cards only.
+      const cards = Array.from(tab.querySelectorAll('li > [data-testid^="team-card-"]'));
       const grid = cards[0]?.closest('ul') ?? tab;
       const lefts = new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left)));
       return { containerW: (grid as HTMLElement).clientWidth, distinctLefts: lefts.size };
@@ -487,8 +503,20 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
       await openTeamPanel(page, wsId);
       await openGraphView(page);
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
+      // Round 11 (T3): a single immediate read caught the 150 ms fade
+      // mid-transition (0.70 in the developer's run) and flaked. Settle
+      // first — poll until the faded node's opacity reaches the band — then
+      // assert the band from settled reads. The oracle (matching node 1,
+      // faded band 0.30–0.50) is unchanged.
+      const jimNode = page.getByTestId(`team-node-${agents[1]!.id}`);
+      await expect
+        .poll(async () => Number(await jimNode.evaluate((el) => getComputedStyle(el).opacity)), {
+          timeout: 4000,
+          message: 'US-7 AS-2/3: the non-matching node settles into the fade band within the fade duration',
+        })
+        .toBeLessThanOrEqual(0.5);
       const miaOpacity = await page.getByTestId(`team-node-${agents[0]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
-      const jimOpacity = await page.getByTestId(`team-node-${agents[1]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
+      const jimOpacity = await jimNode.evaluate((el) => getComputedStyle(el).opacity);
       expect(Number(miaOpacity), 'US-7 AS-3: the matching node keeps opacity 1').toBe(1);
       const jim = Number(jimOpacity);
       expect(jim, 'US-7: the faded node is at most 0.50 (wireframe 0.35)').toBeLessThanOrEqual(0.5);
@@ -517,7 +545,11 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
         property: props.join(','),
         matched: index >= 0 ? props[index]!.toLowerCase() : null,
         hasFade: index >= 0,
-        duration: index >= 0 ? durations[index] ?? '' : '',
+        // Round 11 (T2): CSS repeats a SHORTER transition-duration list when
+        // the property list is longer, so duration i is durations[i mod n] —
+        // a direct durations[index] read returns '' (or the wrong entry)
+        // whenever the list is shorter than the property list.
+        duration: index >= 0 ? durations[index % durations.length] ?? '' : '',
       };
     });
   }
@@ -1178,13 +1210,21 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
         const res = await ctx.post('/api/v1/tasks', {
           data: {
             title: `Task ${i} (${suffix})`,
+            // Round 11 (S3): TaskCreateRequest (contracts/components/schemas/
+            // TaskCreateRequest.yaml) requires title, action (enum: llm) and
+            // workspace_id — without `action` the POST answers HTTP 400 and
+            // the whole Tasks-graph regression never seeded.
+            action: 'llm',
             workspace_id: wsId,
             surface: 'user',
             acceptance_criteria: ['The step is done.'],
             definition_of_done: ['The step is verified.'],
           },
         });
-        expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}`).toBe(true);
+        // Round 11 (S3): the response body goes into the failure message so
+        // the server's reason is on the page, not guessed.
+        const body = await res.text();
+        expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}: ${body}`).toBe(true);
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       const readPositions = async () =>
@@ -1405,5 +1445,45 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
     // matching oracle applies after pointer and focus have left (AS-7).
     test.setTimeout(120_000);
     await runDelegateFadeScenario(page, 'keyboard');
+  });
+
+  test('choosing a Delegate target creates the line and opens no editor (tester O-4)', async ({ page }) => {
+    // Round 11 (lead 20:16Z, CA ruling): the tester's O-4 and the validator's
+    // fresh STEP 2 reproduction both observed the source node's editor
+    // ("Edit Jim") opening as a SIDE EFFECT of choosing a Delegate target in
+    // the picker. RED on release b6431d36b9 — the editor opens there; on the
+    // fixed product the line is created and no editor exists. Oracles: the
+    // rendered edge testid for the new line becomes visible (onDelegate ran
+    // and the line renders), while no editor sheet — and no "Edit <name>"
+    // dialog — exists anywhere.
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(AGENTS, suffix);
+    const [mia, jim] = agents;
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-o4-no-editor-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 400);
+      await openTeamPanel(page, wsId);
+      await openGraphView(page);
+      await page.getByTestId(`team-node-${jim!.id}`).hover();
+      await page.getByTestId(`team-node-delegate-${jim!.id}`).click();
+      await page.getByTestId(`team-node-delegate-target-${jim!.id}-${mia!.id}`).click();
+      await expect(
+        page.getByTestId(`team-edge-${jim!.id}-${mia!.id}`),
+        'O-4: the delegation line is created from the picker choice',
+      ).toBeVisible();
+      await expect(
+        page.getByTestId('agent-profile-sheet'),
+        'O-4: no editor sheet may open when a Delegate target is chosen (release b6431d36b9 opens one — tester O-4, validator STEP 2)',
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole('heading', { name: `Edit ${jim!.name}` }),
+        `O-4: no "Edit ${jim!.name}" dialog may open when a Delegate target is chosen`,
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(wsId, agents);
+    }
   });
 });
