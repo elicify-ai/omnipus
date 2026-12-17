@@ -856,27 +856,24 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     }
   });
 
-  // ── Round 7 — mini-map vs zoom pill, the option-A oracle rewritten ──────
-  // CHECK-gpt F1/F2/W1 on cd7c3ab84a, all accepted (lead 17:58Z). The rule:
-  // the mini-map takes the room left (canvas.right − pill.right − gap); at
-  // least the product's minimum → drawn at that width, clear of the pill;
-  // below it → not drawn. Nothing comes from product code: the boundary,
-  // the gap and the minimum are MEASURED at runtime.
-  //   F1: no error is swallowed — presence is read with count() once the
-  //       panel is ready and asserted with toHaveCount(0)/toBeVisible; any
-  //       other failure fails the test.
-  //   W1: the dock-width override is installed once per page; every probe
-  //       asserts the measured canvas width before anything reads boxes.
-  //   F2: the drawn width must equal min(widest drawn, room left) within
-  //       2 px, the pill→mini-map gap must be identical (within 2 px) at
-  //       every shown probe, and the minimum is the smallest drawn width
-  //       observed; below it the room must be smaller than that minimum.
+  // ── Round 8 — mini-map vs zoom control, the SPEC-VALUE oracle ───────────
+  // The CA supplied the numbers the round-7 rows had to learn from their own
+  // rendering (CHECK-gpt F2a/F2b): commit 019da0a5b4 adds FR-032a and
+  // Dataset E rows 6-8. They come from the spec, so copying them is correct
+  // and nothing comes from product code:
+  //   width = min(200 px, room); room = canvas width − the zoom control's
+  //   right edge − 8 px gap − the zoom control's own left inset (the same
+  //   margin on the right); drawn only when that width is ≥ 132 px.
+  // The learned cap/gap/minimum logic of round 7 is REMOVED — a spec number
+  // is a strictly stronger oracle than anything sampled from the drawing.
+  //   F1 stays closed: presence is read with count() and asserted with
+  //   toHaveCount(0)/toBeVisible; no catch anywhere.
+  //   W1: one init script per page; after every resize the measured canvas
+  //   width is asserted — equal to the width computed for the row (± 1)
+  //   where a width was computed, within the probe's bound otherwise.
   const PANEL_MIN = 320; // Dataset C row 1: the panel minimum (spec, not code)
   interface Box { x: number; y: number; width: number; height: number }
   interface MiniMapSample { where: string; canvas: Box; pill: Box; minimap: Box }
-  let optionAGap: number | undefined;
-  let optionAMinDrawn: number | undefined;
-  let hiddenLayout: { where: string; dock: number | null } | undefined;
 
   async function installDockOverride(page: Page): Promise<void> {
     // W1: ONE init script per page — later probes only write the width into
@@ -905,6 +902,8 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
 
   async function openPhoneLayout(page: Page): Promise<void> {
     // Dataset C row 5: at a 390x844 phone the panel takes the full row.
+    // Callers must have booted the app origin first so this sessionStorage
+    // access cannot hit an opaque-origin SecurityError (CHECK r7 warning).
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => sessionStorage.removeItem('dock-width'));
     await page.reload();
@@ -912,24 +911,63 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     await openGraphView(page);
   }
 
-  // One probe: assert the measured canvas width (W1), then read presence
-  // without swallowing anything (F1) and measure the three boxes when shown.
-  async function probeAt(
-    page: Page,
-    where: string,
-    dock: number | null,
-    widestCanvasSoFar: number,
-  ): Promise<{ hidden: boolean; sample: MiniMapSample | null }> {
+  // FR-032a: room = canvas width − the zoom control's right edge − 8 px gap
+  // − the zoom control's own left inset; all lengths CSS px on the page,
+  // the pill measured relative to the canvas it lives in.
+  function roomOf(canvas: Box, pill: Box): number {
+    return canvas.width - (pill.x + pill.width - canvas.x) - 8 - (pill.x - canvas.x);
+  }
+
+  async function measureRoom(page: Page, where: string, probeWidth: number): Promise<{ canvas: Box; pill: Box; room: number }> {
     const canvas = await canvasRect(page);
-    const probeWidth = dock ?? 390;
     expect(
       canvas.width,
       `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
     ).toBeLessThanOrEqual(probeWidth);
+    const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
+    expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
+    return { canvas, pill: pill!, room: roomOf(canvas, pill!) };
+  }
+
+  // Solve the panel width for a target room from a measured probe, then
+  // re-measure and assert the canvas equals the computed width (W1). If the
+  // solved width falls below the panel minimum, clamp to the minimum: the
+  // row is observable only if the narrower layout's own zoom-control
+  // geometry still lands the room on target — otherwise it is declared
+  // OPEN for the CA with the measured numbers, never invented.
+  async function openAtRoom(page: Page, rowName: string, target: number): Promise<{ canvas: Box; pill: Box; room: number; where: string; dock: number }> {
+    await openAtDock(page, 520);
+    const probe = await measureRoom(page, `${rowName} probe (docked 520)`, 520);
+    const dock = Math.round(520 + (target - probe.room));
+    const computedCanvas = probe.canvas.width + (target - probe.room);
+    if (dock < PANEL_MIN) {
+      await openAtDock(page, PANEL_MIN);
+      const row = await measureRoom(page, `${rowName} (clamped to the ${PANEL_MIN} px panel minimum)`, PANEL_MIN);
+      if (Math.abs(row.room - target) > 1) {
+        expect(
+          false,
+          `OPEN for the CA (${rowName}): no supported layout reaches room = ${target} px — the solved panel width (${dock} px) is below the ${PANEL_MIN} px panel minimum, and the clamped minimum measures room ${row.room.toFixed(1)} px`,
+        ).toBe(true);
+      }
+      return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${PANEL_MIN} (panel minimum, clamped)`, dock: PANEL_MIN };
+    }
+    await openAtDock(page, dock);
+    const row = await measureRoom(page, `${rowName} (docked ${dock})`, dock);
+    expect(
+      Math.abs(row.canvas.width - computedCanvas),
+      `W1 (${rowName}): the measured canvas equals the computed width ± 1 px (measured ${row.canvas.width.toFixed(1)}, computed ${computedCanvas.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${dock}`, dock };
+  }
+
+  // One probe: assert the measured canvas width (W1), then read presence
+  // without swallowing anything (F1) and measure the three boxes when shown.
+  async function probeAt(page: Page, where: string, probeWidth: number): Promise<{ hidden: boolean; sample: MiniMapSample | null }> {
+    const canvas = await canvasRect(page);
     expect(
       canvas.width,
-      `PREREQUISITE (${where}): the canvas never widens as the layout narrows (${Math.round(canvas.width)} px after ${Math.round(widestCanvasSoFar)} px)`,
-    ).toBeLessThanOrEqual(widestCanvasSoFar);
+      `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
+    ).toBeLessThanOrEqual(probeWidth);
     const minimap = page.locator('.react-flow__minimap');
     const count = await minimap.count();
     if (count === 0) {
@@ -940,16 +978,16 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     const mm = await minimap.boundingBox();
     const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
     expect(mm, `PREREQUISITE (${where}): the mini-map box is measured`).not.toBeNull();
-    expect(pill, `PREREQUISITE (${where}): the zoom pill box is measured`).not.toBeNull();
+    expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
     const sample: MiniMapSample = { where, canvas, pill: pill!, minimap: mm! };
-    // Shown ⇒ clear of the pill, the pill centre is reachable, and the
+    // Shown ⇒ clear of the zoom control, its centre is reachable, and the
     // mini-map sits inside the canvas — live checks at the probe's layout.
     const overlap =
       sample.minimap.x < sample.pill.x + sample.pill.width &&
       sample.pill.x < sample.minimap.x + sample.minimap.width &&
       sample.minimap.y < sample.pill.y + sample.pill.height &&
       sample.pill.y < sample.minimap.y + sample.minimap.height;
-    expect(overlap, `option A (${where}): the mini-map and the zoom pill must not overlap`).toBe(false);
+    expect(overlap, `FR-032a (${where}): the mini-map and the zoom control must not overlap`).toBe(false);
     const centreHit = await page.evaluate(
       ({ x, y }) => {
         const el = document.elementFromPoint(x, y);
@@ -960,123 +998,95 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     );
     expect(
       centreHit,
-      `option A (${where}): elementFromPoint at the zoom pill centre must hit the pill (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
+      `FR-032a (${where}): elementFromPoint at the zoom control's centre must hit it (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
     ).toBe(true);
-    expect(inside(sample.canvas, sample.minimap), `option A (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
+    expect(inside(sample.canvas, sample.minimap), `FR-032a (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
     return { hidden: false, sample };
   }
 
-  test('the mini-map takes the room left: it shrinks with the canvas and stays clear of the zoom pill (CA 17:08Z option A)', async ({ page }) => {
-    test.setTimeout(300_000);
+  test('FR-032a cap: when the room exceeds 200 px the mini-map is drawn exactly 200 px wide', async ({ page }) => {
+    test.setTimeout(180_000);
     await installDockOverride(page);
-    const shown: MiniMapSample[] = [];
     await openAtDock(page, 520);
-    let probe = await probeAt(page, 'docked 520 (wide)', 520, Number.POSITIVE_INFINITY);
-    expect(probe.hidden, 'PREREQUISITE: the mini-map shows on a wide canvas (520 px dock)').toBe(false);
-    shown.push(probe.sample!);
-    const widestCanvas = probe.sample!.canvas.width;
-
-    // The hidden side is measured, never assumed (F2 c: no hard-coded
-    // "320 must be hidden"). Dockable widths first.
-    let hidden: { where: string; dock: number | null } | undefined;
-    await openAtDock(page, PANEL_MIN);
-    probe = await probeAt(page, 'docked 320 (panel minimum)', PANEL_MIN, widestCanvas);
-    if (probe.hidden) {
-      hidden = { where: 'docked 320 (panel minimum)', dock: PANEL_MIN };
-    } else {
-      shown.push(probe.sample!);
-      let lo = PANEL_MIN;
-      let hi = 520;
-      while (hi - lo > 1) {
-        const mid = Math.floor((lo + hi) / 2);
-        await openAtDock(page, mid);
-        probe = await probeAt(page, `docked ${mid}`, mid, widestCanvas);
-        if (probe.hidden) {
-          hidden = { where: `docked ${mid}`, dock: mid };
-          hi = mid;
-        } else {
-          shown.push(probe.sample!);
-          lo = mid;
-        }
-      }
-    }
-    // F2 c: if the mini-map is drawn at every dockable width, the next
-    // narrower layout the product supports is the phone layout (Dataset C
-    // row 5: 390x844, panel full-width). If even that shows it, the hidden
-    // side is unobservable — declared OPEN for the CA, never invented.
-    if (!hidden) {
-      await openPhoneLayout(page);
-      probe = await probeAt(page, 'phone 390x844, panel full-width', null, widestCanvas);
-      if (probe.hidden) {
-        hidden = { where: 'phone 390x844, panel full-width', dock: null };
-      } else {
-        shown.push(probe.sample!);
-        expect(
-          false,
-          'OPEN for the CA: no supported layout is narrow enough to hide the mini-map — the 320 px docked minimum and the 390x844 phone layout all show it, so the option-A hidden side is unobservable with the layouts that exist today',
-        ).toBe(true);
-      }
-    }
-    hiddenLayout = hidden;
-
-    // Derived rules over every shown sample (boxes were captured live).
-    const widest = shown.reduce((a, b) => (b.canvas.width > a.canvas.width ? b : a));
-    const narrowest = shown.reduce((a, b) => (b.canvas.width < a.canvas.width ? b : a));
-    optionAGap = narrowest.minimap.x - (narrowest.pill.x + narrowest.pill.width);
-    optionAMinDrawn = narrowest.minimap.width;
-    const maxSeen = widest.minimap.width;
-    for (const s of shown) {
-      const where = `${s.where} (canvas ${Math.round(s.canvas.width)} px, drawn ${Math.round(s.minimap.width)} px)`;
-      // a) the pill→mini-map gap is the same at every shown probe
-      const gapHere = s.minimap.x - (s.pill.x + s.pill.width);
-      expect(
-        Math.abs(gapHere - optionAGap),
-        `option A (${where}): the gap is constant (gap here ${gapHere.toFixed(1)} vs ${optionAGap.toFixed(1)} at the narrowest shown probe)`,
-      ).toBeLessThanOrEqual(2);
-      // a) the drawn width equals min(widest drawn, the room left)
-      const room = s.canvas.x + s.canvas.width - (s.pill.x + s.pill.width) - optionAGap;
-      const expectedWidth = Math.min(maxSeen, room);
-      expect(
-        Math.abs(s.minimap.width - expectedWidth),
-        `option A (${where}): the drawn width follows the room left (drawn ${s.minimap.width.toFixed(1)}, min(${maxSeen.toFixed(1)} widest, ${room.toFixed(1)} room) = ${expectedWidth.toFixed(1)})`,
-      ).toBeLessThanOrEqual(2);
-      // b) shown ⇒ the room left is at least the minimum drawn width
-      expect(
-        room,
-        `option A (${where}): the room left is at least the smallest drawn mini-map (${room.toFixed(1)} vs ${optionAMinDrawn!.toFixed(1)})`,
-      ).toBeGreaterThanOrEqual(optionAMinDrawn!);
-    }
+    const wide = await measureRoom(page, 'wide row (docked 520)', 520);
+    expect(wide.room, `PREREQUISITE: the room exceeds the 200 px cap (measured ${wide.room.toFixed(1)} px)`).toBeGreaterThan(200);
+    const { hidden, sample } = await probeAt(page, 'wide row (docked 520)', 520);
+    expect(hidden, 'FR-032a: the mini-map is drawn when the room exceeds the cap').toBe(false);
+    expect(
+      Math.abs(sample!.minimap.width - 200),
+      `FR-032a: the drawn width is the 200 px cap ± 1 px (measured ${sample!.minimap.width.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
   });
 
-  test('below the minimum the room left is too small and no mini-map is drawn (CA 17:08Z option A)', async ({ page }) => {
+  test('Dataset E row 6: at room 160 px the mini-map is drawn 160 px wide, clear of the zoom control (FR-032a)', async ({ page }) => {
     test.setTimeout(180_000);
+    await installDockOverride(page);
+    const row = await openAtRoom(page, 'row 6', 160);
     expect(
-      optionAMinDrawn !== undefined && hiddenLayout !== undefined,
-      'PREREQUISITE: row A measured the shown side and found the hidden layout (serial describe)',
-    ).toBe(true);
-    if (hiddenLayout!.dock !== null) {
-      await installDockOverride(page);
-      await openAtDock(page, hiddenLayout!.dock);
+      Math.abs(row.room - 160),
+      `Dataset E row 6 (${row.where}): room is 160 ± 1 px (measured ${row.room.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    const { hidden, sample } = await probeAt(page, `row 6, ${row.where}`, row.dock);
+    expect(hidden, `Dataset E row 6 (${row.where}): the mini-map is drawn at the 160 px room`).toBe(false);
+    expect(
+      Math.abs(sample!.minimap.width - 160),
+      `Dataset E row 6 (${row.where}): the drawn width is 160 ± 1 px — this is what catches a fixed-size mini-map (measured ${sample!.minimap.width.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+  });
+
+  test('Dataset E row 8: at room 132 to 133 px the mini-map is drawn at the room width (FR-032a)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await installDockOverride(page);
+    const row = await openAtRoom(page, 'row 8', 132.5);
+    expect(row.room, `Dataset E row 8 (${row.where}): room is at least 132 px (measured ${row.room.toFixed(1)})`).toBeGreaterThanOrEqual(132);
+    expect(row.room, `Dataset E row 8 (${row.where}): room is at most 133 px (measured ${row.room.toFixed(1)})`).toBeLessThanOrEqual(133);
+    const { hidden, sample } = await probeAt(page, `row 8, ${row.where}`, row.dock);
+    expect(hidden, `Dataset E row 8 (${row.where}): the mini-map is drawn at the floor`).toBe(false);
+    expect(
+      Math.abs(sample!.minimap.width - row.room),
+      `Dataset E row 8 (${row.where}): the drawn width equals the room ± 1 px (drawn ${sample!.minimap.width.toFixed(1)}, room ${row.room.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+  });
+
+  test('Dataset E row 7: at room 131 px or less no mini-map is drawn and Fit still works (FR-032a)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await installDockOverride(page); // boots the app origin before any storage access
+    await openAtDock(page, PANEL_MIN);
+    const dockedRoom = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
+    let where = '';
+    let room = dockedRoom.room;
+    if (room <= 131) {
+      where = `docked ${PANEL_MIN} (panel minimum)`;
     } else {
+      // The phone layout (Dataset C row 5) is the next narrower supported
+      // layout; the docked boot above established the origin, so the
+      // sessionStorage access below is safe (CHECK r7 phone-path warning).
       await openPhoneLayout(page);
+      const phoneRoom = await measureRoom(page, 'row 7 (phone 390x844, panel full-width)', 390);
+      room = phoneRoom.room;
+      if (room <= 131) where = 'phone 390x844, panel full-width';
     }
-    const canvas = await canvasRect(page);
-    const probeWidth = hiddenLayout!.dock ?? 390;
-    expect(
-      canvas.width,
-      `PREREQUISITE (${hiddenLayout!.where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
-    ).toBeLessThanOrEqual(probeWidth);
-    const pillBox = await page.getByTestId('zoomable-view-percent').boundingBox();
-    expect(pillBox, `PREREQUISITE (${hiddenLayout!.where}): the zoom pill box is measured`).not.toBeNull();
-    const room = canvas.x + canvas.width - (pillBox!.x + pillBox!.width) - optionAGap!;
-    expect(
-      room,
-      `option A (${hiddenLayout!.where}): the room left (${room.toFixed(1)} px) is smaller than the smallest drawn mini-map (${optionAMinDrawn!.toFixed(1)} px)`,
-    ).toBeLessThan(optionAMinDrawn!);
+    if (!where) {
+      expect(
+        false,
+        `OPEN for the CA (row 7): no supported layout reaches room ≤ 131 px — the ${PANEL_MIN} px panel minimum measures ${dockedRoom.room.toFixed(1)} px and the phone layout measures ${room.toFixed(1)} px; the below-floor side is unobservable with the layouts that exist today`,
+      ).toBe(true);
+    }
     await expect(
       page.locator('.react-flow__minimap'),
-      `option A (${hiddenLayout!.where}): no mini-map is drawn below the minimum`,
+      `Dataset E row 7 (${where}): no mini-map is drawn at or below the 132 px floor`,
     ).toHaveCount(0);
+    // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
+    await page.getByTestId('zoomable-view-percent').click();
+    await page.getByTestId('zoomable-view-menu-fit').click();
+    const frame = await canvasRect(page);
+    for (const a of agents) {
+      const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
+      expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
+      expect(inside(frame, box!), `Dataset E row 7 (${where}): Fit places ${a.key} inside the view`).toBe(true);
+    }
+    const percent = await readZoomPercent(page);
+    expect(percent, `Dataset E row 7 (${where}): Fit still shows the whole graph (zoom ≤ 110 %)`).toBeLessThanOrEqual(110);
   });
 });
 
