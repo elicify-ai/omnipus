@@ -21,7 +21,7 @@
 //   - a near-miss id (ws-1x vs ws-1) is never repaired: no entries request
 //     for the unknown id at all
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { act } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { LibraryWorkspaceNode, Workspace } from '@/lib/api'
@@ -1127,6 +1127,74 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       // second click, nothing re-opened it, and the intent never moves.
       expect(freshUi.getState().panelIntentRevision).toBeGreaterThan(revisionBeforeResolution)
       // No unhandled rejection escaped any step.
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  // ROW W-10 — added 17 Dec 2026, test author GLM. Closes CHECK delta 4
+  // OPEN-1 (reviews-teamc-2082/check-delta4-grok-2082-2026-12-17.md §7/§11):
+  // no library row read the exact sentence the failed-list docs bullet
+  // promises, so rewording the product message left W-7/W-8/W-9 green (they
+  // assert only the error node's test id and a Retry button). Oracle: the
+  // docs bullet itself (docs/library.md, "When the workspace list cannot
+  // load.") — the Library "opens showing **Could not load workspaces.** with
+  // **Retry** … and it shows no workspace's files", "not a message that the
+  // workspace does not exist". Setup is W-8's (the list fails before any
+  // click; retry:false, so the click is judged immediately), on W-9's
+  // known-id link (ws-2) — the first click a person makes on a link whose
+  // workspace cannot be checked. The node this row reads is the real product
+  // path (LibraryExplorer.tsx failed-list branch, `workspaceList.status ===
+  // 'error'`); the same words also sit in the test-only `allowWorkspaceRoot`
+  // branch, which this row never renders and never touches.
+  it('W-10: with the list already failed, the Library says exactly what the docs promise: "Could not load workspaces." with Retry, and the known link switches nothing', async () => {
+    // Files in two workspaces, so any workspace listing would be visible
+    // (the docs bullet: it "shows no workspace's files"), as W-8.
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) =>
+      workspaceId === 'ws-1' ? [fileEntry('website-only.md')] : [fileEntry('marketing-only.md')],
+    )
+    const { container } = renderFreshDockedLibrary()
+    // Positive control: the active workspace's file is listed before the failure.
+    await waitFor(() => expect(screen.getByText('website-only.md')).toBeInTheDocument())
+
+    // The list fails BEFORE any click (retry:false, as W-7/W-8/W-9).
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      // The link to the KNOWN other workspace (ws-2) is clicked once: its
+      // workspace cannot be checked against the failed list, so the Library
+      // opens with the list error and no files (docs bullet).
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+      })
+      const errorNode = await waitFor(() => screen.getByTestId('library-workspaces-error'))
+
+      // THE DOCS PROMISE (delta 4 OPEN-1): the error node says exactly
+      // "Could not load workspaces." — the sentence the bullet quotes,
+      // exactly once, no other wording in its place. This is the assertion
+      // the message-wording mutant dies on.
+      expect(errorNode).toHaveTextContent('Could not load workspaces.')
+      expect(sentenceCount(container, 'Could not load workspaces.')).toBe(1)
+      // …with a button named Retry inside that same error node (the bullet's
+      // "with **Retry**")…
+      expect(within(errorNode).getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      // …never the not-found sentence (the bullet: "not a message that the
+      // workspace does not exist" — a failed list cannot judge existence)…
+      expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
+      // …the active workspace stays (US-7 AS-1 / ruling A: a failed list
+      // switches nothing)…
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      // …and no workspace's files: neither ws-2's (the link's) nor ws-1's
+      // (the active one's).
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(container.textContent).not.toContain('website-only.md')
+      // No unhandled rejection escaped the click.
       expect(unhandled).toEqual([])
     } finally {
       process.off('unhandledRejection', onUnhandled)
