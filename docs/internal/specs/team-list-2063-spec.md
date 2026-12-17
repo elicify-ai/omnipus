@@ -898,6 +898,9 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | 3 | 390 px phone with touch, Dataset E row 1's team | phone | zoom ≥ 80 % | Phone opens at 80 % or more | ≈ 21 % today |
 | 4 | Fit after row 1's opening | below floor by choice | all nodes in view; zoom < 80 % allowed | Fit shows the whole graph below 80 % | Fit keeps the true fit |
 | 5 | panel 320 px, Graph toolbar | hint line, narrowest | hint text whole, wrapped | The hint line wraps | — |
+| 6 | a panel width where room (FR-032a) is 160 px | mini-map shrinks | mini-map drawn, width 160 ± 1 px, not overlapping the zoom control, zoom control centre clickable | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; catches a fixed-size mini-map |
+| 7 | a canvas where room (FR-032a) is 131 px or less | below the 132 px floor | no mini-map drawn; Fit and dragging work | Fit shows the whole graph below 80 % | CA 19:20Z, testability; reach it with the narrowest supported layout |
+| 8 | a canvas where room (FR-032a) is 132 to 133 px | at the floor | mini-map drawn, width = room ± 1 px (at least 132) | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; the floor is inclusive |
 | 6 | Tasks graph, 50 tasks | regression | zoom ≥ 80 %; top-left card whole; positions unchanged | The task graph opens as before | unchanged code |
 | 7 | Same setup as row 1 | layout wrap | picture width at opening zoom ≤ canvas width; conversation agents and Verifier in rows above workers; same 6 lines | A wide team is arranged in rows that fit the panel width | today: one wide top-down picture needing sideways drag |
 
@@ -954,6 +957,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 - **FR-030**: The Team graph's opening view MUST use a zoom of at least 80 % and at most 110 %; when the whole graph fits within that range, it MUST open showing the whole graph.
 - **FR-031**: When the graph is larger than the frame at the opening zoom, the opening view MUST start at the graph's top-left so the first node is whole (CA-5 resolved).
 - **FR-032**: Fit (zoom menu, key 0) MUST still show the whole graph even when that needs less than 80 %; manual zoom range, mini-map and dragging MUST work as today.
+- **FR-032a** (CA 19:20Z, testability): The Team graph mini-map MUST NOT overlap the zoom control. Its width MUST be min(200 px, room), where room = canvas width minus the zoom control’s right edge minus an 8 px gap minus the zoom control’s own left inset (the same margin on the right); its height keeps today’s 3:4 shape. When that width is under 132 px (three 44 px touch targets), no mini-map is drawn; Fit and dragging still work. All lengths are CSS px measured in the page.
 - **FR-033**: The Graph toolbar's hint line MUST wrap, not be cut off, at every panel width from 320 px.
 - **FR-034**: The Tasks graph's opening behaviour, its layout and the shared zoom control MUST NOT change.
 - **FR-035**: When the Team graph opens and the team's usual top-down picture is wider than the canvas at the opening zoom, the nodes MUST be arranged in rows that fit the canvas width (Machine-Verifiable "Layout wrap"), with conversation agents and the Verifier in rows above workers and every delegation line joining the same two agents; a picture that already fits MUST keep today's arrangement; resizing the panel afterwards MUST NOT re-arrange nodes.
@@ -1022,6 +1026,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | FR-030 | US-9 | A wide team opens at 80 % or more; A small team opens fitted; Phone opens at 80 % or more; Dataset E | test 11 | DOC-005 |
 | FR-031 | US-9 | The opening view starts at the top-left | test 12 | DOC-005 |
 | FR-032 | US-9 | Dragging the canvas reaches the other nodes; Fit shows the whole graph below 80 % | tests 11, 12 | DOC-005 |
+| FR-032a | US-9 | Dragging the canvas reaches the other nodes; Dataset E rows 6 to 8 | browser spec mini-map rows | DOC-005 (no new user text: the mini-map only hides when too narrow) |
 | FR-033 | US-9 | The hint line wraps at the narrowest panel | test 12 | none — layout only |
 | FR-034 | US-9 | The task graph opens as before | test 13 | none — unchanged behaviour |
 | FR-035 | US-9 | A wide team is arranged in rows that fit the panel width; Dataset E row 7 | tests 12, 12a | DOC-005 |
