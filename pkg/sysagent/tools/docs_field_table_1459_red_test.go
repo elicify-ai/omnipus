@@ -7,6 +7,14 @@ package systools_test
 // names in contract order at 95d7c6e7ae) and is never read from
 // AgentFieldNames; the check proves TABLE COVERAGE only — content is test 54,
 // the docs-verifier's job (lane D), not written by lane C.
+//
+// Status: RED in round 0 (round-0 report row 37: the docs field table covered
+// 8 of the 38 held names) and RED in the round-1 narrow run — the pending
+// docs/agents.md table extension IS the failure this test exists to catch
+// (BDD-18). It is neither a guard nor counted as RED proof for a production
+// change; the matching docs update lands in the same change as the
+// implementation (user-facing docs rule). The CA-approved name-list
+// correction from round 0 (one of the two protected round-0 edits) stays.
 import (
 	"bufio"
 	"os"

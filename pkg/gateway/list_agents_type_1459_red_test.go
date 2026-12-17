@@ -7,24 +7,30 @@ package gateway
 // The tests drive the WIRED list_agents tool (the loop_wire.go registration)
 // through a real agent instance's registry in the t5 harness — not a
 // re-implementation of the closure.
+//
+// Round 1 notes: rows are decoded RAW (map[string]any), never into a fixed
+// three-field struct — a struct decode would silently drop an extra key and
+// make the keys-only test unable to fail. Test 31 carries an instrument
+// control: the extra-key checker is first shown to catch a deliberately
+// poisoned row, then run on every real row. The zero-roster cell of BDD-25
+// (D-5 rows 3 and 5, "[] never null") is reachable: the harness retains one
+// wired instance, AgentRegistry.RemoveAgent empties the live roster, and the
+// retained closure runs against the empty registry — the RAW output must be
+// exactly "[]".
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sort"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type listRow struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Type string `json:"type"`
-}
 
 // listHarness seeds the entity store, re-reads the roster into a config the
 // way boot does (populateAgentsListFromEntityStoreStrict), and builds a REAL
@@ -59,7 +65,20 @@ func newListHarness(t *testing.T, seed func(t *testing.T, home string)) *listHar
 	return &listHarness{loop: al, homePath: home}
 }
 
-func listThroughWiredTool(t *testing.T, h *listHarness) []listRow {
+// listThroughWiredTool drives the wired list_agents closure on a real roster
+// instance and returns the RAW decoded rows: map[string]any per row, so any
+// extra key the closure emits is visible to the assertions.
+func listThroughWiredTool(t *testing.T, h *listHarness) []map[string]any {
+	t.Helper()
+	res := listRawOutput(t, h)
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(res), &rows), "list_agents returns a JSON array of rows: %s", res)
+	return rows
+}
+
+// listRawOutput runs the wired list_agents on a real roster instance and
+// returns the output string exactly as produced.
+func listRawOutput(t *testing.T, h *listHarness) string {
 	t.Helper()
 	reg := h.loop.GetRegistry()
 	require.NotNil(t, reg, "the loop registry holds the wired instances")
@@ -76,21 +95,26 @@ func listThroughWiredTool(t *testing.T, h *listHarness) []listRow {
 			lastErr = res.ForLLM
 			continue
 		}
-		var rows []listRow
-		require.NoError(t, json.Unmarshal([]byte(res.ForLLM), &rows), "list_agents returns a JSON array of rows: %s", res.ForLLM)
-		return rows
+		return res.ForLLM
 	}
 	t.Fatalf("no wired list_agents found on the roster (last error: %s)", lastErr)
-	return nil
+	return ""
 }
 
-func listRowMap(t *testing.T, row listRow) map[string]any {
-	t.Helper()
-	body, err := json.Marshal(row)
-	require.NoError(t, err)
-	var m map[string]any
-	require.NoError(t, json.Unmarshal(body, &m))
-	return m
+// listExtraKeys reports a row's keys that the chosen Q5 option (A: id, name,
+// type) does not allow, sorted. It is the test's instrument for the
+// keys-only oracle, and test 31 first proves the instrument catches a
+// poisoned row before trusting it on real rows.
+func listExtraKeys(row map[string]any) []string {
+	allowed := map[string]bool{"id": true, "name": true, "type": true}
+	var out []string
+	for k := range row {
+		if !allowed[k] {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func seedAgentsForList(t *testing.T, home string) {
@@ -111,11 +135,11 @@ func seedAgentsForList(t *testing.T, home string) {
 	a("l-judge", "List Judge", config.AgentTypeSystem, false)
 }
 
-func findRow(t *testing.T, rows []listRow, id string) *listRow {
+func findRow(t *testing.T, rows []map[string]any, id string) map[string]any {
 	t.Helper()
-	for i := range rows {
-		if rows[i].ID == id {
-			return &rows[i]
+	for _, row := range rows {
+		if row["id"] == id {
+			return row
 		}
 	}
 	return nil
@@ -131,7 +155,7 @@ func TestListAgents_RealType(t *testing.T) {
 		if row == nil {
 			t.Fatalf("BLOCKED: list_agents has no row for %s — the seeded agent is missing from the roster", id)
 		}
-		assert.Equal(t, want, row.Type, "%s must carry its real type, never \"custom\"", id)
+		assert.Equal(t, want, row["type"], "%s must carry its real type, never \"custom\"", id)
 	}
 }
 
@@ -145,46 +169,94 @@ func TestListAgents_SystemAgentExcluded(t *testing.T) {
 func TestListAgents_RowKeysOnly(t *testing.T) {
 	// Spec test 31 (BDD-17, FR-012/FR-022): with Q5 = A each row carries only
 	// id, name and type — no soul, tools, executor, description or model data.
+	// Instrument control first: the extra-key checker is proven able to see
+	// the failure mode (an extra key on a row) before it is trusted on the
+	// real rows.
+	poisoned := map[string]any{"id": "x", "name": "y", "type": "z", "soul": "the leak Q5 forbids"}
+	assert.Equal(t, []string{"soul"}, listExtraKeys(poisoned),
+		"instrument control: the checker reports an extra key on a poisoned row")
+
 	h := newListHarness(t, seedAgentsForList)
 	rows := listThroughWiredTool(t, h)
 	require.NotEmpty(t, rows)
 	for _, row := range rows {
-		keys := listRowMap(t, row)
-		assert.ElementsMatch(t, []string{"id", "name", "type"}, keysOf(keys),
-			"row %s: Q5 A allows exactly id, name, type", row.ID)
+		id, _ := row["id"].(string)
+		assert.Empty(t, listExtraKeys(row), "row %s: Q5 A allows exactly id, name, type — any extra key fails", id)
+		for _, want := range []string{"id", "name", "type"} {
+			assert.Contains(t, row, want, "row %s: the allowed key %s is present", id, want)
+		}
 	}
 }
 
-func keysOf(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
+func TestListAgents_FiftyAgents_KeysStillLimited(t *testing.T) {
+	// Spec test 31 / D-5 row 4 (BDD-17): 50 agents — every row still carries
+	// only the Q5 A keys, and the listed count is exactly 50.
+	h := newListHarness(t, func(t *testing.T, home string) {
+		t.Helper()
+		s := agentstore.New(home)
+		for i := 0; i < 50; i++ {
+			id := fmt.Sprintf("l-bulk-%02d", i)
+			cfg := config.AgentConfig{ID: id, Name: "Bulk " + fmt.Sprint(i), Type: config.AgentTypeCustom}
+			_, err := s.CreateState(id, &cfg, "")
+			require.NoError(t, err, "seed %s", id)
+		}
+	})
+	rows := listThroughWiredTool(t, h)
+	require.Len(t, rows, 50, "all 50 seeded agents are listed (D-5 row 4)")
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		assert.Empty(t, listExtraKeys(row), "row %s: keys stay limited at 50 agents (D-5 row 4)", id)
 	}
-	return out
 }
 
 func TestListAgents_EmptyAndCore(t *testing.T) {
 	// Spec test 50 (BDD-25, FR-022): a built-in core agent lists as "core",
-	// and the type translation covers all four types.
-	// The empty-roster half of BDD-25 ([] never null from a nil slice at the
-	// wiring site) is structurally unreachable through this harness: the
-	// wiring closure is a function literal registered per agent instance, so
-	// an empty roster leaves no instance to carry the tool. Reported OPEN for
-	// lane A (expose the conversion, e.g. a named lister or the REST list).
+	// and the type translation covers all four types. The zero-roster half of
+	// BDD-25 is TestListAgents_ZeroRoster_EmptyArray below.
 	h := newListHarness(t, seedAgentsForList)
 	rows := listThroughWiredTool(t, h)
 	row := findRow(t, rows, "l-core")
 	if row == nil {
 		t.Fatal("BLOCKED: no row for the seeded core agent")
 	}
-	assert.Equal(t, "core", row.Type, "the built-in core type is listed as core")
+	assert.Equal(t, "core", row["type"], "the built-in core type is listed as core")
 	seen := map[string]bool{}
 	for _, r := range rows {
-		seen[r.Type] = true
+		typ, _ := r["type"].(string)
+		seen[typ] = true
 	}
 	for _, want := range []string{"Main", "Subagent", "subagent_3p", "core"} {
 		assert.Contains(t, seen, want, "type translation covers %s (SC-005: 4 distinct types)", want)
 	}
+}
+
+func TestListAgents_ZeroRoster_EmptyArray(t *testing.T) {
+	// Spec test 50 / D-5 rows 3 and 5 (BDD-25, FR-022): with the live roster
+	// emptied, the wired list_agents closure returns the exact JSON array
+	// "[]" — never "null" from a marshalled nil slice. The closure is the
+	// production one: the harness retains a real wired instance,
+	// AgentRegistry.RemoveAgent empties the live roster, and the retained
+	// instance's Tools run against the emptied registry.
+	h := newListHarness(t, seedAgentsForList)
+	reg := h.loop.GetRegistry()
+	require.NotNil(t, reg, "the loop registry holds the wired instances")
+	ids := reg.ListAgentIDs()
+	require.NotEmpty(t, ids, "fixture: the roster is populated before emptying")
+	var retained *agent.AgentInstance
+	for _, id := range ids {
+		if inst, ok := reg.GetAgent(id); ok && inst != nil && inst.Tools != nil && retained == nil {
+			retained = inst
+		}
+	}
+	require.NotNil(t, retained, "fixture: a wired instance with tools is retained")
+	for _, id := range ids {
+		reg.RemoveAgent(id)
+	}
+	require.Empty(t, reg.ListAgentIDs(), "fixture: the live roster is empty")
+	res := retained.Tools.Execute(context.Background(), "list_agents", nil)
+	require.False(t, res.IsError, "the empty roster still lists (never an error): %s", res.ForLLM)
+	assert.Equal(t, "[]", res.ForLLM,
+		"D-5 rows 3+5: zero agents serialize as the exact JSON array [] — a marshalled nil slice would print null")
 }
 
 func TestListAgents_Q5OptionKeys(t *testing.T) {
@@ -195,7 +267,7 @@ func TestListAgents_Q5OptionKeys(t *testing.T) {
 	rows := listThroughWiredTool(t, h)
 	require.NotEmpty(t, rows)
 	for _, row := range rows {
-		m := listRowMap(t, row)
+		m := row
 		assert.NotContains(t, m, "description_summary", "Q5 B was not chosen")
 		assert.NotContains(t, m, "model", "Q5 C was not chosen")
 		assert.NotContains(t, m, "soul", "the list stays light (founder rule)")

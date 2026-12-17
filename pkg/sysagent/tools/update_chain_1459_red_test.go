@@ -2,19 +2,25 @@ package systools_test
 
 // RED tests for epic #1459 lane C: the update_agent read-back chain.
 // Spec: docs/internal/specs/agent-definition-read-1459-spec.md section 9 tests
-// 13, 14, 15, 36, 43, 44; FR-006, FR-007, FR-008; dataset D-3 + D-3a; BDD-10,
-// BDD-11, BDD-12, BDD-22, BDD-24 row 7 of D-3. Every expected value is written
-// in this file from D-3/D-3a, never read off the output.
+// 13, 14, 36; FR-006, FR-007, FR-008; dataset D-3 + D-3a; BDD-10, BDD-11,
+// BDD-12, BDD-22. Every expected value is written in this file from D-3/D-3a,
+// never read off the output.
 //
-// D-3a fixture note (oracle conflict, recorded): D-3a expects
-// accepts_images:false for the (openai,m1) row and true for (anthropic,m1)
-// with the SAME slug m1. The embedded provider catalogue (see report) lists no
-// model id under both anthropic and openai, so one slug cannot be
-// image-capable on one and known-and-not-capable on the other. This fixture
-// picks m1 = an anthropic catalogue model with image input (satisfying the
-// (anthropic,m1) true cell, used by D-3 rows 1, 2, 5 and the before-state)
-// and asserts the (openai,m1) cell the fixture can produce (null: unknown,
-// no catalogue entry under openai). The conflict is reported to the lead.
+// D-3a's catalogue membership is a fixture fact the spec states (D-3 header):
+// anthropic offers m1; openai offers m1 AND m2; openrouter offers m3 as a
+// configured model with no catalogue model entry; m4 is offered by no provider
+// on purpose. The embedded catalogue cannot produce those cells, so
+// d3Deps installs a spec-controlled catalogue (providers.SetCatalog with
+// catalog.NewCatalog, the tlInstallEffortCatalog precedent) whose membership
+// is exactly D-3a's, restored by t.Cleanup. That makes (openai,m1)
+// known-and-text-only (accepts_images:false, the D-3a cell) and
+// (anthropic,m1) image-capable (true) with the same slug — no conflict.
+//
+// Spec tests 15, 43 and 44 (the chain read-back failure, the partial
+// envelope and the interleaved-change rows) live in
+// update_chain_readback_1459_red_test.go behind the chainreadback1459 build
+// tag, because they are written against the readAgentChainBack hook the
+// backend owner adds; see that file's header.
 import (
 	"context"
 	"encoding/json"
@@ -24,6 +30,8 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
@@ -32,23 +40,62 @@ import (
 )
 
 const (
-	d3M1 = "claude-fable-5" // anthropic catalogue model with image input
-	d3M2 = "gpt-3.5-turbo"  // openai catalogue model, text-only
-	d3M3 = "or3-unknown"    // openrouter configured row, no catalogue entry
-	d3M4 = "no-such-m4"     // offered by no provider on purpose
+	d3M1 = "claude-fable-5" // D-3a "m1": catalogue model under anthropic (image) and openai (text-only)
+	d3M2 = "gpt-3.5-turbo"  // D-3a "m2": catalogue model under openai, text-only
+	d3M3 = "or3-unknown"    // D-3a "m3": openrouter configured offering, no catalogue model entry
+	d3M4 = "no-such-m4"     // D-3a "m4": offered by no provider on purpose
 )
 
 func d3Row(provider, model string, models ...string) *config.ModelConfig {
 	return &config.ModelConfig{Provider: provider, Model: model, Models: models}
 }
 
-// d3Deps mirrors tlPersistentDeps's persistence and tool-catalog wiring but
-// keeps the EMBEDDED provider catalogue: D-3a's accepts_images facts are
-// catalogue facts (claude-fable-5 image input on anthropic, gpt-3.5-turbo
-// text-only on openai), so the effort fixture's one-provider catalogue swap
-// (tlInstallEffortCatalog inside tlPersistentDeps) must not apply here.
+// d3InstallCatalog installs the D-3a catalogue: exactly the membership the
+// spec's D-3 header states, with m1 image-capable on anthropic and text-only
+// on openai. Restored by t.Cleanup.
+func d3InstallCatalog(t *testing.T) {
+	t.Helper()
+	model := func(id string, image bool, levels ...string) map[string]any {
+		mods := []string{"text"}
+		if image {
+			mods = append(mods, "image")
+		}
+		m := map[string]any{"id": id, "name": id, "context_window": 200000, "max_output_tokens": 8192,
+			"input_modalities": mods, "tool_call": true, "status": "active"}
+		// D-3 row 5 requires reasoning_effort "high" to be accepted for the
+		// primary pair, so the fixture publishes those levels on anthropic's
+		// m1 (the catalogue's effort source, effort-levels FR-049).
+		if len(levels) > 0 {
+			m["reasoning"] = map[string]any{"levels": levels, "switch": false}
+		}
+		return m
+	}
+	raw, err := json.Marshal(map[string]any{
+		"schema_version": "2.0.0", "version": "v2026.12.17.3", "updated_at": "2026-12-17T00:00:00Z", "source": "test-d3",
+		"default_resize_limits": map[string]any{"long_edge_px": 2048, "max_bytes": 10485760},
+		"providers": []any{
+			map[string]any{"id": "anthropic", "name": "Anthropic", "company": "Anthropic", "api": "https://d3.invalid/anthropic",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d3.invalid/anthropic"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{model(d3M1, true, "low", "high")}},
+			map[string]any{"id": "openai", "name": "OpenAI", "company": "OpenAI", "api": "https://d3.invalid/openai",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d3.invalid/openai"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{model(d3M1, false), model(d3M2, false)}},
+			map[string]any{"id": "openrouter", "name": "OpenRouter", "company": "OpenRouter", "api": "https://d3.invalid/openrouter",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d3.invalid/openrouter"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{}},
+		},
+	})
+	require.NoError(t, err)
+	cat, err := catalog.NewCatalog(raw)
+	require.NoError(t, err)
+	old := providers.ProviderCatalog()
+	providers.SetCatalog(cat)
+	t.Cleanup(func() { providers.SetCatalog(old) })
+}
+
 func d3Deps(t *testing.T) (*systools.Deps, *config.Config) {
 	t.Helper()
+	d3InstallCatalog(t)
 	deps, cfg := newTestDeps(t)
 	deps.UpdateConfigLocked = cfgfile.UpdateLocked(deps.ConfigPath, deps.GetCfg)
 	metadata := append(systools.AllTools(deps), tools.GeneralBuiltinMetadata()...)
@@ -60,8 +107,8 @@ func d3Deps(t *testing.T) (*systools.Deps, *config.Config) {
 }
 
 // d3Fixture is the D-3 before-state: agent Jim at revision r1, pin anthropic +
-// d3M1, fallback [openai/d3M2], providers anthropic, openai (the default) and
-// openrouter configured.
+// d3M1, fallback [openai/d3M2], no stored effort; providers anthropic, openai
+// (the default) and openrouter configured, with the D-3a catalogue installed.
 func d3Fixture(t *testing.T) (*systools.Deps, *agentstore.Store, string) {
 	t.Helper()
 	d, cfg := d3Deps(t)
@@ -80,7 +127,9 @@ func d3Fixture(t *testing.T) (*systools.Deps, *agentstore.Store, string) {
 	return d, s, st.Revision
 }
 
-// d3RowWant is one expected chain row's facts (D-3a).
+// d3RowWant is one expected chain row's facts (D-3a). providerConfigured is
+// asserted for every row: D-3a states every resulting row is
+// provider_configured: true.
 type d3RowWant struct {
 	provider string
 	model    string
@@ -101,6 +150,8 @@ func d3AssertChain(t *testing.T, what string, raw any, want []d3RowWant) {
 		require.True(t, isMap, "%s row %d is an object", what, i)
 		assert.Equal(t, w.provider, row["provider"], "%s row %d: provider", what, i)
 		assert.Equal(t, w.model, row["model"], "%s row %d: model", what, i)
+		// D-3a header: every resulting row is provider_configured: true.
+		assert.Equal(t, true, row["provider_configured"], "%s row %d: provider_configured (D-3a)", what, i)
 		assert.Equal(t, w.offered, row["model_offered"], "%s row %d: model_offered (D-3a)", what, i)
 		if w.images == nil {
 			assert.Nil(t, row["accepts_images"], "%s row %d: accepts_images unknown (D-3a)", what, i)
@@ -115,12 +166,13 @@ func d3AssertChain(t *testing.T, what string, raw any, want []d3RowWant) {
 // d3 facts, written from D-3a row by row (never derived from the output).
 var (
 	d3AnthM1   = d3RowWant{provider: "anthropic", model: d3M1, offered: true, images: d3Bool(true)}
-	d3OpenM1   = d3RowWant{provider: "openai", model: d3M1, offered: true, images: nil, warn: true} // D-3a false-cell conflict: see file comment
+	d3OpenM1   = d3RowWant{provider: "openai", model: d3M1, offered: true, images: d3Bool(false), warn: true} // D-3a: known text-only; warning present (ambiguity resolved to the default)
 	d3OpenM2   = d3RowWant{provider: "openai", model: d3M2, offered: true, images: d3Bool(false)}
 	d3OrM3     = d3RowWant{provider: "openrouter", model: d3M3, offered: true, images: nil}
 	d3AnthM4   = d3RowWant{provider: "anthropic", model: d3M4, offered: false, images: nil, warn: true}
 	d3Before1  = []d3RowWant{d3AnthM1, d3OpenM2}
 	d3Row1Want = []d3RowWant{d3AnthM1, d3OpenM2, d3OrM3}
+	d3Row2Want = []d3RowWant{d3AnthM1}
 	d3Row3Want = []d3RowWant{d3OpenM1, d3OpenM2}
 	d3Row4Want = []d3RowWant{d3AnthM4, d3OpenM2}
 )
@@ -141,10 +193,13 @@ func d3ReplyMap(t *testing.T, r *tools.ToolResult) map[string]any {
 	return out
 }
 
-// d3RunRow runs one D-3 model-related update row: asserts the reply against
-// D-3/D-3a, the saved values, the revision relationship, and only then the
-// equality of reply chain and a following get chain.
-func d3RunRow(t *testing.T, args map[string]any, saved func(t *testing.T, s *agentstore.Store), want []d3RowWant) {
+// d3RunRow runs one D-3 model-related update row: asserts the reply revision
+// against r1, the saved values, the reply chain against D-3/D-3a, then the
+// following get's revision and chain independently, and only then the
+// equality of reply chain and get chain. after, when non-nil, asserts
+// additional reply/get facts (e.g. D-3 row 5's effort) on both reads.
+func d3RunRow(t *testing.T, args map[string]any, saved func(t *testing.T, s *agentstore.Store), want []d3RowWant, after func(t *testing.T, reply, get map[string]any)) {
+	t.Helper()
 	d, s, r1 := d3Fixture(t)
 	r := d3ExecUpdate(t, d, r1, args)
 	require.False(t, r.IsError, "D-3 update must succeed: %s", r.ForLLM)
@@ -168,6 +223,9 @@ func d3RunRow(t *testing.T, args map[string]any, saved func(t *testing.T, s *age
 	require.Equal(t, newRev, getRev, "the following get reads the saved revision r2")
 	d3AssertChain(t, "get", get["model_chain"], want)
 
+	if after != nil {
+		after(t, reply, get)
+	}
 	replyJSON, _ := json.Marshal(reply["model_chain"])
 	getJSON, _ := json.Marshal(get["model_chain"])
 	assert.JSONEq(t, string(getJSON), string(replyJSON), "with no intervening change the reply chain equals the get chain")
@@ -188,49 +246,53 @@ func TestUpdateAgent_ModelChange_ReturnsChain(t *testing.T) {
 			assert.Equal(t, config.FallbackModelSlice{
 				{Provider: "openai", Model: d3M2}, {Provider: "openrouter", Model: d3M3},
 			}, st.Agent.FallbackModels, "fallbacks saved exactly as updated, in order")
-		}, d3Row1Want)
+		}, d3Row1Want, nil)
 	})
 	t.Run("row2 clear fallbacks", func(t *testing.T) {
+		// D-3 row 2: fallbacks cleared — the chain is the primary pair only.
 		d3RunRow(t, map[string]any{"fallback_models": []any{}}, func(t *testing.T, s *agentstore.Store) {
 			st, err := s.ReadState("d3worker")
 			require.NoError(t, err)
 			assert.Empty(t, st.Agent.FallbackModels, "fallbacks cleared")
-		}, d3Before1)
+		}, d3Row2Want, nil)
 	})
 	t.Run("row3 clear provider pin", func(t *testing.T) {
-		// provider "" clears the pin; two providers offer m1, so the default
-		// provider (openai) is the runtime pick and the primary row carries a
-		// warning that names no secret (BDD-28, section 4, D-3 row 3).
+		// D-3 row 3: provider "" clears the pin; two providers offer m1, so
+		// the default provider (openai) is the runtime pick and the primary
+		// row carries D-3a's warning (BDD-28, section 4).
 		d3RunRow(t, map[string]any{"provider": ""}, func(t *testing.T, s *agentstore.Store) {
 			st, err := s.ReadState("d3worker")
 			require.NoError(t, err)
 			require.NotNil(t, st.Agent.Model)
 			assert.Equal(t, "", st.Agent.Model.Provider, "pin cleared")
 			assert.Equal(t, d3M1, st.Agent.Model.Primary, "model kept")
-		}, d3Row3Want)
+		}, d3Row3Want, nil)
 	})
 	t.Run("row4 model to m4", func(t *testing.T) {
+		// D-3 row 4: (anthropic,m4) is known-unoffered — a stale availability
+		// fact (model_offered:true retained from the previous state) fails.
 		d3RunRow(t, map[string]any{"model": d3M4}, func(t *testing.T, s *agentstore.Store) {
 			st, err := s.ReadState("d3worker")
 			require.NoError(t, err)
 			require.NotNil(t, st.Agent.Model)
 			assert.Equal(t, d3M4, st.Agent.Model.Primary, "model saved")
 			assert.Equal(t, "anthropic", st.Agent.Model.Provider, "pin and fallbacks unchanged")
-		}, d3Row4Want)
+		}, d3Row4Want, nil)
 	})
 	t.Run("row5 effort high", func(t *testing.T) {
-		d, s, r1 := d3Fixture(t)
-		r := d3ExecUpdate(t, d, r1, map[string]any{"reasoning_effort": "high"})
-		require.False(t, r.IsError, "%s", r.ForLLM)
-		reply := d3ReplyMap(t, r)
-		assert.Equal(t, "high", reply["reasoning_effort"], "D-3 row 5: effort high in the reply")
-		st, err := s.ReadState("d3worker")
-		require.NoError(t, err)
-		assert.Equal(t, "high", st.Agent.ReasoningEffort, "effort saved")
-		get := t8Read(t, d, map[string]any{"id": "d3worker", "fields": []any{"reasoning_effort", "model_chain"}})
-		assert.Equal(t, "high", get["reasoning_effort"], "effort high in the get")
-		require.Contains(t, reply, "model_chain", "BLOCKED: update_agent result model_chain not implemented — required by FR-006")
-		d3AssertChain(t, "reply", reply["model_chain"], d3Before1)
+		// D-3 row 5: only the effort changes; the chain is the before-state
+		// and the effort reads high from BOTH the reply and the get.
+		d3RunRow(t, map[string]any{"reasoning_effort": "high"}, func(t *testing.T, s *agentstore.Store) {
+			st, err := s.ReadState("d3worker")
+			require.NoError(t, err)
+			assert.Equal(t, "high", st.Agent.ReasoningEffort, "effort saved")
+			require.NotNil(t, st.Agent.Model)
+			assert.Equal(t, "anthropic", st.Agent.Model.Provider, "nothing else changed: pin kept")
+			assert.Len(t, st.Agent.FallbackModels, 1, "nothing else changed: fallback kept")
+		}, d3Before1, func(t *testing.T, reply, get map[string]any) {
+			assert.Equal(t, "high", reply["reasoning_effort"], "D-3 row 5: effort high in the reply")
+			assert.Equal(t, "high", get["reasoning_effort"], "D-3 row 5: effort high in the get")
+		})
 	})
 }
 
@@ -259,40 +321,6 @@ func TestUpdateAgent_DescriptionOnly_NoChain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "a refused update writes nothing")
 	_ = st
-}
-
-func TestUpdateAgent_ReadBackFailure_Partial(t *testing.T) {
-	// Spec test 15 (BDD-12, FR-008): when the chain read-back fails after a
-	// saved write, the final public tool result is the explicit partial
-	// envelope (saved id and revision, persistence status, actual activation
-	// status, changed fields, explicit partial outcome, missing verification)
-	// — never "failed: nothing saved".
-	//
-	// BLOCKED in RED: the metadata read-back seam exists
-	// (FailAgentMetadataReadBackForTest over readAgentMetadataBack), but no
-	// equivalent seam exists for the chain read-back path. The seam is the
-	// missing implementation this test needs.
-	t.Fatal("BLOCKED: no test seam to fail update_agent's chain read-back — required by FR-008 / spec section 9 test 15 (an equivalent of FailAgentMetadataReadBackForTest for the chain read-back is not implemented)")
-}
-
-func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
-	// Spec test 43 (BDD-12): the exact envelope through ChangeErrorResult on
-	// the final public result. Blocked in RED for the same seam reason as
-	// test 15; the carrier itself (an explicit partial outcome naming the
-	// missing verification) is also not implemented yet.
-	t.Fatal("BLOCKED: no test seam to fail update_agent's chain read-back and no ChangeErrorResult partial envelope — required by FR-008 / spec section 9 test 43")
-}
-
-func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
-	// Spec test 44 (BDD-22, FR-006): an agent change and a provider-config
-	// change between save and read-back are answered with "verification
-	// incomplete" and the saved revision, deterministically (no sleeps).
-	//
-	// BLOCKED in RED: the interleaving needs a hook between update_agent's
-	// save and its chain read-back (a deterministic test hook like
-	// FailAgentMetadataReadBackForTest's style). No such hook exists, and a
-	// sleep-based race would be neither deterministic nor allowed.
-	t.Fatal("BLOCKED: no deterministic interleaving hook between update_agent's save and its read-back — required by FR-006 / BDD-22 / spec section 9 test 44")
 }
 
 func TestUpdateThenGet_ChainRoundTrip(t *testing.T) {

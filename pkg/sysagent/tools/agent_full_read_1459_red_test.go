@@ -3,15 +3,28 @@ package systools_test
 // RED tests for epic #1459 lane C: the full stored definition read.
 // Spec: docs/internal/specs/agent-definition-read-1459-spec.md section 9 tests
 // 2, 3, 35, 41, 42; FR-001, FR-002; storage table 2.3a; BDD-01, BDD-02,
-// BDD-23. Oracles: FR-001's field list, table 2.3a's null/absent/default
-// semantics, the CA pins of 17 Dec (subagents always present, allow_agents []
-// when none, subagents.model ABSENT when not set, present-with-empty-values
-// when set but empty), and the contract field shapes in AgentDetail.yaml at
-// 95d7c6e7ae. Figure/role/color expectations come from the spec's named
-// normaliser (pkg/coreagent WireIdentity), per table 2.3a.
+// BDD-23; dataset D-1 rows 1, 5, 9, 10, 11, 12. Oracles: FR-001's field list,
+// table 2.3a's null/absent/default semantics, the CA pins of 17 Dec (subagents
+// always present, allow_agents [] when none, subagents.model ABSENT when not
+// set, present-with-empty-values when set but empty), and the contract field
+// shapes in AgentDetail.yaml at 95d7c6e7ae. Figure/role/color expectations
+// come from the spec's named normaliser (pkg/coreagent WireIdentity), per
+// table 2.3a.
+//
+// Skill-grant fixture (round 1): agentstore's CreateState REPLACES
+// SkillGrants with skills.BindGrants(skillsRoot, agent.Skills), so a grant
+// exists only for an installed skill folder, and its generation is whatever
+// the folder's .omnipus-identity file holds. The fixtures therefore install
+// every listed skill (a1459InstallSkill) with a pre-written identity file so
+// the bound generation is the asserted one, and assert the persisted grants
+// BEFORE the read being verified. Test 42's orphan is genuine: the skill was
+// installed and bound at persist, and its folder is removed afterwards (the
+// test's own temp-dir fixture) so the stored grant has no backing skill.
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,7 +38,9 @@ import (
 )
 
 // a1459FullAgent sets every stored field of the definition (FR-001 list).
-// Planted strings are the spec datasets' obviously fake values (D-4, D-1).
+// Planted strings are the spec datasets' obviously fake values (D-4, D-1);
+// the name is D-1 row 5's unicode-plus-trailing-space fixture, returned
+// exactly as stored (Q3 = A).
 func a1459FullAgent() config.AgentConfig {
 	created := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	updated := time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC)
@@ -34,14 +49,14 @@ func a1459FullAgent() config.AgentConfig {
 	tokens := 4000
 	iters := 7
 	return config.AgentConfig{
-		ID: "full1", Name: "Full One",
+		ID: "full1", Name: "Spähr ",
 		Description: "PLANT-FREE-b9 description",
 		Type:        config.AgentTypeCustom, Locked: true,
-		Model: &config.AgentModelConfig{Primary: "claude-fable-5", Provider: "anthropic", Fallbacks: []string{"legacy-b9"}},
-		ReasoningEffort: "high",
+		Model:             &config.AgentModelConfig{Primary: "claude-fable-5", Provider: "anthropic", Fallbacks: []string{"legacy-b9"}},
+		ReasoningEffort:   "high",
 		MaxToolIterations: iters,
-		Skills:     []string{"alpha-skill"},
-		SkillGrants: map[string]string{"alpha-skill": "gen-PLANT-04"},
+		Skills:            []string{"alpha-skill"},
+		SkillGrants:       map[string]string{"alpha-skill": "gen-PLANT-04"},
 		Subagents: &config.SubagentsConfig{
 			AllowAgents: []string{"helper-1"},
 			Model:       &config.AgentModelConfig{Primary: "sub-primary", Provider: "subprov", Fallbacks: []string{"sub-fb-1"}},
@@ -65,10 +80,30 @@ func a1459FullAgent() config.AgentConfig {
 	}
 }
 
+// a1459InstallSkill installs one skill folder with a SKILL.md and a
+// pre-written .omnipus-identity so skills.BindGrants binds exactly the
+// asserted generation (agentstore replaces stored grants with the bound ones
+// at persist).
+func a1459InstallSkill(t *testing.T, home, slug, generation string) {
+	t.Helper()
+	dir := filepath.Join(home, "skills", slug)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
+		[]byte("---\nname: "+slug+"\ndescription: full-read fixture skill\n---\n\nFixture skill body for "+slug+" (not a dataset plant).\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".omnipus-identity"), []byte(generation+"\n"), 0o644))
+}
+
 func a1459Fixture(t *testing.T, a config.AgentConfig, soul, agentMD string) (*systools.Deps, *agentstore.Store) {
 	t.Helper()
 	d, _ := newTestDeps(t)
 	defaultToolsWireCatalog(t, d, append(systools.AllTools(d), tools.GeneralBuiltinMetadata()...))
+	// Install every listed skill with its asserted generation BEFORE the
+	// persist, so CreateState's binding writes the asserted grants.
+	for _, slug := range a.Skills {
+		if gen := a.SkillGrants[slug]; gen != "" {
+			a1459InstallSkill(t, d.Home, slug, gen)
+		}
+	}
 	s := agentstore.New(d.Home)
 	_, err := s.CreateState(a.ID, &a, soul)
 	require.NoError(t, err)
@@ -129,7 +164,9 @@ func TestGetAgent_AllReturnsEveryStoredField(t *testing.T) {
 
 	figure, role, color := coreagent.WireIdentity(a.Figure, a.Role, a.Color)
 	assert.Equal(t, "full1", got["id"])
-	assert.Equal(t, "Full One", got["name"])
+	// D-1 row 5: the unicode name with a trailing space is returned exactly
+	// as stored — no trim, no normalisation (Q3 = A).
+	assert.Equal(t, "Spähr ", got["name"])
 	assert.Equal(t, "PLANT-FREE-b9 description", got["description"])
 	assert.Equal(t, "Main", got["type"], "detail type keeps the wireAgentType values (2.3a)")
 	assert.Equal(t, true, got["locked"])
@@ -168,6 +205,8 @@ func TestGetAgent_AllReturnsEveryStoredField(t *testing.T) {
 	if !ok {
 		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001 (S-13: names and generation tokens only)")
 	}
+	// The fixture installed alpha-skill with .omnipus-identity = gen-PLANT-04,
+	// so the bound (and persisted) grant is exactly this value.
 	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, sg)
 
 	sso, ok := got["stored_skill_overrides"]
@@ -203,14 +242,16 @@ func TestGetAgent_FieldSelection_OnlyIdRevisionName(t *testing.T) {
 	d, _ := a1459Fixture(t, a, "soul", "")
 	got := t8Read(t, d, map[string]any{"id": "full1", "fields": []any{"name"}})
 	assert.Equal(t, []string{"id", "name", "revision"}, t8ReadKeys(got))
-	assert.Equal(t, "Full One", got["name"])
+	assert.Equal(t, "Spähr ", got["name"], "the D-1 row 5 name, exactly as stored")
 }
 
 func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	// Spec test 41 (BDD-23): every row of the 2.3a table, seeded from the
 	// storage schema — not from AgentFieldNames. Sparse agent: unset against
-	// explicitly set, null/empty semantics per 2.3a.
-	a := config.AgentConfig{ID: "sparse1", Name: "Sparse One", Type: config.AgentTypeCustom}
+	// explicitly set, null/empty semantics per 2.3a. The workspace path is
+	// S-15/R-18: seeded here (the plant) and excluded from every output.
+	a := config.AgentConfig{ID: "sparse1", Name: "Sparse One", Type: config.AgentTypeCustom,
+		Home: "PLANT-PATH-a18"}
 	d, _ := a1459Fixture(t, a, "", "")
 	got := a1459ReadAll(t, d, "sparse1")
 
@@ -218,6 +259,7 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	assert.Equal(t, "", got["provider"], "2.3a: empty string when unset")
 	assert.Nil(t, got["reasoning_effort"], "2.3a/S-19: null when unset")
 	assert.Equal(t, []any{}, got["fallback_models"], "2.3a/S-20: [] when none")
+	assert.Equal(t, map[string]any{}, got["model_params"], "2.3a: model_params is an empty object when unset (contract owner confirms)")
 	lf, ok := got["legacy_fallbacks"]
 	if !ok {
 		t.Fatal("BLOCKED: AgentDetail.legacy_fallbacks not implemented — required by FR-001")
@@ -237,6 +279,14 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	}
 	assert.Equal(t, map[string]any{}, sso, "contract: empty object when none")
 
+	// R-18 / S-15: the stored workspace path is never returned — the field is
+	// absent (Q2 = A: derived from the id) and the plant appears nowhere.
+	_, hasWorkspace := got["workspace"]
+	assert.False(t, hasWorkspace, "S-15: the workspace field stays out of every output")
+	raw, err := json.Marshal(got)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "PLANT-PATH-a18", "R-18: the planted workspace path never appears in the all-fields output")
+
 	sub, ok := got["subagents"]
 	if !ok {
 		t.Fatal("BLOCKED: AgentDetail.subagents not implemented — required by FR-001 (CA pin: ALWAYS present, even with no subagent settings)")
@@ -251,44 +301,71 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	a1459TimeNull(t, got, "updated_at")    // never PUT-updated: null when zero (2.3a)
 }
 
+func TestGetAgent_MaxToolIterations_NegativeNormalised(t *testing.T) {
+	// D-1 row 12 (BDD-23): normalised values — a negative stored iteration
+	// cap reads as null, exactly like 0 (2.3a: null when 0 or negative).
+	a := config.AgentConfig{ID: "sparse2", Name: "Sparse Two", Type: config.AgentTypeCustom,
+		MaxToolIterations: -3}
+	d, _ := a1459Fixture(t, a, "", "")
+	got := a1459ReadAll(t, d, "sparse2")
+	assert.Nil(t, got["max_tool_iterations"], "2.3a: a negative stored cap is normalised to null")
+}
+
 func TestGetAgent_SparseOrphanedSkillOverrides(t *testing.T) {
 	// Spec test 42 (BDD-23): orphaned and ungranted skill entries kept; a
-	// composite subagents.model; modern and legacy fallbacks both set (the
-	// modern list replaces, never merges); unset against set.
+	// set-but-empty subagents.model (CA pin); modern and legacy fallbacks both
+	// set (the modern list replaces, never merges).
+	//
+	// The orphan is genuine: both skills are installed and bound at persist
+	// (fixture read-back asserted first), and then the second skill's folder
+	// is removed from the test's own temp fixture, so its stored grant has no
+	// backing skill. The full read keeps both entries ("no lost entries").
 	mem := true
 	a := config.AgentConfig{
 		ID: "orphan1", Name: "Orphan One", Type: config.AgentTypeCustom, MemoryEnabled: &mem,
-		Skills:      []string{"alpha-skill"},
-		SkillGrants: map[string]string{"alpha-skill": "gen-alpha", "orphan-grant": "gen-orphan"},
-		Model:       &config.AgentModelConfig{Primary: "claude-fable-5", Provider: "anthropic", Fallbacks: []string{"legacy-b9"}},
+		Skills:         []string{"alpha-skill", "gone-skill"},
+		SkillGrants:    map[string]string{"alpha-skill": "gen-alpha", "gone-skill": "gen-gone-1"},
+		Model:          &config.AgentModelConfig{Primary: "claude-fable-5", Provider: "anthropic", Fallbacks: []string{"legacy-b9"}},
 		FallbackModels: config.FallbackModelSlice{{Provider: "openai", Model: "gpt-3.5-turbo"}},
 		Subagents: &config.SubagentsConfig{
 			AllowAgents: []string{"helper-1"},
-			Model:       &config.AgentModelConfig{Fallbacks: []string{"sub-fb-1"}},
+			Model:       &config.AgentModelConfig{}, // set but empty (CA pin)
 		},
 		Tools: &config.AgentToolsCfg{
 			Skills: &config.AgentSkillsCfg{Policies: map[string]config.ToolPolicy{
-				"never-installed": config.ToolPolicyDeny,
+				"never-installed": config.ToolPolicyDeny, // ungranted: no grant, no folder
 				"alpha-skill":     config.ToolPolicyAsk,
+				"gone-skill":      config.ToolPolicyAsk, // its grant becomes orphaned
 			}},
 		},
 	}
-	d, _ := a1459Fixture(t, a, "", "")
+	d, s := a1459Fixture(t, a, "", "")
+
+	// Fixture read-back FIRST: the persisted grants are the bound ones.
+	st, err := s.ReadState("orphan1")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-alpha", "gone-skill": "gen-gone-1"},
+		map[string]string(st.Agent.SkillGrants), "fixture: both skills bound at persist with their identity-file generations")
+
+	// Genuine orphan: the skill was bound at persist; its folder is removed
+	// afterwards (the test's own temp fixture — nothing outside it is touched).
+	require.NoError(t, os.RemoveAll(filepath.Join(d.Home, "skills", "gone-skill")))
+
 	got := a1459ReadAll(t, d, "orphan1")
 
 	sg, ok := got["skill_grants"]
 	if !ok {
 		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001")
 	}
-	assert.Equal(t, map[string]any{"alpha-skill": "gen-alpha", "orphan-grant": "gen-orphan"}, sg,
-		"the orphaned grant (skill no longer in skills) is kept, not dropped")
+	assert.Equal(t, map[string]any{"alpha-skill": "gen-alpha", "gone-skill": "gen-gone-1"}, sg,
+		"BDD-23: the orphaned grant is kept, not dropped — no lost entries")
 
 	sso, ok := got["stored_skill_overrides"]
 	if !ok {
 		t.Fatal("BLOCKED: AgentDetail.stored_skill_overrides not implemented — required by FR-001")
 	}
-	assert.Equal(t, map[string]any{"never-installed": "deny", "alpha-skill": "ask"}, sso,
-		"raw stored skill policies: orphaned (not installed) and ungranted entries included (2.3a)")
+	assert.Equal(t, map[string]any{"never-installed": "deny", "alpha-skill": "ask", "gone-skill": "ask"}, sso,
+		"raw stored skill policies: ungranted (never-installed) and orphaned (gone-skill) entries included (2.3a)")
 
 	lf, ok := got["legacy_fallbacks"]
 	if !ok {
@@ -303,23 +380,42 @@ func TestGetAgent_SparseOrphanedSkillOverrides(t *testing.T) {
 	require.True(t, isMap, "BLOCKED: AgentDetail.subagents not implemented — required by FR-001")
 	subModel, hasModel := sub["model"]
 	require.True(t, hasModel, "set-but-empty subagents.model is present (CA pin)")
-	assert.Equal(t, map[string]any{"primary": "", "provider": "", "fallbacks": []any{"sub-fb-1"}}, subModel,
-		"set but empty = object present with empty values (CA pin)")
+	assert.Equal(t, map[string]any{"primary": "", "provider": "", "fallbacks": []any{}}, subModel,
+		"set but empty = object present with empty values, fallbacks [] (CA pin)")
 }
 
 func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	// Spec test 35 (integration): real registry, real store, real config; the
-	// six new names are selectable through the registry's ValidateFieldsArg.
+	// six new names are selectable through the registry's ValidateFieldsArg
+	// and each returns its exact fixture value — presence alone is not the
+	// oracle (a key present with the wrong value must fail).
 	a := a1459FullAgent()
 	d, _ := a1459Fixture(t, a, "soul", "")
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))
-	r := reg.Execute(tools.WithAgentID(context.Background(), "full1"), "get_agent",
-		map[string]any{"id": "full1", "fields": []any{"legacy_fallbacks", "skill_grants", "stored_skill_overrides", "subagents", "created_at", "updated_at"}})
+	names := []string{"legacy_fallbacks", "skill_grants", "stored_skill_overrides", "subagents", "created_at", "updated_at"}
+	args := map[string]any{"id": "full1", "fields": []any{}}
+	for _, n := range names {
+		args["fields"] = append(args["fields"].([]any), n)
+	}
+	r := reg.Execute(tools.WithAgentID(context.Background(), "full1"), "get_agent", args)
 	require.False(t, r.IsError, "the six new names are selectable (FR-002): %s", r.ForLLM)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal([]byte(r.ForLLM), &out))
-	for _, name := range []string{"legacy_fallbacks", "skill_grants", "stored_skill_overrides", "subagents", "created_at", "updated_at"} {
+
+	assert.Equal(t, []any{"legacy-b9"}, out["legacy_fallbacks"], "registry read: legacy list exact")
+	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, out["skill_grants"], "registry read: bound grants exact")
+	assert.Equal(t, map[string]any{"alpha-skill": "ask"}, out["stored_skill_overrides"], "registry read: raw skill policies exact")
+	sub, isMap := out["subagents"].(map[string]any)
+	require.True(t, isMap, "registry read: subagents is an object")
+	assert.Equal(t, []any{"helper-1"}, sub["allow_agents"], "registry read: allow_agents exact")
+	subModel, hasModel := sub["model"]
+	require.True(t, hasModel, "registry read: subagents.model present when set")
+	assert.Equal(t, map[string]any{"primary": "sub-primary", "provider": "subprov", "fallbacks": []any{"sub-fb-1"}}, subModel,
+		"registry read: composite subagents.model exact")
+	a1459Time(t, out, "created_at", time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC))
+	a1459Time(t, out, "updated_at", time.Date(2026, 12, 2, 9, 30, 0, 0, time.UTC))
+	for _, name := range names {
 		assert.Contains(t, out, name, "%s must be returned through the registry", name)
 	}
 }

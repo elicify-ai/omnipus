@@ -3,21 +3,48 @@ package agent
 // RED tests for epic #1459 lane C: the model_chain parity rule.
 // Spec: docs/internal/specs/agent-definition-read-1459-spec.md section 9 tests
 // 11, 12 and 40; section 2.1 (Q1 = A, O-9(a) = B, O-9(b) = A); dataset D-2;
-// FR-004 + FR-005. The oracle is D-2's written expectations and switchCandidates
-// (effort_pair_switch.go::switchCandidates) — never the reader's own output.
-// Reader and runtime fixtures are built independently (spec 2.1 rule 1) by two
-// separate literal tables; no case derives its inputs from the other side.
+// FR-003, FR-004 + FR-005. The oracles are D-2's written Reader and Runtime
+// columns and switchCandidates (effort_pair_switch.go::switchCandidates) —
+// never the reader's own output.
+//
+// Reader and runtime fixtures are independent (spec 2.1 rule 1): d2ReaderCase
+// and d2RuntimeCase are two separately written literal tables, and neither
+// derives any row from the other. A drift between them cannot hide, because
+// both sides are also asserted against the D-2 table literals (test 40 pins
+// the runtime lists against the Runtime column while the reader rows are
+// pinned against the Reader column).
+//
+// Row facts (provider_configured / model_offered / accepts_images) are
+// deterministic through a test-controlled provider catalogue
+// (providers.SetCatalog, the tlInstallEffortCatalog precedent): D-2 does not
+// pin catalogue membership, so the fixture defines it — anthropic knows m1 as
+// image-capable, openai knows m2 as text-only, openrouter carries no catalogue
+// model entries, and every other slug is unknown to it (FR-003: unknown
+// capability is JSON null). The runtime resolver consults the catalogue only
+// inside modelresolve.ProviderOffers for models that no cfg row pins or lists;
+// the D-2 bare-model rows (6, 7, 8) are offered via their cfg rows' Models
+// lists, so the controlled catalogue does not move any runtime expectation.
+//
+// Warning wording: D-2 quotes exactly two warning strings ("no model set" on
+// row 4, "not paired" on row 12) and names the duplicate labels descriptively
+// ("duplicate of the primary", "duplicate of an earlier fallback",
+// "duplicate (case only)"). Only the quoted strings and those descriptive
+// substrings are asserted; the unconfigured-provider row 2 is a diagnostic
+// row, not an exclusion, so it asserts only that a diagnostic label exists.
 // A nil config is outside the parity domain (reader-only tests live in
 // pkg/sysagent/tools).
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/modelresolve"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -33,7 +60,7 @@ type chainD2Case struct {
 	fbs     []config.FallbackModel // modern paired fallbacks
 	legacy  []string               // legacy model.fallbacks
 	def     config.DefaultModel    // agents.defaults.default_model
-	rows    []*config.ModelConfig  // configured provider rows
+	rows    []*config.ModelConfig  // the complete configured-provider list
 }
 
 func d2Row(provider, model string, models ...string) *config.ModelConfig {
@@ -44,9 +71,12 @@ func d2CustomRow(provider, model string) *config.ModelConfig {
 	return &config.ModelConfig{Provider: provider, Model: model, Custom: true, Protocol: "openai-compatible", APIBase: "https://d2-fixture.invalid"}
 }
 
+// d2Cfg replaces the provider list wholesale (DefaultConfig seeds template
+// rows keyed by catalog ids; the parity fixtures define the full list D-2
+// names and nothing else).
 func d2Cfg(c chainD2Case) *config.Config {
 	cfg := config.DefaultConfig()
-	cfg.Providers = append(cfg.Providers, c.rows...)
+	cfg.Providers = append([]*config.ModelConfig(nil), c.rows...)
 	cfg.Agents.Defaults.DefaultModel = c.def
 	return cfg
 }
@@ -58,6 +88,42 @@ func d2AgentCfg(c chainD2Case) *config.AgentConfig {
 	}
 	a.FallbackModels = c.fbs
 	return a
+}
+
+// d2InstallTestCatalog swaps in the fixture's catalogue for the duration of
+// one test (restored by t.Cleanup), so every row fact is a fixture fact and
+// never depends on the shipped snapshot.
+func d2InstallTestCatalog(t *testing.T) {
+	t.Helper()
+	model := func(id string, image bool) map[string]any {
+		mods := []string{"text"}
+		if image {
+			mods = append(mods, "image")
+		}
+		return map[string]any{"id": id, "name": id, "context_window": 128000, "max_output_tokens": 8192,
+			"input_modalities": mods, "tool_call": true, "status": "active"}
+	}
+	raw, err := json.Marshal(map[string]any{
+		"schema_version": "2.0.0", "version": "v2026.12.17", "updated_at": "2026-12-17T00:00:00Z", "source": "test",
+		"default_resize_limits": map[string]any{"long_edge_px": 2048, "max_bytes": 10485760},
+		"providers": []any{
+			map[string]any{"id": "anthropic", "name": "Anthropic", "company": "Anthropic", "api": "https://d2.invalid/anthropic",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d2.invalid/anthropic"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{model("m1", true)}},
+			map[string]any{"id": "openai", "name": "OpenAI", "company": "OpenAI", "api": "https://d2.invalid/openai",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d2.invalid/openai"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{model("m2", false)}},
+			map[string]any{"id": "openrouter", "name": "OpenRouter", "company": "OpenRouter", "api": "https://d2.invalid/openrouter",
+				"protocol": "openai-compatible", "protocols": []any{map[string]any{"protocol": "openai-compatible", "api": "https://d2.invalid/openrouter"}},
+				"tier": "popular", "auth_methods": []string{"api_key"}, "aliases": []string{}, "models": []any{}},
+		},
+	})
+	require.NoError(t, err)
+	cat, err := catalog.NewCatalog(raw)
+	require.NoError(t, err)
+	old := providers.ProviderCatalog()
+	providers.SetCatalog(cat)
+	t.Cleanup(func() { providers.SetCatalog(old) })
 }
 
 // ---- runtime side: the CA-named oracle, inputs per spec 2.1's table ----
@@ -101,25 +167,99 @@ func d2ReaderRows(t *testing.T, c chainD2Case) []map[string]any {
 	return rows
 }
 
-// ---- expectations (D-2 columns, written here, never read off output) ----
+// ---- READER fixture table: D-2 rows written out row by row (spec 2.1 rule
+// 1). Each literal is this side's own copy of the D-2 row; the runtime table
+// below is written separately and is never derived from these. ----
 
-// d2ReaderCase / d2RuntimeCase are two independent literal tables of the same
-// D-2 scenarios (spec 2.1 rule 1: separate fixtures, never one derived from
-// the other).
 func d2ReaderCase(n int) chainD2Case {
-	return d2Scenario(n)
+	id := fmt.Sprintf("d2rd%d", n)
+	switch n {
+	case 1:
+		// D-2 row 1: pin anthropic m1, fallbacks openai/m2 + openrouter/m3.
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Provider: "openai", Model: "m2"}, {Provider: "openrouter", Model: "m3"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1"), d2Row("openai", "m2"), d2Row("openrouter", "m3")}}
+	case 2:
+		// D-2 row 2: unconfigured provider acme is a diagnostic row, not an exclusion.
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Provider: "acme", Model: "m2"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1")}}
+	case 3:
+		// D-2 row 3: no fallbacks.
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic", rows: []*config.ModelConfig{d2Row("anthropic", "m1")}}
+	case 4:
+		// D-2 row 4: provider pin without a model, no default model.
+		return chainD2Case{id: id, pin: "openai", rows: []*config.ModelConfig{d2Row("openai", "m2")}}
+	case 5:
+		// D-2 row 5: unknown model on a configured provider.
+		return chainD2Case{id: id, primary: "no-such", pin: "openai", rows: []*config.ModelConfig{d2Row("openai", "m2")}}
+	case 6:
+		// D-2 row 6: bare m1 offered by exactly one provider, which is the default.
+		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "m2"},
+			rows: []*config.ModelConfig{d2Row("openai", "m2", "m1")}}
+	case 7:
+		// D-2 row 7: bare m1 offered by two providers, default provider set (O-9(a) B).
+		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
+			rows: []*config.ModelConfig{d2Row("openai", "d0", "m1"), d2Row("anthropic", "a0", "m1")}}
+	case 8:
+		// D-2 row 8: bare m1 offered by exactly one provider P, default D is another.
+		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
+			rows: []*config.ModelConfig{d2Row("anthropic", "a0", "m1"), d2Row("openai", "d0")}}
+	case 9:
+		// D-2 row 9: fallback duplicates the primary.
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Provider: "anthropic", Model: "m1"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1")}}
+	case 10:
+		// D-2 row 10: fallback duplicates an earlier fallback.
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Provider: "openai", Model: "m2"}, {Provider: "openai", Model: "m2"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1"), d2Row("openai", "m2")}}
+	case 11:
+		// D-2 row 11: case-only duplicate (the dedup key lowercases the slug).
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Provider: "openai", Model: "GPT-Y"}, {Provider: "openai", Model: "gpt-y"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1"), d2Row("openai", "m2")}}
+	case 12:
+		// D-2 row 12: fallback model with no provider (unpaired).
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
+			fbs:  []config.FallbackModel{{Model: "m2"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1")}}
+	case 13:
+		// D-2 row 13: legacy model.fallbacks only (unpaired entries).
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic", legacy: []string{"m2"},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1")}}
+	case 14:
+		// D-2 row 14: modern paired list and legacy list both set (modern replaces).
+		return chainD2Case{id: id, primary: "m1", pin: "anthropic", legacy: []string{"m9"},
+			fbs:  []config.FallbackModel{{Provider: "openai", Model: "m2"}},
+			rows: []*config.ModelConfig{d2Row("anthropic", "m1"), d2Row("openai", "m2")}}
+	case 15:
+		// D-2 row 15: slash inside a pinned slug is data.
+		return chainD2Case{id: id, primary: "z-ai/glm-5.2", pin: "openrouter",
+			rows: []*config.ModelConfig{d2Row("openrouter", "z-ai/glm-5.2")}}
+	case 16:
+		// D-2 row 16: unpinned slug starting with its provider prefix (O-9(b) A).
+		return chainD2Case{id: id, primary: "p/m1", rows: []*config.ModelConfig{d2CustomRow("p", "p/m1")}}
+	case 17:
+		// D-2 row 17: the same prefixed slug with a paired fallback.
+		return chainD2Case{id: id, primary: "p/m1",
+			fbs:  []config.FallbackModel{{Provider: "q", Model: "m2"}},
+			rows: []*config.ModelConfig{d2CustomRow("p", "p/m1"), d2CustomRow("q", "m2")}}
+	case 18:
+		// D-2 row 18: empty primary, no default, one paired fallback.
+		return chainD2Case{id: id,
+			fbs:  []config.FallbackModel{{Provider: "openai", Model: "m2"}},
+			rows: []*config.ModelConfig{d2Row("openai", "m2")}}
+	}
+	panic("unknown D-2 reader row")
 }
+
+// ---- RUNTIME fixture table: written separately from the reader table (spec
+// 2.1 rule 1). Same D-2 rows, independently stated. ----
 
 func d2RuntimeCase(n int) chainD2Case {
-	return d2Scenario(n)
-}
-
-// d2Scenario is the D-2 row content each table literalises. Keeping one body
-// would let a future edit couple the sides; each side copies its rows into
-// its own literals at call time, and the parity assertion below compares
-// against D-2's written pairs, not against the other side.
-func d2Scenario(n int) chainD2Case {
-	id := "d2r" + string(rune('a'+n))
+	id := fmt.Sprintf("d2rt%d", n)
 	switch n {
 	case 1:
 		return chainD2Case{id: id, primary: "m1", pin: "anthropic",
@@ -181,7 +321,7 @@ func d2Scenario(n int) chainD2Case {
 			fbs:  []config.FallbackModel{{Provider: "openai", Model: "m2"}},
 			rows: []*config.ModelConfig{d2Row("openai", "m2")}}
 	}
-	panic("unknown D-2 row")
+	panic("unknown D-2 runtime row")
 }
 
 // ---- pair helpers ----
@@ -201,8 +341,11 @@ func d2RowPairs(rows []map[string]any) [][2]string {
 }
 
 // d2Exclusion returns the documented exclusion reason of a reader row, or
-// "": duplicate (incl. case-only), unpaired, empty model. An unconfigured
-// provider is a diagnostic row, never an exclusion (FR-004).
+// "": duplicate (incl. case-only), unpaired, empty model — the three
+// documented classes (spec section 2.1, "Excluded rows (duplicate, unpaired,
+// empty model)"). The quoted D-2 warning strings ("no model set", "not
+// paired") and the descriptive duplicate labels are the class markers. An
+// unconfigured provider is a diagnostic row, never an exclusion (FR-004).
 func d2Exclusion(row map[string]any) string {
 	w, _ := row["warning"].(string)
 	switch {
@@ -243,13 +386,14 @@ func assertPairsEqual(t *testing.T, what string, got, want [][2]string) {
 // ordered list exactly; rows 16 and 17 are the O-9(b) labelled exception,
 // asserted as exact separate lists (they are NOT required equal).
 func TestModelChainParity_SwitchCandidates(t *testing.T) {
+	d2InstallTestCatalog(t)
 	parity := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18}
 	for _, n := range parity {
-		t.Run("row", func(t *testing.T) {
+		t.Run(fmt.Sprintf("row%d", n), func(t *testing.T) {
 			rows := d2ReaderRows(t, d2ReaderCase(n))
 			runtime := d2RuntimePairs(t, d2RuntimeCase(n))
 			got := d2Routable(t, rows)
-			assertPairsEqual(t, "D-2 parity", got, runtime)
+			assertPairsEqual(t, fmt.Sprintf("D-2 row %d parity", n), got, runtime)
 		})
 	}
 
@@ -271,22 +415,30 @@ func TestModelChainParity_SwitchCandidates(t *testing.T) {
 }
 
 // TestModelChainParity_ExclusionsOneToOne is spec test 12: for the
-// duplicate (incl. case-only), unpaired and empty-model rows, every reader
-// exclusion carries its documented reason and matches exactly one runtime
-// omission (FR-003, Q6 = A).
+// duplicate (incl. case-only) and unpaired rows and both empty-model rows,
+// every reader exclusion carries its documented reason and matches exactly
+// one runtime omission (FR-003, Q6 = A). Runtime totals are the D-2 Runtime
+// column: row 11 keeps the primary plus the FIRST-stored spelling of the
+// case-insensitively unique fallback (the spec's storage-to-output table:
+// the later one is the duplicate), so its ordered runtime list has 2 pairs,
+// not 1.
 func TestModelChainParity_ExclusionsOneToOne(t *testing.T) {
+	d2InstallTestCatalog(t)
 	for _, tc := range []struct {
 		n          int
+		slug       string
 		reason     string
 		runtimeLen int
 	}{
-		{9, "duplicate", 1}, {10, "duplicate", 2}, {11, "duplicate", 1},
-		{12, "unpaired", 1}, {13, "unpaired", 1}, {18, "empty model", 1},
+		{4, "empty_model", "empty model", 0}, {9, "dup_primary", "duplicate", 1},
+		{10, "dup_fallback", "duplicate", 2}, {11, "dup_case_only", "duplicate", 2},
+		{12, "unpaired", "unpaired", 1}, {13, "legacy_unpaired", "unpaired", 1},
+		{18, "empty_primary", "empty model", 1},
 	} {
-		t.Run(tc.reason, func(t *testing.T) {
+		t.Run(fmt.Sprintf("row%d_%s", tc.n, tc.slug), func(t *testing.T) {
 			rows := d2ReaderRows(t, d2ReaderCase(tc.n))
 			runtime := d2RuntimePairs(t, d2RuntimeCase(tc.n))
-			require.Len(t, runtime, tc.runtimeLen, "runtime omission count")
+			require.Len(t, runtime, tc.runtimeLen, "runtime omission count (D-2 Runtime column)")
 			excluded := 0
 			var reasons []string
 			for _, row := range rows {
@@ -303,104 +455,234 @@ func TestModelChainParity_ExclusionsOneToOne(t *testing.T) {
 	}
 }
 
-// d2Want is one expected reader row fact set (D-2 reader column + D-3a's
-// shape). provider null vs "" is distinguished: pointer nil = the JSON null.
+// d2Fact is one row-fact cell: d2Skip = D-2 pins no fact for this cell (the
+// row's comment names why); d2Yes/d2No = exact boolean; d2Null = JSON null
+// (unknown, FR-003).
+type d2Fact int
+
+const (
+	d2Skip d2Fact = iota
+	d2Yes
+	d2No
+	d2Null
+)
+
+// d2Want is one expected reader row: the D-2 Reader column pair plus the row
+// facts the contract (AgentModelChainEntry.yaml) and the fixture catalogue
+// pin. position is the contract's required key ("primary" or "fallback_<n>").
+// providerEmpty asserts the D-2 pair literal's empty-string provider (D-2 row
+// 18 writes the pair as (",")). warnSub/warnAlso are required warning
+// substrings; warnPresent requires a warning without pinning its text (only
+// D-2's quoted strings are pinned); warnNone is the contract's "warning
+// absent otherwise" rule for usable entries.
 type d2Want struct {
-	model     string
-	provider  any    // nil pointer = JSON null expected; string = exact provider
-	configured any   // nil = not asserted; bool = exact
-	offered   any    // nil = not asserted; bool = exact
-	warnSub   string // "" = no warning asserted
+	position      string
+	model         string
+	provider      string
+	providerEmpty bool   // expect provider exactly "" (the D-2 pair literal)
+	configured    d2Fact // provider_configured
+	offered       d2Fact // model_offered
+	images        d2Fact // accepts_images per the fixture catalogue
+	warnSub       string // warning must contain this (a D-2-quoted or -named string)
+	warnAlso      string // a second required substring (distinguishes the labels)
+	warnPresent   bool   // a warning must exist; its text is not pinned
+	warnNone      bool   // the contract: warning absent when the entry is usable
+}
+
+// d2RuntimeWant is the D-2 Runtime column, written out row by row: the
+// ordered lists the runtime oracle (switchCandidates) must produce.
+var d2RuntimeWant = map[int][][2]string{
+	1:  {{"anthropic", "m1"}, {"openai", "m2"}, {"openrouter", "m3"}},
+	2:  {{"anthropic", "m1"}, {"acme", "m2"}},
+	3:  {{"anthropic", "m1"}},
+	4:  {},
+	5:  {{"openai", "no-such"}},
+	6:  {{"openai", "m1"}},
+	7:  {{"openai", "m1"}},
+	8:  {{"anthropic", "m1"}},
+	9:  {{"anthropic", "m1"}},
+	10: {{"anthropic", "m1"}, {"openai", "m2"}},
+	11: {{"anthropic", "m1"}, {"openai", "GPT-Y"}},
+	12: {{"anthropic", "m1"}},
+	13: {{"anthropic", "m1"}},
+	14: {{"anthropic", "m1"}, {"openai", "m2"}},
+	15: {{"openrouter", "z-ai/glm-5.2"}},
+	16: {{"p", "m1"}},
+	17: {{"p", "p/m1"}, {"q", "m2"}},
+	18: {{"openai", "m2"}},
 }
 
 // TestModelChainParity_ExpectedPairsFromFixtures is spec test 40: the reader
 // rows are asserted against the D-2 READER column (fixture-derived pairs,
-// order, counts and row facts) — reader-versus-reader equality alone is not
-// an oracle. Row 7 is O-9(a) settled B: the reader shows the provider the
-// runtime picks (openai, the default) with a warning that names no secret.
+// order, counts and row facts — reader-versus-reader equality alone is not
+// an oracle), and every runtime list is asserted against the D-2 RUNTIME
+// column, so neither side can drift with the other. Row 7 is O-9(a) settled
+// B: the reader shows the pair the runtime picks (default provider openai,
+// m1), equal to switchCandidates, with no routing change.
 func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
-	boolP := func(b bool) any { return any(b) }
+	d2InstallTestCatalog(t)
 	for _, tc := range []struct {
 		n    int
 		want []d2Want
 	}{
 		{1, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "openai", configured: boolP(true), offered: boolP(true)},
-			{model: "m3", provider: "openrouter", configured: boolP(true), offered: boolP(true)},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
+			{position: "fallback_2", model: "m3", provider: "openrouter", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
 		}},
 		{2, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "acme", configured: boolP(false), warnSub: "no configured provider"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			// Diagnostic row (BDD-06): not an exclusion; the unknown facts
+			// stay unknown (the contract's null-when-not-known rule). D-2
+			// pins the marker's existence ("diagnostic: not configured"),
+			// not its wording, so only a warning's presence is required.
+			{position: "fallback_1", model: "m2", provider: "acme", configured: d2No, offered: d2Null, images: d2Null, warnPresent: true},
 		}},
-		{3, []d2Want{{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)}}},
-		{4, []d2Want{{model: "", provider: "openai", warnSub: "no model set"}}},
-		{5, []d2Want{{model: "no-such", provider: "openai", configured: boolP(true), offered: boolP(false), warnSub: "is not offered by provider"}}},
-		{6, []d2Want{{model: "m1", provider: "openai", configured: boolP(true), offered: boolP(true)}}},
-		// Row 7 (O-9(a) B): the pair the runtime builds, plus a labelled
-		// warning that names no secret.
-		{7, []d2Want{{model: "m1", provider: "openai", warnSub: "provider"}}},
-		{8, []d2Want{{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)}}},
-		// Rows 9-11: two/three rows, the later one labelled duplicate.
+		{3, []d2Want{
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+		}},
+		{4, []d2Want{
+			// D-2 row 4 pins the pair (openai,"") with the quoted warning
+			// "no model set": the row shows the pinned provider even though
+			// the model is empty.
+			{position: "primary", model: "", provider: "openai", warnSub: "no model set"},
+		}},
+		{5, []d2Want{
+			{position: "primary", model: "no-such", provider: "openai", configured: d2Yes, offered: d2No},
+		}},
+		{6, []d2Want{
+			{position: "primary", model: "m1", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
+		}},
+		{7, []d2Want{
+			// O-9(a) settled B: the ambiguity-resolved primary. D-2 row 7 pins
+			// the pair only; it pins no warning cell (D-3a shows the sibling
+			// fixture carries an explanatory warning here), so the warning is
+			// left unasserted.
+			{position: "primary", model: "m1", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2Null},
+		}},
+		{8, []d2Want{
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+		}},
+		// Rows 9-11: the later duplicate rows carry their exclusion labels;
+		// D-2 pins no offer/image fact for an excluded duplicate row, so
+		// those cells are d2Skip here.
 		{9, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m1", provider: "anthropic", warnSub: "duplicate of an earlier entry"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			{position: "fallback_1", model: "m1", provider: "anthropic", warnSub: "duplicate", warnAlso: "primary"},
 		}},
 		{10, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "openai", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "openai", warnSub: "duplicate of an earlier entry"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
+			{position: "fallback_2", model: "m2", provider: "openai", warnSub: "duplicate", warnAlso: "fallback"},
 		}},
 		{11, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "GPT-Y", provider: "openai", configured: boolP(true)},
-			{model: "gpt-y", provider: "openai", warnSub: "duplicate of an earlier entry"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			{position: "fallback_1", model: "GPT-Y", provider: "openai", configured: d2Yes},
+			{position: "fallback_2", model: "gpt-y", provider: "openai", warnSub: "duplicate", warnAlso: "case"},
 		}},
 		{12, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: nil, warnSub: "not paired"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			// D-2 row 12 quotes the warning "not paired"; no pair or offer
+			// fact is pinned for the unpaired fallback.
+			{position: "fallback_1", model: "m2", warnSub: "not paired"},
 		}},
 		{13, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: nil, warnSub: "not paired"},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			// D-2 row 13: "row 2 unpaired" — the same exclusion class as the
+			// quoted row 12 wording.
+			{position: "fallback_1", model: "m2", warnSub: "not paired"},
 		}},
 		{14, []d2Want{
-			{model: "m1", provider: "anthropic", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "openai", configured: boolP(true), offered: boolP(true)},
+			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
+			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
 		}},
-		{15, []d2Want{{model: "z-ai/glm-5.2", provider: "openrouter", configured: boolP(true), offered: boolP(true)}}},
-		{16, []d2Want{{model: "p/m1", provider: "p", configured: boolP(true), offered: boolP(true)}}},
+		{15, []d2Want{
+			{position: "primary", model: "z-ai/glm-5.2", provider: "openrouter", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
+		}},
+		{16, []d2Want{
+			{position: "primary", model: "p/m1", provider: "p", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
+		}},
 		{17, []d2Want{
-			{model: "p/m1", provider: "p", configured: boolP(true), offered: boolP(true)},
-			{model: "m2", provider: "q", configured: boolP(true), offered: boolP(true)},
+			{position: "primary", model: "p/m1", provider: "p", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
+			{position: "fallback_1", model: "m2", provider: "q", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
 		}},
 		{18, []d2Want{
-			{model: "", provider: nil, warnSub: "no model set"},
-			{model: "m2", provider: "openai", configured: boolP(true), offered: boolP(true)},
+			// D-2 row 18 pins the pair (",") — both members the empty string
+			// — plus a warning (text not quoted).
+			{position: "primary", model: "", providerEmpty: true, warnPresent: true},
+			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
 		}},
 	} {
-		t.Run("row", func(t *testing.T) {
+		t.Run(fmt.Sprintf("row%d", tc.n), func(t *testing.T) {
 			rows := d2ReaderRows(t, d2ReaderCase(tc.n))
 			require.Len(t, rows, len(tc.want), "D-2 row %d: reader row count", tc.n)
 			for i, want := range tc.want {
 				row := rows[i]
 				assert.Equal(t, want.model, row["model"], "D-2 row %d row %d: model", tc.n, i)
-				if s, isStr := want.provider.(string); isStr {
-					assert.Equal(t, s, row["provider"], "D-2 row %d row %d: provider", tc.n, i)
-				} else if want.provider == nil {
-					assert.Nil(t, row["provider"], "D-2 row %d row %d: provider must be JSON null", tc.n, i)
+				if want.providerEmpty {
+					assert.Equal(t, "", row["provider"], "D-2 row %d row %d: provider must be the D-2 pair literal's empty string", tc.n, i)
+				} else if want.provider != "" {
+					assert.Equal(t, want.provider, row["provider"], "D-2 row %d row %d: provider", tc.n, i)
 				}
-				if b, ok := want.configured.(bool); ok {
-					assert.Equal(t, b, row["provider_configured"], "D-2 row %d row %d: provider_configured", tc.n, i)
+				if want.position != "" {
+					assert.Equal(t, want.position, row["position"], "D-2 row %d row %d: position (FR-003 chain order)", tc.n, i)
 				}
-				if b, ok := want.offered.(bool); ok {
-					assert.Equal(t, b, row["model_offered"], "D-2 row %d row %d: model_offered", tc.n, i)
+				switch want.configured {
+				case d2Yes:
+					assert.Equal(t, true, row["provider_configured"], "D-2 row %d row %d: provider_configured", tc.n, i)
+				case d2No:
+					assert.Equal(t, false, row["provider_configured"], "D-2 row %d row %d: provider_configured", tc.n, i)
+				case d2Null:
+					assert.Nil(t, row["provider_configured"], "D-2 row %d row %d: provider_configured must be JSON null", tc.n, i)
 				}
+				switch want.offered {
+				case d2Yes:
+					assert.Equal(t, true, row["model_offered"], "D-2 row %d row %d: model_offered", tc.n, i)
+				case d2No:
+					assert.Equal(t, false, row["model_offered"], "D-2 row %d row %d: model_offered", tc.n, i)
+				case d2Null:
+					assert.Nil(t, row["model_offered"], "D-2 row %d row %d: model_offered must be JSON null (unknown)", tc.n, i)
+				}
+				switch want.images {
+				case d2Yes:
+					assert.Equal(t, true, row["accepts_images"], "D-2 row %d row %d: accepts_images (fixture catalogue)", tc.n, i)
+				case d2No:
+					assert.Equal(t, false, row["accepts_images"], "D-2 row %d row %d: accepts_images (fixture catalogue)", tc.n, i)
+				case d2Null:
+					assert.Nil(t, row["accepts_images"], "D-2 row %d row %d: accepts_images must be JSON null (unknown, FR-003)", tc.n, i)
+				}
+				// Contract-required key on every row (AgentModelChainEntry.yaml).
+				_, hasEffort := row["effort_options"].([]any)
+				assert.True(t, hasEffort, "D-2 row %d row %d: effort_options must be present (contract-required key)", tc.n, i)
+				w, hasWarning := row["warning"].(string)
 				if want.warnSub != "" {
-					w, _ := row["warning"].(string)
+					require.True(t, hasWarning, "D-2 row %d row %d: a warning must be present", tc.n, i)
 					assert.Contains(t, w, want.warnSub, "D-2 row %d row %d: warning", tc.n, i)
 				}
+				if want.warnAlso != "" {
+					require.True(t, hasWarning, "D-2 row %d row %d: a warning must be present", tc.n, i)
+					assert.Contains(t, w, want.warnAlso, "D-2 row %d row %d: warning label distinguishes the duplicate kind", tc.n, i)
+				}
+				if want.warnPresent {
+					assert.True(t, hasWarning, "D-2 row %d row %d: the D-2 Reader column requires a warning here", tc.n, i)
+				}
+				if want.warnNone {
+					assert.False(t, hasWarning, "D-2 row %d row %d: the entry is usable, so no warning may exist (contract: absent otherwise); got %q", tc.n, i, w)
+				}
 			}
+			// The D-2 Runtime column, pinned independently: the runtime
+			// oracle produces exactly this ordered list for this row.
+			assertPairsEqual(t, fmt.Sprintf("D-2 row %d runtime (Runtime column)", tc.n),
+				d2RuntimePairs(t, d2RuntimeCase(tc.n)), d2RuntimeWant[tc.n])
 		})
 	}
+
+	t.Run("row16_and_17_runtime_exact", func(t *testing.T) {
+		// The two labelled-exception rows' runtime lists, pinned separately
+		// (O-9(b): both complete lists asserted exactly).
+		assertPairsEqual(t, "D-2 row 16 runtime (Runtime column)",
+			d2RuntimePairs(t, d2RuntimeCase(16)), [][2]string{{"p", "m1"}})
+		assertPairsEqual(t, "D-2 row 17 runtime (Runtime column)",
+			d2RuntimePairs(t, d2RuntimeCase(17)), [][2]string{{"p", "p/m1"}, {"q", "m2"}})
+	})
 }

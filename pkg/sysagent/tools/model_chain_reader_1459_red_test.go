@@ -6,6 +6,13 @@ package systools_test
 // BDD-21; section 4 edge rows; settled O-10 (A): provider_configured:false
 // kept, model_offered/accepts_images stay unknown (null), no panic.
 // Oracle values come from the spec's phrases, never from the output.
+//
+// Guard label (brief item 11): spec test 8 (TestModelChain_ProviderPinNoModel)
+// was already green in round 0 and pins shipped reader behaviour — it is a
+// labelled regression guard here, never counted as RED proof. (Spec test 5,
+// TestGetAgent_ExactId, lives in the pre-existing t8_agent_parity_test.go and
+// is keep-unchanged regression per the spec's own row; no lane file carries
+// it.)
 import (
 	"testing"
 

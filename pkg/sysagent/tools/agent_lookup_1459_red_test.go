@@ -6,6 +6,10 @@ package systools_test
 // Oracles: the AMBIGUOUS/AGENT_NOT_FOUND/READ_FAILED contract (FR-014,
 // section 11 regression) and settled O-14 (A): 3p fallback entries stay as
 // stored.
+//
+// Guard label (brief item 11): spec test 4 (TestGetAgent_AmbiguousName) was
+// already green in round 0 and its oracle is a shipped rule's regression —
+// it is a labelled regression guard here, never counted as RED proof.
 import (
 	"context"
 	"os"
