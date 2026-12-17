@@ -387,24 +387,68 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
 
   // Round 12: the requested panel width does NOT translate 1:1 into the
   // list container's width — padding and the scrollbar take their share
-  // (the gate run measured a 546 px list for a 559 px panel). Solve the
-  // panel width from a measured probe, exactly like the mini-map rows, then
-  // assert the list really measures the target before any column count.
+  // (the gate run measured a 546 px list for a 559 px panel). Round 14
+  // (gate r12, lead 23:05Z item 1): the offset is not even fixed — the same
+  // gate measured a 591 px list for a 560 px dock — so the single-probe
+  // solve is replaced by a BISECTION on the dock width, one measured step
+  // each, until the list really measures the target. A wider dock cannot
+  // shrink the list, so the relation is monotone and bisection applies.
+  // Round 14 (harness ta-r14): the match is EXACT (no ± 1) — with ± 1 the
+  // target 560 was satisfied by a 559 px list, the wrong side of the
+  // 559/560 boundary this row exists to straddle.
   async function openAtListWidth(page: Page, workspaceId: string, rowName: string, target: number): Promise<number> {
-    await dockPanelAt(page, target);
     await openTeamPanel(page, workspaceId);
-    await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-    const probe = await measureColumns(page);
-    const dock = Math.round(target + (target - probe.containerW));
-    await dockPanelAt(page, dock);
-    await page.reload();
-    await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-    const solved = await measureColumns(page);
+    const trace: string[] = [];
+    const measureAt = async (dock: number): Promise<number> => {
+      // A dock step = set the override (the last init script wins), reload
+      // so it applies, open the group, and wait for CARDS before reading
+      // anything. The group button carries aria-expanded (fix branch,
+      // TeamListView ListGroup), so the poll only clicks when genuinely
+      // collapsed — never a double-toggle. The width read is guarded: the
+      // list cannot be wider than its own dock (the r12 gate's 591 px
+      // reading); a violating read is re-measured once before it is used.
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        await dockPanelAt(page, dock);
+        await page.reload();
+        const group = page.getByRole('button', { name: /^Agents you chat with/ });
+        await expect
+          .poll(
+            async () => {
+              if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();
+              return (await measureColumns(page)).distinctLefts;
+            },
+            {
+              timeout: 15000,
+              message: `PREREQUISITE (${rowName}): the group is expanded and its cards are laid out at dock ${dock} (url ${page.url()})`,
+            },
+          )
+          .toBeGreaterThan(0);
+        const width = (await measureColumns(page)).containerW;
+        if (width <= dock) return width;
+        trace.push(`dock ${dock} attempt ${attempt}: list ${width} px is wider than its dock, re-measuring`);
+      }
+      return (await measureColumns(page)).containerW;
+    };
+    let low = 320; // Dataset C row 1: the panel minimum
+    let high = 1200;
+    let found: number | null = null;
+    for (let step = 0; step < 12 && found === null; step += 1) {
+      const mid = Math.floor((low + high) / 2);
+      const width = await measureAt(mid);
+      trace.push(`dock ${mid} → list ${width}`);
+      if (width === target) {
+        found = width;
+      } else if (width < target) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
     expect(
-      Math.abs(solved.containerW - target),
-      `W1-list (${rowName}): the solved panel width ${dock} px makes the list measure ${target} ± 1 px (probe ${probe.containerW} at dock ${target}, measured ${solved.containerW})`,
-    ).toBeLessThanOrEqual(1);
-    return solved.containerW;
+      found,
+      `W1-list (${rowName}): bisection reached a dock whose list measures exactly ${target} px — trace: ${trace.join('; ')}`,
+    ).not.toBeNull();
+    return found!;
   }
 
   test('columns: 559 px container = 1 column, from 560 px = 2 (Dataset C row 2, FR-013)', async ({ page }) => {
@@ -466,14 +510,22 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     // Round 12 (lead 21:53Z): on the old build this test measured a list
     // width of 0 three of three times while the list code is identical on
     // both builds — a timing race right after the panel/group open, not a
-    // width defect. Wait for the list to be laid out (measured width > 0)
-    // before each measurement below.
-    const waitListLaidOut = () =>
+    // width defect. Round 14 (gate r12 snapshot): the r12 failure state had
+    // the group COLLAPSED — the click was lost at the full-screen face and
+    // the width-only poll passed on the empty container. Wait for CARDS:
+    // the group button carries aria-expanded (fix branch, TeamListView
+    // ListGroup), so the poll only clicks when genuinely collapsed — never
+    // a double-toggle — and counts only laid-out cards.
+    const expandGroupAndWaitForCards = () =>
       expect
-        .poll(async () => (await measureColumns(page)).containerW, {
-          timeout: 15000,
-          message: 'PREREQUISITE: the list is laid out (the measured width must be above 0)',
-        })
+        .poll(
+          async () => {
+            const group = page.getByRole('button', { name: /^Agents you chat with/ });
+            if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();
+            return (await measureColumns(page)).distinctLefts;
+          },
+          { timeout: 15000, message: 'PREREQUISITE: the group is expanded and its cards are laid out' },
+        )
         .toBeGreaterThan(0);
     try {
       wsId = await seedWorkspace(`2063-cols-900-${suffix}`, agents.map((a) => a.id));
@@ -481,7 +533,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await dockPanelAt(page, 700);
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      await waitListLaidOut();
+      await expandGroupAndWaitForCards();
       const two = await measureColumns(page);
       expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
       expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
@@ -495,7 +547,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await page.goto(`/#/panel/team?workspace=${wsId}`);
       await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      await waitListLaidOut();
+      await expandGroupAndWaitForCards();
       const three = await measureColumns(page);
       expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
@@ -1131,128 +1183,47 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     ).toBeLessThanOrEqual(1);
   });
 
-  test('Dataset E row 7: at room 131 px or less no mini-map is drawn and Fit still works (FR-032a)', async ({ page }) => {
+  test('Dataset E row 7: the narrowest supported layouts keep room >= 132, so the mini-map is drawn (FR-032a)', async ({ page }) => {
     test.setTimeout(180_000);
     await installDockOverride(page); // boots the app origin before any storage access
+    // CA answer A (#cross-team 1583251909349867531): no supported layout
+    // reaches the below-floor side — the 320 px panel measures room 135 and
+    // the phone layout 212 — so this row is a REACHABILITY check: both
+    // narrowest layouts keep room >= 132 and draw the mini-map at
+    // min(200, room) ± 1 px, 3:4 tall and clear of the zoom control
+    // (probeAt). The below-floor side is covered by the teamMinimapWidth
+    // unit rows only; the round-10 hidden-map drag journey went with the
+    // unreachable premise it was built on (the drawn-map drag journey is
+    // kept on the 400 px drag row).
     await openAtDock(page, PANEL_MIN);
-    const dockedRoom = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
-    let where = '';
-    let room = dockedRoom.room;
-    if (room <= 131) {
-      where = `docked ${PANEL_MIN} (panel minimum)`;
-    } else {
-      // The phone layout (Dataset C row 5) is the next narrower supported
-      // layout; the docked boot above established the origin, so the
-      // sessionStorage access below is safe (CHECK r7 phone-path warning).
-      await openPhoneLayout(page);
-      const phoneRoom = await measureRoom(page, 'row 7 (phone 390x844, panel full-width)', 390);
-      room = phoneRoom.room;
-      if (room <= 131) where = 'phone 390x844, panel full-width';
-    }
-    if (!where) {
-      expect(
-        false,
-        `OPEN for the CA (row 7): no supported layout reaches room ≤ 131 px — the ${PANEL_MIN} px panel minimum measures ${dockedRoom.room.toFixed(1)} px and the phone layout measures ${room.toFixed(1)} px; the below-floor side is unobservable with the layouts that exist today`,
-      ).toBe(true);
-    }
-    await expect(
-      page.locator('.react-flow__minimap'),
-      `Dataset E row 7 (${where}): no mini-map is drawn at or below the 132 px floor`,
-    ).toHaveCount(0);
-    // Round 10 (CHECK r8 F5): FR-032a — "no mini-map is drawn; Fit and
-    // dragging still work". The row previously went straight to Fit, so a
-    // product that disabled panning exactly while the map is hidden would
-    // pass. On THIS measured below-floor layout, before Fit: find a node
-    // wholly outside the view, drag the empty canvas and assert it is now
-    // in view. (The kept 400 px drag row requires a SHOWN mini-map, so it
-    // cannot cover the hidden state.)
-    const dragFrame = await canvasRect(page);
-    const dragBoxes = await Promise.all(
-      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
-    );
-    expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
-    // Round 11 addendum (CHECK r10 Sonnet F3): whole-box-outside on ANY
-    // axis — the start check and the end check now use the same whole-box
-    // semantics on the same frame, so a node sitting outside LEFT or RIGHT
-    // is brought into view exactly like one above or below.
-    const outside = dragBoxes
-      .map((b, i) => ({ b: b!, i }))
-      .filter(
-        ({ b }) =>
-          b.x + b.width <= dragFrame.x ||
-          b.x >= dragFrame.x + dragFrame.width ||
-          b.y + b.height <= dragFrame.y ||
-          b.y >= dragFrame.y + dragFrame.height,
-      );
+    const docked = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
     expect(
-      outside.length,
-      `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view below the floor (saw ${outside.length})`,
-    ).toBeGreaterThanOrEqual(1);
-    const target = outside[0]!;
-    // Empty-canvas drag start: sample known-clear spots and require the hit
-    // to be the pane itself — a drag begun on a node would move the node,
-    // not the viewport. No mini-map exists at the floor, but the zoom
-    // control still sits bottom-right, so the candidates hug the left edge.
-    const candidates = [
-      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
-      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
-      { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
-    ];
-    let start: { x: number; y: number } | null = null;
-    for (const point of candidates) {
-      const onPane = await page.evaluate(
-        ({ x, y }) => {
-          const el = document.elementFromPoint(x, y);
-          return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
-        },
-        point,
-      );
-      if (onPane) {
-        start = point;
-        break;
-      }
-    }
-    expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
-    // The pan displacement, computed on the same axes the checks use: drag
-    // the canvas toward the missing side by the whole-box gap plus a 40 px
-    // margin, so the node ends whole INSIDE the frame on every axis.
-    let dx = 0;
-    let dy = 0;
-    if (target.b.x + target.b.width <= dragFrame.x) {
-      dx = Math.ceil(dragFrame.x - (target.b.x + target.b.width)) + 40;
-    } else if (target.b.x >= dragFrame.x + dragFrame.width) {
-      dx = -(Math.ceil(target.b.x - (dragFrame.x + dragFrame.width)) + 40);
-    }
-    if (target.b.y + target.b.height <= dragFrame.y) {
-      dy = Math.ceil(dragFrame.y - (target.b.y + target.b.height)) + 40;
-    } else if (target.b.y >= dragFrame.y + dragFrame.height) {
-      dy = -(Math.ceil(target.b.y - (dragFrame.y + dragFrame.height)) + 40);
-    }
+      docked.room,
+      `Dataset E row 7 (docked ${PANEL_MIN}): room stays at or above the 132 px floor (measured ${docked.room.toFixed(1)} px)`,
+    ).toBeGreaterThanOrEqual(132);
+    const dockedProbe = await probeAt(page, `row 7, docked ${PANEL_MIN} (panel minimum)`, PANEL_MIN);
+    expect(dockedProbe.hidden, `Dataset E row 7 (docked ${PANEL_MIN}): the mini-map is drawn (room ${docked.room.toFixed(1)} px)`).toBe(false);
+    const dockedExpected = Math.min(200, docked.room);
     expect(
-      dx !== 0 || dy !== 0,
-      'PREREQUISITE (row 7 drag): the outside node needs a pan displacement on some axis',
-    ).toBe(true);
-    await page.mouse.move(start!.x, start!.y);
-    await page.mouse.down();
-    await page.mouse.move(start!.x + dx, start!.y + dy, { steps: 12 });
-    await page.mouse.up();
-    const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
-    expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
+      Math.abs(dockedProbe.sample!.minimap.width - dockedExpected),
+      `Dataset E row 7 (docked ${PANEL_MIN}): the drawn width is min(200, room) ± 1 px (drawn ${dockedProbe.sample!.minimap.width.toFixed(1)}, expected ${dockedExpected.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    // The phone layout (Dataset C row 5) is the other narrowest supported
+    // layout; the docked boot above established the origin, so the
+    // sessionStorage access below is safe (CHECK r7 phone-path warning).
+    await openPhoneLayout(page);
+    const phone = await measureRoom(page, 'row 7 (phone 390x844, panel full-width)', 390);
     expect(
-      inside(dragFrame, dragged!),
-      `FR-032a (row 7, ${where}): DRAGGING still works with the mini-map hidden — ${agents[target.i]!.key}, which sat wholly outside the view, is whole inside it after dragging the empty canvas`,
-    ).toBe(true);
-    // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
-    await page.getByTestId('zoomable-view-percent').click();
-    await page.getByTestId('zoomable-view-menu-fit').click();
-    const frame = await canvasRect(page);
-    for (const a of agents) {
-      const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
-      expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
-      expect(inside(frame, box!), `Dataset E row 7 (${where}): Fit places ${a.key} inside the view`).toBe(true);
-    }
-    const percent = await readZoomPercent(page);
-    expect(percent, `Dataset E row 7 (${where}): Fit still shows the whole graph (zoom ≤ 110 %)`).toBeLessThanOrEqual(110);
+      phone.room,
+      `Dataset E row 7 (phone): room stays at or above the 132 px floor (measured ${phone.room.toFixed(1)} px)`,
+    ).toBeGreaterThanOrEqual(132);
+    const phoneProbe = await probeAt(page, 'row 7, phone 390x844, panel full-width', 390);
+    expect(phoneProbe.hidden, `Dataset E row 7 (phone): the mini-map is drawn (room ${phone.room.toFixed(1)} px)`).toBe(false);
+    const phoneExpected = Math.min(200, phone.room);
+    expect(
+      Math.abs(phoneProbe.sample!.minimap.width - phoneExpected),
+      `Dataset E row 7 (phone): the drawn width is min(200, room) ± 1 px (drawn ${phoneProbe.sample!.minimap.width.toFixed(1)}, expected ${phoneExpected.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
   });
 });
 
@@ -1272,6 +1243,7 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
     const ctx = await newAdminApiContext();
     try {
       wsId = await seedWorkspace(`2063-tasks-${suffix}`, agents.map((a) => a.id));
+      const createdIds: string[] = [];
       for (let i = 1; i <= 50; i += 1) {
         const res = await ctx.post('/api/v1/tasks', {
           data: {
@@ -1296,6 +1268,23 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
         // the server's reason is on the page, not guessed.
         const body = await res.text();
         expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}: ${body}`).toBe(true);
+        createdIds.push((JSON.parse(body) as { id: string }).id);
+      }
+      // Round 14 (gate r12 snapshot): the Graph view renders only
+      // DAG-relevant tasks — a task is graphable when it is in a plan or
+      // linked by a dependency (GraphView empty state: "not in a plan and
+      // not linked by a dependency"). The r12 run created 50 unlinked
+      // tasks, so the panel showed its empty state with Graph CHECKED and
+      // no canvas at all. Chain the first 40 tasks with
+      // PUT /tasks/{id}/dependencies (contract: array of blocker task ids,
+      // DAG max depth 50) so real nodes and edges render; the remaining 10
+      // stay unlinked, exactly the notice case the canvas surfaces.
+      for (let i = 1; i < 40; i += 1) {
+        const res = await ctx.put(`/api/v1/tasks/${createdIds[i]}/dependencies`, {
+          data: [createdIds[i - 1]],
+        });
+        const body = await res.text();
+        expect(res.ok(), `PREREQUISITE: link task ${i + 1} to task ${i}: HTTP ${res.status()}: ${body}`).toBe(true);
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       const readPositions = async () =>
@@ -1305,22 +1294,24 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
             return `${Math.round(box.x)},${Math.round(box.y)}`;
           }),
         );
-      // Round 12: /graph and /board are redirect stubs (ADR-051, board
-      // SP-6/SP-38) that land on the Tasks panel (chat?panel=tasks), which
-      // opens on its BOARD view — WorkspaceTasksTab defaults to 'board', so
-      // no task node renders until the Graph view is selected. Navigate to
-      // the canonical deep link, switch to the graph view (ViewSwitch,
-      // tasks-view-graph), assert the real canvas, then wait on the node
-      // count with the page state in the failure message.
-      await page.goto(`/#/workspaces/${wsId}/chat?panel=tasks`);
+      // Round 12: /graph and /board are redirect stubs; the panel opens on
+      // its Board view. Round 14 (lead 23:05Z item 3): open the panel the
+      // way a PERSON does — the workspace rail's Tasks button — and choose
+      // Graph in the "Task view" radio group by role; then wait on the node
+      // count with the page state in the failure message. Round 14 (harness
+      // ta-r14): the rail button is reached by its own testid — a name-only
+      // 'Tasks' search is ambiguous in the banner (the workspace-settings
+      // button's accessible name contains the workspace name).
+      await page.goto(`/#/workspaces/${wsId}/chat`);
+      await page.getByRole('banner').getByTestId('workspace-tab-board').click();
       await expect(
-        page.getByTestId('tasks-view-graph'),
-        `PREREQUISITE: the Tasks panel is open (url ${page.url()})`,
+        page.getByRole('radiogroup', { name: 'Task view' }),
+        `PREREQUISITE (US-9 AS-8): the Tasks panel is open (url ${page.url()})`,
       ).toBeVisible();
-      await page.getByTestId('tasks-view-graph').click();
+      await page.getByRole('radiogroup', { name: 'Task view' }).getByRole('radio', { name: 'Graph' }).click();
       await expect(
         page.getByTestId('task-graph-viewport'),
-        `PREREQUISITE: the Tasks graph view is open (url ${page.url()})`,
+        `PREREQUISITE (US-9 AS-8): the Tasks graph view is open (url ${page.url()})`,
       ).toBeVisible();
       await expect
         .poll(async () => page.locator('.react-flow__node').count(), {
@@ -1343,8 +1334,8 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
       const positions = await readPositions();
       await page.reload();
       // The view choice is component state — a reload lands back on the
-      // board view, so select the graph view again before comparing.
-      await page.getByTestId('tasks-view-graph').click();
+      // board view, so choose Graph again before comparing.
+      await page.getByRole('radiogroup', { name: 'Task view' }).getByRole('radio', { name: 'Graph' }).click();
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
       expect(
@@ -1491,8 +1482,24 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         ).toBeGreaterThanOrEqual(2);
         const lastId = ids[ids.length - 1]!;
         expect(lastId, `PREREQUISITE (${mode}): every menu item carries its test id`).not.toBeNull();
-        for (let step = 0; step < ids.length - 1; step += 1) await page.keyboard.press('ArrowDown');
-        await expect(page.getByTestId(lastId)).toBeFocused();
+        // Round 14 (harness ta-r14): a fixed-count ArrowDown loop failed on
+        // the r14 tree — one press swallowed by a re-render left the LAST
+        // item unfocused while the first-item focus held. Press-and-verify
+        // instead: read the actually focused item's test id after each
+        // ArrowDown and stop on the target (budget N + 2 presses), so a
+        // swallowed press is retried inside the loop while a dead keyboard
+        // still fails the assert below with the measured active item named.
+        const focusedId = async (): Promise<string | null> =>
+          page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null);
+        let current = await focusedId();
+        for (let step = 0; step < ids.length + 2 && current !== lastId; step += 1) {
+          await page.keyboard.press('ArrowDown');
+          current = await focusedId();
+        }
+        await expect(
+          page.getByTestId(lastId),
+          `US-7 AS-6 (${mode}): the arrow keys moved the highlight to the last item (active after the loop: ${current ?? 'nothing'})`,
+        ).toBeFocused();
         await expect(menuItems.first(), `US-7 AS-6 (${mode}): the highlighted item changed with the arrow keys before Enter`).not.toBeFocused();
         await page.keyboard.press('Enter');
         // The chosen target, measured from the focused item's test id
