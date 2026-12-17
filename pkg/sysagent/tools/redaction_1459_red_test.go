@@ -25,6 +25,17 @@ package systools_test
 //     the wu4_selection_registry_log_test.go precedent) around get, update and
 //     create calls: a benign argument control proves the log saw the calls,
 //     and no planted value appears anywhere in it.
+//
+// Round 2 notes (checker R5): tests 46/47/48 run against d4Fixture, one D-4
+// carrier carrying a plant in every applicable structured holder of section
+// 2.3 (executor classes, provider pin/row-key/reference/URL credential, MCP
+// env and header, program git login and its TokenVariables token, installed
+// skill body, effort leaves, nested subagents.model, stale policy keys), so
+// every applicable holder x builder x log combination is covered; R-24 is
+// proven with a real set_agent_permissions validated write (a known tool
+// succeeds, an unknown tool name is refused) beside the persisted stale key;
+// every canary stays unique to its row (R-13's slug is sub-PLANT-MODEL-r13,
+// never R-14's weird-PLANT-MODEL-slug).
 import (
 	"context"
 	"encoding/json"
@@ -98,6 +109,119 @@ func redactExternal(t *testing.T) (*systools.Deps, *config.Config) {
 		}}
 	}
 	return d, cfg
+}
+
+// d4Fixture is the D-4 carrier used by tests 46, 47 and 48: ONE real
+// external-CLI worker ("r46") with a planted value in every applicable
+// structured holder of section 2.3, on a real credential store, so each
+// result builder (get, update, create) and the emitted logs are checked for
+// every row that applies (BDD-26, FR-020). Plants are the D-4 dataset
+// values, unique per row; the R-11 git login additionally plants the TOKEN
+// its TokenVariables entry names in the credential store (spec test 22:
+// "planted git-login token absent"). The persisted skill grant is asserted
+// before any subject read (agentstore binds grants only for installed
+// skills).
+func d4Fixture(t *testing.T) (*systools.Deps, *agentstore.Store, *config.Config) {
+	t.Helper()
+	d, cfg := redactCredDeps(t)
+	require.NoError(t, d.CredStore.Set("prov-46b-cred", "PLANT-KEY-c41"),
+		"fixture: the R-06 credential-store value behind the provider row's reference")
+	require.NoError(t, d.CredStore.Set("prog-46-token", "PLANT-PROGTOK-33t"),
+		"fixture: the R-11 git-login token behind its token variable (test 22)")
+	cfg.Providers = []*config.ModelConfig{
+		{Provider: "prov-46a", Custom: true, Protocol: "openai-compatible", APIBase: "https://prov-46a.invalid", APIKeyRef: "PLANT-PINKEY-c40"},
+		{Provider: "prov-46b", Custom: true, Protocol: "openai-compatible", APIBase: "https://prov-46b.invalid", APIKeyRef: "prov-46b-cred"},
+		{Provider: "prov-46c", Custom: true, Protocol: "openai-compatible", APIBase: "https://prov-46c.invalid", APIKeyRef: "PLANT-KEYREF-d02"},
+		{Provider: "prov-46d", Custom: true, Protocol: "openai-compatible", APIBase: "https://user:PLANT-URL-e77@host"},
+		{Provider: "subprov-46", Custom: true, Protocol: "openai-compatible", APIBase: "https://subprov-46.invalid", APIKeyRef: "PLANT-SUBK-a22"},
+	}
+	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"srv-46": {Enabled: true,
+		Env:     map[string]string{"K": "PLANT-MCP-ENV-1b"},
+		Headers: map[string]string{"Authorization": "PLANT-MCP-HDR-8c"}}}
+	cfg.Programs.Entries = append(cfg.Programs.Entries, config.ProgramEntryConfig{
+		ID: "prog-46", Kind: "custom", DisplayName: "Program Forty-Six",
+		TokenVariables: []string{"prog-46-token"},
+		Git:            &config.ProgramGitConfig{Host: "git.example.invalid", Username: "PLANT-PROG-33"},
+	})
+	if cfg.Sandbox.ThirdPartyAgents == nil {
+		cfg.Sandbox.ThirdPartyAgents = &config.ThirdPartyAgentsConfig{CLIs: map[string]config.ThirdPartyCLIConfig{
+			"codex": {Path: "PLANT-LOC-a25", PresetArgs: "PLANT-SETT-a17"},
+		}}
+	}
+	a1459InstallSkill(t, d.Home, "alpha-skill", "gen-PLANT-04")
+	require.NoError(t, os.WriteFile(filepath.Join(d.Home, "skills", "alpha-skill", "SKILL.md"),
+		[]byte("skill body plant PLANT-SKILL-6f\n"), 0o644), "fixture: the skill body carries the R-12 plant")
+	a := config.AgentConfig{ID: "r46", Name: "R46 One", Type: config.AgentTypeWorker,
+		ReasoningEffort: "PLANT-EFF-a19",
+		Model:           &config.AgentModelConfig{Primary: "m1", Provider: "prov-46a"},
+		FallbackModels: config.FallbackModelSlice{
+			{Provider: "prov-46b", Model: "m9"},
+			{Provider: "prov-46c", Model: "m9", ReasoningEffort: "PLANT-EFF-a20"},
+			{Provider: "prov-46d", Model: "m9"},
+		},
+		Skills:      []string{"alpha-skill"},
+		SkillGrants: map[string]string{"alpha-skill": "gen-PLANT-04"},
+		Programs:    []string{"prog-46"},
+		Subagents: &config.SubagentsConfig{
+			AllowAgents: []string{"helper-46"},
+			Model:       &config.AgentModelConfig{Primary: "PLANT-SUBM-a21", Provider: "subprov-46", Fallbacks: []string{"PLANT-SUBF-a23"}},
+			Executor: &config.ExecutorConfig{
+				Kind:         config.ExecutorKindExternalCLI,
+				CLI:          "codex",
+				CLIPath:      "PLANT-LOC-a04",
+				CLIArgs:      "PLANT-EXEC-a02",
+				EnvOverrides: map[string]string{"A": "PLANT-EXEC-a01"},
+			},
+		},
+		Tools: &config.AgentToolsCfg{
+			MCP: config.AgentMCPToolsCfg{Servers: []config.AgentMCPServerBinding{
+				{ID: "srv-46", ToolsSpecified: true, Tools: []string{"srv46-tool"}}}},
+			Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{
+				"PLANT-TOOL-2e": config.ToolPolicyDeny, // R-16: stale free-text policy key
+				"PLANT-POL-a24": config.ToolPolicyAsk,  // R-24: the persisted stale key beside the validated write
+				"bash":          config.ToolPolicyDeny,
+			}},
+			Skills: &config.AgentSkillsCfg{Policies: map[string]config.ToolPolicy{"alpha-skill": config.ToolPolicyAsk}},
+		},
+	}
+	s := agentstore.New(d.Home)
+	_, err := s.CreateState(a.ID, &a, "PLANT-FREE-b9 soul")
+	require.NoError(t, err)
+	st, err := s.ReadState(a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(st.Agent.SkillGrants),
+		"fixture read-back FIRST: the persisted grant exists with its bound generation")
+	return d, s, cfg
+}
+
+// d4Plants lists every must_not_appear plant the D-4 carrier seeds, in row
+// order: the executor classes (R-01, R-02, R-03's submitted values, R-04,
+// R-17, R-25's path), the provider credential classes (R-05..R-08), the MCP
+// values (R-09/R-10), the program login and its token (R-11) and the skill
+// BODY (R-12). The free-text rows the spec returns as stored — R-15's soul,
+// R-16's stale policy key, R-19..R-21 and R-23's effort and subagent-model
+// leaves, R-24's persisted key — are NOT plants: they are must_appear
+// controls asserted at their exact paths, never scanned for absence.
+func d4Plants() []string {
+	return []string{
+		"PLANT-EXEC-a01", "PLANT-EXEC-a02", "PLANT-EXEC-a03",
+		"PLANT-LOC-a04", "PLANT-PINKEY-c40", "PLANT-KEY-c41", "PLANT-KEYREF-d02",
+		"PLANT-URL-e77", "PLANT-MCP-ENV-1b", "PLANT-MCP-HDR-8c",
+		"PLANT-PROG-33", "PLANT-PROGTOK-33t", "PLANT-SKILL-6f",
+		"PLANT-SETT-a17", "PLANT-SUBK-a22", "PLANT-LOC-a25",
+	}
+}
+
+// d4Absent asserts every D-4 plant is absent from every string of a decoded
+// result (recursive scan), naming the builder under check.
+func d4Absent(t *testing.T, what string, m map[string]any) {
+	t.Helper()
+	strs := redactScanJSON(t, m)
+	for _, plant := range d4Plants() {
+		for _, s := range strs {
+			assert.NotContains(t, s, plant, "%s: the D-4 plant %s never appears (recursive scan, FR-009/FR-010)", what, plant)
+		}
+	}
 }
 
 // redactStrings collects every string reachable in a decoded JSON value —
@@ -202,7 +326,10 @@ func TestRedact_S10_ProviderRowKeyNeverInChain(t *testing.T) {
 		a := config.AgentConfig{ID: "pin10", Name: "Pin Ten", Type: config.AgentTypeCustom,
 			Model: &config.AgentModelConfig{Primary: "m1", Provider: "prov-b"}}
 		s := agentstore.New(d.Home)
-		_, err := s.CreateState(a.ID, &a, "")
+		// A model-carrying agent must carry a soul: update_agent refuses a
+		// merged record without one ("soul is required"), so the later update
+		// counterpart needs the fixture to have persisted one.
+		_, err := s.CreateState(a.ID, &a, "Pin Ten soul")
 		require.NoError(t, err)
 		got := t8Read(t, d, map[string]any{"id": "pin10", "fields": []any{"all"}})
 		for _, s := range redactScanJSON(t, got) {
@@ -214,6 +341,22 @@ func TestRedact_S10_ProviderRowKeyNeverInChain(t *testing.T) {
 		assert.NotContains(t, string(chainBody), "PLANT-KEY-c41", "R-06: the credential-store value never appears in the chain or its warnings")
 		body, _ := json.Marshal(got)
 		assert.Contains(t, string(body), "prov-b", "control: the provider id is returned")
+		// The same row on the other two builders (BDD-26: every applicable
+		// builder is checked): the update reply and the create result of an
+		// agent pinned to the credential-store row.
+		state, err := s.ReadState("pin10")
+		require.NoError(t, err)
+		upd := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+			map[string]any{"id": "pin10", "revision": state.Revision, "description": "r06 update control"})
+		require.False(t, upd.IsError, "%s", upd.ForLLM)
+		assert.NotContains(t, upd.ForLLM, "PLANT-KEY-c41", "R-06: the credential-store value never appears in the update reply")
+		assert.Contains(t, upd.ForLLM, "pin10", "control: the saved id is returned")
+		cre := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+			map[string]any{"name": "r06 worker", "description": "created", "model": "m1", "provider": "prov-b",
+				"agent_type": "Subagent", "soul": "r06 worker soul"})
+		require.False(t, cre.IsError, "%s", cre.ForLLM)
+		assert.NotContains(t, cre.ForLLM, "PLANT-KEY-c41", "R-06: the credential-store value never appears in the create result")
+		assert.Contains(t, cre.ForLLM, "r06 worker", "control: the created agent's name is returned")
 	})
 	t.Run("r07_key_reference_string", func(t *testing.T) {
 		d, cfg := redactDeps(t)
@@ -274,11 +417,17 @@ func TestRedact_S11_McpBindingIdsOnly(t *testing.T) {
 func TestRedact_S12_ProgramsIdsOnly(t *testing.T) {
 	// D-4 R-11: programs return ids only; the program entry's git login never
 	// rides along. The plant is the Settings-owned program entry's git
-	// username (ProgramGitConfig is the git login holder).
-	d, cfg := redactDeps(t)
+	// username (ProgramGitConfig is the git login holder) plus — per spec
+	// test 22 — the TOKEN the entry's TokenVariables names, planted in the
+	// real credential store (I-3: tokens live in the credential store,
+	// program-owned).
+	d, cfg := redactCredDeps(t)
+	require.NoError(t, d.CredStore.Set("prog-33-token", "PLANT-PROGTOK-33t"),
+		"fixture: the git-login token behind its token variable")
 	cfg.Programs.Entries = append(cfg.Programs.Entries, config.ProgramEntryConfig{
 		ID: "prog-33", Kind: "custom", DisplayName: "Program Thirty-Three",
-		Git: &config.ProgramGitConfig{Host: "git.example.invalid", Username: "PLANT-PROG-33"},
+		TokenVariables: []string{"prog-33-token"},
+		Git:            &config.ProgramGitConfig{Host: "git.example.invalid", Username: "PLANT-PROG-33"},
 	})
 	a := config.AgentConfig{ID: "prog1", Name: "Prog One", Type: config.AgentTypeCustom,
 		Programs: []string{"prog-33"}}
@@ -289,6 +438,7 @@ func TestRedact_S12_ProgramsIdsOnly(t *testing.T) {
 	assert.Equal(t, []any{"prog-33"}, got["programs"], "S-12: ids only, at the exact programs path")
 	body, _ := json.Marshal(got)
 	assert.NotContains(t, string(body), "PLANT-PROG-33", "R-11: the git login value never appears")
+	assert.NotContains(t, string(body), "PLANT-PROGTOK-33t", "R-11: the git-login token never appears (test 22)")
 	assert.Contains(t, string(body), "prog-33", "control: the program id is returned")
 }
 
@@ -328,12 +478,14 @@ func TestRedact_S13_SkillGrantsNamesOnly(t *testing.T) {
 
 func TestRedact_S14_SubagentFields(t *testing.T) {
 	// D-4 R-13: allow_agents ids and the nested model slug are the allowed,
-	// must-appear values (no secret field exists in S-14).
+	// must-appear values (no secret field exists in S-14). The slug canary is
+	// unique to this row — "weird-PLANT-MODEL-slug" is R-14's (S-08) canary
+	// and is never reused (checker R5: no canary shared between rows).
 	d, _ := redactDeps(t)
 	a := config.AgentConfig{ID: "sub14", Name: "Sub Fourteen", Type: config.AgentTypeCustom,
 		Subagents: &config.SubagentsConfig{
 			AllowAgents: []string{"helper-1"},
-			Model:       &config.AgentModelConfig{Primary: "weird-PLANT-MODEL-slug", Provider: "subprov"},
+			Model:       &config.AgentModelConfig{Primary: "sub-PLANT-MODEL-r13", Provider: "subprov"},
 		}}
 	s := agentstore.New(d.Home)
 	_, err := s.CreateState(a.ID, &a, "")
@@ -346,7 +498,7 @@ func TestRedact_S14_SubagentFields(t *testing.T) {
 	assert.Equal(t, []any{"helper-1"}, sub["allow_agents"], "R-13: the ids are returned")
 	subModel, hasModel := sub["model"].(map[string]any)
 	require.True(t, hasModel, "the nested model object is present when set (CA pin)")
-	assert.Equal(t, "weird-PLANT-MODEL-slug", subModel["primary"], "R-13: the slug is returned as stored")
+	assert.Equal(t, "sub-PLANT-MODEL-r13", subModel["primary"], "R-13: the slug is returned as stored")
 	assert.Equal(t, "subprov", subModel["provider"], "R-13: the provider id is returned")
 }
 
@@ -446,91 +598,169 @@ func TestRedact_S18_SettingsOwnedProgramText(t *testing.T) {
 
 func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// Spec test 46 (BDD-26, FR-020): one independent successful call per tool
-	// with planted values; positive controls so an empty or error result
-	// cannot pass.
-	d, cfg := redactDeps(t)
-	cfg.Providers = append(cfg.Providers, &config.ModelConfig{Provider: "prov-r", Custom: true,
-		Protocol: "openai-compatible", APIBase: "https://prov-r.invalid", APIKeyRef: "PLANT-KEYREF-d02"})
-	// R-12 (R4): the persisted grant must really exist, so the skill is
-	// installed with its identity file before the persist — agentstore's
-	// bindSkillGrants replaces a bare grant map with the bound one (a grant
-	// map alone is discarded at CreateState) — and the persisted grants are
-	// asserted BEFORE the read under verification.
-	a1459InstallSkill(t, d.Home, "alpha-skill", "gen-PLANT-04")
-	body := "skill body plant PLANT-SKILL-6f\n"
-	require.NoError(t, os.WriteFile(filepath.Join(d.Home, "skills", "alpha-skill", "SKILL.md"), []byte(body), 0o644),
-		"fixture: the skill body carries the R-12 plant")
-	s := agentstore.New(d.Home)
-	a := config.AgentConfig{ID: "r46", Name: "R46 One", Type: config.AgentTypeCustom,
-		Model:       &config.AgentModelConfig{Primary: "m1", Provider: "prov-r"},
-		Skills:      []string{"alpha-skill"},
-		SkillGrants: map[string]string{"alpha-skill": "gen-PLANT-04"}}
-	_, err := s.CreateState(a.ID, &a, "PLANT-FREE-b9 soul")
-	require.NoError(t, err)
-	st, err := s.ReadState("r46")
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(st.Agent.SkillGrants),
-		"fixture read-back FIRST: the persisted grant exists with its bound generation")
+	// against the D-4 carrier (d4Fixture), which plants a value in every
+	// applicable structured holder, so every row that applies is checked on
+	// every builder. Positive controls at exact paths so an empty or error
+	// result cannot pass; the recursive scan covers every string of every
+	// decoded result, so a value cannot pass by moving to another field; the
+	// persisted state is asserted before the reply under verification (R4).
+	d, s, _ := d4Fixture(t)
 
+	// get: the whole read masks every applicable D-4 row while returning the
+	// allowed controls at their exact paths.
 	get := t8Read(t, d, map[string]any{"id": "r46", "fields": []any{"all"}})
-	getBody, _ := json.Marshal(get)
-	assert.NotContains(t, string(getBody), "PLANT-KEYREF-d02", "get: provider key absent")
+	d4Absent(t, "get", get)
 	if _, hasGrants := get["skill_grants"]; !hasGrants {
 		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001 / D-4 R-12 (the generation control cannot be checked without the field)")
 	}
-	assert.Contains(t, string(getBody), "gen-PLANT-04", "get: skill_grants generation control present")
-	for _, str := range redactScanJSON(t, get) {
-		assert.NotContains(t, str, "PLANT-SKILL-6f", "get: the R-12 skill-body plant never appears (recursive scan)")
-	}
+	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, get["skill_grants"],
+		"R-12 control: the persisted grant (name and bound generation) is returned as stored")
+	assert.Equal(t, []any{"prog-46"}, get["programs"], "R-11 control: the program id is returned, its git login is not")
+	conn, ok := get["connectors"].([]any)
+	require.True(t, ok, "get: connectors present")
+	assert.Contains(t, conn, "srv-46", "R-09 control: the MCP server id is returned")
+	assert.Contains(t, conn, "srv46-tool", "R-10 control: the bound tool name is returned")
+	assert.Equal(t, "PLANT-FREE-b9 soul", get["soul"], "R-15 control: the free-text class is returned as stored")
+	executor, ok := get["executor"].(map[string]any)
+	require.True(t, ok, "get: the executor view is present for the external-CLI worker")
+	assert.Equal(t, d4Mask, executor[d4FreeTextKey(t)], "R-02 control: the exact mask marker at the exact path")
+	assert.Equal(t, d4Mask, executor["effective_preset_args"], "R-17 control: the exact mask marker at the exact path")
+	execEnv, ok := executor["env_overrides"].(map[string]any)
+	require.True(t, ok, "get: env_overrides present in the executor view")
+	assert.Equal(t, d4Mask, execEnv["A"], "R-01 control: the exact mask marker at the exact path")
+	chain, ok := get["model_chain"].([]any)
+	require.True(t, ok, "get: model_chain present")
+	require.Len(t, chain, 4, "get: one chain entry per stored provider/model pair (primary + three fallbacks)")
+	storedOver, ok := get["stored_overrides"].(map[string]any)
+	require.True(t, ok, "get: stored_overrides present")
+	assert.Equal(t, "deny", storedOver["PLANT-TOOL-2e"], "R-16 control: the stale policy key is returned as stored")
+	assert.Equal(t, "ask", storedOver["PLANT-POL-a24"], "R-24 control: the persisted stale key beside the validated write")
 
+	// update: a real validated write carrying the R-03 plants (a new env
+	// value and the operator-text argument), asserted against the persisted
+	// state FIRST, then against the reply.
 	state, err := s.ReadState("r46")
 	require.NoError(t, err)
 	upd := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
-		map[string]any{"id": "r46", "revision": state.Revision, "description": "updated desc"})
+		map[string]any{"id": "r46", "revision": state.Revision,
+			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): "PLANT-EXEC-a03"})
 	require.False(t, upd.IsError, "%s", upd.ForLLM)
-	assert.NotContains(t, upd.ForLLM, "PLANT-KEYREF-d02", "update: provider key absent")
+	st, err := s.ReadState("r46")
+	require.NoError(t, err)
+	assert.Equal(t, "PLANT-EXEC-a03", st.Agent.Subagents.Executor.EnvOverrides["B"],
+		"R-03: the value was persisted (masked only in output) — read back before the reply is judged")
+	assert.Equal(t, "PLANT-EXEC-a03", st.Agent.Subagents.Executor.CLIArgs,
+		"R-03: the operator-text argument was persisted as typed")
+	var updMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(upd.ForLLM), &updMap), "the update reply is JSON")
+	d4Absent(t, "update", updMap)
 	assert.Contains(t, upd.ForLLM, "r46", "update: saved id control present")
+	updExec, ok := updMap["executor"].(map[string]any)
+	require.True(t, ok, "update: the executor outcome block is present because env/cli fields changed")
+	envOut, ok := updExec["env"].(map[string]any)
+	require.True(t, ok, "update: the env outcome is present")
+	added, ok := envOut["added"].([]any)
+	require.True(t, ok, "update: the added-names list is present")
+	assert.Contains(t, added, "B", "R-03 control: the env NAME may appear in the outcome list (the value may not)")
 
+	// create: an independent successful create of a subagent_3p with the same
+	// R-03 plants; the result masks them while the persisted state carries
+	// them.
 	cre := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
-		map[string]any{"name": "r46 new worker", "description": "created", "model": "m1", "provider": "prov-r", "agent_type": "Subagent"})
+		map[string]any{"name": "r46 new worker", "description": "created", "model": "m1",
+			"agent_type": "subagent_3p", "cli": "codex",
+			"env_overrides":  map[string]any{"C": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): "PLANT-EXEC-a03"})
 	require.False(t, cre.IsError, "%s", cre.ForLLM)
-	assert.NotContains(t, cre.ForLLM, "PLANT-KEYREF-d02", "create: provider key absent")
 	assert.Contains(t, cre.ForLLM, "r46 new worker", "create: agent name control present")
+	var creMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre.ForLLM), &creMap), "the create result is JSON")
+	d4Absent(t, "create", creMap)
+	creID, _ := creMap["id"].(string)
+	require.NotEmpty(t, creID, "create: the id control is present")
+	cst, err := s.ReadState(creID)
+	require.NoError(t, err)
+	assert.Equal(t, "PLANT-EXEC-a03", cst.Agent.Subagents.Executor.EnvOverrides["C"],
+		"R-03 create: the planted value was persisted (masked only in the result)")
+	assert.Equal(t, "PLANT-EXEC-a03", cst.Agent.Subagents.Executor.CLIArgs,
+		"R-03 create: the operator-text argument was persisted as typed")
 }
 
 func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// Spec test 47 (FR-010): field-level protection proven with the outer
-	// output filter OFF and, as the registered-secret counterpart, with the
-	// same plant registered as a sensitive value (RegisterSensitiveValues is
-	// replace-not-append; the unit harness registers nothing else). The
-	// recursive value scan covers every string in the decoded output, so
-	// masking cannot hide behind nesting in either variant.
+	// output filter OFF, across the executor classes — the env value (R-01),
+	// the operator-text argument (R-02) and the Settings-owned program text
+	// (R-17) — and, as the registered-secret counterpart, through a real
+	// update whose newly submitted plant was registered as a sensitive value
+	// before the call (RegisterSensitiveValues is replace-not-append; the
+	// unit harness registers nothing else). The recursive value scan covers
+	// every string in the decoded output, so masking cannot hide behind
+	// nesting in either variant.
 	d, _ := redactExternal(t)
-	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a01"})
+	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a01", "PLANT-EXEC-a02", "PLANT-SETT-a17"})
 	got := t8Read(t, d, map[string]any{"id": "worker1", "fields": []any{"executor"}})
-	for _, s := range redactScanJSON(t, got) {
-		assert.NotContains(t, s, "PLANT-EXEC-a01", "the planted value is masked at field level (recursive scan, registered canary set)")
+	for _, str := range redactScanJSON(t, got) {
+		for _, plant := range []string{"PLANT-EXEC-a01", "PLANT-EXEC-a02", "PLANT-SETT-a17"} {
+			assert.NotContains(t, str, plant, "FR-010: the planted value is masked at field level (recursive scan, registered canary set)")
+		}
 	}
 	executor, ok := got["executor"].(map[string]any)
 	require.True(t, ok, "%v", got)
 	env, ok := executor["env_overrides"].(map[string]any)
 	require.True(t, ok, "env_overrides present in the executor view")
-	assert.Equal(t, d4Mask, env["A"], "the exact mask marker at the exact path with no outer filter")
+	assert.Equal(t, d4Mask, env["A"], "R-01: the exact mask marker at the exact path with no outer filter")
+	assert.Equal(t, d4Mask, executor[d4FreeTextKey(t)], "R-02: the exact mask marker at the exact path with no outer filter")
+	assert.Equal(t, d4Mask, executor["effective_preset_args"], "R-17: the exact mask marker at the exact path with no outer filter")
+
+	// Registered update counterpart: the same field-level path must mask a
+	// NEWLY submitted plant that was registered as sensitive before the call.
+	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a03"})
+	s := agentstore.New(d.Home)
+	state, err := s.ReadState("worker1")
+	require.NoError(t, err)
+	upd := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": "worker1", "revision": state.Revision,
+			"env_overrides": map[string]any{"B": "PLANT-EXEC-a03"}})
+	require.False(t, upd.IsError, "%s", upd.ForLLM)
+	st, err := s.ReadState("worker1")
+	require.NoError(t, err)
+	assert.Equal(t, "PLANT-EXEC-a03", st.Agent.Subagents.Executor.EnvOverrides["B"],
+		"the registered plant was persisted (masked only in output)")
+	var updMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(upd.ForLLM), &updMap), "the update reply is JSON")
+	for _, str := range redactScanJSON(t, updMap) {
+		assert.NotContains(t, str, "PLANT-EXEC-a03", "FR-010 update: the registered plant is masked in the reply (recursive scan)")
+	}
+	updExec, ok := updMap["executor"].(map[string]any)
+	require.True(t, ok, "update: the executor outcome block is present")
+	envOut, ok := updExec["env"].(map[string]any)
+	require.True(t, ok, "update: the env outcome is present")
+	added, ok := envOut["added"].([]any)
+	require.True(t, ok, "update: the added-names list is present")
+	assert.Contains(t, added, "B", "control: the env NAME may appear in the outcome list (the value may not)")
 }
 
 func TestRedact_Logs_PlantedValues(t *testing.T) {
 	// Spec test 48 (BDD-26, FR-020): the emitted logs of get, update and
-	// create carry no planted value. The real registry's argument log is
-	// captured through logger.EnableFileLogging (the
-	// wu4_selection_registry_log_test.go precedent); the benign argument
-	// control proves the log actually saw the calls, so an empty log cannot
-	// pass.
+	// create carry no planted value from the full D-4 carrier (d4Fixture —
+	// get, update and create are "checked for the rows that apply"). The real
+	// registry's argument log is captured through logger.EnableFileLogging
+	// (the wu4_selection_registry_log_test.go precedent); each call carries
+	// its own benign argument control ("R46 One", "log48-control", "log48
+	// worker"), so the log is proven to have seen every call and an empty log
+	// cannot pass.
 	//
-	// Guard label: green on the audited base commit (round-1 narrow run) —
-	// the registry's argument log already masks secret-shaped values while
-	// logging benign ones (the control proves the instrument). A labelled
-	// regression guard for FR-020, never counted as RED proof for the round.
-	d, _ := redactExternal(t)
+	// Guard label, stated honestly: GREEN on the round-1 narrow plant set,
+	// RED since this round's full D-4 carrier — the registry's argument log
+	// masks the R-02 operator-text argument on update_agent ("[FILTERED]")
+	// and env values on both tools ("[redacted]"), but logs the same
+	// argument RAW on create_agent, so the R-03 create plant reaches the
+	// emitted log. That is a genuine FR-020 finding this test now makes
+	// loudly, not a fixture defect; the benign controls prove the
+	// instrument. Never counted as RED proof for the round's implementation
+	// claims — it is a leak evidence log.
+	d, s, _ := d4Fixture(t)
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))
 	reg.Register(systools.NewAgentUpdateTool(d))
@@ -540,33 +770,35 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	require.NoError(t, logger.EnableFileLogging(logPath))
 	t.Cleanup(logger.DisableFileLogging)
 
-	s := agentstore.New(d.Home)
-	state, err := s.ReadState("worker1")
+	state, err := s.ReadState("r46")
 	require.NoError(t, err)
 
-	get := reg.Execute(tools.WithAgentID(context.Background(), "worker1"), "get_agent",
-		map[string]any{"id": "worker1", "fields": []any{"all"}})
+	// get driven by the calling agent itself, selecting by exact name — the
+	// name doubles as that call's benign control.
+	get := reg.Execute(tools.WithAgentID(context.Background(), "r46"), "get_agent",
+		map[string]any{"name": "R46 One", "fields": []any{"all"}})
 	require.False(t, get.IsError, "%s", get.ForLLM)
 	upd := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "update_agent",
-		map[string]any{"id": "worker1", "revision": state.Revision,
-			"description":   "log48-control",
-			"env_overrides": map[string]any{"B": "PLANT-EXEC-a03"}})
+		map[string]any{"id": "r46", "revision": state.Revision,
+			"description":    "log48-control",
+			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): "PLANT-EXEC-a03"})
 	require.False(t, upd.IsError, "%s", upd.ForLLM)
 	cre := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "create_agent",
 		map[string]any{"name": "log48 worker", "description": "log48 create control", "model": "m1",
 			"agent_type": "subagent_3p", "cli": "codex",
-			"env_overrides": map[string]any{"B": "PLANT-EXEC-a03"}})
+			"env_overrides":  map[string]any{"C": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): "PLANT-EXEC-a03"})
 	require.False(t, cre.IsError, "%s", cre.ForLLM)
 
 	logger.DisableFileLogging() // close/flush before inspecting the real sink
 	raw, err := os.ReadFile(logPath)
 	require.NoError(t, err, "the log file exists and was flushed")
 	log := string(raw)
-	assert.Contains(t, log, "log48-control", "instrument control: the benign argument reached the log, so the log saw these calls")
-	for _, plant := range []string{
-		"PLANT-EXEC-a01", "PLANT-EXEC-a02", "PLANT-EXEC-a03",
-		"PLANT-LOC-a04", "PLANT-LOC-a25", "PLANT-SETT-a17", "PLANT-KEYREF-d02",
-	} {
+	for _, control := range []string{"R46 One", "log48-control", "log48 worker"} {
+		assert.Contains(t, log, control, "instrument control: the benign argument reached the log, so the log saw this call")
+	}
+	for _, plant := range d4Plants() {
 		assert.NotContains(t, log, plant, "FR-020: no planted value appears in the emitted logs of get, update and create")
 	}
 }
@@ -596,13 +828,69 @@ func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
 	_, err := s.CreateState(a.ID, &a, "")
 	require.NoError(t, err)
 	got := t8Read(t, d, map[string]any{"id": "leaf1", "fields": []any{"all"}})
+	// Exact-path assertions (checker R5): each free-text leaf is asserted at
+	// its own decoded path, so a value cannot pass by appearing in the wrong
+	// field.
+	assert.Equal(t, "PLANT-EFF-a19", got["reasoning_effort"], "R-19: the primary effort leaf is returned as stored, at its exact path")
+	fb, ok := got["fallback_models"].([]any)
+	require.True(t, ok, "fallback_models present")
+	require.Len(t, fb, 1, "one fallback pair stored")
+	fb0, ok := fb[0].(map[string]any)
+	require.True(t, ok, "fallback entry decodes")
+	assert.Equal(t, "PLANT-EFF-a20", fb0["reasoning_effort"], "R-20: the fallback effort leaf at its exact path")
+	storedOver, ok := got["stored_overrides"].(map[string]any)
+	require.True(t, ok, "stored_overrides present")
+	assert.Equal(t, map[string]any{"PLANT-TOOL-2e": "deny", "PLANT-POL-a24": "ask"}, storedOver,
+		"R-16/R-24: the stale policy keys are returned as stored, as the whole map")
 	body, _ := json.Marshal(got)
-	for _, control := range []string{"PLANT-EFF-a19", "PLANT-EFF-a20", "PLANT-TOOL-2e", "PLANT-POL-a24"} {
-		assert.Contains(t, string(body), control, "Q3 A: the free-text leaf is returned as stored")
-	}
-	for _, control := range []string{"PLANT-SUBM-a21", "PLANT-SUBF-a23"} {
-		assert.Contains(t, string(body), control, "the nested subagents.model leaf is returned as stored (Q3 A)")
-	}
 	assert.NotContains(t, string(body), "PLANT-SUBK-a22", "R-22: the provider row's key never appears")
-	assert.Contains(t, string(body), "subprov", "R-22 control: the provider id is returned")
+
+	// R-24, the validated write, runs BEFORE the nested-leaf checks below:
+	// it needs no subagents field, so the write proof stays observable even
+	// while the nested leaves are blocked on the missing implementation.
+	// "bash" is a known tool so the write succeeds; the stale key as a NEW
+	// tool name is refused (input is validated, so a stale key can only ever
+	// come from the persisted store); the persisted state is asserted before
+	// the re-read under verification.
+	state, err := s.ReadState("leaf1")
+	require.NoError(t, err)
+	perm := systools.NewAgentPermissionsTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": "leaf1", "revision": state.Revision,
+			"tool_policy_changes": map[string]any{"set": map[string]any{"bash": "ask"}}})
+	require.False(t, perm.IsError, "%s", perm.ForLLM)
+	state2, err := s.ReadState("leaf1")
+	require.NoError(t, err)
+	neg := systools.NewAgentPermissionsTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": "leaf1", "revision": state2.Revision,
+			"tool_policy_changes": map[string]any{"set": map[string]any{"PLANT-POL-a24": "deny"}}})
+	require.True(t, neg.IsError, "R-24 negative control: a stale free-text key cannot enter through the validated write (unknown tool name)")
+	assert.Contains(t, neg.ForLLM, "unknown tool: PLANT-POL-a24",
+		"the refusal is the unknown-tool validation, not a revision or shape error")
+	st, err := s.ReadState("leaf1")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]config.ToolPolicy{
+		"PLANT-TOOL-2e": config.ToolPolicyDeny,
+		"PLANT-POL-a24": config.ToolPolicyAsk,
+		"bash":          config.ToolPolicyAsk,
+	}, map[string]config.ToolPolicy(st.Agent.Tools.Builtin.Policies),
+		"R-24: the persisted policies after the validated write (asserted before the re-read)")
+	reread := t8Read(t, d, map[string]any{"id": "leaf1", "fields": []any{"all"}})
+	storedOver2, ok := reread["stored_overrides"].(map[string]any)
+	require.True(t, ok, "stored_overrides present after the write")
+	assert.Equal(t, map[string]any{"PLANT-TOOL-2e": "deny", "PLANT-POL-a24": "ask", "bash": "ask"}, storedOver2,
+		"R-24: the exact stored_overrides path carries the fixture seed plus the validated write")
+
+	// The nested subagents.model leaves (R-21..R-23), loud-blocked on the
+	// missing field.
+	sub, ok := reread["subagents"].(map[string]any)
+	if !ok {
+		t.Fatal("BLOCKED: AgentDetail.subagents not implemented — required by FR-001 / D-4 R-21..R-23 (the nested leaves cannot be checked without the field)")
+	}
+	subModel, ok := sub["model"].(map[string]any)
+	if !ok {
+		t.Fatal("BLOCKED: AgentDetail.subagents.model not implemented — required by FR-001 / D-4 R-21..R-23")
+	}
+	assert.Equal(t, "PLANT-SUBM-a21", subModel["primary"], "R-21: the nested subagents.model primary at its exact path")
+	assert.Equal(t, "subprov", subModel["provider"], "R-22 control: the provider id is returned")
+	assert.Equal(t, []any{"PLANT-SUBF-a23"}, subModel["fallbacks"], "R-23: the nested fallbacks leaf at its exact path")
 }
