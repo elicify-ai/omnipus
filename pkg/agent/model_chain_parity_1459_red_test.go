@@ -28,11 +28,16 @@ package agent
 // Warning wording: D-2 quotes exactly two warning strings ("no model set" on
 // row 4, "not paired" on row 12) and names the duplicate labels descriptively
 // ("duplicate of the primary", "duplicate of an earlier fallback",
-// "duplicate (case only)"). Only the quoted strings and those descriptive
-// substrings are asserted; the unconfigured-provider row 2 is a diagnostic
-// row, not an exclusion, so it asserts only that a diagnostic label exists.
-// A nil config is outside the parity domain (reader-only tests live in
-// pkg/sysagent/tools).
+// "duplicate (case only)"). The remaining warning wordings are pinned by the
+// contract's own warning examples and by spec section 4: "has no configured
+// provider" for the diagnostic row 2 (AgentModelChainEntry.yaml warning),
+// "is not offered by provider" for the unknown-model row 5 (same contract
+// example + section 4's "warning with the model string as stored"), the
+// provider-resolution explanation for the ambiguity row 7 (section 4: "a
+// warning that names no secret", O-9(a)) — whose no-secret half is asserted
+// negatively with a planted key reference no row may echo — and "no model
+// set" for both empty-model rows 4 and 18 (US-2.4 / section 4). A nil config
+// is outside the parity domain (reader-only tests live in pkg/sysagent/tools).
 import (
 	"context"
 	"encoding/json"
@@ -65,6 +70,14 @@ type chainD2Case struct {
 
 func d2Row(provider, model string, models ...string) *config.ModelConfig {
 	return &config.ModelConfig{Provider: provider, Model: model, Models: models}
+}
+
+// d2RowKeyed is d2Row whose row also carries a key REFERENCE plant (the
+// row-7 fixture only): the parity oracle must never see it echoed anywhere,
+// so section 4's "a warning that names no secret" has a concrete negative.
+func d2RowKeyed(provider, model string, models ...string) *config.ModelConfig {
+	return &config.ModelConfig{Provider: provider, Model: model, Models: models,
+		APIKeyRef: "PLANT-D2-KEYREF-r7"}
 }
 
 func d2CustomRow(provider, model string) *config.ModelConfig {
@@ -199,8 +212,10 @@ func d2ReaderCase(n int) chainD2Case {
 			rows: []*config.ModelConfig{d2Row("openai", "m2", "m1")}}
 	case 7:
 		// D-2 row 7: bare m1 offered by two providers, default provider set (O-9(a) B).
+		// The two offering rows carry a key-reference plant (d2RowKeyed), so the
+		// row's "warning that names no secret" (section 4) has a negative.
 		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
-			rows: []*config.ModelConfig{d2Row("openai", "d0", "m1"), d2Row("anthropic", "a0", "m1")}}
+			rows: []*config.ModelConfig{d2RowKeyed("openai", "d0", "m1"), d2RowKeyed("anthropic", "a0", "m1")}}
 	case 8:
 		// D-2 row 8: bare m1 offered by exactly one provider P, default D is another.
 		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
@@ -280,7 +295,7 @@ func d2RuntimeCase(n int) chainD2Case {
 			rows: []*config.ModelConfig{d2Row("openai", "m2", "m1")}}
 	case 7:
 		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
-			rows: []*config.ModelConfig{d2Row("openai", "d0", "m1"), d2Row("anthropic", "a0", "m1")}}
+			rows: []*config.ModelConfig{d2RowKeyed("openai", "d0", "m1"), d2RowKeyed("anthropic", "a0", "m1")}}
 	case 8:
 		return chainD2Case{id: id, primary: "m1", def: config.DefaultModel{Provider: "openai", Model: "d0"},
 			rows: []*config.ModelConfig{d2Row("anthropic", "a0", "m1"), d2Row("openai", "d0")}}
@@ -469,24 +484,33 @@ const (
 
 // d2Want is one expected reader row: the D-2 Reader column pair plus the row
 // facts the contract (AgentModelChainEntry.yaml) and the fixture catalogue
-// pin. position is the contract's required key ("primary" or "fallback_<n>").
+// pin. Every cell of every row is set: a cell is an exact boolean, JSON null
+// (the contract's unknown), or — for provider — an exact string, the D-2 pair
+// literal's empty string, or JSON null ("null when it cannot be resolved").
+// There is no skip: a cell D-2 does not pin is still determined by the
+// contract + fixture (see the per-row comments).
+// position is the contract's required key ("primary" or "fallback_<n>").
 // providerEmpty asserts the D-2 pair literal's empty-string provider (D-2 row
-// 18 writes the pair as (",")). warnSub/warnAlso are required warning
-// substrings; warnPresent requires a warning without pinning its text (only
-// D-2's quoted strings are pinned); warnNone is the contract's "warning
-// absent otherwise" rule for usable entries.
+// 18 writes the pair as (",")); providerNull asserts JSON null (rows 12/13:
+// an unpaired fallback's provider cannot be resolved). warnSub/warnAlso are
+// required warning substrings (a D-2-quoted string, a contract warning
+// example, or a spec-section-4 requirement); warnNot are substrings the
+// warning (and the whole row) must NOT carry (the no-secret negative);
+// warnNone is the contract's "warning absent otherwise" rule for usable
+// entries.
 type d2Want struct {
 	position      string
 	model         string
 	provider      string
-	providerEmpty bool   // expect provider exactly "" (the D-2 pair literal)
-	configured    d2Fact // provider_configured
-	offered       d2Fact // model_offered
-	images        d2Fact // accepts_images per the fixture catalogue
-	warnSub       string // warning must contain this (a D-2-quoted or -named string)
-	warnAlso      string // a second required substring (distinguishes the labels)
-	warnPresent   bool   // a warning must exist; its text is not pinned
-	warnNone      bool   // the contract: warning absent when the entry is usable
+	providerEmpty bool     // expect provider exactly "" (the D-2 pair literal)
+	providerNull  bool     // expect provider JSON null (unresolvable, contract)
+	configured    d2Fact   // provider_configured (contract: non-nullable boolean)
+	offered       d2Fact   // model_offered (null when not known)
+	images        d2Fact   // accepts_images per the fixture catalogue
+	warnSub       string   // warning must contain this
+	warnAlso      string   // a second required substring (distinguishes the labels)
+	warnNot       []string // substrings the row must never carry (no-secret rule)
+	warnNone      bool     // the contract: warning absent when the entry is usable
 }
 
 // d2RuntimeWant is the D-2 Runtime column, written out row by row: the
@@ -533,10 +557,10 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 		{2, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
 			// Diagnostic row (BDD-06): not an exclusion; the unknown facts
-			// stay unknown (the contract's null-when-not-known rule). D-2
-			// pins the marker's existence ("diagnostic: not configured"),
-			// not its wording, so only a warning's presence is required.
-			{position: "fallback_1", model: "m2", provider: "acme", configured: d2No, offered: d2Null, images: d2Null, warnPresent: true},
+			// stay unknown (the contract's null-when-not-known rule). The
+			// warning wording is the contract's own example for this class:
+			// "has no configured provider — will never be used".
+			{position: "fallback_1", model: "m2", provider: "acme", configured: d2No, offered: d2Null, images: d2Null, warnSub: "no configured provider"},
 		}},
 		{3, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
@@ -544,53 +568,74 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 		{4, []d2Want{
 			// D-2 row 4 pins the pair (openai,"") with the quoted warning
 			// "no model set": the row shows the pinned provider even though
-			// the model is empty.
-			{position: "primary", model: "", provider: "openai", warnSub: "no model set"},
+			// the model is empty. provider_configured is the contract's
+			// non-nullable boolean and the fixture configures openai, so it
+			// is true; openai's offered set (its cfg Models list and its
+			// catalogue entry) does not contain "", and the provider is
+			// known, so model_offered is known-false, not unknown; the image
+			// capability of an empty model is unknown (null).
+			{position: "primary", model: "", provider: "openai", configured: d2Yes, offered: d2No, images: d2Null, warnSub: "no model set"},
 		}},
 		{5, []d2Want{
-			{position: "primary", model: "no-such", provider: "openai", configured: d2Yes, offered: d2No},
+			// "is not offered by provider" is the contract's warning example
+			// for this class; section 4 adds "warning with the model string
+			// as stored" (the warning carries no-such). The image capability
+			// of an unoffered model is unknown (null).
+			{position: "primary", model: "no-such", provider: "openai", configured: d2Yes, offered: d2No, images: d2Null, warnSub: "is not offered by provider", warnAlso: "no-such"},
 		}},
 		{6, []d2Want{
 			{position: "primary", model: "m1", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
 		}},
 		{7, []d2Want{
-			// O-9(a) settled B: the ambiguity-resolved primary. D-2 row 7 pins
-			// the pair only; it pins no warning cell (D-3a shows the sibling
-			// fixture carries an explanatory warning here), so the warning is
-			// left unasserted.
-			{position: "primary", model: "m1", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2Null},
+			// O-9(a) settled B: the ambiguity-resolved primary. Section 4
+			// requires the row's warning to explain the resolution "and name
+			// no secret": the warning must exist, must be about the provider
+			// resolution ("provider" is the class marker both the pre-change
+			// reader's wording and the sibling D-3a wording carry), and must
+			// never echo the key-reference plant the offering rows carry.
+			{position: "primary", model: "m1", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2Null,
+				warnSub: "provider", warnNot: []string{"PLANT-D2-KEYREF-r7"}},
 		}},
 		{8, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
 		}},
-		// Rows 9-11: the later duplicate rows carry their exclusion labels;
-		// D-2 pins no offer/image fact for an excluded duplicate row, so
-		// those cells are d2Skip here.
+		// Rows 9-11: the duplicate-labelled rows carry their exclusion label
+		// AND the full fact set: FR-003 requires provider, provider_configured,
+		// model_offered and accepts_images on EVERY row, and the fixture
+		// catalogue determines each value (anthropic m1 image-capable; openai
+		// m2 text-only; GPT-Y/gpt-y unknown to openai).
 		{9, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
-			{position: "fallback_1", model: "m1", provider: "anthropic", warnSub: "duplicate", warnAlso: "primary"},
+			{position: "fallback_1", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnSub: "duplicate", warnAlso: "primary"},
 		}},
 		{10, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
 			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
-			{position: "fallback_2", model: "m2", provider: "openai", warnSub: "duplicate", warnAlso: "fallback"},
+			{position: "fallback_2", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnSub: "duplicate", warnAlso: "fallback"},
 		}},
 		{11, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
-			{position: "fallback_1", model: "GPT-Y", provider: "openai", configured: d2Yes},
-			{position: "fallback_2", model: "gpt-y", provider: "openai", warnSub: "duplicate", warnAlso: "case"},
+			// Section 4: an unknown model on a configured provider warns with
+			// the contract's class wording AND the model string AS STORED;
+			// S-08 adds "the chain must never echo anything else", so the
+			// row must not carry the other spelling either.
+			{position: "fallback_1", model: "GPT-Y", provider: "openai", configured: d2Yes, offered: d2No, images: d2Null, warnSub: "is not offered by provider", warnAlso: "GPT-Y", warnNot: []string{"gpt-y"}},
+			{position: "fallback_2", model: "gpt-y", provider: "openai", configured: d2Yes, offered: d2No, images: d2Null, warnSub: "duplicate", warnAlso: "case"},
 		}},
 		{12, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
-			// D-2 row 12 quotes the warning "not paired"; no pair or offer
-			// fact is pinned for the unpaired fallback.
-			{position: "fallback_1", model: "m2", warnSub: "not paired"},
+			// D-2 row 12 quotes the warning "not paired". The unpaired
+			// fallback has no provider: the contract's provider is JSON null
+			// ("null when it cannot be resolved"), provider_configured is the
+			// non-nullable false (no provider is configured), and no provider
+			// can be asked about the model, so offered and images stay null.
+			{position: "fallback_1", model: "m2", providerNull: true, configured: d2No, offered: d2Null, images: d2Null, warnSub: "not paired"},
 		}},
 		{13, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
-			// D-2 row 13: "row 2 unpaired" — the same exclusion class as the
-			// quoted row 12 wording.
-			{position: "fallback_1", model: "m2", warnSub: "not paired"},
+			// D-2 row 13: "row 2 unpaired" — the same exclusion class and
+			// null-provider shape as row 12's fallback.
+			{position: "fallback_1", model: "m2", providerNull: true, configured: d2No, offered: d2Null, images: d2Null, warnSub: "not paired"},
 		}},
 		{14, []d2Want{
 			{position: "primary", model: "m1", provider: "anthropic", configured: d2Yes, offered: d2Yes, images: d2Yes, warnNone: true},
@@ -607,9 +652,14 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 			{position: "fallback_1", model: "m2", provider: "q", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
 		}},
 		{18, []d2Want{
-			// D-2 row 18 pins the pair (",") — both members the empty string
-			// — plus a warning (text not quoted).
-			{position: "primary", model: "", providerEmpty: true, warnPresent: true},
+			// D-2 row 18 pins the pair (",") — both members the empty string —
+			// plus a warning; US-2.4 and section 4 pin the empty-model
+			// warning's meaning: "no model set". The primary has no provider:
+			// provider_configured is the non-nullable false and no provider
+			// can be asked, so offered and images stay null. (The empty
+			// string vs JSON null spelling of the provider is OPEN — see the
+			// round-2 report row R6; the D-2 pair literal is asserted here.)
+			{position: "primary", model: "", providerEmpty: true, configured: d2No, offered: d2Null, images: d2Null, warnSub: "no model set"},
 			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
 		}},
 	} {
@@ -619,9 +669,14 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 			for i, want := range tc.want {
 				row := rows[i]
 				assert.Equal(t, want.model, row["model"], "D-2 row %d row %d: model", tc.n, i)
-				if want.providerEmpty {
+				switch {
+				case want.providerEmpty:
 					assert.Equal(t, "", row["provider"], "D-2 row %d row %d: provider must be the D-2 pair literal's empty string", tc.n, i)
-				} else if want.provider != "" {
+				case want.providerNull:
+					// An unresolvable provider is JSON null (the contract), never
+					// an invented provider — the restored rows-12/13 predicate.
+					assert.Nil(t, row["provider"], "D-2 row %d row %d: provider must be JSON null (unpaired: nothing to resolve)", tc.n, i)
+				default:
 					assert.Equal(t, want.provider, row["provider"], "D-2 row %d row %d: provider", tc.n, i)
 				}
 				if want.position != "" {
@@ -651,7 +706,6 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				case d2Null:
 					assert.Nil(t, row["accepts_images"], "D-2 row %d row %d: accepts_images must be JSON null (unknown, FR-003)", tc.n, i)
 				}
-				// Contract-required key on every row (AgentModelChainEntry.yaml).
 				_, hasEffort := row["effort_options"].([]any)
 				assert.True(t, hasEffort, "D-2 row %d row %d: effort_options must be present (contract-required key)", tc.n, i)
 				w, hasWarning := row["warning"].(string)
@@ -661,10 +715,14 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				}
 				if want.warnAlso != "" {
 					require.True(t, hasWarning, "D-2 row %d row %d: a warning must be present", tc.n, i)
-					assert.Contains(t, w, want.warnAlso, "D-2 row %d row %d: warning label distinguishes the duplicate kind", tc.n, i)
+					assert.Contains(t, w, want.warnAlso, "D-2 row %d row %d: warning second required substring", tc.n, i)
 				}
-				if want.warnPresent {
-					assert.True(t, hasWarning, "D-2 row %d row %d: the D-2 Reader column requires a warning here", tc.n, i)
+				if len(want.warnNot) > 0 {
+					rowBody, err := json.Marshal(row)
+					require.NoError(t, err)
+					for _, not := range want.warnNot {
+						assert.NotContains(t, string(rowBody), not, "D-2 row %d row %d: the row must never carry this secret/reference (section 4: names no secret)", tc.n, i)
+					}
 				}
 				if want.warnNone {
 					assert.False(t, hasWarning, "D-2 row %d row %d: the entry is usable, so no warning may exist (contract: absent otherwise); got %q", tc.n, i, w)
