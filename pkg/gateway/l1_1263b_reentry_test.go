@@ -25,8 +25,19 @@ func TestL11263B_Reentry_PersonIntoBoardRoot_AsksOnce_InRunChat(t *testing.T) {
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	id := h.startRoute(t, "board")
-	final := h.awaitTask(t, id)
+	// SETUP FIX (CA answer A, lead 22:53Z; the developer's working diagnostic
+	// zz_diag_fix3_reentry_test.go): the person form must not drain the task
+	// executor — TaskExecutor.Drain is a shutdown step. The run settles by
+	// status, then the REAL conditions hold before the person types: the
+	// run's own turn has exited and its record has landed. No sleep. Every
+	// assertion below stays byte-identical.
+	final := h.awaitTaskNoDrain(t, id)
 	h.requireTaskOrigin(t, final.SessionID)
+	h.awaitTurnSettled(t, final.SessionID)
+	require.Eventually(t, func() bool {
+		rec, err := h.api.agentLoop.GetSessionLifecycleStore().Load(final.SessionID)
+		return err == nil && rec != nil && (rec.Terminal() || rec.Stopped())
+	}, 15*time.Second, 10*time.Millisecond, "the run's record has landed before the person types")
 	probe := l11263Script(l11263Write())
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
 	require.True(t, ok)

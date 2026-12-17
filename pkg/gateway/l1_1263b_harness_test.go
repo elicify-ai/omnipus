@@ -472,6 +472,36 @@ func (h *l11263Harness) awaitTask(t *testing.T, id string) *task.Task {
 	}
 }
 
+// awaitTaskNoDrain is awaitTask WITHOUT the TaskExecutor.Drain: a SETUP wait
+// for forms that keep driving the loop after the task settles (CA answer A,
+// lead 22:53Z: Drain is a shutdown step, never a mid-test wait). Same
+// deadlock-guard polling, same absence oracle, same requireNoApprovals at
+// settle; the caller adds the real turn-exited / record-landed waits it
+// needs (the developer's working diagnostic shape,
+// zz_diag_fix3_reentry_test.go, "waits until the run's turn has exited" —
+// no sleep).
+func (h *l11263Harness) awaitTaskNoDrain(t *testing.T, id string) *task.Task {
+	t.Helper()
+	deadline := time.NewTimer(15 * time.Second) // deadlock guard, never an absence oracle
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		h.forbidPrompt(t)
+		current, err := h.api.taskStore.Get(id)
+		require.NoError(t, err)
+		if task.IsTerminal(current.Status) {
+			h.requireNoApprovals(t)
+			return current
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("task did not settle; status=%s; no approval observed (inconclusive harness/dispatch failure, not no-prompt RED)", current.Status)
+		}
+	}
+}
+
 func (h *l11263Harness) requireNoApprovals(t *testing.T) {
 	t.Helper()
 	h.forbidPrompt(t)
