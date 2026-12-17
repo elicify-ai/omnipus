@@ -1,0 +1,262 @@
+package gateway
+
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+//
+// Epic #2181 fix round 2, RED test for hands-on row H-3a (B4 a) — spec
+// docs/internal/specs/delegation-control-2181-spec.md §16 H-3a ("Person
+// presses Run now on a task whose helper needs `bash` under Ask" →
+// "Approval shows in the run's chat"), §4 US-4 row T2 / case (a) ("the
+// approval request appears in that run's own chat"). CA rulings 06:27Z/
+// 07:15Z 17 Dec: the approval must be raised FOR the run's own chat so the
+// run chat can answer it, and answering it in either chat resolves it in
+// both with no card left pending in the other.
+//
+// PLAN (elicify-test-writing step 1)
+//   - Behaviour under test: the REAL Run-now → approval → card path — the
+//     TaskExecutor's StartTaskNowAs (the Board's Start Task handler entry),
+//     the run's own ask-policy bash call, the production approver adapter
+//     (policyApproverAdapter → approvalRegistryV2 → WSHandler broadcast),
+//     and the production resolution entry (resolveAnswer, the REST approve/
+//     deny route's call).
+//   - Specification source: the rows above. Never the code's current output.
+//   - Unit boundary: real loop, executor, launcher, stores, registry and WS
+//     handler; the model is scripted; the WS connection is a captured
+//     in-process conn (the same capture every gateway approval test uses).
+//   - Expected values: the card's target chat — production stores it in the
+//     frame's root_session_id with session_id as the acting session; the SPA
+//     renders the card in root_session_id ?? session_id
+//     (src/components/agents/ToolApprovalPanel.tsx "approvalChatId"). Case
+//     (a): that target is the RUN session. Resolution: one entry, terminal
+//     after the answer, nothing pending left for either chat.
+//   - Red reason (live, hands-on 4.1): the card lands in Mia's MAIN session
+//     chat; the run chat shows "Waiting for your approval - bash" with
+//     nothing to answer, also after a reload.
+//   - Mutations (deferred to CHECK per RED scope): re-pointing the frame's
+//     target at the acting session; dropping the resolution broadcast.
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/agent"
+	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+)
+
+// h3aAskBashStub is the ask-policy tool of the run: named "bash".
+type h3aAskBashStub struct {
+	tools.BaseTool
+}
+
+func (s *h3aAskBashStub) Name() string { return "bash" }
+func (s *h3aAskBashStub) Description() string {
+	return "Test-only stub named bash for the #2181 H-3a run-chat row"
+}
+func (s *h3aAskBashStub) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{
+		"command": map[string]any{"type": "string"},
+	}}
+}
+func (s *h3aAskBashStub) Scope() tools.ToolScope { return tools.ScopeGeneral }
+func (s *h3aAskBashStub) Execute(_ context.Context, _ map[string]any) *tools.ToolResult {
+	return &tools.ToolResult{ForLLM: "bash stub executed"}
+}
+
+// TestRunNow_ApprovalTargetsTheRunChat_H3a_2181 — spec §16 H-3a / T2 / AS-1.
+func TestRunNow_ApprovalTargetsTheRunChat_H3a_2181(t *testing.T) {
+	// The live H-3a topology: the person's Run-now run (mia) DELEGATES a
+	// helper; the HELPER's ask-policy bash call is the approval that must
+	// target the run's own chat. The helper session is a delegate child of
+	// the run session, whose chain reaches mia's main — that chain walk is
+	// exactly what today puts the card in the main chat.
+	miaScript := testutil.NewScenario().
+		WithToolCall("delegate", `{"action":"run","agent_id":"worker","task":"use the bash tool to write note-2181.txt with echo hi"}`).
+		WithText("started the helper")
+	for i := 0; i < 8; i++ {
+		miaScript = miaScript.WithText("nothing further to add")
+	}
+	workerScript := testutil.NewScenario().
+		WithToolCall("bash", `{"command":"echo hi > note-2181.txt"}`).
+		WithText("done")
+	for i := 0; i < 8; i++ {
+		workerScript = workerScript.WithText("nothing further to add")
+	}
+
+	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
+	msgBus := bus.NewMessageBus()
+	t.Cleanup(msgBus.Close)
+	tmpDir := t.TempDir()
+	cfg := &config.Config{
+		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080, DevModeBypass: true},
+		Agents: config.AgentsConfig{
+			Defaults: config.AgentDefaults{
+				Home: tmpDir, DefaultModel: config.DefaultModel{Model: "test-model"},
+				MaxTokens: 4096, MaxToolIterations: 10,
+			},
+			List: []config.AgentConfig{{ID: "mia", Home: tmpDir}, {ID: "worker", Home: tmpDir}},
+		},
+		Sandbox: config.OmnipusSandboxConfig{ToolPolicies: config.DefaultConfig().Sandbox.ToolPolicies},
+	}
+	al := mustAgentLoop(t, cfg, msgBus, miaScript)
+	// ADR-091's launch primitive on the LOOP, exactly as gateway boot wires it
+	// (gateway_boot.go::NewSteerLauncher(stg.agentLoop)) and as every pkg/agent
+	// delegation fixture does: the harness's installTestSessionLauncher puts
+	// the launcher on the task executor only, so wireSessionMessagingForAgent
+	// left every delegate tool fail-closed ("delegate: no session launcher
+	// configured") and the run's turn could never dispatch the helper.
+	al.SetSteerSessionLauncher(agent.NewSteerLauncher(al))
+	// The gateway's REAL main resolver on the executor — the exact pair
+	// gateway_boot wires (gateway_boot.go::SetMainSessionResolver). Without it
+	// assigneeMain resolves no main and the run session launches parentless,
+	// so the approval card walk would land on the run chat itself (a false
+	// green); with it the run is a child of mia's computed main — the live
+	// topology (hands-on 4.1: the walk reaches the main chat).
+	if te := agent.GetTaskExecutor(al); te != nil {
+		te.SetMainSessionResolver(taskMainResolver{api: &restAPI{
+			agentLoop: al, homePath: config.OmnipusHomeDir(),
+		}})
+	}
+	if inst, ok := al.GetRegistry().GetAgent("worker"); ok {
+		inst.Provider = workerScript // the helper's own scripted turn
+	}
+	handler := newWSHandler(msgBus, al, "")
+
+	// The ask-policy surface: bash registered, bash→ask on the shipped
+	// ceiling (the shape production writes), the PRODUCTION approver adapter
+	// (registry + WS broadcast), exactly as gateway boot wires it.
+	al.RegisterTool(&h3aAskBashStub{})
+	for _, agentID := range al.GetRegistry().ListAgentIDs() {
+		inst, ok := al.GetRegistry().GetAgent(agentID)
+		if !ok {
+			continue
+		}
+		global := map[string]config.ToolPolicy{}
+		for name, policy := range config.DefaultConfig().Sandbox.ToolPolicies {
+			global[name] = config.ToolPolicy(policy)
+		}
+		global["bash"] = config.ToolPolicyAsk
+		inst.StoreToolPolicy(&tools.ToolPolicyCfg{
+			GlobalPolicies: global,
+			Policies:       map[string]config.ToolPolicy{},
+		})
+	}
+	reg := newApprovalRegistryV2(64, 120*time.Second)
+	handler.approvalRegV2 = reg
+	// The registry's resolution listener, exactly as gateway.go wires it: one
+	// pending→terminal transition broadcasts tool_approval_resolved to EVERY
+	// connected client — the wire mechanism by which an answer in either chat
+	// resolves the card in both.
+	reg.setResolutionListener(handler.broadcastToolApprovalResolved)
+	al.SetToolApprover(newPolicyApproverAdapter(reg, handler))
+
+	// The person's Run now (the Board's Start Task entry).
+	oneAttempt := 1
+	tk := &task.Task{
+		Title: "H-3a 2181 run-chat card", Prompt: "run the ask-policy tool",
+		AgentID: "mia", Action: task.ActionLLM, Priority: 3,
+		WorkspaceID: testHarnessWorkspaceMembershipID,
+		Status:      task.StatusNext, MaxAttempts: &oneAttempt,
+	}
+	require.NoError(t, agent.GetTaskStore(al).Create(tk))
+	runSession, err := agent.GetTaskExecutor(al).StartTaskNowAs(context.Background(), tk.ID, nil)
+	require.NoError(t, err, "SETUP: the person's Run now errored")
+	require.NotEmpty(t, runSession)
+
+	// The card, as production broadcasts it while the person's answer is
+	// pending: read the tool_approval_required frame off a live connection.
+	entry := func() *approvalEntry {
+		require.Eventually(t, func() bool { return len(reg.pendingApprovals()) >= 1 },
+			45*time.Second, 25*time.Millisecond,
+			"SETUP: the helper's ask-policy bash call never raised an approval in the production registry")
+		return reg.pendingApprovals()[0]
+	}()
+	// SETUP facts, as production actually stores them (round-7 evidence: the
+	// delegated helper's subturn runs under the PARENT's session identity —
+	// steer.launch subturn model, session_key = run session, label = child):
+	// the ask surfaces under the RUN session's identity, and the run session
+	// is itself a child of mia's main — the ParentSessionID chain whose walk
+	// (approvalSessionContext) today lands the card in the MAIN chat, the
+	// hands-on 4.1 defect.
+	actingSession := entry.SessionID
+	require.Equal(t, runSession, actingSession,
+		"SETUP: the ask must surface under the run session's identity (the delegated "+
+			"helper's subturn runs under the parent session; the live topology)")
+	runMeta, merr := al.GetSessionStore().GetMeta(runSession)
+	require.NoError(t, merr, "SETUP: the run session meta is unreadable")
+	require.NotEmpty(t, runMeta.ParentSessionID,
+		"SETUP: the run session must be a child of mia's main (the chain the card walk follows)")
+
+	wc := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
+	handler.mu.Lock()
+	if handler.sessions == nil {
+		handler.sessions = make(map[string]*wsConn)
+	}
+	handler.sessions["mia"] = wc
+	handler.mu.Unlock()
+	handler.broadcastToolApprovalRequired(entry)
+
+	var raw map[string]any
+	select {
+	case b := <-wc.sendCh:
+		require.NoError(t, json.Unmarshal(b, &raw))
+	case <-time.After(5 * time.Second):
+		t.Fatal("no tool_approval_required frame was broadcast for the run's approval")
+	}
+	require.Equal(t, entry.ApprovalID, raw["approval_id"], "one approval id, no duplicate card")
+	require.Equal(t, actingSession, raw["session_id"], "the acting session is the session the ask surfaced under")
+
+	// ORACLE (spec §16 H-3a, case (a) / T2 / AS-1), stated as the person sees
+	// it: the RUN chat must receive an ANSWERABLE approval — the chat a person
+	// opens to answer the helper's ask. Production stores the answerable
+	// card's chat as the frame's root_session_id ?? session_id (the SPA renders
+	// it there); a card in the main chat may additionally exist as a pointer,
+	// but the run chat itself must carry the answerable one.
+	targetChat := raw["root_session_id"]
+	if targetChat == nil {
+		targetChat = raw["session_id"]
+	}
+	require.Equal(t, runSession, targetChat,
+		"spec §16 H-3a (case a / T2 / AS-1): the run chat must receive an ANSWERABLE approval — "+
+			"a person opening the run's own chat must be able to answer the helper's ask there "+
+			"(production target chat = frame root_session_id ?? session_id); got %v — live today "+
+			"the answerable card renders in mia's main-session chat and the run chat shows only "+
+			"\"Waiting for your approval\" with nothing to answer, also after a reload (hands-on 4.1)",
+		targetChat)
+
+	// RESOLUTION (CA: answering in either chat resolves it in both): answer
+	// through the production resolution entry and assert nothing is left
+	// pending for either chat.
+	ok, _ := reg.resolveAnswer(entry.ApprovalID, ApprovalActionApprove, false, "mia", nil, 0)
+	require.True(t, ok, "the production resolution entry must settle the pending approval")
+	require.Eventually(t, func() bool {
+		e := reg.get(entry.ApprovalID)
+		return e == nil || e.state.isTerminal()
+	}, 5*time.Second, 20*time.Millisecond, "the approval entry never settled after the answer")
+	require.Empty(t, reg.pendingApprovals(),
+		"no card may stay pending in either chat after the answer (one approval, resolved once)")
+	// The answer in one chat must resolve the card in BOTH (CA 06:27Z): one
+	// entry, one terminal transition, and the production resolution broadcast
+	// (wired above exactly as gateway.go wires it) reaching every connected
+	// client — the frame that clears the card in the other chat without a
+	// reload.
+	select {
+	case b := <-wc.sendCh:
+		var resolved map[string]any
+		require.NoError(t, json.Unmarshal(b, &resolved))
+		require.Equal(t, "tool_approval_resolved", resolved["type"],
+			"the answer's resolution must be broadcast — it is the mechanism that clears the card in the other chat")
+		require.Equal(t, entry.ApprovalID, resolved["approval_id"],
+			"the resolution broadcast must name the answered approval")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no tool_approval_resolved frame was broadcast — an answer in one chat would leave the other chat's card pending")
+	}
+}
