@@ -255,76 +255,87 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
 
+})
+
+// The D-5 dataset (T-I-44) moved to module scope, structure-only: the split
+// describes below share it. Same declarations, same content.
+type D5Case = {
+  row: number
+  label: string
+  path: string
+  kind: 'banner' | 'folder-opens' | 'hidden' | 'file-opens'
+  text?: string
+  also?: 'root-listing' | 'notes-listing' | 'no-entries-error'
+  missingParent?: boolean
+}
+const d5Root = [dir('notes', 'notes')]
+const d5Notes = [
+  entry('plan.md', 'notes/plan.md'),
+  entry('.secret.md', 'notes/.secret.md', { is_hidden: true }),
+]
+const D5: D5Case[] = [
+  {
+    row: 1,
+    label: 'missing file at the root shows the not-found banner naming nope.md',
+    path: 'nope.md',
+    kind: 'banner',
+    text: '"nope.md" was not found. Showing the folder that would contain it.',
+    also: 'root-listing',
+  },
+  {
+    row: 2,
+    label: 'missing folder shows the not-found banner naming nope',
+    path: 'nope',
+    kind: 'banner',
+    text: '"nope" was not found. Showing the folder that would contain it.',
+  },
+  {
+    row: 3,
+    label: 'missing file inside notes shows the banner and the notes listing',
+    path: 'notes/nope.md',
+    kind: 'banner',
+    text: '"notes/nope.md" was not found. Showing the folder that would contain it.',
+    also: 'notes-listing',
+  },
+  {
+    row: 4,
+    label: 'path under a missing parent (listing 404) shows the second sentence, root listing, no folder error',
+    path: 'gone/dir/nope.md',
+    kind: 'banner',
+    text: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
+    also: 'root-listing',
+    missingParent: true,
+  },
+  {
+    row: 5,
+    label: 'existing folder notes opens with no banner',
+    path: 'notes',
+    kind: 'folder-opens',
+  },
+  {
+    row: 6,
+    label: 'existing hidden file shows the hidden-file wording',
+    path: 'notes/.secret.md',
+    kind: 'hidden',
+  },
+  {
+    row: 7,
+    label: 'existing file notes/plan.md opens with no banner',
+    path: 'notes/plan.md',
+    kind: 'file-opens',
+  },
+]
+
+// SPLIT NOTE (structure only, size budget): this file's US-11 rows were one
+// describe whose callback exceeded the listed (arg of describe) budget
+// (292 > 126 — Tool-Error-From-Status Lint). They are now several describes
+// under the same title with a part suffix; every it(/it.each( block is
+// byte-identical, no test was renamed, removed, added or reordered, and the
+// shared datasets moved to the nearest common scope (above) unchanged.
+describe('LibraryExplorer — addressed invalid paths (#1157 US-11) — part 2 (D-5 per-row oracles, T-I-44)', () => {
   // T-I-44 (BS-41, dataset D-5): each invalid shape keeps its OWN result —
   // row by row the oracle is the D-5 Expected column (§19.4). Row 4 is RED
   // today (same reason as T-I-43); the other rows are pins.
-  type D5Case = {
-    row: number
-    label: string
-    path: string
-    kind: 'banner' | 'folder-opens' | 'hidden' | 'file-opens'
-    text?: string
-    also?: 'root-listing' | 'notes-listing' | 'no-entries-error'
-    missingParent?: boolean
-  }
-  const d5Root = [dir('notes', 'notes')]
-  const d5Notes = [
-    entry('plan.md', 'notes/plan.md'),
-    entry('.secret.md', 'notes/.secret.md', { is_hidden: true }),
-  ]
-  const D5: D5Case[] = [
-    {
-      row: 1,
-      label: 'missing file at the root shows the not-found banner naming nope.md',
-      path: 'nope.md',
-      kind: 'banner',
-      text: '"nope.md" was not found. Showing the folder that would contain it.',
-      also: 'root-listing',
-    },
-    {
-      row: 2,
-      label: 'missing folder shows the not-found banner naming nope',
-      path: 'nope',
-      kind: 'banner',
-      text: '"nope" was not found. Showing the folder that would contain it.',
-    },
-    {
-      row: 3,
-      label: 'missing file inside notes shows the banner and the notes listing',
-      path: 'notes/nope.md',
-      kind: 'banner',
-      text: '"notes/nope.md" was not found. Showing the folder that would contain it.',
-      also: 'notes-listing',
-    },
-    {
-      row: 4,
-      label: 'path under a missing parent (listing 404) shows the second sentence, root listing, no folder error',
-      path: 'gone/dir/nope.md',
-      kind: 'banner',
-      text: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
-      also: 'root-listing',
-      missingParent: true,
-    },
-    {
-      row: 5,
-      label: 'existing folder notes opens with no banner',
-      path: 'notes',
-      kind: 'folder-opens',
-    },
-    {
-      row: 6,
-      label: 'existing hidden file shows the hidden-file wording',
-      path: 'notes/.secret.md',
-      kind: 'hidden',
-    },
-    {
-      row: 7,
-      label: 'existing file notes/plan.md opens with no banner',
-      path: 'notes/plan.md',
-      kind: 'file-opens',
-    },
-  ]
-
   it.each(D5)('D-5 row $row — $label (T-I-44, BS-41)', async ({ path, kind, text, also, missingParent }) => {
     // D-5-local mock: mirrors the SERVER edge (GET /library/{ws}/entries,
     // `root.List(rel, includeHidden)`) — with Show hidden OFF the listing
@@ -385,7 +396,65 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
       expect(screen.queryByTestId('library-deeplink-unresolved')).not.toBeInTheDocument()
     }
   })
+})
 
+// The T-I-48 dataset moved to module scope, structure-only: same
+// declarations, same content.
+type MissingParentCase = {
+  row: number
+  bdd: string
+  label: string
+  path: string
+  sentence: string
+  listedRow: string
+  nearestIsNotRoot?: boolean
+  secondSentenceForbidden?: boolean
+}
+const missingParentCases: MissingParentCase[] = [
+  {
+    row: 4,
+    bdd: 'BS-40',
+    label: 'path under a missing parent lists the nearest existing folder, here the root',
+    path: 'gone/dir/nope.md',
+    sentence: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
+    listedRow: 'library-row-notes',
+  },
+  {
+    row: 9,
+    bdd: 'BS-46',
+    label: 'missing folder-like path with a missing parent names the whole path and lists the root',
+    path: 'gone/dir',
+    sentence: '"gone/dir" was not found. Showing the nearest folder that exists.',
+    listedRow: 'library-row-notes',
+  },
+  {
+    row: 10,
+    bdd: 'BS-47',
+    label: 'the nearest existing ANCESTOR is listed, not always the root',
+    path: 'notes/gone/nope.md',
+    sentence: '"notes/gone/nope.md" was not found. Showing the nearest folder that exists.',
+    listedRow: 'library-row-notes/plan.md',
+    nearestIsNotRoot: true,
+  },
+  {
+    // RE-AIMED 16 Dec (CA 09:20Z, OPEN-7 = A — trim first, then FR-025 on
+    // the trimmed path): the oracle moved from the SECOND sentence naming
+    // `nope/` ("nope/" was not found. Showing the nearest folder that
+    // exists.") to the FIRST sentence naming the trimmed path `nope` plus
+    // the root listing and the absence of the second sentence (D-5 row 11;
+    // BS-48's And-clause). Old and new assertion are listed in the run-5
+    // report. Listed row and the no-entries-error clause are unchanged.
+    row: 11,
+    bdd: 'BS-48',
+    label: 'missing path with a trailing slash: trimmed first, reads nope, the first sentence and the root listing',
+    path: 'nope/',
+    sentence: '"nope" was not found. Showing the folder that would contain it.',
+    listedRow: 'library-row-notes',
+    secondSentenceForbidden: true,
+  },
+]
+
+describe('LibraryExplorer — addressed invalid paths (#1157 US-11) — part 3 (missing-parent nearest-folder rows, T-I-48)', () => {
   // T-I-48 (BS-40, BS-46, BS-47, BS-48; D-5 rows 4, 9, 10, 11; FR-025; NEW in
   // the amendment of 16 Dec, CA Q-C7): when the DIRECT parent of the missing
   // path does not exist, the SECOND sentence shows and the NEAREST EXISTING
@@ -405,59 +474,6 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
   // Rows 4/9/10 browse a missing ancestor directly; row 11 browses
   // `parentDirOf('nope/')` = `nope` (nothing trims yet) — every address here
   // gets "Could not load this folder." and no message.
-  type MissingParentCase = {
-    row: number
-    bdd: string
-    label: string
-    path: string
-    sentence: string
-    listedRow: string
-    nearestIsNotRoot?: boolean
-    secondSentenceForbidden?: boolean
-  }
-  const missingParentCases: MissingParentCase[] = [
-    {
-      row: 4,
-      bdd: 'BS-40',
-      label: 'path under a missing parent lists the nearest existing folder, here the root',
-      path: 'gone/dir/nope.md',
-      sentence: '"gone/dir/nope.md" was not found. Showing the nearest folder that exists.',
-      listedRow: 'library-row-notes',
-    },
-    {
-      row: 9,
-      bdd: 'BS-46',
-      label: 'missing folder-like path with a missing parent names the whole path and lists the root',
-      path: 'gone/dir',
-      sentence: '"gone/dir" was not found. Showing the nearest folder that exists.',
-      listedRow: 'library-row-notes',
-    },
-    {
-      row: 10,
-      bdd: 'BS-47',
-      label: 'the nearest existing ANCESTOR is listed, not always the root',
-      path: 'notes/gone/nope.md',
-      sentence: '"notes/gone/nope.md" was not found. Showing the nearest folder that exists.',
-      listedRow: 'library-row-notes/plan.md',
-      nearestIsNotRoot: true,
-    },
-    {
-      // RE-AIMED 16 Dec (CA 09:20Z, OPEN-7 = A — trim first, then FR-025 on
-      // the trimmed path): the oracle moved from the SECOND sentence naming
-      // `nope/` ("nope/" was not found. Showing the nearest folder that
-      // exists.") to the FIRST sentence naming the trimmed path `nope` plus
-      // the root listing and the absence of the second sentence (D-5 row 11;
-      // BS-48's And-clause). Old and new assertion are listed in the run-5
-      // report. Listed row and the no-entries-error clause are unchanged.
-      row: 11,
-      bdd: 'BS-48',
-      label: 'missing path with a trailing slash: trimmed first, reads nope, the first sentence and the root listing',
-      path: 'nope/',
-      sentence: '"nope" was not found. Showing the folder that would contain it.',
-      listedRow: 'library-row-notes',
-      secondSentenceForbidden: true,
-    },
-  ]
   it.each(missingParentCases)('T-I-48 row $row — $label (T-I-48, $bdd)', async ({ path, sentence, listedRow, nearestIsNotRoot, secondSentenceForbidden }) => {
     mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
       if (wsId !== 'ws-1') return []
@@ -494,7 +510,35 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     // simply does not exist.
     expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
+})
 
+// The T-I-49 dataset moved to module scope, structure-only: same
+// declarations, same content.
+type FolderLikeCase = {
+  row: number
+  label: string
+  path: string
+  sentence: string
+  parentListedRow: string
+}
+const folderLikeCases: FolderLikeCase[] = [
+  {
+    row: 2,
+    label: 'missing folder-like path at the root (parent root exists) shows the first sentence and the root listing',
+    path: 'nope',
+    sentence: '"nope" was not found. Showing the folder that would contain it.',
+    parentListedRow: 'library-row-notes',
+  },
+  {
+    row: 8,
+    label: 'missing folder-like path under notes (parent notes exists) shows the first sentence and the notes listing',
+    path: 'notes/nope',
+    sentence: '"notes/nope" was not found. Showing the folder that would contain it.',
+    parentListedRow: 'library-row-notes/plan.md',
+  },
+]
+
+describe('LibraryExplorer — addressed invalid paths (#1157 US-11) — part 4 (folder-like missing paths, T-I-49)', () => {
   // T-I-49 (BS-45; D-5 rows 2 and 8; FR-024; NEW in the amendment of 16 Dec):
   // a missing FOLDER-LIKE path (a last segment with no extension — the code
   // has no extension test, §19.8) with an EXISTING direct parent must be
@@ -506,29 +550,6 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
   // green on today's product code (§19.8; the amendment's own finding,
   // Inferred there). This run observes them; they pin FR-024 so a later
   // regression cannot reintroduce a silent listing or a swapped sentence.
-  type FolderLikeCase = {
-    row: number
-    label: string
-    path: string
-    sentence: string
-    parentListedRow: string
-  }
-  const folderLikeCases: FolderLikeCase[] = [
-    {
-      row: 2,
-      label: 'missing folder-like path at the root (parent root exists) shows the first sentence and the root listing',
-      path: 'nope',
-      sentence: '"nope" was not found. Showing the folder that would contain it.',
-      parentListedRow: 'library-row-notes',
-    },
-    {
-      row: 8,
-      label: 'missing folder-like path under notes (parent notes exists) shows the first sentence and the notes listing',
-      path: 'notes/nope',
-      sentence: '"notes/nope" was not found. Showing the folder that would contain it.',
-      parentListedRow: 'library-row-notes/plan.md',
-    },
-  ]
   it.each(folderLikeCases)('T-I-49 row $row — $label (T-I-49, BS-45)', async ({ path, sentence, parentListedRow }) => {
     mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
       if (wsId !== 'ws-1') return []
@@ -548,7 +569,9 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     expect(screen.getByTestId(parentListedRow)).toBeInTheDocument()
     expect(screen.queryByTestId('library-entries-error')).not.toBeInTheDocument()
   })
+})
 
+describe('LibraryExplorer — addressed invalid paths (#1157 US-11) — part 5 (trailing-slash reads, T-I-51/T-I-52)', () => {
   // T-I-51 (BS-49; D-5 row 12; FR-026; AS-12; NEW in the amendment of 16 Dec,
   // CA Q-C8 YES): an EXISTING folder typed with ONE trailing slash (`notes/`)
   // opens the existing folder `notes` exactly like `notes` — the notes
@@ -624,7 +647,25 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
     // of this file) never fires for an address that matches no entry.
     expect(onAddressChange).not.toHaveBeenCalled()
   })
+})
 
+// The T-I-53 dataset moved to module scope, structure-only: same
+// declarations, same content.
+type FolderAddressCase = { row: number; label: string; address: string }
+const folderAddressCases: FolderAddressCase[] = [
+  {
+    row: 5,
+    label: 'the plain path notes still opens the folder — same listing, no banner',
+    address: 'notes',
+  },
+  {
+    row: 12,
+    label: 'notes/ opens the same folder as notes — same listing, no banner',
+    address: 'notes/',
+  },
+]
+
+describe('LibraryExplorer — addressed invalid paths (#1157 US-11) — part 6 (the plain-path guard and the 500, T-I-53/T-I-45)', () => {
   // T-I-53 (BS-41, BS-49; D-5 rows 5 and 12; FR-026; NEW in the CA answers
   // of 09:20Z 16 Dec, OPEN-9): the GUARD for the plain path. `notes` — an
   // existing folder typed WITHOUT a slash — must keep opening the folder
@@ -639,19 +680,6 @@ describe('LibraryExplorer — addressed invalid paths (#1157 US-11)', () => {
   // both are kept: nothing is deleted in a RED run; the duplication is the
   // spec's own final shape (its test table holds T-I-51 AND T-I-53 with row
   // 12 in the pair). Observed result goes in the run-5 report as observed.
-  type FolderAddressCase = { row: number; label: string; address: string }
-  const folderAddressCases: FolderAddressCase[] = [
-    {
-      row: 5,
-      label: 'the plain path notes still opens the folder — same listing, no banner',
-      address: 'notes',
-    },
-    {
-      row: 12,
-      label: 'notes/ opens the same folder as notes — same listing, no banner',
-      address: 'notes/',
-    },
-  ]
   it.each(folderAddressCases)('T-I-53 guard, D-5 row $row — $label (T-I-53, BS-41/BS-49)', async ({ address }) => {
     mockedFetchEntries.mockImplementation(async (wsId: string, folder?: string, includeHidden?: boolean) => {
       if (wsId !== 'ws-1') return []

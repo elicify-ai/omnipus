@@ -234,109 +234,144 @@ describe('LibraryPanel — a link to a workspace that does not exist (US-7, BS-2
 // explorer's names / Move-Copy destinations) stays immediate — it is not the
 // list a link is judged on.
 // ===========================================================================
-describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7)', () => {
-  let FreshLibraryPanel: typeof LibraryPanel
-  let freshOpenLibraryAt: typeof openLibraryAt
-  let freshUi: typeof useUiStore
-  let freshWorkspaces: typeof useWorkspacesStore
-  let freshAppNavigate: typeof import('@/lib/appNavigate')
-  let freshApi: typeof import('@/lib/api')
-  let unregisterFreshNavigate: () => void = () => {}
-  let resolveList: (list: Workspace[]) => void = () => {}
-  let rejectList: (err: unknown) => void = () => {}
-  let pendingList: Promise<Workspace[]> = Promise.resolve([])
+// SPLIT NOTE (structure only, size budget): this file's wait-rule rows were
+// one describe whose callback exceeded the listed (arg of describe) budget
+// (557 > 126 — Tool-Error-From-Status Lint). They are now several describes
+// with the SAME title and a part suffix; every it( block is byte-identical,
+// no test was renamed, removed, added or reordered, and the shared fresh-graph
+// harness below moved to the nearest common scope with its bodies unchanged.
+// The describes each re-arm the same beforeEach/afterEach the single
+// describe ran, so per-test behaviour is unchanged.
 
-  /** The file's knowledge silences, re-applied on the fresh api module. */
-  function silenceKnowledgeOn(api: typeof import('@/lib/api')) {
-    vi.mocked(api.fetchKnowledgeBaseInfo).mockResolvedValue({
-      workspace_id: 'ws-1',
-      root_path: 'notes',
-      is_knowledge_base: false,
-      marker: 'none',
-      collection_id: 'kb_1',
-    } as KnowledgeBaseInfo)
-    vi.mocked(api.fetchKnowledgeOutline).mockResolvedValue({ path: 'a.md', is_knowledge_base: false, headings: [] })
-    vi.mocked(api.fetchKnowledgeGraph).mockResolvedValue({
-      collection_id: 'kb_1',
-      kind: 'backlinks',
-      nodes: [],
-      edges: [],
-      skipped: [],
-      truncated: false,
-    })
-    vi.mocked(api.searchVault).mockResolvedValue({ collection_id: 'kb_1', complete: true, notes: [], records: [], views: [] })
-    vi.mocked(api.searchFiles).mockResolvedValue({
-      hits: [],
-      truncated: false,
-      limits_applied: {
-        files: 50000,
-        bytes: 268435456,
-        matches: 1000,
-        matches_per_file: 50,
-        depth: 32,
-        deadline_ms: 3000,
-        output_bytes: 1048576,
-      },
-      stats: {
-        files_visited: 0,
-        bytes_scanned: 0,
-        files_skipped_problems: 0,
-        files_pruned_ignored: 0,
-        files_skipped_per_file_cap: 0,
-        hits_capped_per_file: 0,
-      },
-    })
-  }
+let FreshLibraryPanel: typeof LibraryPanel
+let freshOpenLibraryAt: typeof openLibraryAt
+let freshUi: typeof useUiStore
+let freshWorkspaces: typeof useWorkspacesStore
+let freshAppNavigate: typeof import('@/lib/appNavigate')
+let freshApi: typeof import('@/lib/api')
+let unregisterFreshNavigate: () => void = () => {}
+let resolveList: (list: Workspace[]) => void = () => {}
+let rejectList: (err: unknown) => void = () => {}
+let pendingList: Promise<Workspace[]> = Promise.resolve([])
 
-  /** Counts how often `sentence` renders in the whole panel (exactly-once
-   * check: robust to the id rendering in a nested element, and it counts a
-   * duplicated notice the way a person sees one). */
-  function sentenceCount(container: HTMLElement, sentence: string): number {
-    return (container.textContent ?? '').split(sentence).length - 1
-  }
-
-  beforeEach(async () => {
-    vi.resetModules()
-    freshApi = await import('@/lib/api')
-    freshUi = (await import('@/store/ui')).useUiStore
-    freshWorkspaces = (await import('@/store/workspacesStore')).useWorkspacesStore
-    freshOpenLibraryAt = (await import('./openLibraryAt')).openLibraryAt
-    FreshLibraryPanel = (await import('./LibraryPanel')).LibraryPanel
-    freshAppNavigate = await import('@/lib/appNavigate')
-
-    pendingList = new Promise<Workspace[]>((resolve, reject) => {
-      resolveList = resolve
-      rejectList = reject
-    })
-    vi.mocked(freshApi.fetchWorkspaces).mockImplementation(() => pendingList)
-    vi.mocked(freshApi.fetchLibraryWorkspaces).mockResolvedValue([
-      nodeRow({ id: 'ws-1', name: 'Website API', entry_count: 2 }),
-      nodeRow({ id: 'ws-2', name: 'Marketing', entry_count: 0 }),
-    ])
-    vi.mocked(freshApi.fetchLibraryEntries).mockResolvedValue([])
-    silenceKnowledgeOn(freshApi)
-
-    unregisterFreshNavigate = freshAppNavigate.registerAppNavigate(vi.fn())
-    act(() => {
-      freshUi.setState({ activePanel: null, toasts: [], guardPending: false })
-      freshWorkspaces.setState({ activeWorkspaceId: 'ws-1' })
-      freshUi.getState().openPanel('library', {})
-    })
+/** The file's knowledge silences, re-applied on the fresh api module. */
+function silenceKnowledgeOn(api: typeof import('@/lib/api')) {
+  vi.mocked(api.fetchKnowledgeBaseInfo).mockResolvedValue({
+    workspace_id: 'ws-1',
+    root_path: 'notes',
+    is_knowledge_base: false,
+    marker: 'none',
+    collection_id: 'kb_1',
+  } as KnowledgeBaseInfo)
+  vi.mocked(api.fetchKnowledgeOutline).mockResolvedValue({ path: 'a.md', is_knowledge_base: false, headings: [] })
+  vi.mocked(api.fetchKnowledgeGraph).mockResolvedValue({
+    collection_id: 'kb_1',
+    kind: 'backlinks',
+    nodes: [],
+    edges: [],
+    skipped: [],
+    truncated: false,
   })
+  vi.mocked(api.searchVault).mockResolvedValue({ collection_id: 'kb_1', complete: true, notes: [], records: [], views: [] })
+  vi.mocked(api.searchFiles).mockResolvedValue({
+    hits: [],
+    truncated: false,
+    limits_applied: {
+      files: 50000,
+      bytes: 268435456,
+      matches: 1000,
+      matches_per_file: 50,
+      depth: 32,
+      deadline_ms: 3000,
+      output_bytes: 1048576,
+    },
+    stats: {
+      files_visited: 0,
+      bytes_scanned: 0,
+      files_skipped_problems: 0,
+      files_pruned_ignored: 0,
+      files_skipped_per_file_cap: 0,
+      hits_capped_per_file: 0,
+    },
+  })
+}
+
+/** Counts how often `sentence` renders in the whole panel (exactly-once
+ * check: robust to the id rendering in a nested element, and it counts a
+ * duplicated notice the way a person sees one). */
+function sentenceCount(container: HTMLElement, sentence: string): number {
+  return (container.textContent ?? '').split(sentence).length - 1
+}
+
+type FreshEntry = Awaited<ReturnType<typeof freshApi.fetchLibraryEntries>>[number]
+function fileEntry(name: string): FreshEntry {
+  return {
+    name,
+    path: name,
+    is_dir: false,
+    is_hidden: false,
+    size: 3,
+    modified_at: '2026-12-16T00:00:00Z',
+    mime: 'text/markdown',
+    is_text_editable: true,
+  } as FreshEntry
+}
+
+/** The describes' shared beforeEach — byte-identical to the single
+ * describe's beforeEach it replaces. */
+async function setupFreshGraphWorld() {
+  vi.resetModules()
+  freshApi = await import('@/lib/api')
+  freshUi = (await import('@/store/ui')).useUiStore
+  freshWorkspaces = (await import('@/store/workspacesStore')).useWorkspacesStore
+  freshOpenLibraryAt = (await import('./openLibraryAt')).openLibraryAt
+  FreshLibraryPanel = (await import('./LibraryPanel')).LibraryPanel
+  freshAppNavigate = await import('@/lib/appNavigate')
+
+  pendingList = new Promise<Workspace[]>((resolve, reject) => {
+    resolveList = resolve
+    rejectList = reject
+  })
+  vi.mocked(freshApi.fetchWorkspaces).mockImplementation(() => pendingList)
+  vi.mocked(freshApi.fetchLibraryWorkspaces).mockResolvedValue([
+    nodeRow({ id: 'ws-1', name: 'Website API', entry_count: 2 }),
+    nodeRow({ id: 'ws-2', name: 'Marketing', entry_count: 0 }),
+  ])
+  vi.mocked(freshApi.fetchLibraryEntries).mockResolvedValue([])
+  silenceKnowledgeOn(freshApi)
+
+  unregisterFreshNavigate = freshAppNavigate.registerAppNavigate(vi.fn())
+  act(() => {
+    freshUi.setState({ activePanel: null, toasts: [], guardPending: false })
+    freshWorkspaces.setState({ activeWorkspaceId: 'ws-1' })
+    freshUi.getState().openPanel('library', {})
+  })
+}
+
+/** The describes' shared afterEach — byte-identical to the single
+ * describe's afterEach it replaces. */
+function teardownFreshNavigate() {
+  unregisterFreshNavigate()
+  unregisterFreshNavigate = () => {}
+}
+
+function renderFreshDockedLibrary() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <FreshLibraryPanel />
+    </QueryClientProvider>,
+  )
+}
+
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 1 (W-1..W-3b)', () => {
+  // Same hooks the single describe ran; the async setup is returned so vitest
+  // awaits it exactly as it awaited the original inline async beforeEach.
+  beforeEach(setupFreshGraphWorld)
 
   afterEach(() => {
-    unregisterFreshNavigate()
-    unregisterFreshNavigate = () => {}
+    teardownFreshNavigate()
   })
-
-  function renderFreshDockedLibrary() {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-    return render(
-      <QueryClientProvider client={client}>
-        <FreshLibraryPanel />
-      </QueryClientProvider>,
-    )
-  }
 
   // ROW W-1. RED expected on the current head: openLibraryAt TRUSTS a link
   // whose workspace cannot be verified yet ('unverified') and switches at
@@ -483,6 +518,14 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       expect.anything(),
     )
   })
+})
+
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 2 (W-3c..W-3e)', () => {
+  beforeEach(setupFreshGraphWorld)
+
+  afterEach(() => {
+    teardownFreshNavigate()
+  })
 
   it('W-3c: Retry after a failed list runs the wait again; a known workspace then switches', async () => {
     renderFreshDockedLibrary()
@@ -601,6 +644,14 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
     // panel intent. On a head without the re-wait the link is dropped at the
     // failure and the intent never moves — this is the line that dies there.
     expect(freshUi.getState().panelIntentRevision).toBeGreaterThan(revisionBeforeResolution)
+  })
+})
+
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 3 (W-4..W-6)', () => {
+  beforeEach(setupFreshGraphWorld)
+
+  afterEach(() => {
+    teardownFreshNavigate()
   })
 
   // ROW W-4. Several clicks while the same request is pending: a ghost link,
@@ -747,6 +798,14 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
     )
     // …and no notice of any kind rendered.
     expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
+  })
+})
+
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 4 (W-7..W-8)', () => {
+  beforeEach(setupFreshGraphWorld)
+
+  afterEach(() => {
+    teardownFreshNavigate()
   })
 
   // ROW W-7 — added 16 Dec 2026, test author GLM (this round). The list has
@@ -906,6 +965,14 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       process.off('unhandledRejection', onUnhandled)
     }
   })
+})
+
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 5 (W-9)', () => {
+  beforeEach(setupFreshGraphWorld)
+
+  afterEach(() => {
+    teardownFreshNavigate()
+  })
 
   // ROWS W-9 and W-9b — added 16 Dec 2026, test author GLM. Close CHECK
   // delta 3 OPEN-1 (reviews-teamc-2082/check-delta3-grok-2082-2026-12-16.md
@@ -1037,7 +1104,18 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       process.off('unhandledRejection', onUnhandled)
     }
   })
+})
 
+describe('LibraryPanel — a link clicked before the workspace list loads waits for it (CA ruling 16 Dec 13:06Z, US-7) — part 6 (W-9b..W-10)', () => {
+  beforeEach(setupFreshGraphWorld)
+
+  afterEach(() => {
+    teardownFreshNavigate()
+  })
+
+  // W-9b: its oracle block ("ROWS W-9 and W-9b") sits above W-9 in part 5,
+  // the part boundary split the pair's comment from this row — structure
+  // only, no test text changed.
   it('W-9b: the same re-arm for an unknown id: the held Retry request resolving without it shows the not-found sentence exactly once and re-runs the judgement', async () => {
     // Files in two workspaces, so any workspace listing would be visible
     // (ruling A condition 1), as W-9.
