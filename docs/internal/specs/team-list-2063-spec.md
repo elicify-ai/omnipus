@@ -984,7 +984,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | DOC-002 | Card click opens the editor | `docs/workspaces.md`, same paragraph | Add: clicking a card (or Enter on it) opens the agent's profile; ⋯ still offers Edit, Remove, Delete everywhere |
 | DOC-003 | Role on the card; text wraps | `docs/workspaces.md`, same paragraph | Card lists portrait, name, kind, role and model, other workspaces |
 | DOC-004 | Search and Kind also on the Graph; non-matching agents faded; shared across views | `docs/workspaces.md`, Graph step 1 ("To work on trust lines, switch the Team panel to **Graph**…") | Add: the search and Kind above the views also apply to the Graph, where agents that do not match are shown faded (still editable); the search stays when you switch views |
-| DOC-005 | Graph opens at a readable zoom | `docs/workspaces.md`, same Graph step 1 | Add: the picture opens at a readable size, arranged to the panel's width (agents you chat with above workers); drag to see the rest, or choose Fit to see the whole team |
+| DOC-005 | Graph opens at a readable zoom | `docs/workspaces.md`, same Graph step 1 | Add: the picture opens at a readable size, arranged to the panel's width when it would not fit (then agents you chat with sit above workers); drag to see the rest, or choose Fit to see the whole team |
 
 ## Traceability Matrix
 
