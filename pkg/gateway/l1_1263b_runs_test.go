@@ -67,6 +67,11 @@ func TestL11263B_CalendarRunNow_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	runSession := h.awaitTaskRunSession(t, created.Id)
 	entry := h.awaitPersonApproval(t, runSession)
 	h.requireApprovalFrameTargets(t, entry, runSession, "the person's Calendar Run now")
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md, row 2): the probe file
+	// must still be ABSENT before the person answers — the ask must hold the
+	// call, not merely have raised a card.
+	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),
+		"the probe must not execute before the person answers")
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)

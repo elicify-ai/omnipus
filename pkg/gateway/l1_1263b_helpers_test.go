@@ -110,6 +110,18 @@ func TestL11263B_TaskNestedHelpers_PersonRoot_AsksOnce_InRunChat(t *testing.T) {
 		"B4 (a): the leaf's ask is answerable in the person-started run's own chat (the H-3a rule)")
 	h.answerApproval(t, entry, ApprovalActionApprove)
 	h.awaitObservedWithoutPrompt(t, leaf)
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md, row 8): after the
+	// approve the real write must have LANDED — the file present with the
+	// exact fixture bytes, not merely some tool result observed (a denial
+	// result would leave the file absent).
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+		return err == nil && string(data) == l11263Content
+	}, 10*time.Second, 10*time.Millisecond,
+		"after the person's approve the leaf's write_file must really land the exact fixture bytes — a denial result would leave the file absent or wrong")
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data), "the landed write carries the exact fixture bytes")
 	rootTask, err := h.api.taskStore.Get(created.Id)
 	require.NoError(t, err)
 	h.requireTaskOrigin(t, rootTask.SessionID)
