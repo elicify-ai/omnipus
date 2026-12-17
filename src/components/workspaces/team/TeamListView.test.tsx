@@ -320,7 +320,7 @@ describe('TeamListView — a card click opens the agent editor (#2063 US-1)', ()
     const { openEditAgentSlideOver } = renderList({ workspace: makeWorkspace(['mia']) })
     await user.click(screen.getByRole('button', { name: 'Agents you chat with 1' }))
     screen.getByRole('button', { name: 'Open Mia in the agent editor' }).focus()
-    await user.keyboard('{Space}')
+    await user.keyboard(' ')
     expect(openEditAgentSlideOver).toHaveBeenCalledWith('mia', 'sales')
   })
 
@@ -413,7 +413,7 @@ describe('TeamListView — today\'s states inside the new groups (#2063 US-6)', 
     await user.click(screen.getByTestId('team-card-actions-jim'))
     await user.click(screen.getByRole('button', { name: 'Remove from this workspace' }))
     // ConfirmDialog: the destructive confirm carries the label "Remove".
-    await user.click(screen.getByRole('button', { name: 'Remove', exact: true }))
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
     expect(props.onRemove).toHaveBeenCalledTimes(1)
     expect(props.onRemove).toHaveBeenCalledWith('jim', 'Jim')
   })

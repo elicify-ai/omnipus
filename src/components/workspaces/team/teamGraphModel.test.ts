@@ -745,22 +745,41 @@ describe('layoutTeamGraph — the #2061 layout wrap to a given width', () => {
   })
 
   it('keeps every conversation agent and the Verifier above every worker (Dataset E row 7)', () => {
+    // US-9 AS-9 / FR-035: EVERY conversation top strictly ABOVE every worker
+    // top — a worker sharing the last conversation row is a wrap failure
+    // (CHECK round 2: `<=` let a same-row mix survive).
     const positions = wrapLayout(TEAM, LINES, 400)
     const conversationAndVerifier = TEAM.filter((n) => !n.isWorker).map((n) => n.id)
     const workers = TEAM.filter((n) => n.isWorker).map((n) => n.id)
     const lastTopRowY = Math.max(...conversationAndVerifier.map((id) => positions[id].y))
     const firstWorkerRowY = Math.min(...workers.map((id) => positions[id].y))
-    expect(lastTopRowY).toBeLessThanOrEqual(firstWorkerRowY)
+    expect(lastTopRowY).toBeLessThan(firstWorkerRowY)
   })
 
-  it('keeps every delegation line between the same two agents (positions cover the whole node set)', () => {
+  it('keeps every delegation line between the same two agents (the edge set is carried unchanged)', () => {
+    // US-9 AS-9 / FR-035: "every delegation line still joins the same two
+    // agents". The edge set is owned by buildTeamGraphModel (the layout only
+    // positions nodes), so the PAIRS are asserted there — each edge's
+    // `from->to` id must equal the Dataset E row 7 input lines, none added,
+    // none dropped (CHECK round 2: pairs, not just positions existing).
+    const s = state({
+      members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'scout', 'rex', 'zed'],
+      edges: [
+        { from: 'mia', to: 'jim', modes: ['direct'], depth: 2 },
+        { from: 'mia', to: 'ops', modes: ['direct'], depth: 2 },
+        { from: 'jim', to: 'scout', modes: ['direct'], depth: 2 },
+        { from: 'ada', to: 'rex', modes: ['direct'], depth: 2 },
+        { from: 'noah', to: 'zed', modes: ['direct'], depth: 2 },
+        { from: 'liv', to: 'sam', modes: ['direct'], depth: 2 },
+      ],
+    })
+    const { edges } = buildTeamGraphModel(s, [])
+    const carriedPairs = edges.map((edge) => edge.id).sort()
+    const inputPairs = LINES.map((line) => `${line.from}->${line.to}`).sort()
+    expect(carriedPairs, 'the wrapped team must carry exactly the six seeded lines').toEqual(inputPairs)
     const positions = wrapLayout(TEAM, LINES, 400)
     for (const node of TEAM) {
       expect(positions[node.id], `node ${node.id} lost its position`).toBeDefined()
-    }
-    for (const line of LINES) {
-      expect(positions[line.from], `line source ${line.from} lost its position`).toBeDefined()
-      expect(positions[line.to], `line target ${line.to} lost its position`).toBeDefined()
     }
   })
 
@@ -770,7 +789,10 @@ describe('layoutTeamGraph — the #2061 layout wrap to a given width', () => {
     expect(new Set(ys).size, 'two nodes share a row although two 220 px nodes cannot fit 320 px').toBe(TEAM.length)
   })
 
-  it('keeps the top-down arrangement when no width is given (CA-4: no width = today)', () => {
+  it('keeps the top-down order when no width is given (CA-4: today\'s arrangement)', () => {
+    // CHECK round 2: this asserts today's top-down ORDER (a source sits above
+    // its target), not "exactly today's positions" — the exact-positions
+    // equality with the no-options call is the next test's job.
     const positions = wrapLayout([{ id: 'mia' }, { id: 'jim' }], [{ from: 'mia', to: 'jim' }], undefined)
     expect(positions.jim.y).toBeGreaterThan(positions.mia.y)
   })
