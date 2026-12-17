@@ -89,6 +89,16 @@ This replaces the single-file ledger install above (the wrapper takes the
   `make lint-tool-error-status` fails, or `heavy golangci-lint run` reports a
   finding or the runner fails. There is no environment-variable bypass.
 
+  Environment note: when the diff of a push touches `./pkg/gateway` (for
+  example any branch based on a landing branch), the hook lints that package,
+  and Go cannot typecheck it without the folder `pkg/gateway/spa/` (the web
+  build, gitignored; a fresh worktree has none). The failure reads
+  `pkg/gateway/embed.go: pattern all:spa: no matching files found (typecheck)`.
+  Run `make spa-embed` first, or add the ignored placeholder file
+  `pkg/gateway/spa/.lint-placeholder` (never committed; `git status` stays
+  clean). This is environment preparation, not a bypass: the hook lints the
+  same packages, and such a failure is an environment error, not a finding.
+
 ## Uninstalling / bypassing
 
 Bypassing the hook is a founder-only act (design 5.9: "The hook is a
