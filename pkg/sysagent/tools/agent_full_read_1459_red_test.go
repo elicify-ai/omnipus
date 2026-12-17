@@ -231,8 +231,12 @@ func TestGetAgent_AllReturnsEveryStoredField(t *testing.T) {
 
 	conn, ok := got["connectors"].([]any)
 	require.True(t, ok, "connectors is an array")
-	require.NotEmpty(t, conn, "the seeded MCP binding is listed")
-	assert.Contains(t, conn[0], "srv-1", "connectors carry the server id (S-11)")
+	// The connector entry is the contract's binding OBJECT ({id, tools} —
+	// AgentMCPBinding.yaml; S-11 ids and tool names only), not a string list:
+	// a map-key Contains on the object rejects the correct record. The exact
+	// stored binding is asserted whole (checker round-2 connector finding).
+	assert.Equal(t, []any{map[string]any{"id": "srv-1", "tools": []any{"srv1-tool"}}}, conn,
+		"connectors carry the exact stored binding object (S-11: id and tool names, nothing else)")
 }
 
 func TestGetAgent_FieldSelection_OnlyIdRevisionName(t *testing.T) {
@@ -491,8 +495,10 @@ func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	// type-scoped ones.
 	conn, ok := out["connectors"].([]any)
 	require.True(t, ok, "registry read: connectors is an array")
-	require.NotEmpty(t, conn, "registry read: the seeded MCP binding is listed")
-	assert.Contains(t, conn[0], "srv-1", "registry read: connectors carry the server id (S-11)")
+	// The binding OBJECT ({id, tools} per AgentMCPBinding.yaml), exact — a
+	// map-key Contains would reject the correct record (round-3 fix).
+	assert.Equal(t, []any{map[string]any{"id": "srv-1", "tools": []any{"srv1-tool"}}}, conn,
+		"registry read: the exact stored binding object (S-11)")
 	sso := out["stale_skill_grants"]
 	assert.Equal(t, []any{}, sso, "registry read: no stale grants on a live bound skill")
 	assert.Contains(t, out, "tool_permissions", "registry read: computed tool_permissions present")

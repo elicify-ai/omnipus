@@ -618,8 +618,12 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	assert.Equal(t, []any{"prog-46"}, get["programs"], "R-11 control: the program id is returned, its git login is not")
 	conn, ok := get["connectors"].([]any)
 	require.True(t, ok, "get: connectors present")
-	assert.Contains(t, conn, "srv-46", "R-09 control: the MCP server id is returned")
-	assert.Contains(t, conn, "srv46-tool", "R-10 control: the bound tool name is returned")
+	// R-09/R-10 control, exact: the connector entry is the contract's binding
+	// OBJECT ({id, tools} — AgentMCPBinding.yaml), so the id and the exact
+	// bound tool list are asserted on the object, not as strings in a list
+	// (a list-Contains would reject the correct record).
+	assert.Equal(t, []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}, conn,
+		"R-09/R-10 control: the exact stored binding object (server id and bound tool names, nothing else)")
 	assert.Equal(t, "PLANT-FREE-b9 soul", get["soul"], "R-15 control: the free-text class is returned as stored")
 	executor, ok := get["executor"].(map[string]any)
 	require.True(t, ok, "get: the executor view is present for the external-CLI worker")
