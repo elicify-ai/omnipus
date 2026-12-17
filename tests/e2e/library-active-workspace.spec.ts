@@ -151,11 +151,27 @@ test('library-active-workspace: typed text survives the link switch and comes ba
     await expect(page.locator('#login-username')).toBeHidden();
     await openTerminalSession(page, gw.baseURL, session.id);
 
-    // Typed but NOT sent: the draft that must survive under chat X.
-    await chatInput(page).fill('draft');
-
+    // Precondition (R5 audit F3, r5-audit-chatgpt-2082-2026-12-17.md;
+    // reproduced dynamically in reviews-teamc-2082/test-e2e-fix-logs/
+    // f3-playwright-red-*.log.txt): the scripted narration only streams when
+    // a chat turn is requested — the provider renders `narration` inside its
+    // streaming /chat/completions handler (terminal-outcome-provider.ts) and
+    // `setNarration` only sets the closure variable — so a fresh session
+    // never shows the link. Send a harmless request the same way T-E-01
+    // does, then wait for the link it carries. The request text is not an
+    // oracle.
+    await chatInput(page).fill('Show me the plan.');
+    await chatInput(page).press('Enter');
     const link = page.locator('a[data-testid="markdown-link"]');
     await expect(link).toHaveAttribute('href', `/#/library?${new URLSearchParams({ workspace: wsY.id, path: 'notes/plan.md' }).toString()}`);
+
+    // Typed but NOT sent: the draft that must survive under chat X. Typed
+    // AFTER the reply link exists, so the draft is the separate unsent text
+    // (BS-19). No Enter is pressed — the provider scripts exactly one
+    // streaming round (a second call is rejected), and the composer stays
+    // editable mid-turn: inputEnabled gates on the WS connection, never on
+    // isStreaming (OmnipusComposer.tsx).
+    await chatInput(page).fill('draft');
     await link.click();
 
     // BS-19: the switch happens (RED anchor today — the route never changes).
@@ -193,6 +209,15 @@ test('library-active-workspace: an unknown workspace link shows the plain state 
     await expect(page.locator('#login-username')).toBeHidden();
     await openTerminalSession(page, gw.baseURL, session.id);
 
+    // Precondition (R5 audit F3, r5-audit-chatgpt-2082-2026-12-17.md;
+    // reproduced dynamically in reviews-teamc-2082/test-e2e-fix-logs/
+    // f3-playwright-red-*.log.txt): the scripted narration only streams when
+    // a chat turn is requested (terminal-outcome-provider.ts renders
+    // `narration` inside its streaming handler), so this scenario first sends
+    // a harmless request the same way T-E-01 does and waits for the ghost
+    // link it carries. The request text is not an oracle.
+    await chatInput(page).fill('Show me the ghost note.');
+    await chatInput(page).press('Enter');
     const link = page.locator('a[data-testid="markdown-link"]');
     await expect(link).toHaveAttribute('href', `/#/library?${new URLSearchParams({ workspace: 'ws-ghost', path: 'notes/x.md' }).toString()}`);
     await link.click();
