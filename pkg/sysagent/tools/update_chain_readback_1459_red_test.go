@@ -34,12 +34,24 @@
 // file's own copies so the tagged file is self-contained — it lives in
 // package systools because it must set the unexported hook variable, while
 // the untagged round-1 files are package systools_test.
+//
+// Round 2 notes (checker R7, hold unchanged): st_revision fails loudly
+// instead of returning ""; the injection seams return controls —
+// FailAgentChainReadBackForTest a hook-hit counter (exactly one attempt, and
+// the injected error text must be the reported reason) and
+// ChainReadBackInterleaved an accessor to the SAVED state captured inside the
+// read-back window, so the envelope revision is asserted against the exact
+// captured r2 while the store's final revision proves the competing write
+// landed after the save; the provider-config row publishes its competing
+// change through the real stored-view path (locked updater for the durable
+// file AND MutateConfig for the live view, both asserted before the update).
 package systools
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -134,40 +146,80 @@ func d3rbFixture(t *testing.T) (*Deps, *agentstore.Store, string) {
 	s := agentstore.New(home)
 	_, err := s.CreateState("d3worker", &jim, "Jim soul")
 	require.NoError(t, err)
-	return deps, s, st_revision(s)
+	return deps, s, st_revision(t, s)
 }
 
-// st_revision reads the fixture's starting revision (r1).
-func st_revision(s *agentstore.Store) string {
-	st, err := s.ReadState("d3worker")
-	if err != nil {
-		return ""
+// d3rbStoredHasProvider asserts the stored config file on disk carries a
+// provider row with the given id — the durable side of the competing-change
+// publication control (the live in-memory view is asserted separately).
+func d3rbStoredHasProvider(t *testing.T, d *Deps, id string) {
+	t.Helper()
+	raw, err := os.ReadFile(d.ConfigPath)
+	require.NoError(t, err, "the stored config file exists")
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored), "the stored config file decodes")
+	rows, ok := stored["providers"].([]any)
+	require.True(t, ok, "the stored config carries providers")
+	for _, row := range rows {
+		m, _ := row.(map[string]any)
+		if mID, _ := m["provider"].(string); mID == id {
+			return
+		}
 	}
+	t.Fatalf("the stored config file does not carry the competing provider row %q — the competing change never reached the stored view", id)
+}
+
+// st_revision reads the fixture's starting revision (r1), failing loudly: a
+// silent "" return (the round-1 shape) would let a later assert compare
+// against an empty revision and pass or fail for the wrong reason.
+func st_revision(t *testing.T, s *agentstore.Store) string {
+	t.Helper()
+	st, err := s.ReadState("d3worker")
+	require.NoError(t, err, "fixture: the starting state must be readable")
+	require.NotEmpty(t, st.Revision, "fixture: the starting revision is set")
 	return st.Revision
 }
 
 // FailAgentChainReadBackForTest points readAgentChainBack at a stub that
 // returns err — the same seam shape as FailAgentMetadataReadBackForTest —
-// and restores the real reader via t.Cleanup.
-func FailAgentChainReadBackForTest(t *testing.T, err error) {
+// and restores the real reader via t.Cleanup. The returned counter is the
+// hook-hit control: the tests assert it was hit exactly once, so a result
+// produced by some other failure cannot pass for the injected one.
+func FailAgentChainReadBackForTest(t *testing.T, err error) func() int {
 	t.Helper()
 	old := readAgentChainBack
-	readAgentChainBack = func(_ *agentstore.Store, _ string) (*agentstore.State, error) { return nil, err }
-	t.Cleanup(func() { readAgentChainBack = old })
-}
-
-// ChainReadBackInterleaved points readAgentChainBack at a stub that makes the
-// competing change FIRST (spec BDD-22: an agent or provider-config change
-// between update_agent's save and its chain read-back) and then calls the
-// real reader, restoring the real reader via t.Cleanup.
-func ChainReadBackInterleaved(t *testing.T, compete func()) {
-	t.Helper()
-	old := readAgentChainBack
-	readAgentChainBack = func(st *agentstore.Store, id string) (*agentstore.State, error) {
-		compete()
-		return old(st, id)
+	hits := 0
+	readAgentChainBack = func(_ *agentstore.Store, _ string) (*agentstore.State, error) {
+		hits++
+		return nil, err
 	}
 	t.Cleanup(func() { readAgentChainBack = old })
+	return func() int { return hits }
+}
+
+// ChainReadBackInterleaved points readAgentChainBack at a stub that calls the
+// real reader FIRST and then makes the competing change (spec BDD-22: an
+// agent or provider-config change between update_agent's save and its chain
+// read-back), restoring the real reader via t.Cleanup. The state the real
+// reader returned is kept: the returned accessor hands the test the SAVED
+// post-write state (revision r2 and the new fallbacks), captured inside the
+// read-back window BEFORE the competing write bumps the revision — the
+// deterministic capture the exact envelope asserts compare against. A nil
+// capture after the run means the hook never ran.
+func ChainReadBackInterleaved(t *testing.T, compete func()) func() *agentstore.State {
+	t.Helper()
+	old := readAgentChainBack
+	var saved *agentstore.State
+	readAgentChainBack = func(st *agentstore.Store, id string) (*agentstore.State, error) {
+		got, err := old(st, id)
+		if err == nil {
+			saved = got
+		}
+		compete()
+		return got, err
+	}
+	t.Cleanup(func() { readAgentChainBack = old })
+	return func() *agentstore.State { return saved }
 }
 
 func d3rbUpdate(t *testing.T, d *Deps, revision string) *tools.ToolResult {
@@ -192,20 +244,30 @@ func d3rbMap(t *testing.T, r *tools.ToolResult) map[string]any {
 // status, activation status, changed fields, an explicit partial outcome and
 // the missing verification — and is NEVER "failed: nothing saved".
 func TestUpdateAgent_ReadBackFailure_Partial(t *testing.T) {
-	d, _, r1 := d3rbFixture(t)
-	FailAgentChainReadBackForTest(t, errors.New("chain read-back unavailable"))
+	d, s, r1 := d3rbFixture(t)
+	hits := FailAgentChainReadBackForTest(t, errors.New("chain read-back unavailable"))
 	res := d3rbUpdate(t, d, r1)
 	require.True(t, res.IsError, "a failed read-back after the save is an error result")
 	m := d3rbMap(t, res)
+	assert.Equal(t, 1, hits(), "hook-hit control: exactly one chain read-back attempt, so this failure is the injected one")
+	assert.Contains(t, res.ForLLM, "chain read-back unavailable",
+		"fixture-read-failure control: the result's reason is the injected read failure, not some other error")
 	assert.Equal(t, "d3worker", m["id"], "the envelope carries the saved id")
 	rev, _ := m["revision"].(string)
 	require.NotEmpty(t, rev, "the envelope carries the saved revision")
+	// The exact saved revision: the save itself completed, so the store's
+	// current revision IS the saved r2 the envelope must report.
+	final, err := s.ReadState("d3worker")
+	require.NoError(t, err, "fixture read-back: the saved state is readable after the failed read-back")
+	assert.Equal(t, final.Revision, rev, "the envelope revision is exactly the saved r2 (the store's current revision)")
 	require.NotEqual(t, r1, rev, "the revision is the saved r2, not the request's r1")
-	assert.NotEmpty(t, m["persistence_status"], "the envelope carries the persistence status")
+	assert.Len(t, final.Agent.FallbackModels, 2, "the model change itself is durable: the new fallback pair is stored")
+	assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+		"the envelope carries the exact persistence status of the completed save")
 	assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status")
 	changed, ok := m["changed_fields"].([]any)
 	require.True(t, ok, "changed_fields is a list")
-	require.NotEmpty(t, changed, "the model change itself is durable: changed_fields names it")
+	assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the changed field")
 	assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
 		"FR-030: a failure after a side effect is never 'failed: nothing saved'")
 	assert.NotEmpty(t, m["missing_parts"], "the envelope names what was not verified (BDD-12)")
@@ -216,8 +278,8 @@ func TestUpdateAgent_ReadBackFailure_Partial(t *testing.T) {
 // ChangeErrorResult (outcome, reason, check_scope, not_tested, missing_parts
 // beside the structured change fields).
 func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
-	d, _, r1 := d3rbFixture(t)
-	FailAgentChainReadBackForTest(t, errors.New("chain read-back unavailable"))
+	d, s, r1 := d3rbFixture(t)
+	hits := FailAgentChainReadBackForTest(t, errors.New("chain read-back unavailable"))
 	res := d3rbUpdate(t, d, r1)
 	require.True(t, res.IsError)
 	m := d3rbMap(t, res)
@@ -225,9 +287,11 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 		"changed_fields", "outcome", "reason", "check_scope", "not_tested", "missing_parts"} {
 		require.Contains(t, m, key, "the FR-030 partial envelope carries %s", key)
 	}
+	assert.Equal(t, 1, hits(), "hook-hit control: exactly one chain read-back attempt, so this failure is the injected one")
 	assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
 		"the explicit partial outcome for a saved change whose verification failed")
-	assert.NotEmpty(t, m["reason"], "reason states why it is not working")
+	assert.Contains(t, m["reason"], "chain read-back unavailable",
+		"fixture-read-failure control: the reason is the injected read failure, not some other error")
 	missing, ok := m["missing_parts"].([]any)
 	require.True(t, ok, "missing_parts is a list")
 	require.NotEmpty(t, missing, "missing_parts names the unverified chain (never null)")
@@ -235,6 +299,10 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 	require.True(t, ok, "not_tested is a list (never null)")
 	assert.NotEmpty(t, nt, "not_tested names what the check did not prove")
 	rev, _ := m["revision"].(string)
+	// The exact saved revision: the store's current revision is the saved r2.
+	final, err := s.ReadState("d3worker")
+	require.NoError(t, err, "fixture read-back: the saved state is readable after the failed read-back")
+	assert.Equal(t, final.Revision, rev, "the envelope revision is exactly the saved r2 (the store's current revision)")
 	require.NotEqual(t, r1, rev, "the envelope revision is the saved r2")
 }
 
@@ -246,10 +314,16 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 	t.Run("agent changed between save and read-back", func(t *testing.T) {
 		// D-3 row 9: a competing agent-record write lands inside the
-		// read-back window, through the store's own write API.
+		// read-back window, through the store's own write API. The capture
+		// accessor hands back the SAVED state read inside that window (r2 and
+		// the new fallbacks), so the envelope's revision is asserted against
+		// the exact captured r2 — not merely "not r1" — while the store's
+		// final revision (r3, carrying the competing description) proves the
+		// competing write really landed after the save and before the
+		// read-back.
 		d, s, r1 := d3rbFixture(t)
 		var competeErr error
-		ChainReadBackInterleaved(t, func() {
+		capture := ChainReadBackInterleaved(t, func() {
 			_, competeErr = s.Update("d3worker", func(a *config.AgentConfig) error {
 				a.Description = "competing change between save and read-back"
 				return nil
@@ -257,21 +331,38 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		})
 		res := d3rbUpdate(t, d, r1)
 		require.NoError(t, competeErr, "the interleaved agent change must apply cleanly")
+		saved := capture()
+		require.NotNil(t, saved, "hook-hit control: the chain read-back ran and the saved state was captured")
 		require.True(t, res.IsError, "BDD-22: the interleaved read-back is answered as an error result")
 		assert.Contains(t, res.ForLLM, "verification incomplete",
 			"BDD-22: the answer says verification incomplete")
 		m := d3rbMap(t, res)
+		assert.Equal(t, "d3worker", m["id"], "the envelope carries the saved id")
 		rev, _ := m["revision"].(string)
 		require.NotEmpty(t, rev, "the saved revision is reported")
-		require.NotEqual(t, r1, rev, "the revision is the saved r2")
+		assert.Equal(t, saved.Revision, rev, "the envelope revision is exactly the captured saved r2")
+		require.NotEqual(t, r1, rev, "the revision is the saved r2, not the request's r1")
+		assert.Len(t, saved.Agent.FallbackModels, 2, "the update's own write is durable in the captured state")
+		final, err := s.ReadState("d3worker")
+		require.NoError(t, err, "fixture read-back: the final state is readable")
+		assert.NotEqual(t, saved.Revision, final.Revision,
+			"the competing write really landed after the save: the store's revision moved past the captured r2")
+		assert.Equal(t, "competing change between save and read-back", final.Agent.Description,
+			"the store's final state carries the competing change")
 	})
 
 	t.Run("provider config changed between save and read-back", func(t *testing.T) {
-		// D-3 row 10: the competing change is a provider-config write through
-		// the locked updater, so the chain read-back sees a different config.
+		// D-3 row 10: the competing change is a provider-config write
+		// published through the real stored-view path — the locked updater
+		// makes it durable in config.json AND MutateConfig publishes it into
+		// the live in-memory view the read-back actually reads. Both sides
+		// are asserted before the update runs, so the read-back provably sees
+		// a different config. (UpdateLocked alone only writes the file: a
+		// live view left stale would make this row pass without any reader
+		// ever seeing the change.)
 		d, _, r1 := d3rbFixture(t)
 		var competeErr error
-		ChainReadBackInterleaved(t, func() {
+		capture := ChainReadBackInterleaved(t, func() {
 			_, competeErr = d.UpdateConfigLocked(func(m map[string]any) error {
 				rows, _ := m["providers"].([]any)
 				m["providers"] = append(rows, map[string]any{
@@ -279,15 +370,33 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 					"protocol": "openai-compatible", "api_base": "https://d3rb-interleave.invalid"})
 				return nil
 			})
+			if competeErr == nil {
+				competeErr = d.MutateConfig(func(cfg *config.Config) error {
+					cfg.Providers = append(cfg.Providers, &config.ModelConfig{Provider: "acme-d3rb",
+						Custom: true, Protocol: "openai-compatible", APIBase: "https://d3rb-interleave.invalid", Model: d3rbM2})
+					return nil
+				})
+			}
 		})
 		res := d3rbUpdate(t, d, r1)
 		require.NoError(t, competeErr, "the interleaved config change must apply cleanly")
+		d3rbStoredHasProvider(t, d, "acme-d3rb")
+		liveHas := false
+		for _, row := range d.GetCfg().Providers {
+			if row.Provider == "acme-d3rb" {
+				liveHas = true
+			}
+		}
+		require.True(t, liveHas, "publication control: the live config view the read-back reads carries the competing provider row")
+		saved := capture()
+		require.NotNil(t, saved, "hook-hit control: the chain read-back ran and the saved state was captured")
 		require.True(t, res.IsError, "BDD-22: the interleaved read-back is answered as an error result")
 		assert.Contains(t, res.ForLLM, "verification incomplete",
 			"BDD-22: the answer says verification incomplete")
 		m := d3rbMap(t, res)
 		rev, _ := m["revision"].(string)
 		require.NotEmpty(t, rev, "the saved revision is reported")
+		assert.Equal(t, saved.Revision, rev, "the envelope revision is exactly the captured saved r2")
 		require.NotEqual(t, r1, rev, "the revision is the saved r2")
 	})
 }
