@@ -1519,16 +1519,13 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       // F2): wait BRIEFLY for one to mount before the close-if-present
       // branch — on the old build the editor really opens and is closed
       // here, so the F-1 path is exercised on both builds; on the fixed
-      // build the wait ends empty (the deliberate absence tolerance, not a
-      // swallowed failure) and the oracle below is untouched.
+      // build the wait ends empty and the oracle below is untouched.
+      // Round 13 (CHECK r12 Sonnet R12-F1): the rejection handler of the
+      // waitFor form swallowed the wait's error, so the plain 1000 ms wait
+      // plus the immediate isVisible read replaces it (lead 22:50Z).
       const sheet = page.getByTestId('agent-profile-sheet');
-      const editorAppeared = await sheet
-        .waitFor({ state: 'visible', timeout: 1000 })
-        .then(
-          () => true,
-          () => false,
-        );
-      if (editorAppeared) {
+      await page.waitForTimeout(1000);
+      if (await sheet.isVisible()) {
         await page.keyboard.press('Escape');
         await expect(sheet, `US-7 AS-7 (${mode}): the incidental editor is closed before the oracle`).toBeHidden();
       }
