@@ -1,11 +1,11 @@
-Status: Draft
+Status: In review
 
-ADR: none — no open design decision (the open points below are file and behaviour checks for the Chief Architect, not design decisions; the founder's two scope questions were answered on 17 Dec 2026)
+ADR: none — no open design decision (the founder's two scope questions were answered on 17 Dec 2026; the Chief Architect's five file and behaviour checks were answered in the CA spec check of 17 Dec 2026, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709)
 
 # Feature Specification: Team list screen built to the wireframe (with rider #2061, team graph opening zoom)
 
-**Created**: 2026-12-10; revised 2026-12-17 (founder answers Q2063-1 B and Q2063-2 A, founder Q10 B, Chief Architect parallel map, rider #2061 added; references re-checked at release `152a094e7`)
-**Input**: epic #2063 body; Chief Architect brief (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7597499013); founder answers Q148 B and Q149 (`/workspace/omnipus-coordination/decisions/2026-12-03-founder-q146-q155-visual-audit.md`) and the Q134 findings page (`/workspace/omnipus-coordination/decisions/2026-12-03-founder-q134-findings.md`: F04, F05, F19, F37); **founder answers Q2063-1 B and Q2063-2 A, 17 Dec 2026 10:18:59Z in #team-b** (`/workspace/omnipus-coordination/decisions/2026-12-17-founder-2063-team-list-q1-q2.md`); **founder Q10 B, 17 Dec 2026 09:17Z** (Team B builds #2063, frontend Opus only: `/workspace/omnipus-coordination/founder-answers/2026-12-17-inbox-answers-q1-q25.md`); **Chief Architect parallel map, 17 Dec 2026 10:30Z** (https://elicify-pod-docs.fly.storage.tigris.dev/d/g4SHg7jNeVChAHxuOmCWcFUh/Parallel-map-2063-Team-list-2061-zoom.html) and the CA's confirmation (10:27Z, relayed by the Team B lead 10:48Z) that the Mac squad has not started #2061 and Team B's one frontend Opus owns both; **issue #2061** text (`gh issue view 2061 -R elicify-ai/omnipus`); wireframe `/workspace/omnipus-coordination/handoffs/ui-redesign/tasks-team-wireframe/` (design-notes.md §1.2 "Team uses the same panel", §1.3, §2.8 rows 87–106, §3 problem 4, §6 states, §7 accessibility, the "Team graph opens at a readable zoom" row; app.js `renderTeam`, `teamVisible`, `teamList`, `teamGraph`, `tNode` (non-matching node `opacity:.35`), `agentRow`, `'agent-menu'`, `'fm-kind'`, `'team-clear'`); founder S-Q12 A (every grouped list starts collapsed, `/workspace/omnipus-coordination/handoffs/ui-redesign/settings-wireframe/design-notes.md`). No interview-me output exists for this epic; the founder's answers above are the input.
+**Created**: 2026-12-10; revised 2026-12-17 (founder answers Q2063-1 B and Q2063-2 A, founder Q10 B, Chief Architect parallel map, rider #2061 added; references re-checked at release `152a094e7`); revised again 2026-12-17 after the Chief Architect spec check "fits with these changes" (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709): CA-1 to CA-5 and warning 10 resolved, #2061 layout wrap kept, test re-aims under R2 written down
+**Input**: epic #2063 body; Chief Architect brief (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7597499013); founder answers Q148 B and Q149 (`/workspace/omnipus-coordination/decisions/2026-12-03-founder-q146-q155-visual-audit.md`) and the Q134 findings page (`/workspace/omnipus-coordination/decisions/2026-12-03-founder-q134-findings.md`: F04, F05, F19, F37); **founder answers Q2063-1 B and Q2063-2 A, 17 Dec 2026 10:18:59Z in #team-b** (`/workspace/omnipus-coordination/decisions/2026-12-17-founder-2063-team-list-q1-q2.md`); **founder Q10 B, 17 Dec 2026 09:17Z** (Team B builds #2063, frontend Opus only: `/workspace/omnipus-coordination/founder-answers/2026-12-17-inbox-answers-q1-q25.md`); **Chief Architect parallel map, 17 Dec 2026 10:30Z** (https://elicify-pod-docs.fly.storage.tigris.dev/d/g4SHg7jNeVChAHxuOmCWcFUh/Parallel-map-2063-Team-list-2061-zoom.html) and the CA's confirmation (10:27Z, relayed by the Team B lead 10:48Z) that the Mac squad has not started #2061 and Team B's one frontend Opus owns both; **Chief Architect spec check, 17 Dec 2026 (checkpoint 1, spec base): "fits with these changes"** (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709; it corrects the map's TeamPanel line); **issue #2061** text (`gh issue view 2061 -R elicify-ai/omnipus`); wireframe `/workspace/omnipus-coordination/handoffs/ui-redesign/tasks-team-wireframe/` (design-notes.md §1.2 "Team uses the same panel", §1.3, §2.8 rows 87–106, §3 problem 4, §6 states, §7 accessibility, the "Team graph opens at a readable zoom" row; app.js `renderTeam`, `teamVisible`, `teamList`, `teamGraph`, `tNode` (non-matching node `opacity:.35`), `agentRow`, `'agent-menu'`, `'fm-kind'`, `'team-clear'`); founder S-Q12 A (every grouped list starts collapsed, `/workspace/omnipus-coordination/handoffs/ui-redesign/settings-wireframe/design-notes.md`). No interview-me output exists for this epic; the founder's answers above are the input.
 **Epic**: #2063 (founder priority order 10 Dec 2026, item 9: `/workspace/omnipus-coordination/founder-answers/2026-12-10-priority-order.md`). Owner: Team B (founder Q10 B).
 **Riders**: #2061 "Visual audit F05: team graph opens at 21 to 30 percent zoom" (parent #2056, founder 3 Dec: fix). It changes `WorkspaceTeamGraph.tsx`, the same file the Graph dimming changes, so one frontend Opus owns both in one landing (CA ruling, no two writers). See User Story 9 and the Parallel map.
 **Agent tool field table**: no agent-managed object changed (the screen reads agents, the workspace's `core_team` and its delegation graph; search, Kind and dimming write nothing).
@@ -36,11 +36,11 @@ GitNexus was not queried for this spec; the files below were read directly at re
 | `TeamListView.tsx::TeamSection` | modifies (replaced by ListGroup use) | `<section>` + `<h3>` + a grid `grid-cols-1 sm:grid-cols-2 xl:grid-cols-3` — **window** breakpoints, the F19 cause. |
 | `TeamListView.tsx::TeamAgentCard` | modifies | Card: AgentMark, name (`truncate`), kind label, model line (`truncate`), other-workspaces line (`truncate`); ⋯ Popover (`w-56`, 224 px) with Edit (`openEditAgentSlideOver(id, workspace.id)`), Remove from this workspace, Delete everywhere…. No card-body click. |
 | `TeamListView.tsx::TeamEmptyState`, `TeamListSkeleton`, `DeleteEverywhereDialog`, `kindLabel`, `workspacesWith` | kept | Unchanged behaviour. |
-| `src/components/workspaces/WorkspaceTeamTab.tsx::WorkspaceTeamTab` | modifies | 213 lines. **The parent that renders both views**: header row ("Team & delegation" heading, ViewSwitch List/Graph, outline "Add agent" menu shown in List), the not-confirmed banner, and the switch between `TeamListView` and `TeamGraphView` (`view` state, starts `'list'`). Owns the agents query (`['agents']`), warms the delegation query and loads the workspaces list. Its only host is `TeamPanel` (the route `workspaces.$workspaceId.team` redirects into the panel). This is where the one shared search/Kind state and the search row live (CA simplest path 2: "the parent that already renders both views"; see CA-1). The header itself is not changed (Q2063-2 A). |
-| `src/components/workspaces/team/TeamPanel.tsx::TeamPanel` | reads only (not expected to change) | 127 lines. Resolves the workspace record and wraps `WorkspaceTeamTab`; it renders neither view. The CA map lists it in lane F "probably" as the parent; the code shows the parent is `WorkspaceTeamTab` (CA-1). |
+| `src/components/workspaces/WorkspaceTeamTab.tsx::WorkspaceTeamTab` | modifies | 213 lines. **The parent that renders both views**: header row ("Team & delegation" heading, ViewSwitch List/Graph, outline "Add agent" menu shown in List), the not-confirmed banner, and the switch between `TeamListView` and `TeamGraphView` (`view` state, starts `'list'`). Owns the agents query (`['agents']`), warms the delegation query and loads the workspaces list. Its only host is `TeamPanel` (the route `workspaces.$workspaceId.team` redirects into the panel). This is where the one shared search/Kind state and the search row live (CA simplest path 2: "the parent that already renders both views"; CA-1 resolved, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709). The header itself is not changed (Q2063-2 A). |
+| `src/components/workspaces/team/TeamPanel.tsx::TeamPanel` | reads only (not changed) | 127 lines. Resolves the workspace record and wraps `WorkspaceTeamTab`; it renders neither view. CA-1 resolved: the shared state goes in `WorkspaceTeamTab`, `TeamPanel.tsx` is unchanged (CA spec check, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709). |
 | `src/components/workspaces/team/TeamGraphView.tsx::TeamGraphView` | modifies (pass-through + hint line) | 634 lines. Graph view: loads delegation, builds the node model (`buildTeamGraphModel`), renders the graph toolbar (hint `<p … truncate>` "Drag the gold dot to delegate · click an edge to tune modes & depth", autosave indicator, Add agent picker), stale/agents-failed/unsaved notices and `WorkspaceTeamGraph`. Node click already opens `openEditAgentSlideOver`. Needs the filter passed through to the canvas, and the hint line to wrap (#2061 "the hint line wraps"). |
 | `src/components/workspaces/team/WorkspaceTeamGraph.tsx::WorkspaceTeamGraph`, `::AgentNode` | modifies | 762 lines. React Flow canvas. `AgentNode` renders three node kinds: ghost (deleted agent, `isGhost`), implicit System agent (the Verifier/Judge, `isImplicit`, non-interactive) and a normal member node (`role="button"`, `tabIndex=0`, Enter/Space opens the editor; Delegate…/Edit/Remove actions). Opening zoom: `teamFitViewOptions = { padding: 0.25, maxZoom: 1.1 }` with **no `minZoom`**, fed to `useZoomableCanvasOpeningFit` and `useZoomableCanvasPill` — the #2061 cause (issue cites lines 621–628; verified at 621–631 on `152a094e7`). `<ReactFlow minZoom={pill.min}>` (line 741). |
-| `src/components/workspaces/team/teamGraphModel.ts::buildTeamGraphModel`, `roleLabel` | reads (not changed) | Node set = members ∪ edge endpoints; a member with no agent becomes a ghost node named by its id; every System agent is appended as an implicit node. Node subtitle is `roleLabel` (agent *type* humanised: "Main agent", "Subagent", "External CLI"), not the `Agent.role` label. In the default workspace the graph also shows Omnipus's own node (`docs/workspaces.md`: "in the default workspace it appears only in the Graph view"). |
+| `src/components/workspaces/team/teamGraphModel.ts::buildTeamGraphModel`, `layoutTeamGraph`, `roleLabel` | modifies (`layoutTeamGraph` only: #2061 layout wrap, CA-4) | `layoutTeamGraph` today is a top-down dagre layout (`rankdir: 'TB'`, node 220 × 92 px, `nodesep` 64, `ranksep` 96) with no notion of the panel width; it is used only by the Team graph (the Tasks graph has its own layout in `src/components/workspaces/graph/`). Node set = members ∪ edge endpoints; a member with no agent becomes a ghost node named by its id; every System agent is appended as an implicit node. Node subtitle is `roleLabel` (agent *type* humanised: "Main agent", "Subagent", "External CLI"), not the `Agent.role` label. In the default workspace the graph also shows Omnipus's own node (`docs/workspaces.md`: "in the default workspace it appears only in the Graph view"). |
 | `src/components/workspaces/graph/GraphView.tsx::GRAPH_FIT_VIEW_OPTIONS` | reference (not changed) | Task graph: `{ padding: 0.25, maxZoom: 1.1, minZoom: 0.8 }` (line 77) — the floor #2061 reuses. The task graph also aligns its opening view at the top-left (`frameAtTop`) so the first card is whole when the floor makes the graph larger than the frame. |
 | `src/lib/zoomable-view-canvas.ts::useZoomableCanvasOpeningFit`, `useZoomableCanvasPill` | calls (not changed) | The opening fit uses the caller's own `fitViewOptions` unmodified (so a `minZoom` there floors the opening view); the pill's Fit action overrides `minZoom` with the true fit, so Fit still shows the whole graph. |
 | `src/components/ui/zoomable-view.tsx` | not changed | Shared ZoomPill/keyboard; CA: do not touch. |
@@ -58,9 +58,10 @@ GitNexus was not queried for this spec; the files below were read directly at re
 | `WorkspaceTeamTab` | LOW (one host) | `TeamPanel` | panel registry `src/components/panel-shell/registry.tsx` |
 | `TeamGraphView` | LOW (one host) | `WorkspaceTeamTab` | `TeamPanel` |
 | `WorkspaceTeamGraph` | LOW–MEDIUM (one host; 762 lines, keep under the 2,000-line warning) | `TeamGraphView` | `WorkspaceTeamTab` |
+| `teamGraphModel.ts::layoutTeamGraph` | LOW–MEDIUM (one caller, `buildTeamGraphModel`; positions also set the Graph's Tab order, which `teamGraphModel.test.ts` checks) | `buildTeamGraphModel` → `TeamGraphView` | `WorkspaceTeamTab` |
 | Card test ids `team-card-<id>`, `team-card-actions-<id>` (kept) | MEDIUM — tests | 6 e2e specs + 1 fixture + 1 unit test reach a card **without opening a group**; with groups collapsed by default they fail until they open the group (see Regression Test Requirements). | — |
 
-The MEDIUM row is not a product risk; it is the main test cost (see Size). The shared zoom code and the task graph are not modified.
+The MEDIUM row is not a product risk; it is the main test cost (see Size). `TeamPanel.tsx`, the shared zoom code and the task graph are not modified.
 
 ---
 
@@ -213,22 +214,23 @@ A person who has narrowed the team on the List and switches to the Graph (or bac
 
 ### User Story 9 — Rider #2061: the Team graph opens at a readable zoom (Priority: P2)
 
-A person opens the Graph in a docked panel or on a phone and wants to read the agents' names at once, then drag to see the rest, as on the task graph (issue #2061; wireframe: "The Team graph opens at a readable zoom (at least 80 %), like the task graph").
+A person opens the Graph in a docked panel or on a phone and wants to read the agents' names at once, with the picture arranged to the panel's width so little dragging is needed, as on the task graph (issue #2061, founder-approved 3 Dec with "layout wraps to the panel width"; wireframe: "The Team graph opens at a readable zoom (at least 80 %), like the task graph … To keep every node in view at 80 %, the layout wraps to the panel: the agents you chat with and the Verifier on top, workers below").
 
 **Why this priority**: founder 3 Dec "fix" on F05; issue labelled P3-low, raised to P2 here because it rides this landing and its file is changed anyway.
 
-**Independent Test**: open the Graph of a team wider than a 400 px docked panel; the zoom control reads at least 80 %, the top-left node is whole, and Fit still shows the whole graph.
+**Independent Test**: open the Graph of a 10-agent team in a 400 px docked panel; the zoom control reads at least 80 %, the nodes are arranged in rows that fit the panel width (agents you chat with above workers), the top-left node is whole, and Fit still shows the whole graph.
 
 **Acceptance Scenarios**:
 
 1. **Given** a team whose graph is wider than a 400 px docked panel, **When** the person opens the Graph, **Then** the zoom control reads 80 % or more and the node names are readable.
 2. **Given** a team whose whole graph fits in the panel at a zoom between 80 % and 110 %, **When** the person opens the Graph, **Then** it opens showing the whole graph, at no more than 110 %.
-3. **Given** a team whose graph is larger than the panel at 80 %, **When** the Graph opens, **Then** the view starts at the top-left of the graph, so the first node is whole (as the task graph does; see CA-5).
-4. **Given** the Graph opened at 80 % with nodes outside the view, **When** the person drags the empty canvas, **Then** the view moves to show the other nodes, and the mini-map is shown while the graph is larger than the panel (as today).
+3. **Given** a team whose graph is larger than the panel at 80 %, **When** the Graph opens, **Then** the view starts at the top-left of the graph, so the first node is whole (as the task graph does; CA-5 resolved, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).
+4. **Given** the Graph opened at 80 % with nodes below the view, **When** the person drags the empty canvas upwards, **Then** the view moves to show the other nodes, and the mini-map is shown while the graph is larger than the panel (as today).
 5. **Given** the Graph opened at 80 % with nodes outside the view, **When** the person chooses Fit (zoom menu) or presses 0, **Then** the whole graph is shown, even when that needs less than 80 %.
 6. **Given** a 390 px wide phone, **When** the person opens the Graph, **Then** the zoom control reads 80 % or more.
 7. **Given** the Team panel at its narrowest (320 px), **When** the Graph shows its hint line, **Then** the whole hint text is visible, wrapped over lines, not cut off with "…".
-8. **Given** the Tasks panel Graph view, **When** it opens, **Then** it opens exactly as before this change (its 80 % floor and top-left start are unchanged).
+8. **Given** the Tasks panel Graph view, **When** it opens, **Then** it opens exactly as before this change (its 80 % floor, top-left start and layout are unchanged).
+9. **Given** a team of 10 agents (6 you chat with, 4 workers) whose usual top-down picture is wider than a 400 px docked panel at 80 %, **When** the person opens the Graph, **Then** the nodes are arranged in rows that fit the panel width at the opening zoom, so no sideways dragging is needed to see every column; the agents you chat with (and the Verifier) are in the rows above the workers; every delegation line still joins the same two agents. A team whose picture already fits the panel width keeps today's arrangement.
 
 ---
 
@@ -240,7 +242,7 @@ A person opens the Graph in a docked panel or on a phone and wants to read the a
 | Team panel → List view | Today's 3 skeleton cards, `aria-busy` | Today's empty state | Today's error + Retry | Stale notice + Retry above the search row; list from cache | Two collapsible groups with counts, cards |
 | List — no match (new) | — | — | — | — | Search text: "No agents match “<text>”" + "Try a shorter word, or another kind." + Clear filters. Kind only, nothing of that kind: "No workers on this team" / "No conversation agents on this team" + Clear filters |
 | Agent card | — | — | Unknown id: kind "Unknown agent", not clickable, ⋯ offers Remove only | Model missing: "No model set" | Name + kind badge text; role · model (+ "needs a model"/"needs a provider" as today); other workspaces line; whole body opens the editor; ⋯ menu |
-| Team panel → Graph view | Today's skeleton | Today's "No agents on this team yet" | Today's "Failed to load this workspace's delegation graph." + Retry | Today's stale / agents-failed / not-saved notices | Today's canvas; with an active filter, non-matching member nodes faded; Verifier and Omnipus nodes never faded; opens at ≥ 80 % (US-9); hint line wraps |
+| Team panel → Graph view | Today's skeleton | Today's "No agents on this team yet" | Today's "Failed to load this workspace's delegation graph." + Retry | Today's stale / agents-failed / not-saved notices | Today's canvas; with an active filter, non-matching member nodes faded; Verifier and Omnipus nodes never faded; opens at ≥ 80 % (US-9); a picture wider than the panel is arranged in rows that fit the panel width; hint line wraps |
 | Graph — no match (new) | — | — | — | — | All member nodes faded; graph stays editable; count line "0 of <total> agents matching “<text>”" + Clear filters in the search row |
 
 ## User Journey
@@ -249,7 +251,7 @@ A person opens the Graph in a docked panel or on a phone and wants to read the a
 2. They see the search row, the count line "5 of 5 agents" and two collapsed groups with counts (US-2 AS-1).
 3. They type a name (US-3 AS-1) or pick a Kind (US-4 AS-1); matching groups open.
 4. They click a card (US-1 AS-1); the shared agent editor opens beside the panel.
-5. They switch to Graph: the same search still applies and non-matching agents are faded (US-8 AS-1); the graph opens at a readable zoom (US-9 AS-1).
+5. They switch to Graph: the same search still applies and non-matching agents are faded (US-8 AS-1); the graph opens at a readable zoom, arranged to the panel width (US-9 AS-1, AS-9).
 6. They draw a delegation line between two agents, faded or not (US-7 AS-6).
 7. They clear the search with Escape (US-3 AS-2) or Clear filters (US-4 AS-3, US-7 AS-5).
 
@@ -299,6 +301,7 @@ Primary flows:
 - When the person switches between List and Graph, the system keeps the search text and Kind.
 - When a card body is activated, the system opens the agent edit side panel for that agent in this workspace.
 - When the Graph opens, the system shows it at a zoom of at least 80 % and at most 110 %, starting at the top-left when the graph is larger than the panel.
+- When the Graph opens and the team's usual picture is wider than the panel at that zoom, the system arranges the nodes in rows that fit the panel width, agents you chat with above workers, with every line joining the same agents.
 
 Error flows:
 - When the agents list is loading or failed on first load, the system shows today's placeholder or error state and no search row.
@@ -328,6 +331,8 @@ Boundary conditions:
 - Busy (a membership write runs): ⋯ menus are disabled as today; the card body still opens the editor (opening the editor writes nothing).
 - A graph that fits at a zoom above 110 % (one or two agents in a full-screen panel): opens at 110 %, as today.
 - A graph that is larger than the panel at 80 %: opens at 80 %, top-left; Fit, the minus button, wheel and pinch can still zoom out to the whole graph (today's dynamic floor).
+- Layout wrap and panel resizing: the rows are arranged for the panel width when the Graph opens (and when the team changes, as today's layout is recomputed); resizing the panel afterwards does not re-arrange the nodes under the person's eyes, and positions the person dragged are kept (as today). See Ambiguity 15.
+- Layout wrap at the narrowest panel (320 px): one node per row; the picture fits the width and grows downwards.
 
 ## Explicit Non-Behaviors & Safeguards
 
@@ -339,7 +344,7 @@ Boundary conditions:
 - The system must not save, autosave or send anything because search text or Kind changed (filtering is a view, not an edit).
 - The system must not keep two separate search or Kind values for the List and the Graph (one shared value; CA simplest path 2).
 - The system must not store search, Kind or group state in the URL, local storage, a store or the server (CA: no new store, URL parameter or saved setting).
-- The system must not change the shared zoom control (`zoomable-view.tsx`) or the task graph's opening behaviour (CA simplest path 1).
+- The system must not change the shared zoom control (`zoomable-view.tsx`) or the task graph's opening behaviour or layout (CA simplest path 1; CA-4: the wrap stays in `teamGraphModel.ts`).
 - The system must not hide an unknown-id member under the default view (CA trap; TeamListView.tsx unknown-id rule).
 - The system must not show two empty closed groups for a search with no match (CA trap).
 - The system must not size columns by the window width (CA trap; F19).
@@ -355,6 +360,8 @@ Boundary conditions:
 **Graph fade**: a faded node renders with computed opacity between 0.30 and 0.50 (wireframe 0.35); a matching node, any node with no active filter, the Verifier node and Omnipus's node render at opacity 1; a faded node that has focus or hover renders at opacity 1.
 
 **Opening zoom (#2061)**: after the Graph's opening fit, the zoom value z satisfies 0.8 ≤ z ≤ 1.1 for every team size and panel width from 320 px (the zoom control shows 80 %–110 %). Fit afterwards may give z < 0.8. The interactive range stays 25 %–400 % with today's dynamic floor.
+
+**Layout wrap (#2061, CA-4)**: when the Graph opens in a panel whose canvas is W px wide, and the team's usual top-down picture would be wider than W at the opening zoom z, the arranged picture's width × z (plus the fit padding) is ≤ W whenever one node (220 px × z) fits in W; every conversation-agent node's top edge is above every worker node's top edge; the set of lines (from, to) is unchanged. A picture that already fits W keeps today's positions.
 
 **No save on filter**: typing search text and changing Kind on either view sends zero requests to the workspace update and delegation endpoints.
 
@@ -386,18 +393,19 @@ Boundary conditions:
 |---|---|---|---|
 | 1 | Search and Kind on the Graph view | — | **Resolved**: founder Q2063-1 B (17 Dec 10:18:59Z): both views, non-matches dimmed |
 | 2 | Header: wireframe drops "Team & delegation" and has one gold "Add agent" | — | **Resolved**: founder Q2063-2 A: keep today's header; gold Add agent out of scope |
-| 3 | The CA map names TeamPanel.tsx as the probable parent; the code shows WorkspaceTeamTab.tsx renders both views | Put the shared state in WorkspaceTeamTab.tsx; TeamPanel.tsx unchanged | CA-1 |
-| 4 | Unknown-id member (List) / deleted-agent node (Graph) under Kind "Workers" | Hidden on the List, faded on the Graph (it is filed as a conversation agent) | CA-2 |
+| 3 | The CA map names TeamPanel.tsx as the probable parent; the code shows WorkspaceTeamTab.tsx renders both views | Put the shared state in WorkspaceTeamTab.tsx; TeamPanel.tsx unchanged | **Resolved** (CA-1: WorkspaceTeamTab.tsx, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
+| 4 | Unknown-id member (List) / deleted-agent node (Graph) under Kind "Workers" | Hidden on the List, faded on the Graph (it is filed as a conversation agent) | **Resolved** (CA-2 accepted, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
 | 5 | Empty-state wording: wireframe §6 says "No agents on this team yet" and no repeated Add agent; wireframe row 95 says "Same" as today | Keep today's text (row 95; it is also what `docs/workspaces.md` describes) | Default taken; grill may challenge |
 | 6 | Kind-only no-match texts "No workers on this team" / "No conversation agents on this team" are new (the wireframe only draws the search case) | Use these texts | Grill / voice review |
 | 7 | Card accessible name "Open <name> in the agent editor"; faded node suffix "does not match the filters" | — | Grill / voice review |
 | 8 | Whether a Kind pick (without search) opens the remaining group | Not opened, as the wireframe draws | Default taken (wireframe) |
 | 9 | The Team search and the Add agent picker's search both read "Search agents" (wireframe uses that name for both) | Keep the wireframe name; the kit field is a searchbox, the picker's is a textbox, so tests that find the picker by role stay unique | Default taken; voice review may rename the Team search |
-| 10 | The wireframe draws the count line and Clear filters only in the List; this spec shows them in the shared search row on both views | Show in both: on the Graph, a screen-reader user otherwise gets no result of a search, and the no-match Graph needs a Clear filters | Default taken; CA base check may challenge |
-| 11 | Verifier and Omnipus's own node under a filter | Never faded, never counted (wireframe never fades the Verifier; neither is on the team list) | CA-3 |
-| 12 | #2061 "layout wraps to the panel width" (issue and wireframe) vs the CA's simplest path (floor only, rest reached by dragging) | Floor + drag only; no layout change | CA-4 |
-| 13 | Opening position at the 80 % floor: centred (fit default) or top-left (task graph) | Top-left, as the task graph | CA-5 |
-| 14 | Where the faded node's full strength on hover/focus comes from (not in the wireframe) | Added for text contrast while a person works with the node (WCAG 1.4.3 applies to active controls) | Default taken; grill may challenge |
+| 10 | The wireframe draws the count line and Clear filters only in the List; this spec shows them in the shared search row on both views | Show in both: on the Graph, a screen-reader user otherwise gets no result of a search, and the no-match Graph needs a Clear filters | **Resolved** (warning 10 accepted, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
+| 11 | Verifier and Omnipus's own node under a filter | Never faded, never counted (wireframe never fades the Verifier; neither is on the team list) | **Resolved** (CA-3 accepted, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
+| 12 | #2061 "layout wraps to the panel width" (issue and wireframe) vs the CA's simplest path (floor only, rest reached by dragging) | — | **Resolved** (CA-4: keep the wrap; the founder approved #2061 with it on 3 Dec; change stays in `teamGraphModel.ts`, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709): US-9 AS-9, FR-035 |
+| 13 | Opening position at the 80 % floor: centred (fit default) or top-left (task graph) | Top-left, as the task graph | **Resolved** (CA-5 accepted, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
+| 14 | Where the faded node's full strength on hover/focus comes from (not in the wireframe) | Added for text contrast while a person works with the node (WCAG 1.4.3 applies to active controls) | Accepted by the CA spec check ("justified by text contrast", https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709) |
+| 15 | Layout wrap when the panel is resized after the Graph opened (not in the issue or the wireframe) | Arrange once at opening and on team changes; no re-arrangement on resize; dragged positions kept | Default taken (nodes never move under the person); grill may challenge |
 
 ---
 
@@ -744,9 +752,9 @@ Boundary conditions:
 #### Scenario: Dragging the canvas reaches the other nodes
 **Traces to**: User Story 9, Acceptance Scenario 4
 **Category**: Alternate Path
-- **Given** Dataset E row 1 opened at 80 % with nodes outside the view
-- **When** the person drags the empty canvas leftwards
-- **Then** a node that was outside the view is now inside it, and the mini-map is shown
+- **Given** Dataset E row 1 opened at 80 % with nodes below the view
+- **When** the person drags the empty canvas upwards
+- **Then** a node that was below the view is now inside it, and the mini-map is shown
 
 #### Scenario: Fit shows the whole graph below 80 %
 **Traces to**: User Story 9, Acceptance Scenario 5
@@ -774,7 +782,14 @@ Boundary conditions:
 **Category**: Alternate Path
 - **Given** Dataset E row 6 (the Tasks graph with 50 tasks)
 - **When** it opens
-- **Then** its zoom is at least 80 % and its top-left card is whole, as before this change
+- **Then** its zoom is at least 80 %, its top-left card is whole and its card positions equal those before this change
+
+#### Scenario: A wide team is arranged in rows that fit the panel width
+**Traces to**: User Story 9, Acceptance Scenario 9
+**Category**: Happy Path
+- **Given** Dataset E row 7 (10 agents: 6 you chat with, 4 workers, the Verifier; panel docked at 400 px on a 1440 px window)
+- **When** the Graph opens
+- **Then** the picture's rendered width is at most the canvas width, every conversation-agent node's top edge is above every worker node's top edge, and every delegation line joins the same two agents as in the delegation data
 
 ---
 
@@ -801,7 +816,7 @@ Boundary conditions:
 | H7 | US-6 AS-3/5 | Stop the gateway briefly to force a stale refresh, then search; restart; Remove an agent | Stale notice + working search; Remove works | States, actions | Same | No — needs gateway control |
 | H8 | US-7 AS-1/2/4/5/9, US-8 AS-1/2/3 | On List type a name; switch to Graph; pick Kind → Workers; type "zzz"; Clear filters; switch back to List | Graph keeps the search; non-matches faded, Verifier not faded; no-match fades all and graph stays; Clear restores; List shows the matching group open | Graph filter, shared state | Same, plus check that no line or node moved (screenshot before/after) | Yes |
 | H9 | US-7 AS-6/7/8/14 | With a search active on Graph: Tab to a faded node, Enter; Delegate… from a faded node; screen reader (VoiceOver or NVDA) on a faded node; watch the save indicator while typing | Editor opens; delegation works; reader says "does not match the filters"; node full strength while focused; no save while typing | Graph a11y, no save | Same; validator checks network log shows no save request while typing | Partly (screen-reader part: no) |
-| H10 | US-9 AS-1/3/4/5/6/7 | Docked panel at its narrowest on a 1440 window, team of ≥ 6 agents with lines; open Graph; drag; Fit; then phone 390 px | Opens ≥ 80 % with names readable, top-left node whole; drag reaches the rest; Fit shows all; phone ≥ 80 %; hint line wraps | Graph zoom (#2061) | Read the zoom percent from the control; screenshot | Yes |
+| H10 | US-9 AS-1/3/4/5/6/7/9 | Docked panel at its narrowest on a 1440 window, team of ≥ 10 agents with lines; open Graph; drag; Fit; then phone 390 px | Opens ≥ 80 % with names readable, arranged in rows that fit the panel (agents you chat with above workers, no sideways drag needed), top-left node whole; drag reaches the rest; Fit shows all; phone ≥ 80 %; hint line wraps | Graph zoom (#2061) | Read the zoom percent from the control; screenshot | Yes |
 | H11 | US-7 AS-12, US-9 AS-8 | Emulate reduced motion, type on Graph; open the Tasks graph | Fade instant; Tasks graph opens as before | Motion, regression | Same | Yes |
 
 Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hands-on uses the usual real model (standing rule 6: DeepSeek via OpenRouter); the app needs a working model only so agents exist; no chat is sent, so the model cost is expected to be about $0, reported in the evidence file.
@@ -821,7 +836,8 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | 9 | Team graph faded node accessibility (placeholder) | Unit | A faded node stays operable by keyboard; A faded node shows at full strength while focused; A faded node tells the screen reader | Operable, spoken, focus strength |
 | 10 | Team filter shared across views (placeholder) | Unit | Search carries from List to Graph; Kind carries from Graph to List; Returning to List opens the matching group; Reopening starts empty; No search row on either view; Clear filters on the Graph; Typing zoom keys does not zoom; Filtering saves nothing | Shared state in the parent; no save |
 | 11 | Team graph opening zoom floor (placeholder) | Unit + Browser | A wide team opens at 80 % or more; A small team opens fitted; Fit shows the whole graph below 80 %; Phone opens at 80 % or more; Dataset E | Real zoom values need the browser (jsdom has no layout) |
-| 12 | Team graph opening view and canvas (placeholder) | Browser | Opening view starts at the top-left; Dragging reaches the other nodes; Hint line wraps; Fading is instant under reduced motion | Layout-dependent |
+| 12 | Team graph opening view and canvas (placeholder) | Browser | Opening view starts at the top-left; Dragging reaches the other nodes; Hint line wraps; Fading is instant under reduced motion; A wide team is arranged in rows that fit the panel width | Layout-dependent |
+| 12a | Team graph layout wraps to a width (placeholder) | Unit (`teamGraphModel.test.ts` additions) | A wide team is arranged in rows that fit the panel width; Dataset E row 7 | Layout positions for a given width: row width, kind order, same lines; no width or a fitting picture = today's positions |
 | 13 | Task graph opening unchanged (existing tests) | Unit + Browser | The task graph opens as before | Re-run as regression gate |
 
 ### Test Datasets
@@ -869,34 +885,38 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | 4 | Kind "Workers" + "sc" | combined | Scout full; the other 4 faded | Graph Kind and search combine | — |
 | 5 | "zzz" | no match | all 5 member nodes faded; Verifier full; "0 of 5 agents matching “zzz”"; Clear filters | Graph with no match stays editable; The Verifier node is never faded | graph not replaced |
 | 6 | "ghost" with deleted node "ghost-1" | deleted member by id | "ghost-1" full; others faded | A deleted-agent node follows the unknown-member rule | — |
-| 7 | Kind "Workers" with deleted node "ghost-1" | deleted member, kind | "ghost-1" faded | A deleted-agent node follows the unknown-member rule | depends on CA-2 |
-| 8 | Kind "Workers" in the default workspace (Omnipus node shown) | non-member node | Omnipus node full; not counted | Omnipus's own node is never faded | depends on CA-3 |
+| 7 | Kind "Workers" with deleted node "ghost-1" | deleted member, kind | "ghost-1" faded | A deleted-agent node follows the unknown-member rule | CA-2 accepted |
+| 8 | Kind "Workers" in the default workspace (Omnipus node shown) | non-member node | Omnipus node full; not counted | Omnipus's own node is never faded | CA-3 accepted |
 | 9 | "Main agent" (a node type subtitle) | type subtitle | no match: all 5 faded | Graph with no match stays editable | subtitle is not searched |
 
 #### Dataset E: Graph opening zoom (#2061)
 
 | # | Input | Boundary Type | Expected Output | Traces to | Notes |
 |---|---|---|---|---|---|
-| 1 | 1440 px window, panel docked 400 px, 6 members with 5 lines (graph about 1,100 px wide at 100 %) | wider than panel | zoom ≥ 80 %; top-left node whole; mini-map shown | A wide team opens at 80 % or more; Opening view starts at the top-left; Dragging | the F05 case (≈ 30 % today) |
+| 1 | 1440 px window, panel docked 400 px, 10 members (6 you chat with, 4 workers) with 6 lines, plus the Verifier | wider than panel | zoom ≥ 80 %; top-left node whole; nodes below the view; mini-map shown | A wide team opens at 80 % or more; Opening view starts at the top-left; Dragging | the F05 case (≈ 30 % today) |
 | 2 | 1200 px full-screen panel, 2 members, 1 line | fits | all nodes in view; zoom ≤ 110 % | A small team opens fitted | maxZoom 1.1 kept |
 | 3 | 390 px phone with touch, Dataset E row 1's team | phone | zoom ≥ 80 % | Phone opens at 80 % or more | ≈ 21 % today |
 | 4 | Fit after row 1's opening | below floor by choice | all nodes in view; zoom < 80 % allowed | Fit shows the whole graph below 80 % | Fit keeps the true fit |
 | 5 | panel 320 px, Graph toolbar | hint line, narrowest | hint text whole, wrapped | The hint line wraps | — |
-| 6 | Tasks graph, 50 tasks | regression | zoom ≥ 80 %; top-left card whole | The task graph opens as before | unchanged code |
+| 6 | Tasks graph, 50 tasks | regression | zoom ≥ 80 %; top-left card whole; positions unchanged | The task graph opens as before | unchanged code |
+| 7 | Same setup as row 1 | layout wrap | picture width at opening zoom ≤ canvas width; conversation agents and Verifier in rows above workers; same 6 lines | A wide team is arranged in rows that fit the panel width | today: one wide top-down picture needing sideways drag |
 
 ### Regression Test Requirements
 
 | Existing Behaviour | Existing Test | New Regression Test Needed | Notes |
 |---|---|---|---|
-| Card menu opens the editor | `src/components/workspaces/team/-wu11-agent-profile-reachable.test.tsx` "a Team card menu opens the editor…" | No — the test must first open the "Agents you chat with" group | **Changes** (groups collapsed by default). Test edit authorised only by the lead's brief (HARD-RULES R2) |
-| Team card reached in e2e | `tests/e2e/nav-wave1.spec.ts`, `settings-redesign.spec.ts`, `programs.spec.ts`, `export-import-b1.spec.ts`, `xss.spec.ts`, `tool-iteration-limit.spec.ts`, fixture `tests/e2e/fixtures/skills-tools-native.ts` | No — each must open the agent's group (or search for it) before reaching `team-card-*` | **Changes** (same reason). Same R2 note; one shared helper in the fixture is the simplest change. Re-checked on `152a094e7`: exactly these 6 specs + 1 fixture reference `team-card-` |
+| Card menu opens the editor | `src/components/workspaces/team/-wu11-agent-profile-reachable.test.tsx` "a Team card menu opens the editor…" | No — the test gains only the step that opens the "Agents you chat with" group | **Changes, within the CA's R2 permission** (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709): it may gain **only** the open-the-group step, through the one shared helper, with **no assertion changed or removed** |
+| Team card reached in e2e | `tests/e2e/nav-wave1.spec.ts`, `settings-redesign.spec.ts`, `programs.spec.ts`, `export-import-b1.spec.ts`, `xss.spec.ts`, `tool-iteration-limit.spec.ts`, fixture `tests/e2e/fixtures/skills-tools-native.ts` | No — each gains only the step that opens the agent's group before reaching `team-card-*` | **Changes, within the CA's R2 permission** (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709): these 6 specs and the fixture may gain **only** the open-the-group step, through **one shared helper in the fixture** `tests/e2e/fixtures/skills-tools-native.ts`, with **no assertion changed or removed** (no search instead of the group step, no other edit). Re-checked on `152a094e7`: exactly these 6 specs + 1 fixture reference `team-card-` |
 | Team graph zoom control | `WorkspaceTeamGraph.test.tsx` "renders the canvas with the shared ZoomPill…", "the percent menu offers Fit and 100%", "clicking zoom-in moves the reported percentage up from its starting value" | No | **Stay green, no edit**: the floor changes the starting value (≥ 80 %) but zoom-in still raises it (ceiling 400 %); Fit and 100 % entries unchanged |
 | Team graph mini-map | `WorkspaceTeamGraph.test.tsx` "renders no mini-map inside the generously-sized default frame", "renders the mini-map once the frame is smaller than the content" | No | **Stay green, no edit**: with no filter nothing fades; a larger opening zoom only makes "content exceeds frame" more likely in the 5 × 5 case, and the default frame case is not near the floor 🔶 Inferred (medium): depends on the test fixture's default frame size; the test author confirms in lane T |
 | Graph nodes, edit, remove, Judge row, autosave | `WorkspaceTeamTab.test.tsx` (graph describe block), `AgentDelegatePicker.test.tsx` | No | **Stay green, no edit** (no filter by default → no fade; heading kept by Q2063-2 A). Lane T adds the US-8 shared-state tests here, because the shared state lives in `WorkspaceTeamTab` (CA-1) |
 | Team panel recovery, cached refresh, second manual retry | `TeamPanel.loadError.integration.test.tsx`, `TeamPanel.cachedError.integration.test.tsx`, `secondManualRetry.integration.test.tsx` | No | **Stay green, no edit**: they assert the "Team & delegation" heading (kept, Q2063-2 A) and Graph names (no filter → no fade). `secondManualRetry` finds the Add agent picker's search with `findByRole('textbox', { name: 'Search agents' })`; the new Team search is a kit SearchField (`type="search"`, role searchbox), so that query stays unique. **If lane F used a plain text box named "Search agents", this test would break** — FR-004 requires the kit SearchField. No `TeamPanel.*` additions: the state does not live in `TeamPanel` (CA map's condition) |
 | Add agent entry points | `src/routes/_app/-wu11-add-agent-entrypoints.test.tsx` (switches to Graph by `team-view-graph`) | No | **Stays green, no edit** (header and ViewSwitch unchanged) |
+| Team graph model, layout and Tab order | `src/components/workspaces/team/teamGraphModel.test.ts` ("gives every node a layout position", "sorts nodes by layout position (y, then x)…", "holds the (y, then x) sort invariant generally…") | No | **Stays green, no edit**: the wrap applies only when a panel width is given and the usual picture is wider than it; without a width the layout is today's. Lane T adds the wrap tests to this file (additions only) |
 | Shared zoom code and task graph | `src/lib/zoomable-view-canvas.test.tsx`, task `GraphView` tests | No | **Stay green, no edit** — neither file changes; re-run as targeted gates (US-9 AS-8) |
 | Loading/error/stale/empty, Delete everywhere | WU-10 tests | No | Re-run as targeted gates |
+
+**R2 rule for this epic (CA spec check, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709)**: the only edits allowed to existing tests are the open-the-group step in the 6 e2e specs, the fixture and `-wu11-agent-profile-reachable.test.tsx`, through one shared helper in the fixture, with no assertion changed or removed. Every other existing test listed above stays green with no edit; a test that goes red goes to the Chief Architect by name, never edited to pass.
 
 ---
 
@@ -932,14 +952,15 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 - **FR-028**: Keys typed into the search field MUST NOT trigger the graph's zoom shortcuts (`+ − 0 1`).
 - **FR-029**: On returning to the List, groups with a match MUST be open while search text is non-empty, and all groups collapsed otherwise; closing the Team panel MUST reset search, Kind and groups.
 - **FR-030**: The Team graph's opening view MUST use a zoom of at least 80 % and at most 110 %; when the whole graph fits within that range, it MUST open showing the whole graph.
-- **FR-031**: When the graph is larger than the frame at the opening zoom, the opening view MUST start at the graph's top-left so the first node is whole (pending CA-5).
+- **FR-031**: When the graph is larger than the frame at the opening zoom, the opening view MUST start at the graph's top-left so the first node is whole (CA-5 resolved).
 - **FR-032**: Fit (zoom menu, key 0) MUST still show the whole graph even when that needs less than 80 %; manual zoom range, mini-map and dragging MUST work as today.
 - **FR-033**: The Graph toolbar's hint line MUST wrap, not be cut off, at every panel width from 320 px.
-- **FR-034**: The Tasks graph's opening behaviour and the shared zoom control MUST NOT change.
+- **FR-034**: The Tasks graph's opening behaviour, its layout and the shared zoom control MUST NOT change.
+- **FR-035**: When the Team graph opens and the team's usual top-down picture is wider than the canvas at the opening zoom, the nodes MUST be arranged in rows that fit the canvas width (Machine-Verifiable "Layout wrap"), with conversation agents and the Verifier in rows above workers and every delegation line joining the same two agents; a picture that already fits MUST keep today's arrangement; resizing the panel afterwards MUST NOT re-arrange nodes.
 
 ## Success Criteria
 
-- **SC-001**: All 53 BDD scenarios have a passing test on the landing commit.
+- **SC-001**: All 54 BDD scenarios have a passing test on the landing commit.
 - **SC-002**: Hands-on rows H1–H11 all "yes" on `uat-teamb-2063`, with screenshots, on the exact landing commit.
 - **SC-003**: At Dataset C widths, zero cards with scroll width > client width and zero horizontal page scroll.
 - **SC-004**: The 6 e2e specs and the fixture that reach team cards pass in the full CI at the cut.
@@ -963,7 +984,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | DOC-002 | Card click opens the editor | `docs/workspaces.md`, same paragraph | Add: clicking a card (or Enter on it) opens the agent's profile; ⋯ still offers Edit, Remove, Delete everywhere |
 | DOC-003 | Role on the card; text wraps | `docs/workspaces.md`, same paragraph | Card lists portrait, name, kind, role and model, other workspaces |
 | DOC-004 | Search and Kind also on the Graph; non-matching agents faded; shared across views | `docs/workspaces.md`, Graph step 1 ("To work on trust lines, switch the Team panel to **Graph**…") | Add: the search and Kind above the views also apply to the Graph, where agents that do not match are shown faded (still editable); the search stays when you switch views |
-| DOC-005 | Graph opens at a readable zoom | `docs/workspaces.md`, same Graph step 1 | Add: the picture opens at a readable size; drag to see the rest, or choose Fit to see the whole team |
+| DOC-005 | Graph opens at a readable zoom | `docs/workspaces.md`, same Graph step 1 | Add: the picture opens at a readable size, arranged to the panel's width (agents you chat with above workers); drag to see the rest, or choose Fit to see the whole team |
 
 ## Traceability Matrix
 
@@ -1003,21 +1024,22 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | FR-032 | US-9 | Dragging the canvas reaches the other nodes; Fit shows the whole graph below 80 % | tests 11, 12 | DOC-005 |
 | FR-033 | US-9 | The hint line wraps at the narrowest panel | test 12 | none — layout only |
 | FR-034 | US-9 | The task graph opens as before | test 13 | none — unchanged behaviour |
+| FR-035 | US-9 | A wide team is arranged in rows that fit the panel width; Dataset E row 7 | tests 12, 12a | DOC-005 |
 
-**Completeness check**: every FR has a scenario and a test; all 53 scenarios appear; DOC-001..005 are linked.
+**Completeness check**: every FR has a scenario and a test; all 54 scenarios appear; DOC-001..005 are linked.
 
 ---
 
 ## Parallel map (standing rule 2)
 
-Source: Chief Architect parallel map, 17 Dec 2026 10:30Z (link in Input), with the CA's confirmation that the Mac squad has not started #2061: **Team B's one frontend Opus owns #2063 and #2061, in one landing.** No backend developer (founder Q10 B overrides the standing-rule pairing for this epic). No shared contract file. Landing branch: its own, from the release tip (Team A creates it), base `release/v0.1.1`.
+Source: Chief Architect parallel map, 17 Dec 2026 10:30Z (link in Input), with the CA's confirmation that the Mac squad has not started #2061: **Team B's one frontend Opus owns #2063 and #2061, in one landing.** File list corrected by the CA spec check (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709): the shared state goes in `WorkspaceTeamTab.tsx` (not `TeamPanel.tsx`), and `teamGraphModel.ts` joins lane F for the #2061 layout wrap (CA-4). No backend developer (founder Q10 B overrides the standing-rule pairing for this epic). No shared contract file. Landing branch: its own, from the release tip (Team A creates it), base `release/v0.1.1`.
 
 **Landing date: to be given by the Team B lead** (CA: once Team B's #2181 fix round has a finish time; the PM records it as a commitment). Order: T → F → Check → R5 → hands-on → landing; docs during F.
 
 | Lane | Who (model) | Files (sole writer) | Notes |
 |---|---|---|---|
-| T — failing tests first | 1 test author, GLM (normal ladder; never the developer's model) | new `src/components/workspaces/team/TeamListView.test.tsx` (CA name); additions to `src/components/workspaces/team/WorkspaceTeamGraph.test.tsx` (fade, faded-node a11y, opening zoom); additions to `src/components/workspaces/WorkspaceTeamTab.test.tsx` (US-8 shared state, no save on filter, zoom keys in the field — the state lives there, CA-1); new targeted browser spec `tests/e2e/team-list-2063.spec.ts` (name proposed; widths, fade opacity, reduced motion, real opening zoom, top-left, drag, Fit, hint wrap, task-graph regression); the group-opening edits to `-wu11-agent-profile-reachable.test.tsx`, the 6 e2e specs and the fixture (R2: only with the lead's brief) | Red on the base before F starts; tests frozen for F (R2). Loads test-integrity-audit |
-| F — frontend | 1 frontend Opus 5.5 (Team B) | `src/components/workspaces/team/TeamListView.tsx`; `src/components/workspaces/WorkspaceTeamTab.tsx` (shared search/Kind state and the search row; header untouched); `src/components/workspaces/team/TeamGraphView.tsx` (filter pass-through, hint line wrap); `src/components/workspaces/team/WorkspaceTeamGraph.tsx` (node fade, opening zoom floor, top-left start); `docs/workspaces.md` (DOC-001..005, drafts) | Not changed: `TeamPanel.tsx` (CA-1), `src/components/ui/zoomable-view.tsx`, `src/lib/zoomable-view-canvas.ts`, `src/components/workspaces/graph/GraphView.tsx`, `teamGraphModel.ts` (unless CA-4 B). If F finds one of these must change, it stops and asks the CA first |
+| T — failing tests first | 1 test author, GLM (normal ladder; never the developer's model) | new `src/components/workspaces/team/TeamListView.test.tsx` (CA name); additions to `src/components/workspaces/team/WorkspaceTeamGraph.test.tsx` (fade, faded-node a11y, opening zoom); additions to `src/components/workspaces/WorkspaceTeamTab.test.tsx` (US-8 shared state, no save on filter, zoom keys in the field — the state lives there, CA-1); additions to `src/components/workspaces/team/teamGraphModel.test.ts` (layout wrap, CA-4); new targeted browser spec `tests/e2e/team-list-2063.spec.ts` (name proposed; widths, fade opacity, reduced motion, real opening zoom, top-left, drag, Fit, hint wrap, task-graph regression); the open-the-group step only in `-wu11-agent-profile-reachable.test.tsx`, the 6 e2e specs and the fixture, through one shared helper in the fixture, no assertion changed or removed (R2, allowed by the CA spec check) | Red on the base before F starts; tests frozen for F (R2). Loads test-integrity-audit |
+| F — frontend | 1 frontend Opus 5.5 (Team B) | `src/components/workspaces/team/TeamListView.tsx`; `src/components/workspaces/WorkspaceTeamTab.tsx` (shared search/Kind state and the search row; header untouched); `src/components/workspaces/team/TeamGraphView.tsx` (filter pass-through, hint line wrap); `src/components/workspaces/team/WorkspaceTeamGraph.tsx` (node fade, opening zoom floor, top-left start, canvas width to the layout); `src/components/workspaces/team/teamGraphModel.ts` (`layoutTeamGraph` wraps to a given width, CA-4); `docs/workspaces.md` (DOC-001..005, drafts) | Not changed: `TeamPanel.tsx` (CA-1), `src/components/ui/zoomable-view.tsx`, `src/lib/zoomable-view-canvas.ts`, `src/components/workspaces/graph/` (Tasks graph and its layout). If F finds one of these must change, it stops and asks the CA first |
 | Check | Grok (not the author's or test author's model) | read-only | Mutants on the matching rule, the fade, the shared state and the zoom floor; loads test-integrity-audit |
 | R5 | a model different from author and checker | read-only, final head | test-integrity-audit on the final head |
 | Hands-on | Sonnet tester + Sonnet validator, separate instances (harness subagents) | live build on `uat-teamb-2063` | Rows H1–H11; real model (DeepSeek via OpenRouter); cost reported |
@@ -1037,31 +1059,35 @@ Units below are working hours of one agent. The CA's map carries the issue estim
 | Developer (frontend Opus): List (search row, Kind, groups, count line, no-match, card button, container columns, wrapping, menu width) | 4 | One file, about 150–200 changed lines, three kit parts already built |
 | Developer: shared state in WorkspaceTeamTab, pass-through, Graph fade with a11y and reduced motion | 3 | Two files touched lightly, one node style with focus/hover and spoken text |
 | Developer: #2061 zoom floor, top-left start, hint wrap | 1.5 | One fit option reused from the task graph, one alignment step, one class |
+| Developer: #2061 layout wrap to the panel width (CA-4) | 3 | `layoutTeamGraph` arranges rows for a given width, kind order, lines kept; canvas width passed down; the issue calls it "the uncertain part" |
 | Developer: docs paragraph and Graph step | 0.5 | — |
 | Test author: List unit tests + datasets B/C + width spec | 3 | Datasets B and C are most of it |
 | Test author: Graph fade, shared state, zoom unit + browser tests (datasets D/E) | 3 | Opening zoom needs the browser (jsdom has no layout) |
+| Test author: layout wrap unit + browser tests (Dataset E row 7) | 1.5 | Positions for a given width in `teamGraphModel.test.ts`, one browser check |
 | Test author: open-the-group edits to existing tests | 1.5 | **The hidden cost:** collapsed-by-default groups hide every card, so 6 e2e specs, 1 e2e fixture and 1 unit test that reach `team-card-*` fail until they open the group |
 | Checker (Grok, with audit) | 2 | — |
 | R5 audit | 0.5 | — |
 | Hands-on on Fly (tester + validator, H1–H11) | 3 | instance build, two people, screen-reader row, screenshots |
 | Reviewers at lane end, docs-verifier, fixes | 2 | — |
-| **Total** | **≈ 24 agent-hours** | spread over 6–7 roles |
+| **Total** | **≈ 28.5 agent-hours** | spread over 6–7 roles (+4.5 h for the CA-4 layout wrap) |
 
-Elapsed time with T before F and the later lanes in sequence: about 1.5 working days (20 productive hours a day) after start, plus the full CI and landing queue. The Team B lead gives the committed date.
+Elapsed time with T before F and the later lanes in sequence: about 1.5 to 2 working days (20 productive hours a day) after start, plus the full CI and landing queue. The Team B lead gives the committed date.
 
 ## Open questions
 
 ### Founder
 
-None open. Q2063-1 (B) and Q2063-2 (A) were answered on 17 Dec 2026 10:18:59Z (`/workspace/omnipus-coordination/decisions/2026-12-17-founder-2063-team-list-q1-q2.md`); the backend exception was settled by Q10 B (Team B builds it, frontend Opus only). If the CA rules CA-4 as a scope change, it goes to the founder through the PM.
+None open. Q2063-1 (B) and Q2063-2 (A) were answered on 17 Dec 2026 10:18:59Z (`/workspace/omnipus-coordination/decisions/2026-12-17-founder-2063-team-list-q1-q2.md`); the backend exception was settled by Q10 B (Team B builds it, frontend Opus only). CA-4 is settled without the founder: the wrap is kept as he approved it on 3 Dec.
 
-### For the Chief Architect (base check)
+### For the Chief Architect (base check) — all resolved
 
-- **CA-1 (files):** The map names `TeamPanel.tsx` as the probable parent. The code at `152a094e7` shows `WorkspaceTeamTab.tsx` renders the header, the ViewSwitch and both views (`TeamPanel.tsx` only resolves the workspace and wraps it). Options: **A** shared state and search row in `WorkspaceTeamTab.tsx`; `TeamPanel.tsx` unchanged; shared-state tests in `WorkspaceTeamTab.test.tsx` (recommended: the nearest parent of both views, no change to the panel shell). **B** state in `TeamPanel.tsx` passed through `WorkspaceTeamTab.tsx` (two files touched instead of one, `TeamPanel.*` tests gain additions). Confirm A.
-- **CA-2 (unknown member and Kind):** An unknown member (List) / deleted-agent node (Graph) is filed under "Agents you chat with" (today's rule). Options: **A** shown under "All kinds" and "Conversation agents", hidden (List) / faded (Graph) under "Workers", always found by searching its id (recommended: one rule, matches today's filing). **B** shown under every Kind (never hidden or faded by Kind). Which?
-- **CA-3 (nodes outside the team list on the Graph):** the Verifier (System) node and, in the default workspace, Omnipus's own node. Options: **A** never faded, never counted (recommended: the wireframe never fades the Verifier; neither appears in the List, so counting or fading them would make the two views disagree). **B** fade them like members when they do not match. Confirm A.
-- **CA-4 (#2061 layout wrap):** issue #2061 and the wireframe also say "the layout wraps to the panel width" (agents you chat with and the Verifier on top, workers below); the CA's simplest path is the floor only, with the rest reached by dragging (also issue text). Options: **A** floor + top-left + drag only; no layout change; `teamGraphModel.ts` untouched (recommended: the issue itself calls the layout "the uncertain part"; the floor alone fixes readability; a wrap can be a later issue). **B** include the wrap (adds `teamGraphModel.ts` to lane F, about +3 developer and +1.5 test hours, and changes the picture people know). If A drops an item the founder approved in the issue text, say whether it needs the founder's yes.
-- **CA-5 (opening position at the floor):** Options: **A** centred, as the current fit does (floor only, simplest; on a wide or tall team the first node can be cut at the edges). **B** start at the top-left, as the task graph does (recommended: the first node is always whole; same behaviour in both graphs; a small alignment step in `WorkspaceTeamGraph.tsx`). If A, FR-031 and its scenario are dropped.
+CA spec check, 17 Dec 2026: "fits with these changes" (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709). Each question below keeps its text for the record; its answer is in bold at the start.
+
+- **CA-1 (files): RESOLVED — A, `WorkspaceTeamTab.tsx`; `TeamPanel.tsx` unchanged (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).** The map names `TeamPanel.tsx` as the probable parent. The code at `152a094e7` shows `WorkspaceTeamTab.tsx` renders the header, the ViewSwitch and both views (`TeamPanel.tsx` only resolves the workspace and wraps it). Options: **A** shared state and search row in `WorkspaceTeamTab.tsx`; `TeamPanel.tsx` unchanged; shared-state tests in `WorkspaceTeamTab.test.tsx` (recommended: the nearest parent of both views, no change to the panel shell). **B** state in `TeamPanel.tsx` passed through `WorkspaceTeamTab.tsx` (two files touched instead of one, `TeamPanel.*` tests gain additions). Confirm A.
+- **CA-2 (unknown member and Kind): RESOLVED — A accepted (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).** An unknown member (List) / deleted-agent node (Graph) is filed under "Agents you chat with" (today's rule). Options: **A** shown under "All kinds" and "Conversation agents", hidden (List) / faded (Graph) under "Workers", always found by searching its id (recommended: one rule, matches today's filing). **B** shown under every Kind (never hidden or faded by Kind). Which?
+- **CA-3 (nodes outside the team list on the Graph): RESOLVED — A accepted (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).** the Verifier (System) node and, in the default workspace, Omnipus's own node. Options: **A** never faded, never counted (recommended: the wireframe never fades the Verifier; neither appears in the List, so counting or fading them would make the two views disagree). **B** fade them like members when they do not match. Confirm A.
+- **CA-4 (#2061 layout wrap): RESOLVED — B, keep the wrap (founder-approved 3 Dec; dropping it would be a scope cut); the change stays in `teamGraphModel.ts`, the Tasks graph unchanged; added as US-9 AS-9 / FR-035 (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).** issue #2061 and the wireframe also say "the layout wraps to the panel width" (agents you chat with and the Verifier on top, workers below); the CA's simplest path is the floor only, with the rest reached by dragging (also issue text). Options: **A** floor + top-left + drag only; no layout change; `teamGraphModel.ts` untouched (recommended: the issue itself calls the layout "the uncertain part"; the floor alone fixes readability; a wrap can be a later issue). **B** include the wrap (adds `teamGraphModel.ts` to lane F, about +3 developer and +1.5 test hours, and changes the picture people know). If A drops an item the founder approved in the issue text, say whether it needs the founder's yes.
+- **CA-5 (opening position at the floor): RESOLVED — B, top-left as the task graph (https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709).** Options: **A** centred, as the current fit does (floor only, simplest; on a wide or tall team the first node can be cut at the edges). **B** start at the top-left, as the task graph does (recommended: the first node is always whole; same behaviour in both graphs; a small alignment step in `WorkspaceTeamGraph.tsx`). If A, FR-031 and its scenario are dropped.
 
 ## Assumptions
 
@@ -1070,6 +1096,7 @@ None open. Q2063-1 (B) and Q2063-2 (A) were answered on 17 Dec 2026 10:18:59Z (`
 - H-Q17 is unanswered; FilterMenu (its recommended A, as drawn) is used.
 - Today's empty-state and error texts stay (wireframe row 95 "Same").
 - The faded-node opacity follows the wireframe (0.35); the 0.30–0.50 band is the test tolerance, not a design change.
+- Status is `In review`: plan-spec sets `In review` once the spec is written and ready for grill-spec (`.claude/skills/plan-spec/SKILL.md`, Phase 7 step 2); the CA's spec check is passed with its changes applied here.
 - No section of the template was removed; Contract Changes and API and Data state "none" with the reason.
 
 ## Clarifications
@@ -1088,3 +1115,11 @@ None open. Q2063-1 (B) and Q2063-2 (A) were answered on 17 Dec 2026 10:18:59Z (`
 - Who owns #2061? -> Team B's one frontend Opus, same landing (CA map 10:30Z; Mac squad has not started #2061, CA confirmed 10:27Z, relayed by the Team B lead 10:48Z).
 - Where does the shared filter live? -> In the parent that renders both views (CA simplest path 2); the code shows that parent is `WorkspaceTeamTab.tsx` (re-read at `152a094e7`); CA-1 asks to confirm.
 - Which endpoint does the Kind filter read? -> `GET /api/v1/agents` (`listAgents`), field `Agent.type` (verified in `contracts/openapi.yaml`, `src/lib/api/agents.ts::fetchAgents`, `src/lib/omnipus.ts::teamKindOf`).
+
+### 2026-12-17 (after the Chief Architect spec check, https://github.com/elicify-ai/omnipus/issues/2063#issuecomment-7803210709)
+
+- CA-1 -> `WorkspaceTeamTab.tsx` holds the shared search and Kind; `TeamPanel.tsx` unchanged; map corrected by the CA's comment.
+- CA-2, CA-3, CA-5 and warning 10 -> accepted as recommended.
+- CA-4 -> keep "layout wraps to the panel width" (founder approved #2061 with it on 3 Dec); added as US-9 AS-9, FR-035, Dataset E row 7; `teamGraphModel.ts` joins lane F; +4.5 h.
+- R2 -> the 6 e2e specs, the fixture and the -wu11 unit test may gain only the open-the-group step, through one shared helper in the fixture, with no assertion changed or removed; any other red test goes to the CA by name.
+- Status -> `In review` (plan-spec Phase 7 step 2).
