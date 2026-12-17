@@ -157,7 +157,7 @@ The full-field test seeds every row from this table, not from `AgentFieldNames`.
 | `tools.mcp.servers[]` | `connectors` ids and tool names | no env, headers or URL credentials |
 | `programs[]` | `programs` ids | no login values |
 | `subagents.allow_agents` | `subagents.allow_agents` array | `[]` when none |
-| `subagents.model` | `subagents.model` object (primary, provider, fallbacks) | null when unset; three leaves classified S-08/S-09 |
+| `subagents.model` | `subagents.model` object (primary, provider, fallbacks) | absent when not set (round 11, CA ruling 17 Dec 2026 12:31Z, message 1583098642665963583: not null, not `{}`; set but empty = object present with empty values); three leaves classified S-08/S-09 |
 | `subagents.executor` | masked executor view | masked in every output (FR-010) |
 | `created_at`, `updated_at` | string timestamps | null when zero (contract owner confirms) |
 | `workspace` | not returned | excluded (S-15) |
