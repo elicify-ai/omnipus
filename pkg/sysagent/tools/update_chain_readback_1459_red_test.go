@@ -4,6 +4,17 @@
 // paths. Spec: docs/internal/specs/agent-definition-read-1459-spec.md
 // section 9 tests 15, 43, 44; FR-008; BDD-12, BDD-22; dataset D-3 rows 8-10.
 //
+// CA ruling 17:55Z 17 Dec (decisions record in the coordination repo): these
+// three tests (15, 43, 44) are held behind the build tag chainreadback1459 and
+// are listed OPEN "not yet seen red". GREEN order: (1) the backend owner adds
+// ONLY the variable readAgentChainBack, wired to the REAL chain read (the
+// signature below is a guess to be matched to the real read, not a stub);
+// (2) remove the build tag; (3) run tests 15, 43 and 44: each must fail for the
+// right reason, with a log kept in the evidence; (4) only then write the
+// partial-outcome logic. A test that goes green when the tag comes off is a
+// finding. Owner of the variable: the GREEN-lane backend developer, never the
+// author of these tests.
+//
 // OPEN-HOLD (documented, expected): these tests are written against ONE
 // package variable the backend owner adds in the update flow —
 //
