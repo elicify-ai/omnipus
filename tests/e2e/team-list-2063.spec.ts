@@ -636,25 +636,50 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     expect(percent, 'SC-006: the opening zoom stays at most 110 %').toBeLessThanOrEqual(110);
   });
 
+  // Round 6 (CA 17:08Z pin, lead 17:17Z item 1): the FIRST node is the
+  // top-most node of the layout (ties broken left) — not the old
+  // smallest-x+y pick. V-H10-ten-geometry.json measured today's build with
+  // four conversation nodes wholly ABOVE the canvas frame (frame y 257.8,
+  // first node top −214.8, first_node_whole false), so an x+y pick could
+  // select a lower node that happens to fit and false-pass; a top-most pick
+  // cannot — if the top of the graph is cut, the top-most node is outside.
+  async function expectOpeningAtTopLeft(page: Page): Promise<void> {
+    const frame = await canvasRect(page);
+    const boxes = await Promise.all(
+      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
+    );
+    expect(boxes.every((b) => b !== null), 'PREREQUISITE: every member node is rendered').toBe(true);
+    const first = boxes
+      .map((b, i) => ({ b: b!, i }))
+      .sort((p, q) => p.b.y - q.b.y || p.b.x - q.b.x)[0]!;
+    expect(
+      inside(frame, first.b),
+      `US-9 AS-3: the first node (${agents[first.i]!.key}) is whole inside the canvas frame (node y ${first.b.y.toFixed(1)}..${(first.b.y + first.b.height).toFixed(1)} vs frame y ${frame.y.toFixed(1)}..${(frame.y + frame.height).toFixed(1)})`,
+    ).toBe(true);
+    // The same evidence counted four nodes sitting wholly above the frame;
+    // an opening that truly starts at the top-left leaves none.
+    const whollyAbove = boxes.filter((b) => b !== null && b.y + b.height <= frame.y).length;
+    expect(whollyAbove, `US-9 AS-3: no node may sit wholly above the canvas frame (saw ${whollyAbove})`).toBe(0);
+  }
+
   test('the opening view starts at the top-left, first node whole (US-9 AS-3)', async ({ page }) => {
     test.setTimeout(180_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await dockPanelAt(page, 400);
     await openTeamPanel(page, wsId!);
     await openGraphView(page);
-    const frame = await canvasRect(page);
-    // The top-left node = smallest (x + y); the task graph's frameAtTop rule.
-    const boxes = await Promise.all(
-      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
-    );
-    expect(boxes.every((b) => b !== null), 'PREREQUISITE: every member node is rendered').toBe(true);
-    const topLeft = boxes
-      .map((b, i) => ({ b: b!, i }))
-      .sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))[0]!;
-    expect(
-      inside(frame, topLeft.b),
-      `US-9 AS-3: the top-left node (${agents[topLeft.i]!.key}) is whole inside the canvas frame`,
-    ).toBe(true);
+    await expectOpeningAtTopLeft(page);
+  });
+
+  test('the opening view starts at the top-left in a 320 px docked panel too (US-9 AS-3)', async ({ page }) => {
+    // Round 6 (lead 17:17Z item 1): the same first-node-whole rule at the
+    // panel minimum (Dataset C row 1: PANEL_MIN_PX = 320).
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 320);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    await expectOpeningAtTopLeft(page);
   });
 
   test('dragging the canvas reaches the nodes below the view; the mini-map shows (US-9 AS-4)', async ({ page }) => {
@@ -822,6 +847,103 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     } finally {
       await cleanup(smallWs, smallAgents);
     }
+  });
+
+  // ── Round 6, item 2 — mini-map vs zoom pill (CA 17:08Z, option A) ────────
+  // The rule: the mini-map takes the room left (canvas width − the zoom
+  // pill's measured width − gap); at least the product's minimum → drawn at
+  // that width WITHOUT overlapping the pill; below it → not drawn. Nothing
+  // is copied from product code: the boundary is MEASURED by bisection over
+  // the docked-panel width at runtime. Today's build draws the mini-map at
+  // EVERY width (V-H10-ten-geometry.json: a 200×150 mini-map intersecting
+  // the 49 px zoom pill; elementFromPoint at the pill centre hits the
+  // mini-map svg, inside_zoom_button false), so these rows fail loudly
+  // until option A ships.
+  const PANEL_MIN = 320; // Dataset C row 1: the panel minimum (spec, not code)
+  let minimapCrossing: number | undefined;
+
+  async function openAtDock(page: Page, dock: number): Promise<void> {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, dock);
+    await page.reload();
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+  }
+
+  async function minimapShown(page: Page): Promise<boolean> {
+    try {
+      await page.locator('.react-flow__minimap').waitFor({ state: 'attached', timeout: 2_000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function findMinimapCrossing(page: Page): Promise<number> {
+    await openAtDock(page, 520);
+    expect(await minimapShown(page), 'PREREQUISITE: the mini-map shows on a wide canvas (520 px dock)').toBe(true);
+    await openAtDock(page, PANEL_MIN);
+    // Shown even at the panel minimum ⇒ no below-minimum width exists in the
+    // dockable range, so the two option-A rows cannot be placed: fail and
+    // say so (today it fails this way — the mini-map is drawn everywhere).
+    expect(
+      await minimapShown(page),
+      'option A: a width below the mini-map minimum must exist between the panel minimum and the crossing for these rows to be placeable — the mini-map is drawn at every dockable width (today it overlaps the zoom pill, V-H10-ten-geometry.json)',
+    ).toBe(false);
+    let lo = PANEL_MIN; // hidden
+    let hi = 520; // shown
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      await openAtDock(page, mid);
+      if (await minimapShown(page)) hi = mid;
+      else lo = mid;
+    }
+    return hi; // the smallest docked width whose canvas still shows the mini-map
+  }
+
+  test('the mini-map is drawn just above its minimum width and stays clear of the zoom pill (CA 17:08Z option A)', async ({ page }) => {
+    test.setTimeout(300_000);
+    minimapCrossing = await findMinimapCrossing(page);
+    const dock = minimapCrossing + 2;
+    await openAtDock(page, dock);
+    const minimap = page.locator('.react-flow__minimap');
+    await expect(minimap, `option A: at ${dock} px dock (crossing ${minimapCrossing}) the mini-map is drawn`).toBeVisible();
+    const mmBox = await minimap.boundingBox();
+    const pillBox = await page.getByTestId('zoomable-view-percent').boundingBox();
+    expect(mmBox, 'PREREQUISITE: the mini-map box is measured').not.toBeNull();
+    expect(pillBox, 'PREREQUISITE: the zoom pill box is measured').not.toBeNull();
+    const overlap =
+      mmBox!.x < pillBox!.x + pillBox!.width &&
+      pillBox!.x < mmBox!.x + mmBox!.width &&
+      mmBox!.y < pillBox!.y + pillBox!.height &&
+      pillBox!.y < mmBox!.y + mmBox!.height;
+    expect(
+      overlap,
+      `option A: the mini-map and the zoom pill must not overlap (mini-map ${JSON.stringify(mmBox)}, pill ${JSON.stringify(pillBox)})`,
+    ).toBe(false);
+    const centreHit = await page.evaluate(
+      ({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        const pill = document.querySelector('[data-testid="zoomable-view-percent"]');
+        return el !== null && pill !== null && (el === pill || pill.contains(el));
+      },
+      { x: pillBox!.x + pillBox!.width / 2, y: pillBox!.y + pillBox!.height / 2 },
+    );
+    expect(
+      centreHit,
+      'option A: elementFromPoint at the zoom pill centre must hit the pill (on today’s build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)',
+    ).toBe(true);
+  });
+
+  test('no mini-map is drawn just below its minimum width (CA 17:08Z option A)', async ({ page }) => {
+    test.setTimeout(180_000);
+    expect(minimapCrossing !== undefined, 'PREREQUISITE: the crossing was measured by the row above (serial describe)').toBe(true);
+    const dock = Math.max(PANEL_MIN, minimapCrossing! - 2);
+    await openAtDock(page, dock);
+    expect(
+      await page.locator('.react-flow__minimap').count(),
+      `option A: at ${dock} px dock (just below the measured crossing) no mini-map is drawn`,
+    ).toBe(0);
   });
 });
 
