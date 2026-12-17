@@ -914,3 +914,220 @@ func TestSteerDuringRedirect_NoInternalErrorText(t *testing.T) {
 		requireParentClean2181(t, al, parentID)
 	})
 }
+
+// TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDyingTurn
+// — spec §11 test 10's EARLIER window, the one Grok's product check left OPEN
+// (CHECK-2181-fix2-product-grok.md, "H-5"): the steer arrives while the
+// redirect's stop is IN FLIGHT — the redirect's own mark is held
+// (AgentLoop.RedirectPending true), the stop fence is stamped for the current
+// generation, and the record is STILL LifecycleRunning — not after the stop
+// has landed (the committed row 1 window). FR-014 (spec L575): "A steer to a
+// helper mid-redirect MUST be delivered once to the redirected turn without a
+// second revival." CA pins (14:53Z, #cross-team 1583133421511905301):
+// (1) the steer text appears exactly once and ONLY in the redirected turn,
+// never in the dying turn; (2) no second run or revival afterwards.
+//
+// PLAN (elicify-test-writing step 1)
+//
+//   - Behaviour under test: the real delegate steer action racing a real
+//     RedirectSteeredSession inside the in-flight-stop window, then the
+//     redirect landing (stop → waiter's revive with the replacement → the
+//     redirected turn) on the REAL agent loop — no mocked drain, no fixture
+//     halves: the committed row 2b keeps its halves for seam determinism,
+//     this row needs none.
+//   - Specification source (the only oracle — never the implementation):
+//     FR-014 as quoted above, US-6 AS-1/AS-3, FR-015, FR-016, SC-003, plus
+//     the CA's two pins. Expected values: "accepted" = the delegate steer
+//     action returns a non-error result inside the window; "delivered once,
+//     only in the redirected turn" = the first provider request carrying the
+//     replacement instruction is the boundary of the redirected turn — NO
+//     request before it carries the steer text (the dying turn must never
+//     consume it), and the steer text MUST appear in at least one request at
+//     or after that boundary (delivered, never abandoned or dropped — the
+//     abandoned shape also writes exactly one transcript entry containing
+//     the text, which is why the transcript count alone is not a delivery
+//     oracle), with any steer text in or after that boundary coming after
+//     the replacement (the committed v4 order form, extended across
+//     requests); the helper's transcript carries the steer text exactly once
+//     and the replacement exactly once; "no second revival" = observed
+//     through the lifecycle generation and the provider's entry counter,
+//     both frozen after the redirected turn settles (the spec fixes no
+//     distinct internal observable for a revival count — the committed
+//     precedent's known-gaps note applies here too).
+//   - Determinism (no sleeps): the window is held OPEN mechanically — the
+//     dying turn parks inside its provider call with the park IGNORING the
+//     stop's cancellation (the same shape the committed FR-015 row uses),
+//     so the record stays LifecycleRunning under the stamped fence until
+//     the test releases it. The steer fully acts inside that verified
+//     window; the redirect then lands by condition waits only.
+//   - Unit boundary: REAL — the real AgentLoop, RedirectSteeredSession
+//     (mark → StopSession → the waiter), the wired delegate tool's steer
+//     action, the steering queue, and the drain. Fakes only at the process
+//     edge: the parked model provider and the memory provider pinned
+//     healthy under ruling 235.
+//   - Release/fix expectations: on the pre-fix product (c744c5451) RED —
+//     the delegate steer action refuses an in-flight-fence session outright,
+//     so the steer is never delivered to the redirected turn (FR-014
+//     violated; the RED lands on the acceptance assert). On the fix
+//     (cab11be2a) the CA's pins decide: if the dying turn's post-turn drain
+//     consumes the queued steer (the steeredDrainRecord concern Grok
+//     marked OPEN), this row stays RED on the fix — a product gap, reported
+//     plainly, the test NOT adjusted; if green, ONE mutant that lets the
+//     dying turn drain the steer must kill this row (CHECK scope, lead
+//     14:50Z / CA 14:53Z).
+//   - What would break this (mutations, deferred to CHECK per RED scope):
+//     refusing the steer again (the redirect-pending exception removed —
+//     acceptance assert + transcript count 0); letting the dying turn's
+//     drain take the queued steer (steer text in a pre-replacement request);
+//     the drain dequeuing and then ABANDONING the queued steer (the
+//     non-vacuous delivery assert: no provider request ever carries the
+//     text — mutant-verified this session, mut3); a post-finish revival or
+//     second run (generation/entry-count movement after the settled
+//     observation); losing the replacement (reportUndeliveredRedirect's
+//     frame — requireParentClean2181).
+//   - Known gaps: a same-generation continuation is not distinguished from
+//     a minted G+1 for the redirect's own revival (release detail, not the
+//     oracle); a steer delivered in a drain continuation call AFTER the
+//     redirected turn's first call counts as delivered to the redirected
+//     turn (the committed precedent's rule).
+func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDyingTurn(t *testing.T) {
+	al, prov, parentID := newSR2181Loop(t, 2 /* parks */, true /* ignoreCtx: the dying turn stays registered while parked, so the fence is genuinely in flight */)
+	sr2181Launch(t, al, parentID)
+	prov.awaitEntered2181(t, 1, "the helper's dying turn")
+
+	// The REAL redirect entry on its own goroutine: markRedirectStop →
+	// StopSession stamps the fence → the waiter polls. The call returns
+	// before the waiter finishes (steer_redirect.go:137-142); done is the
+	// call's acceptance, never the revival's outcome.
+	redirDone, redirErr := sr2181Redirect(t, al, parentID, sr2181RedirText)
+
+	// GROK'S WINDOW, verified before the steer acts: the redirect's mark is
+	// held (RedirectPending), the stop fence is stamped for the CURRENT
+	// generation, and the record is STILL LifecycleRunning — the dying turn
+	// has not stopped. Nothing lands the stop while the park ignores its
+	// cancellation, so once true this stays true until releaseAll.
+	require.Eventually(t, func() bool {
+		if !al.RedirectPending(sr2181HelperSession) {
+			return false
+		}
+		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		return err == nil && rec.Stop != nil && rec.Stop.Generation == rec.Generation &&
+			rec.State == session.LifecycleRunning && !rec.Terminal()
+	}, 10*time.Second, 20*time.Millisecond,
+		"SETUP: the redirect's in-flight window never opened (mark held + fence stamped + record still running)")
+
+	// The steer arrives INSIDE the window, through the real wired delegate
+	// tool. FR-014: it must be accepted and queued for the redirected turn —
+	// never refused, never left undelivered.
+	steerRes := sr2181Steer(t, al, parentID, sr2181SteerText)
+	requireNoInternal2181(t, "steer result", steerRes.ForLLM)
+	require.False(t, steerRes.IsError,
+		"FR-014: a steer accepted while the redirect's stop is in flight must be queued for the "+
+			"redirected turn, never refused: %s", steerRes.ForLLM)
+
+	// Land the redirect: the dying turn returns, the stop lands, the waiter
+	// revives with the replacement, the redirected turn runs — and the
+	// queued steer must reach THAT turn and nowhere else.
+	prov.releaseAll()
+	select {
+	case <-redirDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("SETUP: RedirectSteeredSession never returned")
+	}
+	require.NoError(t, *redirErr,
+		"SETUP: RedirectSteeredSession returned an error (the call's acceptance — the revival's outcome is observed by the run-level oracle below)")
+
+	require.Eventually(t, func() bool {
+		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		return err == nil && rec.Terminal()
+	}, 30*time.Second, 20*time.Millisecond,
+		"the helper never reached a terminal state after the in-flight-window race")
+	rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+	require.NoError(t, err)
+	require.NotEqual(t, session.LifecycleFailed, rec.State,
+		"the helper ended failed because of the race — FR-016 / US-6 AS-3 forbid it")
+
+	// THE RUN-LEVEL ORACLE (CA pin 1), across every provider call in
+	// arrival order. The first request carrying the replacement instruction
+	// is the redirected turn's boundary: the replacement only enters the
+	// input after ReviveStoppedSession appends it, which happens only after
+	// the stop has landed — so every request BEFORE it belongs to the dying
+	// turn, and none of them may carry the steer text.
+	requests := prov.AllRequests()
+	firstRedirReq, firstRedirMsg := -1, -1
+	firstSteerReq, firstSteerMsg := -1, -1
+	steerBeforeRedirect := false
+	for ri, req := range requests {
+		for mi, m := range req {
+			if m.Role != "user" || strings.HasPrefix(m.Content, "## Current Time") {
+				continue
+			}
+			if firstRedirReq < 0 && strings.Contains(m.Content, sr2181RedirText) {
+				firstRedirReq, firstRedirMsg = ri, mi
+			}
+			if strings.Contains(m.Content, sr2181SteerText) {
+				if firstSteerReq < 0 {
+					firstSteerReq, firstSteerMsg = ri, mi
+				}
+				if firstRedirReq < 0 || ri < firstRedirReq {
+					steerBeforeRedirect = true
+				}
+			}
+		}
+	}
+	require.True(t, firstRedirReq >= 0,
+		"the redirected turn never ran with the replacement instruction — the replacement was "+
+			"lost across %d provider calls (US-6 AS-1)", len(requests))
+	require.False(t, steerBeforeRedirect,
+		"CA pin 1: the steer text reached a provider call BEFORE the redirected turn's first call "+
+			"(first steer at request %d, first replacement at request %d) — the dying turn consumed "+
+			"the queued steer, which FR-014 forbids: it must be delivered once to the REDIRECTED "+
+			"turn, never to the dying one", firstSteerReq, firstRedirReq)
+	// DELIVERY IS NOT VACUOUS (mutant-verified, this session's mut3): the
+	// steer MUST reach the model edge of the redirected turn — a request at
+	// or after the replacement boundary must carry it. Without this assert a
+	// steer dequeued and ABANDONED by the dying turn's drain still passes:
+	// the abandonment notice also writes exactly one transcript entry
+	// containing the text (so the count below stays 1) while no provider
+	// request ever sees it — delivered nowhere, which FR-014 forbids the
+	// same as a loss.
+	require.True(t, firstSteerReq >= 0,
+		"the steer text never reached any turn's model edge (no provider request carries it, "+
+			"firstSteerReq=%d) — FR-014 requires it DELIVERED once to the redirected turn: a queued "+
+			"steer the dying turn's drain abandons (or any silent drop) is the same violation as a "+
+			"lost one", firstSteerReq)
+	if firstSteerReq >= 0 {
+		require.True(t, firstSteerReq > firstRedirReq ||
+			(firstSteerReq == firstRedirReq && firstSteerMsg > firstRedirMsg),
+			"the steer text (request %d, message %d) must come after the replacement instruction "+
+				"(request %d, message %d) in the redirected turn's input — the replacement is the "+
+				"redirected turn's framing instruction (US-6 AS-1, the committed v4 order form)",
+			firstSteerReq, firstSteerMsg, firstRedirReq, firstRedirMsg)
+	}
+
+	// Delivered exactly once, and the replacement is not lost (the committed
+	// transcript counts, kept binding).
+	require.Equal(t, 1, sr2181CountEntries(t, al, sr2181SteerText),
+		"the steer text was delivered %d times — US-6 AS-1 / FR-014 require it delivered once, "+
+			"never duplicated and never dropped", sr2181CountEntries(t, al, sr2181SteerText))
+	require.Equal(t, 1, sr2181CountEntries(t, al, sr2181RedirText),
+		"the replacement instruction appears %d times — it must not be lost or duplicated",
+		sr2181CountEntries(t, al, sr2181RedirText))
+
+	// CA pin 2: no second run or revival afterwards. Everything has settled
+	// (terminal above); from this observation nothing may move the
+	// generation or start another provider call — the post-finish
+	// ReviveStoppedSession path (steer_completion.go) would show up exactly
+	// here.
+	settledGen := rec.Generation
+	settledEntered := prov.enteredCount()
+	require.Never(t, func() bool {
+		cur, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		return loadErr != nil || cur.Generation != settledGen || prov.enteredCount() != settledEntered
+	}, 3*time.Second, 50*time.Millisecond,
+		"CA pin 2: after the redirected turn settled the generation moved from %d or another "+
+			"provider call started (entered %d before) — a second revival or second run is what "+
+			"FR-014 forbids", settledGen, settledEntered)
+
+	requireParentClean2181(t, al, parentID)
+}
