@@ -15,7 +15,11 @@ vi.mock('@tanstack/react-router', async (original) => {
   const actual = await original<typeof import('@tanstack/react-router')>()
   return { ...actual, useNavigate: () => mocks.navigate }
 })
-vi.mock('@/lib/api', () => ({ markNotificationRead: (id: string) => mocks.markRead(id), markAllNotificationsRead: () => mocks.markAll() }))
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  markNotificationRead: (id: string) => mocks.markRead(id),
+  markAllNotificationsRead: () => mocks.markAll(),
+}))
 
 function input(kind: string) {
   return { type: 'notification', id: 'b1-runtime-frame', notification_type: kind,

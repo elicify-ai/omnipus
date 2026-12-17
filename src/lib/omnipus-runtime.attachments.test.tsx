@@ -21,7 +21,8 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 const CHAT = 'sess1'
 const sent: unknown[] = []
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   uploadFiles: vi.fn(),
   createSession: vi.fn(),
 }))
