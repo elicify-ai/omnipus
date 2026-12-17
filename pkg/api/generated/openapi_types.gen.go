@@ -842,6 +842,27 @@ func (e AgentDetailStoredOverrides) Valid() bool {
 	}
 }
 
+// Defines values for AgentDetailStoredSkillOverrides.
+const (
+	AgentDetailStoredSkillOverridesAllow AgentDetailStoredSkillOverrides = "allow"
+	AgentDetailStoredSkillOverridesAsk   AgentDetailStoredSkillOverrides = "ask"
+	AgentDetailStoredSkillOverridesDeny  AgentDetailStoredSkillOverrides = "deny"
+)
+
+// Valid indicates whether the value is a known member of the AgentDetailStoredSkillOverrides enum.
+func (e AgentDetailStoredSkillOverrides) Valid() bool {
+	switch e {
+	case AgentDetailStoredSkillOverridesAllow:
+		return true
+	case AgentDetailStoredSkillOverridesAsk:
+		return true
+	case AgentDetailStoredSkillOverridesDeny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentDetailToolPermissionsEffective.
 const (
 	AgentDetailToolPermissionsEffectiveAllow AgentDetailToolPermissionsEffective = "allow"
@@ -15667,9 +15688,12 @@ type AgentDetail struct {
 	} `json:"connectors,omitempty"`
 
 	// ContextWindowOverride The stored per-agent context-window override; null when none.
-	ContextWindowOverride *int                    `json:"context_window_override,omitempty"`
-	Description           *string                 `json:"description,omitempty"`
-	EditableFields        *[]AgentFieldDescriptor `json:"editable_fields,omitempty"`
+	ContextWindowOverride *int `json:"context_window_override,omitempty"`
+
+	// CreatedAt The stored creation time of the agent record (created_at); null when not set.
+	CreatedAt      *time.Time              `json:"created_at,omitempty"`
+	Description    *string                 `json:"description,omitempty"`
+	EditableFields *[]AgentFieldDescriptor `json:"editable_fields,omitempty"`
 
 	// Executor Executor configuration for a sub-agent (READ model: returned by REST GET, the agent list, create and update echoes, and get_agent). Controls which runtime is used to execute the sub-agent's tasks. Write models are ExecutorConfigCreate (create) and ExecutorConfigUpdate (update). There is no per-agent program path: the program for each CLI is set by a person in Settings -> Third-party agents (effective_cli_path, effective_preset_args and program_warning report it here, read-only).
 	// "native" (default) runs the task inside the Omnipus agent loop — the existing behaviour, always available.
@@ -15710,6 +15734,9 @@ type AgentDetail struct {
 	// HasMainChat True when the agent has a main chat.
 	HasMainChat *bool  `json:"has_main_chat,omitempty"`
 	Id          string `json:"id"`
+
+	// LegacyFallbacks The stored legacy model-only fallbacks (model.fallbacks), exactly as stored, as unpaired entries: no provider, reported, never routed. The paired fallback_models list replaces this list at run time; the two are never merged. Empty when none.
+	LegacyFallbacks *[]string `json:"legacy_fallbacks,omitempty"`
 
 	// Locked As Agent.locked — identity is fixed on built-ins.
 	Locked *bool `json:"locked,omitempty"`
@@ -15779,6 +15806,9 @@ type AgentDetail struct {
 	// Runnable True when a run of this agent would start now (no program_warning applies).
 	Runnable *bool `json:"runnable,omitempty"`
 
+	// SkillGrants The stored skill grants: each granted skill name to the folder generation token it is bound to. Names and generation tokens only. Empty when none.
+	SkillGrants *map[string]string `json:"skill_grants,omitempty"`
+
 	// SkillPermissions Skills & Tools spec C-9, C-21: per-skill effective permission and the agent's own stored override, for the skills this agent can use (its granted installed skills and the project skills of its mounts). Returned for get_agent fields ["skill_permissions"].
 	SkillPermissions *[]AgentSkillPermission `json:"skill_permissions,omitempty"`
 	Skills           *[]string               `json:"skills,omitempty"`
@@ -15791,6 +15821,27 @@ type AgentDetail struct {
 
 	// StoredOverrides The agent's raw stored per-agent policy map, exactly as stored: MCP wildcards and stale keys included.
 	StoredOverrides *map[string]AgentDetailStoredOverrides `json:"stored_overrides,omitempty"`
+
+	// StoredSkillOverrides The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none.
+	StoredSkillOverrides *map[string]AgentDetailStoredSkillOverrides `json:"stored_skill_overrides,omitempty"`
+
+	// Subagents The stored subagent settings. The executor of an external worker is returned masked under executor, not here.
+	Subagents *struct {
+		// AllowAgents The stored agent ids this agent may delegate to. Empty when none.
+		AllowAgents []string `json:"allow_agents"`
+
+		// Model The stored model for this agent's subagents, as stored; absent when not set.
+		Model *struct {
+			// Fallbacks The stored fallback model slugs, as stored. Empty when none.
+			Fallbacks []string `json:"fallbacks"`
+
+			// Primary The stored primary model slug ("" when not set).
+			Primary string `json:"primary"`
+
+			// Provider The stored provider key ("" when not pinned); the key only, never the provider's credentials.
+			Provider string `json:"provider"`
+		} `json:"model,omitempty"`
+	} `json:"subagents,omitempty"`
 
 	// ToolPermissions Per-tool effective policy and the agent's own stored override.
 	ToolPermissions *[]struct {
@@ -15811,8 +15862,11 @@ type AgentDetail struct {
 	TruncatedFields *[]string `json:"truncated_fields,omitempty"`
 
 	// Type Agent type, as in Agent.type.
-	Type  *AgentDetailType `json:"type,omitempty"`
-	Voice *string          `json:"voice,omitempty"`
+	Type *AgentDetailType `json:"type,omitempty"`
+
+	// UpdatedAt The stored last-update time of the agent record (updated_at); null when not set.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	Voice     *string    `json:"voice,omitempty"`
 }
 
 // AgentDetailActivationStatus Whether the saved configuration is active. A saved but inactive configuration is not completed work.
@@ -15823,6 +15877,9 @@ type AgentDetailExecutorKind string
 
 // AgentDetailStoredOverrides defines model for AgentDetail.StoredOverrides.
 type AgentDetailStoredOverrides string
+
+// AgentDetailStoredSkillOverrides defines model for AgentDetail.StoredSkillOverrides.
+type AgentDetailStoredSkillOverrides string
 
 // AgentDetailToolPermissionsEffective The policy that applies to this agent's calls of the tool.
 type AgentDetailToolPermissionsEffective string
@@ -15888,7 +15945,7 @@ type AgentMCPBinding struct {
 	Tools *[]string `json:"tools,omitempty"`
 }
 
-// AgentModelChainEntry One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null.
+// AgentModelChainEntry One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null. Also returned in the update_agent read-back: after a change to model, provider, fallback_models or reasoning_effort, the update_agent result carries model_chain as an array of these entries.
 type AgentModelChainEntry struct {
 	// AcceptsImages The resolved model's image-input capability; null when not known.
 	AcceptsImages *bool `json:"accepts_images"`
