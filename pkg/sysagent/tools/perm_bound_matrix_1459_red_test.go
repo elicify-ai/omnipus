@@ -56,26 +56,45 @@ func matrixFixture(t *testing.T) (*systools.Deps, *agentstore.Store) {
 	_, err := s.CreateState("target1", &target, "target soul text")
 	require.NoError(t, err)
 	// The real 18.1 caller classes, each with its own record: the one system
-	// agent Omnipus, a system agent (Judge), an ordinary main and a native
-	// external-CLI worker (whose record carries the executor view).
+	// agent Omnipus (core), a system agent (Judge: stored type system — the
+	// class coreagent.ToWireType reports as "system"), an ordinary main
+	// (custom → Main), a NATIVE worker (worker, no executor block →
+	// Subagent), and an external-CLI worker (worker + external-cli executor
+	// → subagent_3p; the only class whose record carries an executor view).
 	omni := config.AgentConfig{ID: string(coreagent.IDOmnipus), Name: "Omnipus", Type: config.AgentTypeCore}
 	_, err = s.CreateState(string(coreagent.IDOmnipus), &omni, "omnipus soul text")
 	require.NoError(t, err)
-	judge := config.AgentConfig{ID: string(coreagent.IDJudge), Name: "Judge", Type: config.AgentTypeCore}
+	judge := config.AgentConfig{ID: string(coreagent.IDJudge), Name: "Judge", Type: config.AgentTypeSystem}
 	_, err = s.CreateState(string(coreagent.IDJudge), &judge, "judge soul text")
 	require.NoError(t, err)
 	main := config.AgentConfig{ID: "main-custom", Name: "Main Custom", Type: config.AgentTypeCustom}
 	_, err = s.CreateState("main-custom", &main, "main soul text")
 	require.NoError(t, err)
-	worker := config.AgentConfig{ID: "worker-native", Name: "Worker Native", Type: config.AgentTypeWorker,
+	native := config.AgentConfig{ID: "worker-native", Name: "Worker Native", Type: config.AgentTypeWorker}
+	_, err = s.CreateState("worker-native", &native, "worker soul text")
+	require.NoError(t, err)
+	threeP := config.AgentConfig{ID: "worker-3p", Name: "Worker Three P", Type: config.AgentTypeWorker,
 		Subagents: &config.SubagentsConfig{Executor: &config.ExecutorConfig{
 			Kind: config.ExecutorKindExternalCLI, CLI: "codex",
 			EnvOverrides: map[string]string{"W": "worker-env-value"},
 		}}}
-	_, err = s.CreateState("worker-native", &worker, "worker soul text")
+	_, err = s.CreateState("worker-3p", &threeP, "")
 	require.NoError(t, err)
 	defaultToolsWireCatalog(t, d, append(systools.AllTools(d), tools.GeneralBuiltinMetadata()...))
 	return d, s
+}
+
+// matrixRead is this file's caller-aware read: it executes get_agent AS the
+// named caller (the shared t8Read helper always executes as "r1", which is
+// not a record in this fixture). The caller context is what the Q3/Q4 matrix
+// is about, so the matrix must never go through a hardcoded-caller helper.
+func matrixRead(t *testing.T, d *systools.Deps, caller string, args map[string]any) map[string]any {
+	t.Helper()
+	r := systools.NewAgentGetTool(d).Execute(tools.WithAgentID(context.Background(), caller), args)
+	require.False(t, r.IsError, "caller %s: %s", caller, r.ForLLM)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(r.ForLLM), &out))
+	return out
 }
 
 func TestGetAgent_PermissionRule_MainReadsOther(t *testing.T) {
@@ -251,59 +270,100 @@ func TestGetAgent_StructuredResultRefusal(t *testing.T) {
 
 func TestGetAgent_Q3Q4Matrix(t *testing.T) {
 	// Spec test 52 (FR-015, section 18.1, Q3 = A and Q4 = A): the REAL caller
-	// classes — Omnipus, an ordinary main, a native worker, a system agent —
-	// each reading itself and another agent, with every 18.1 field group
-	// present (six groups; the executor view only exists on an external-CLI
-	// worker target). With both options A there is no withheld form.
+	// classes — Omnipus (core), an ordinary main, a NATIVE worker, a system
+	// agent and an external-CLI worker — each executing the read as that
+	// caller (matrixRead, never a hardcoded-caller helper), reading itself
+	// (no selector: the id comes from the caller context, and the cell's id
+	// assertion is what proves the caller was applied) and every other class,
+	// with every 18.1 field group pinned to its exact stored FORM (not mere
+	// key presence). With both options A there is no withheld form.
 	//
-	// Guard label: green on the audited base commit (round-1 narrow run) —
-	// a labelled regression guard for the shipped full-read rule, never
-	// counted as RED proof for the round.
+	// Guard label: the shipped-rule cells are green on the audited base
+	// commit (round-1 narrow run) — a labelled regression guard for the
+	// full-read rule, never counted as RED proof for the round.
 	d, _ := matrixFixture(t)
-	callers := []string{string(coreagent.IDOmnipus), "judge", "main-custom", "worker-native"}
+	callers := []string{string(coreagent.IDOmnipus), "judge", "main-custom", "worker-native", "worker-3p"}
+	// wireAgentType's detail values per target (2.3a: system agents are
+	// excluded from list_agents only, not from detail reads).
+	wantType := map[string]string{
+		"target1": "Main", string(coreagent.IDOmnipus): "core", "judge": "system",
+		"main-custom": "Main", "worker-native": "Subagent", "worker-3p": "subagent_3p",
+	}
+	wantSoul := map[string]string{
+		"target1": "target soul text", string(coreagent.IDOmnipus): "omnipus soul text",
+		"judge": "judge soul text", "main-custom": "main soul text", "worker-native": "worker soul text",
+	}
+	wantName := map[string]string{
+		"target1": "Target One", string(coreagent.IDOmnipus): "Omnipus", "judge": "Judge",
+		"main-custom": "Main Custom", "worker-native": "Worker Native", "worker-3p": "Worker Three P",
+	}
+	wantDesc := map[string]string{
+		"target1": "target description", string(coreagent.IDOmnipus): "", "judge": "",
+		"main-custom": "", "worker-native": "", "worker-3p": "",
+	}
 	for _, caller := range callers {
-		targets := []string{caller}
-		if caller != "worker-native" {
-			targets = append(targets, "worker-native") // every class also reads the worker (other)
-		} else {
-			targets = append(targets, "target1") // the worker also reads a native agent (other)
-		}
-		for _, target := range targets {
+		for _, target := range append([]string{""}, callers...) { // "" = self read (no selector)
 			t.Run(caller+"-reads-"+target, func(t *testing.T) {
-				got := t8Read(t, d, map[string]any{"id": target, "fields": []any{"all"}})
-				// Q4 = A (18.1): every caller class reads any agent in full.
-				// The stored FORM is type-scoped: an external-CLI worker
-				// target carries no instructions text (BDD-20, settled
-				// O-14; the same rule test 33 pins), so its instructions
-				// keys are asserted absent, not present.
-				instructionsAbsent := target == "worker-native"
-				groups := []struct {
-					label  string
-					keys   []string
-					absent bool
-				}{
-					{"instructions", []string{"soul", "agent_md"}, instructionsAbsent},
-					{"identity text", []string{"name", "description", "voice"}, false},
-					{"model and effort leaves", []string{"model", "provider", "reasoning_effort", "fallback_models"}, false},
-					{"permissions and connectors", []string{"stored_overrides", "connectors", "tool_permissions"}, false},
-					{"ids and computed", []string{"id", "revision", "model_chain", "activation_status"}, false},
+				args := map[string]any{"fields": []any{"all"}}
+				id := target
+				self := target == ""
+				if self {
+					id = caller // the self cell's expected id
+				} else {
+					args["id"] = target
 				}
-				if target == "worker-native" {
-					groups = append(groups, struct {
-						label  string
-						keys   []string
-						absent bool
-					}{"executor view", []string{"executor"}, false})
+				got := matrixRead(t, d, caller, args)
+				// Q4 = A (18.1): every caller class reads any agent in full,
+				// and the self read resolves to the CALLER's own record — the
+				// assertion that fails while a helper hardcodes another caller.
+				assert.Equal(t, id, got["id"], "the read resolved to %s (self reads resolve from the caller context)", id)
+				assert.Equal(t, wantType[id], got["type"], "the wire type of the target class (2.3a/ToWireType)")
+
+				// The stored FORM per 18.1 field group, exact values:
+				// instructions — as stored; an external-CLI worker target
+				// carries none (BDD-20, settled O-14; the same rule test 33
+				// pins), so its instruction keys are asserted absent.
+				if id == "worker-3p" {
+					assert.NotContains(t, got, "soul", "instructions group: soul absent for the subagent_3p target (BDD-20/O-14), any caller")
+					assert.NotContains(t, got, "agent_md", "instructions group: agent_md absent for the subagent_3p target (BDD-20/O-14), any caller")
+				} else {
+					assert.Equal(t, wantSoul[id], got["soul"], "instructions group: soul as stored for %s reading %s (Q3/Q4 A)", caller, id)
+					assert.Contains(t, got, "agent_md", "instructions group: agent_md present (as stored, empty when unset)")
 				}
-				for _, group := range groups {
-					for _, key := range group.keys {
-						if group.absent {
-							assert.NotContains(t, got, key, "%s group: %s absent for the external-CLI target %s (BDD-20/O-14: type-scoped stored form, any caller)", group.label, key, target)
-							continue
-						}
-						assert.Contains(t, got, key, "%s group: %s present for %s reading %s (Q3/Q4 A: full, as stored)", group.label, key, caller, target)
-					}
+				// identity text — exact stored values ("" per 2.3a when unset).
+				assert.Equal(t, wantName[id], got["name"], "identity text group: name as stored")
+				assert.Equal(t, wantDesc[id], got["description"], "identity text group: description as stored (\"\" when unset, 2.3a)")
+				assert.Equal(t, "", got["voice"], "identity text group: voice empty string when unset (2.3a)")
+				// model and effort leaves — exact unset forms.
+				assert.Equal(t, "", got["model"], "model leaf: empty string when unset (2.3a)")
+				assert.Equal(t, "", got["provider"], "model leaf: provider empty string when unset (2.3a)")
+				assert.Nil(t, got["reasoning_effort"], "effort leaf: null when unset (2.3a/S-19)")
+				assert.Equal(t, []any{}, got["fallback_models"], "effort leaf: [] when none (2.3a/S-20)")
+				// permissions and connectors — exact empty composites.
+				assert.Equal(t, map[string]any{}, got["stored_overrides"], "permissions group: stored_overrides {} when none (2.3a)")
+				assert.Equal(t, []any{}, got["connectors"], "connectors group: [] when no binding (2.3a)")
+				assert.Contains(t, got, "tool_permissions", "permissions group: computed tool_permissions present")
+				// executor view — the type-scoped group: present with its
+				// masked form on the external-CLI target, absent elsewhere
+				// (agentExecutorView returns nil without an executor block).
+				if id == "worker-3p" {
+					executor, ok := got["executor"].(map[string]any)
+					require.True(t, ok, "executor view group: present on the subagent_3p target, %s reading %s", caller, id)
+					assert.Equal(t, "external-cli", executor["kind"], "executor view group: kind as stored")
+					assert.Equal(t, "codex", executor["cli"], "executor view group: cli label as stored")
+					env, ok := executor["env_overrides"].(map[string]any)
+					require.True(t, ok, "executor view group: env_overrides present")
+					assert.Equal(t, d4Mask, env["W"], "executor view group: the env value is masked in the view (FR-010)")
+				} else {
+					assert.NotContains(t, got, "executor", "executor view group: absent without an executor block (any caller)")
 				}
+				// ids and computed — exact id, real revision, computed keys.
+				rev, _ := got["revision"].(string)
+				assert.NotEmpty(t, rev, "ids and computed group: revision present")
+				chain, ok := got["model_chain"].([]any)
+				require.True(t, ok, "ids and computed group: model_chain is an array")
+				require.Len(t, chain, 1, "ids and computed group: one row (no stored model or fallbacks)")
+				assert.Contains(t, got, "activation_status", "ids and computed group: activation_status present")
 			})
 		}
 	}
