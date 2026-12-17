@@ -28,7 +28,13 @@ const PROVIDER: Provider = {
 
 // Also runs in the default Chromium CI project; the local narrow config only
 // avoids global-setup's unrelated live-key onboarding. Own empty cookie jar.
-test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
+// Viewport 700 wide: the Sheet (sm:max-w-md, 448 px) leaves under 256 px free on
+// both sides, so the pop-up host stays in its default corner and really lies
+// over the Sheet (toast-container.tsx computePlacement). At 1280 the host
+// correctly moves BESIDE the Sheet (#1604 c5f00165f), so "toast centre inside
+// the Sheet rect" can never hold there and the occlusion oracle has no overlap
+// to test.
+test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 700, height: 900 } })
 test.describe.configure({ retries: 0 })
 
 test('a refused provider save paints its toast above the open Sheet and preserves the draft on Dismiss', async ({ page }, info) => {
@@ -123,7 +129,7 @@ test('a refused provider save paints its toast above the open Sheet and preserve
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
     })
 
-    await page.goto(`${origin}/#/settings`)
+    await page.goto(`${origin}/#/settings?tab=providers`)
     await page.getByTestId(`configure-btn-${CUSTOM_ID}`).click()
     const sheet = page.getByTestId('provider-config-sheet')
     await expect(sheet).toHaveAttribute('data-state', 'open')
