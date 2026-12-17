@@ -181,10 +181,20 @@ describe('openLibraryAt — a link to another workspace switches workspace and c
   // for Y, but the person is still in X with X's chat). "The chat shown is a
   // chat of ws-Y" is the route's remembered-chat resolution — pinned
   // end-to-end by tests/e2e/library-active-workspace.spec.ts, not here.
-  it('link to workspace Y while X is active ends with Y active, Y chat route, Y Library with path', () => {
+  //
+  // Re-aimed per the CA single link rule (Discord 1583016777850290288,
+  // 17 Dec 07:04Z, Q-a yes): the EXPECTED OUTCOME IS UNCHANGED — Y active,
+  // Y chat route, Y Library with the file's path. What changed is the reach:
+  // with no full list loaded the link now starts the status=all request and
+  // waits before it is judged (the sidebar's cached active list is not
+  // verification). primeWorld's mocked fetchWorkspaces response ([X, Y]) is
+  // that list; Y is known in it, so the same switch happens once it resolves.
+  // The wait-form assertion passes on the clean head (judged now: already
+  // switched when polled) and on the patched tree (waits, then switches).
+  it('link to workspace Y while X is active ends with Y active, Y chat route, Y Library with path', async () => {
     openLibraryAt(LINK_TARGET)
 
-    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y')
+    await vi.waitFor(() => expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-Y'))
     // The chat side goes through THE SIDEBAR PATH (setter + navigate to the
     // workspace's chat route — the remembered chat), never a second
     // mechanism.
