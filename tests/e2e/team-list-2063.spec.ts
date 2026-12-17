@@ -1130,16 +1130,24 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
       agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
     );
     expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
+    // Round 11 addendum (CHECK r10 Sonnet F3): whole-box-outside on ANY
+    // axis — the start check and the end check now use the same whole-box
+    // semantics on the same frame, so a node sitting outside LEFT or RIGHT
+    // is brought into view exactly like one above or below.
     const outside = dragBoxes
       .map((b, i) => ({ b: b!, i }))
-      .filter(({ b }) => b.y + b.height <= dragFrame.y || b.y >= dragFrame.y + dragFrame.height);
+      .filter(
+        ({ b }) =>
+          b.x + b.width <= dragFrame.x ||
+          b.x >= dragFrame.x + dragFrame.width ||
+          b.y + b.height <= dragFrame.y ||
+          b.y >= dragFrame.y + dragFrame.height,
+      );
     expect(
       outside.length,
       `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view below the floor (saw ${outside.length})`,
     ).toBeGreaterThanOrEqual(1);
     const target = outside[0]!;
-    const belowBy = target.b.y + target.b.height - (dragFrame.y + dragFrame.height);
-    const aboveBy = dragFrame.y - target.b.y;
     // Empty-canvas drag start: sample known-clear spots and require the hit
     // to be the pane itself — a drag begun on a node would move the node,
     // not the viewport. No mini-map exists at the floor, but the zoom
@@ -1164,11 +1172,28 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
       }
     }
     expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
-    const dragUp = belowBy > 0 ? Math.ceil(belowBy) + 40 : 0;
-    const dragDown = dragUp === 0 ? Math.ceil(aboveBy) + 40 : 0;
+    // The pan displacement, computed on the same axes the checks use: drag
+    // the canvas toward the missing side by the whole-box gap plus a 40 px
+    // margin, so the node ends whole INSIDE the frame on every axis.
+    let dx = 0;
+    let dy = 0;
+    if (target.b.x + target.b.width <= dragFrame.x) {
+      dx = Math.ceil(dragFrame.x - (target.b.x + target.b.width)) + 40;
+    } else if (target.b.x >= dragFrame.x + dragFrame.width) {
+      dx = -(Math.ceil(target.b.x - (dragFrame.x + dragFrame.width)) + 40);
+    }
+    if (target.b.y + target.b.height <= dragFrame.y) {
+      dy = Math.ceil(dragFrame.y - (target.b.y + target.b.height)) + 40;
+    } else if (target.b.y >= dragFrame.y + dragFrame.height) {
+      dy = -(Math.ceil(target.b.y - (dragFrame.y + dragFrame.height)) + 40);
+    }
+    expect(
+      dx !== 0 || dy !== 0,
+      'PREREQUISITE (row 7 drag): the outside node needs a pan displacement on some axis',
+    ).toBe(true);
     await page.mouse.move(start!.x, start!.y);
     await page.mouse.down();
-    await page.mouse.move(start!.x, start!.y - dragUp + dragDown, { steps: 12 });
+    await page.mouse.move(start!.x + dx, start!.y + dy, { steps: 12 });
     await page.mouse.up();
     const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
     expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
@@ -1217,8 +1242,13 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
             action: 'llm',
             workspace_id: wsId,
             surface: 'user',
-            acceptance_criteria: ['The step is done.'],
-            definition_of_done: ['The step is verified.'],
+            // Round 11 addendum (CHECK r10 Sonnet F2): the body must match
+            // TaskCreateRequest (additionalProperties: false) — the fields
+            // are `criteria` and `dod`, arrays of AcceptanceCriterionInput
+            // ({ text, author: { kind, id }, status }), not the retired
+            // acceptance_criteria/definition_of_done names.
+            criteria: [{ text: 'The step is done.', author: { kind: 'user', id: 'admin' }, status: 'pending' }],
+            dod: [{ text: 'The step is verified.', author: { kind: 'user', id: 'admin' }, status: 'pending' }],
           },
         });
         // Round 11 (S3): the response body goes into the failure message so
@@ -1290,6 +1320,11 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
     { key: 'mia', type: 'Main', role: 'general', name: 'Mia Alpha' },
     { key: 'jim', type: 'Main', role: 'writer', name: 'Jim Bravo' },
     { key: 'ops', type: 'Subagent', role: 'itops', name: 'Ops Charlie' },
+    // Round 11 addendum (CHECK r10 Sonnet F1): a SECOND faded candidate —
+    // the keyboard variant targets the LAST menu item, which may be Ops, and
+    // the peer reference must be neither the source nor the chosen target.
+    // With two faded candidates one always remains.
+    { key: 'ada', type: 'Main', role: 'analyst', name: 'Ada Delta' },
   ];
 
   /**
@@ -1302,7 +1337,13 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
   async function runDelegateFadeScenario(page: Page, mode: 'mouse' | 'keyboard'): Promise<void> {
     const suffix = Date.now().toString(36);
     const agents = await seedAgents(AGENTS, suffix);
-    const [mia, jim, ops] = agents;
+    const [mia, jim] = agents;
+    // Round 11 addendum (CHECK r10 Sonnet F1): the faded peer reference is
+    // resolved per run, not hard-coded — it must be a node that is neither
+    // the source nor the chosen target. Both faded candidates are validated
+    // up front; the final oracle uses the one the picker did not choose.
+    const peers = agents.filter((a) => a.id !== mia!.id && a.id !== jim!.id);
+    expect(peers.length, `PREREQUISITE (${mode}): two faded candidate peers are seeded (saw ${peers.length})`).toBe(2);
     const opacityOf = (id: string) =>
       page.getByTestId(`team-node-${id}`).evaluate((el) => Number(getComputedStyle(el).opacity));
     let wsId: string | undefined;
@@ -1317,29 +1358,34 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mia');
       const miaStart = await opacityOf(mia!.id);
       expect(miaStart, 'PREREQUISITE: the matching node is at full strength — the search filters').toBe(1);
-      // Settle the 150 ms fade, then pin the starting state: both
-      // non-matching nodes sit at the SAME faded opacity (US-7 AS-2/3).
+      // Settle the 150 ms fade, then pin the starting state: every
+      // non-matching node sits at the SAME faded opacity (US-7 AS-2/3).
       await expect
-        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(peers[0]!.id))), { timeout: 4000 })
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
-      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
+      for (const p of peers) {
+        await expect(page.getByTestId(`team-node-${p.id}`)).toHaveAttribute('data-faded', 'true');
+      }
       const jimStart = await opacityOf(jim!.id);
-      const opsStart = await opacityOf(ops!.id);
+      const peerStarts = await Promise.all(peers.map((p) => opacityOf(p.id)));
       // Round 10 (CHECK r9 F1): the peer is the live reference for the final
       // equality, so its validity is ESTABLISHED from the page instead of
       // assumed from the flag — the reference must be really faded (below
       // the matching node's opacity; the fade band is 0.30–0.50), otherwise
       // an "everything at full strength" failure would compare 1 to 1 and
-      // pass. Checked here at the start and again after the interaction.
-      expect(
-        opsStart,
-        `PREREQUISITE (${mode}): the peer reference is really faded — below the matching node's opacity (read ${opsStart} vs matching ${miaStart})`,
-      ).toBeLessThan(miaStart);
-      expect(
-        Math.abs(jimStart - opsStart),
-        `PREREQUISITE (${mode}): the source starts equal to the peer within 0.01 (read ${jimStart} vs ${opsStart})`,
-      ).toBeLessThanOrEqual(0.01);
+      // pass. Checked for BOTH candidates here at the start; after the
+      // interaction the chosen peer is re-validated (round 11 addendum F1).
+      for (let i = 0; i < peers.length; i += 1) {
+        expect(
+          peerStarts[i]!,
+          `PREREQUISITE (${mode}): the faded peer ${peers[i]!.key} is really faded — below the matching node's opacity (read ${peerStarts[i]} vs matching ${miaStart})`,
+        ).toBeLessThan(miaStart);
+        expect(
+          Math.abs(jimStart - peerStarts[i]!),
+          `PREREQUISITE (${mode}): the source starts equal to peer ${peers[i]!.key} within 0.01 (read ${jimStart} vs ${peerStarts[i]})`,
+        ).toBeLessThanOrEqual(0.01);
+      }
 
       // Open the node's Delegate… picker ("Delegate to…").
       const trigger = page.getByTestId(`team-node-delegate-${jim!.id}`);
@@ -1352,7 +1398,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       }
 
       // Choose the target — the only step that differs between the variants.
-      const targetId = `team-node-delegate-target-${jim!.id}-${mia!.id}`;
+      // The chosen agent's id is resolved from measured ids (the mouse
+      // target is Mia by construction; the keyboard target is read from the
+      // focused item's test id), and the peer is whichever faded candidate
+      // was NOT chosen (round 11 addendum, CHECK r10 Sonnet F1).
+      let targetAgentId = mode === 'mouse' ? mia!.id : '';
+      const targetId = `team-node-delegate-target-${jim!.id}-${targetAgentId}`;
       const targetItem = page.getByTestId(targetId);
       if (mode === 'mouse') {
         await targetItem.click();
@@ -1378,14 +1429,34 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         await expect(page.getByTestId(lastId)).toBeFocused();
         await expect(menuItems.first(), `US-7 AS-6 (${mode}): the highlighted item changed with the arrow keys before Enter`).not.toBeFocused();
         await page.keyboard.press('Enter');
+        // The chosen target, measured from the focused item's test id
+        // (team-node-delegate-target-<source>-<target>).
+        targetAgentId = lastId.slice(`team-node-delegate-target-${jim!.id}-`.length);
+        expect(
+          agents.some((a) => a.id === targetAgentId),
+          `PREREQUISITE (${mode}): the keyboard target resolves to a seeded agent (read ${targetAgentId})`,
+        ).toBe(true);
       }
+      // Round 11 addendum (CHECK r10 Sonnet F1): the peer is the faded
+      // candidate that is neither the source nor the chosen target —
+      // asserted, never assumed.
+      const peer = peers.find((p) => p.id !== targetAgentId)!;
+      expect(
+        peer.id,
+        `US-7 AS-7 (${mode}): the peer reference differs from the source and the chosen target (target ${targetAgentId || 'unresolved'}, peer ${peer.id})`,
+      ).not.toBe(targetAgentId);
 
-      // Choosing a target also opens that node's editor (tester H9, O-4);
-      // close it with Escape exactly as the reproduction does.
-      await expect(page.getByTestId('agent-profile-sheet')).toBeVisible();
-      await expect(page.getByRole('heading', { name: `Edit ${jim!.name}` })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('agent-profile-sheet')).toBeHidden();
+      // Choosing a target used to open that node's editor (tester H9, O-4);
+      // with the O-4 fix it no longer does (lead 21:03Z — the developer's
+      // green r9b run failed this row waiting for a sheet that never opens).
+      // The editor is not part of the F-1 oracle: close one only if it is
+      // actually present (immediate presence read, no wait, no catch), then
+      // continue — pointer and focus still leave the node either way.
+      const sheet = page.getByTestId('agent-profile-sheet');
+      if (await sheet.isVisible()) {
+        await page.keyboard.press('Escape');
+        await expect(sheet, `US-7 AS-7 (${mode}): the incidental editor is closed before the oracle`).toBeHidden();
+      }
 
       // Move the pointer to empty canvas and move focus to the search field —
       // both markers the spec names are now gone.
@@ -1397,12 +1468,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       // equals the other faded node's. Settle the fade first (a single
       // immediate read can catch the transition mid-flight on a fixed build).
       await expect
-        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(peer.id))), { timeout: 4000 })
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
-      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
+      await expect(page.getByTestId(`team-node-${peer.id}`)).toHaveAttribute('data-faded', 'true');
       const jimAfter = await opacityOf(jim!.id);
-      const opsAfter = await opacityOf(ops!.id);
+      const peerAfter = await opacityOf(peer.id);
       const miaAfter = await opacityOf(mia!.id);
       // Round 10 (CHECK r9 F1): re-validate the reference AFTER the
       // interaction too — a common-mode failure that lifts BOTH faded nodes
@@ -1414,12 +1485,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         `US-7 AS-7 (${mode}): the matching node is still at full strength at the end (read ${miaAfter})`,
       ).toBe(1);
       expect(
-        opsAfter,
-        `US-7 AS-7 (${mode}): the peer reference is still really faded — below the matching node's opacity (read ${opsAfter} vs matching ${miaAfter})`,
+        peerAfter,
+        `US-7 AS-7 (${mode}): the peer ${peer.key} is still really faded — below the matching node's opacity (read ${peerAfter} vs matching ${miaAfter})`,
       ).toBeLessThan(miaAfter);
       expect(
-        Math.abs(jimAfter - opsAfter),
-        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its validated faded peer's within 0.01 (read ${jimAfter} vs ${opsAfter}; peer below matching, both page reads, no constant)`,
+        Math.abs(jimAfter - peerAfter),
+        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its validated faded peer ${peer.key}'s within 0.01 (read ${jimAfter} vs ${peerAfter}; peer differs from source and chosen target, below matching, both page reads, no constant)`,
       ).toBeLessThanOrEqual(0.01);
     } finally {
       await cleanup(wsId, agents);
