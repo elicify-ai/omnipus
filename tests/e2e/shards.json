@@ -233,7 +233,7 @@
       ]
     },
     {
-      "_comment": "Chat links (TDD row 22), Skills & Tools (#1963 order 31), its FR-070 Learn more touch target and the design-system browser checks of the five Skills & Tools surfaces (fix round 4, Part G). Four render specs, with the three Skills & Tools specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
+      "_comment": "Chat links (TDD row 22), Skills & Tools (#1963 order 31), its FR-070 Learn more touch target, the design-system browser checks of the five Skills & Tools surfaces (fix round 4, Part G) and the Library active-workspace spec (#2082 T-E-01..05, chat-links precedent). Five render specs, with the Skills & Tools and Library specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
       "group": "ui-chat-links",
       "key_slot": "a",
       "port": 6084,
@@ -241,7 +241,8 @@
         "tests/e2e/chat-links.spec.ts",
         "tests/e2e/skills-tools.spec.ts",
         "tests/e2e/skills-tools-surfaces.spec.ts",
-        "tests/e2e/mcp-learn-more-touch.spec.ts"
+        "tests/e2e/mcp-learn-more-touch.spec.ts",
+        "tests/e2e/library-active-workspace.spec.ts"
       ]
     },
     {
