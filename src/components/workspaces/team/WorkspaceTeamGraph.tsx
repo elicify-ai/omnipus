@@ -15,6 +15,7 @@ import {
   useConnection,
   useNodesInitialized,
   useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type Connection,
@@ -140,22 +141,46 @@ function useNodeFade(id: string) {
   const [pointerOver, setPointerOver] = useState(false)
   const descriptionId = useId()
   const lit = focused || pointerOver
+  // #2063 hands-on F-1: native listeners on the node's own element, not React
+  // props. React sends enter/leave and focus events along the React tree, and
+  // the Delegate… menu is a portal inside that tree, so moving into the menu
+  // fired no leave — and once a choice removed the menu under the pointer, no
+  // leave ever came and the node stayed at full strength. The browser's own
+  // events follow the page, where the menu is outside the node.
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!element) return undefined
+    // Hover is a mouse state; a touch has no hover to light the node. Built on
+    // mouseover/mouseout (what the browser fires on every move between
+    // elements): the pointer is over the node until it moves to an element
+    // outside the node's own page subtree.
+    const onMouseOver = () => flushSync(() => setPointerOver(true))
+    const onMouseOut = (event: MouseEvent) => {
+      if (element.contains(event.relatedTarget as globalThis.Node | null)) return
+      flushSync(() => setPointerOver(false))
+    }
+    const onFocusIn = () => flushSync(() => setFocused(true))
+    const onFocusOut = (event: FocusEvent) => {
+      if (element.contains(event.relatedTarget as globalThis.Node | null)) return
+      flushSync(() => setFocused(false))
+    }
+    element.addEventListener('mouseover', onMouseOver)
+    element.addEventListener('mouseout', onMouseOut)
+    element.addEventListener('focusin', onFocusIn)
+    element.addEventListener('focusout', onFocusOut)
+    return () => {
+      element.removeEventListener('mouseover', onMouseOver)
+      element.removeEventListener('mouseout', onMouseOut)
+      element.removeEventListener('focusin', onFocusIn)
+      element.removeEventListener('focusout', onFocusOut)
+    }
+  }, [element])
   return {
     faded,
     descriptionId,
     /** True while the node shows faded (not focused, no pointer over it). */
     dimmed: faded && !lit,
-    handlers: {
-      onFocus: () => flushSync(() => setFocused(true)),
-      onBlur: (event: React.FocusEvent<HTMLElement>) => {
-        if (event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) return
-        flushSync(() => setFocused(false))
-      },
-      // Mouse enter/leave (React derives them from mouseover/mouseout):
-      // hover is a mouse state; a touch has no hover to light the node.
-      onMouseEnter: () => flushSync(() => setPointerOver(true)),
-      onMouseLeave: () => flushSync(() => setPointerOver(false)),
-    },
+    handlers: { ref: setElement },
   }
 }
 
@@ -311,6 +336,9 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
               // Skip clicks that landed on a connection Handle or an action
               // button — those have their own behaviour.
               const t = e.target as HTMLElement
+              // #2063 hands-on O-4: the Delegate… menu is a portal; its clicks
+              // reach this node through the React tree but are not the node's.
+              if (!e.currentTarget.contains(t)) return
               if (t.closest('[data-handleid]') || t.closest('[data-node-action]')) return
               data.onOpenAgent?.(id)
             }
@@ -326,6 +354,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
               // activation and opens the agent's edit panel instead of
               // running the action the user actually focused (e.g. Remove).
               const t = e.target as HTMLElement
+              if (!e.currentTarget.contains(t)) return
               if (t.closest('[data-handleid]') || t.closest('[data-node-action]')) return
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
@@ -575,6 +604,34 @@ export function teamGraphLayoutWidth(canvasWidth: number): number | undefined {
 /** --space-3 = 16 px: the opening view's inset from the canvas's top-left (as GraphView). */
 const OPENING_TOP_LEFT_INSET = 16
 
+// The mini-map at the canvas's bottom-right (#2063 hands-on H10). It shares
+// the bottom edge with the zoom pill, so it takes all the room the pill
+// leaves: canvas width − the pill's measured right edge − an 8 px gap − the
+// mini-map's own right inset, at most React Flow's default 200 × 150 (wide
+// canvases keep today's mini-map), always in that 4 : 3 shape. Both panels
+// sit at React Flow's same panel margin, so the right inset is the pill's
+// measured left inset — measured, never assumed (a rem-based class would
+// change with the root font size).
+const MINIMAP_DEFAULT_WIDTH = 200
+const MINIMAP_ASPECT = 150 / 200
+/** The fixed gap between the zoom pill's right edge and the mini-map, in px. */
+const MINIMAP_PILL_GAP = 8
+/**
+ * The narrowest mini-map that stays usable: three touch targets
+ * (--target-touch-minimum, 44 px) across, so the viewport frame inside it is
+ * still big enough to see and to drag with a finger at the opening zoom. Less
+ * room than this and no mini-map is drawn (drag the canvas or use Fit).
+ */
+const TOUCH_TARGET_MINIMUM = 44
+const MINIMAP_MIN_WIDTH = 3 * TOUCH_TARGET_MINIMUM
+
+/** The mini-map width that fits beside the pill, or 0 when it would be below the minimum. */
+export function teamMinimapWidth(canvasWidth: number, pillRight: number, panelInset: number): number {
+  const room = Math.floor(canvasWidth - pillRight - MINIMAP_PILL_GAP - panelInset)
+  const width = Math.min(MINIMAP_DEFAULT_WIDTH, room)
+  return width >= MINIMAP_MIN_WIDTH ? width : 0
+}
+
 function WorkspaceTeamGraphInner({
   nodes,
   edges,
@@ -743,29 +800,62 @@ function WorkspaceTeamGraphInner({
   // the opening view starts at its top-left so the first node is whole — the
   // task graph's frameAtTop rule. Once, after React Flow has measured the
   // nodes; a picture that fits keeps the centred fit.
+  //
+  // The alignment must come AFTER every opening fit, or a later fit centres
+  // the view again (hands-on #2063 H10: the floored view opened centred with
+  // the first node above the canvas). React Flow queues a fit until the nodes
+  // are measured and runs it later, so this waits until its store has no fit
+  // queued or running, and once more one frame later (the opening-fit hook
+  // may queue its fit in the same commit), before aligning.
+  const flowStore = useStoreApi<AgentFlowNode>()
   const nodesInitialized = useNodesInitialized()
   const openingAligned = useRef(false)
   useEffect(() => {
     if (!nodesInitialized || openingAligned.current) return
-    const frame = canvasDomRef.current
-    if (!frame || frame.clientWidth === 0 || frame.clientHeight === 0) return
-    openingAligned.current = true
+    let cancelled = false
+    let frameRequest = 0
+    let unsubscribe = () => {}
+    const fitSettled = () => {
+      const state = flowStore.getState()
+      return !state.fitViewQueued && state.fitViewResolver === null && state.width > 0 && state.height > 0
+    }
     const alignAtTopLeft = () => {
+      openingAligned.current = true
+      const { width, height } = flowStore.getState()
       const bounds = getNodesBounds(getNodes())
       const { zoom } = getViewport()
-      const frameSize = { width: frame.clientWidth, height: frame.clientHeight }
-      if (!contentExceedsFrame({ width: bounds.width * zoom, height: bounds.height * zoom }, frameSize)) return
+      if (!contentExceedsFrame({ width: bounds.width * zoom, height: bounds.height * zoom }, { width, height })) return
       void setViewport({
         zoom,
         x: OPENING_TOP_LEFT_INSET - bounds.x * zoom,
         y: OPENING_TOP_LEFT_INSET - bounds.y * zoom,
       })
     }
-    // Re-fit first so the alignment reads the floored opening zoom, whatever
-    // the order of React Flow's own opening work; a failed fit still aligns
-    // at the zoom the view has.
-    fitView(TEAM_GRAPH_FIT_VIEW_OPTIONS).then(alignAtTopLeft, alignAtTopLeft)
-  }, [nodesInitialized, getNodesBounds, getNodes, getViewport, setViewport, fitView])
+    const alignWhenSettled = () => {
+      if (cancelled) return
+      if (!fitSettled()) {
+        unsubscribe = flowStore.subscribe(() => {
+          if (!fitSettled()) return
+          unsubscribe()
+          alignWhenSettled()
+        })
+        return
+      }
+      frameRequest = window.requestAnimationFrame(() => {
+        if (cancelled) return
+        if (fitSettled()) alignAtTopLeft()
+        else alignWhenSettled()
+      })
+    }
+    // Fit first so the alignment reads the floored opening zoom; a failed fit
+    // still aligns at the zoom the view has.
+    fitView(TEAM_GRAPH_FIT_VIEW_OPTIONS).then(alignWhenSettled, alignWhenSettled)
+    return () => {
+      cancelled = true
+      unsubscribe()
+      window.cancelAnimationFrame(frameRequest)
+    }
+  }, [nodesInitialized, flowStore, getNodesBounds, getNodes, getViewport, setViewport, fitView])
   const zoomKeyboard = useZoomableViewKeyboard({
     onZoomIn: pill.onZoomIn,
     onZoomOut: pill.onZoomOut,
@@ -781,18 +871,30 @@ function WorkspaceTeamGraphInner({
     [zoomKeyboard],
   )
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
+  // The zoom pill's right edge inside the canvas (its bottom-left panel).
+  const zoomPanelRef = useRef<HTMLDivElement>(null)
+  const [pillEdges, setPillEdges] = useState({ left: 0, right: 0 })
   useEffect(() => {
     const el = canvasDomRef.current
     if (!el) return undefined
-    const measure = () => setFrameSize({ width: el.clientWidth, height: el.clientHeight })
+    const measure = () => {
+      setFrameSize({ width: el.clientWidth, height: el.clientHeight })
+      const panel = zoomPanelRef.current
+      if (panel) setPillEdges({ left: panel.offsetLeft, right: panel.offsetLeft + panel.offsetWidth })
+    }
     measure()
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(measure)
     observer.observe(el)
+    if (zoomPanelRef.current) observer.observe(zoomPanelRef.current)
     return () => observer.disconnect()
   }, [])
   const contentBounds = getNodesBounds(flowNodes)
+  // #2063 hands-on H10: the mini-map never covers the zoom pill — it is sized
+  // to the room beside it, and left out below its usable minimum.
+  const minimapWidth = frameSize != null ? teamMinimapWidth(frameSize.width, pillEdges.right, pillEdges.left) : 0
   const showMinimap =
+    minimapWidth > 0 &&
     frameSize != null &&
     contentExceedsFrame(
       { width: contentBounds.width * pill.zoom, height: contentBounds.height * pill.zoom },
@@ -881,10 +983,17 @@ function WorkspaceTeamGraphInner({
             defaultEdgeOptions={{ type: 'delegation' }}
             colorMode="dark"
           >
-            <Panel position="bottom-left">
+            <Panel ref={zoomPanelRef} position="bottom-left">
               <ZoomPill {...pill} aria-label="Zoom team graph" />
             </Panel>
-            {showMinimap && <MiniMap pannable zoomable className="!bottom-4 !right-4" />}
+            {showMinimap && (
+              <MiniMap
+                pannable
+                zoomable
+                // React Flow sizes and scales the mini-map from these two numbers.
+                style={{ width: minimapWidth, height: Math.round(minimapWidth * MINIMAP_ASPECT) }}
+              />
+            )}
           </ReactFlow>
         </TeamGraphFadedContext.Provider>
       </TeamGraphCanvasContext.Provider>
