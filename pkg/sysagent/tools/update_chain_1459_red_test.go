@@ -218,7 +218,12 @@ func d3RunRow(t *testing.T, args map[string]any, saved func(t *testing.T, s *age
 	}
 	d3AssertChain(t, "reply", chain, want)
 
-	get := t8Read(t, d, map[string]any{"id": "d3worker", "fields": []any{"model_chain"}})
+	// D-3 row 5 reads the effort in the following get (FR-006's effort leaf is
+	// a top-level field, not part of model_chain), so the read selects BOTH
+	// fields the rows assert on; the projection preserves identity keys plus
+	// the explicitly selected ones, and the row-5 effort assertion below is
+	// then a real read fact, never an accident of the selection.
+	get := t8Read(t, d, map[string]any{"id": "d3worker", "fields": []any{"model_chain", "reasoning_effort"}})
 	getRev, _ := get["revision"].(string)
 	require.Equal(t, newRev, getRev, "the following get reads the saved revision r2")
 	d3AssertChain(t, "get", get["model_chain"], want)
