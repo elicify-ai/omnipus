@@ -58,6 +58,7 @@ import { expect, type Page, type Route } from '@playwright/test'
 import type { AgentCreateRequestSubagent3p, PendingRestartEntry, SandboxConfig, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types'
 import { Agent as AgentSchema, ErrorResponse as ErrorResponseSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
 import { test } from './fixtures/settings-person-session'
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native'
 import { E2E_PRIMARY } from './fixtures/e2e-model'
 
 const SETTINGS = '/#/settings'
@@ -857,6 +858,10 @@ test.describe('US-9 — restart and cross-links (FR-063, FR-109)', () => {
         // Side-panel-shell spec URL contract: Team is a panel on Chat. Its
         // real card Actions → Edit still drives the one shared agent editor.
         await page.goto(`/#/workspaces/${workspace.id}/chat?panel=team`)
+        // #2063 (the one shared R2 step): the external worker is a
+        // subagent_3p — open the Workers group; a collapsed group renders no
+        // cards.
+        await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf(worker.type))
         const card = page.getByTestId(`team-card-${worker.id}`)
         await expect(card,
           'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()

@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures/console-errors'
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native'
 import type { Session as WireSession } from '../../src/lib/api/generated/openapi-types'
 
 // FR-026 / FR-020. The browser surfaces that do not need a model turn.
@@ -82,6 +83,9 @@ test('a built-in agent shows locked figure, role and colour and no upload', asyn
   )
   expect(def?.id, 'no default workspace to open the Team panel in').toBeTruthy()
   await page.goto(`/#/workspaces/${def!.id}/chat?panel=team`)
+  // #2063 (the one shared R2 step): Mia is a conversation agent — open her
+  // list group; a collapsed group renders no cards.
+  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf('core'))
   await expect(page.getByTestId('team-card-actions-mia')).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('team-card-actions-mia').click()
   await page.getByRole('button', { name: 'Edit Mia' }).click()

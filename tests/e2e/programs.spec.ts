@@ -9,6 +9,7 @@ import type { ProgramConnection } from '../../src/lib/api/generated/openapi-type
 import { z } from 'zod';
 import { Agent, ErrorResponse, ProgramList, ProgramSettingsUpdate, SecretNameEntry } from '../../src/lib/api/generated/schemas';
 import { test, expect } from './fixtures/programs-s1';
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native';
 import { programsR63 } from '../helpers/settings-programs-r63';
 import { measureFr070TouchTargets } from './helpers/fr070-touch-targets';
 
@@ -28,6 +29,9 @@ async function openProfile(page: Page, origin: string, workspaceId: string, devI
   await page.goto(`${origin}/#/workspaces/${workspaceId}/chat?panel=team`);
   const team = page.getByTestId('workspace-team-tab');
   await expect(team).toBeVisible();
+  // #2063 (the one shared R2 step): Dev is a conversation agent — open his
+  // list group; a collapsed group renders no cards.
+  await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
   await team.getByTestId(`team-card-actions-${devId}`).click();
   await page.getByRole('button', { name: 'Edit Dev', exact: true }).click();
   const profile = page.getByTestId('agent-profile-sheet');

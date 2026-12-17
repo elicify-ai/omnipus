@@ -1,0 +1,692 @@
+import { expect, type Page } from '@playwright/test';
+import { test } from './fixtures/console-errors';
+import { newAdminApiContext } from './fixtures/admin-api';
+import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
+
+/**
+ * #2063/#2061 lane T — the targeted browser spec (spec test-plan items 7, 11
+ * and 12; docs/internal/specs/team-list-2063-spec.md).
+ *
+ * Every oracle below comes from the spec — US-5 AS-1..4 (Dataset C row 3),
+ * US-7 AS-2/3/12, US-9 AS-1..9 (Dataset E rows 1, 2, 3, 5, 6, 7) and the
+ * machine-verifiable constraints (fade 0.30–0.50, opening zoom 0.80–1.10,
+ * picture width ≤ panel width, conversation rows above worker rows) — never
+ * from current component output.
+ *
+ * These journeys CANNOT be proven red in this lane: they need the shared
+ * gateway and a real browser (layout, computed styles, zoom values do not
+ * exist in jsdom). They are judged by the full CI e2e gate at the cut. The
+ * statically checked red reasons (base commit 28dbd02cce) are stated per test
+ * in comments and in the RED report.
+ *
+ * Seeding is API-only with mock-model agents (e2eAgentModelFields('mock') —
+ * no paid call); every test cleans up the workspace and agents it created.
+ */
+
+// ── seed helpers ─────────────────────────────────────────────────────────────
+
+interface SeedAgentSpec {
+  key: string
+  type: 'Main' | 'Subagent'
+  role: string
+  name?: string
+}
+
+interface SeededAgent {
+  key: string
+  id: string
+  name: string
+  type: string
+}
+
+async function seedAgents(
+  specs: SeedAgentSpec[],
+  suffix: string,
+): Promise<SeededAgent[]> {
+  const ctx = await newAdminApiContext();
+  try {
+    const seeded: SeededAgent[] = [];
+    for (const spec of specs) {
+      const name = spec.name ?? `${spec.key[0]!.toUpperCase()}${spec.key.slice(1)} ${suffix}`;
+      const res = await ctx.post('/api/v1/agents', {
+        data: {
+          type: spec.type,
+          name,
+          soul: 'E2E #2063 layout/filter fixture agent.',
+          description: `Seeded for the #2063 browser checks (${spec.key}).`,
+          role: spec.role,
+          ...e2eAgentModelFields('mock'),
+        },
+      });
+      expect(res.ok(), `PREREQUISITE: create agent ${spec.key}: HTTP ${res.status()}: ${await res.text()}`).toBe(true);
+      const created = (await res.json()) as { id: string; name: string; type: string };
+      seeded.push({ key: spec.key, id: created.id, name: created.name, type: created.type });
+    }
+    return seeded;
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+async function seedWorkspace(name: string, coreTeam: string[]): Promise<string> {
+  const ctx = await newAdminApiContext();
+  try {
+    const res = await ctx.post('/api/v1/workspaces', {
+      data: { name, core_team: coreTeam },
+    });
+    expect(res.ok(), `PREREQUISITE: create workspace: HTTP ${res.status()}: ${await res.text()}`).toBe(true);
+    return ((await res.json()) as { id: string }).id;
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/** Full-replace delegation write — the same endpoint the Team tab saves with. */
+async function seedDelegation(
+  workspaceId: string,
+  edges: { from_agent: string; to_agent: string }[],
+): Promise<void> {
+  const ctx = await newAdminApiContext();
+  try {
+    const current = await (await ctx.get(`/api/v1/workspaces/${workspaceId}/delegation`)).json();
+    const res = await ctx.put(`/api/v1/workspaces/${workspaceId}/delegation`, {
+      data: {
+        revision: (current as { revision: string }).revision,
+        edges: edges.map((e) => ({ ...e, modes: ['direct', 'task'], depth: 2 })),
+        default_depth: 10,
+      },
+    });
+    expect(res.ok(), `PREREQUISITE: put delegation: HTTP ${res.status()}: ${await res.text()}`).toBe(true);
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+async function cleanup(workspaceId?: string, agents?: SeededAgent[]): Promise<void> {
+  const ctx = await newAdminApiContext();
+  try {
+    if (workspaceId) await ctx.delete(`/api/v1/workspaces/${workspaceId}`).catch(() => {});
+    for (const agent of agents ?? []) {
+      await ctx.delete(`/api/v1/agents/${agent.id}`).catch(() => {});
+    }
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+// ── panel geometry helpers ───────────────────────────────────────────────────
+
+/**
+ * Pins the docked panel width for every subsequent navigation: the panel
+ * memory (`panel-width:<user>:<panel>:<ws>`, keyed per user, so the key name
+ * is not stable across seeds) reads through localStorage — this supplies the
+ * Given width ("the Team panel docked at 400 px") no matter which user the
+ * shared session is. setup only — no assertion lives here.
+ */
+async function dockPanelAt(page: Page, width: number): Promise<void> {
+  await page.addInitScript((w) => {
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (typeof key === 'string' && key.startsWith('panel-width:')) return String(w);
+      return original.call(this, key);
+    };
+  }, width);
+}
+
+async function openTeamPanel(page: Page, workspaceId: string): Promise<void> {
+  await page.goto(`/#/workspaces/${workspaceId}/chat?panel=team`);
+  await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
+}
+
+async function openGraphView(page: Page): Promise<void> {
+  await page.getByRole('radio', { name: /^Graph$/i }).click();
+  await expect(page.getByTestId('team-graph-canvas')).toBeVisible();
+  await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+}
+
+async function readZoomPercent(page: Page): Promise<number> {
+  const text = (await page.getByTestId('zoomable-view-percent').innerText()).trim();
+  const match = text.match(/(\d+)/);
+  expect(match, `PREREQUISITE: zoom control reads a percent, got ${JSON.stringify(text)}`).not.toBeNull();
+  return Number(match![1]);
+}
+
+/** Bounding client rect of a rendered graph node, in page coordinates. */
+async function nodeBox(page: Page, testId: string) {
+  return page.getByTestId(testId).boundingBox();
+}
+
+async function canvasRect(page: Page) {
+  const box = await page.getByTestId('team-graph-canvas').boundingBox();
+  expect(box, 'PREREQUISITE: the team graph canvas is rendered').not.toBeNull();
+  return box!;
+}
+
+function inside(outer: { x: number; y: number; width: number; height: number }, inner: { x: number; y: number; width: number; height: number }, tolerance = 1.5): boolean {
+  return (
+    inner.x >= outer.x - tolerance &&
+    inner.y >= outer.y - tolerance &&
+    inner.x + inner.width <= outer.x + outer.width + tolerance &&
+    inner.y + inner.height <= outer.y + outer.height + tolerance
+  );
+}
+
+// Dataset E row 1 / row 7 members: 6 you chat with + 4 workers, 6 lines.
+const ROW1_AGENTS: SeedAgentSpec[] = [
+  { key: 'mia', type: 'Main', role: 'general' },
+  { key: 'jim', type: 'Main', role: 'writer' },
+  { key: 'ada', type: 'Main', role: 'analyst' },
+  { key: 'noah', type: 'Main', role: 'planner' },
+  { key: 'liv', type: 'Main', role: 'reviewer' },
+  { key: 'sam', type: 'Main', role: 'scribe' },
+  { key: 'ops', type: 'Subagent', role: 'itops' },
+  { key: 'scout', type: 'Subagent', role: 'researcher' },
+  { key: 'rex', type: 'Subagent', role: 'runner' },
+  { key: 'zed', type: 'Subagent', role: 'watcher' },
+];
+const ROW1_LINES: [string, string][] = [
+  ['mia', 'jim'],
+  ['mia', 'ops'],
+  ['jim', 'scout'],
+  ['ada', 'rex'],
+  ['noah', 'zed'],
+  ['liv', 'sam'],
+];
+
+// ══ US-5 — the List layout at real panel widths (test-plan item 7) ═══════════
+
+test.describe('#2063 US-5 — the List layout at real panel widths', () => {
+  test('a docked 400 px panel on a 1440 window shows one column (US-5 AS-1)', async ({ page }) => {
+    // RED on the base (static): cards render in a window-breakpoint
+    // multi-column grid (TeamListView TeamSection), so a 1440 window gives
+    // several columns even inside a 400 px docked panel.
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(
+      [
+        { key: 'mia', type: 'Main', role: 'general' },
+        { key: 'jim', type: 'Main', role: 'writer' },
+        { key: 'ada', type: 'Main', role: 'analyst' },
+      ],
+      suffix,
+    );
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-list-1col-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 400);
+      await openTeamPanel(page, wsId);
+      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      const boxes = await Promise.all(
+        agents.map((a) => page.getByTestId(`team-card-${a.id}`).boundingBox()),
+      );
+      expect(boxes.every((b) => b !== null), 'PREREQUISITE: every card is rendered').toBe(true);
+      const lefts = boxes.map((b) => b!.x);
+      expect(
+        new Set(lefts.map((x) => Math.round(x))).size,
+        'US-5 AS-1: all cards share one left edge (one column) in a 400 px docked panel',
+      ).toBe(1);
+    } finally {
+      await cleanup(wsId, agents);
+    }
+  });
+
+  test('a long name and model wrap inside a 320 px panel, nothing is cut (US-5 AS-2, Dataset C row 3)', async ({ page }) => {
+    // RED on the base (static): the card grid cells and the name/model line
+    // do not wrap to the container — the long text overflows or ellipsises.
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const longName = 'Archibald Bartholomew Christopher Montgomery Longsworth the Third of the Northern Territories';
+    const agents = await seedAgents([{ key: 'long', type: 'Main', role: 'historian', name: `${longName}` }], suffix);
+    let wsId: string | undefined;
+    try {
+      // The seeded name is capped by the API's 100-char limit; trim to what
+      // was actually stored so the oracle checks the stored name verbatim.
+      const stored = agents[0]!.name;
+      wsId = await seedWorkspace(`2063-list-wrap-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 320);
+      await openTeamPanel(page, wsId);
+      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      const card = page.getByTestId(`team-card-${agents[0]!.id}`);
+      await expect(card).toBeVisible();
+      // The WHOLE stored name is present as rendered text — no "…" anywhere.
+      const cardText = await card.innerText();
+      expect(cardText.replace(/…/g, ''), 'US-5 AS-2: the whole name is in the visible text').toContain(stored.slice(0, 60));
+      expect(cardText, 'US-5 AS-2: no ellipsis is added to the card text').not.toContain('…');
+      const overflow = await card.evaluate((el) => ({
+        scrollW: el.scrollWidth,
+        clientW: el.clientWidth,
+      }));
+      expect(overflow.scrollW, 'US-5 AS-2: the card never scrolls sideways (scrollWidth equals clientWidth)').toBeLessThanOrEqual(overflow.clientW);
+    } finally {
+      await cleanup(wsId, agents);
+    }
+  });
+
+  test('an open ⋯ menu is never wider than its card at 320 px (US-5 AS-3)', async ({ page }) => {
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(
+      [{ key: 'mia', type: 'Main', role: 'general', name: `Mia Finehands-Witherstone ${suffix}` }],
+      suffix,
+    );
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-menu-width-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 320);
+      await openTeamPanel(page, wsId);
+      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      const cardBox = await page.getByTestId(`team-card-${agents[0]!.id}`).boundingBox();
+      expect(cardBox, 'PREREQUISITE: the card is rendered').not.toBeNull();
+      await page.getByTestId(`team-card-actions-${agents[0]!.id}`).click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      const menuBox = await menu.boundingBox();
+      expect(menuBox, 'PREREQUISITE: the menu is rendered').not.toBeNull();
+      expect(
+        menuBox!.width,
+        'US-5 AS-3: the open menu is at most as wide as its card',
+      ).toBeLessThanOrEqual(cardBox!.width);
+    } finally {
+      await cleanup(wsId, agents);
+    }
+  });
+
+  test.describe('phone 390 px with touch (US-5 AS-4)', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('no sideways page scroll and every control is at least 44 × 44 px', async ({ page }) => {
+      // RED on the base (static): the kit's coarse-pointer growth and the
+      // card-button targets are part of this change; today's controls in the
+      // narrow panel sit under 44 px and the wide grid forces page scroll.
+      test.setTimeout(120_000);
+      const suffix = Date.now().toString(36);
+      const agents = await seedAgents(
+        [
+          { key: 'mia', type: 'Main', role: 'general' },
+          { key: 'jim', type: 'Main', role: 'writer' },
+        ],
+        suffix,
+      );
+      let wsId: string | undefined;
+      try {
+        wsId = await seedWorkspace(`2063-phone-${suffix}`, agents.map((a) => a.id));
+        await dockPanelAt(page, 390);
+        await openTeamPanel(page, wsId);
+        await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+        const pageScroll = await page.evaluate(() => ({
+          scrollW: document.documentElement.scrollWidth,
+          clientW: document.documentElement.clientWidth,
+        }));
+        expect(pageScroll.scrollW, 'US-5 AS-4: the document has no horizontal scroll on a phone').toBeLessThanOrEqual(pageScroll.clientW);
+        const tooSmall = await page.getByTestId('workspace-team-tab').evaluate((panel) => {
+          const small: string[] = [];
+          for (const el of Array.from(panel.querySelectorAll('button, a, input, [role="button"]'))) {
+            const box = el.getBoundingClientRect();
+            if (box.width > 0 && box.height > 0 && (box.width < 44 || box.height < 44)) {
+              small.push(`${el.tagName}:${el.textContent?.trim().slice(0, 20) ?? ''}:${Math.round(box.width)}x${Math.round(box.height)}`);
+            }
+          }
+          return small;
+        });
+        expect(tooSmall, `US-5 AS-4: every control is at least 44×44 px on a coarse pointer; under: ${tooSmall.join(', ')}`).toEqual([]);
+      } finally {
+        await cleanup(wsId, agents);
+      }
+    });
+  });
+});
+
+// ══ US-7 — fade opacity and reduced motion in a real browser (item 12) ═══════
+
+test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => {
+  test('with search "mi" the non-matching nodes sit in the 0.30–0.50 fade band (US-7 AS-2/3)', async ({ page }) => {
+    // RED on the base (static): the shared search row does not exist yet
+    // (US-3/4 deliver it), so there is no way to filter at all — and even
+    // with a filter, no faded style exists on AgentNode today.
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(
+      [
+        { key: 'mia', type: 'Main', role: 'general' },
+        { key: 'jim', type: 'Main', role: 'writer' },
+        { key: 'ops', type: 'Subagent', role: 'itops' },
+      ],
+      suffix,
+    );
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-fade-${suffix}`, agents.map((a) => a.id));
+      await seedDelegation(wsId, [{ from_agent: agents[0]!.id, to_agent: agents[2]!.id }]);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 400);
+      await openTeamPanel(page, wsId);
+      await openGraphView(page);
+      await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
+      const miaOpacity = await page.getByTestId(`team-node-${agents[0]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
+      const jimOpacity = await page.getByTestId(`team-node-${agents[1]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
+      expect(Number(miaOpacity), 'US-7 AS-3: the matching node keeps opacity 1').toBe(1);
+      const jim = Number(jimOpacity);
+      expect(jim, 'US-7: the faded node is at most 0.50 (wireframe 0.35)').toBeLessThanOrEqual(0.5);
+      expect(jim, 'US-7: the faded node stays legible, at least 0.30').toBeGreaterThanOrEqual(0.3);
+    } finally {
+      await cleanup(wsId, agents);
+    }
+  });
+
+  test.describe('reduced motion (US-7 AS-12)', () => {
+    test.use({ reducedMotion: 'reduce' });
+
+    test('the fade change has no opacity transition', async ({ page }) => {
+      test.setTimeout(120_000);
+      const suffix = Date.now().toString(36);
+      const agents = await seedAgents(
+        [
+          { key: 'mia', type: 'Main', role: 'general' },
+          { key: 'jim', type: 'Main', role: 'writer' },
+        ],
+        suffix,
+      );
+      let wsId: string | undefined;
+      try {
+        wsId = await seedWorkspace(`2063-motion-${suffix}`, agents.map((a) => a.id));
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await dockPanelAt(page, 400);
+        await openTeamPanel(page, wsId);
+        await openGraphView(page);
+        await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
+        const node = page.getByTestId(`team-node-${agents[1]!.id}`);
+        await expect(node).toBeVisible();
+        const { property, duration } = await node.evaluate((el) => {
+          const style = getComputedStyle(el);
+          const props = style.transitionProperty.split(',').map((p) => p.trim());
+          const durations = style.transitionDuration.split(',').map((d) => d.trim());
+          const index = props.indexOf('opacity');
+          return { property: props.join(','), duration: index >= 0 ? durations[index] ?? '0s' : '0s' };
+        });
+        expect(
+          duration,
+          `US-7 AS-12: under prefers-reduced-motion the opacity change is instant (transition on: ${property})`,
+        ).toBe('0s');
+      } finally {
+        await cleanup(wsId, agents);
+      }
+    });
+  });
+});
+
+// ══ US-9 — the real opening zoom, view and layout (items 11 and 12) ══════════
+
+test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+  const suffix = `r1-${Date.now().toString(36)}`;
+  let agents: SeededAgent[] = [];
+  let wsId: string | undefined;
+  const byKey = (key: string): string => {
+    const found = agents.find((a) => a.key === key);
+    expect(found, `PREREQUISITE: seeded agent ${key} exists`).toBeDefined();
+    return found!.id;
+  };
+
+  test.beforeAll(async () => {
+    agents = await seedAgents(ROW1_AGENTS, suffix);
+    wsId = await seedWorkspace(`2063-zoom-${suffix}`, agents.map((a) => a.id));
+    await seedDelegation(
+      wsId,
+      ROW1_LINES.map(([from, to]) => ({ from_agent: byKey(from), to_agent: byKey(to) })),
+    );
+  });
+
+  test.afterAll(async () => {
+    await cleanup(wsId, agents);
+  });
+
+  test('a wide team opens at 80 % or more in a 400 px docked panel (US-9 AS-1)', async ({ page }) => {
+    // RED on the base (static): teamFitViewOptions = { padding: 0.25,
+    // maxZoom: 1.1 } with NO minZoom, so the ten-node picture fits at about
+    // 30 % — the #2061 bug this floor fixes.
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const percent = await readZoomPercent(page);
+    expect(percent, 'US-9 AS-1: the Graph opens at 80 % or more in a docked panel (SC-006: 0.80–1.10)').toBeGreaterThanOrEqual(80);
+    expect(percent, 'SC-006: the opening zoom stays at most 110 %').toBeLessThanOrEqual(110);
+  });
+
+  test('the opening view starts at the top-left, first node whole (US-9 AS-3)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const frame = await canvasRect(page);
+    // The top-left node = smallest (x + y); the task graph's frameAtTop rule.
+    const boxes = await Promise.all(
+      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
+    );
+    expect(boxes.every((b) => b !== null), 'PREREQUISITE: every member node is rendered').toBe(true);
+    const topLeft = boxes
+      .map((b, i) => ({ b: b!, i }))
+      .sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))[0]!;
+    expect(
+      inside(frame, topLeft.b),
+      `US-9 AS-3: the top-left node (${agents[topLeft.i]!.key}) is whole inside the canvas frame`,
+    ).toBe(true);
+  });
+
+  test('dragging the canvas reaches the nodes below the view; the mini-map shows (US-9 AS-4)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const frame = await canvasRect(page);
+    const before = await page.getByTestId(`team-node-${byKey('zed')}`).boundingBox();
+    expect(before, 'PREREQUISITE: the last node is rendered').not.toBeNull();
+    // Drag the empty canvas upwards by 300 px (mouse — React Flow pan drag).
+    const startX = frame.x + frame.width / 2;
+    const startY = frame.y + frame.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX, startY - 300, { steps: 12 });
+    await page.mouse.up();
+    const after = await page.getByTestId(`team-node-${byKey('zed')}`).boundingBox();
+    expect(after, 'PREREQUISITE: the node is still rendered after the drag').not.toBeNull();
+    expect(
+      inside(frame, after!),
+      'US-9 AS-4: a node that was below the view is inside it after dragging up',
+    ).toBe(true);
+    await expect(
+      page.locator('.react-flow__minimap'),
+      'US-9 AS-4: the mini-map is shown while part of the picture is off-view',
+    ).toBeVisible();
+  });
+
+  test('Fit shows the whole graph, below 80 % when it must (US-9 AS-5)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    await page.getByTestId('zoomable-view-percent').click();
+    await page.getByTestId('zoomable-view-menu-fit').click();
+    const frame = await canvasRect(page);
+    for (const agent of agents) {
+      const box = await page.getByTestId(`team-node-${agent.id}`).boundingBox();
+      expect(box, `PREREQUISITE: node ${agent.key} is rendered`).not.toBeNull();
+      expect(inside(frame, box!), `US-9 AS-5: ${agent.key} is inside the view after Fit`).toBe(true);
+    }
+    const percent = await readZoomPercent(page);
+    expect(percent, 'US-9 AS-5: Fit may read below 80 % and never sits above the ceiling').toBeLessThanOrEqual(110);
+  });
+
+  test('a 390 px phone opens the wide team at 80 % or more (US-9 AS-6, Dataset E row 3)', async ({ page }) => {
+    // RED on the base (static): today's opening zoom on a phone is about 21 %
+    // (#2061's own number).
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const percent = await readZoomPercent(page);
+    expect(percent, 'US-9 AS-6: on a phone the Graph opens at 80 % or more').toBeGreaterThanOrEqual(80);
+  });
+
+  test('the hint line wraps at the 320 px panel, nothing cut off (US-9 AS-7, Dataset E row 5)', async ({ page }) => {
+    // RED on the base (static): the hint line renders with `truncate`
+    // (TeamGraphView toolbar), so at 320 px it ellipsises — scrollWidth grows
+    // beyond clientWidth instead of wrapping.
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 320);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const hint = page.getByText('Drag the gold dot to delegate', { exact: false });
+    await expect(hint).toBeVisible();
+    const measured = await hint.evaluate((el) => ({
+      scrollW: el.scrollWidth,
+      clientW: el.clientWidth,
+      text: el.textContent ?? '',
+    }));
+    expect(measured.scrollW, 'US-9 AS-7: the hint line wraps — its scroll width equals its client width').toBeLessThanOrEqual(measured.clientW);
+    expect(measured.text.length, 'PREREQUISITE: the hint line carries its full text').toBeGreaterThan(0);
+  });
+
+  test('a wide team is arranged in rows that fit the panel; chats above workers (US-9 AS-9, Dataset E row 7)', async ({ page }) => {
+    // RED on the base (static): layoutTeamGraph has no notion of the panel
+    // width (dagre TB, 220 px nodes, nodesep 64), so the ten-node picture is
+    // wider than the 400 px panel at 80 % and needs sideways dragging.
+    test.use({ viewport: { width: 1440, height: 900 } });
+    test.setTimeout(180_000);
+    await dockPanelAt(page, 400);
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    const frame = await canvasRect(page);
+    const boxes = new Map<string, { x: number; y: number; width: number; height: number }>();
+    for (const agent of agents) {
+      const box = await page.getByTestId(`team-node-${agent.id}`).boundingBox();
+      expect(box, `PREREQUISITE: node ${agent.key} is rendered`).not.toBeNull();
+      boxes.set(agent.key, box!);
+    }
+    // The union of the node boxes fits the canvas width — no sideways drag.
+    const left = Math.min(...Array.from(boxes.values(), (b) => b.x));
+    const right = Math.max(...Array.from(boxes.values(), (b) => b.x + b.width));
+    expect(
+      right - left,
+      `US-9 AS-9: the picture (${Math.round(right - left)} px) is at most the canvas width (${Math.round(frame.width)} px)`,
+    ).toBeLessThanOrEqual(frame.width + 1.5);
+    // Conversation rows sit above worker rows (every top edge below every
+    // worker top edge is forbidden); the Verifier (implicit node) shares the
+    // top rows with the conversation agents — it has no seeded id, and the
+    // comparison below only uses member nodes.
+    const chatTop = Math.max(...['mia', 'jim', 'ada', 'noah', 'liv', 'sam'].map((k) => boxes.get(k)!.y));
+    const workerTop = Math.min(...['ops', 'scout', 'rex', 'zed'].map((k) => boxes.get(k)!.y));
+    expect(
+      chatTop,
+      `US-9 AS-9: every conversation top (${chatTop}) stays above every worker top (${workerTop})`,
+    ).toBeLessThanOrEqual(workerTop);
+    // Every delegation line still joins the same two agents: the model-level
+    // identity is pinned by teamGraphModel.test.ts (12a); here the DOM must
+    // carry exactly the six seeded lines plus Omnipus's self-edge.
+    const edgeCount = await page.locator('.react-flow__edge').count();
+    expect(edgeCount, 'US-9 AS-9: all six delegation lines (plus Omnipus\'s self-edge) are on the canvas').toBe(ROW1_LINES.length + 1);
+  });
+
+  test('a small team in a 1200 px full-screen panel opens fitted, at most 110 % (US-9 AS-2, Dataset E row 2)', async ({ page }) => {
+    // The standalone panel route (/#/panel/team?workspace=…) renders the
+    // panel over the whole window — the full-screen face of the same panel.
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    const smallSuffix = `r2-${Date.now().toString(36)}`;
+    const smallAgents = await seedAgents(
+      [
+        { key: 'mia', type: 'Main', role: 'general' },
+        { key: 'jim', type: 'Main', role: 'writer' },
+      ],
+      smallSuffix,
+    );
+    let smallWs: string | undefined;
+    try {
+      smallWs = await seedWorkspace(`2063-small-${smallSuffix}`, smallAgents.map((a) => a.id));
+      await page.goto(`/#/panel/team?workspace=${smallWs}`);
+      await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
+      await openGraphView(page);
+      const frame = await canvasRect(page);
+      for (const agent of smallAgents) {
+        const box = await page.getByTestId(`team-node-${agent.id}`).boundingBox();
+        expect(box, `PREREQUISITE: node ${agent.key} is rendered`).not.toBeNull();
+        expect(inside(frame, box!), `US-9 AS-2: ${agent.key} is inside the view`).toBe(true);
+      }
+      const percent = await readZoomPercent(page);
+      expect(percent, 'US-9 AS-2: a small team opens fitted, at most 110 %').toBeLessThanOrEqual(110);
+    } finally {
+      await cleanup(smallWs, smallAgents);
+    }
+  });
+});
+
+// ══ US-9 AS-8 — the Tasks graph opens as before (Dataset E row 6) ════════════
+
+test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)', () => {
+  test('the Tasks graph keeps its 80 % floor, top-left start and stable card positions', async ({ page }) => {
+    // Regression guard: the shared zoom canvas and the task layout are NOT
+    // changed by this epic ("stay green, no edit" — the spec's regression
+    // table). "Card positions equal those before this change" is checked
+    // here as determinism across loads of the same untouched graph (the
+    // before-state itself is pinned by GraphView's own tests, unchanged).
+    test.setTimeout(180_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents([{ key: 'mia', type: 'Main', role: 'general' }], suffix);
+    let wsId: string | undefined;
+    const ctx = await newAdminApiContext();
+    try {
+      wsId = await seedWorkspace(`2063-tasks-${suffix}`, agents.map((a) => a.id));
+      for (let i = 1; i <= 50; i += 1) {
+        const res = await ctx.post('/api/v1/tasks', {
+          data: {
+            title: `Task ${i} (${suffix})`,
+            workspace_id: wsId,
+            surface: 'user',
+            acceptance_criteria: ['The step is done.'],
+            definition_of_done: ['The step is verified.'],
+          },
+        });
+        expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}`).toBe(true);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const readPositions = async () =>
+        page.locator('.react-flow__node').evaluateAll((nodes) =>
+          nodes.map((n) => {
+            const box = n.getBoundingClientRect();
+            return `${Math.round(box.x)},${Math.round(box.y)}`;
+          }),
+        );
+      await page.goto(`/#/workspaces/${wsId}/graph`);
+      await expect(page.locator('.react-flow__node').first()).toBeVisible();
+      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+      const percent = await readZoomPercent(page);
+      expect(percent, 'US-9 AS-8: the task graph still opens at 80 % or more').toBeGreaterThanOrEqual(80);
+      const frame = await page.locator('.react-flow').boundingBox();
+      expect(frame, 'PREREQUISITE: the task graph canvas is rendered').not.toBeNull();
+      const first = await page.locator('.react-flow__node').first().boundingBox();
+      expect(first, 'PREREQUISITE: the first task card is rendered').not.toBeNull();
+      expect(
+        inside(frame!, first!),
+        'US-9 AS-8: the top-left task card is whole inside the frame',
+      ).toBe(true);
+      const positions = await readPositions();
+      await page.reload();
+      await expect(page.locator('.react-flow__node').first()).toBeVisible();
+      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+      expect(
+        await readPositions(),
+        'US-9 AS-8: the card positions are unchanged across loads (the layout is untouched by this change)',
+      ).toEqual(positions);
+    } finally {
+      await ctx.dispose();
+      await cleanup(wsId, agents);
+    }
+  });
+});

@@ -18,6 +18,7 @@ import {
   removeMember,
   setEdgeDepth,
   teamEdgeId,
+  layoutTeamGraph,
   toggleEdgeMode,
   validateConnection,
   REJECTION_MESSAGE,
@@ -664,5 +665,121 @@ describe('editsEqual', () => {
 describe('DEFAULT_DEPTH_FALLBACK', () => {
   it('is the literal 10 — the shipped delegation-depth default', () => {
     expect(DEFAULT_DEPTH_FALLBACK).toBe(10)
+  })
+})
+
+// ── layoutTeamGraph — the #2061 layout wrap (rider #2061, US-9 AS-9, FR-035,
+// Dataset E row 7; CA-4: the wrap lives HERE, the Tasks graph keeps its own
+// layout) ─────────────────────────────────────────────────────────────────────
+//
+// Oracles, all from the spec (docs/internal/specs/team-list-2063-spec.md):
+//   • Machine-Verifiable "Layout wrap": when the Graph opens in a panel whose
+//     canvas is W px wide and the team's usual top-down picture would be wider
+//     than W at the opening zoom, the arranged picture's width × z (plus the
+//     fit padding) is ≤ W whenever one node (220 px × z) fits in W; every
+//     conversation-agent node's top edge is above every worker node's top
+//     edge; the set of lines (from, to) is unchanged. At unit level there is
+//     no zoom (jsdom has no layout — the rendered width×z check is the
+//     browser spec's Dataset E row 7 test), so the layout function itself is
+//     held to: arranged picture width ≤ the given width, kind order kept,
+//     same lines, and a picture that already fits (or no width given) keeps
+//     today's positions.
+//   • Edge Cases: "Layout wrap at the narrowest panel (320 px): one node per
+//     row."
+interface WrapNode { // not-wire-format: the layout call's node shape incl. the kind flags the wrap needs
+  id: string
+  isWorker?: boolean
+  isImplicit?: boolean
+}
+
+describe('layoutTeamGraph — the #2061 layout wrap to a given width', () => {
+  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with 6
+  // lines, plus the Verifier (implicit System node). The five named agents
+  // and their roles come from Dataset A.
+  const NODE_WIDTH = 220 // the wrap budget rule quotes "one node (220 px × z) fits in W"
+  function wrapNode(id: string, isWorker = false, isImplicit = false): WrapNode {
+    return { id, isWorker, isImplicit }
+  }
+  const TEAM: WrapNode[] = [
+    wrapNode('mia'), wrapNode('jim'), wrapNode('ada'), wrapNode('noah'), wrapNode('liv'), wrapNode('sam'),
+    wrapNode('ops', true), wrapNode('scout', true), wrapNode('rex', true), wrapNode('zed', true),
+    wrapNode('judge', false, true), // the Verifier rides with the agents you chat with
+  ]
+  const LINES: Array<{ from: string; to: string }> = [
+    { from: 'mia', to: 'jim' },
+    { from: 'mia', to: 'ops' },
+    { from: 'jim', to: 'scout' },
+    { from: 'ada', to: 'rex' },
+    { from: 'noah', to: 'zed' },
+    { from: 'liv', to: 'sam' },
+  ]
+
+  // #2063 RED: the `maxWidth` option does not exist until lane F lands CA-4 —
+  // the cast keeps typecheck green while the behaviour is missing and the
+  // tests below stay red for the reason the spec predicts.
+  function wrapLayout(
+    nodes: WrapNode[],
+    edges: Array<{ from: string; to: string }>,
+    maxWidth: number | undefined,
+  ): Record<string, { x: number; y: number }> {
+    const opts = (maxWidth === undefined ? {} : { maxWidth }) as unknown as Parameters<
+      typeof layoutTeamGraph
+    >[2]
+    return layoutTeamGraph(
+      nodes as unknown as Parameters<typeof layoutTeamGraph>[0],
+      edges,
+      opts,
+    )
+  }
+
+  function pictureWidth(positions: Record<string, { x: number; y: number }>, ids: string[]): number {
+    const xs = ids.map((id) => positions[id].x)
+    return Math.max(...xs) + NODE_WIDTH - Math.min(...xs)
+  }
+
+  it('arranges a wide team into rows no wider than the given width (Dataset E row 7)', () => {
+    // Today the top-down dagre layout lines the 7 roots (6 conversation + the
+    // Verifier) side by side ≈ 1970 px — far wider than a 400 px docked panel.
+    const positions = wrapLayout(TEAM, LINES, 400)
+    expect(pictureWidth(positions, TEAM.map((n) => n.id))).toBeLessThanOrEqual(400)
+  })
+
+  it('keeps every conversation agent and the Verifier above every worker (Dataset E row 7)', () => {
+    const positions = wrapLayout(TEAM, LINES, 400)
+    const conversationAndVerifier = TEAM.filter((n) => !n.isWorker).map((n) => n.id)
+    const workers = TEAM.filter((n) => n.isWorker).map((n) => n.id)
+    const lastTopRowY = Math.max(...conversationAndVerifier.map((id) => positions[id].y))
+    const firstWorkerRowY = Math.min(...workers.map((id) => positions[id].y))
+    expect(lastTopRowY).toBeLessThanOrEqual(firstWorkerRowY)
+  })
+
+  it('keeps every delegation line between the same two agents (positions cover the whole node set)', () => {
+    const positions = wrapLayout(TEAM, LINES, 400)
+    for (const node of TEAM) {
+      expect(positions[node.id], `node ${node.id} lost its position`).toBeDefined()
+    }
+    for (const line of LINES) {
+      expect(positions[line.from], `line source ${line.from} lost its position`).toBeDefined()
+      expect(positions[line.to], `line target ${line.to} lost its position`).toBeDefined()
+    }
+  })
+
+  it('wraps the narrowest panel (320 px) to one node per row (Edge Cases)', () => {
+    const positions = wrapLayout(TEAM, LINES, 320)
+    const ys = TEAM.map((n) => positions[n.id].y)
+    expect(new Set(ys).size, 'two nodes share a row although two 220 px nodes cannot fit 320 px').toBe(TEAM.length)
+  })
+
+  it('keeps the top-down arrangement when no width is given (CA-4: no width = today)', () => {
+    const positions = wrapLayout([{ id: 'mia' }, { id: 'jim' }], [{ from: 'mia', to: 'jim' }], undefined)
+    expect(positions.jim.y).toBeGreaterThan(positions.mia.y)
+  })
+
+  it('keeps today\'s positions when the picture already fits the width (FR-035)', () => {
+    const pair = [{ id: 'mia' }, { id: 'jim' }]
+    const edge = [{ from: 'mia', to: 'jim' }]
+    const withoutWidth = wrapLayout(pair, edge, undefined)
+    const fitsWithoutWrapping = wrapLayout(pair, edge, 2000)
+    expect(fitsWithoutWrapping).toEqual(withoutWidth)
   })
 })

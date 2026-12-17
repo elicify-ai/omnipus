@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native';
 
 /**
  * #904 — tool iteration limit, spec test-plan row 17
@@ -158,6 +159,9 @@ test.describe('#904 tool iteration limit', () => {
     );
     expect(def?.id, 'no default workspace').toBeTruthy();
     await page.goto(`/#/workspaces/${def!.id}/chat?panel=team`);
+    // #2063 (the one shared R2 step): the probe agent is a Main agent — open
+    // its list group; a collapsed group renders no cards.
+    await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
     await expect(page.getByTestId(`team-card-actions-${agentId}`)).toBeVisible({ timeout: 20_000 });
     await page.getByTestId(`team-card-actions-${agentId}`).click();
     await page.getByRole('button', { name: `Edit ${agentName}` }).click();
