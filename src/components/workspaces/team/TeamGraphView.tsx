@@ -19,7 +19,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { useUiStore } from '@/store/ui'
 import { useActiveWorkspace } from '../WorkspaceTabContainer'
-import { WorkspaceTeamGraph } from './WorkspaceTeamGraph'
+import { WorkspaceTeamGraph, teamGraphLayoutWidth } from './WorkspaceTeamGraph'
+import type { TeamMemberFilter } from './TeamListView'
 import { AddAgentPicker } from './AddAgentPicker'
 import {
   addEdge,
@@ -60,8 +61,11 @@ export function TeamGraphView({
   renderSaveStatus,
   onCreateWithOmnipus,
   workspaces,
+  filter,
 }: {
   renderSaveStatus: (state: GraphSaveStatus) => React.ReactNode
+  /** #2063 US-7: the Team panel's shared search and Kind, faded on the canvas. */
+  filter?: TeamMemberFilter
   /** FR-103: the Create-with-Omnipus choice offered from the graph's picker. */
   onCreateWithOmnipus?: () => void
   /** Every workspace, for the picker's "Not in any workspace" mark. */
@@ -406,10 +410,22 @@ export function TeamGraphView({
 
   const memberIds = useMemo(() => new Set(editState?.members ?? []), [editState])
 
+  // #2061 layout wrap (FR-035): the canvas width is measured once, when the
+  // canvas frame first mounts and before the canvas renders, so the picture
+  // React Flow first fits is already arranged to the panel. It is not
+  // re-measured: resizing the panel never re-arranges nodes under the
+  // person's eyes; a team change re-lays out with the same width.
+  // null = not measured yet; 0 = no usable width (then no wrap).
+  const [canvasWidth, setCanvasWidth] = useState<number | null>(null)
+  const measureCanvasFrame = useCallback((frame: HTMLDivElement | null) => {
+    if (!frame) return
+    setCanvasWidth((measured) => measured ?? frame.clientWidth)
+  }, [])
+
   const graph = useMemo(() => {
     if (!editState) return { nodes: [], edges: [], defaultDepth: DEFAULT_DEPTH_FALLBACK }
-    return buildTeamGraphModel(editState, agents)
-  }, [editState, agents])
+    return buildTeamGraphModel(editState, agents, { maxWidth: teamGraphLayoutWidth(canvasWidth ?? 0) })
+  }, [editState, agents, canvasWidth])
 
   // Edgeless, non-core members are queued for the next autosave rather than
   // permanently unpersisted (D7 fix): saveFn's core_team PUT writes the FULL
@@ -513,7 +529,8 @@ export function TeamGraphView({
       {/* Graph toolbar: the one gesture cue and the delegation save status.
           The Team title and the Add agent control live in WorkspaceTeamTab. */}
       <div className="flex items-center gap-[var(--space-2-5)] border-b border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-3)] py-[var(--space-1)]">
-        <p className="min-w-0 flex-1 truncate text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        {/* #2061 AS-7: the hint wraps at every panel width, never cut with "…". */}
+        <p className="min-w-0 flex-1 wrap-anywhere text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
           Drag the gold dot to delegate · click an edge to tune modes &amp; depth
         </p>
         {renderSaveStatus({ status: saveStatus, error: saveError ?? undefined, lastSavedAt })}
@@ -579,20 +596,25 @@ export function TeamGraphView({
             <AddAgentPicker agents={agents} memberIds={memberIds} workspaces={workspaces} onAdd={handleAddMember} onCreateWithOmnipus={onCreateWithOmnipus} />
           </div>
         ) : (
-          <WorkspaceTeamGraph
-            nodes={graph.nodes}
-            edges={graph.edges}
-            workerIds={workerIds}
-            editState={editState as TeamEditState}
-            defaultDepth={graph.defaultDepth}
-            onConnect={handleConnect}
-            onToggleMode={handleToggleMode}
-            onSetDepth={handleSetDepth}
-            onDeleteEdge={handleDeleteEdge}
-            onRemoveMember={handleRemoveMember}
-            onRejectConnection={handleRejectConnection}
-            onOpenAgent={handleOpenAgent}
-          />
+          <div ref={measureCanvasFrame} className="h-full w-full">
+            {canvasWidth !== null && (
+              <WorkspaceTeamGraph
+                filter={filter}
+                nodes={graph.nodes}
+                edges={graph.edges}
+                workerIds={workerIds}
+                editState={editState as TeamEditState}
+                defaultDepth={graph.defaultDepth}
+                onConnect={handleConnect}
+                onToggleMode={handleToggleMode}
+                onSetDepth={handleSetDepth}
+                onDeleteEdge={handleDeleteEdge}
+                onRemoveMember={handleRemoveMember}
+                onRejectConnection={handleRejectConnection}
+                onOpenAgent={handleOpenAgent}
+              />
+            )}
+          </div>
         )}
       </div>
 
