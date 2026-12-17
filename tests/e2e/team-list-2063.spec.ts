@@ -1001,6 +1001,16 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
       `FR-032a (${where}): elementFromPoint at the zoom control's centre must hit it (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
     ).toBe(true);
     expect(inside(sample.canvas, sample.minimap), `FR-032a (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
+    // Round 10 (CHECK r8 F4): FR-032a — "its height keeps today's 3:4
+    // shape". The width rows alone would accept a 1 px strip of the right
+    // width, so the height is asserted against the drawn width itself,
+    // live from the page (tolerance 1 CSS px, lead round-10 brief). Every
+    // drawn row goes through this shown branch, so the shape holds at the
+    // cap row, row 6 and row 8 alike.
+    expect(
+      Math.abs(sample.minimap.height - sample.minimap.width * 0.75),
+      `FR-032a (${where}): the drawn mini-map keeps its 3:4 shape — height ${sample.minimap.height.toFixed(1)} vs width × 3/4 = ${(sample.minimap.width * 0.75).toFixed(1)} (within 1 px)`,
+    ).toBeLessThanOrEqual(1);
     return { hidden: false, sample };
   }
 
@@ -1076,6 +1086,64 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
       page.locator('.react-flow__minimap'),
       `Dataset E row 7 (${where}): no mini-map is drawn at or below the 132 px floor`,
     ).toHaveCount(0);
+    // Round 10 (CHECK r8 F5): FR-032a — "no mini-map is drawn; Fit and
+    // dragging still work". The row previously went straight to Fit, so a
+    // product that disabled panning exactly while the map is hidden would
+    // pass. On THIS measured below-floor layout, before Fit: find a node
+    // wholly outside the view, drag the empty canvas and assert it is now
+    // in view. (The kept 400 px drag row requires a SHOWN mini-map, so it
+    // cannot cover the hidden state.)
+    const dragFrame = await canvasRect(page);
+    const dragBoxes = await Promise.all(
+      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
+    );
+    expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
+    const outside = dragBoxes
+      .map((b, i) => ({ b: b!, i }))
+      .filter(({ b }) => b.y + b.height <= dragFrame.y || b.y >= dragFrame.y + dragFrame.height);
+    expect(
+      outside.length,
+      `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view below the floor (saw ${outside.length})`,
+    ).toBeGreaterThanOrEqual(1);
+    const target = outside[0]!;
+    const belowBy = target.b.y + target.b.height - (dragFrame.y + dragFrame.height);
+    const aboveBy = dragFrame.y - target.b.y;
+    // Empty-canvas drag start: sample known-clear spots and require the hit
+    // to be the pane itself — a drag begun on a node would move the node,
+    // not the viewport. No mini-map exists at the floor, but the zoom
+    // control still sits bottom-right, so the candidates hug the left edge.
+    const candidates = [
+      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
+      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
+      { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
+    ];
+    let start: { x: number; y: number } | null = null;
+    for (const point of candidates) {
+      const onPane = await page.evaluate(
+        ({ x, y }) => {
+          const el = document.elementFromPoint(x, y);
+          return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
+        },
+        point,
+      );
+      if (onPane) {
+        start = point;
+        break;
+      }
+    }
+    expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
+    const dragUp = belowBy > 0 ? Math.ceil(belowBy) + 40 : 0;
+    const dragDown = dragUp === 0 ? Math.ceil(aboveBy) + 40 : 0;
+    await page.mouse.move(start!.x, start!.y);
+    await page.mouse.down();
+    await page.mouse.move(start!.x, start!.y - dragUp + dragDown, { steps: 12 });
+    await page.mouse.up();
+    const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
+    expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
+    expect(
+      inside(dragFrame, dragged!),
+      `FR-032a (row 7, ${where}): DRAGGING still works with the mini-map hidden — ${agents[target.i]!.key}, which sat wholly outside the view, is whole inside it after dragging the empty canvas`,
+    ).toBe(true);
     // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
     await page.getByTestId('zoomable-view-percent').click();
     await page.getByTestId('zoomable-view-menu-fit').click();
@@ -1207,7 +1275,8 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
 
       // A search the node does not match (the tester's H9 precondition).
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mia');
-      expect(await opacityOf(mia!.id), 'PREREQUISITE: the matching node is at full strength — the search filters').toBe(1);
+      const miaStart = await opacityOf(mia!.id);
+      expect(miaStart, 'PREREQUISITE: the matching node is at full strength — the search filters').toBe(1);
       // Settle the 150 ms fade, then pin the starting state: both
       // non-matching nodes sit at the SAME faded opacity (US-7 AS-2/3).
       await expect
@@ -1215,9 +1284,22 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
       await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
-      expect(await opacityOf(jim!.id), 'PREREQUISITE: both non-matching nodes start faded at the same opacity').toBe(
-        await opacityOf(ops!.id),
-      );
+      const jimStart = await opacityOf(jim!.id);
+      const opsStart = await opacityOf(ops!.id);
+      // Round 10 (CHECK r9 F1): the peer is the live reference for the final
+      // equality, so its validity is ESTABLISHED from the page instead of
+      // assumed from the flag — the reference must be really faded (below
+      // the matching node's opacity; the fade band is 0.30–0.50), otherwise
+      // an "everything at full strength" failure would compare 1 to 1 and
+      // pass. Checked here at the start and again after the interaction.
+      expect(
+        opsStart,
+        `PREREQUISITE (${mode}): the peer reference is really faded — below the matching node's opacity (read ${opsStart} vs matching ${miaStart})`,
+      ).toBeLessThan(miaStart);
+      expect(
+        Math.abs(jimStart - opsStart),
+        `PREREQUISITE (${mode}): the source starts equal to the peer within 0.01 (read ${jimStart} vs ${opsStart})`,
+      ).toBeLessThanOrEqual(0.01);
 
       // Open the node's Delegate… picker ("Delegate to…").
       const trigger = page.getByTestId(`team-node-delegate-${jim!.id}`);
@@ -1237,13 +1319,24 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       } else {
         const menuItems = page.getByRole('menuitem');
         await expect(menuItems.first()).toBeFocused();
-        const index = await menuItems.evaluateAll(
-          (els, wanted: string) => els.findIndex((el) => el.getAttribute('data-testid') === wanted),
-          targetId,
+        // Round 10 (CHECK r9 W1): the target must not be the first item and
+        // the highlight must demonstrably MOVE with the arrow keys before
+        // Enter — with a first-item target the loop would press zero arrows
+        // and the test would be a plain-Enter journey. Choose the LAST
+        // item: its index is at least 1 whenever the menu lists two or
+        // more candidates (the prerequisite below pins that).
+        const ids = await menuItems.evaluateAll((els) =>
+          els.map((el) => el.getAttribute('data-testid')),
         );
-        expect(index, 'PREREQUISITE: the picker lists the target among its items').toBeGreaterThanOrEqual(0);
-        for (let step = 0; step < index; step += 1) await page.keyboard.press('ArrowDown');
-        await expect(targetItem).toBeFocused();
+        expect(
+          ids.length,
+          `PREREQUISITE (${mode}): the picker lists at least two candidates so the keyboard path can move (saw ${ids.length})`,
+        ).toBeGreaterThanOrEqual(2);
+        const lastId = ids[ids.length - 1]!;
+        expect(lastId, `PREREQUISITE (${mode}): every menu item carries its test id`).not.toBeNull();
+        for (let step = 0; step < ids.length - 1; step += 1) await page.keyboard.press('ArrowDown');
+        await expect(page.getByTestId(lastId)).toBeFocused();
+        await expect(menuItems.first(), `US-7 AS-6 (${mode}): the highlighted item changed with the arrow keys before Enter`).not.toBeFocused();
         await page.keyboard.press('Enter');
       }
 
@@ -1267,12 +1360,27 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
+      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
       const jimAfter = await opacityOf(jim!.id);
       const opsAfter = await opacityOf(ops!.id);
+      const miaAfter = await opacityOf(mia!.id);
+      // Round 10 (CHECK r9 F1): re-validate the reference AFTER the
+      // interaction too — a common-mode failure that lifts BOTH faded nodes
+      // to full strength makes |source − peer| = 0 while neither node looks
+      // faded, and the validator's instrument control shows the untouched
+      // peer stays at 0.35 while the source sticks at 1 on the buggy build.
       expect(
-        jimAfter,
-        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its faded peer's (read ${jimAfter} vs ${opsAfter}; the peer is the live reference, no constant)`,
-      ).toBe(opsAfter);
+        miaAfter,
+        `US-7 AS-7 (${mode}): the matching node is still at full strength at the end (read ${miaAfter})`,
+      ).toBe(1);
+      expect(
+        opsAfter,
+        `US-7 AS-7 (${mode}): the peer reference is still really faded — below the matching node's opacity (read ${opsAfter} vs matching ${miaAfter})`,
+      ).toBeLessThan(miaAfter);
+      expect(
+        Math.abs(jimAfter - opsAfter),
+        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its validated faded peer's within 0.01 (read ${jimAfter} vs ${opsAfter}; peer below matching, both page reads, no constant)`,
+      ).toBeLessThanOrEqual(0.01);
     } finally {
       await cleanup(wsId, agents);
     }
@@ -1287,12 +1395,14 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
   });
 
   test('a target chosen with ARROW KEYS + ENTER does not leave the faded node at full strength', async ({ page }) => {
-    // The keyboard target-choice is the tester's H9 untried path; the same
-    // oracle applies — after Enter selects the item, the node must return to
-    // its faded look once pointer and focus have left (AS-7). Static red
-    // reason: the keyboard open-and-cancel flow already holds (H9), so the
-    // candidate regression is the selection itself; judged red→green at the
-    // cut CI.
+    // Round 10: the validator's STEP 2 addendum (REPORT-1.md, "Fresh
+    // keyboard path — selected target, not open/cancel") reproduced F-1 on
+    // b6431d36b9 with a KEYBOARD-selected target too — Tab to Delegate,
+    // Enter, End/Enter selected Researcher, the editor was closed with
+    // Escape, and the source stayed at opacity 1 at 19:00:44.886Z while the
+    // untouched peer sat at 0.35, with no post-close revisit of the source.
+    // So this variant must fail on that build as well; the same peer-vs-
+    // matching oracle applies after pointer and focus have left (AS-7).
     test.setTimeout(120_000);
     await runDelegateFadeScenario(page, 'keyboard');
   });
