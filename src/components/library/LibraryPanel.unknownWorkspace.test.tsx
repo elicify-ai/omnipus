@@ -906,4 +906,230 @@ describe('LibraryPanel — a link clicked before the workspace list loads waits 
       process.off('unhandledRejection', onUnhandled)
     }
   })
+
+  // ROWS W-9 and W-9b — added 16 Dec 2026, test author GLM. Close CHECK
+  // delta 3 OPEN-1 (reviews-teamc-2082/check-delta3-grok-2082-2026-12-16.md
+  // §6/§7): the re-arm call at the END of openLibraryAtNow
+  // (openLibraryAt.ts::holdForNextListRequest after the re-open) is what
+  // records the SECOND click of a failed-list link — the first click's
+  // registration (showListFailureFor's) is dropped by stillWanted once the
+  // second click bumps latestLinkClick, so deleting only that trailing call
+  // left all 16 rows green (check log
+  // check-grok-delta3-16-mutant-line203-shown-failed-rewait-removed, exit 0)
+  // and Retry after that second click had nothing left to wait on.
+  // Oracles (rulings and spec, never the code's output):
+  //   - ruling A (msg 1582819981731696701): Retry re-runs the wait, then the
+  //     normal rule; while it runs only the banner shows — no workspace's
+  //     content or name (founder 4 Dec: never an all-workspaces view);
+  //   - CA 20:08Z (msg 1582851209914753037): the already-failed click obeys
+  //     the same ruling A;
+  //   - CA 21:53Z (msg 1582878291151552634): ONE rule for every link —
+  //     "Retry switches once the list answers", so a KNOWN id switches when
+  //     the retried request resolves (W-9);
+  //   - US-7 AS-1/AS-2/AS-6 (spec lines 184/185/189): no switch; the
+  //     not-found sentence exactly once; a failed/unloaded list is never
+  //     "does not exist" (W-9b);
+  //   - CA 21:16Z (msg 1582868884711800843): for the unknown id the screen
+  //     is the same with or without the re-wait, so the counter
+  //     (panelIntentRevision, W-3e's technique) is what must die on the
+  //     re-arm's removal — the held-state assertions pin ruling A's
+  //     user-facing half and pass under that mutant, by the ruling's own
+  //     split. The second click also opens the link's address again, which
+  //     store/ui.ts::openPanel makes observable as a panelIntentRevision
+  //     bump on every open (delta 3 §6: W-8 never read it).
+  it('W-9: with the list already failed, the SECOND click of the same link re-arms the wait: when the held Retry request resolves, the known workspace switches', async () => {
+    // Files in two workspaces, so any workspace listing would be visible
+    // (ruling A condition 1: while the hold lasts, no workspace's content).
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) =>
+      workspaceId === 'ws-1' ? [fileEntry('website-only.md')] : [fileEntry('marketing-only.md')],
+    )
+    const { container } = renderFreshDockedLibrary()
+    // Positive control: the active workspace's file is listed before the failure.
+    await waitFor(() => expect(screen.getByText('website-only.md')).toBeInTheDocument())
+
+    // The list fails BEFORE any click (retry:false, as W-7/W-8: at click
+    // time nothing is in flight and the link is judged immediately).
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    // No unhandled rejection may escape the clicks, the Retry press or the
+    // resolve (W-7/W-8's listener shape; vitest's own run summary is the
+    // second net).
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      // First click on the KNOWN id's link: the Library opens on the link's
+      // address — banner only (W-8's first-click end state).
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+      })
+      await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+      const revisionAfterFirstClick = freshUi.getState().panelIntentRevision
+
+      // THE SAME link clicked a second time, while the banner still shows.
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-2', path: 'notes/plan.md' })
+      })
+      // The click still switches nothing (W-8's rule)…
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      // …it opens the link's address again: the panel intent moves
+      // (store/ui.ts::openPanel bumps on every open). A second click that
+      // did not re-open would leave it unmoved (delta 3 §6's second gap)…
+      expect(freshUi.getState().panelIntentRevision).toBeGreaterThan(revisionAfterFirstClick)
+      // …and the banner state is W-8's end state again: the error with Retry
+      // still the only thing shown, no sentence, no content or name of
+      // either workspace (no new list request has started yet).
+      expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+
+      // The RETRIED request is held open, so the re-armed wait is visible.
+      let resolveRetry: ((list: Workspace[]) => void) | undefined
+      vi.mocked(freshApi.fetchWorkspaces).mockImplementation(
+        () => new Promise<Workspace[]>((resolve) => { resolveRetry = resolve }),
+      )
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+      })
+      // The Retry press really started the request this row holds (its
+      // resolve is what the re-armed wait must be waiting on).
+      expect(resolveRetry).toBeDefined()
+
+      // While the retried request runs, the re-armed link applies nothing
+      // (ruling A's held conditions, W-3e's sanctioned hold set): no switch,
+      // no not-found sentence (US-7 AS-6 — the list is not loaded while it
+      // retries), no content or name of either workspace. The list's own
+      // mid-retry loading state is US-6 AS-4 territory (already pinned by
+      // LibraryPanel.resolution.test.tsx); this row pins only what the HOLD
+      // must keep off the screen.
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+
+      // The held request resolves WITH ws-2 in the list: the normal rule —
+      // the known id switches (CA 21:53Z: "Retry switches once the list
+      // answers"). THE RE-ARM'S KILLER: on a head without the second-click
+      // re-arm, the second click registered nothing, the resolution applies
+      // nothing and ws-1 stays active — this is where that mutant dies.
+      await act(async () => {
+        if (!resolveRetry) throw new Error('the retried workspace-list request never started')
+        resolveRetry([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+      })
+      await waitFor(() => expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-2'))
+      // …and the Library shows it: the crumb names the switched workspace.
+      await waitFor(() => expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Marketing'))
+      // A known id is never shown as "does not exist" (US-7 AS-2's negative).
+      expect(sentenceCount(container, 'This link points to workspace ws-2, which does not exist.')).toBe(0)
+      // No unhandled rejection escaped any step.
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('W-9b: the same re-arm for an unknown id: the held Retry request resolving without it shows the not-found sentence exactly once and re-runs the judgement', async () => {
+    // Files in two workspaces, so any workspace listing would be visible
+    // (ruling A condition 1), as W-9.
+    vi.mocked(freshApi.fetchLibraryEntries).mockImplementation(async (workspaceId: string) =>
+      workspaceId === 'ws-1' ? [fileEntry('website-only.md')] : [fileEntry('marketing-only.md')],
+    )
+    const { container } = renderFreshDockedLibrary()
+    // Positive control: the active workspace's file is listed before the failure.
+    await waitFor(() => expect(screen.getByText('website-only.md')).toBeInTheDocument())
+
+    // The list fails BEFORE any click (retry:false, as W-7/W-8).
+    await act(async () => {
+      rejectList(new Error('workspace list request failed'))
+    })
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      // First click on the UNKNOWN id's link: banner only (W-8's first click).
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+      })
+      await waitFor(() => expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument())
+      const revisionAfterFirstClick = freshUi.getState().panelIntentRevision
+
+      // THE SAME link clicked a second time: switches nothing, opens the
+      // address again (the intent bump observable, as W-9), and the banner
+      // state is W-8's end state again — no sentence, no content or name.
+      await act(async () => {
+        freshOpenLibraryAt({ workspaceId: 'ws-ghost', path: 'x.md' })
+      })
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      expect(freshUi.getState().panelIntentRevision).toBeGreaterThan(revisionAfterFirstClick)
+      expect(screen.getByTestId('library-workspaces-error')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+      expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+
+      // The RETRIED request is held open (W-3c/W-3e's technique).
+      let resolveRetry: ((list: Workspace[]) => void) | undefined
+      vi.mocked(freshApi.fetchWorkspaces).mockImplementation(
+        () => new Promise<Workspace[]>((resolve) => { resolveRetry = resolve }),
+      )
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+      })
+      // The Retry press really started the request this row holds.
+      expect(resolveRetry).toBeDefined()
+
+      // While held, the re-armed link applies nothing (ruling A's held
+      // conditions, W-3e's sanctioned hold set): no switch, no sentence, no
+      // content or name of either workspace. The list's own mid-retry
+      // loading state is US-6 AS-4 territory (already pinned by
+      // LibraryPanel.resolution.test.tsx); this row pins only what the HOLD
+      // must keep off the screen.
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      expect(sentenceCount(container, 'This link points to workspace ws-ghost, which does not exist.')).toBe(0)
+      expect(container.textContent).not.toContain('website-only.md')
+      expect(container.textContent).not.toContain('marketing-only.md')
+      expect(screen.queryByTestId('library-crumb-workspace')).toBeNull()
+      expect(container.textContent).not.toContain('Website API')
+      expect(container.textContent).not.toContain('Marketing')
+      const revisionBeforeResolution = freshUi.getState().panelIntentRevision
+
+      // The held request resolves WITHOUT the ghost: the normal rule
+      // (US-7 AS-2) — the not-found sentence exactly once…
+      await act(async () => {
+        if (!resolveRetry) throw new Error('the retried workspace-list request never started')
+        resolveRetry([wsRow('ws-1', 'Website API'), wsRow('ws-2', 'Marketing')])
+      })
+      const sentence = 'This link points to workspace ws-ghost, which does not exist.'
+      await waitFor(() => expect(sentenceCount(container, sentence)).toBe(1))
+      // …no switch (US-7 AS-1), the list error gone…
+      expect(freshWorkspaces.getState().activeWorkspaceId).toBe('ws-1')
+      expect(screen.queryByTestId('library-workspaces-error')).toBeNull()
+      // …and the judgement RE-RAN on the retried request (ruling A condition
+      // 2): the re-run re-opens the link's address and the intent moves.
+      // For the unknown id the sentence alone cannot prove the re-arm (the
+      // explorer names the id by itself once the list loads — the W-3d
+      // limit), so per CA 21:16Z the counter is what dies on the re-arm's
+      // removal: without the second-click re-arm the link was dropped at the
+      // second click, nothing re-opened it, and the intent never moves.
+      expect(freshUi.getState().panelIntentRevision).toBeGreaterThan(revisionBeforeResolution)
+      // No unhandled rejection escaped any step.
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })
