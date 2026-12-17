@@ -464,8 +464,14 @@ func (t *PlanCreateTool) Execute(ctx context.Context, args map[string]any) *Tool
 	// #2181 B4 / FR-020: a helper's plan names the ROOT person chat's own
 	// reply address, never the helper's session view; a helper chain with no
 	// person chat (a scheduled root) names none.
+	// The plan also names the SESSION of that conversation (#2181 B4 P2):
+	// a web chat's SourceChatID is its connection id, so the members'
+	// approval routing reads this instead, exactly as a task reads its
+	// OriginSessionID.
+	p.OriginSessionID = strings.TrimSpace(ToolTranscriptSessionID(ctx))
 	if carry, ok := toolChatOriginCarry(ctx); ok {
 		p.SourceChannel, p.SourceChatID = carry.channel, carry.chatID
+		p.OriginSessionID = carry.sessionID
 	}
 
 	if err := t.store.Create(p); err != nil {
