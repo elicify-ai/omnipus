@@ -649,9 +649,16 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
       agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
     );
     expect(boxes.every((b) => b !== null), 'PREREQUISITE: every member node is rendered').toBe(true);
-    const first = boxes
-      .map((b, i) => ({ b: b!, i }))
-      .sort((p, q) => p.b.y - q.b.y || p.b.x - q.b.x)[0]!;
+    const picked = boxes.map((b, i) => ({ b: b!, i }));
+    // Round 7 (CHECK-gpt F3): the round-4 smallest-(x+y) pick is KEPT — the
+    // top-most pick alone misses a left-shifted node whose y fits the frame.
+    // Both picks must be whole inside the frame.
+    const topLeftXY = [...picked].sort((p, q) => p.b.x + p.b.y - (q.b.x + q.b.y))[0]!;
+    expect(
+      inside(frame, topLeftXY.b),
+      `US-9 AS-3: the smallest-(x+y) node (${agents[topLeftXY.i]!.key}) is whole inside the canvas frame`,
+    ).toBe(true);
+    const first = [...picked].sort((p, q) => p.b.y - q.b.y || p.b.x - q.b.x)[0]!;
     expect(
       inside(frame, first.b),
       `US-9 AS-3: the first node (${agents[first.i]!.key}) is whole inside the canvas frame (node y ${first.b.y.toFixed(1)}..${(first.b.y + first.b.height).toFixed(1)} vs frame y ${frame.y.toFixed(1)}..${(frame.y + frame.height).toFixed(1)})`,
@@ -849,101 +856,227 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     }
   });
 
-  // ── Round 6, item 2 — mini-map vs zoom pill (CA 17:08Z, option A) ────────
-  // The rule: the mini-map takes the room left (canvas width − the zoom
-  // pill's measured width − gap); at least the product's minimum → drawn at
-  // that width WITHOUT overlapping the pill; below it → not drawn. Nothing
-  // is copied from product code: the boundary is MEASURED by bisection over
-  // the docked-panel width at runtime. Today's build draws the mini-map at
-  // EVERY width (V-H10-ten-geometry.json: a 200×150 mini-map intersecting
-  // the 49 px zoom pill; elementFromPoint at the pill centre hits the
-  // mini-map svg, inside_zoom_button false), so these rows fail loudly
-  // until option A ships.
+  // ── Round 7 — mini-map vs zoom pill, the option-A oracle rewritten ──────
+  // CHECK-gpt F1/F2/W1 on cd7c3ab84a, all accepted (lead 17:58Z). The rule:
+  // the mini-map takes the room left (canvas.right − pill.right − gap); at
+  // least the product's minimum → drawn at that width, clear of the pill;
+  // below it → not drawn. Nothing comes from product code: the boundary,
+  // the gap and the minimum are MEASURED at runtime.
+  //   F1: no error is swallowed — presence is read with count() once the
+  //       panel is ready and asserted with toHaveCount(0)/toBeVisible; any
+  //       other failure fails the test.
+  //   W1: the dock-width override is installed once per page; every probe
+  //       asserts the measured canvas width before anything reads boxes.
+  //   F2: the drawn width must equal min(widest drawn, room left) within
+  //       2 px, the pill→mini-map gap must be identical (within 2 px) at
+  //       every shown probe, and the minimum is the smallest drawn width
+  //       observed; below it the room must be smaller than that minimum.
   const PANEL_MIN = 320; // Dataset C row 1: the panel minimum (spec, not code)
-  let minimapCrossing: number | undefined;
+  interface Box { x: number; y: number; width: number; height: number }
+  interface MiniMapSample { where: string; canvas: Box; pill: Box; minimap: Box }
+  let optionAGap: number | undefined;
+  let optionAMinDrawn: number | undefined;
+  let hiddenLayout: { where: string; dock: number | null } | undefined;
+
+  async function installDockOverride(page: Page): Promise<void> {
+    // W1: ONE init script per page — later probes only write the width into
+    // sessionStorage, they never install another script (whose evaluation
+    // order Playwright does not define across scripts).
+    await page.addInitScript(() => {
+      const original = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (this: Storage, key: string) {
+        if (typeof key === 'string' && key.startsWith('panel-width:')) {
+          const w = sessionStorage.getItem('dock-width');
+          if (w !== null) return w;
+        }
+        return original.call(this, key);
+      };
+    });
+    await openTeamPanel(page, wsId!); // first boot gives sessionStorage an origin
+  }
 
   async function openAtDock(page: Page, dock: number): Promise<void> {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await dockPanelAt(page, dock);
+    await page.evaluate((w) => sessionStorage.setItem('dock-width', String(w)), dock);
     await page.reload();
     await openTeamPanel(page, wsId!);
     await openGraphView(page);
   }
 
-  async function minimapShown(page: Page): Promise<boolean> {
-    try {
-      await page.locator('.react-flow__minimap').waitFor({ state: 'attached', timeout: 2_000 });
-      return true;
-    } catch {
-      return false;
-    }
+  async function openPhoneLayout(page: Page): Promise<void> {
+    // Dataset C row 5: at a 390x844 phone the panel takes the full row.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => sessionStorage.removeItem('dock-width'));
+    await page.reload();
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
   }
 
-  async function findMinimapCrossing(page: Page): Promise<number> {
-    await openAtDock(page, 520);
-    expect(await minimapShown(page), 'PREREQUISITE: the mini-map shows on a wide canvas (520 px dock)').toBe(true);
-    await openAtDock(page, PANEL_MIN);
-    // Shown even at the panel minimum ⇒ no below-minimum width exists in the
-    // dockable range, so the two option-A rows cannot be placed: fail and
-    // say so (today it fails this way — the mini-map is drawn everywhere).
+  // One probe: assert the measured canvas width (W1), then read presence
+  // without swallowing anything (F1) and measure the three boxes when shown.
+  async function probeAt(
+    page: Page,
+    where: string,
+    dock: number | null,
+    widestCanvasSoFar: number,
+  ): Promise<{ hidden: boolean; sample: MiniMapSample | null }> {
+    const canvas = await canvasRect(page);
+    const probeWidth = dock ?? 390;
     expect(
-      await minimapShown(page),
-      'option A: a width below the mini-map minimum must exist between the panel minimum and the crossing for these rows to be placeable — the mini-map is drawn at every dockable width (today it overlaps the zoom pill, V-H10-ten-geometry.json)',
-    ).toBe(false);
-    let lo = PANEL_MIN; // hidden
-    let hi = 520; // shown
-    while (hi - lo > 1) {
-      const mid = Math.floor((lo + hi) / 2);
-      await openAtDock(page, mid);
-      if (await minimapShown(page)) hi = mid;
-      else lo = mid;
-    }
-    return hi; // the smallest docked width whose canvas still shows the mini-map
-  }
-
-  test('the mini-map is drawn just above its minimum width and stays clear of the zoom pill (CA 17:08Z option A)', async ({ page }) => {
-    test.setTimeout(300_000);
-    minimapCrossing = await findMinimapCrossing(page);
-    const dock = minimapCrossing + 2;
-    await openAtDock(page, dock);
+      canvas.width,
+      `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
+    ).toBeLessThanOrEqual(probeWidth);
+    expect(
+      canvas.width,
+      `PREREQUISITE (${where}): the canvas never widens as the layout narrows (${Math.round(canvas.width)} px after ${Math.round(widestCanvasSoFar)} px)`,
+    ).toBeLessThanOrEqual(widestCanvasSoFar);
     const minimap = page.locator('.react-flow__minimap');
-    await expect(minimap, `option A: at ${dock} px dock (crossing ${minimapCrossing}) the mini-map is drawn`).toBeVisible();
-    const mmBox = await minimap.boundingBox();
-    const pillBox = await page.getByTestId('zoomable-view-percent').boundingBox();
-    expect(mmBox, 'PREREQUISITE: the mini-map box is measured').not.toBeNull();
-    expect(pillBox, 'PREREQUISITE: the zoom pill box is measured').not.toBeNull();
+    const count = await minimap.count();
+    if (count === 0) {
+      await expect(minimap, `PREREQUISITE (${where}): the mini-map is absent`).toHaveCount(0);
+      return { hidden: true, sample: null };
+    }
+    await expect(minimap, `PREREQUISITE (${where}): the mini-map is visible`).toBeVisible();
+    const mm = await minimap.boundingBox();
+    const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
+    expect(mm, `PREREQUISITE (${where}): the mini-map box is measured`).not.toBeNull();
+    expect(pill, `PREREQUISITE (${where}): the zoom pill box is measured`).not.toBeNull();
+    const sample: MiniMapSample = { where, canvas, pill: pill!, minimap: mm! };
+    // Shown ⇒ clear of the pill, the pill centre is reachable, and the
+    // mini-map sits inside the canvas — live checks at the probe's layout.
     const overlap =
-      mmBox!.x < pillBox!.x + pillBox!.width &&
-      pillBox!.x < mmBox!.x + mmBox!.width &&
-      mmBox!.y < pillBox!.y + pillBox!.height &&
-      pillBox!.y < mmBox!.y + mmBox!.height;
-    expect(
-      overlap,
-      `option A: the mini-map and the zoom pill must not overlap (mini-map ${JSON.stringify(mmBox)}, pill ${JSON.stringify(pillBox)})`,
-    ).toBe(false);
+      sample.minimap.x < sample.pill.x + sample.pill.width &&
+      sample.pill.x < sample.minimap.x + sample.minimap.width &&
+      sample.minimap.y < sample.pill.y + sample.pill.height &&
+      sample.pill.y < sample.minimap.y + sample.minimap.height;
+    expect(overlap, `option A (${where}): the mini-map and the zoom pill must not overlap`).toBe(false);
     const centreHit = await page.evaluate(
       ({ x, y }) => {
         const el = document.elementFromPoint(x, y);
-        const pill = document.querySelector('[data-testid="zoomable-view-percent"]');
-        return el !== null && pill !== null && (el === pill || pill.contains(el));
+        const pillEl = document.querySelector('[data-testid="zoomable-view-percent"]');
+        return el !== null && pillEl !== null && (el === pillEl || pillEl.contains(el));
       },
-      { x: pillBox!.x + pillBox!.width / 2, y: pillBox!.y + pillBox!.height / 2 },
+      { x: sample.pill.x + sample.pill.width / 2, y: sample.pill.y + sample.pill.height / 2 },
     );
     expect(
       centreHit,
-      'option A: elementFromPoint at the zoom pill centre must hit the pill (on today’s build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)',
+      `option A (${where}): elementFromPoint at the zoom pill centre must hit the pill (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
     ).toBe(true);
+    expect(inside(sample.canvas, sample.minimap), `option A (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
+    return { hidden: false, sample };
+  }
+
+  test('the mini-map takes the room left: it shrinks with the canvas and stays clear of the zoom pill (CA 17:08Z option A)', async ({ page }) => {
+    test.setTimeout(300_000);
+    await installDockOverride(page);
+    const shown: MiniMapSample[] = [];
+    await openAtDock(page, 520);
+    let probe = await probeAt(page, 'docked 520 (wide)', 520, Number.POSITIVE_INFINITY);
+    expect(probe.hidden, 'PREREQUISITE: the mini-map shows on a wide canvas (520 px dock)').toBe(false);
+    shown.push(probe.sample!);
+    const widestCanvas = probe.sample!.canvas.width;
+
+    // The hidden side is measured, never assumed (F2 c: no hard-coded
+    // "320 must be hidden"). Dockable widths first.
+    let hidden: { where: string; dock: number | null } | undefined;
+    await openAtDock(page, PANEL_MIN);
+    probe = await probeAt(page, 'docked 320 (panel minimum)', PANEL_MIN, widestCanvas);
+    if (probe.hidden) {
+      hidden = { where: 'docked 320 (panel minimum)', dock: PANEL_MIN };
+    } else {
+      shown.push(probe.sample!);
+      let lo = PANEL_MIN;
+      let hi = 520;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        await openAtDock(page, mid);
+        probe = await probeAt(page, `docked ${mid}`, mid, widestCanvas);
+        if (probe.hidden) {
+          hidden = { where: `docked ${mid}`, dock: mid };
+          hi = mid;
+        } else {
+          shown.push(probe.sample!);
+          lo = mid;
+        }
+      }
+    }
+    // F2 c: if the mini-map is drawn at every dockable width, the next
+    // narrower layout the product supports is the phone layout (Dataset C
+    // row 5: 390x844, panel full-width). If even that shows it, the hidden
+    // side is unobservable — declared OPEN for the CA, never invented.
+    if (!hidden) {
+      await openPhoneLayout(page);
+      probe = await probeAt(page, 'phone 390x844, panel full-width', null, widestCanvas);
+      if (probe.hidden) {
+        hidden = { where: 'phone 390x844, panel full-width', dock: null };
+      } else {
+        shown.push(probe.sample!);
+        expect(
+          false,
+          'OPEN for the CA: no supported layout is narrow enough to hide the mini-map — the 320 px docked minimum and the 390x844 phone layout all show it, so the option-A hidden side is unobservable with the layouts that exist today',
+        ).toBe(true);
+      }
+    }
+    hiddenLayout = hidden;
+
+    // Derived rules over every shown sample (boxes were captured live).
+    const widest = shown.reduce((a, b) => (b.canvas.width > a.canvas.width ? b : a));
+    const narrowest = shown.reduce((a, b) => (b.canvas.width < a.canvas.width ? b : a));
+    optionAGap = narrowest.minimap.x - (narrowest.pill.x + narrowest.pill.width);
+    optionAMinDrawn = narrowest.minimap.width;
+    const maxSeen = widest.minimap.width;
+    for (const s of shown) {
+      const where = `${s.where} (canvas ${Math.round(s.canvas.width)} px, drawn ${Math.round(s.minimap.width)} px)`;
+      // a) the pill→mini-map gap is the same at every shown probe
+      const gapHere = s.minimap.x - (s.pill.x + s.pill.width);
+      expect(
+        Math.abs(gapHere - optionAGap),
+        `option A (${where}): the gap is constant (gap here ${gapHere.toFixed(1)} vs ${optionAGap.toFixed(1)} at the narrowest shown probe)`,
+      ).toBeLessThanOrEqual(2);
+      // a) the drawn width equals min(widest drawn, the room left)
+      const room = s.canvas.x + s.canvas.width - (s.pill.x + s.pill.width) - optionAGap;
+      const expectedWidth = Math.min(maxSeen, room);
+      expect(
+        Math.abs(s.minimap.width - expectedWidth),
+        `option A (${where}): the drawn width follows the room left (drawn ${s.minimap.width.toFixed(1)}, min(${maxSeen.toFixed(1)} widest, ${room.toFixed(1)} room) = ${expectedWidth.toFixed(1)})`,
+      ).toBeLessThanOrEqual(2);
+      // b) shown ⇒ the room left is at least the minimum drawn width
+      expect(
+        room,
+        `option A (${where}): the room left is at least the smallest drawn mini-map (${room.toFixed(1)} vs ${optionAMinDrawn!.toFixed(1)})`,
+      ).toBeGreaterThanOrEqual(optionAMinDrawn!);
+    }
   });
 
-  test('no mini-map is drawn just below its minimum width (CA 17:08Z option A)', async ({ page }) => {
+  test('below the minimum the room left is too small and no mini-map is drawn (CA 17:08Z option A)', async ({ page }) => {
     test.setTimeout(180_000);
-    expect(minimapCrossing !== undefined, 'PREREQUISITE: the crossing was measured by the row above (serial describe)').toBe(true);
-    const dock = Math.max(PANEL_MIN, minimapCrossing! - 2);
-    await openAtDock(page, dock);
     expect(
-      await page.locator('.react-flow__minimap').count(),
-      `option A: at ${dock} px dock (just below the measured crossing) no mini-map is drawn`,
-    ).toBe(0);
+      optionAMinDrawn !== undefined && hiddenLayout !== undefined,
+      'PREREQUISITE: row A measured the shown side and found the hidden layout (serial describe)',
+    ).toBe(true);
+    if (hiddenLayout!.dock !== null) {
+      await installDockOverride(page);
+      await openAtDock(page, hiddenLayout!.dock);
+    } else {
+      await openPhoneLayout(page);
+    }
+    const canvas = await canvasRect(page);
+    const probeWidth = hiddenLayout!.dock ?? 390;
+    expect(
+      canvas.width,
+      `PREREQUISITE (${hiddenLayout!.where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
+    ).toBeLessThanOrEqual(probeWidth);
+    const pillBox = await page.getByTestId('zoomable-view-percent').boundingBox();
+    expect(pillBox, `PREREQUISITE (${hiddenLayout!.where}): the zoom pill box is measured`).not.toBeNull();
+    const room = canvas.x + canvas.width - (pillBox!.x + pillBox!.width) - optionAGap!;
+    expect(
+      room,
+      `option A (${hiddenLayout!.where}): the room left (${room.toFixed(1)} px) is smaller than the smallest drawn mini-map (${optionAMinDrawn!.toFixed(1)} px)`,
+    ).toBeLessThan(optionAMinDrawn!);
+    await expect(
+      page.locator('.react-flow__minimap'),
+      `option A (${hiddenLayout!.where}): no mini-map is drawn below the minimum`,
+    ).toHaveCount(0);
   });
 });
 
