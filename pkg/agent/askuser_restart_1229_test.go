@@ -215,14 +215,26 @@ func TestAskUser_ParkSurvivesGatewayRestart_AndAnswerContinuesTurn(t *testing.T)
 	assert.True(t, foundResume,
 		"the post-restart resume turn's prompt must carry the §0.2 correlated resume message for card_id=%s", cardID)
 
-	entries, err := store.ReadTranscript(sid)
-	require.NoError(t, err, "read transcript after the resumed turn")
+	// The second call STARTING is not the reply being SAVED: the reply is
+	// persisted after the call returns. Wait on the real condition (the stored
+	// conversation holds the exact reply) within the same budget — no sleep
+	// of a fixed length, same assertion, same message. CA ruling 2026-12-18
+	// 11:26Z (R2): the old single read raced the persist.
 	continued := false
-	for i := range entries {
-		if entries[i].Role == "assistant" && entries[i].Content == "Continuing with Single player." {
-			continued = true
+	deadline := time.Now().Add(busWaitBudget)
+	for {
+		entries, err := store.ReadTranscript(sid)
+		require.NoError(t, err, "read transcript after the resumed turn")
+		for i := range entries {
+			if entries[i].Role == "assistant" && entries[i].Content == "Continuing with Single player." {
+				continued = true
+				break
+			}
+		}
+		if continued || time.Now().After(deadline) {
 			break
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	assert.True(t, continued,
 		"the resumed turn's reply must be persisted — the answer produced a result and the run went on after the restart")
