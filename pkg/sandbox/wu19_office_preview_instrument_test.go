@@ -100,6 +100,7 @@ func wu19OfficeFixture(t *testing.T, base *wu19Inventory, name, old, replacement
 	p.globals = wu19OfficeMap(base.globals)
 	p.globalObjects = wu19OfficeMap(base.globalObjects)
 	p.unresolved = map[string]bool{}
+	p.callerIndex = nil // the clone replaces a whole file; any inherited caller index is stale.
 	source := replacement
 	if old != "" {
 		raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name)))

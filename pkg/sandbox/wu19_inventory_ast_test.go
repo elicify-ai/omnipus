@@ -38,6 +38,15 @@ type wu19Inventory struct {
 	typeOwners    map[ast.Expr]*wu19File
 	globals       map[string]wu19Reference
 	globalObjects map[types.Object]bool
+	// callerIndex lazily caches caller discovery for incomingOrigin: callee
+	// identity → the functions containing at least one lexically matching call.
+	// The tree is fixed once the inventory is built, so the index is built once
+	// per inventory; wu19OfficeFixture resets it because a fixture clone
+	// replaces a whole file. Discovery results are unchanged: the index computes
+	// the same callIdentity values, and the per-query reachable-branch walk
+	// still decides which calls contribute (issue #2178: the per-query
+	// full-tree walk dominated the scan).
+	callerIndex map[string][]*wu19Function
 }
 
 func wu19NewInventory() *wu19Inventory {
