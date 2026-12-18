@@ -340,20 +340,46 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	assert.Equal(t, []any{}, sperms, "C-23: one row per usable skill — none, so the exact empty array")
 	perms, ok := got["tool_permissions"].([]any)
 	require.True(t, ok, "tool_permissions is an array")
-	// The derivable cell of a policy-less agent: bash has no stored key, so
-	// its override is exactly null ("the stored value of the tool's exact
-	// key, else null"); the effective side rides the fixture ceiling, which
-	// is not a spec fact — the stated limit, never invented.
+	// The required bash row is found and counted EXACTLY (checker N3): a scan
+	// that only checks the row "if found" passes an empty or bash-less array,
+	// so the row's absence is a failure here, and there is exactly one.
+	bashRows := 0
 	for _, row := range perms {
 		m, isMap := row.(map[string]any)
 		if !isMap {
 			continue
 		}
 		if name, _ := m["tool"].(string); name == "bash" {
-			bashOverride, has := m["override"]
-			assert.True(t, has && bashOverride == nil, "bash's override is exactly JSON null with no stored key")
+			bashRows++
+			// The derivable cell of a policy-less agent: bash has no stored
+			// key, so its override is exactly null ("the stored value of the
+			// tool's exact key, else null") — the key present, the value
+			// exactly null, never a bare Nil that accepts omission.
+			require.Contains(t, m, "override", "bash row: override key present (contract: required)")
+			assert.Nil(t, m["override"], "bash's override is exactly JSON null with no stored key")
+			// The complete row key set (contract AgentToolPermission.yaml:
+			// required tool/effective/override, description present unless
+			// effective is deny, additionalProperties: false). The effective
+			// value itself rides the fixture ceiling, which is not a spec
+			// fact — the stated limit, never invented; the contract's enum
+			// and the key set ARE facts.
+			eff, isStr := m["effective"].(string)
+			require.True(t, isStr, "bash row: effective is a string, got %T", m["effective"])
+			assert.Contains(t, []any{"allow", "ask", "deny"}, eff,
+				"bash row: effective is one of the contract's enum values")
+			wantRowKeys := []string{"tool", "effective", "override"}
+			if eff != "deny" {
+				wantRowKeys = append(wantRowKeys, "description")
+			}
+			gotRowKeys := make([]string, 0, len(m))
+			for k := range m {
+				gotRowKeys = append(gotRowKeys, k)
+			}
+			assert.ElementsMatch(t, wantRowKeys, gotRowKeys,
+				"bash row: the complete key set (required three, description unless deny, no extras)")
 		}
 	}
+	assert.Equal(t, 1, bashRows, "exactly one bash permission row exists in the array (checker N3: not a find-if-present scan)")
 	// The one chain row of a model-less agent with no default model (the
 	// fixture's default pair is the zero value, FR-040): model "", provider
 	// exactly JSON null (the CA ruling: ca-ruling-row18-null-1459-2026-12-17.md
@@ -363,8 +389,9 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	// null — and the section-4 warning, whose oracle is the same substring the
 	// parity file uses ("no model set"; the spec's table cell is shorthand for
 	// the full sentence). Every cell asserts its key PRESENCE separately and
-	// the key set is pinned exactly — a whole-map Equal cannot carry a
-	// substring cell without weakening the rest.
+	// the exact KEY SET is asserted below — the required seven plus the
+	// conditional warning, no extras, no omissions (checker N3: a bare Len
+	// cannot tell an omitted nullable key from an unrelated extra key).
 	sparseChain, ok := got["model_chain"].([]any)
 	require.True(t, ok, "model_chain is an array")
 	require.Len(t, sparseChain, 1, "one entry: the primary")
@@ -382,7 +409,18 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	sparseWarn, hasWarn := sparseRow["warning"].(string)
 	assert.True(t, hasWarn, "the no-model warning is present")
 	assert.Contains(t, sparseWarn, "no model set", "section 4 'no default model and no agent model': the warning says no model set")
-	assert.Len(t, sparseRow, 8, "exactly the contract's eight keys — no extras on the model-less row")
+	// The exact key set (checker N3): a Len(...,8) is a count, not a key
+	// assertion — an omitted nullable key plus an unrelated extra key keeps
+	// eight entries and passes a bare-Nil check. The contract's required
+	// seven keys plus the present warning is the whole legal set
+	// (additionalProperties: false).
+	sparseRowKeys := make([]string, 0, len(sparseRow))
+	for k := range sparseRow {
+		sparseRowKeys = append(sparseRowKeys, k)
+	}
+	assert.ElementsMatch(t,
+		[]string{"position", "model", "provider", "provider_configured", "model_offered", "accepts_images", "effort_options", "warning"},
+		sparseRowKeys, "the model-less row carries exactly the contract's key set — no omitted required key, no extras")
 	// The remaining computed fields have no stored fixture value and no
 	// spec-pinned fact (existing computed fields, "unchanged" per 2.3a):
 	// presence/type is the stated limit for them.
