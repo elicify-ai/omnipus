@@ -1,55 +1,45 @@
 package gateway
 
 import (
-	"encoding/json"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/session"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Gate round 1, silent-failure SF-03: with Auto on, a task run's bash call
-// whose own escalation (network / filesystem pre-flight, or the no-kernel-
-// sandbox gate) needs approval is refused inside the shell tool. That refusal
-// must be the same task/plan refusal as every other one (amendment R4): the
-// fixed permanent model message, the fixed transcript row and the task-run
-// audit reason — not the cron-flavoured "headless/scheduled run" text.
+// RE-AIMED to B4 (a) + U1 (CA 13:58Z sort: board + Auto ON/ask-list -> the
+// approval is raised in the run chat, pending the person; HC6: Auto is never
+// a refusal reason; founder B4 answer A 10 Dec 17:59:58Z; spec L453): a
+// person's Board run whose bash call needs an Auto-mode escalation (network
+// / filesystem pre-flight, or the no-kernel-sandbox gate) raises exactly ONE
+// approval in the run's OWN chat and WAITS for the person — never a
+// refusal. The person's approve lets the bash call return its result to the
+// model and the run settles. (Name kept from the refusal era for
+// traceability with the CA re-aim pack; the re-aimed expectation is this
+// comment and the body.) The probe curls a CLOSED LOCAL port (127.0.0.1:9)
+// so the approved command exercises no external egress and stays
+// deterministic; the escalation class (a curl command) is unchanged.
 func TestTrain3Fix1_AutoShellEscalationInATaskIsTheTaskPlanRefusal(t *testing.T) {
-	call := l11263Call("approval-shell", "bash", map[string]any{"command": "curl -s https://example.com/train3-fix1"})
+	call := l11263Call("approval-shell", "bash", map[string]any{"command": "curl -s --max-time 3 http://127.0.0.1:9/train3-fix1"})
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
 	h.startBoard(t, created)
-	final := h.awaitTask(t, created.Id)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	entry := h.awaitPersonApprovalFor(t, runSession, "bash")
+	h.requireApprovalFrameTargets(t, entry, runSession,
+		"B4 (a)+U1: the shell escalation asks in the person-started run's own chat")
+	_, resolvedBeforeAnswer := worker.result("approval-shell")
+	require.False(t, resolvedBeforeAnswer,
+		"the escalation must stay pending the person, not resolve itself before the answer")
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-
-	result, ok := worker.result("approval-shell")
-	require.True(t, ok, "the worker receives an immediate result")
-	var denial map[string]any
-	require.NoError(t, json.Unmarshal([]byte(result), &denial), "a structured refusal, not free text: %s", result)
-	assert.Equal(t, map[string]any{
-		"error": "permission_denied", "tool": "bash", "reason": l11263Reason,
-		"permanent": true, "message": l11263Model,
-	}, denial)
-
-	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(final.SessionID)
-	require.NoError(t, err)
-	var calls []session.ToolCall
-	for _, entry := range entries {
-		for _, c := range entry.ToolCalls {
-			if string(c.ID) == "approval-shell" {
-				calls = append(calls, c)
-			}
-		}
-	}
-	require.Len(t, calls, 1, "one settled visible row")
-	assert.Equal(t, "denied", calls[0].Status)
-	assert.Equal(t, map[string]any{"error": true, "text": l11263Transcript, "reason": l11263Reason, "permanent": true}, calls[0].Result)
-	_, known := agent.ClassifyDenial(l11263Reason)
-	require.True(t, known)
-	require.Equal(t, []string{final.SessionID}, l1AskDeniedSessionIDs(t, h, "bash"),
-		"the canonical task-run ask.denied audit row is written for the acting session")
+	_, ok := worker.result("approval-shell")
+	require.True(t, ok, "the person's approve lets the bash call return its result to the model")
+	h.requireOneApprovalEntryTotal(t)
 }

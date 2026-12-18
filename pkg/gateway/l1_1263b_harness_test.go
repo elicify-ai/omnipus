@@ -282,6 +282,18 @@ func (h *l11263Harness) awaitPersonApproval(t *testing.T, runSession string) *ap
 	return entry
 }
 
+// awaitPersonApprovalFor is awaitPersonApproval for a non-write_file probe
+// tool: the ONE approval is for the NAMED tool and its acting session is
+// the run session (the run's own chat — the H-3a model).
+func (h *l11263Harness) awaitPersonApprovalFor(t *testing.T, runSession, tool string) *approvalEntry {
+	t.Helper()
+	entry := h.awaitOneAskApprovalFor(t, tool)
+	require.Equal(t, runSession, entry.SessionID,
+		"B4: the ONE approval is raised in the run's OWN chat (the acting session is the run session); got %q",
+		entry.SessionID)
+	return entry
+}
+
 // requireApprovalFrameTargets reads the tab's frame buffer, requires exactly
 // one tool_approval_required frame, and requires it to target wantChat (the
 // H-3a rule: the SPA renders at frame root_session_id ?? session_id). The
