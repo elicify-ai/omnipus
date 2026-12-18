@@ -271,6 +271,41 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
       Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
     }
   })
+
+  it('FR-032a: below the floor (room 131 < 132) no mini-map is drawn even when the content exceeds the frame; at the floor (room 132) it is drawn', () => {
+    // FR-032a spec values, oracle-independent: room = canvas − pillRight − 8
+    // − inset, and the mini-map is drawn only at room ≥ 132 — the floor is
+    // inclusive, below it none is drawn EVEN THOUGH the content exceeds the
+    // frame. This file's stubs fix the other two inputs: the zoom panel
+    // measures offsetWidth 800 at the jsdom origin (offsetLeft 0), so
+    // pillRight = 800 and inset = 0 — a canvas of 939 gives room 131 (one
+    // below the floor) and 940 gives room 132 (exactly at it). The height
+    // fake keeps the stub-measured content (220 × 516: every element's
+    // getBoundingClientRect is stubbed 220 × 92; the mia → jim → planner
+    // chain lays out one node per rank, so height = 24 + 92 + 96 + 92 + 96
+    // + 92 + 24) bigger than the frame on the height axis, so the content
+    // condition alone is satisfied and ONLY the floor can keep the mini-map
+    // hidden — a render gate that ignores the room floor (e.g. the R5
+    // auditor's surviving mutant M4, `minimapWidth > 0 &&` → `true &&`)
+    // draws below the floor and fails the first assertion. The at-floor
+    // render is the control: it proves this setup can see the mini-map when
+    // the floor allows it.
+    const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
+    const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
+    try {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 939 })
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 5 })
+      const belowFloor = renderGraph()
+      expect(belowFloor.container.querySelector('.react-flow__minimap')).toBeNull()
+      belowFloor.unmount()
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 940 })
+      const atFloor = renderGraph()
+      expect(atFloor.container.querySelector('.react-flow__minimap')).not.toBeNull()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', prevWidth)
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
+    }
+  })
 })
 
 // ── teamMinimapWidth — the FR-032a width decision as a pure function ──────
