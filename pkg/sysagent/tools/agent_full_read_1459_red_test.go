@@ -317,6 +317,85 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	_, hasModel := subMap["model"]
 	assert.False(t, hasModel, "CA pin: subagents.model is ABSENT (key missing) when not set — not null, not {}")
 
+	// Round 3 (checker R8): the exact STORED value of every held name this
+	// sparse fixture can pin. The unset forms are 2.3a's own semantics (""
+	// when unset, [] / {} when none, null when normalised away); the visual
+	// defaults are the spec's named normaliser (WireIdentity, 2.3a).
+	assert.Equal(t, "Sparse One", got["name"], "2.3a: name as stored")
+	assert.Equal(t, "", got["description"], "2.3a: empty string when unset")
+	assert.Equal(t, "Main", got["type"], "2.3a: the wireAgentType detail value")
+	assert.Equal(t, false, got["locked"], "2.3a: stored value (unset = false)")
+	wantFigure, wantRole, wantColor := coreagent.WireIdentity(a.Figure, a.Role, a.Color)
+	assert.Equal(t, string(wantFigure), got["figure"], "2.3a: figure per the named WireIdentity normaliser")
+	assert.Equal(t, string(wantRole), got["role"], "2.3a: role per the named WireIdentity normaliser")
+	assert.Equal(t, string(wantColor), got["color"], "2.3a: color per the named WireIdentity normaliser")
+	assert.Equal(t, "", got["voice"], "2.3a: empty string when unset")
+	assert.Equal(t, []any{}, got["skills"], "2.3a: [] when none")
+	assert.Equal(t, []any{}, got["stale_skill_grants"], "no skills, so no stale grants — the exact empty array")
+	assert.Equal(t, []any{}, got["programs"], "2.3a: program ids, [] when none")
+	assert.Equal(t, []any{}, got["connectors"], "2.3a/CA pin: connectors [] when no binding")
+	assert.Equal(t, map[string]any{}, got["stored_overrides"], "2.3a: the raw stored policy map, {} when none")
+	sperms, ok := got["skill_permissions"].([]any)
+	require.True(t, ok, "skill_permissions is an array")
+	assert.Equal(t, []any{}, sperms, "C-23: one row per usable skill — none, so the exact empty array")
+	perms, ok := got["tool_permissions"].([]any)
+	require.True(t, ok, "tool_permissions is an array")
+	// The derivable cell of a policy-less agent: bash has no stored key, so
+	// its override is exactly null ("the stored value of the tool's exact
+	// key, else null"); the effective side rides the fixture ceiling, which
+	// is not a spec fact — the stated limit, never invented.
+	for _, row := range perms {
+		m, isMap := row.(map[string]any)
+		if !isMap {
+			continue
+		}
+		if name, _ := m["tool"].(string); name == "bash" {
+			bashOverride, has := m["override"]
+			assert.True(t, has && bashOverride == nil, "bash's override is exactly JSON null with no stored key")
+		}
+	}
+	// The one chain row of a model-less agent with no default model (the
+	// fixture's default pair is the zero value, FR-040): model "", provider
+	// exactly JSON null (the CA ruling: ca-ruling-row18-null-1459-2026-12-17.md
+	// — the contract's required-and-nullable provider, the same unresolvable
+	// shape as D-2 row 18's primary), provider_configured the non-nullable
+	// false, nothing askable about offered/images/effort — all three exactly
+	// null — and the section-4 warning, whose oracle is the same substring the
+	// parity file uses ("no model set"; the spec's table cell is shorthand for
+	// the full sentence). Every cell asserts its key PRESENCE separately and
+	// the key set is pinned exactly — a whole-map Equal cannot carry a
+	// substring cell without weakening the rest.
+	sparseChain, ok := got["model_chain"].([]any)
+	require.True(t, ok, "model_chain is an array")
+	require.Len(t, sparseChain, 1, "one entry: the primary")
+	sparseRow, isRow := sparseChain[0].(map[string]any)
+	require.True(t, isRow, "model_chain entries are objects")
+	assert.Equal(t, "primary", sparseRow["position"], "the model-less row is the primary")
+	assert.Equal(t, "", sparseRow["model"], "2.3a/section 4: empty string when no model is set")
+	_, hasProvider := sparseRow["provider"]
+	assert.True(t, hasProvider, "provider key present (contract: required)")
+	assert.Nil(t, sparseRow["provider"], "provider exactly null (CA row-18 ruling, contract wins)")
+	assert.Equal(t, false, sparseRow["provider_configured"], "nothing configured: the non-nullable false")
+	assert.Nil(t, sparseRow["model_offered"], "nothing askable: exactly null")
+	assert.Nil(t, sparseRow["accepts_images"], "nothing askable: exactly null")
+	assert.Nil(t, sparseRow["effort_options"], "no model, so no effort options: exactly null")
+	sparseWarn, hasWarn := sparseRow["warning"].(string)
+	assert.True(t, hasWarn, "the no-model warning is present")
+	assert.Contains(t, sparseWarn, "no model set", "section 4 'no default model and no agent model': the warning says no model set")
+	assert.Len(t, sparseRow, 8, "exactly the contract's eight keys — no extras on the model-less row")
+	// The remaining computed fields have no stored fixture value and no
+	// spec-pinned fact (existing computed fields, "unchanged" per 2.3a):
+	// presence/type is the stated limit for them.
+	assert.Contains(t, got, "activation_status", "activation_status present")
+	_, ok = got["editable_fields"].([]any)
+	require.True(t, ok, "editable_fields is an array")
+	_, ok = got["has_main_chat"].(bool)
+	require.True(t, ok, "has_main_chat is a boolean")
+	_, ok = got["runnable"].(bool)
+	require.True(t, ok, "runnable is a boolean")
+	assert.NotContains(t, got, "executor", "no executor view without an executor block")
+	assert.NotContains(t, got, "program_warning", "no program warning without an executor run risk")
+
 	a1459TimePresent(t, got, "created_at") // stamped by the store; format is the oracle, not the instant
 	a1459TimeNull(t, got, "updated_at")    // never PUT-updated: null when zero (2.3a)
 }
@@ -432,6 +511,16 @@ func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	// and their documented type; the type-scoped absentees are pinned absent.
 	a := a1459FullAgent()
 	d, _ := a1459Fixture(t, a, "registry soul line", "registry agent md")
+	// The D-3a catalogue (fixture-controlled, restored by cleanup) decides
+	// the chain's offered/image/effort facts, and the fixture config's
+	// explicit provider ROWS (one per provider+model pair, config.ModelConfig's
+	// shape) decide provider_configured and the exact-pair resolution — so
+	// every model_chain cell below is a fixture fact, never read off the
+	// output.
+	d3InstallCatalog(t)
+	d.GetCfg().Providers = append(d.GetCfg().Providers,
+		&config.ModelConfig{Provider: "anthropic", Model: "claude-fable-5"},
+		&config.ModelConfig{Provider: "openai", Model: "gpt-3.5-turbo"})
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))
 	names := a1459AllFieldNames()
@@ -507,7 +596,56 @@ func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	require.True(t, hasRev, "registry read: revision present")
 	chain, ok := out["model_chain"].([]any)
 	require.True(t, ok, "registry read: model_chain is an array")
-	require.NotEmpty(t, chain, "registry read: model_chain has the primary row")
+	// Exact whole rows (round 3, checker R8): the pairs are the D-2
+	// pinned-pair rule applied to the stored record (pin anthropic +
+	// claude-fable-5, then the one paired fallback openai + gpt-3.5-turbo);
+	// provider_configured comes from the fixture's explicit provider rows,
+	// model_offered/accepts_images from the D-3a catalogue installed above
+	// (m1-capable anthropic entry is image-capable; openai's gpt-3.5-turbo
+	// is text-only); the primary's effort_options are the contract's
+	// "provider_default" + the catalogue's published levels (no switch, and
+	// the stored primary does not ride the default); the fallback model does
+	// not reason, so its effort_options are null; both entries are usable,
+	// so the warning key is absent on both (contract: absent otherwise).
+	assert.Equal(t, []any{
+		map[string]any{"position": "primary", "model": "claude-fable-5", "provider": "anthropic",
+			"provider_configured": true, "model_offered": true, "accepts_images": true,
+			"effort_options": []any{"provider_default", "low", "high"}},
+		map[string]any{"position": "fallback_1", "model": "gpt-3.5-turbo", "provider": "openai",
+			"provider_configured": true, "model_offered": true, "accepts_images": false,
+			"effort_options": nil},
+	}, chain, "registry read: the exact effective chain (pairs, facts and effort options per the contract, D-2's rule and the fixture)")
+	// tool_permissions: the stored explicit policy passes through the
+	// strictest-wins compositor — deny on either side beats everything, so
+	// the bash row is exact regardless of the ceiling (its description is
+	// omitted on deny, per the row contract). The OTHER rows ride the
+	// fixture ceiling, which is not a spec fact: they stay unpinned (the
+	// stated limit), not derived from production.
+	perms, ok := out["tool_permissions"].([]any)
+	require.True(t, ok, "registry read: tool_permissions is an array")
+	assert.Contains(t, perms, map[string]any{"tool": "bash", "effective": "deny", "override": "deny"},
+		"registry read: the bash permission row is exact (stored deny in, deny out)")
+	// skill_permissions: the stored override is the fixture's exact stored
+	// value at its exact row. The effective side is computed from the
+	// PERSISTED settings completion (a chain outside this fixture's stored
+	// values), so only the override is pinned here — the stated limit.
+	sperms, ok := out["skill_permissions"].([]any)
+	require.True(t, ok, "registry read: skill_permissions is an array")
+	alphaOverride := ""
+	for _, row := range sperms {
+		m, isMap := row.(map[string]any)
+		if !isMap {
+			continue
+		}
+		if name, _ := m["skill"].(string); name == "alpha-skill" {
+			alphaOverride, _ = m["override"].(string)
+		}
+	}
+	assert.Equal(t, "ask", alphaOverride,
+		"registry read: the alpha-skill row carries the exact stored override (ask)")
+	// The remaining computed fields have no stored fixture value and no
+	// spec-pinned fact (existing computed fields, "unchanged" per 2.3a):
+	// presence/type is the stated limit for them, never invented values.
 	assert.Contains(t, out, "activation_status", "registry read: activation_status present")
 	_, ok = out["editable_fields"].([]any)
 	require.True(t, ok, "registry read: editable_fields is an array")
