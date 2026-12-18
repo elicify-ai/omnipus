@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# scripts/hooks/pre-push
+#
+# git pre-push wrapper. git runs exactly one file named `pre-push`; this one
+# runs the two real hooks installed beside it, in order:
+#   1. pre-push-ledger-check  -- holds and the landing lock (ledger);
+#   2. pre-push-lint-changed  -- lint of the Go packages the push changes.
+# Both get the same arguments (remote name and URL) and the same stdin (the
+# pushed-ref lines; git supplies them once, so they are read once here and
+# replayed to each hook byte for byte).
+#
+# If the ledger hook blocks, the push is refused and the lint is not run
+# (no point spending a heavy job on a push that cannot land). Either hook
+# exiting non-zero makes this wrapper exit non-zero, which stops the push.
+#
+# The two hooks are looked up in the directory this wrapper lives in
+# (resolved from $0), never in the source tree: install all three files
+# together into .git/hooks/ (scripts/hooks/README.md).
+
+set -u
+
+hook_dir="$(cd "$(dirname "$0")" && pwd)" || {
+  echo "pre-push: BLOCKED -- cannot resolve the hook directory of $0" >&2
+  exit 1
+}
+
+# Read stdin once; the trailing marker keeps a final newline that $(...)
+# would otherwise strip.
+input="$(cat; printf x)"
+input="${input%x}"
+
+for hook in pre-push-ledger-check pre-push-lint-changed; do
+  if [ ! -x "$hook_dir/$hook" ]; then
+    echo "pre-push: BLOCKED -- $hook_dir/$hook is missing or not executable; install all three hook files (scripts/hooks/README.md)" >&2
+    exit 1
+  fi
+  printf '%s' "$input" | "$hook_dir/$hook" "$@"
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "pre-push: push refused by $hook (exit $status)" >&2
+    exit "$status"
+  fi
+done
+
+exit 0
