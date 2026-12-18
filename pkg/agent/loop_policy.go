@@ -402,9 +402,10 @@ func (al *AgentLoop) CheckGrantOrRequestApproval(
 		return true, "", false
 	}
 	approver := al.loadToolApprover()
-	endWait := approvalWaits.begin(sessionID) // #2181 F-O1D-1: a task run's goal loop holds while this waits
-	approved, denialReason, recordGrant = approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
-	endWait()
+	approved, denialReason, recordGrant = func() (bool, string, bool) {
+		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
+		return approver.RequestApproval(ctx, al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args))
+	}()
 	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
 	return approved, denialReason, recordGrant
 }
@@ -423,13 +424,14 @@ func (al *AgentLoop) requestApprovalFor(
 	}
 	req := al.policyApprovalReq(ctx, sessionID, agentID, toolName, toolCallID, turnID, args)
 	approver := al.loadToolApprover()
-	endWait := approvalWaits.begin(sessionID) // #2181 F-O1D-1: a task run's goal loop holds while this waits
-	if timed, ok := approver.(AllowanceApprover); ok {
-		approved, denialReason, allowFor = timed.RequestApprovalFor(ctx, req)
-	} else {
-		approved, denialReason, _ = approver.RequestApproval(ctx, req)
-	}
-	endWait()
+	func() {
+		defer approvalWaits.begin(approvalWaitSession(ctx, sessionID))() // #2181 F-O1D-1: a task run's goal loop holds while this waits
+		if timed, ok := approver.(AllowanceApprover); ok {
+			approved, denialReason, allowFor = timed.RequestApprovalFor(ctx, req)
+		} else {
+			approved, denialReason, _ = approver.RequestApproval(ctx, req)
+		}
+	}()
 	al.abortOnSessionStop(ctx, approved, denialReason, sessionID, turnID)
 	return approved, denialReason, allowFor
 }

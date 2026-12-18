@@ -420,6 +420,17 @@ func (te *TaskExecutor) finishRunTurn(
 		return runStepEnded, "", ""
 
 	case tools.GoalClaimStatusMet:
+		// #2181 F-O1D-1 (CA Q2): a met claim made while an approval card in
+		// the run's helper tree waits is held, and judged once the card
+		// settles (approved, denied, expired or stopped): no Judge call and
+		// no try while it waits.
+		if te.holdWhileTreeApprovalWaits(ctx, current, taskSessionID) {
+			held, ok := te.afterApprovalHold(ctx, current, taskSessionID, run)
+			if !ok {
+				return runStepEnded, "", ""
+			}
+			current = held
+		}
 		return te.adjudicateRunClaim(ctx, current, taskSessionID, claim.evidence, run, state)
 
 	case claimBareMarker:

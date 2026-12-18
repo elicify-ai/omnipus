@@ -15,6 +15,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -23,9 +24,24 @@ import (
 )
 
 // approvalWaits counts, per acting session, the approval requests that are
-// waiting in the approver right now. Session ids are unique across loops,
-// so one process-wide table serves every AgentLoop.
+// waiting in the approver right now. The acting session is the transcript
+// session of the turn whose tool call asks (approvalWaitSession), not the
+// session the card is shown in: a task run's helper may raise its card in
+// the run's chat or in the person chat the run came from (B4 routing), and
+// the run's goal loop finds the wait by its own helper tree either way.
+// Session ids are unique across loops, so one process-wide table serves
+// every AgentLoop.
 var approvalWaits = newApprovalWaitTable()
+
+// approvalWaitSession returns the session an approval wait is counted
+// against: the asking turn's own transcript session when ctx carries a turn,
+// else sessionID (a call outside a turn has no other session to go by).
+func approvalWaitSession(ctx context.Context, sessionID string) string {
+	if ts := turnStateFromContext(ctx); ts != nil && ts.transcriptSessionID != "" {
+		return ts.transcriptSessionID
+	}
+	return sessionID
+}
 
 type approvalWaitTable struct {
 	mu      sync.Mutex
@@ -80,10 +96,13 @@ func (w *approvalWaitTable) anyWaiting(ids []string) (bool, <-chan struct{}) {
 	return false, w.changed
 }
 
-// treeApprovalRecheck bounds how long the hold sleeps between re-reads of
-// the helper tree and the task record when nothing in the table changes: a
-// helper launched during the hold, or a Stop that ends the task, is seen
-// within this time. It is a re-check interval, not a deadline on the card.
+// treeApprovalRecheck covers a task ended without a card change (CA ruling
+// #cross-team 1583424727312236655): another writer can end the task while
+// the card still waits, and nothing in the approval table announces that.
+// A card's start and end wake the hold at once through the table's changed
+// channel; a helper launched during the hold is seen on that wake, because
+// every wake re-reads the run's whole tree. It is a re-check interval, not a
+// deadline on the card.
 const treeApprovalRecheck = time.Second
 
 // runTreeSessionIDs is the run session and every durable descendant of it.
@@ -97,6 +116,46 @@ func (te *TaskExecutor) runTreeSessionIDs(taskSessionID string) []string {
 			map[string]any{"session_id": taskSessionID, "error": err.Error()})
 	}
 	return append(ids, descendants...)
+}
+
+// afterApprovalHold decides how a run goes on after a hold. It reports the
+// re-read task and true when the run continues: the task is still in
+// progress and the run's context is live. Otherwise the run has been ended or
+// stands down here, and the caller returns runStepEnded:
+//   - a terminal task (a Stop or another writer ended it) settles as such;
+//   - a cancelled run context ends the task the way a stopped turn does (or
+//     hands it to a pending redirect), never another turn;
+//   - a task another writer moved out of in progress (for example blocked)
+//     is left to that writer: no turn, no try, no outcome from this run.
+func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, taskSessionID string, run *activeRun) (*task.Task, bool) {
+	current, err := te.store.Get(t.ID)
+	if err != nil {
+		te.closeRun(t.ID, run, task.StatusFailed,
+			fmt.Sprintf("the run waited for an approval, then the task record could not be re-read: %v", err))
+		return nil, false
+	}
+	if task.IsTerminal(current.Status) {
+		te.settleRunEndedByAnotherWriter(current, taskSessionID, run)
+		return nil, false
+	}
+	if ctx.Err() != nil {
+		reason := te.stoppedTurnReason(t.ID, taskSessionID, context.Canceled)
+		if te.holdForRedirect(taskSessionID, t.ID, reason) {
+			logger.InfoCF("task_executor", "task run: stopped by a redirect while an approval waited — the redirect continues the task, no attempt used",
+				map[string]any{"task_id": t.ID, "session_id": taskSessionID})
+			return nil, false
+		}
+		logger.InfoCF("task_executor", "task run: stopped while an approval waited — ending the task, no attempt used, no restart",
+			map[string]any{"task_id": t.ID, "session_id": taskSessionID})
+		te.endTaskWithoutAttempt(current, taskSessionID, reason, run)
+		return nil, false
+	}
+	if current.Status != task.StatusInProgress {
+		logger.InfoCF("task_executor", "task run: the task left in progress while an approval waited — the run stands down, its outcome belongs to that writer",
+			map[string]any{"task_id": t.ID, "session_id": taskSessionID, "status": string(current.Status)})
+		return nil, false
+	}
+	return current, true
 }
 
 // holdWhileTreeApprovalWaits blocks while an approval card in the run's

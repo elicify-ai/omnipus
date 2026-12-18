@@ -11,9 +11,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -161,4 +164,500 @@ func TestTaskRunApprovalHold2181_WaitingHelperCardSpendsNoTries(t *testing.T) {
 	// try counted for the waiting, at any point, makes this 1 or more.
 	require.Equal(t, 0, holdGoalTriesUsed(t, h, created.Id),
 		"F-O1D-1: after Approve the run's goal shows no try spent on the waiting (expected exactly 0)")
+}
+
+// ---- #2181 F-O1D-1 follow-up (CHECK 8865dc72fc, CA rulings #cross-team
+// 1583424178776969348 and 1583424727312236655) ----
+//
+// Every wait below is bounded, so a hold that never ends is a test failure
+// within seconds, never a package timeout.
+
+// holdEndBound is how long a hold may take to end after the event that ends
+// it. The card's own wake is immediate; a task ended without a card change is
+// seen by the hold's recheck (about one second).
+const holdEndBound = 5 * time.Second
+
+// holdQuietWindow is how long the tests watch for a parent turn that must not
+// happen. It is longer than the hold's recheck interval, so a recheck that
+// wrongly releases the hold is inside the window.
+const holdQuietWindow = 2500 * time.Millisecond
+
+// holdScriptRoot is the parent's model for the follow-up tests: turn 1 runs
+// first; turn 2 ends only once a card waits, with ending (text or a claim);
+// later turns say "still waiting" while a card waits and otherwise make the
+// closing claim once release is closed.
+type holdScriptRoot struct {
+	mu      sync.Mutex
+	calls   int
+	claimed bool
+	first   []providers.ToolCall
+	ending  *providers.LLMResponse
+	claim   providers.ToolCall
+	pending func() bool
+	release <-chan struct{}
+	// endGate, when set, holds turn 2 (after a card waits) until it is
+	// closed, so a test can read its baselines while the card is pending
+	// and the parent's turn has not ended yet.
+	endGate <-chan struct{}
+}
+
+func (p *holdScriptRoot) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
+func (p *holdScriptRoot) Chat(ctx context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	n := p.calls
+	p.mu.Unlock()
+	still := &providers.LLMResponse{Content: holdStillWaiting}
+	switch {
+	case n == 1:
+		return &providers.LLMResponse{ToolCalls: p.first}, nil
+	case n == 2:
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for !p.pending() {
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if p.endGate != nil {
+			select {
+			case <-p.endGate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if p.ending != nil {
+			return p.ending, nil
+		}
+		return still, nil
+	}
+	if p.pending() {
+		return still, nil
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// The parent claims once and then ends its turn with plain text, as a
+	// real model does after it reads the claim result. (Returning the claim
+	// on every call made one turn repeat it until the identical-call stop,
+	// so a call count no longer counted turns.)
+	p.mu.Lock()
+	again := p.claimed
+	p.claimed = true
+	p.mu.Unlock()
+	if again {
+		return &providers.LLMResponse{Content: holdClaimDone}, nil
+	}
+	return &providers.LLMResponse{ToolCalls: []providers.ToolCall{p.claim}}, nil
+}
+
+// holdClaimDone is the fake parent's plain-text end of the turn after its claim.
+const holdClaimDone = "Claim made."
+
+func (p *holdScriptRoot) GetDefaultModel() string { return "test-model" }
+
+type holdRun struct {
+	h          *l11263Harness
+	root       *holdScriptRoot
+	leaf       *l11263Provider
+	taskID     string
+	runSession string
+	entry      *approvalEntry
+	rootCalls  int
+	turns      *holdTurnCounter
+	rootTurns  int
+}
+
+// holdTurnCounter counts the parent agent's turn starts on the agent loop's
+// own event bus: the turn-level signal the run's turns are counted by.
+type holdTurnCounter struct {
+	mu    sync.Mutex
+	count int
+}
+
+func (c *holdTurnCounter) n() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.count
+}
+
+func countParentTurns(t *testing.T, h *l11263Harness) *holdTurnCounter {
+	t.Helper()
+	c := &holdTurnCounter{}
+	sub := h.api.agentLoop.SubscribeEvents(4096)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		h.api.agentLoop.UnsubscribeEvents(sub.ID)
+		close(done)
+	})
+	go func() {
+		for {
+			select {
+			case ev, ok := <-sub.C:
+				if !ok {
+					return
+				}
+				if ev.Kind == agent.EventKindTurnStart && ev.Meta.AgentID == l11263Agent {
+					c.mu.Lock()
+					c.count++
+					c.mu.Unlock()
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	return c
+}
+
+// startHeldRun starts a person's Run whose parent delegates the leaf, whose
+// card then waits, and returns once the parent's turn has ended into the hold.
+func startHeldRun(t *testing.T, leaf *l11263Provider, root *holdScriptRoot, configure ...func(*config.Config)) *holdRun {
+	t.Helper()
+	return startHeldRunWith(t, leaf, root, nil, nil, configure...)
+}
+
+// startHeldRunWith is startHeldRun with more helper scripts (extra) and a
+// hook that runs on the harness before the task starts, so a test can
+// install its own counting provider before the run's first turn.
+func startHeldRunWith(t *testing.T, leaf *l11263Provider, root *holdScriptRoot, extra map[string]*l11263Provider, beforeStart func(*l11263Harness), configure ...func(*config.Config)) *holdRun {
+	t.Helper()
+	scripts := map[string]*l11263Provider{l11263Leaf: leaf}
+	for id, p := range extra {
+		scripts[id] = p
+	}
+	h := newL11263Harness(t, false, config.ToolPolicyAsk, scripts, configure...)
+	if beforeStart != nil {
+		beforeStart(h)
+	}
+	turns := countParentTurns(t, h)
+	root.pending = func() bool { return len(h.reg.pendingApprovals()) > 0 }
+	if root.release == nil {
+		root.release = leaf.observed
+	}
+	if root.first == nil {
+		root.first = []providers.ToolCall{l11263Delegate(l11263Leaf)}
+	}
+	if root.claim.ID == "" {
+		root.claim = l11263Claim()
+	}
+	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
+	require.True(t, ok)
+	inst.Provider = root
+	created := h.createTask(t, "")
+	h.startBoard(t, created)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	entry := h.awaitOneAskApprovalFor(t, "write_file")
+	require.Eventually(t, func() bool { return root.count() >= 2 }, 10*time.Second, 10*time.Millisecond,
+		"SETUP: the parent ends a turn while the helper's card waits")
+	time.Sleep(200 * time.Millisecond) // let the executor reach the hold
+	return &holdRun{h: h, root: root, leaf: leaf, taskID: created.Id, runSession: runSession, entry: entry, rootCalls: root.count(),
+		turns: turns, rootTurns: turns.n()}
+}
+
+// requireQuiet checks, for holdQuietWindow, that the parent starts no turn
+// and spends no try.
+func (r *holdRun) requireQuiet(t *testing.T, label string) {
+	t.Helper()
+	deadline := time.Now().Add(holdQuietWindow)
+	for time.Now().Before(deadline) {
+		require.Equal(t, r.rootCalls, r.root.count(), "%s: the parent starts no new goal turn (zero model calls)", label)
+		require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "%s: no goal try is spent", label)
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// runClosed reports whether the run that opened runSession has closed.
+func (r *holdRun) runClosed(t *testing.T) bool {
+	t.Helper()
+	runs, err := r.h.api.taskStore.ListRuns(r.taskID)
+	require.NoError(t, err)
+	for _, run := range runs {
+		if run.SessionID == r.runSession {
+			return run.EndedAt != nil
+		}
+	}
+	return false
+}
+
+// requireAnsweredRunEnds is the shared end of the Deny and expiry tests: the
+// hold ends at once, the parent takes exactly one more turn (its claim), the
+// run ends in its own session, the helper's write never ran, and no try was
+// spent at any point.
+func (r *holdRun) requireAnsweredRunEnds(t *testing.T, label string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		current, err := r.h.api.taskStore.Get(r.taskID)
+		return err == nil && task.IsTerminal(current.Status)
+	}, holdEndBound, 10*time.Millisecond, "%s: the hold ends and the run finishes, it does not hang until a timeout", label)
+	final := r.h.awaitTaskAnswered(t, r.taskID)
+	require.Equal(t, r.runSession, final.SessionID, "%s: the run ends in the run it started in", label)
+	require.Equal(t, r.rootTurns+1, r.turns.n(), "%s: after the hold the parent takes exactly one turn (its claim)", label)
+	// Side check on the same turn: its claim call and its plain-text end.
+	require.Equal(t, r.rootCalls+2, r.root.count(), "%s: that one turn makes the claim and then ends", label)
+	require.True(t, strings.HasPrefix(final.Result, "Blocked"), "%s: the run ends through the parent's claim; got %q", label, final.Result)
+	_, err := os.Stat(filepath.Join(r.h.workDir, l11263File))
+	require.True(t, os.IsNotExist(err), "%s: the refused write never ran", label)
+	require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "%s: no goal try was spent", label)
+}
+
+func TestTaskRunApprovalHold2181_DenyEndsTheHold(t *testing.T) {
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	r.requireQuiet(t, "before Deny")
+	r.h.answerApproval(t, r.entry, ApprovalActionDeny)
+	r.requireAnsweredRunEnds(t, "Deny")
+}
+
+func TestTaskRunApprovalHold2181_CardExpiryEndsTheHold(t *testing.T) {
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	r.requireQuiet(t, "before expiry")
+	// The card's own expiry: the registry's production timeout handler, the
+	// function its timer calls when the card's time runs out.
+	r.h.reg.fireTimeout(r.entry.ApprovalID)
+	r.requireAnsweredRunEnds(t, "card expiry")
+}
+
+func TestTaskRunApprovalHold2181_PersonStopDuringHoldEndsTheRun(t *testing.T) {
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	w := postTaskAction(t, r.h.api, r.taskID, "stop")
+	require.Equal(t, 200, w.Code, "the person's Stop: %s", w.Body.String())
+	require.Eventually(t, func() bool { return r.runClosed(t) }, holdEndBound, 10*time.Millisecond,
+		"Stop during the hold: the run closes, it does not hang until the card expires")
+	current, err := r.h.api.taskStore.Get(r.taskID)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusFailed, current.Status)
+	require.Equal(t, task.CancelReasonStoppedByUser, current.CancelReason, "the person's Stop stands")
+	require.Equal(t, r.runSession, current.SessionID, "the run is not restarted in a new session")
+	r.requireQuiet(t, "after Stop")
+	runs, err := r.h.api.taskStore.ListRuns(r.taskID)
+	require.NoError(t, err)
+	require.Len(t, runs, 1, "a Stop during the hold starts no new run")
+}
+
+// CA case (ii): the task ends with no card change. Only the hold's recheck
+// can see it; the card still waits afterwards.
+func TestTaskRunApprovalHold2181_TaskEndedWithoutCardChange_HoldReturns(t *testing.T) {
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	failed := task.StatusFailed
+	_, err := r.h.api.taskStore.Update(r.taskID, task.Patch{Status: &failed})
+	require.NoError(t, err, "another writer ends the task")
+	require.Eventually(t, func() bool { return r.runClosed(t) }, holdEndBound, 10*time.Millisecond,
+		"a task ended without a card change: the hold returns within a few seconds and the run closes")
+	pending := r.h.reg.pendingApprovals()
+	require.Len(t, pending, 1, "SETUP: no card changed, the card still waits")
+	require.Equal(t, r.entry.ApprovalID, pending[0].ApprovalID)
+	r.requireQuiet(t, "after the task ended")
+}
+
+// CHECK finding 6: a task another writer moved out of in progress (here back
+// to next) while the card waits gets no further turn from this run.
+func TestTaskRunApprovalHold2181_TaskLeftInProgress_NoNewTurn(t *testing.T) {
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	next := task.StatusNext
+	_, err := r.h.api.taskStore.Update(r.taskID, task.Patch{Status: &next})
+	require.NoError(t, err, "another writer moves the task out of in progress")
+	r.requireQuiet(t, "after the task left in progress")
+	r.h.answerApproval(t, r.entry, ApprovalActionApprove)
+	r.requireQuiet(t, "after the card was answered")
+	current, err := r.h.api.taskStore.Get(r.taskID)
+	require.NoError(t, err)
+	require.Equal(t, task.StatusNext, current.Status, "the other writer's status stands")
+}
+
+// CA case (i): a helper launched after the hold began raises its own card.
+// When the first card is answered, the hold re-reads the whole tree, sees the
+// new card and keeps holding.
+func TestTaskRunApprovalHold2181_HelperStartedMidHold_KeepsHolding(t *testing.T) {
+	gate := make(chan struct{})
+	// Two leaf sessions share this script: the first helper writes (card A);
+	// the helper launched mid-hold takes the second write (card B).
+	leaf := l11263Script(l11263Write(), l11263Write())
+	// The middle helper waits on gate, then launches the second leaf helper.
+	middle := &l11263Provider{results: make(map[string]string), observed: make(chan struct{}),
+		steps: []l11263ModelStep{{call: l11263Delegate(l11263Leaf), wait: gate}}}
+	root := &holdScriptRoot{first: []providers.ToolCall{l11263Delegate(l11263Leaf), l11263Delegate(l11263Middle)}}
+	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Leaf: leaf, l11263Middle: middle})
+	root.pending = func() bool { return len(h.reg.pendingApprovals()) > 0 }
+	root.release = leaf.observed
+	root.claim = l11263Claim()
+	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
+	require.True(t, ok)
+	inst.Provider = root
+	created := h.createTask(t, "")
+	h.startBoard(t, created)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	cardA := h.awaitOneAskApprovalFor(t, "write_file")
+	require.Eventually(t, func() bool { return root.count() >= 2 }, 10*time.Second, 10*time.Millisecond,
+		"SETUP: the parent ends a turn while card A waits")
+	time.Sleep(200 * time.Millisecond)
+	r := &holdRun{h: h, root: root, leaf: leaf, taskID: created.Id, runSession: runSession, entry: cardA, rootCalls: root.count()}
+
+	close(gate) // mid-hold: the middle helper launches a new leaf helper
+	var cardB *approvalEntry
+	require.Eventually(t, func() bool {
+		for _, e := range h.reg.pendingApprovals() {
+			if e.ApprovalID != cardA.ApprovalID {
+				cardB = e
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 10*time.Millisecond, "SETUP: the helper launched mid-hold raises card B")
+	// "A different helper" is proven from the run tree's lifecycle records,
+	// not from the cards: under #2181 B4 both cards are raised in the run's
+	// own chat, so a card's SessionID names that chat, not the helper.
+	leafA, leafB := holdLeafSessions(t, h, runSession)
+	require.NotEmpty(t, leafA, "SETUP: the first leaf helper is in the run tree")
+	require.NotEmpty(t, leafB, "SETUP: the helper launched mid-hold is in the run tree")
+	require.NotEqual(t, leafA, leafB, "SETUP: card B belongs to a different helper session")
+	r.requireQuiet(t, "card B started")
+
+	h.answerApproval(t, cardA, ApprovalActionApprove)
+	r.requireQuiet(t, "card A answered while card B still waits")
+	pending := h.reg.pendingApprovals()
+	require.Len(t, pending, 1, "card B still waits")
+	require.Equal(t, cardB.ApprovalID, pending[0].ApprovalID)
+
+	h.answerApproval(t, cardB, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, created.Id)
+	require.Equal(t, runSession, final.SessionID)
+	require.True(t, strings.HasPrefix(final.Result, "Blocked"), "the run ends through the parent's claim; got %q", final.Result)
+	require.Equal(t, 0, holdGoalTriesUsed(t, h, created.Id), "no goal try was spent on either card")
+}
+
+// holdCountingJudge counts Judge calls and answers each with a met verdict.
+type holdCountingJudge struct {
+	mu    sync.Mutex
+	calls int
+	inner *metVerdictJudgeProvider
+}
+
+func (j *holdCountingJudge) Chat(ctx context.Context, msgs []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any) (*providers.LLMResponse, error) {
+	j.mu.Lock()
+	j.calls++
+	j.mu.Unlock()
+	return j.inner.Chat(ctx, msgs, defs, model, opts)
+}
+
+func (j *holdCountingJudge) GetDefaultModel() string { return j.inner.GetDefaultModel() }
+
+func (j *holdCountingJudge) count() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.calls
+}
+
+// CA Q2: a met claim made while a card waits is held, and judged exactly once
+// after the card settles.
+func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testing.T) {
+	met := l11263Call("approval-met", "goal_claim", map[string]any{"status": "met", "evidence": "the helper's write is done"})
+	// The card waits in a GRANDCHILD: the parent delegates the middle helper,
+	// which delegates the leaf (critical) and ends its own turn. goal_claim
+	// refuses a met claim while a DIRECT sub-agent still runs, so only this
+	// shape lets the met claim reach the run loop while the card waits.
+	root := &holdScriptRoot{ending: &providers.LLMResponse{ToolCalls: []providers.ToolCall{met}}, claim: met,
+		first: []providers.ToolCall{l11263Delegate(l11263Middle)}}
+	middle := l11263Script(l11263Delegate(l11263Leaf))
+	// The counting Judge is installed before the task starts, so a Judge call
+	// made while the card waits (the parent's met claim comes in its second
+	// turn, during setup) is counted, not sent to the default Judge model.
+	var judge *holdCountingJudge
+	var r *holdRun
+	r = startHeldRunWith(t, l11263Script(l11263Write()), root, map[string]*l11263Provider{l11263Middle: middle}, func(h *l11263Harness) {
+		judgeInst, ok := h.api.agentLoop.GetRegistry().GetAgent(string(coreagent.IDJudge))
+		require.True(t, ok, "SETUP: the Judge is registered")
+		judge = &holdCountingJudge{inner: &metVerdictJudgeProvider{criteriaIDs: func() []string {
+			tasks, err := h.api.taskStore.List(task.Filter{})
+			if err != nil || len(tasks) != 1 {
+				return nil
+			}
+			g, err := tools.GoalStoreForTasks(h.api.taskStore).GetByOwner(gen.GoalOwnerKindTask, tasks[0].ID)
+			if err != nil || g == nil {
+				return nil
+			}
+			ids := make([]string, 0, len(g.Criteria)+len(g.DoD))
+			for _, c := range g.Criteria {
+				ids = append(ids, c.ID)
+			}
+			for _, c := range g.DoD {
+				ids = append(ids, c.ID)
+			}
+			return ids
+		}}}
+		judgeInst.Provider = judge
+	}, func(cfg *config.Config) {
+		cfg.Agents.List = append(cfg.Agents.List, judgeAgentForTaskRunTests(t))
+	})
+	require.Equal(t, 0, judge.count(), "Q2: a met claim made while the card waits makes no Judge call (setup)")
+	require.True(t, holdMetClaimAccepted(t, r.h, r.runSession),
+		"SETUP: the parent's met claim was accepted while the card waited (no direct sub-agent still running)")
+	// The claim was made in the parent's second turn, while the card waited.
+	deadline := time.Now().Add(holdQuietWindow)
+	for time.Now().Before(deadline) {
+		require.Equal(t, 0, judge.count(), "Q2: a met claim made while the card waits makes no Judge call")
+		require.Equal(t, r.rootCalls, r.root.count(), "Q2: and the parent starts no new turn")
+		require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "Q2: and no goal try is spent")
+		time.Sleep(50 * time.Millisecond)
+	}
+	r.h.answerApproval(t, r.entry, ApprovalActionApprove)
+	final := r.h.awaitTaskAnswered(t, r.taskID)
+	require.Equal(t, task.StatusDone, final.Status, "the held claim is judged met once the card settles; result %q", final.Result)
+	require.Equal(t, 1, judge.count(), "Q2: exactly one Judge call, after the card settled")
+	require.Equal(t, r.runSession, final.SessionID)
+}
+
+// holdLeafSessions returns the leaf helper the run steers directly and the
+// leaf helper its middle helper steers, from the lifecycle records.
+func holdLeafSessions(t *testing.T, h *l11263Harness, runSession string) (direct, viaMiddle string) {
+	t.Helper()
+	lifecycle := h.api.agentLoop.GetSessionLifecycleStore()
+	children, err := lifecycle.List(session.LifecycleFilter{SteeringSessionID: runSession})
+	require.NoError(t, err)
+	middle := ""
+	for _, c := range children {
+		switch c.AgentID {
+		case l11263Leaf:
+			direct = c.SessionID
+		case l11263Middle:
+			middle = c.SessionID
+		}
+	}
+	if middle == "" {
+		return direct, ""
+	}
+	grand, err := lifecycle.List(session.LifecycleFilter{SteeringSessionID: middle})
+	require.NoError(t, err)
+	for _, c := range grand {
+		if c.AgentID == l11263Leaf {
+			viaMiddle = c.SessionID
+		}
+	}
+	return direct, viaMiddle
+}
+
+// holdMetClaimAccepted reports whether the run's chat holds a goal_claim
+// call that settled without an error, i.e. the claim was recorded.
+func holdMetClaimAccepted(t *testing.T, h *l11263Harness, runSession string) bool {
+	t.Helper()
+	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(runSession)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		for _, call := range e.ToolCalls {
+			if call.Tool == "goal_claim" && call.Status == "success" {
+				return true
+			}
+		}
+	}
+	return false
 }
