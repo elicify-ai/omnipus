@@ -54,6 +54,7 @@ func wu19NewInventory() *wu19Inventory {
 }
 
 func (p *wu19Inventory) addFile(name, pkg string, file *ast.File, fset *token.FileSet, source ...[]byte) {
+	p.callerIndex = nil // files and functions change: a warmed caller index must never hide a caller added later.
 	s := &wu19File{path: name, pkg: pkg, ast: file, imports: map[string]string{}, tokens: fset.File(file.Pos())}
 	if len(source) == 1 {
 		s.source = append([]byte(nil), source[0]...)
