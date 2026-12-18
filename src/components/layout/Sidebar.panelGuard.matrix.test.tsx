@@ -4,8 +4,9 @@
 // prompt-on-dirty and cancel-keeps; the two missing cells are:
 //
 //   confirm-proceeds  — answering DISCARD must run the deferred open (the
-//                       sidebar's virtual-root Library, D-3): the ws-1-scoped
-//                       panel is replaced by { library, context: {} } and the
+//                       sidebar's Library of the ACTIVE workspace, #2082
+//                       US-1 AS-2): the ws-1-scoped panel is replaced by
+//                       { library, context: { workspaceId: 'ws-1' } } and the
 //                       edit is gone (US-4 AS-4's discarded arm + AS-5's
 //                       immediate arm; §7: no path silently discards, a
 //                       CONFIRMED discard is not silent).
@@ -14,9 +15,13 @@
 //                       immediately with no prompt"; §11 clean-replace BDD
 //                       row).
 //
-// Oracle: side-panel-shell-spec.md US-4 AS-4/AS-5, FR-013, §12 #8; the
-// virtual-root scope of the sidebar entry point from §2.1 ("Sidebar
-// 'Library' (virtual root)") and D-3.
+// Oracle: side-panel-shell-spec.md US-4 AS-4/AS-5, FR-013, §12 #8, re-aimed
+// per the #2082 spec (US-1 AS-2 / BS-2): the sidebar entry opens the ACTIVE
+// workspace's Library — the same context shape
+// Sidebar.panelGuard.test.tsx:196-205 already expects — never the empty
+// (all-workspaces) context.
+//
+// Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
 //
 // Characterisation pack: GREEN implements this. Unit boundary: REAL Sidebar →
 // REAL leaveGate → REAL unsavedGuard; dialog answered via the guard module's
@@ -170,7 +175,13 @@ const s81 = () => useUiStore.getState() as unknown as Section81Store
 beforeEach(() => {
   act(() => {
     useSidebarStore.setState({ isOpen: true, isPinned: true })
-    s81().openPanel('library', { workspaceId: 'ws-1' })
+    // The OUTGOING panel is a Library panel scoped to a DIFFERENT workspace
+    // (ws-9, not the active ws-1): the re-aimed assertion — the sidebar's
+    // open names the ACTIVE workspace { workspaceId: 'ws-1' } — must be
+    // attributable to the sidebar's action, never carried over from the
+    // outgoing panel. With ws-1 outgoing, a do-nothing sidebar would leave
+    // the expected value in place and the cell would pass vacuously.
+    s81().openPanel('library', { workspaceId: 'ws-9' })
   })
   setLibraryEditorDirty(false)
   if (getDiscardConfirmDialogOpen()) resolveDiscardConfirmDialog(true)
@@ -182,7 +193,8 @@ afterEach(() => {
 })
 
 describe('Sidebar LIBRARY button — guard matrix completion (US-4 AS-4/AS-5)', () => {
-  it('confirm-proceeds: DISCARD runs the deferred virtual-root open and clears the edit', async () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  it('confirm-proceeds: DISCARD runs the deferred open of the active workspace and clears the edit', async () => {
     setLibraryEditorDirty(true)
     renderSidebar()
     fireEvent.click(screen.getByTestId('sidebar-library-button'))
@@ -194,21 +206,25 @@ describe('Sidebar LIBRARY button — guard matrix completion (US-4 AS-4/AS-5)', 
     })
 
     // go() ran: the ws-1-scoped panel was replaced by the sidebar's
-    // virtual-root Library (context {}), not left as it was.
-    await waitFor(() => expect(s81().activePanel).toEqual({ id: 'library', context: {} }))
+    // ACTIVE-workspace Library (context { workspaceId: 'ws-1' } — the same
+    // value Sidebar.panelGuard.test.tsx already expects), not left as it was.
+    await waitFor(() =>
+      expect(s81().activePanel).toEqual({ id: 'library', context: { workspaceId: 'ws-1' } }),
+    )
     // A confirmed discard consumes the edit (the operator chose to lose it).
     expect(isLibraryEditorDirty()).toBe(false)
     expect(getDiscardConfirmDialogOpen()).toBe(false)
   })
 
-  it('clean-immediate: a CLEAN Library is replaced by the virtual-root open with no prompt', () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  it('clean-immediate: a CLEAN Library is replaced by the active-workspace open with no prompt', () => {
     expect(isLibraryEditorDirty()).toBe(false)
     renderSidebar()
 
     fireEvent.click(screen.getByTestId('sidebar-library-button'))
 
     // Synchronous — no dialog round-trip, no waitFor.
-    expect(s81().activePanel).toEqual({ id: 'library', context: {} })
+    expect(s81().activePanel).toEqual({ id: 'library', context: { workspaceId: 'ws-1' } })
     expect(getDiscardConfirmDialogOpen()).toBe(false)
   })
 })

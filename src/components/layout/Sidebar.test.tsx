@@ -116,15 +116,26 @@ vi.mock('@/lib/api', async (importOriginal) => {
 // fresh on every hook call, making it impossible for a test to assert on
 // calls made from inside a later user interaction (e.g. a click handler
 // captured at render time).
-const { mockSetActiveWorkspaceId, mockStartNewSession, mockSelectSession } = vi.hoisted(() => ({
+const { mockSetActiveWorkspaceId, mockStartNewSession, mockSelectSession, workspaceStoreState } = vi.hoisted(() => ({
   mockSetActiveWorkspaceId: vi.fn(),
   mockStartNewSession: vi.fn(),
   mockSelectSession: vi.fn(),
+  // The workspace store's state object, hoisted so a test can set
+  // activeWorkspaceId before rendering (the #2082 sidebar Library test reads
+  // it). Reset to null in beforeEach.
+  workspaceStoreState: { activeWorkspaceId: null as string | null },
 }))
 
-// Mock useWorkspacesStore used by Sidebar
+// Mock useWorkspacesStore used by Sidebar. activeWorkspaceId is a getter so
+// a test that assigns workspaceStoreState.activeWorkspaceId is seen live by
+// every later selector call.
 vi.mock('@/store/workspacesStore', () => {
-  const state = { activeWorkspaceId: null as string | null, setActiveWorkspaceId: mockSetActiveWorkspaceId }
+  const state = {
+    get activeWorkspaceId() {
+      return workspaceStoreState.activeWorkspaceId
+    },
+    setActiveWorkspaceId: mockSetActiveWorkspaceId,
+  }
   return {
     useWorkspacesStore: (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
   }
@@ -247,6 +258,7 @@ vi.mock('framer-motion', () => ({
 import { Sidebar } from './Sidebar'
 
 beforeEach(() => {
+  workspaceStoreState.activeWorkspaceId = null
   act(() => {
     useSidebarStore.setState({ isOpen: false, isPinned: false })
   })
@@ -293,16 +305,22 @@ describe('Sidebar — overlay rendering when open', () => {
     expect(screen.queryByText('Command Center')).toBeNull()
   })
 
-  it('the Library nav entry opens the Library panel at the virtual root (D-3 sidebar entry point)', () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "the Library nav entry opens the Library panel at the virtual root"
+  // (asserted `openPanel('library', {})`). Now: the Library nav entry opens
+  // the Library panel of the ACTIVE workspace (US-1 AS-1 / BS-1 / FR-001) —
+  // the person with a chat open in workspace A gets A's files, not a list of
+  // every workspace.
+  it('the Library nav entry opens the Library panel of the active workspace (US-1 AS-1)', () => {
+    workspaceStoreState.activeWorkspaceId = 'ws-1'
     act(() => { useSidebarStore.setState({ isOpen: true, isPinned: false }) })
     render(<Sidebar />, { wrapper: makeWrapper() })
 
     mockOpenPanel.mockClear()
     fireEvent.click(screen.getByTestId('sidebar-library-button'))
 
-    // Virtual root = empty context (§8.1: context is the panel's own payload;
-    // no workspaceId → the `app` width/identity bucket).
-    expect(mockOpenPanel).toHaveBeenCalledWith('library', {})
+    expect(mockOpenPanel).toHaveBeenCalledTimes(1)
+    expect(mockOpenPanel).toHaveBeenCalledWith('library', { workspaceId: 'ws-1' })
   })
 
   it('shows the "omnipus.ai" wordmark in sidebar (gold .ai)', () => {

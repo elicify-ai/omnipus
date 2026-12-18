@@ -131,6 +131,12 @@ describe('a missing chat-link target waits for the docked refresh (BS-1.5)', () 
       releaseNotes(notesListing)
     })
     await waitFor(() => expect(screen.getByTestId('library-deeplink-unresolved')).toBeVisible())
+    // T-I-42 (BS-39, #1157 US-11): the landing is the EXISTING not-found
+    // sentence, with the full path named — the spec's quoted oracle (§19.1).
+    // Assertion added to the existing pin; nothing else changed.
+    expect(screen.getByTestId('library-deeplink-unresolved')).toHaveTextContent(
+      '"notes/gone.md" was not found. Showing the folder that would contain it.',
+    )
     expect(screen.getByTestId('library-row-notes/plan.md')).toBeEnabled()
     expect(screen.queryByTestId('library-preview-title')).toBeNull()
   })
