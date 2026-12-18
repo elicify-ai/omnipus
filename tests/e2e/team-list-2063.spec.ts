@@ -402,11 +402,12 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     const measureAt = async (dock: number): Promise<number> => {
       // A dock step = set the override (the last init script wins), reload
       // so it applies, open the group, and wait for CARDS before reading
-      // anything. The group button carries aria-expanded (fix branch,
-      // TeamListView ListGroup), so the poll only clicks when genuinely
-      // collapsed — never a double-toggle. The width read is guarded: the
-      // list cannot be wider than its own dock (the r12 gate's 591 px
-      // reading); a violating read is re-measured once before it is used.
+      // anything. The poll clicks only when the group is really closed
+      // (round 15, R14-F2: the aria-expanded attribute when present,
+      // otherwise the card-presence rule) — never a double-toggle. The
+      // width read is guarded: the list cannot be wider than its own dock
+      // (the r12 gate's 591 px reading); a violating read is re-measured
+      // once before it is used.
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         await dockPanelAt(page, dock);
         await page.reload();
@@ -414,7 +415,15 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
         await expect
           .poll(
             async () => {
-              if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();
+              // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open
+              // group closed. Click only when the group is really closed —
+              // the component's aria-expanded when it exposes one (the fix
+              // branch's ListGroup does), otherwise a tree without the
+              // attribute gets the card-presence rule: click only while no
+              // team-card- element exists.
+              const expanded = await group.getAttribute('aria-expanded');
+              const cards = await page.locator('li > [data-testid^="team-card-"]').count();
+              if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
               return (await measureColumns(page)).distinctLefts;
             },
             {
@@ -513,15 +522,22 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     // width defect. Round 14 (gate r12 snapshot): the r12 failure state had
     // the group COLLAPSED — the click was lost at the full-screen face and
     // the width-only poll passed on the empty container. Wait for CARDS:
-    // the group button carries aria-expanded (fix branch, TeamListView
-    // ListGroup), so the poll only clicks when genuinely collapsed — never
-    // a double-toggle — and counts only laid-out cards.
+    // the poll clicks only when the group is really closed (round 15,
+    // R14-F2: the aria-expanded attribute when present, otherwise the
+    // card-presence rule) — never a double-toggle — and counts only
+    // laid-out cards.
     const expandGroupAndWaitForCards = () =>
       expect
         .poll(
           async () => {
+            // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open group
+            // closed — the aria-expanded attribute when the component
+            // exposes it, otherwise the card-presence rule (click only
+            // while no team-card- element exists).
             const group = page.getByRole('button', { name: /^Agents you chat with/ });
-            if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();
+            const expanded = await group.getAttribute('aria-expanded');
+            const cards = await page.locator('li > [data-testid^="team-card-"]').count();
+            if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
             return (await measureColumns(page)).distinctLefts;
           },
           { timeout: 15000, message: 'PREREQUISITE: the group is expanded and its cards are laid out' },
@@ -1192,9 +1208,107 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // narrowest layouts keep room >= 132 and draw the mini-map at
     // min(200, room) ± 1 px, 3:4 tall and clear of the zoom control
     // (probeAt). The below-floor side is covered by the teamMinimapWidth
-    // unit rows only; the round-10 hidden-map drag journey went with the
-    // unreachable premise it was built on (the drawn-map drag journey is
-    // kept on the 400 px drag row).
+    // unit rows only.
+    // Round 15 (CA 23:33Z, #cross-team 1583266008414683242; lead 23:28Z
+    // item 1): the drag journey is restored — only its "while the mini-map
+    // is hidden" premise is dropped (no supported layout hides the map) —
+    // at the 320 px panel with the map drawn, same drag oracle as the old
+    // row; Fit is restored at BOTH narrow layouts.
+    const dragJourney = async (where: string) => {
+      const dragFrame = await canvasRect(page);
+      const dragBoxes = await Promise.all(
+        agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
+      );
+      expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
+      // Round 11 addendum (CHECK r10 Sonnet F3): whole-box-outside on ANY
+      // axis — the start check and the end check use the same whole-box
+      // semantics on the same frame.
+      const outside = dragBoxes
+        .map((b, i) => ({ b: b!, i }))
+        .filter(
+          ({ b }) =>
+            b.x + b.width <= dragFrame.x ||
+            b.x >= dragFrame.x + dragFrame.width ||
+            b.y + b.height <= dragFrame.y ||
+            b.y >= dragFrame.y + dragFrame.height,
+        );
+      expect(
+        outside.length,
+        `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view (saw ${outside.length})`,
+      ).toBeGreaterThanOrEqual(1);
+      const target = outside[0]!;
+      // Empty-canvas drag start: sample known-clear spots and require the
+      // hit to be the bare pane — a drag begun on a node (or on the drawn
+      // mini-map) would not pan the viewport. The candidates hug the left
+      // edge: the mini-map may be drawn top-right and the zoom control
+      // sits bottom-right.
+      const candidates = [
+        { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
+        { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
+        { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
+      ];
+      let start: { x: number; y: number } | null = null;
+      for (const point of candidates) {
+        const onPane = await page.evaluate(
+          ({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
+          },
+          point,
+        );
+        if (onPane) {
+          start = point;
+          break;
+        }
+      }
+      expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
+      // The pan displacement, computed on the same axes the checks use:
+      // drag the canvas toward the missing side so the node's WHOLE box
+      // lands 40 px inside the frame. Round 15 (harness ta-r15): the old
+      // above/right branches anchored the FAR edge (bottom past the frame
+      // top / left past the frame right), which left a 60-90 px tall card
+      // hanging outside by its own height — the journey never ran before
+      // this round, so the defect sat latent since round 10.
+      let dx = 0;
+      let dy = 0;
+      if (target.b.x + target.b.width <= dragFrame.x) {
+        dx = Math.ceil(dragFrame.x - (target.b.x + target.b.width)) + 40 + Math.ceil(target.b.width);
+      } else if (target.b.x >= dragFrame.x + dragFrame.width) {
+        dx = -(Math.ceil(target.b.x - (dragFrame.x + dragFrame.width)) + 40 + Math.ceil(target.b.width));
+      }
+      if (target.b.y + target.b.height <= dragFrame.y) {
+        dy = Math.ceil(dragFrame.y - (target.b.y + target.b.height)) + 40 + Math.ceil(target.b.height);
+      } else if (target.b.y >= dragFrame.y + dragFrame.height) {
+        dy = -(Math.ceil(target.b.y - (dragFrame.y + dragFrame.height)) + 40 + Math.ceil(target.b.height));
+      }
+      expect(
+        dx !== 0 || dy !== 0,
+        'PREREQUISITE (row 7 drag): the outside node needs a pan displacement on some axis',
+      ).toBe(true);
+      await page.mouse.move(start!.x, start!.y);
+      await page.mouse.down();
+      await page.mouse.move(start!.x + dx, start!.y + dy, { steps: 12 });
+      await page.mouse.up();
+      const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
+      expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
+      expect(
+        inside(dragFrame, dragged!),
+        `FR-032a (row 7, ${where}): dragging the canvas reaches a node that sat wholly outside the view — ${agents[target.i]!.key} is whole inside it after the drag`,
+      ).toBe(true);
+    };
+    const fitWholeGraph = async (where: string) => {
+      // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
+      await page.getByTestId('zoomable-view-percent').click();
+      await page.getByTestId('zoomable-view-menu-fit').click();
+      const frame = await canvasRect(page);
+      for (const a of agents) {
+        const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
+        expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
+        expect(inside(frame, box!), `Dataset E row 7 (${where}): Fit places ${a.key} inside the view`).toBe(true);
+      }
+      const percent = await readZoomPercent(page);
+      expect(percent, `Dataset E row 7 (${where}): Fit still shows the whole graph (zoom ≤ 110 %)`).toBeLessThanOrEqual(110);
+    };
     await openAtDock(page, PANEL_MIN);
     const docked = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
     expect(
@@ -1208,6 +1322,8 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       Math.abs(dockedProbe.sample!.minimap.width - dockedExpected),
       `Dataset E row 7 (docked ${PANEL_MIN}): the drawn width is min(200, room) ± 1 px (drawn ${dockedProbe.sample!.minimap.width.toFixed(1)}, expected ${dockedExpected.toFixed(1)})`,
     ).toBeLessThanOrEqual(1);
+    await dragJourney(`docked ${PANEL_MIN} (panel minimum)`);
+    await fitWholeGraph(`docked ${PANEL_MIN} (panel minimum)`);
     // The phone layout (Dataset C row 5) is the other narrowest supported
     // layout; the docked boot above established the origin, so the
     // sessionStorage access below is safe (CHECK r7 phone-path warning).
@@ -1224,6 +1340,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       Math.abs(phoneProbe.sample!.minimap.width - phoneExpected),
       `Dataset E row 7 (phone): the drawn width is min(200, room) ± 1 px (drawn ${phoneProbe.sample!.minimap.width.toFixed(1)}, expected ${phoneExpected.toFixed(1)})`,
     ).toBeLessThanOrEqual(1);
+    await fitWholeGraph('phone 390x844, panel full-width');
   });
 });
 
