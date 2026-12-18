@@ -22,12 +22,29 @@ it.each(POPUPS_U43)('U6-1 — every real %s popup choice carries at least 44px c
 })
 
 it.each(POPUPS_U43)('U6-1 fine preservation — %s keeps its pre-U6 compact height/padding/type contract', async (kind) => {
+  if (kind === 'profile-timezone') {
+    // Control only the saved browser preference; restoreAllMocks resets this edge.
+    const getItem = Storage.prototype.getItem
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+      return key === 'omnipus_pref_timezone' ? JSON.stringify('UTC') : getItem.call(this, key)
+    })
+  }
   const { items } = await openPopupU43(kind, false)
   const css = await compiledCssU43(items)
   const rows = items.map((item) => ({ name: item.textContent?.trim() ?? '', signature: fineSignatureU43(css, item) }))
   console.info('R43_POPUP ' + JSON.stringify({ kind, pointer: 'fine', rows }))
   expect(reference.source).toBe('e7779b259cb9056e75b85c561cdb7075cb307d24')
-  expect(rows, 'U6-1: exact pre/post equality; baseline is frozen BEFORE any U6 GREEN run').toEqual(reference.popups[kind as keyof typeof reference.popups])
+  if (kind === 'profile-timezone') {
+    // #2065 / f5100896c: names now cover the browser's full list plus UTC.
+    // The OLD sizing oracle stays frozen, and EVERY row must match it exactly.
+    const frozenRows = reference.popups['profile-timezone']
+    const signature = frozenRows[0].signature
+    expect(frozenRows.map((row) => row.signature), 'the old timezone rows share one compact sizing contract').toEqual(frozenRows.map(() => signature))
+    const names = ['UTC', ...Intl.supportedValuesOf('timeZone')]
+    expect(rows, 'U6-1/#2065: every supported timezone keeps all seven frozen fine-pointer sizing values').toEqual(names.map((name) => ({ name, signature })))
+  } else {
+    expect(rows, 'U6-1: exact pre/post equality; baseline is frozen BEFORE any U6 GREEN run').toEqual(reference.popups[kind as keyof typeof reference.popups])
+  }
 })
 
 // Part-46 move 4: the three new width floors are coarse-only. Test the real

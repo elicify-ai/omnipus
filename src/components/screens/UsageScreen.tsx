@@ -12,6 +12,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { fetchTokenStats, fetchSessions, fetchAgents, tokenStatsQueryKeys, type TokenStatsPeriod, type Session } from '@/lib/api'
 import type { ModelTokens } from '@/lib/api/generated/openapi-types'
 import { formatTokens } from '@/lib/formatTokens'
+import { cn } from '@/lib/utils'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 
@@ -26,20 +27,33 @@ interface StatCardProps {
   unit?: string
 }
 
+// Values and labels share the body family and take size, line height and
+// weight from the type tokens (#2067 / visual audit F78: values were bold
+// monospace beside plain sans labels). Digits stay tabular so numbers line up.
 function StatCard({ label, value, hero = false, unit }: StatCardProps) {
   return (
     <Card className="p-[var(--space-3)] flex flex-col gap-[var(--space-1)]">
       <div
-        className={`font-mono tabular-nums font-bold${hero ? ' text-2xl text-[var(--color-accent)]' : ' text-base text-[var(--color-secondary)]'}`}
+        className={cn(
+          'font-body tabular-nums font-[var(--font-weight-semibold)]',
+          hero
+            ? 'text-[length:var(--type-page-title-size)] leading-[var(--type-page-title-line-height)] text-[var(--color-accent)]'
+            : 'text-[length:var(--type-body-size)] leading-[var(--type-body-line-height)] text-[var(--color-secondary)]',
+        )}
       >
         {value}
         {unit && (
-          <span className={`font-body font-[var(--font-weight-regular)]${hero ? ' text-[length:var(--type-body-compact-size)] ml-1 text-[var(--color-muted)]' : ' text-[length:var(--type-utility-xs-size)] ml-1 text-[var(--color-muted)]'}`}>
+          <span
+            className={cn(
+              'ml-[var(--space-1)] font-body font-[var(--font-weight-regular)] text-[var(--color-muted)]',
+              hero ? 'text-[length:var(--type-body-compact-size)]' : 'text-[length:var(--type-caption-size)]',
+            )}
+          >
             {unit}
           </span>
         )}
       </div>
-      <div className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{label}</div>
+      <div className="text-[length:var(--type-caption-size)] leading-[var(--type-caption-line-height)] text-[var(--color-muted)]">{label}</div>
     </Card>
   )
 }
@@ -358,7 +372,6 @@ export function UsageScreen() {
   const totalCached = totalCacheRead + totalCacheWrite
   const totalUncached = totalTokens - totalCached
 
-  const agentCount = summary?.agents?.length ?? 0
   const topAgent = summary?.agents
     ? [...summary.agents].sort((a, b) => (b.tokens_total ?? 0) - (a.tokens_total ?? 0))[0]
     : null
@@ -373,6 +386,11 @@ export function UsageScreen() {
     .filter((a) => a.tokens > 0)
     .sort((a, b) => b.tokens - a.tokens)
   const agentMax = agentItems[0]?.tokens ?? 0
+  // "Active agents" counts with the "By agent" tab's own rule (#2067 / visual
+  // audit F78). GET /stats/tokens also lists agents that had a session
+  // touched in the period but used no tokens; counting those showed
+  // "Active agents 3" beside a two-row "By agent" list.
+  const agentCount = agentItems.length
 
   // By-model bar items
   const modelMap = new Map<string, { total: number; output: number; thinking?: number }>()
@@ -431,7 +449,11 @@ export function UsageScreen() {
       <div className="flex-1 overflow-y-auto">
       <div className="max-w-4xl mx-auto px-[var(--space-4)] py-[var(--space-5)] space-y-[var(--space-5)]">
         {/* Header + Period selector */}
-        <div className="flex items-start justify-between gap-[var(--space-3)] flex-wrap">
+        {/* Below sm the period switch takes its own full-width row on
+            purpose (#2067 / F78): the title and its one-line description
+            leave no room beside it at phone width, and a switch that merely
+            wrapped looked orphaned. */}
+        <div className="flex flex-col gap-[var(--space-3)] sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-center gap-[var(--space-2-5)]">
             <ChartBar size={22} weight="fill" className="text-[var(--color-accent)] shrink-0" />
             <div>
@@ -447,13 +469,14 @@ export function UsageScreen() {
             aria-label="Select time period"
             value={period}
             onValueChange={(v) => setPeriod(v as TokenStatsPeriod)}
-            className="bg-[var(--color-surface-1)]"
+            className="w-full bg-[var(--color-surface-1)] sm:w-auto"
           >
             {PERIODS.map(({ value, label }) => (
               <SegmentedControlItem
                 key={value}
                 value={value}
                 data-testid={`period-${value}`}
+                className="flex-1 sm:flex-none"
               >
                 {label}
               </SegmentedControlItem>
@@ -506,41 +529,49 @@ export function UsageScreen() {
         {/* Main content */}
         {!isLoading && !statsError && !isEmpty && (
           <>
-            {/* Hero stat row — Total / Cached (subset of total) / Uncached / Sessions */}
-            {/* Cached + Uncached == Total. Cache tokens are a subset, not additive. */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-[var(--space-3)]" data-testid="usage-hero-row">
-              <StatCard
-                label="Total tokens"
-                value={formatTokens(totalTokens)}
-                unit="tokens"
-                hero
-              />
-              <StatCard
-                label="Cached"
-                value={formatTokens(totalCached)}
-                unit="of total"
-              />
-              <StatCard
-                label="Uncached"
-                value={formatTokens(totalUncached)}
-                unit="of total"
-              />
-              <StatCard
-                label="Active agents"
-                value={agentCount.toString()}
-              />
-            </div>
+            {/* Both card grids sit in one group with one gap, so every card
+                row is the same distance apart at any width (#2067 / F78:
+                at 375 the rows were 16px apart, then 32px). */}
+            <div className="flex flex-col gap-[var(--space-3)]" data-testid="usage-stat-cards">
+              {/* Hero stat row — Total / Cached (subset of total) / Uncached / Active agents */}
+              {/* Cached + Uncached == Total. Cache tokens are a subset, not additive. */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-[var(--space-3)]" data-testid="usage-hero-row">
+                <StatCard
+                  label="Total tokens"
+                  value={formatTokens(totalTokens)}
+                  unit="tokens"
+                  hero
+                />
+                <StatCard
+                  label="Cached"
+                  value={formatTokens(totalCached)}
+                  unit="of total"
+                />
+                <StatCard
+                  label="Uncached"
+                  value={formatTokens(totalUncached)}
+                  unit="of total"
+                />
+                <StatCard
+                  label="Active agents"
+                  value={agentCount.toString()}
+                />
+              </div>
 
-            {/* Secondary stat */}
-            <div className="grid grid-cols-2 gap-[var(--space-3)]">
-              <StatCard
-                label="Top agent"
-                value={topAgent ? (topAgent.agent_name ?? topAgent.agent_id) : '—'}
-              />
-              <StatCard
-                label="Cache breakdown"
-                value={totalCached > 0 ? `${formatTokens(totalCacheRead)} r / ${formatTokens(totalCacheWrite)} w` : '—'}
-              />
+              {/* Secondary stat */}
+              <div className="grid grid-cols-2 gap-[var(--space-3)]" data-testid="usage-secondary-row">
+                <StatCard
+                  label="Top agent"
+                  value={topAgent ? (topAgent.agent_name ?? topAgent.agent_id) : '—'}
+                />
+                {/* Spelled out (#2067 / F78): "1.4M r / 0 w" meant nothing to a
+                    first-time reader. Read = tokens served from the provider's
+                    cache; written = tokens stored into it. */}
+                <StatCard
+                  label="Cache reads and writes"
+                  value={totalCached > 0 ? `${formatTokens(totalCacheRead)} read, ${formatTokens(totalCacheWrite)} written` : '—'}
+                />
+              </div>
             </div>
 
             {/* Breakdown tabs */}
@@ -548,7 +579,9 @@ export function UsageScreen() {
               value={breakdownTab}
               onValueChange={(v) => setBreakdownTab(v as 'agent' | 'model' | 'provider' | 'session')}
             >
-              <TabsList className="mb-[var(--space-3)] h-auto flex-wrap">
+              {/* Below sm the four tabs form an even 2 x 2 grid (#2067 / F78):
+                  wrapping left "By session" alone on a second row at 375. */}
+              <TabsList className="mb-[var(--space-3)] grid h-auto w-full grid-cols-2 sm:inline-flex sm:w-auto">
                 <TabsTrigger value="agent" data-testid="tab-agent">By agent</TabsTrigger>
                 <TabsTrigger value="model" data-testid="tab-model">By model</TabsTrigger>
                 <TabsTrigger value="provider" data-testid="tab-provider">By provider</TabsTrigger>
@@ -603,6 +636,14 @@ export function UsageScreen() {
                         className="mb-[var(--space-3)]"
                       />
                     )}
+                    {/* The rows come from the all-time session list, not the
+                        period-filtered stats (#2067 / F78), so say so. */}
+                    <p
+                      className="mb-[var(--space-2)] text-[length:var(--type-caption-size)] leading-[var(--type-caption-line-height)] text-[var(--color-muted)]"
+                      data-testid="usage-session-scope-note"
+                    >
+                      Each total covers the whole life of the session, not only the selected period.
+                    </p>
                     <SessionsTable rows={sessionRows} />
                   </>
                 )}

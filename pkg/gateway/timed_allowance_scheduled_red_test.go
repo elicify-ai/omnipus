@@ -598,9 +598,10 @@ func (h *scheduledAllowanceHarness) runS109(t *testing.T) {
 	t.Helper()
 	entry, done := h.pendingFromRealChat(t)
 	snap := h.handler.pendingApprovalSnapshot(entry)
-	// C-24 permission-only skill card; unlike an ordinary tool
-	// card, this new card's specified actions do not include Cancel.
-	assert.Equal(t, []string{"allow_once", "allow_for", "deny"}, snap.OfferedActions)
+	// C-24 permission-only skill card. Q1 ruling (2026-11-22, spec line
+	// 3447): cancel is listed whenever the card shows Cancel, so this card
+	// lists it too — the earlier "no Cancel here" note is superseded.
+	assert.Equal(t, []string{"allow_once", "allow_for", "deny", "cancel"}, snap.OfferedActions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, snap.AllowDurations)
 	nativebinding.Require(t, "pkg/agent", injectScheduledAllowanceClock,
 		"C-26/S-109: named loop-to-ApprovalGrantStore wall/monotonic input; actual card/handler/store are not replaceable")

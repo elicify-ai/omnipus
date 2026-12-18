@@ -4,7 +4,8 @@
 // wizard side; `agent_file_unreadable` appends the too-large sentence and the
 // file name from details.
 import { describe, expect, it } from 'vitest'
-import { packageErrorTextFor } from './packages'
+import { ApiError } from '../api-error'
+import { packageErrorTextFor, packageServerErrorText } from './packages'
 
 // The exact spec texts (the client map's expected content, asserted row by
 // row — RED: the stub map is empty and the function throws).
@@ -21,7 +22,7 @@ const TEXTS: Array<[string, string]> = [
   ['element_type_not_supported', 'This bundle contains nothing this version can import.'],
   // B2 (B2A-10) raises the import cap to 50: the r7 text replaces the B1
   // one-agent sentence.
-  ['too_many_agents', 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.'],
+  ['too_many_agents', 'This bundle holds more than 500 agents. This version imports up to 500 agents per bundle.'],
   ['invalid_element', 'The agent in this bundle is not valid.'],
   ['external_worker_not_supported_yet', 'Third-party workers cannot be exported or imported yet.'],
   ['too_many_staged_imports', 'Too many imports are waiting. Each one expires 30 minutes after upload; finish or cancel one, then try again.'],
@@ -38,7 +39,7 @@ const TEXTS: Array<[string, string]> = [
   ['agent_not_found', 'This agent no longer exists.'],
   // B2 (B2A-03) widens the export selection to 1 to 50: the r7 text replaces
   // the B1 "Choose exactly one agent."
-  ['export_selection_invalid', 'Choose between 1 and 50 agents.'],
+  ['export_selection_invalid', 'Choose between 1 and 500 agents.'],
   // B2A-07: the contract gives export_too_large no details.size_bytes (the
   // bundle is refused at the cap and no size travels), so the text never
   // names a measured size — the user doc's sentence
@@ -86,5 +87,37 @@ describe('packageErrorTextFor — the UI text for codes', () => {
     expect(packageErrorTextFor('agent_file_unreadable', 'server text', { side: 'export', check: 'too_large', file: 'SOUL.md' })).toBe(
       'A file of this agent could not be read safely (SOUL.md). It is over 1 MB.',
     )
+  })
+})
+
+// Oracle: CA rulings 128/132 and spec-b1-page-one-agent.md UI text row / test 18.
+// Only an unrecognised code selects CA128; no-code answers remain Unknown.
+describe('packageServerErrorText — unknown-code answers (CA128)', () => {
+  // CA132: the code, not the 403/503 status class, selects the status sentence.
+  it.each([403, 503])('an unknown code with empty error text at status %i gives the exact status sentence', (status) => {
+    const error = new ApiError(status, undefined, { code: 'some_future_code', body: JSON.stringify({ code: 'some_future_code', error: '' }) })
+    const expected = `Omnipus answered with an error it did not explain (status ${status}).`
+
+    expect(packageServerErrorText(error, 'import'), 'CA128: an HTTP answer without server text is never empty or a connection failure').toBe(expected)
+  })
+
+  it('an unknown code with server text preserves that exact text instead of the status fallback', () => {
+    const serverText = 'The server declined this request. Reference: server-canary-128.'
+    const error = new ApiError(403, undefined, {
+      code: 'some_future_code',
+      body: JSON.stringify({ code: 'some_future_code', error: serverText }),
+    })
+
+    expect(packageServerErrorText(error, 'import'), 'CA128 / FR-029: keep the server own text when present').toBe(serverText)
+  })
+})
+
+// Oracle: CA132(2), B1 "Apply outcome classes" / "unknown upload answer":
+// no code means no evidence Omnipus answered, so leave the caller's Unknown text.
+describe('packageServerErrorText — no-code answers stay Unknown (CA132)', () => {
+  it.each([403, 503])('no code and an empty body at status %i leave the Unknown text to the caller', (status) => {
+    const error = new ApiError(status, undefined, { body: '' })
+
+    expect(packageServerErrorText(error, 'import'), 'CA132(2): do not invent an Omnipus answer from an uncoded status').toBe(undefined)
   })
 })
