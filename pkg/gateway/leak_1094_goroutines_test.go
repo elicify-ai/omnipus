@@ -1,7 +1,12 @@
-//go:build linux && goolm && stdjson
+//go:build linux && goolm && stdjson && !race
 
 package gateway
 
+// #2174: this leak check does not need the race detector. It runs the 316
+// inherited #1094 cases a second time, so the race job (which already runs
+// those cases under -race) would do the whole selection twice. It runs in the
+// normal Go Tests job with its assertions unchanged (Chief Architect, 18 Dec 2026).
+//
 // #2174: fixtures from the inherited #1094 selection must release their own
 // background goroutines. The oracle is issue #2174, not the observed leak count.
 // This Linux diagnostic also records /proc/self/status, matching measure3.sh.
