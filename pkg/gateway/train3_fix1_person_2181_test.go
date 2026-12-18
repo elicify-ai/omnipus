@@ -21,9 +21,10 @@ package gateway
 //     the test-branch person-started forms as new named tests, each citing
 //     its rule).
 //   - Founder decision record:
-//     /workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md:57
-//     (B4 A rec: person-started runs ask in their own run chat;
-//     scheduled/heartbeat/verifier refuse).
+//     /workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md:60
+//     (Founder Q1 A on B4, 17:59:58Z, + his note; CA answer 18:01Z: an
+//     agent-started run from a person's chat asks in that chat; a run with
+//     no person to reach — scheduled/heartbeat/verifier — refuses at once).
 
 import (
 	"os"
