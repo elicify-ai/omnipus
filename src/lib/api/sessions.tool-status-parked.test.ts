@@ -8,7 +8,7 @@
 // frame" ruling, which leaves this mapper as the REST-side presenter.
 // REAL request/validation/adapters; only global fetch/cookie are controlled.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
+import { entry, expectValidPage, page, pos, STAMP } from '../../../tests/chat-history-paging/fixtures'
 
 const SID = 'sid-parked'
 
@@ -36,6 +36,11 @@ it.each([
   const result = await fetchSessionMessages(SID)
   expect(result.entries.map(row => row.id), 'the validated page retains exactly the saved tool row').toEqual(['call_parked'])
   expect(result.entries.flatMap(row => row.tool_calls ?? []), 'parked must present as the same waiting state as pending — never error').toEqual([
-    { id: 'call_parked', tool: 'AskUserQuestion', status: displayed, params: { questions: [] }, result: undefined, duration_ms: undefined, error: undefined },
+    { id: 'call_parked', tool: 'AskUserQuestion', status: displayed, params: { questions: [] }, result: undefined, duration_ms: undefined, error: undefined,
+      // Released saved-call provenance (R4): every call saved on this history
+      // record carries the record's OWN write time — here the fixture entry's
+      // default timestamp (fixtures.ts::STAMP), derived from the input record,
+      // never from the mapper's output — plus its history origin.
+      savedAt: STAMP, savedFromHistory: true },
   ])
 })
