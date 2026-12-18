@@ -429,10 +429,12 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	// false, nothing askable about offered/images/effort — all three exactly
 	// null — and the section-4 warning, whose oracle is the same substring the
 	// parity file uses ("no model set"; the spec's table cell is shorthand for
-	// the full sentence). Every cell asserts its key PRESENCE separately and
-	// the exact KEY SET is asserted below — the required seven plus the
-	// conditional warning, no extras, no omissions (checker N3: a bare Len
-	// cannot tell an omitted nullable key from an unrelated extra key).
+	// the full sentence). Only the provider cell asserts its key PRESENCE
+	// separately; the offered/images/effort cells are bare-Nil here, and what
+	// guarantees their presence is the exact KEY SET asserted below — the
+	// required seven plus the conditional warning, no extras, no omissions
+	// (checker N3: a bare Len cannot tell an omitted nullable key from an
+	// unrelated extra key; an omitted key breaks that ElementsMatch).
 	sparseChain, ok := got["model_chain"].([]any)
 	require.True(t, ok, "model_chain is an array")
 	require.Len(t, sparseChain, 1, "one entry: the primary")
