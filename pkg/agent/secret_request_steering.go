@@ -57,6 +57,13 @@ func (al *AgentLoop) prepareSecretSteeredWake(ctx context.Context, msg *bus.Inbo
 		generation = rec.Generation
 	}
 	if rec.Stopped() {
+		if al.secretRunRootFinished(rec.SessionID) {
+			// #2181 B4 (F5-3): a cancelled or stopped task run never resumes,
+			// so the retry line would mislead; the person gets the same
+			// finished-task line instead, once per request.
+			al.noteSecretIntoFinishedTask(rec.SessionID, secretRecord.Card.RequestId, rec.AgentID)
+			return rec, generation, true, nil
+		}
 		return rec, generation, false, errors.New("secret continuation cannot resume a stopped session")
 	}
 	if generation != rec.Generation {
@@ -178,8 +185,8 @@ func secretResumeIDFromMessage(messageID string) string {
 // secretFinishedTaskNotice is the chat line a person sees after supplying a
 // secret into a run whose task has already finished (#2181 B4, CA 00:06Z
 // condition (a)): never silence. It carries no secret value.
-const secretFinishedTaskNotice = "Your secret is saved. This task has already finished, so I can't ask you " +
-	"to approve anything in it, and steps that need your approval are refused. To use the secret, start a new task."
+const secretFinishedTaskNotice = "Your secret is saved. This task has finished, so I can't ask you to approve " +
+	"steps in it. To use the secret, start a new task."
 
 // noteSecretIntoFinishedTask saves secretFinishedTaskNotice once in the run's
 // chat and shows it to anyone watching. Reached only for a secret
@@ -210,4 +217,12 @@ func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID st
 		Stage: "secret_resume", Code: "secret_resume_task_finished", SessionID: sessionID,
 		Message: secretFinishedTaskNotice, ChatNotice: frame,
 	})
+}
+
+// secretRunRootFinished reports whether sessionID belongs to a person-started
+// task or plan run whose root has finished: the run a secret continuation can
+// no longer serve (applyTurnAttendance would refuse its wake as well).
+func (al *AgentLoop) secretRunRootFinished(sessionID string) bool {
+	att := al.classifySessionChain(sessionID, "")
+	return att.ApprovalSessionID != "" && att.RootFinished
 }
