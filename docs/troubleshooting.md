@@ -392,7 +392,7 @@ Normal entry reads never fall back to a different encryption format after an aut
 
 ## The page shows "Something went wrong loading this page"
 
-A page, panel, or the onboarding wizard could not load or render — for example when a tab still references JavaScript files from an earlier deployment. This is not a sign-in failure and not a reason to restart setup. Press **Reload page** to fetch the current files and try again. If the message keeps returning, open your browser's developer console and copy the error when reporting the problem. Look for `[router] route load/render failed:` or `[app] Uncaught render error:`.
+A page, panel, or the onboarding wizard could not load or render — for example when a tab still references JavaScript files from an earlier deployment. This is not a sign-in failure and not a reason to restart setup. Press **Reload page** to fetch the current files and try again. If the message keeps returning, open your browser's developer console and copy the error when reporting the problem. Look for `[router] route load/render failed:` or `[app] Uncaught render error:`. If your browser reports that you are offline, a failed start-up state request shows as a warning (`[app] Failed to fetch app state:`) instead of an error; while you are online it stays an error.
 
 ## An agent is missing and a notice says its data is invalid
 

@@ -1,5 +1,6 @@
 import { redirect } from '@tanstack/react-router'
 import type { AppState } from '@/lib/api/generated/openapi-types'
+import { isRequestCancelledError } from '@/lib/api-error'
 import { forceLogout } from '@/lib/authLogout'
 import { IdentityCheckError } from '@/lib/accountEpoch'
 import { hasStoredSession, useAuthStore } from '@/store/auth'
@@ -27,7 +28,19 @@ export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteCo
   try {
     state = await fetchAppState()
   } catch (error) {
-    console.error('[app] Failed to fetch app state:', error)
+    // A fetch the page itself cancelled (unloading/reloading, or the caller's
+    // abort) is a cancel, not a network failure (#1604 follow-up): logging it
+    // was a false error the e2e console gate counts (a sign-in reload cancels
+    // this exact fetch). The cancel is still an exception — the guard simply
+    // continues without state, as for any fetch failure.
+    if (!isRequestCancelledError(error)) {
+      // A browser that reports itself offline makes this failure expected, not
+      // an error (CA ruling 2026-12-18 13:20Z, #1604 follow-up): warn, so the
+      // diagnostic stays visible. Online, it stays an error.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (offline) console.warn('[app] Failed to fetch app state:', error)
+      else console.error('[app] Failed to fetch app state:', error)
+    }
   }
 
   if (state && !state.onboarding_complete) throw redirect({ to: '/onboarding' })
