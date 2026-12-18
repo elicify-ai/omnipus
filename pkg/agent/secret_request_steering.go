@@ -61,7 +61,7 @@ func (al *AgentLoop) prepareSecretSteeredWake(ctx context.Context, msg *bus.Inbo
 			// #2181 B4 (F5-3): a cancelled or stopped task run never resumes,
 			// so the retry line would mislead; the person gets the same
 			// finished-task line instead, once per request.
-			al.noteSecretIntoFinishedTask(rec.SessionID, secretRecord.Card.RequestId, rec.AgentID)
+			al.noteSecretIntoFinishedTaskChats(secretRecord.Card, rec.AgentID)
 			return rec, generation, true, nil
 		}
 		return rec, generation, false, errors.New("secret continuation cannot resume a stopped session")
@@ -211,12 +211,49 @@ func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID st
 			Id: &entry.ID, Role: entry.Role, Content: entry.Content, AgentId: &entry.AgentID, Timestamp: &stamp,
 		}
 	} else {
-		return // already saved and shown by an earlier delivery of this continuation
+		return // already saved and shown in this chat by an earlier delivery of this continuation
 	}
 	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "secret.resume"}, ErrorPayload{
 		Stage: "secret_resume", Code: "secret_resume_task_finished", SessionID: sessionID,
 		Message: secretFinishedTaskNotice, ChatNotice: frame,
 	})
+}
+
+// noteSecretIntoFinishedTaskChats shows secretFinishedTaskNotice in every
+// chat the person can see the card in: the run's own session and, for a card
+// raised in a child run, its root session, where the web app renders the card
+// and the person pressed Save (#2181 B4, CA 03:33Z). Each chat keeps its own
+// once-per-request entry, so a repeat delivery adds nothing to either chat.
+func (al *AgentLoop) noteSecretIntoFinishedTaskChats(card generated.SessionStateSecretRequest, agentID string) {
+	al.noteSecretIntoFinishedTask(card.SessionId, card.RequestId, agentID)
+	if card.RootSessionId != nil && *card.RootSessionId != "" && *card.RootSessionId != card.SessionId {
+		al.noteSecretIntoFinishedTask(*card.RootSessionId, card.RequestId, agentID)
+	}
+}
+
+// secretFinishedTaskCard reads the submitted card for the finished-task line.
+// If the card cannot be read, the line still goes to the run's own chat and
+// the failure is logged: the root chat is the only thing lost.
+func (al *AgentLoop) secretFinishedTaskCard(sessionID, requestID, owner string) generated.SessionStateSecretRequest {
+	fallback := generated.SessionStateSecretRequest{RequestId: requestID, SessionId: sessionID}
+	reg := al.SecretRequests()
+	if reg == nil {
+		logger.WarnCF("agent", "secret continuation into a finished task: the card could not be read; the line goes to the run chat only",
+			map[string]any{"session_id": sessionID, "request_id": requestID, "reason": "secret request service unavailable"})
+		return fallback
+	}
+	rec, err := reg.Get(requestID, owner)
+	if err != nil {
+		logger.WarnCF("agent", "secret continuation into a finished task: the card could not be read; the line goes to the run chat only",
+			map[string]any{"session_id": sessionID, "request_id": requestID, "error": err.Error()})
+		return fallback
+	}
+	if rec.Card.SessionId != sessionID {
+		logger.WarnCF("agent", "secret continuation into a finished task: the card belongs to another session; the line goes to the run chat only",
+			map[string]any{"session_id": sessionID, "request_id": requestID})
+		return fallback
+	}
+	return rec.Card
 }
 
 // secretRunRootFinished reports whether sessionID belongs to a person-started
