@@ -4,7 +4,9 @@
 // looser choice is disabled and says where the global value is changed.
 // Omnipus takes no per-agent Ask (founder R2).
 
+import { useId } from 'react'
 import { PolicyBadge, type ToolPolicy } from '@/components/shared/PolicyBadge'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import type { AgentSkillEntry } from '@/lib/api/generated/openapi-types'
 import { OMNIPUS_AGENT_ID } from '@/lib/omnipus'
 
@@ -33,18 +35,27 @@ interface AgentSkillsGroupProps {
 
 export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled, onChange }: AgentSkillsGroupProps) {
   const isOmnipus = agentId === OMNIPUS_AGENT_ID
+  // S-22 (ST-08, #2051): Omnipus's disabled Ask badges share one visible
+  // reason, shown once above the rows and linked from every Ask badge.
+  const baseId = useId()
+  const omnipusAskId = `${baseId}-omnipus-no-ask`
   return (
     <section data-testid="skills-group" aria-labelledby="agent-skills-group-title" className="space-y-[var(--space-2)]">
       <p id="agent-skills-group-title" className="text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-muted)]">Skills</p>
       {skills.length === 0 ? (
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{NO_SKILLS_SENTENCE}</p>
       ) : (
-        skills.map((skill) => {
+        <>
+        {isOmnipus && (
+          <Callout variant="info" data-testid="omnipus-no-ask-reason">
+            <CalloutDescription id={omnipusAskId}>{OMNIPUS_NO_ASK_SENTENCE}</CalloutDescription>
+          </Callout>
+        )}
+        {skills.map((skill) => {
           const global: ToolPolicy = godMode && skill.global_policy === 'ask' ? 'allow' : skill.global_policy
           const own = overrides[skill.key] ?? skill.configured_policy ?? undefined
           const shown = own && RANK[own] > RANK[global] ? own : global
           const lockId = `skill-lock-${skill.key}`
-          const omnipusAskId = `skill-omnipus-ask-${skill.key}`
           return (
             <div key={skill.key} data-testid={`agent-skill-row-${skill.key}`} className="flex flex-wrap items-center justify-between gap-[var(--space-2)] py-[var(--space-1)]">
               <span className="min-w-[8rem] flex-1 truncate font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]" title={skill.key}>
@@ -66,7 +77,10 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
                     />
                   )
                 })}
-                {global !== 'allow' && <span id={lockId} className="sr-only">{lockSentence(global)}</span>}
+                {/* ST-08 (#2051): the lock reason is on screen, not only in a tooltip. */}
+                {global !== 'allow' && (
+                  <span id={lockId} className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{lockSentence(global)}</span>
+                )}
                 {global !== 'allow' && (
                   // Spec line 976: a locked row links to that skill's row on
                   // Skills & Tools, through the hash route (src/main.tsx).
@@ -79,11 +93,11 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
                     Change the global setting
                   </a>
                 )}
-                {isOmnipus && <span id={omnipusAskId} className="sr-only">{OMNIPUS_NO_ASK_SENTENCE}</span>}
               </div>
             </div>
           )
-        })
+        })}
+        </>
       )}
     </section>
   )

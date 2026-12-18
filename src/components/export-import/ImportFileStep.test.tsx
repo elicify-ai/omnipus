@@ -143,10 +143,10 @@ describe('Import File step (US-4.1)', () => {
       ['format_version 2', 'package_too_new', 'This bundle was made by a newer Omnipus. Update this install to import it.'],
       ['element schema 2', 'element_schema_too_new', 'Part of this bundle was made by a newer Omnipus. Update this install to import it.'],
       ['one changed byte in SOUL.md', 'checksum_mismatch', 'This bundle is damaged: a file does not match its record. Export it again.'],
-      // B2A-09/10: formats 1 and 2 import 1 to 50 agents, so the refusal row
+      // B2A-09/10: formats 1 and 2 import 1 to 500 agents (founder Q125, base r7 I28), so the refusal row
       // is the new upper boundary and the r7 text replaces the B1 one-agent
       // sentence.
-      ['51 agents', 'too_many_agents', 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.'],
+      ['501 agents', 'too_many_agents', 'This bundle holds more than 500 agents. This version imports up to 500 agents per bundle.'],
       [
         'sixth upload while five are kept',
         'too_many_staged_imports',

@@ -48,9 +48,11 @@ function streamAndSteerHelper() {
   expect(sender.send.mock.calls.map(([frame]) => frame.type)).toStrictEqual(['message', 'message'])
 }
 
-function assertLocalRefusal(released = false) {
+// Q21 A: a TAGGED (message-scoped) uncoded refusal is the centred system Error notice; an
+// UNTAGGED error frame is not message-scoped and keeps its assistant error row.
+function assertLocalRefusal(released = false, role: 'system' | 'assistant' = 'system') {
   const messages = getMessages(useChatStore.getState().sessionsById[HELPER])
-  expect(messages.filter((message) => message.status === 'error').map(({ content, role }) => ({ content, role }))).toStrictEqual([{ content: REFUSAL, role: 'assistant' }])
+  expect(messages.filter((message) => message.status === 'error').map(({ content, role }) => ({ content, role }))).toStrictEqual([{ content: REFUSAL, role }])
   if (released) {
     expect(messages.filter((message) => message.content === 'Original progress'),
       'D9: the old closed body is released, not retained in every inactive bucket').toStrictEqual([])
@@ -65,7 +67,7 @@ describe('U5 — routed chat errors stay with their originating transcript', () 
   it('an actual untagged worker refusal after a real mid-turn send does not leak into parent or new chats', async () => {
     streamAndSteerHelper()
     act(() => useChatStore.getState().handleFrame({ type: 'error', message: REFUSAL }))
-    assertLocalRefusal()
+    assertLocalRefusal(false, 'assistant')
     const pending = structuredClone(getMessages(useChatStore.getState().sessionsById[HELPER]).filter(message => message.role === 'user'))
     expect(pending.map(message => message.content), 'instrument: both unacknowledged original inputs still belong to the helper').toStrictEqual(['Report progress', 'Focus on the next step'])
     act(() => useSessionStore.getState().setActiveSession(PARENT, 'jim'))

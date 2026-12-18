@@ -6698,6 +6698,108 @@
         "type": "activation",
         "path": "src/components/chat/PreviewPageViewer.tsx#overlay:1"
       }
+    },
+    {
+      "id": "src/components/export-import/ExportPickScreen.tsx#ExportPickScreen",
+      "kind": "screen",
+      "source": "src/components/export-import/ExportPickScreen.tsx",
+      "symbol": "ExportPickScreen",
+      "lane": 4,
+      "verification": [
+        {
+          "checkId": "surface:src-components-export-import-exportpickscreen-tsx-exportpickscreen:unit",
+          "file": "tests/design-system/surfaces/src-components-export-import-exportpickscreen-tsx-exportpickscreen.test.tsx",
+          "test": "src/components/export-import/ExportPickScreen.tsx#ExportPickScreen surface contract",
+          "status": "planned",
+          "kind": "unit"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportpickscreen-tsx-exportpickscreen:browser",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportPickScreen.tsx#ExportPickScreen surface browser contract",
+          "status": "planned",
+          "kind": "browser"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportpickscreen-tsx-exportpickscreen:reflow",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportPickScreen.tsx#ExportPickScreen surface reflow contract",
+          "status": "planned",
+          "kind": "reflow"
+        }
+      ],
+      "entry": {
+        "type": "activation",
+        "path": "src/components/export-import/ExportPickScreen.tsx#ExportPickScreen"
+      }
+    },
+    {
+      "id": "src/components/export-import/ExportChosenScreen.tsx#ExportChosenScreen",
+      "kind": "screen",
+      "source": "src/components/export-import/ExportChosenScreen.tsx",
+      "symbol": "ExportChosenScreen",
+      "lane": 4,
+      "verification": [
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-exportchosenscreen:unit",
+          "file": "tests/design-system/surfaces/src-components-export-import-exportchosenscreen-tsx-exportchosenscreen.test.tsx",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#ExportChosenScreen surface contract",
+          "status": "planned",
+          "kind": "unit"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-exportchosenscreen:browser",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#ExportChosenScreen surface browser contract",
+          "status": "planned",
+          "kind": "browser"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-exportchosenscreen:reflow",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#ExportChosenScreen surface reflow contract",
+          "status": "planned",
+          "kind": "reflow"
+        }
+      ],
+      "entry": {
+        "type": "route",
+        "path": "/export-import"
+      }
+    },
+    {
+      "id": "src/components/export-import/ExportChosenScreen.tsx#overlay:1",
+      "kind": "modal",
+      "source": "src/components/export-import/ExportChosenScreen.tsx",
+      "symbol": "overlay:1",
+      "lane": 4,
+      "verification": [
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-overlay-1:unit",
+          "file": "tests/design-system/surfaces/src-components-export-import-exportchosenscreen-tsx-overlay-1.test.tsx",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#overlay:1 surface contract",
+          "status": "planned",
+          "kind": "unit"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-overlay-1:browser",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#overlay:1 surface browser contract",
+          "status": "planned",
+          "kind": "browser"
+        },
+        {
+          "checkId": "surface:src-components-export-import-exportchosenscreen-tsx-overlay-1:interaction",
+          "kind": "interaction",
+          "file": "tests/design-system/surface-inventory.spec.ts",
+          "test": "src/components/export-import/ExportChosenScreen.tsx#overlay:1 surface interaction contract",
+          "status": "planned"
+        }
+      ],
+      "entry": {
+        "type": "activation",
+        "path": "src/components/export-import/ExportChosenScreen.tsx#overlay:1"
+      }
     }
   ],
   "sourceOwners": [
@@ -6958,6 +7060,10 @@
     },
     {
       "source": "src/components/chat/ChatMessageList.tsx",
+      "lane": 3
+    },
+    {
+      "source": "src/components/chat/ChatColumn.tsx",
       "lane": 3
     },
     {
@@ -8301,6 +8407,14 @@
       "lane": 5
     },
     {
+      "source": "src/components/skills/SkillQuickExportButton.tsx",
+      "lane": 5
+    },
+    {
+      "source": "src/components/skills/useSkillQuickExport.ts",
+      "lane": 5
+    },
+    {
       "source": "src/components/skills/WhatsAppNativeNotice.tsx",
       "lane": 5
     },
@@ -8454,6 +8568,10 @@
     },
     {
       "source": "src/components/workspaces/WorkspaceSettingsTab.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/workspaces/WorkspaceQuickExportButton.tsx",
       "lane": 6
     },
     {
@@ -8718,6 +8836,78 @@
     },
     {
       "source": "src/components/export-import/shared.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/EarlierImportsBox.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ExportChosenScreen.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ExportFileCount.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ExportPickScreen.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ImportApplyReadback.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ImportResultUndo.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ItemRows.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/ModeChoice.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/OverwriteWarnings.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/TargetPicker.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/exportChosen.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/exportSelection.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/importErrors.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/itemRowsAdapter.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/itemRowsText.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/itemTypeIcon.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/overwriteWarningText.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/export-import/replaceConfirmText.ts",
       "lane": 4
     },
     {

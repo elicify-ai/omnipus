@@ -76,8 +76,9 @@ func b2BundleManifest(t *testing.T, bundle []byte) map[string]any {
 	return b2JSON(t, raw)
 }
 
-// B2-S-012: the bundle the writer builds for three agents is format 2, scope
-// agents, with three elements carrying bytes (no ref, owner or requires), plus left_out
+// B2-S-012: the bundle the writer builds for three agents is format 3 since
+// the base switch (was 2), scope agents, with three elements carrying bytes,
+// ref and an empty requires (no owner), plus left_out
 // and selection; Verify passes; and on a fresh install it imports three agents
 // whose prompts are the source's bytes.
 func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {
@@ -94,7 +95,9 @@ func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {
 	_, err := omnpkg.Verify(bytes.NewReader(bundle))
 	require.NoError(t, err, "B2-S-012: verify passes")
 	manifest := b2BundleManifest(t, bundle)
-	require.EqualValues(t, 2, manifest["format_version"])
+	// Re-pointed at BE2's format-3 switch (spec-base I20, BASE-01, Part 4):
+	// the writer writes 3 with ref and requires on every element.
+	require.EqualValues(t, 3, manifest["format_version"])
 	require.Equal(t, "agents", manifest["scope"])
 	elements, ok := manifest["elements"].([]any)
 	require.True(t, ok)
@@ -104,8 +107,8 @@ func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {
 		require.True(t, isObj, "element %d is an object", i)
 		require.Equal(t, "agent", el["type"])
 		require.Equal(t, names[i], el["name"], "FR-006: elements are ordered by name, then source ID")
-		require.NotContains(t, el, "ref", "format 2 does not write ref (B3 adds it)")
-		require.NotContains(t, el, "requires", "format 2 does not write requires (B3 adds it)")
+		require.Equal(t, "agent:"+ids[i], el["ref"], "BASE-02: ref is <type>:<source_id>")
+		require.Equal(t, []any{}, el["requires"], "BASE-01: requires is present and empty for agents")
 		size, isNum := el["bytes"].(float64)
 		require.True(t, isNum, "element %d carries a numeric byte size", i)
 		require.Greater(t, size, float64(0))

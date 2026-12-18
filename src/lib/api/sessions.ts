@@ -418,7 +418,15 @@ export interface AssistantMessage extends MessageBase { // not-wire-format: SPA-
 
 export interface SystemMessage extends MessageBase { // not-wire-format: SPA-internal system/banner message.
   role: 'system'
-  status?: 'done'
+  /**
+   * 'done' for informational banners. B1 (fix round 1): 'error' is the saved
+   * completion-error record (a background command's non-zero exit, timeout or
+   * stop, saved with Status "error" and delivered live as a replay_error with
+   * this entry's id) — the cold REST load must keep that identity so it binds
+   * back to the live error row it was delivered as, instead of reloading as a
+   * normal completed banner.
+   */
+  status?: 'done' | 'error'
   tool_calls?: never
 }
 
@@ -433,6 +441,22 @@ export interface ToolCall { // not-wire-format: SPA-internal tool call shape. Us
   status: 'running' | 'success' | 'error' | 'cancelled'
   duration_ms?: number
   error?: string
+  /**
+   * R4 (fix round 2): when this call was loaded from a saved record whose
+   * write time is known, that time verbatim (the record's own ISO timestamp
+   * — REST: the entry's `timestamp`; socket snapshot: the carrier's
+   * `history_origin.timestamp`). The finish-pill anchor reads it. Absent on
+   * live calls and on saved records written with a zero time. Never
+   * serialized back to the gateway.
+   */
+  savedAt?: string
+  /**
+   * R4: true when the call came from ANY saved history record, time known or
+   * not — the provenance half of the savedAt pair above, so "saved but the
+   * record carries no readable time" (anchored as already expired) stays
+   * distinct from "live" (anchored at first observation). Not-wire-format.
+   */
+  savedFromHistory?: boolean
 }
 
 // ── Tool Results ──────────────────────────────────────────────────────────────
@@ -801,7 +825,11 @@ function rawToMessage(raw: RawMessage): Message {
       tokens: raw.tokens,
       cost: raw.cost,
       agentId: raw.agent_id || undefined,
-      status: 'done',
+      // B1 (fix round 1): keep the wire's error status — a completion saved
+      // with Status "error" must reload with that identity (it binds to the
+      // live replay_error row carrying this entry id) instead of silently
+      // becoming a completed banner. 'ok' stays 'done' as before.
+      status: raw.status === 'error' ? 'error' : 'done',
       ...(raw.goal_outcome ? { goalOutcome: raw.goal_outcome } : {}),
       // Parent-wake rows are discriminated by the stored subtype, never by
       // their sentence. Cold history has no live-announcement cue.
@@ -853,7 +881,17 @@ function rawToMessage(raw: RawMessage): Message {
     // Wire status is 'ok'→'done' | 'error' | 'interrupted'. 'streaming' is SPA-only
     // (never on persisted wire messages) so this branch guards for undefined only.
     status: (baseStatus === 'done' || baseStatus === 'error' || baseStatus === 'interrupted') ? baseStatus : 'done',
-    tool_calls: raw.tool_calls?.map(rawToToolCall),
+    // R4 (fix round 2): every call saved in this record carries the record's
+    // own write time as its internal savedAt provenance (see
+    // ToolCall.savedAt/savedFromHistory) — the finished-command window
+    // anchors there instead of at page-load observation. Same-turn folding
+    // keeps call objects, so a folded call keeps its OWN record's time,
+    // never the folded row's or a neighbour's.
+    tool_calls: raw.tool_calls?.map((call) => ({
+      ...rawToToolCall(call),
+      savedFromHistory: true,
+      ...(raw.timestamp ? { savedAt: raw.timestamp } : {}),
+    })),
     ...(raw.content_original_size_bytes !== undefined ? { contentOriginalSizeBytes: raw.content_original_size_bytes } : {}),
     ...(raw.turn_id ? { turnId: raw.turn_id } : {}),
     ...(modelField ? { model: modelField } : {}),

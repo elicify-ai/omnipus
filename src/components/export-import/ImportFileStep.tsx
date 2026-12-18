@@ -4,14 +4,18 @@
 // 64 MB limit is refused here and never sent. The upload is sent once and
 // never resent (retry off here, both transport replay layers off in the
 // client); a refusal shows its mapped text in one alert and the step stays,
-// and an answer that proves nothing gets the did-not-confirm text.
+// and an answer that proves nothing gets the did-not-confirm text. An answer
+// with a code this client does not know shows only the server's text, else
+// the status sentence (CA rulings 128, 132).
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   classifyUploadOutcome,
+  hasUnknownPackageCode,
   isSessionRefusal,
   packageErrorMessage,
   packageErrorText,
+  packageServerErrorText,
   PACKAGE_TEXT,
   refreshSession,
   uploadPackageImport,
@@ -44,6 +48,9 @@ export function ImportFileStep({ notices = [], onUploaded }: ImportFileStepProps
       if (isSessionRefusal(err)) {
         setError(PACKAGE_TEXT.sessionUpload)
         void refreshSession()
+      } else if (hasUnknownPackageCode(err)) {
+        // CA rulings 128/132: an unknown code proves nothing; one sentence alone.
+        setError(packageServerErrorText(err, 'import') ?? PACKAGE_TEXT.unknownUpload)
       } else if (classifyUploadOutcome(err) === 'unknown') {
         setError(PACKAGE_TEXT.unknownUpload)
       } else {

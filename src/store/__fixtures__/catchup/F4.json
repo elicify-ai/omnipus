@@ -221,7 +221,8 @@
             "content": "finish while I reload",
             "history_origin": {
               "entry_id": "id-1",
-              "position": "hp1_WHBj2oAOLcz6AgXBMkyMfxCrcjqmF5Du8mgUcXYBNag"
+              "position": "hp1_WHBj2oAOLcz6AgXBMkyMfxCrcjqmF5Du8mgUcXYBNag",
+              "timestamp": "2026-01-01T00:00:06Z"
             },
             "id": "id-1",
             "role": "user",
@@ -238,6 +239,7 @@
             "history_origin": {
               "entry_id": "msg-1",
               "position": "hp1_psGlCMLbE6Mp_w1MkKdpQHv5wWiwD0lFE8xVGxR5KX0",
+              "timestamp": "2026-01-01T00:00:07Z",
               "turn_id": "turn-1"
             },
             "id": "msg-1",

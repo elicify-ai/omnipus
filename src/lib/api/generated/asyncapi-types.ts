@@ -108,6 +108,7 @@ export interface HistoryEntryOrigin {
   position: string;
   entry_id?: string;
   turn_id?: string;
+  timestamp?: string;
 }
 
 export interface SessionHistoryState {
@@ -526,6 +527,14 @@ export interface HistoryResultPreview {
   preview: string;
 }
 
+export interface BashSessionResult {
+  sessionId: string;
+  status: string;
+  exitCode?: number;
+  output?: string;
+  startedAt?: number;
+}
+
 export interface DelegationFailure {
   error: "delegation_denied";
   reason: string;
@@ -714,6 +723,7 @@ export interface ReplayErrorFrame {
   kind: "rate_limit" | "error";
   message: string;
   agent_id?: string;
+  seq?: number;
   payload?: {
     llm_error: LLMErrorReplay;
   };
