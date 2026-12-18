@@ -30,7 +30,27 @@ const (
 	// LeftoverAgentRecord names an agent the import had already published
 	// that an undo could not remove (slice B2, B2A-18).
 	LeftoverAgentRecord = "agent_record"
+	// LeftoverUnverifiedAddition prefixes a file an undo may have created
+	// but cannot prove ("unverified_addition:<ref>/<path>", CA ruling 78);
+	// it is kept and never makes an undo incomplete.
+	LeftoverUnverifiedAddition = "unverified_addition"
 )
+
+// MaxLeftoversListed is how many leftovers an answer lists; leftover_count
+// gives the full number (CA ruling 80).
+const MaxLeftoversListed = 50
+
+// ListLeftovers is the leftovers an answer carries: the first
+// MaxLeftoversListed of all, in the given order, and the full count (CA
+// ruling 80; the rollback answers and the Undo result use it alike). No
+// leftovers give an empty list and 0.
+func ListLeftovers(all []string) (listed []string, count int) {
+	n := len(all)
+	if n > MaxLeftoversListed {
+		n = MaxLeftoversListed
+	}
+	return append([]string{}, all[:n]...), len(all)
+}
 
 // CompensationResult reports a rollback outcome: Complete, the failed step
 // ("C1" or "C2" — the only values) and the leftovers named

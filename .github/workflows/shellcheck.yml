@@ -86,6 +86,11 @@ jobs:
       - name: Run install_test.bats
         run: bats scripts/install_test.bats
 
+      - name: Run check-release-contents_test.bats
+        # The release contents check (scripts/release/check-release-contents.sh),
+        # including the P8 documents archives (T-PK-3).
+        run: bats scripts/release/check-release-contents_test.bats
+
       - name: Run cft-bundle_test.bats
         run: bats scripts/cft-bundle_test.bats
 

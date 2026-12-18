@@ -110,6 +110,8 @@ func (al *AgentLoop) wireExecToolDepsOn(registry *AgentRegistry, cfg *config.Con
 		if agent.DocumentRuntime != nil {
 			execTool.SetDocumentRuntime(*agent.DocumentRuntime)
 		}
+		// P8 §3.3: the packaged runtime's per-call writer exclusion source.
+		execTool.SetDocumentWriters(al.documentWriteRoots)
 		agent.Tools.RegisterReplacing(execTool)
 	}
 

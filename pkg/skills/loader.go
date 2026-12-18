@@ -703,7 +703,7 @@ func nodeText(n ast.Node) string {
 
 // parseFrontmatter is the one yaml.v3 parser of SKILL.md frontmatter (skills
 // spec r15 FR-002), shared by the loader's metadata, the save check
-// (validateInstruction), the activation load and the observation. It never
+// (validateInstructionFor), the activation load and the observation. It never
 // returns a nil map: an empty block is an empty map, and a malformed block is
 // an empty map plus the parse error, which each caller handles in its own way
 // (the save check refuses, the reads serve the body without metadata).

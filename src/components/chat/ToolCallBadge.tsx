@@ -4,6 +4,7 @@ import type { MarshalErrorResult } from '@/lib/ws'
 import { cn } from '@/lib/utils'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
+import { savedResultText } from '@/lib/savedToolResult'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
@@ -58,6 +59,8 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   // "File already exists" / "Permission denied" chip GenericToolCall's
   // live/replay path does, instead of a generic red "Failed".
   const sentinels = detectToolResultSentinels(toolCall.result)
+  // A reloaded result is the saved { text } envelope; the Result pane shows its text, as live (#2059).
+  const resultText = savedResultText(toolCall.result)
   // ADR-082 D9 review S11: a `set_goal` call in this historical list used to
   // fall into shouldRenderToolCall's hide-by-default `set_goal` case and
   // vanish. Route it to the same dedicated UI the top-level thread uses: the
@@ -176,8 +179,8 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
                 aria-label="Tool output"
                 className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-48 overflow-auto"
               >
-                {typeof toolCall.result === 'string'
-                  ? toolCall.result
+                {typeof resultText === 'string'
+                  ? resultText
                   : JSON.stringify(toolCall.result, null, 2)}
               </pre>
             </div>

@@ -403,7 +403,8 @@ describe('package calls never resend (real transport over a mocked fetch)', () =
 //
 //    The per-call-site never-resend oracles live with the mutation owners:
 //    upload in ImportFileStep(.unknownUpload).test.tsx, cancel in
-//    ImportPreviewStep.test.tsx, export in ExportDownloadStep.test.tsx and
+//    ImportPreviewStep.test.tsx, the export plan in the pick screen tests
+//    (b7-pick-screen.test.tsx; the Download step posts nothing since 5160131eb) and
 //    apply in ImportConfirmStep.test.tsx (whose outcome-unknown rows already
 //    run under a production-defaults provider and assert exactly one apply).
 //    Each of those rows fails if GREEN omits the site's retry:false, because

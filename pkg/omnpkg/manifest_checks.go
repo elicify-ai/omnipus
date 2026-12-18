@@ -10,7 +10,9 @@ import (
 // rules before any payload byte is read (FR-003, FR-007, FR-009, Dataset
 // D12). Order matters for the reported code: listing and ownership problems
 // (manifest_mismatch) come before the element-count rules. A package with no
-// agent element is no_supported_element even when it lists files. The agent
+// supported element (no agent and no element of a registered kind) is
+// no_supported_element even when it lists files; a bundle with zero agents
+// and items of other kinds passes (base spec I36, DBASE-3). The agent
 // ID and layout rules run later (checkAgentLayouts), after the payload's
 // universal entry checks.
 func checkManifestStructure(m *Manifest) error {
@@ -25,13 +27,16 @@ func checkManifestStructure(m *Manifest) error {
 	if err := checkCounts(m); err != nil {
 		return err
 	}
-	agents := 0
+	agents, supported := 0, 0
 	for _, el := range m.Elements {
 		if el.Type == ElementTypeAgent {
 			agents++
+			supported++
+		} else if _, ok := KindOf(el.Type); ok {
+			supported++
 		}
 	}
-	if agents == 0 {
+	if supported == 0 {
 		return newErr(CodeNoSupportedElement)
 	}
 	if err := checkEveryFileOwned(m); err != nil {

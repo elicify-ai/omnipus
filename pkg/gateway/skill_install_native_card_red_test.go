@@ -97,10 +97,12 @@ func testNativeSkillInstallCard(t *testing.T, policy, answer string) {
 	run := h.begin(t)
 	entry := h.pending(t, run)
 	snap := h.handler.pendingApprovalSnapshot(entry)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the
+	// card shows Cancel — the install card shows it in both trust shapes.
 	if policy == "ask" {
-		assert.Equal(t, []string{"allow_once", "deny"}, snap.OfferedActions)
+		assert.Equal(t, []string{"allow_once", "deny", "cancel"}, snap.OfferedActions)
 	} else {
-		assert.Equal(t, []string{"approve_version", "deny"}, snap.OfferedActions)
+		assert.Equal(t, []string{"approve_version", "deny", "cancel"}, snap.OfferedActions)
 	}
 	assert.Empty(t, snap.AllowDurations)
 	require.NotNil(t, snap.Skill)
@@ -217,8 +219,9 @@ func assertNativeInstallChangedLoad(t *testing.T, h *nativeSkillHarness) {
 	h.script.args = map[string]any{"name": "fresh-helper"}
 	run := h.begin(t)
 	entry := h.pending(t, run)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
 	snap := h.handler.pendingApprovalSnapshot(entry)
-	assert.Equal(t, []string{"approve_version", "deny"}, snap.OfferedActions)
+	assert.Equal(t, []string{"approve_version", "deny", "cancel"}, snap.OfferedActions)
 	assert.Empty(t, snap.AllowDurations)
 	require.NotNil(t, snap.Skill)
 	revision, err := skills.NewSkillWriter(filepath.Join(h.api.homePath, "skills")).SkillRevision("fresh-helper")

@@ -98,6 +98,7 @@ const (
 	headerContentDisposition    = "Content-Disposition"
 	headerContentTypeOptions    = "X-Content-Type-Options"
 	headerContentSecurityPolicy = "Content-Security-Policy"
+	headerCacheControl          = "Cache-Control"
 	nosniffValue                = "nosniff"
 )
 
@@ -230,8 +231,11 @@ func applyMailPreviewInlineByteHeaders(w http.ResponseWriter, contentType string
 	h.Set(headerContentDisposition, "inline")
 }
 
-// applyPackageDownloadHeaders sets the type and attachment disposition of a
-// package export download (FR-010). fileName is packageFileName's output,
+// applyPackageDownloadHeaders sets the type, the attachment disposition and
+// Cache-Control: no-store of a package export download (FR-010; spec-base
+// downloadPackageExport row, CA ruling 216: a bundle can carry a person's
+// agents and memory, so no browser or proxy keeps a copy). Both export
+// answers use it: the GET file link and the POST export. fileName is packageFileName's output,
 // already reduced to ASCII letters, digits, space, dot, dash and underscore,
 // so contentDispositionAttachment yields the plain
 // `attachment; filename="<name>"` form. It lives here because FR-008c's source
@@ -241,6 +245,7 @@ func applyPackageDownloadHeaders(w http.ResponseWriter, fileName string) {
 	h := w.Header()
 	h.Set(headerContentType, "application/octet-stream")
 	h.Set(headerContentDisposition, contentDispositionAttachment(fileName))
+	h.Set(headerCacheControl, "no-store")
 }
 
 // serveLibraryContent serves already-opened bytes with the headers above.

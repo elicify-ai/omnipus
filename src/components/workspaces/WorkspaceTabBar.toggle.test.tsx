@@ -179,6 +179,27 @@ describe('WorkspaceTabBar — toggle ARIA model (MAJ-007, wave 1)', () => {
     fireEvent.click(libraryEntry)
     expect(activePanel()).toBeNull()
   })
+
+  // #2082 BS-3 / US-1 AS-3 (regression guard for FR-001's third scenario):
+  // the header Library toggle opens or closes the Library of that SAME
+  // workspace — every leg of the cycle names ws-1, never the empty
+  // (all-workspaces) context. GREEN by design today (already-scoped
+  // behaviour the epic must not disturb); it dies the day the toggle drifts
+  // out of the workspace scope.
+  it('header Library toggle: open, close and reopen all name the same workspace (BS-3)', () => {
+    render(<WorkspaceTabBar workspaceId="ws-1" workspaceName="My Workspace" />)
+    const libraryEntry = screen.getByTestId('workspace-tab-media')
+
+    fireEvent.click(libraryEntry)
+    expect(activePanel()).toEqual({ id: 'library', context: { workspaceId: 'ws-1' } })
+
+    fireEvent.click(libraryEntry)
+    expect(activePanel()).toBeNull()
+
+    fireEvent.click(libraryEntry)
+    expect(activePanel()).toEqual({ id: 'library', context: { workspaceId: 'ws-1' } })
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
 })
 
 // ── Wave 2 (side-panel-shell-spec.md §10 "Wave 2 — Mail adopts the shell" +

@@ -63,8 +63,7 @@ func TestPackagesApply_NewMode(t *testing.T) {
 		require.Equal(t, "Writer", res.Created[0].Name, "D6 row 1: no clash")
 		require.NotEqual(t, specSourceID, res.Created[0].NewId, "FR-031 new UUID")
 		require.Equal(t, ws, res.Created[0].WorkspaceId)
-		_, statErr := os.Stat(filepath.Join(api.homePath, "backups", ".staging", prev.StagingId))
-		require.True(t, errors.Is(statErr, os.ErrNotExist), "success deletes the staging folder")
+		requireRetainedStaging(t, api.homePath, prev.StagingId)
 		require.Equal(t, before, configBytes(t, api.homePath), "FR-034 config.json bytes unchanged")
 		after, err := os.Stat(filepath.Join(api.homePath, "config.json"))
 		require.NoError(t, err)
@@ -215,14 +214,19 @@ func TestPackagesApply_NewMode(t *testing.T) {
 
 // TestPackagesApply_ModesConcurrency is TDD row 28 (FR-030, FR-038).
 func TestPackagesApply_ModesConcurrency(t *testing.T) {
-	t.Run("replace and merge are 422 and staging stays ready", func(t *testing.T) {
+	// B8 supersedes the former 422 import_mode_not_available refusal. The
+	// pre-write/ready/retry invariants remain; both modes now require consent.
+	t.Run("replace and merge without digest are 400 and staging stays ready", func(t *testing.T) {
 		api := packageAPI(t)
 		usePackageSeams(t)
 		packageT5.Reload = func() (bool, error) { return true, nil }
 		ws := createWorkspaceViaAPI(t, api, "Research", "notes")
 		prev := stageUpload(t, api, validMainPackage(t))
+		before := b2WriteImage(t, api.homePath)
 		for _, mode := range []string{"replace", "merge"} {
-			requirePackageStatus(t, callPackageApply(t, api, prev.StagingId, applyBody(mode, ws)), http.StatusUnprocessableEntity, codeModeUnavailable)
+			requirePackageStatus(t, callPackageApply(t, api, prev.StagingId, applyBody(mode, ws)), http.StatusBadRequest, "plan_digest_required")
+			require.Equal(t, before, b2WriteImage(t, api.homePath), "B8R-03: missing digest writes no managed data")
+			b2RequireStagingReady(t, api, prev.StagingId)
 		}
 		got := callPackageApply(t, api, prev.StagingId, applyBody("new", ws))
 		require.Equal(t, http.StatusOK, got.Code, "staging must still be ready; body=%s", got.Body)
@@ -251,7 +255,7 @@ func TestPackagesApply_ModesConcurrency(t *testing.T) {
 		cfg := api.agentLoop.GetConfig()
 		serve := func(req *http.Request) int {
 			req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-			w := httptest.NewRecorder()
+			w := newPackageDeadlineRecorder()
 			mux.ServeHTTP(w, req)
 			return w.Code
 		}

@@ -28,6 +28,7 @@ import { useSelectSession } from '@/components/chat/useSelectSession'
 import { AgentHeader, WorkspaceHeader } from '@/components/sessions/SessionGroupHeaders'
 import { SessionOverviewList, visibleOverviewIds } from '@/components/sessions/SessionOverviewList'
 import { buildSessionOverview, sessionActivation } from '@/components/sessions/sessionOverview'
+import { lifecycleReadFailedSessionIds } from '@/components/sessions/sessionLabels'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -162,6 +163,12 @@ export function SearchModal() {
     ? 'sessions and workspaces'
     : sessionsError ? 'sessions' : 'workspaces'
   const coverage = readSessionFetchCoverage(sessions)
+  // #2060: rows whose lifecycle record the server could not read (named in
+  // partial_errors) read Unavailable; a missing record is not a failure.
+  const lifecycleReadFailedIds = useMemo(
+    () => lifecycleReadFailedSessionIds(coverage.partialErrors),
+    [coverage.partialErrors],
+  )
   // Founder ruling ("Straight to the chat"): Open lands in the chat with no
   // panel opened automatically; Activity stays one click away.
   const selectSession = useSelectSession({
@@ -578,6 +585,7 @@ export function SearchModal() {
                                   isDeleting={(id) => deleteMut.isPending && deleteMut.variables === id}
                                   onEditingChange={handleEditingChange}
                                   agentName={agentName}
+                                  lifecycleReadFailedIds={lifecycleReadFailedIds}
                                 />
                               </div>
                             )}

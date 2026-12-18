@@ -2,7 +2,18 @@ import { useEffect } from 'react'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUiStore } from '@/store/ui'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { PanelContentProps, PanelContext } from '@/components/panel-shell/types'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchWorkspaces: vi.fn(),
+  }
+})
+
+import { fetchWorkspaces } from '@/lib/api'
 
 const explorerProps = vi.fn()
 vi.mock('./LibraryExplorer', () => ({
@@ -48,7 +59,59 @@ function shellProps(
 beforeEach(() => {
   currentContext = null
   explorerProps.mockClear()
-  useUiStore.setState({ activePanel: null, toasts: [] })
+  act(() => {
+    useUiStore.setState({ activePanel: null, toasts: [] })
+    useWorkspacesStore.setState({ activeWorkspaceId: null })
+  })
+  vi.mocked(fetchWorkspaces).mockResolvedValue([] as never)
+})
+
+/** The workspace the LAST explorer mount was given, through whichever field
+ *  the panel uses to name it — the spec's observable at this seam is "the
+ *  Library opens on that workspace", and the docked panel hands the
+ *  explorer its workspace via `initialWorkspaceId` (address is for the
+ *  fullscreen presentation). */
+function mountedWorkspaceId(): string | null | undefined {
+  const props = explorerProps.mock.calls.at(-1)?.[0] as
+    | { initialWorkspaceId?: string; address?: { workspaceId?: string } }
+    | undefined
+  if (!props) return undefined
+  return props.initialWorkspaceId ?? props.address?.workspaceId
+}
+
+describe('LibraryPanel — which workspace when none is active (#2082 US-6, Q1 A)', () => {
+  // BS-24 / US-6 AS-1 / FR-003: with NO active workspace and a default
+  // workspace in the list, the Library opens the DEFAULT workspace — and
+  // does NOT write it into the store (the Library never changes the active
+  // workspace by itself). RED today: the panel hands the explorer no
+  // workspace at all (the old virtual-root contract).
+  it('Library resolves the default workspace when none is active', async () => {
+    vi.mocked(fetchWorkspaces).mockResolvedValue([
+      { id: 'ws-1', name: 'Website API', is_default: false },
+      { id: 'ws-D', name: 'Default WS', is_default: true },
+    ] as never)
+
+    act(() => useUiStore.getState().openPanel('library', {}))
+    render(<LibraryPanel />)
+
+    await waitFor(() => expect(mountedWorkspaceId()).toBe('ws-D'))
+    // The Library does not choose your chat: the store stays null (FR-003).
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBeNull()
+  })
+
+  // BS-25 / US-6 AS-2: no default flagged — the FIRST workspace of the list.
+  it('Library resolves the first workspace when none is flagged default', async () => {
+    vi.mocked(fetchWorkspaces).mockResolvedValue([
+      { id: 'ws-1', name: 'Website API', is_default: false },
+      { id: 'ws-2', name: 'Marketing', is_default: false },
+    ] as never)
+
+    act(() => useUiStore.getState().openPanel('library', {}))
+    render(<LibraryPanel />)
+
+    await waitFor(() => expect(mountedWorkspaceId()).toBe('ws-1'))
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBeNull()
+  })
 })
 
 describe('LibraryPanel shared presentation', () => {

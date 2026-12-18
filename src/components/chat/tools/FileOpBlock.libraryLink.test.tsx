@@ -19,6 +19,8 @@ import {
   setLibraryEditorDirty,
 } from '@/components/library/preview/unsavedGuard'
 import { registerChatView, useChatViewStore } from '@/store/chatView'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
 import { useUiStore } from '@/store/ui'
 
@@ -86,6 +88,13 @@ describe('write confirmation file row (follow-up 2 / FR-011)', () => {
     seedWrite('Wrote scratch/plan.md.\nlink: omnipus://file/W/notes/plan.md')
     const link = screen.getByRole('link', { name: 'plan.md' })
     expect(link).toHaveAttribute('href', '/#/library?workspace=W&path=notes%2Fplan.md')
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // link's click is judged at once (known) instead of waiting for the
+    // status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
     fireEvent.click(link)
     expect(useUiStore.getState().activePanel).toEqual(SERVER)
   })

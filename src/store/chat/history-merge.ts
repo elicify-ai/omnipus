@@ -377,6 +377,23 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
     // stays on that row (the same occurrence re-read), whatever else claims it.
     const prior = bucket.historySourceAliases?.[entry.historyPosition]
     const priorRow = prior ? value(prior) : undefined
+    // B1 (fix round 1): a saved completion-error record (system entry, status
+    // 'error') binds to the live error row it was already delivered as — that
+    // row carries the record's id as `errorEntryId`, the same identity the WS
+    // replay path stamps for live→replay dedup. Without this, a reload after
+    // the live notice minted a second, presentation-less row beside it: the
+    // delivered form (role, refusal notice, error stamp) is the live row, so
+    // the record contributes only its saved position and never relabels or
+    // replaces it. Identity is exact (the entry id is unique), so only the
+    // same event ever matches; with no live row the normal path below applies.
+    const errorOwner = entry.role === 'system' && entry.status === 'error'
+      ? [...work.values(), ...Object.values(bucket.messagesById)].find(row => row.errorEntryId === entry.id)
+      : undefined
+    if (errorOwner) {
+      const merged = { ...errorOwner, historyPosition: entry.historyPosition }
+      work.set(merged.id, merged)
+      return merged
+    }
     const owners = priorRow && rowSourceIds(priorRow).includes(entry.id) && compatibleSource(priorRow, entry) ? [priorRow]
       : (bySource.get(entry.id) ?? []).flatMap(id => value(id) ? [value(id)] : []).filter(row => compatibleSource(row, entry))
     const merged = owners.length === 1 ? bindToRow(owners[0], entry, bucket.messagesById[owners[0].id], baseline[owners[0].id], live) : undefined

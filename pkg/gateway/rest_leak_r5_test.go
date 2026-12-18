@@ -283,14 +283,14 @@ func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
 	h.handleCancelWithScope(wc, sid, false)
 
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationFrame
+	var notice gen.NotificationCreatedFrame
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification", notice.Type, "the Stop failure must still be reported: %s", frames)
-	require.Equal(t, "stop_notice", notice.NotificationType)
-	require.Equal(t, strPtr(sid), notice.SessionId)
-	require.NotNil(t, notice.Body)
-	assert.Equal(t, "cancel failed: the Stop request could not be completed. Details are in the server log.", *notice.Body)
-	r5AssertClean(t, *notice.Body, sid, lc.Dir())
+	require.Equal(t, "notification_created", notice.Type, "the Stop failure must still be reported: %s", frames)
+	require.Equal(t, "stop_notice", notice.Notification.Type)
+	require.Equal(t, strPtr(sid), notice.Notification.Target.SessionId)
+	require.NotNil(t, notice.Notification.Body)
+	assert.Equal(t, "cancel failed: the Stop request could not be completed. Details are in the server log.", *notice.Notification.Body)
+	r5AssertClean(t, *notice.Notification.Body, sid, lc.Dir())
 	r5AssertClean(t, frames, lc.Dir())
 }
 
@@ -303,18 +303,18 @@ func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
 	require.NotNil(t, hooks.OnStopSettled)
 	hooks.OnStopSettled("session_r5settled0001", errors.New("boom"))
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationFrame
+	var notice gen.NotificationCreatedFrame
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification", notice.Type, frames)
-	require.Equal(t, "stop_notice", notice.NotificationType)
+	require.Equal(t, "notification_created", notice.Type, frames)
+	require.Equal(t, "stop_notice", notice.Notification.Type)
 	// The frame's own session_id correlation field is the documented contract
 	// carrier and stays; the prose must not repeat it.
-	require.Equal(t, strPtr("session_r5settled0001"), notice.SessionId)
-	require.NotNil(t, notice.Body)
-	assert.NotContains(t, *notice.Body, "session_r5settled0001")
-	assert.Contains(t, strings.ToLower(*notice.Body), "stop")
-	assert.Equal(t, "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", *notice.Body)
-	r5AssertClean(t, *notice.Body, "session_r5settled0001")
+	require.Equal(t, strPtr("session_r5settled0001"), notice.Notification.Target.SessionId)
+	require.NotNil(t, notice.Notification.Body)
+	assert.NotContains(t, *notice.Notification.Body, "session_r5settled0001")
+	assert.Contains(t, strings.ToLower(*notice.Notification.Body), "stop")
+	assert.Equal(t, "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", *notice.Notification.Body)
+	r5AssertClean(t, *notice.Notification.Body, "session_r5settled0001")
 }
 
 // F1: the knowledge-base detection diagnostic travels inside an HTTP 200; its

@@ -137,6 +137,15 @@ func TestCascade_TraversalAndStampingAreSerialized(t *testing.T) {
 		t.Fatalf("warm lifecycle parent index: %v", err)
 	}
 	lock := c.Lifecycle.Lock(root.SessionID)
+	// Lifecycle locks are a 64-shard striped pool keyed by session id. When the
+	// random root and child ids share a shard, the first lifecycle section A
+	// needs under its cascade lock is the traversal's Load(child), before root
+	// stamping; otherwise it is root's durable stamp. Both are inside the
+	// serialized traversal/stamp section this test pins.
+	boundary := "(*LifecycleStore).acceptStopControl("
+	if lock == c.Lifecycle.Lock(child.SessionID) {
+		boundary = "(*LifecycleStore).listBySteeringSessionID("
+	}
 	lock.Lock()
 	var release sync.Once
 	unlock := func() { release.Do(lock.Unlock) }
@@ -145,7 +154,7 @@ func TestCascade_TraversalAndStampingAreSerialized(t *testing.T) {
 	go u2TraversalA(c, root.SessionID, effect, a)
 	waitForGate(t, "A to block at the real lifecycle traversal/stamp boundary", func() bool {
 		for _, stack := range strings.Split(u2Stacks(), "\n\n") {
-			if strings.Contains(stack, "u2TraversalA(") && strings.Contains(stack, "(*LifecycleStore).acceptStopControl(") {
+			if strings.Contains(stack, "u2TraversalA(") && strings.Contains(stack, "(*SteerCanceller).cascade(") && strings.Contains(stack, boundary) {
 				return true
 			}
 		}

@@ -162,7 +162,9 @@ export function ProviderHelperRows({ rows, clock }: { rows: readonly ProviderHel
     <>
     <div data-testid="provider-helper-rows">
       {shown.length > 0 && (
-        <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+        // #2059 F07: the horizontal inset comes from the chat column around
+        // this component (ChatScreen's ChatColumn), like the retry line's.
+        <div className="pb-[var(--space-2)]">
           {shown.map((row) => (
             <HelperRow key={row.key} row={row} name={helperName(roster, row.agentId)} clock={clock} />
           ))}

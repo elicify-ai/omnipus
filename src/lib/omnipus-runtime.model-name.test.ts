@@ -20,7 +20,8 @@ import { useConnectionStore } from '@/store/connection'
 import { useUiStore } from '@/store/ui'
 import { useOmnipusRuntime } from './omnipus-runtime'
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   uploadFiles: vi.fn(),
   createSession: vi.fn(),
 }))

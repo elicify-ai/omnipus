@@ -372,6 +372,7 @@ func (te *TaskExecutor) finishRunTurn(
 	// Another writer (a Stop) already ended the task; its outcome stands.
 	if task.IsTerminal(current.Status) {
 		te.settleRunEndedByAnotherWriter(current, taskSessionID, run)
+		te.publishOtherWriterOutcome(current) // T-37, U1L-02
 		return runStepEnded, "", ""
 	}
 

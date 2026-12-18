@@ -56,6 +56,14 @@ describe('SecretRequestCard', () => {
     api.get.mockReset()
   })
 
+  // #2059 F07: the cards sit in the chat's one shared column (the composer's).
+  it('renders in the shared chat column, the composer\'s width and inset', () => {
+    setup()
+    const tail = screen.getByTestId('secret-request-thread-tail')
+    expect(tail).toHaveAttribute('data-chat-column')
+    expect(tail.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'max-w-3xl', 'px-[var(--space-3)]']))
+  })
+
   it('shows the asking agent, purpose, destination and one labelled password field per value (BDD-6.1)', () => {
     setup()
     expect(screen.getByTestId('secret-request-asker')).toHaveTextContent('Omnipus needs a secret')
