@@ -160,6 +160,7 @@
         "tests/e2e/fresh-install.spec.ts",
         "tests/e2e/iframe-preview-warmup.spec.ts",
         "tests/e2e/chat-history-paging.keyboard-reader-states.spec.ts",
+        "tests/e2e/helper-model-notices.order-announcement.spec.ts",
         "tests/e2e/omnipus-retired-surfaces.spec.ts",
         "tests/e2e/room-history-paging.spec.ts"
       ]
@@ -207,6 +208,7 @@
         "tests/e2e/channel-routing.spec.ts",
         "tests/e2e/channels-outbound.spec.ts",
         "tests/e2e/chat-history-paging.unavailable-history-live-controls.spec.ts",
+        "tests/e2e/helper-model-notices.helper-rows.spec.ts",
         "tests/e2e/notifications-popups.spec.ts",
         "tests/e2e/sidebar-session-backdrop.spec.ts",
         "tests/e2e/tool-iteration-limit.spec.ts",
