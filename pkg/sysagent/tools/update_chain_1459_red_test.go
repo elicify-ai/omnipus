@@ -293,6 +293,11 @@ func TestUpdateAgent_ModelChange_ReturnsChain(t *testing.T) {
 	// Spec test 13 (BDD-10): D-3 rows 1-5. Kills the mutations: stale
 	// pre-update chain in the reply, dropped or reordered fallback, wrong
 	// primary, a retained previous row fact (D-3a).
+	//
+	// Every update here publishes activation, refreshing the process-wide
+	// credential replacer (round-5 writer inventory): the entry capture and
+	// exact exit restore scope that write to this test.
+	isolateGlobalReplacer(t)
 	t.Run("row1 two fallbacks", func(t *testing.T) {
 		d3RunRow(t, map[string]any{"fallback_models": []any{
 			map[string]any{"provider": "openai", "model": d3M2},
@@ -358,6 +363,9 @@ func TestUpdateAgent_DescriptionOnly_NoChain(t *testing.T) {
 	// Spec test 14 (BDD-11, FR-007) + D-3 row 6: a description-only update
 	// carries NO model_chain and names get_agent as the pointer. D-3 row 7:
 	// a stale revision is refused, nothing saved, no chain.
+	// The write publishes activation, refreshing the process-wide replacer:
+	// scoped to this test by the entry capture/restore.
+	isolateGlobalReplacer(t)
 	d, s, r1 := d3Fixture(t)
 	r := d3ExecUpdate(t, d, r1, map[string]any{"description": "new description"})
 	require.False(t, r.IsError, "%s", r.ForLLM)
@@ -386,6 +394,9 @@ func TestUpdateThenGet_ChainRoundTrip(t *testing.T) {
 	// get_agent is asserted against the same D-3 expected values and D-3a
 	// facts BEFORE it is compared with the reply, so a stale update and a
 	// stale get cannot agree by accident.
+	// The update publishes activation, refreshing the process-wide replacer:
+	// scoped to this test by the entry capture/restore.
+	isolateGlobalReplacer(t)
 	d, _, r1 := d3Fixture(t)
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))

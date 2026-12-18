@@ -28,9 +28,22 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// isolateSensitiveReplacer1459 scopes the process-wide credential replacer to
+// one test: it installs a nil replacer at entry and registers, as cleanup,
+// the exact restore of whatever value was live at entry (the setter evaluates
+// at the call and returns the restore closure). The loop constructor the
+// harnesses here build refreshes stored agent values INTO that process-wide
+// replacer; without the capture/restore that refresh would leak past the
+// test (round-5 writer inventory).
+func isolateSensitiveReplacer1459(t *testing.T) {
+	t.Helper()
+	t.Cleanup(logger.SetSensitiveValueReplacer(nil))
+}
 
 // listHarness seeds the entity store, re-reads the roster into a config the
 // way boot does (populateAgentsListFromEntityStoreStrict), and builds a REAL
@@ -45,6 +58,10 @@ type listHarness struct {
 
 func newListHarness(t *testing.T, seed func(t *testing.T, home string)) *listHarness {
 	t.Helper()
+	// The loop constructor refreshes stored values into the process-wide
+	// replacer; scope that write to the calling test (round-5 writer
+	// inventory).
+	isolateSensitiveReplacer1459(t)
 	home := t.TempDir()
 	if seed != nil {
 		seed(t, home)

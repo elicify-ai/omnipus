@@ -391,6 +391,11 @@ func TestRedact_S10_ProviderRowKeyNeverInChain(t *testing.T) {
 	// R-06 (CA amendment 17:50Z 17 Dec): the credential-store VALUE behind the
 	// row's APIKeyRef reference is the plant, checked on the all-fields output
 	// AND on model_chain specifically (chain and warnings included).
+	//
+	// This test's own update/create calls publish activation, which refreshes
+	// the process-wide credential replacer (private-order round-4 inventory):
+	// the entry capture/restore below scopes that write to this test.
+	isolateGlobalReplacer(t)
 	t.Run("r06_credential_store_value", func(t *testing.T) {
 		d, cfg := redactCredDeps(t)
 		require.NoError(t, d.CredStore.Set("prov-b-cred", "PLANT-KEY-c41"),
@@ -621,6 +626,9 @@ func TestRedact_FreeText_S04to07_S16_ReturnedAsStored(t *testing.T) {
 func TestRedact_UpdateReply_NoSecrets(t *testing.T) {
 	// D-4 R-03 (update): the update reply's executor block names outcomes,
 	// never environment values.
+	// The update publishes activation, refreshing the process-wide replacer:
+	// scoped to this test by the entry capture/restore.
+	isolateGlobalReplacer(t)
 	d, _ := redactExternal(t)
 	s := agentstore.New(d.Home)
 	state, err := s.ReadState("worker1")
@@ -641,6 +649,9 @@ func TestRedact_CreateReply_NoSecrets(t *testing.T) {
 	// the operator-text argument carries neither value in the create result; the names and the
 	// argv outcome list are the controls (create_agent: env_overrides values
 	// are never echoed back).
+	// The create publishes activation, refreshing the process-wide replacer:
+	// scoped to this test by the entry capture/restore.
+	isolateGlobalReplacer(t)
 	d, _ := redactDeps(t)
 	cre := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"name": "r03 worker", "description": "r03 create control", "model": "m1",
@@ -1451,6 +1462,9 @@ func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
 	// primary effort, fallback efforts and the nested subagents.model leaves
 	// are free-text classes returned as stored, with unique canaries; the
 	// provider row's key (R-22) never appears while its id does.
+	// The permission write below publishes activation, refreshing the
+	// process-wide replacer: scoped to this test by the entry capture/restore.
+	isolateGlobalReplacer(t)
 	d, cfg := redactDeps(t)
 	cfg.Providers = append(cfg.Providers, &config.ModelConfig{Provider: "subprov", Custom: true,
 		Protocol: "openai-compatible", APIBase: "https://subprov.invalid", APIKeyRef: "PLANT-SUBK-a22"})

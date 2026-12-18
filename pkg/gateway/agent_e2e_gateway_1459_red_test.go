@@ -317,6 +317,10 @@ var e2e1459Row1Want = []e2e1459Want{
 // transport) reads Jim's full stored definition, then changes his fallbacks
 // (D-3 row 1), then reads the chain back.
 func TestE2E_OmnipusReadsJimThenChangesFallback(t *testing.T) {
+	// The loop constructor refreshes stored values into the process-wide
+	// credential replacer; scope that write to this test (round-5 writer
+	// inventory).
+	isolateSensitiveReplacer1459(t)
 	d3gwInstallCatalog(t)
 	provider := &e2e1459Script{}
 	cfg := e2e1459AgentConfig()
