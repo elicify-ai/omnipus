@@ -65,6 +65,12 @@ func Test2181Facts_PersonStop_ValueNowhere_NothingRunsOn(t *testing.T) {
 	require.NoError(t, cancelErr, "fixture: the board's stop route accepts a live task")
 
 	callsBefore := len(r.f.provider.calls(r.sid))
+	// CA 09:55Z: total model calls — every call the fake received, not only
+	// those tagged with the run's session id (an untagged continuation call
+	// built on a fresh context lands outside the per-session bucket).
+	r.f.provider.mu.Lock()
+	totalBefore := r.f.provider.total
+	r.f.provider.mu.Unlock()
 
 	// The answered secret's wake arrives and is processed. Its own outcome
 	// (which line, which refusal) is NOT this test's subject.
@@ -74,9 +80,15 @@ func Test2181Facts_PersonStop_ValueNowhere_NothingRunsOn(t *testing.T) {
 
 	// FACT 2: nothing runs on after the Stop.
 	callsAfter := len(r.f.provider.calls(r.sid))
+	r.f.provider.mu.Lock()
+	totalAfter := r.f.provider.total
+	r.f.provider.mu.Unlock()
 	require.Equal(t, callsBefore, callsAfter,
 		"ruling fact 2: zero further model calls after the Stop (before=%d, after=%d)",
 		callsBefore, callsAfter)
+	require.Equal(t, totalBefore, totalAfter,
+		"total model calls after a person's Stop (before=%d, after=%d)",
+		totalBefore, totalAfter)
 	rec, err := r.f.al.GetSessionLifecycleStore().Load(r.sid)
 	require.NoError(t, err)
 	require.True(t, rec.Stopped(),
