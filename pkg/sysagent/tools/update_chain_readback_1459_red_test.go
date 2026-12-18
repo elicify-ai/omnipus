@@ -385,6 +385,15 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 			"the update's fallbacks stay durable alongside the competing change")
 		assert.Equal(t, "competing change between save and read-back", final.Agent.Description,
 			"the store's final state carries the competing change")
+		// The final-store revision observation (checker N1: this predicate was
+		// in the round-2 baseline and dropped in round 3; restored here against
+		// the captured saved state at the FINAL read, with the repaired
+		// read-back window and both earlier observations kept): the competing
+		// write really landed after the save — the store's revision moved past
+		// the captured r2. The hook comparison above observes the read-back;
+		// this one observes the store's final state, independently.
+		assert.NotEqual(t, captured.Revision, final.Revision,
+			"the competing write really landed after the save: the store's revision moved past the captured r2")
 	})
 
 	t.Run("provider config changed between save and read-back", func(t *testing.T) {
