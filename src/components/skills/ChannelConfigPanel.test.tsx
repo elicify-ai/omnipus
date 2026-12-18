@@ -1597,6 +1597,44 @@ describe('ChannelConfigPanel — valid routing save reaches the API (K14 / FR-12
   })
 })
 
+// #2058 (F38): the closed Workspace and Main agent fields drew blank because
+// the agent field held a value with no list entry. An empty field shows its
+// hint, and the disabled Main agent field says why it is disabled, the way
+// the Add channel dialog does ("Pick a workspace first").
+describe('ChannelConfigPanel — empty routing fields show their hint (#2058)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUiStore()
+  })
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: () => void }).scrollIntoView
+  })
+
+  it('an unbound channel shows "Choose a workspace", and a disabled Main agent field reading "Pick a workspace first"', async () => {
+    renderWithWorkspace()
+    await waitFor(() => expect(screen.getByTestId('routing-unbound-hint')).toBeInTheDocument())
+    const workspacePicker = within(screen.getByTestId('routing-workspace-select')).getByRole('combobox')
+    expect(workspacePicker).toHaveTextContent('Choose a workspace')
+    const agentPicker = within(screen.getByTestId('routing-agent-select')).getByRole('combobox')
+    expect(agentPicker).toBeDisabled()
+    expect(agentPicker).toHaveTextContent('Pick a workspace first')
+  })
+
+  it('right after a workspace is picked, Main agent is enabled and shows "Select an agent from this workspace", not a blank box', async () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    renderWithWorkspace()
+    await waitFor(() => expect(screen.getByTestId('routing-unbound-hint')).toBeInTheDocument())
+    fireEvent.click(within(screen.getByTestId('routing-workspace-select')).getByRole('combobox'))
+    fireEvent.click(await screen.findByRole('option', { name: /^Sales$/ }))
+    await waitFor(() => {
+      const agentPicker = within(screen.getByTestId('routing-agent-select')).getByRole('combobox')
+      expect(agentPicker).toBeEnabled()
+      expect(agentPicker).toHaveTextContent('Select an agent from this workspace')
+    })
+    expect(within(screen.getByTestId('routing-workspace-select')).getByRole('combobox')).toHaveTextContent('Sales')
+  })
+})
+
 describe('ChannelConfigPanel — workspace selector renders (US-1 / FR-001)', () => {
   beforeEach(() => {
     vi.clearAllMocks()

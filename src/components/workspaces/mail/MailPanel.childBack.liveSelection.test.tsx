@@ -14,7 +14,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type {
   Mailbox, MailFolderList, MailMessage, MailMessagePage, MailMessageSummary,
-  MailSummaryList,
+  MailSummaryList, ValidateTokenResponse,
 } from '@/lib/api/generated/openapi-types'
 import { PanelChannelEdge, popupEdge, signedInState } from '../../../../tests/fixtures/pe1-panel-process-edges'
 import { routeTree } from '@/routeTree.gen'
@@ -63,6 +63,13 @@ const detailA: MailMessage = {
 }
 const detailB: MailMessage = { ...detailA, ...rowB, body_text: BODY_B, body_markdown: BODY_B }
 const summary: MailSummaryList = { items: [] }
+// #1604 S1-R7-2 fixture: the answer the per-tab sign-in check reads. Before the
+// first router mount of this file, src/routes/-authenticatedBeforeLoad.ts dials
+// GET /api/v1/auth/validate and throws IdentityCheckError with no answer, so the
+// HTTP instrument below answers it on every mount — no test may depend on an
+// earlier test having recorded the identity. 'synthetic-owner' is the user this
+// suite renders as (the source shell's username prop).
+const signedInUser: ValidateTokenResponse = { username: 'synthetic-owner' }
 
 // not-wire-format: observation of browser PROCESS-edge bytes, not a gateway type.
 class ObservedChannel extends PanelChannelEdge {
@@ -104,6 +111,7 @@ const httpEdge = vi.fn<typeof fetch>(async (input, init) => {
   // fatal to the fixture even if an application error boundary handles it.
   if (url.origin !== window.location.origin || method !== 'GET' || init?.credentials !== 'include') return reject()
   if (url.pathname === '/api/v1/state') return jsonResponse(signedInState)
+  if (url.pathname === '/api/v1/auth/validate') return jsonResponse(signedInUser)
   if (url.pathname === '/api/v1/agents') return jsonResponse([])
   if (url.pathname === '/api/v1/mailboxes') return jsonResponse({ mailboxes })
   const base = `/api/v1/workspaces/${WORKSPACE}/mail`

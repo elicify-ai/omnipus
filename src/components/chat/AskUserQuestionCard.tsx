@@ -41,6 +41,7 @@ import type { AskUserQuestionCard as AskUserCard } from '@/lib/api/generated/asy
 import { useChatStore } from '@/store/chat'
 import { HistoricalMessageMarkdown } from './historical-markdown'
 import { cn } from '@/lib/utils'
+import { ChatColumn } from './ChatColumn'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 
@@ -520,11 +521,11 @@ export function AskUserQuestionThreadTail() {
   // Dock ONLY while questions are actually pending. Once answered/cancelled the
   // card leaves no lingering summary above the composer (operator directive
   // 2026-09-06) — the answer is already in the transcript via the agent's reply.
-  // Constrain to the chat column width (matching the composer's
-  // `max-w-3xl mx-auto`) so the card never spans the full viewport.
+  // #2059 F07: the composer's own column (ChatColumn), so the card never
+  // spans the full viewport and its edges line up with the composer card.
   if (!pendingAsk || pendingAsk.status !== 'pending') return null
   return (
-    <div className="w-full max-w-3xl mx-auto px-[var(--space-3)]" data-testid="ask-user-thread-tail">
+    <ChatColumn data-testid="ask-user-thread-tail">
       <AskUserQuestionCard card={pendingAsk} />
       <p
         className="text-center font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)] mt-[var(--space-1)]"
@@ -532,6 +533,6 @@ export function AskUserQuestionThreadTail() {
       >
         chat input is locked while questions are pending — Cancel to unlock
       </p>
-    </div>
+    </ChatColumn>
   )
 }

@@ -161,7 +161,25 @@ func EmitShellPreflightEscalation(
 	kind ShellPreflightKind,
 	agentID, sessionID, tool, command, matched, requested string,
 ) {
+	EmitShellPreflightEscalationWith(ctx, logger, kind, agentID, sessionID, tool, command, matched, requested, nil)
+}
+
+// EmitShellPreflightEscalationWith is EmitShellPreflightEscalation with extra
+// detail fields (e.g. tool_call_id and duration for the P8 combined blind
+// card, which records its escalations after the one answer). extra never
+// overrides kind, matched or requested.
+func EmitShellPreflightEscalationWith(
+	ctx context.Context,
+	logger *Logger,
+	kind ShellPreflightKind,
+	agentID, sessionID, tool, command, matched, requested string,
+	extra map[string]any,
+) {
 	_ = ctx
+	details := mergeExtraDetails(extra)
+	details["kind"] = string(kind)
+	details["matched"] = matched
+	details["requested"] = requested
 	EmitEntry(logger, &Entry{
 		Event:      EventShellPreflightEscalation,
 		AgentID:    agentID,
@@ -169,12 +187,17 @@ func EmitShellPreflightEscalation(
 		Tool:       tool,
 		Command:    command,
 		PolicyRule: matched,
-		Details: map[string]any{
-			"kind":      string(kind),
-			"matched":   matched,
-			"requested": requested,
-		},
+		Details:    details,
 	})
+}
+
+// mergeExtraDetails copies extra into a fresh details map.
+func mergeExtraDetails(extra map[string]any) map[string]any {
+	details := make(map[string]any, len(extra)+4)
+	for k, v := range extra {
+		details[k] = v
+	}
+	return details
 }
 
 // EmitShellGrantRecorded writes the FR-032(c) grant-recorded event. extra
@@ -220,15 +243,27 @@ func EmitShellApprovalDecision(
 	outcome ShellApprovalOutcome,
 	agentID, sessionID, tool, command, kind, reason string,
 ) {
+	EmitShellApprovalDecisionWith(ctx, logger, outcome, agentID, sessionID, tool, command, kind, reason, nil)
+}
+
+// EmitShellApprovalDecisionWith is EmitShellApprovalDecision with extra
+// detail fields (tool_call_id, duration). extra never overrides outcome,
+// kind or reason.
+func EmitShellApprovalDecisionWith(
+	ctx context.Context,
+	logger *Logger,
+	outcome ShellApprovalOutcome,
+	agentID, sessionID, tool, command, kind, reason string,
+	extra map[string]any,
+) {
 	_ = ctx
 	decision := DecisionAllow
 	if outcome == ShellApprovalDeny {
 		decision = DecisionDeny
 	}
-	details := map[string]any{
-		"outcome": string(outcome),
-		"kind":    kind,
-	}
+	details := mergeExtraDetails(extra)
+	details["outcome"] = string(outcome)
+	details["kind"] = kind
 	if reason != "" {
 		details["reason"] = reason
 	}

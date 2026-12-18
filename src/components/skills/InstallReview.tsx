@@ -7,7 +7,7 @@ import { useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { SkillCategory, SkillInstallReview, ToolPolicy } from '@/lib/api/generated/openapi-types'
-import { SKILL_CATEGORY_WORDS } from './skillsToolsModel'
+import { POLICY_WORDS, SKILL_CATEGORY_WORDS } from './skillsToolsModel'
 
 /** Trust words: today's three, plus the retired names an older caller may hold. */
 type TrustWord = ToolPolicy | 'allow_all' | 'warn_unverified' | 'block_unverified'
@@ -30,7 +30,10 @@ export interface InstallReviewView {
   verified: boolean
   /** How the catalog lookup went (C-13); `unavailable` means it got no answer. */
   verification?: SkillInstallReview['verification']
-  trust: TrustWord
+  /** The installed skill this replaces has local changes; Install replaces them (C-13). */
+  replacesLocalChanges?: boolean
+  /** The stored Unverified skills setting; `undefined` while it has not loaded yet, and then no trust line shows (CA 7 Dec 21:04Z). */
+  trust: TrustWord | undefined
 }
 
 /** The confirmed outcome of an install (C-13). // not-wire-format */
@@ -57,6 +60,19 @@ function outcomeText(outcome: InstallOutcome, skillName: string): string {
   }
 }
 
+/** What the current trust choice does to this install (US-7 AS4, FR-042, C-5). */
+const TRUST_EFFECT: Record<ToolPolicy, string> = {
+  allow: 'This skill installs and loads without a trust check.',
+  ask: 'Clicking Install skill approves this version.',
+  deny: 'This skill cannot be installed.',
+}
+
+/** The trust line: the setting applies to unverified skills only (C-5). */
+function trustLine(trust: ToolPolicy, verified: boolean): string {
+  const effect = verified ? 'This skill is verified, so that setting does not apply to it.' : TRUST_EFFECT[trust]
+  return `Unverified skills: ${POLICY_WORDS[trust]}. ${effect}`
+}
+
 interface InstallReviewProps {
   review: InstallReviewView
   outcome?: InstallOutcome
@@ -80,7 +96,7 @@ export function InstallReview({
   const [missingCategory, setMissingCategory] = useState(false)
   const blockedId = useId()
   const errorId = useId()
-  const trust = TRUST_FROM_RETIRED[review.trust]
+  const trust = review.trust === undefined ? undefined : TRUST_FROM_RETIRED[review.trust]
   const blocked = !review.verified && trust === 'deny'
   const started = outcome !== undefined
 
@@ -105,6 +121,9 @@ export function InstallReview({
           {review.verified ? 'Verified' : 'Unverified'}
         </span>
       </div>
+      {trust !== undefined && (
+        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{trustLine(trust, review.verified)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Category</span>
         <Select value={category ?? undefined} onValueChange={(value) => { setCategory(value as SkillCategory); setMissingCategory(false) }} disabled={started}>
@@ -121,12 +140,17 @@ export function InstallReview({
       {review.verification === 'unavailable' && (
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Not verified: the catalog did not answer.</p>
       )}
+      {review.replacesLocalChanges && (
+        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          {`The installed ${review.skillName} has local changes. Installing replaces them; they stay in the version history.`}
+        </p>
+      )}
       {missingCategory && (
         <p id={errorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">Choose a category.</p>
       )}
       {blocked && (
         <p id={blockedId} className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-          Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.
+          Unverified skills are set to Deny. Choose Ask or Allow to install this skill.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">

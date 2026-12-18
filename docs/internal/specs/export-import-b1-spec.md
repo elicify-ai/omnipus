@@ -251,6 +251,8 @@ The export download and the upload use the same `request()` path (or a raw-respo
 
 An unknown upload answer (same causes, on `POST /packages/import`) shows: "Omnipus did not confirm the upload. Choose the file again. If the upload did arrive, it can no longer be used after 30 minutes, and Omnipus will try to remove its temporary files at a later upload." and is not resent.
 
+An answer whose body carries a code this screen does not know follows CA ruling 128; an answer with no code stays in the Unknown class above (ruling 132; added 8 Dec 2026, R8).
+
 **Per-tab import record** (browser session storage, key `omnipus.exportImport.import`, one record per tab; no bundle bytes, no password, no secret names): `staging_id`, `phase` (`previewed` → `apply_sent` → `done`), `workspace_id`, `workspace_name`, `written_at`, and after success `result` (final name, `new_id`, workspace name, activation). `phase: apply_sent` is written **before** the apply request is sent. The record is cleared by **Import another**, **Done**, a successful **Cancel** (204), and when older than 2 hours. It is evidence for reloads only; it is never sent to the server.
 
 **Import record transitions** (every apply answer class sets the record and the next deliberate action; nothing is reset on an ambiguous answer):
@@ -820,6 +822,8 @@ Stated limit: the review re-read and the export are two requests, and the export
 - **Given** the export answers 500 `audit_failed`
 - **When** the person selects "Download"
 - **Then** the step shows "The export was stopped because the audit log could not be written. Nothing was downloaded."
+
+> **Update 9 Dec 2026 (CA ruling 217, R8):** the Download step no longer shows this text. The download is a plain link that opens a new tab, and the tab shows the server's plain error text (export-import-1094/spec-large-files-jobs.md line 240). The rule itself stays pinned on the server by TestPackageExportDownload "LJ-06 audit failure is 500 audit_failed and sends no bundle byte".
 
 ### Feature: Quick Export
 

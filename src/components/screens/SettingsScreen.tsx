@@ -47,8 +47,6 @@ export interface SettingsScreenProps { // not-wire-format: React props from the 
   prefillOverride?: { provider: string; model: string }
   /** `?focus=god-mode` — focus the God Mode button in Protection (FR-005). */
   focusGodMode?: boolean
-  /** The old backup or restore link was followed (FR-003). */
-  backupRemoved?: boolean
   /** Landed here after a port change restart (FR-063). */
   restarted?: boolean
   /** `?row=` — the setting row to scroll to and highlight (FR-075). */
@@ -167,7 +165,6 @@ export function SettingsScreen({
   requestedTab,
   prefillOverride,
   focusGodMode,
-  backupRemoved,
   restarted,
   targetRow,
 }: SettingsScreenProps = {}) {
@@ -716,7 +713,6 @@ export function SettingsScreen({
                   section={section}
                   prefillOverride={prefillOverride}
                   focusGodMode={focusGodMode}
-                  backupRemoved={backupRemoved}
                 />
               </div>
             </div>

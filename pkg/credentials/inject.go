@@ -330,49 +330,67 @@ func ResolveAll(cfg *config.Config, store *Store) (map[string]string, []error) {
 		}
 	}
 
+	for _, ref := range configuredRefNames(cfg) {
+		addRef(ref)
+	}
+
+	return result, errs
+}
+
+// configuredRefNames is the names-only walk ResolveAll resolves: provider
+// keys, every channel *_ref field, mailbox passwords and the shared
+// non-channel enumeration (nonChannelRefsFor), in that order. It returns the
+// raw names (untrimmed, duplicates and empties kept) and never touches the
+// store, so ResolveAll keeps its exact behaviour and ReferencedNames lists
+// the same set without a second hand-kept walk (CA ruling 106, spec-b4 R4).
+func configuredRefNames(cfg *config.Config) []string {
+	var out []string
+
 	// Provider API keys.
 	for _, m := range cfg.Providers {
-		addRef(m.APIKeyRef)
+		out = append(out, m.APIKeyRef)
 	}
 
 	// Channel credential refs — walk all instances in the map and collect every
 	// *_ref field. The union struct carries only the relevant refs per type; empty
-	// strings are skipped by addRef.
+	// strings are skipped by the callers.
 	for _, inst := range cfg.Channels {
-		addRef(inst.TokenRef)
-		addRef(inst.BotTokenRef)
-		addRef(inst.AppTokenRef)
-		addRef(inst.AppSecretRef)
-		addRef(inst.EncryptKeyRef)
-		addRef(inst.VerificationTokenRef)
-		addRef(inst.ClientSecretRef)
-		addRef(inst.AccessTokenRef)
-		addRef(inst.CryptoPassphraseRef)
-		addRef(inst.ChannelSecretRef)
-		addRef(inst.ChannelAccessTokenRef)
-		addRef(inst.SecretRef)
-		addRef(inst.WebhookURLRef)
-		addRef(inst.ServiceAccountJSONRef)
-		addRef(inst.PasswordRef)
-		addRef(inst.NickServPasswordRef)
-		addRef(inst.SASLPasswordRef)
+		out = append(out,
+			inst.TokenRef,
+			inst.BotTokenRef,
+			inst.AppTokenRef,
+			inst.AppSecretRef,
+			inst.EncryptKeyRef,
+			inst.VerificationTokenRef,
+			inst.ClientSecretRef,
+			inst.AccessTokenRef,
+			inst.CryptoPassphraseRef,
+			inst.ChannelSecretRef,
+			inst.ChannelAccessTokenRef,
+			inst.SecretRef,
+			inst.WebhookURLRef,
+			inst.ServiceAccountJSONRef,
+			inst.PasswordRef,
+			inst.NickServPasswordRef,
+			inst.SASLPasswordRef,
+		)
 	}
 
 	// Mailbox passwords (M11) — sensitive, must be collected for redaction.
 	// cfg.Mailboxes is agent ID → workspace ID → mailbox (pair-addressed).
 	for _, byWorkspace := range cfg.Mailboxes {
 		for _, mb := range byWorkspace {
-			addRef(mb.PasswordRef)
+			out = append(out, mb.PasswordRef)
 		}
 	}
 
 	// Non-channel credential refs — the shared enumeration, shared with
 	// InjectFromConfig so the two lists cannot drift again.
 	for _, cr := range nonChannelRefsFor(cfg) {
-		addRef(cr.ref)
+		out = append(out, cr.ref)
 	}
 
-	return result, errs
+	return out
 }
 
 // ResolveRef looks up a single credential reference and returns its plaintext.

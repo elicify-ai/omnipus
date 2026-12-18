@@ -31,6 +31,12 @@ var ErrOutsideScope = errors.New("access denied: path is outside the effective f
 // filesystem_scope.
 var ErrCarveOut = errors.New("access denied: path is a protected carve-out ($OMNIPUS_HOME-anchored)")
 
+// ErrProtectedProgramFolder means a write resolved into the packaged
+// document Python's program folder (programFolderWriteDenial). Like
+// ErrCarveOut it is never grantable: no path grant, mount or operator write
+// allowance reopens it.
+var ErrProtectedProgramFolder = errors.New("access denied: path is inside a protected program folder")
+
 // ErrApprovalDenied is RESERVED for P2's filesystem_scope=ask flow: an
 // operator explicitly denied an approval request for this path. No P1 code
 // path returns this value.

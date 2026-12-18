@@ -160,16 +160,6 @@ export function ImportUncertain({ workspaceId, onStartOver }: UnclearOutcomeProp
   )
 }
 
-/**
- * The Outcome-unknown screen: Import was sent and no authoritative answer
- * arrived. Never offers Import again and never cancels the upload.
- */
-export function ImportOutcomeUnknown({ workspaceId, onStartOver }: UnclearOutcomeProps) {
-  return (
-    <UnclearOutcome text={PACKAGE_TEXT.unknownApply} workspaceId={workspaceId} onStartOver={onStartOver} />
-  )
-}
-
 function UnclearOutcome({ text, workspaceId, onStartOver }: UnclearOutcomeProps & { text: string }) {
   const openTeam = useOpenTeam()
   return (

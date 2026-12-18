@@ -40,6 +40,7 @@ func (a *restAPI) handleSearchConnectionCheck(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var body gen.SearchProviderCheckRequest
+	// ADR-013 Mechanism §8, condition 2: tests the stored key; a key sent in the body is refused, not ignored.
 	if !decodeAndValidate(w, r, "SearchProviderCheckRequest", &body, true) {
 		return
 	}

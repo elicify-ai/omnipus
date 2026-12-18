@@ -71,6 +71,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 type Seen = { method: string; path: string }
 let seen: Seen[]
 let readStatus: () => Response
+let discardStatus: 204 | 404
 let client: QueryClient
 const tick = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms) }) }
 const calls = (method: string, path: string) => seen.filter((call) => call.method === method && call.path === path)
@@ -81,6 +82,11 @@ const deletes = () => seen.filter((call) => call.method === 'DELETE')
 const nothingInstalledShown = () =>
   screen.queryByText(NOTHING_INSTALLED, { exact: false }) !== null ||
   useUiStore.getState().toasts.some((toast) => toast.message.includes(NOTHING_INSTALLED))
+// C-13's exact notice must not accept a longer discard-failure warning just
+// because that warning starts with the normal sentence.
+const exactNothingInstalledShown = () =>
+  screen.queryByText(NOTHING_INSTALLED, { exact: true }) !== null ||
+  useUiStore.getState().toasts.some((toast) => toast.message === NOTHING_INSTALLED)
 const clearToasts = () => { for (const toast of useUiStore.getState().toasts) useUiStore.getState().removeToast(toast.id) }
 
 beforeEach(() => {
@@ -88,6 +94,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-11-22T12:00:00Z'))
   seen = []
   readStatus = () => json(state('publishing'))
+  discardStatus = 204
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } } })
   document.cookie = 'csrf=cancel-review; path=/'
   clearToasts()
@@ -95,7 +102,9 @@ beforeEach(() => {
     const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
     seen.push({ method, path })
-    if (method === 'DELETE' && path === REVIEW_PATH) return new Response(null, { status: 204 })
+    if (method === 'DELETE' && path === REVIEW_PATH) {
+      return discardStatus === 404 ? json({ error: 'Review not found' }, 404) : new Response(null, { status: 204 })
+    }
     if (method === 'GET' && path === REVIEW_PATH) return readStatus()
     // The Install answer is lost: the review stays open and non-terminal.
     if (method === 'POST' && path === '/api/v1/skills/install') throw new TypeError('Install response lost')
@@ -139,16 +148,25 @@ async function openReview() {
 
 it('instrument only: the sentence probe sees inline text and a toast, and sees neither when absent', () => {
   expect(nothingInstalledShown(), 'absent to start').toBe(false)
+  expect(exactNothingInstalledShown(), 'exact sentence absent to start').toBe(false)
   const planted = document.createElement('p')
   planted.textContent = NOTHING_INSTALLED
   document.body.appendChild(planted)
   expect(nothingInstalledShown(), 'planted inline text is seen').toBe(true)
+  expect(exactNothingInstalledShown(), 'exact inline sentence is seen').toBe(true)
+  planted.textContent = `${NOTHING_INSTALLED} Unexpected extra text.`
+  expect(exactNothingInstalledShown(), 'a longer inline warning is not the normal sentence').toBe(false)
   planted.remove()
   expect(nothingInstalledShown()).toBe(false)
   useUiStore.getState().addToast({ message: NOTHING_INSTALLED, variant: 'default' })
   expect(nothingInstalledShown(), 'a planted toast is seen').toBe(true)
+  expect(exactNothingInstalledShown(), 'exact toast sentence is seen').toBe(true)
+  clearToasts()
+  useUiStore.getState().addToast({ message: `${NOTHING_INSTALLED} Unexpected extra text.`, variant: 'default' })
+  expect(exactNothingInstalledShown(), 'a longer toast warning is not the normal sentence').toBe(false)
   clearToasts()
   expect(nothingInstalledShown()).toBe(false)
+  expect(exactNothingInstalledShown(), 'exact sentence absent after cleanup').toBe(false)
 })
 
 describe('C-13 Cancel through the actual install review (US-7 AS10, S-94)', () => {
@@ -164,6 +182,26 @@ describe('C-13 Cancel through the actual install review (US-7 AS10, S-94)', () =
     expect(installs(), 'US-7 AS10: nothing is installed').toEqual([])
     expect(screen.queryByRole('button', { name: /^install skill$/i }), 'the review is closed').toBeNull()
     expect(nothingInstalledShown(), 'S-94: "Nothing was installed." is shown').toBe(true)
+  })
+
+  it('before Install: a discard 404 closes this review and shows exactly "Nothing was installed."', async () => {
+    // C-13 DELETE: unknown/expired review -> 404; C-13 Cancel: before Install,
+    // nothing was installed. Combined oracle approved by the lead's audit4 amendment.
+    discardStatus = 404
+    await openReview()
+    expect(deletes(), 'no discard before the person presses Cancel').toEqual([])
+    expect(exactNothingInstalledShown(), 'the exact notice is absent before Cancel').toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await tick()
+
+    expect(deletes(), '404 still belongs to the exact staged review id').toEqual([{ method: 'DELETE', path: REVIEW_PATH }])
+    expect(installs(), '404 Cancel never publishes a skill').toEqual([])
+    expect(screen.queryByRole('button', { name: /^install skill$/i }), '404 closes the cancelled review').toBeNull()
+    expect(
+      exactNothingInstalledShown(),
+      `C-13: 404 means the normal exact notice, not an appended warning; toasts=${JSON.stringify(useUiStore.getState().toasts.map((toast) => toast.message))}`,
+    ).toBe(true)
   })
 
   it('after Install is pressed: Cancel is disabled until a terminal state is known, and sends no DELETE', async () => {

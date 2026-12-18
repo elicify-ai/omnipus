@@ -226,6 +226,18 @@ export function refusedAnswerMessage(status: number, body: string | undefined): 
 }
 
 /**
+ * The line a card shows when the server refused or could not store an answer
+ * (F1, #2051; spec "Approval card" Error cell: the reason is shown on the
+ * card and the card stays answerable). The server's own reason comes first,
+ * then what the person can still do.
+ */
+export function refusedOnCardLine(reason: string): string {
+  const trimmed = reason.trim()
+  const sentence = /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+  return `${sentence} The request is still waiting for your answer.`
+}
+
+/**
  * The result line of a stored version approval (C-24): said only when the
  * server reports a trust approval, never for Approve Once or a time choice.
  */
@@ -255,4 +267,26 @@ export function timedChoiceResult(
   if (reason && reason.startsWith(NOT_APPLIED_PREFIX)) return { message: reason, variant: 'warning' }
   const tail = reason ? `: ${reason.replace(/\.$/, '')}.` : '.'
   return { message: `${NOT_APPLIED_PREFIX}${tail}`, variant: 'warning' }
+}
+
+/**
+ * The result line after a timed choice on a shell pre-flight card (P8 gate
+ * R3, SFH-02; round 3 DV-06). The gateway accepts the time choice but leaves
+ * recording to the shell, which stores the path or network allowance at its
+ * pre-flight check after approval, before the program starts (a later
+ * refusal leaves it recorded), so the reply has timed_allowance and no
+ * expires_at. That is a
+ * deferred record, not a failed save: say so, and name no end time the
+ * server did not give. Any other reply returns undefined, and the caller
+ * falls back to timedChoiceResult.
+ */
+export function shellPreflightTimedResult(
+  resp: { applied?: { timed_allowance: boolean }; expires_at?: string },
+  agentName: string,
+): { message: string; variant: 'default' } | undefined {
+  if (resp.applied?.timed_allowance !== true || resp.expires_at) return undefined
+  return {
+    message: `Time choice accepted for ${agentName}. The shell records the allowance after approval.`,
+    variant: 'default',
+  }
 }

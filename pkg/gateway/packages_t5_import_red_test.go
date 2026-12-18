@@ -20,7 +20,6 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
-	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
 
@@ -72,11 +71,12 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, "soul", packageErrField(er))
 	})
 
-	// B2A-09: the reader accepts formats 1 and 2, so the too-new refusal is
-	// format 3 and above (B2 writes 2, B2A-06).
-	t.Run("D1-7 format_version 3 is package_too_new", func(t *testing.T) {
+	// B2A-09 with the base format-3 switch (spec-base I20, BASE-01): the
+	// reader accepts formats 1 to 3, so the too-new refusal is format 4 and
+	// above (re-pointed from 3 at the switch).
+	t.Run("D1-7 format_version 4 is package_too_new", func(t *testing.T) {
 		api := packageAPI(t)
-		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 3)
+		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 4)
 		requirePackageStatus(t, callPackageImport(t, api, pkg), http.StatusUnprocessableEntity, omnpkg.CodePackageTooNew)
 	})
 
@@ -128,17 +128,35 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, int64(packageUploadLimit), n, "the handler must read all 67108864 bytes before judging the body")
 	})
 
-	t.Run("D1-12 64 MiB plus 1 with a declared length is 413 package_too_large", func(t *testing.T) {
+	// Re-aimed (large files LJ-13, CA ruling 42): the upload cap moved from
+	// 64 MiB to omnpkg.CapBundleBytes. A declared length one byte over the
+	// cap is refused before the disk ledger and before the first byte; the
+	// body is generated lazily, never held or written. Free space is set to
+	// zero so an upload that skipped the declared-length check would be 507,
+	// not 413.
+	t.Run("D1-12 bundle cap plus 1 with a declared length is 413 package_too_large", func(t *testing.T) {
 		api := packageAPI(t)
-		body := bytes.Repeat([]byte{0xab}, packageUploadLimit+1)
-		got, _ := importViaRouteLimit(t, api, bytes.NewReader(body), int64(len(body)))
+		t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 0, nil }))
+		declared := omnpkg.CapBundleBytes + 1
+		got, _ := importViaRouteLimit(t, api, &lazyBytes{n: declared}, declared)
 		requirePackageStatus(t, got, http.StatusRequestEntityTooLarge, omnpkg.CodePackageTooLarge)
 	})
 
-	t.Run("D1-32 64 MiB plus 1 chunked with no declared length is 413", func(t *testing.T) {
+	// Re-aimed (large files LJ-13, CA ruling 42): the upload cap moved from
+	// 64 MiB to omnpkg.CapBundleBytes. A chunked body cannot go over 8 GiB
+	// without writing 8 GiB to disk, so the cap is lowered through the
+	// omnpkg test seam for this test only; the body is the cap in force
+	// (omnpkg.UploadBodyCap) plus 1 byte, and the production cap is checked
+	// after the seam is restored.
+	t.Run("D1-32 upload cap plus 1 chunked with no declared length is 413", func(t *testing.T) {
 		api := packageAPI(t)
+		restore := omnpkg.SetUploadBodyCapForTest(packageUploadLimit)
+		t.Cleanup(func() {
+			restore()
+			require.Equal(t, omnpkg.CapBundleBytes, omnpkg.UploadBodyCap(), "the production upload cap is the bundle cap")
+		})
 		chunk := io.MultiReader(
-			bytes.NewReader(bytes.Repeat([]byte{0xab}, packageUploadLimit)),
+			bytes.NewReader(bytes.Repeat([]byte{0xab}, int(omnpkg.UploadBodyCap()))),
 			bytes.NewReader([]byte{0x01}),
 		)
 		got, _ := importViaRouteLimit(t, api, chunk, -1)
@@ -146,15 +164,31 @@ func TestPackagesImport_Route(t *testing.T) {
 	})
 
 	// FR-008: a valid package followed by a second frame whose decoded output
-	// crosses 256 MiB is package_too_large / decoded. A format code
+	// crosses the decoded cap is package_too_large / decoded. A format code
 	// (manifest_mismatch, not_a_package) does not prove the size layer, and the
-	// compressed upload under 64 MiB is copied in full before decoding (FR-045).
-	t.Run("FR-008 valid package plus a second frame over 256 MiB is package_too_large decoded", func(t *testing.T) {
+	// compressed upload under the body cap is copied in full before decoding
+	// (FR-045). Re-aimed (large files LJ-21, caps.go): the decoded cap moved
+	// from 256 MiB to omnpkg.CapDecodedBytes and the body cap from 64 MiB to
+	// omnpkg.CapBundleBytes; the second frame is built from RLE blocks, so
+	// its decoded size costs about 1 MiB of upload.
+	// Small-size CI companion: TestOpenBoundedDecodedCapSmallSize in
+	// pkg/omnpkg exercises the same openBounded decoded refusal at a small
+	// cap, not the route. The route cap cannot be lowered without a product
+	// change: constant omnpkg.CapDecodedBytes is passed directly to
+	// openBounded at pkg/omnpkg/reader.go:166 and pkg/omnpkg/extract.go:75;
+	// there is no decoded-cap seam like SetUploadBodyCapForTest. CA176
+	// condition 2 and CA204 item 3c therefore still require this route's own
+	// env-enabled manual run on the final head, with its receipt and exit.
+	t.Run("FR-008 valid package plus a second frame over the decoded cap is package_too_large decoded", func(t *testing.T) {
+		if os.Getenv("OMNIPUS_RUN_DECODED_CAP_TEST") != "1" {
+			t.Skip("manual/nightly only: set OMNIPUS_RUN_DECODED_CAP_TEST=1; " +
+				"decoding over 32 GiB is too expensive for regular CI")
+		}
 		api := packageAPI(t)
 		pkg := validMainPackage(t)
-		extra := zstdZeros(t, (256<<20)+1)
+		extra := zstdRLEZeros(t, omnpkg.CapDecodedBytes+1)
 		body := append(append([]byte{}, pkg...), extra...)
-		require.Less(t, len(body), 64<<20, "the compressed upload must stay under the 64 MiB body cap so the refusal is the decoded stream")
+		require.Less(t, int64(len(body)), omnpkg.CapBundleBytes, "the compressed upload must stay under the bundle cap so the refusal is the decoded stream")
 		got, n := importCounted(t, api, body)
 		er := requirePackageStatus(t, got, http.StatusRequestEntityTooLarge, omnpkg.CodePackageTooLarge)
 		require.NotNil(t, er.Details)
@@ -180,10 +214,10 @@ func TestPackagesImport_Route(t *testing.T) {
 			{"D1-21 blank name", blankNamePackage(t), omnpkg.CodeElementNotCreatable, "name"},
 			{"D2-1 absolute path", absolutePathPackage(t), omnpkg.CodeUnsafePath, ""},
 			{"D12-1 zero elements", zeroElementPackage(t), omnpkg.CodeNoSupportedElement, ""},
-			// B2A-10 supersedes the landed one-agent ceiling: 1 to 50 agents
+			// B2A-10 supersedes the landed one-agent ceiling: 1 to 500 agents (founder Q125)
 			// import (route-level proof: TestPackagesB2GoldenV2Apply), so the
-			// refusal row is the new upper boundary, 51 agents.
-			{"D12-3 fifty-one agents", manyAgentPackage(t, 51), omnpkg.CodeTooManyAgents, ""},
+			// refusal row is the new upper boundary, 501 agents.
+			{"D12-3 five hundred and one agents", manyAgentPackage(t, 501), omnpkg.CodeTooManyAgents, ""},
 			{"D6-9 name of 101 characters", longNamePackage(t, 101), omnpkg.CodeElementNotCreatable, "name"},
 		}
 		for _, tc := range cases {
@@ -402,28 +436,49 @@ func listedPackage(t *testing.T, parts []tarPart, el omnpkg.ManifestElement) []b
 
 // zstdZeros is one zstd frame, window 8 MiB (FR-008), whose decoded output is
 // n zero bytes. The frame is small on the wire; the decoded stream is not.
-func zstdZeros(t *testing.T, n int) []byte {
+// zstdRLEZeros is one zstd frame that decodes to n zero bytes, built from
+// RLE blocks (4 bytes each per 128 KiB decoded): RFC 8878 section 3.1.1,
+// no content size, no checksum, a 1 MiB window.
+func zstdRLEZeros(t *testing.T, n int64) []byte {
 	t.Helper()
-	var buf bytes.Buffer
-	w, err := zstd.NewWriter(&buf, zstd.WithWindowSize(8<<20))
-	require.NoError(t, err)
-	block := make([]byte, 1<<20)
+	require.Positive(t, n)
+	const blockMax = 128 << 10
+	out := []byte{0x28, 0xB5, 0x2F, 0xFD, 0x00, 10 << 3}
 	for n > 0 {
-		chunk := block
-		if n < len(chunk) {
-			chunk = block[:n]
+		size := int64(blockMax)
+		if n < size {
+			size = n
 		}
-		_, err = w.Write(chunk)
-		require.NoError(t, err)
-		n -= len(chunk)
+		n -= size
+		hdr := uint32(size)<<3 | 1<<1 // Block_Type 1: RLE
+		if n == 0 {
+			hdr |= 1 // Last_Block
+		}
+		out = append(out, byte(hdr), byte(hdr>>8), byte(hdr>>16), 0x00)
 	}
-	require.NoError(t, w.Close())
-	return buf.Bytes()
+	return out
+}
+
+// lazyBytes yields n bytes of 0xab without holding them.
+type lazyBytes struct{ n int64 }
+
+func (l *lazyBytes) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	for i := range p {
+		p[i] = 0xab
+	}
+	l.n -= int64(len(p))
+	return len(p), nil
 }
 
 // importCounted posts a package through the registered route and counts the
 // compressed bytes the handler reads. The client timeout is the hang bound for
-// a decoded stream just over 256 MiB, not a success wait.
+// a decoded stream just over the decoded cap, not a success wait.
 func importCounted(t *testing.T, api *restAPI, body []byte) (packageHTTP, int64) {
 	t.Helper()
 	var n int64
@@ -440,7 +495,7 @@ func importCounted(t *testing.T, api *restAPI, body []byte) (packageHTTP, int64)
 	req.ContentLength = int64(len(body))
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Authorization", "Bearer "+packageTestBearer)
-	resp, err := (&http.Client{Timeout: 3 * time.Minute}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
@@ -523,7 +578,11 @@ func TestPackagesAudit_OffIsHonoured(t *testing.T) {
 		// Spec route table: apply is 200. The ruling wrote 201 (the upload
 		// status). Asserting 201 would fail after the fallback is removed.
 		require.Equal(t, http.StatusOK, applied.Code, "apply succeeds when audit is off (spec status 200). body=%s", applied.Body)
-		require.NotContains(t, resultWarningCodes(decodeResult(t, applied.Body)), "audit_failed")
+		// Founder Q2 A (decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md), CA ruling 70:
+		// audit off is said in the answer, never silent; audit_failed is only for a failed write.
+		codes := resultWarningCodes(decodeResult(t, applied.Body))
+		require.Contains(t, codes, "audit_off")
+		require.NotContains(t, codes, "audit_failed")
 
 		dir := filepath.Join(api.homePath, "backups", ".staging", "stg-audit-off")
 		writeStagingJournal(t, api.homePath, "stg-audit-off", recoveryAgentID, "ws-missing", omnpkg.JournalStarted)
