@@ -36,6 +36,18 @@ package systools_test
 // succeeds, an unknown tool name is refused) beside the persisted stale key;
 // every canary stays unique to its row (R-13's slug is sub-PLANT-MODEL-r13,
 // never R-14's weird-PLANT-MODEL-slug).
+//
+// Round 3 notes (checker round-2 dispositions): the connector entries are
+// compared as the contract's binding OBJECTS ({id, tools}), the R46 carrier
+// pins the subagent_3p instruction keys ABSENT (BDD-20/2.3a) with a null
+// primary effort, the every-holder create attaches the provider classes, the
+// MCP binding, the installed skill and the program (through a real
+// set_agent_permissions write — create_agent has no programs argument), the
+// process-wide replacer is isolated per test and restored at cleanup, the
+// log test's operator-text canary is distinct from its env canary, and the
+// registered-canary variants cover the create result (test 47) and the log
+// (test 48's counterpart subtest). subagents.model has no tool argument:
+// that create-side gap is reported OPEN, not invented.
 import (
 	"context"
 	"encoding/json"
@@ -66,6 +78,27 @@ func d4FreeTextKey(t *testing.T) string {
 	key, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
 	require.NotEmpty(t, key)
 	return key
+}
+
+// logOperatorCanary is the R-03 operator-text class's SECOND, distinct
+// canary. The D-4 uniqueness rule is applied per holder FORM here because
+// the log proof must tell the two forms apart: the registry's argument log
+// masks the env form at record time, so a value shared between the env
+// override and the operator text would mask the operator-text failure on one
+// of the tools (checker R5: "log canary shares an env value"). The dataset's
+// PLANT-EXEC-a03 stays the env canary; this value is the operator-text
+// canary and is never registered in the never-registered variants.
+const logOperatorCanary = "PLANT-EXEC-a03b"
+
+// isolateGlobalReplacer installs a nil process-wide credential replacer and
+// restores whatever was installed before at cleanup, so every registration a
+// test makes is exactly the set the test itself published — never a
+// leftover from an earlier test in the file (checker R5: the process-global
+// replacer was left registered by the outer-filter test and masked the next
+// test's update leg).
+func isolateGlobalReplacer(t *testing.T) {
+	t.Helper()
+	t.Cleanup(logger.SetSensitiveValueReplacer(nil))
 }
 
 // redactDeps is newTestDeps with the real tool-metadata catalog wired: a
@@ -604,6 +637,13 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// result cannot pass; the recursive scan covers every string of every
 	// decoded result, so a value cannot pass by moving to another field; the
 	// persisted state is asserted before the reply under verification (R4).
+	//
+	// Filter mode (BDD-26 names two): this test is the NEVER-REGISTERED
+	// variant with the outer output filter out of play — direct tool calls,
+	// no loop-level output scrubber on the path, nothing registered (the
+	// global replacer is isolated to nil and restored at cleanup). Test 47
+	// carries the registered-canary variants.
+	isolateGlobalReplacer(t)
 	d, s, _ := d4Fixture(t)
 
 	// get: the whole read masks every applicable D-4 row while returning the
@@ -709,6 +749,86 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		"R-03 create: the planted value was persisted (masked only in the result)")
 	assert.Equal(t, "PLANT-EXEC-a03", cst.Agent.Subagents.Executor.CLIArgs,
 		"R-03 create: the operator-text argument was persisted as typed")
+
+	// create, holders: the every-holder NATIVE create associates the carrier
+	// holders with the new agent, so scanning d4Plants() over THIS create's
+	// reply is a real every-holder proof rather than a scan over unattached
+	// holders (checker R5: "the create call does not attach most carrier
+	// holders"). Attached here: the provider pin and all three fallback rows
+	// (R-05..R-08's four provider classes ride one record), the MCP binding
+	// (R-09/R-10), the installed skill — its grant binds at persist (R-12) —
+	// and, through the only writer that accepts it, the program (R-11):
+	// create_agent has no programs argument (FR-024 — programs change only
+	// through set_agent_permissions), so the attach is a real validated
+	// permissions write. The executor-form holders (R-01..R-03) are the
+	// external-CLI worker settings and ride the subagent_3p creates above and
+	// in tests 47/48; subagents.model has no tool argument at all — that gap
+	// is reported OPEN, not invented.
+	creH := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": "r46 holder worker", "description": "created", "soul": "r46 worker soul",
+			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46c", "model": "m9"},
+				map[string]any{"provider": "prov-46d", "model": "m9"},
+			},
+			"skills":      []any{"alpha-skill"},
+			"mcp_servers": []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}})
+	require.False(t, creH.IsError, "%s", creH.ForLLM)
+	assert.Contains(t, creH.ForLLM, "r46 holder worker", "create holders: agent name control present")
+	var creHMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(creH.ForLLM), &creHMap), "the create result is JSON")
+	d4Absent(t, "create holders", creHMap)
+	creHID, _ := creHMap["id"].(string)
+	require.NotEmpty(t, creHID, "create holders: the id control is present")
+	// Persisted state FIRST: every attached holder really backs the new
+	// record, so the scans above and below are proofs about attached holders.
+	cstH, err := s.ReadState(creHID)
+	require.NoError(t, err)
+	assert.Equal(t, "m1", cstH.Agent.Model.Primary, "fixture: the created record carries the pinned model")
+	assert.Equal(t, "prov-46a", cstH.Agent.Model.Provider, "fixture: the created record carries the R-05 provider pin")
+	require.Len(t, cstH.Agent.FallbackModels, 3, "fixture: all three provider-class fallback rows attached")
+	assert.Equal(t, "prov-46d", cstH.Agent.FallbackModels[2].Provider, "fixture: the R-08 URL-credential row is the third fallback")
+	assert.Equal(t, []string{"alpha-skill"}, cstH.Agent.Skills, "fixture: the skill is attached")
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
+		"fixture: the grant bound at persist with the installed generation (R-12 attached)")
+	require.Len(t, cstH.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding is attached")
+	assert.Equal(t, "srv-46", cstH.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
+	cperm := systools.NewAgentPermissionsTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creHID, "revision": cstH.Revision, "programs": []any{"prog-46"}})
+	require.False(t, cperm.IsError, "%s", cperm.ForLLM)
+	cstH2, err := s.ReadState(creHID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prog-46"}, []string(cstH2.Agent.Programs),
+		"fixture: the program is attached through the real permissions write (R-11 attached)")
+	// Per-holder positive controls on the created record's own full read,
+	// each at its exact path, with the every-holder plant scan over the same
+	// decoded result.
+	created := t8Read(t, d, map[string]any{"id": creHID, "fields": []any{"all"}})
+	d4Absent(t, "created native worker", created)
+	assert.Equal(t, "m1", created["model"], "R-05 context: the created record's model at its exact path")
+	assert.Equal(t, "prov-46a", created["provider"], "R-05 control: the provider id is returned, its row key is not")
+	crdfbs, ok := created["fallback_models"].([]any)
+	require.True(t, ok, "created read: fallback_models present")
+	assert.Equal(t, []any{
+		map[string]any{"provider": "prov-46b", "model": "m9"},
+		map[string]any{"provider": "prov-46c", "model": "m9"},
+		map[string]any{"provider": "prov-46d", "model": "m9"},
+	}, crdfbs, "R-06/R-07/R-08 controls: all three provider-class rows returned as stored, their credential plants absent (scan above)")
+	assert.Equal(t, []any{"alpha-skill"}, created["skills"], "R-12 context: the skill name at its exact path")
+	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, created["skill_grants"],
+		"R-12 control: the bound generation is returned, the skill body plant is not (scan above)")
+	assert.Equal(t, []any{"prog-46"}, created["programs"], "R-11 control: the program id is returned, its git login and token are not (scan above)")
+	assert.Equal(t, []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}, created["connectors"],
+		"R-09/R-10 controls: the exact binding object (server id and tool names), the env and header plants absent (scan above)")
+	assert.Equal(t, "r46 worker soul", created["soul"],
+		"R-15 control on a NATIVE target: the free-text class is returned as stored (the 3p carrier above pins the same keys absent)")
+	assert.Equal(t, map[string]any{}, created["stored_overrides"], "created read: no policies were set, the empty map")
+	crSub, isMap := created["subagents"].(map[string]any)
+	require.True(t, isMap, "created read: subagents present (CA pin: always present)")
+	assert.Equal(t, []any{}, crSub["allow_agents"], "created read: allow_agents [] when none (CA pin)")
+	assert.NotContains(t, crSub, "model", "created read: subagents.model ABSENT when not set (CA pin — no tool argument attached one)")
+	assert.NotContains(t, created, "executor", "created read: no executor view without an executor block (native worker)")
 }
 
 func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
@@ -721,6 +841,15 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// unit harness registers nothing else). The recursive value scan covers
 	// every string in the decoded output, so masking cannot hide behind
 	// nesting in either variant.
+	//
+	// Filter modes (BDD-26 names two): the calls run with the outer output
+	// filter out of play (direct tool calls — no loop-level output scrubber
+	// on this path) and with the submitted plants REGISTERED as sensitive
+	// values before the calls. The process-wide replacer is isolated to nil
+	// first and restored at cleanup, so the registered set in force is
+	// exactly what this test publishes (checker R5: the previous version
+	// left its registration installed for the rest of the file).
+	isolateGlobalReplacer(t)
 	d, _ := redactExternal(t)
 	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a01", "PLANT-EXEC-a02", "PLANT-SETT-a17"})
 	got := t8Read(t, d, map[string]any{"id": "worker1", "fields": []any{"executor"}})
@@ -763,6 +892,36 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	added, ok := envOut["added"].([]any)
 	require.True(t, ok, "update: the added-names list is present")
 	assert.Contains(t, added, "B", "control: the env NAME may appear in the outcome list (the value may not)")
+
+	// Registered CREATE counterpart (BDD-26: create runs under both filter
+	// modes too, on the full D-4 carrier): both R-03 plants — the env form
+	// and the distinct operator-text form (logOperatorCanary, never shared
+	// with the env value) — are registered as sensitive values BEFORE an
+	// independent successful create, so the result must mask them at field
+	// level while the persisted state carries them. Persisted state first,
+	// then the reply (R4).
+	d4, s4, _ := d4Fixture(t)
+	d4.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a03", logOperatorCanary})
+	cre47 := systools.NewAgentCreateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": "r47 registered worker", "description": "created", "model": "m1",
+			"agent_type": "subagent_3p", "cli": "codex",
+			"env_overrides":  map[string]any{"C": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): logOperatorCanary})
+	require.False(t, cre47.IsError, "%s", cre47.ForLLM)
+	var cre47Map map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre47.ForLLM), &cre47Map), "the create result is JSON")
+	cre47ID, _ := cre47Map["id"].(string)
+	require.NotEmpty(t, cre47ID, "registered create: the id control is present")
+	cst47, err := s4.ReadState(cre47ID)
+	require.NoError(t, err)
+	assert.Equal(t, "PLANT-EXEC-a03", cst47.Agent.Subagents.Executor.EnvOverrides["C"],
+		"registered create: the env plant was persisted (masked only in the result)")
+	assert.Equal(t, logOperatorCanary, cst47.Agent.Subagents.Executor.CLIArgs,
+		"registered create: the operator-text plant was persisted as typed")
+	for _, str := range redactScanJSON(t, cre47Map) {
+		assert.NotContains(t, str, "PLANT-EXEC-a03", "registered create: the env plant is masked in the result (recursive scan, registered set)")
+		assert.NotContains(t, str, logOperatorCanary, "registered create: the operator-text plant is masked in the result (recursive scan, registered set)")
+	}
 }
 
 func TestRedact_Logs_PlantedValues(t *testing.T) {
@@ -772,23 +931,37 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	// registry's argument log is captured through logger.EnableFileLogging
 	// (the wu4_selection_registry_log_test.go precedent); each call carries
 	// its own benign argument control ("R46 One", "log48-control", "log48
-	// worker"), so the log is proven to have seen every call and an empty log
-	// cannot pass.
+	// worker", "log48 holder worker"), so the log is proven to have seen
+	// every call and an empty log cannot pass. The process-wide replacer is
+	// isolated to nil and restored at cleanup, so no earlier test's
+	// registration can mask a leg of this test (checker R5).
 	//
-	// Guard label, stated honestly: GREEN on the round-1 narrow plant set,
-	// RED since this round's full D-4 carrier — the registry's argument log
-	// masks the R-02 operator-text argument on update_agent ("[FILTERED]")
-	// and env values on both tools ("[redacted]"), but logs the same
-	// argument RAW on create_agent, so the R-03 create plant reaches the
-	// emitted log. That is a genuine FR-020 finding this test now makes
-	// loudly, not a fixture defect; the benign controls prove the
-	// instrument. Never counted as RED proof for the round's implementation
-	// claims — it is a leak evidence log.
+	// Holder coverage (checker R5): the create legs now ATTACH the carrier
+	// holders — the subagent_3p create carries the R-03 operator-text and env
+	// forms, and the every-holder native create (plus its real
+	// set_agent_permissions program write) puts the provider classes, the MCP
+	// binding, the skill grant and the program into play — so scanning
+	// d4Plants() plus the operator canary over this log is a real
+	// every-holder proof, not a scan over unattached holders.
+	//
+	// Guard label, stated honestly (expected RED): the registry's argument
+	// log masks the ENV form on both tools at record time, but carries the
+	// never-registered OPERATOR-text form RAW on BOTH update_agent and
+	// create_agent (both field-level redactors mask env containers only —
+	// checker's source finding), so the operator-text plants reach the
+	// emitted log. That is a genuine FR-020 finding this test makes loudly,
+	// not a fixture defect; the benign controls prove the instrument, and the
+	// registered_canary_counterpart subtest proves the log's own replacer
+	// masks a REGISTERED value, so the raw leak cannot be blamed on a broken
+	// sink. Never counted as RED proof for the round's implementation claims
+	// — it is a leak evidence log.
+	isolateGlobalReplacer(t)
 	d, s, _ := d4Fixture(t)
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))
 	reg.Register(systools.NewAgentUpdateTool(d))
 	reg.Register(systools.NewAgentCreateTool(d))
+	reg.Register(systools.NewAgentPermissionsTool(d))
 
 	logPath := filepath.Join(t.TempDir(), "redact48.log")
 	require.NoError(t, logger.EnableFileLogging(logPath))
@@ -806,25 +979,95 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 		map[string]any{"id": "r46", "revision": state.Revision,
 			"description":    "log48-control",
 			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
-			d4FreeTextKey(t): "PLANT-EXEC-a03"})
+			d4FreeTextKey(t): logOperatorCanary})
 	require.False(t, upd.IsError, "%s", upd.ForLLM)
 	cre := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "create_agent",
 		map[string]any{"name": "log48 worker", "description": "log48 create control", "model": "m1",
 			"agent_type": "subagent_3p", "cli": "codex",
 			"env_overrides":  map[string]any{"C": "PLANT-EXEC-a03"},
-			d4FreeTextKey(t): "PLANT-EXEC-a03"})
+			d4FreeTextKey(t): logOperatorCanary})
 	require.False(t, cre.IsError, "%s", cre.ForLLM)
+	// The every-holder native create and its program attach, through the
+	// same registry, so their arguments and replies are logged too; the
+	// persisted state is asserted before the scan (R4) so the attached
+	// holders are proven real.
+	creH := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "create_agent",
+		map[string]any{"name": "log48 holder worker", "description": "created", "soul": "log48 worker soul",
+			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46c", "model": "m9"},
+				map[string]any{"provider": "prov-46d", "model": "m9"},
+			},
+			"skills":      []any{"alpha-skill"},
+			"mcp_servers": []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}})
+	require.False(t, creH.IsError, "%s", creH.ForLLM)
+	var creHMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(creH.ForLLM), &creHMap), "the create result is JSON")
+	creHID, _ := creHMap["id"].(string)
+	require.NotEmpty(t, creHID, "log48 holders create: the id control is present")
+	cstH, err := s.ReadState(creHID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
+		"log48 holders: the grant bound at persist (the holder is real before the log is judged)")
+	require.Len(t, cstH.Agent.Tools.MCP.Servers, 1, "log48 holders: the MCP binding attached")
+	perm48 := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "set_agent_permissions",
+		map[string]any{"id": creHID, "revision": cstH.Revision, "programs": []any{"prog-46"}})
+	require.False(t, perm48.IsError, "%s", perm48.ForLLM)
+	cstH2, err := s.ReadState(creHID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prog-46"}, []string(cstH2.Agent.Programs),
+		"log48 holders: the program attached through the real permissions write")
 
 	logger.DisableFileLogging() // close/flush before inspecting the real sink
 	raw, err := os.ReadFile(logPath)
 	require.NoError(t, err, "the log file exists and was flushed")
 	log := string(raw)
-	for _, control := range []string{"R46 One", "log48-control", "log48 worker"} {
+	for _, control := range []string{"R46 One", "log48-control", "log48 worker", "log48 holder worker", "prog-46"} {
 		assert.Contains(t, log, control, "instrument control: the benign argument reached the log, so the log saw this call")
 	}
-	for _, plant := range d4Plants() {
+	for _, plant := range append(d4Plants(), logOperatorCanary) {
 		assert.NotContains(t, log, plant, "FR-020: no planted value appears in the emitted logs of get, update and create")
 	}
+
+	t.Run("registered_canary_counterpart", func(t *testing.T) {
+		// The instrument proof for the raw leak above: with the operator
+		// canary REGISTERED before the call, the log's own replacer masks it
+		// — so the leak is a missing field-level protection on the argument
+		// path, not a broken sink. Its own carrier, log file and benign
+		// control; persisted state first (R4).
+		d2, s2, _ := d4Fixture(t)
+		d2.GetCfg().RegisterSensitiveValues([]string{logOperatorCanary})
+		reg2 := tools.NewToolRegistry()
+		reg2.Register(systools.NewAgentCreateTool(d2))
+		logPath2 := filepath.Join(t.TempDir(), "redact48-registered.log")
+		require.NoError(t, logger.EnableFileLogging(logPath2))
+		t.Cleanup(logger.DisableFileLogging)
+		cre2 := reg2.Execute(tools.WithAgentID(context.Background(), "omnipus"), "create_agent",
+			map[string]any{"name": "log48 registered worker", "description": "registered counterpart", "model": "m1",
+				"agent_type": "subagent_3p", "cli": "codex",
+				"env_overrides":  map[string]any{"D": "PLANT-EXEC-a03"},
+				d4FreeTextKey(t): logOperatorCanary})
+		require.False(t, cre2.IsError, "%s", cre2.ForLLM)
+		logger.DisableFileLogging()
+		raw2, err := os.ReadFile(logPath2)
+		require.NoError(t, err, "the registered log file exists and was flushed")
+		log2 := string(raw2)
+		assert.Contains(t, log2, "log48 registered worker", "instrument control: the log saw the registered call")
+		assert.NotContains(t, log2, logOperatorCanary,
+			"instrument proof: the REGISTERED operator canary is masked by the log replacer (the raw leak above is not a broken-sink artifact)")
+		var cre2Map map[string]any
+		require.NoError(t, json.Unmarshal([]byte(cre2.ForLLM), &cre2Map), "the create result is JSON")
+		cre2ID, _ := cre2Map["id"].(string)
+		require.NotEmpty(t, cre2ID, "registered counterpart: the id control is present")
+		cst2, err := s2.ReadState(cre2ID)
+		require.NoError(t, err)
+		assert.Equal(t, logOperatorCanary, cst2.Agent.Subagents.Executor.CLIArgs,
+			"registered counterpart: the canary was persisted as typed (masked in output and log)")
+		for _, str := range redactScanJSON(t, cre2Map) {
+			assert.NotContains(t, str, logOperatorCanary, "registered counterpart: the field-level result masks the registered canary")
+		}
+	})
 }
 
 func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
