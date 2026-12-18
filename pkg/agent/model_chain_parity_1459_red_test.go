@@ -485,32 +485,32 @@ const (
 // d2Want is one expected reader row: the D-2 Reader column pair plus the row
 // facts the contract (AgentModelChainEntry.yaml) and the fixture catalogue
 // pin. Every cell of every row is set: a cell is an exact boolean, JSON null
-// (the contract's unknown), or — for provider — an exact string, the D-2 pair
-// literal's empty string, or JSON null ("null when it cannot be resolved").
-// There is no skip: a cell D-2 does not pin is still determined by the
-// contract + fixture (see the per-row comments).
+// (the contract's unknown), or — for provider — an exact string or JSON null
+// ("null when it cannot be resolved"; the contract marks provider required
+// AND nullable). There is no skip: a cell D-2 does not pin is still
+// determined by the contract + fixture (see the per-row comments).
 // position is the contract's required key ("primary" or "fallback_<n>").
-// providerEmpty asserts the D-2 pair literal's empty-string provider (D-2 row
-// 18 writes the pair as (",")); providerNull asserts JSON null (rows 12/13:
-// an unpaired fallback's provider cannot be resolved). warnSub/warnAlso are
-// required warning substrings (a D-2-quoted string, a contract warning
-// example, or a spec-section-4 requirement); warnNot are substrings the
-// warning (and the whole row) must NOT carry (the no-secret negative);
-// warnNone is the contract's "warning absent otherwise" rule for usable
-// entries.
+// providerNull asserts the key PRESENT and the value exactly JSON null — the
+// strict unresolvable-provider shape (rows 12/13's unpaired fallbacks and
+// row 18's empty primary; see the row-18 comment for the CA ruling).
+// warnSub/warnAlso are required warning substrings (a D-2-quoted string, a
+// contract warning example, or a spec-section-4 requirement); warnNot are
+// substrings the warning (and the whole row) must NOT carry (the no-secret
+// negative); warnNone is the contract's "warning absent otherwise" rule for
+// usable entries — asserted as actual map-KEY absence, not a failed string
+// type assertion.
 type d2Want struct {
-	position      string
-	model         string
-	provider      string
-	providerEmpty bool     // expect provider exactly "" (the D-2 pair literal)
-	providerNull  bool     // expect provider JSON null (unresolvable, contract)
-	configured    d2Fact   // provider_configured (contract: non-nullable boolean)
-	offered       d2Fact   // model_offered (null when not known)
-	images        d2Fact   // accepts_images per the fixture catalogue
-	warnSub       string   // warning must contain this
-	warnAlso      string   // a second required substring (distinguishes the labels)
-	warnNot       []string // substrings the row must never carry (no-secret rule)
-	warnNone      bool     // the contract: warning absent when the entry is usable
+	position     string
+	model        string
+	provider     string
+	providerNull bool     // expect the provider key PRESENT with exactly JSON null
+	configured   d2Fact   // provider_configured (contract: non-nullable boolean)
+	offered      d2Fact   // model_offered (null when not known)
+	images       d2Fact   // accepts_images per the fixture catalogue
+	warnSub      string   // warning must contain this
+	warnAlso     string   // a second required substring (distinguishes the labels)
+	warnNot      []string // substrings the row must never carry (no-secret rule)
+	warnNone     bool     // the contract: warning key ABSENT when the entry is usable
 }
 
 // d2RuntimeWant is the D-2 Runtime column, written out row by row: the
@@ -652,14 +652,18 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 			{position: "fallback_1", model: "m2", provider: "q", configured: d2Yes, offered: d2Yes, images: d2Null, warnNone: true},
 		}},
 		{18, []d2Want{
-			// D-2 row 18 pins the pair (",") — both members the empty string —
-			// plus a warning; US-2.4 and section 4 pin the empty-model
-			// warning's meaning: "no model set". The primary has no provider:
-			// provider_configured is the non-nullable false and no provider
-			// can be asked, so offered and images stay null. (The empty
-			// string vs JSON null spelling of the provider is OPEN — see the
-			// round-2 report row R6; the D-2 pair literal is asserted here.)
-			{position: "primary", model: "", providerEmpty: true, configured: d2No, offered: d2Null, images: d2Null, warnSub: "no model set"},
+			// D-2 row 18 pins the pair's model side as the empty string plus a
+			// warning; US-2.4 and section 4 pin the empty-model warning's
+			// meaning: "no model set". The provider is pinned to EXACTLY JSON
+			// null: the contract wins (AgentModelChainEntry.yaml marks
+			// provider required AND nullable — "null when it cannot be
+			// resolved"), so the strict oracle is present-and-null, never
+			// "null or empty" and never an empty string. Ruling:
+			// ca-ruling-row18-null-1459-2026-12-17.md (spec line: "row 18:
+			// null per contract (was empty string), CA 23:14Z"). With no
+			// provider, provider_configured is the non-nullable false and no
+			// provider can be asked, so offered and images stay null.
+			{position: "primary", model: "", providerNull: true, configured: d2No, offered: d2Null, images: d2Null, warnSub: "no model set"},
 			{position: "fallback_1", model: "m2", provider: "openai", configured: d2Yes, offered: d2Yes, images: d2No, warnNone: true},
 		}},
 	} {
@@ -670,12 +674,16 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				row := rows[i]
 				assert.Equal(t, want.model, row["model"], "D-2 row %d row %d: model", tc.n, i)
 				switch {
-				case want.providerEmpty:
-					assert.Equal(t, "", row["provider"], "D-2 row %d row %d: provider must be the D-2 pair literal's empty string", tc.n, i)
 				case want.providerNull:
-					// An unresolvable provider is JSON null (the contract), never
-					// an invented provider — the restored rows-12/13 predicate.
-					assert.Nil(t, row["provider"], "D-2 row %d row %d: provider must be JSON null (unpaired: nothing to resolve)", tc.n, i)
+					// An unresolvable provider is a REQUIRED key carrying
+					// exactly JSON null (the contract: provider is required
+					// AND nullable) — never an invented provider, never an
+					// omitted key. The key-presence predicate first: a bare
+					// Nil alone passes while the key is missing (round-3
+					// discipline for every null fact).
+					_, hasProvider := row["provider"]
+					assert.True(t, hasProvider, "D-2 row %d row %d: the provider key is present (contract-required, nullable)", tc.n, i)
+					assert.Nil(t, row["provider"], "D-2 row %d row %d: provider must be exactly JSON null (nothing to resolve)", tc.n, i)
 				default:
 					assert.Equal(t, want.provider, row["provider"], "D-2 row %d row %d: provider", tc.n, i)
 				}
@@ -688,6 +696,8 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				case d2No:
 					assert.Equal(t, false, row["provider_configured"], "D-2 row %d row %d: provider_configured", tc.n, i)
 				case d2Null:
+					_, hasCfg := row["provider_configured"]
+					assert.True(t, hasCfg, "D-2 row %d row %d: the provider_configured key is present (contract-required)", tc.n, i)
 					assert.Nil(t, row["provider_configured"], "D-2 row %d row %d: provider_configured must be JSON null", tc.n, i)
 				}
 				switch want.offered {
@@ -696,6 +706,11 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				case d2No:
 					assert.Equal(t, false, row["model_offered"], "D-2 row %d row %d: model_offered", tc.n, i)
 				case d2Null:
+					// Required AND nullable: the KEY first, then the exact
+					// null — a missing key is not an unknown (round-3
+					// discipline).
+					_, hasOffered := row["model_offered"]
+					assert.True(t, hasOffered, "D-2 row %d row %d: the model_offered key is present (contract-required, nullable)", tc.n, i)
 					assert.Nil(t, row["model_offered"], "D-2 row %d row %d: model_offered must be JSON null (unknown)", tc.n, i)
 				}
 				switch want.images {
@@ -704,6 +719,8 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 				case d2No:
 					assert.Equal(t, false, row["accepts_images"], "D-2 row %d row %d: accepts_images (fixture catalogue)", tc.n, i)
 				case d2Null:
+					_, hasImages := row["accepts_images"]
+					assert.True(t, hasImages, "D-2 row %d row %d: the accepts_images key is present (contract-required, nullable)", tc.n, i)
 					assert.Nil(t, row["accepts_images"], "D-2 row %d row %d: accepts_images must be JSON null (unknown, FR-003)", tc.n, i)
 				}
 				// Contract-required AND nullable key on every row
@@ -732,7 +749,12 @@ func TestModelChainParity_ExpectedPairsFromFixtures(t *testing.T) {
 					}
 				}
 				if want.warnNone {
-					assert.False(t, hasWarning, "D-2 row %d row %d: the entry is usable, so no warning may exist (contract: absent otherwise); got %q", tc.n, i, w)
+					// The contract says the warning is ABSENT otherwise, so a
+					// usable entry must not carry the warning KEY at all: a
+					// failed string type-assertion alone would also "pass"
+					// with a null, numeric or object warning value (round-3:
+					// actual map-key absence).
+					assert.NotContains(t, row, "warning", "D-2 row %d row %d: the entry is usable, so the warning key is absent (contract: absent otherwise)", tc.n, i)
 				}
 			}
 			// The D-2 Runtime column, pinned independently: the runtime
