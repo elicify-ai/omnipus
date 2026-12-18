@@ -61,6 +61,7 @@ func (r *runEndHoldResolver) EligibleMain(workspaceID, agentID string) (string, 
 }
 
 func TestTaskRunEnd2181_PersonMessageWhileRunEnds_RunIsRevived(t *testing.T) {
+	readLog := runEndLogFile(t)
 	initial := l11263Script(l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: initial})
 	res := &runEndHoldResolver{
@@ -150,4 +151,8 @@ func TestTaskRunEnd2181_PersonMessageWhileRunEnds_RunIsRevived(t *testing.T) {
 	h.requireApprovalFrameTargets(t, entry, runSession,
 		"2(b): the revived turn asks in the run chat the person wrote in")
 	h.requireOneApprovalEntryTotal(t)
+	// CHECK F1: the revive came from the hand-on of the queued message (the
+	// window was hit), not from the message's own later revive path.
+	require.Contains(t, readLog(), runEndRevivedLog,
+		"2(b): the message was taken inside the ending window and handed on by the run's end")
 }

@@ -2,14 +2,21 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
+
+// runEndHandOnTestHook is a test-only seam, nil in production and never set
+// outside a _test.go file (CA ruling #cross-team 1583436185949315226). It
+// fires after the ended run's queued person messages are taken and before
+// they are handed on, so a test can let another message revive the run
+// first. Ids only.
+var runEndHandOnTestHook func(sessionID string)
 
 // settleRunEndInput hands on a person's messages that reached a task run's
 // steering queue while the run was ending (#2181 2(b)).
@@ -21,13 +28,17 @@ import (
 // closed; from then on new messages take the revive path themselves, so only
 // the ones accepted before that point are left here.
 //
-// Each such message is handled exactly as if it had arrived a moment later
-// (re-entry follows the root): the first one revives the finished run
-// session, naming the already saved row, and any further ones queue for that
-// revived turn. A revive that fails is an error, never swallowed: it is
-// logged and shown to the person the same way the later message's revive
-// error is (deliverHumanHelperInput). Queued items that are not a person's
-// saved message are put back unchanged.
+// One revive carries every such message, in arrival order (CA ruling
+// #cross-team 1583461887763550249): the revived run's first turn sends them
+// together as the person's latest message. If another message revived the run
+// first, each one joins that run's queue, as it would have a moment later. A
+// revive that fails is an error, never swallowed: it is logged and shown to
+// each person the same way the later message's revive error is
+// (deliverHumanHelperInput). A person's message is recognised by its saved
+// row or by the person on its origin; when every carried message has a saved
+// row, the revive names the newest one and stores nothing again. Any other
+// queued item is put back unchanged and logged as an error, because nothing
+// reads the ended run's queue.
 func (te *TaskExecutor) settleRunEndInput(taskSessionID string) {
 	sessionID := strings.TrimSpace(taskSessionID)
 	if te == nil || te.agentLoop == nil || te.agentLoop.steering == nil || sessionID == "" {
@@ -42,48 +53,65 @@ func (te *TaskExecutor) settleRunEndInput(taskSessionID string) {
 	if rec, err := al.loadLifecycleRecord(sessionID); err == nil && rec != nil {
 		agentID = strings.TrimSpace(rec.AgentID)
 	}
-	var others []steeringQueueItem
-	revived := false
+	if runEndHandOnTestHook != nil {
+		runEndHandOnTestHook(sessionID)
+	}
+	var others, person []steeringQueueItem
 	for _, item := range items {
-		entryID := strings.TrimSpace(item.transcriptEntryID)
-		if entryID == "" {
+		if strings.TrimSpace(item.transcriptEntryID) == "" && strings.TrimSpace(item.origin.gatewayUser) == "" {
 			others = append(others, item)
 			continue
 		}
-		if err := te.handOnRunEndMessage(sessionID, agentID, item, entryID, &revived); err != nil {
-			te.surfaceRunEndError(sessionID, entryID, item.origin, err)
-		}
+		person = append(person, item)
+	}
+	if len(person) > 0 {
+		te.handOnRunEndMessages(sessionID, agentID, person)
 	}
 	if len(others) > 0 {
 		al.steering.prependItemsScope(sessionID, others)
+		logger.ErrorCF("task_executor", "Queued input that is not a person's message was left in a task run that has ended; nothing will read it",
+			map[string]any{"session_id": sessionID, "count": len(others)})
 	}
 }
 
-// errRunEndNotRevived is the error when the finished run session could not
-// be brought back for a person's message although no revive error was given.
-var errRunEndNotRevived = errors.New("this run had just finished and could not start again for your message; send it again to continue")
-
-// handOnRunEndMessage starts (or joins) the new turn for one person message
-// left in the ending run's queue. revived reports whether an earlier message
-// already revived the session.
-func (te *TaskExecutor) handOnRunEndMessage(sessionID, agentID string, item steeringQueueItem, entryID string, revived *bool) error {
+// handOnRunEndMessages starts one new turn for the person messages left in
+// the ending run's queue, carrying all of them, or, when another message
+// revived the run first, queues each for that run.
+func (te *TaskExecutor) handOnRunEndMessages(sessionID, agentID string, items []steeringQueueItem) {
 	al := te.agentLoop
-	if !*revived {
-		by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: item.origin.gatewayUser}
-		ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, item.message.Content, false, entryID)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return errRunEndNotRevived
-		}
-		*revived = true
-		logger.InfoCF("task_executor", "A message sent while a task run was ending started a new turn",
-			map[string]any{"session_id": sessionID, "entry_id": entryID})
-		return nil
+	msgs := make([]providers.Message, 0, len(items))
+	allStored := true
+	for _, item := range items {
+		msgs = append(msgs, item.message)
+		allStored = allStored && strings.TrimSpace(item.transcriptEntryID) != ""
 	}
-	_, _, err := al.enqueueInboundSteeringMessage(sessionID, agentID, item.message, entryID, item.origin)
-	return err
+	// The newest saved row names what the person already sees; with a
+	// message that has no saved row, the revive stores the carried text.
+	storedEntryID := ""
+	if allStored {
+		storedEntryID = strings.TrimSpace(items[len(items)-1].transcriptEntryID)
+	}
+	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: items[0].origin.gatewayUser}
+	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID)
+	if err != nil {
+		for _, item := range items {
+			te.surfaceRunEndError(sessionID, strings.TrimSpace(item.transcriptEntryID), item.origin, err)
+		}
+		return
+	}
+	if ok {
+		logger.InfoCF("task_executor", "A message sent while a task run was ending started a new turn",
+			map[string]any{"session_id": sessionID, "entry_id": storedEntryID, "count": len(items)})
+		return
+	}
+	// The run is live again: a later message revived it first. Each message
+	// joins that run's queue, as it would have a moment later.
+	for _, item := range items {
+		entryID := strings.TrimSpace(item.transcriptEntryID)
+		if _, _, qerr := al.enqueueInboundSteeringMessage(sessionID, agentID, item.message, entryID, item.origin); qerr != nil {
+			te.surfaceRunEndError(sessionID, entryID, item.origin, qerr)
+		}
+	}
 }
 
 // surfaceRunEndError reports a failed hand-on: an error log, and the error
