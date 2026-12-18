@@ -94,7 +94,10 @@ type MetaPatch struct {
 	// ReasoningEffort patches the conversation effort override (/effort);
 	// an empty string clears it (effort-levels spec FR-039).
 	ReasoningEffort *string
-	TaskID          *string
+	// AutoApproveOff patches the kept per-chat Auto-approve OFF (#1604 Q2):
+	// &true stores OFF, &false removes the key. Only OFF is ever kept.
+	AutoApproveOff *bool
+	TaskID         *string
 	// Owner stamps the authenticated user who created the session.
 	// Only written when non-nil; empty string is a valid value (clears ownership).
 	Owner *string

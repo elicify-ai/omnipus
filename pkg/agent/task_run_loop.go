@@ -382,6 +382,7 @@ func (te *TaskExecutor) finishRunTurn(
 		te.finalizeTaskLifecycle(taskSessionID, current.Status)
 		te.closeRun(t.ID, run, current.Status, current.Result)
 		te.notifySourceChannel(current)
+		te.publishOtherWriterOutcome(current) // T-37, U1L-02
 		return runStepEnded, "", ""
 	}
 

@@ -109,7 +109,7 @@ export async function installSidebarBackdropEdges(page: Page, options: { extraSe
       backend: 'fixture', available: false, kernel_level: false, policy_applied: false,
       seccomp_enabled: false, bind_ports_count: 0,
     }));
-    if (endpoint === '/notifications') return json({ notifications: [], unread_count: 0 });
+    if (endpoint === '/notifications') return json({ items: [], unread_count: 0, revision: 0 });
     if (endpoint === '/version') return json({ version: '0.1.1', build_sha: 'q81-layout-fixture' });
     if (endpoint === '/config') return json({ gateway: {}, sandbox: {}, agents: { defaults: {} } });
     // The Skills & Tools page reads the permission catalog on mount (spec C-2:
