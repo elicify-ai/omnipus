@@ -89,6 +89,19 @@ func Test2181Facts_PersonStop_ValueNowhere_NothingRunsOn(t *testing.T) {
 	require.Equal(t, totalBefore, totalAfter,
 		"total model calls after a person's Stop (before=%d, after=%d)",
 		totalBefore, totalAfter)
+	// CA 13:44Z: the immediate total read above can miss a model call fired a
+	// moment later from a goroutine. Read the total again only after the run
+	// is fully done: TaskExecutor.Drain (pkg/agent/task_executor.go::Drain,
+	// line 326) waits for the run's dispatch goroutines to return — the same
+	// primitive AgentLoop.Close uses so a still-running chain cannot outlive
+	// teardown. Drain is bounded (20s); the loop belongs to this test alone.
+	r.f.al.taskExecutor.Drain(20 * time.Second)
+	r.f.provider.mu.Lock()
+	totalSettled := r.f.provider.total
+	r.f.provider.mu.Unlock()
+	require.Equal(t, totalBefore, totalSettled,
+		"total model calls after the run is fully done (before=%d, after=%d)",
+		totalBefore, totalSettled)
 	rec, err := r.f.al.GetSessionLifecycleStore().Load(r.sid)
 	require.NoError(t, err)
 	require.True(t, rec.Stopped(),
