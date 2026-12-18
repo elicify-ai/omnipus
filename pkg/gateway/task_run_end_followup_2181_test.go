@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,6 +224,29 @@ func TestTaskRunEnd2181_TwoMessagesInWindow_OneReviveSecondFollows(t *testing.T)
 	log := readLog()
 	require.Equal(t, 1, strings.Count(log, runEndRevivedLog), "2(b): exactly one revive, through the hand-on")
 	require.NotContains(t, log, runEndFailedLog, "no hand-on error")
+	// CHECK C2-O5: the one hand-on carried both messages, so both were taken
+	// inside the ending window; a message the pump took only after the window
+	// would have revived on its own path and left count 1 here.
+	require.Equal(t, 2, runEndRevivedCount(t, log),
+		"2(b): the hand-on's revive carried both messages taken inside the ending window")
+}
+
+// runEndRevivedCount returns the "count" field of the one hand-on revive log
+// line (the file log writes one JSON object per line).
+func runEndRevivedCount(t *testing.T, log string) int {
+	t.Helper()
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.Contains(line, runEndRevivedLog) {
+			continue
+		}
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &fields), "the revive log line is one JSON object: %s", line)
+		count, ok := fields["count"].(float64)
+		require.True(t, ok, "the revive log line carries a numeric count: %s", line)
+		return int(count)
+	}
+	t.Fatal("no hand-on revive log line")
+	return 0
 }
 
 func TestTaskRunEnd2181_PersonStopInWindow_NoReviveMessageDiscarded(t *testing.T) {
