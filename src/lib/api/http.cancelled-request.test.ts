@@ -7,6 +7,10 @@
 // Oracle (from the ruling, not from the implementation):
 //   - cancelled/aborted  -> thrown ApiError carries code 'request_cancelled'
 //   - real network error -> thrown ApiError carries NO cancel code
+// Every cancel row asserts the FULL cancellation contract (fix round 1, F3):
+// the real ApiError class, status 0, the verbatim transport message, the
+// code, and the preserved cause — a cancel that kept its code but lost its
+// status-0 identity must fail these rows, not just a dropped code.
 // Only fetch is doubled; the request layer, classification and error objects
 // are the real ones. Page unload is driven by a real `pagehide` event.
 //
@@ -66,13 +70,20 @@ describe('request — a fetch cancelled by the page itself (#1604 follow-up)', (
     const error = await pending.then(() => undefined, (e: unknown) => e)
 
     expect(error, 'a cancel is still an exception, never swallowed').toBeInstanceOf(Error)
+    // Exact cancellation contract: the real ApiError class, the UNCHANGED
+    // status-0 transport identity and message, the cancel code on top, and
+    // the original cause (fix round 1, F3).
+    expect(error, 'the thrown object is the real ApiError class').toBeInstanceOf(ApiError)
     const apiError = error as ApiError
+    expect(apiError.status, 'a cancel keeps the status-0 transport identity').toBe(0)
+    expect(apiError.message, 'a cancel keeps the transport message verbatim').toBe('Network unavailable. Check your connection.')
     expect(apiError.code, 'classified as a CANCEL, not the plain network error').toBe('request_cancelled')
     expect(apiError.cause, 'the underlying fetch rejection is preserved for callers').toBe(cause)
   })
 
   it('a caller-aborted fetch (AbortError rejection) is cancel-classified even though no signal reaches the catch', async () => {
     const { request } = await importHttp()
+    const { ApiError } = await import('../api-error')
     const controller = new AbortController()
     vi.stubGlobal('fetch', vi.fn(async () => {
       controller.abort()
@@ -82,11 +93,15 @@ describe('request — a fetch cancelled by the page itself (#1604 follow-up)', (
     const error = await request('/state', { signal: controller.signal }).then(() => undefined, (e: unknown) => e)
 
     expect(error).toBeInstanceOf(Error)
+    expect(error, 'the thrown object is the real ApiError class').toBeInstanceOf(ApiError)
+    expect((error as ApiError).status, 'a cancel keeps the status-0 transport identity').toBe(0)
+    expect((error as ApiError).message, 'a cancel keeps the transport message verbatim').toBe('Network unavailable. Check your connection.')
     expect((error as ApiError).code).toBe('request_cancelled')
   })
 
   it('a caller-aborted signal with a plain TypeError rejection is cancel-classified too', async () => {
     const { request } = await importHttp()
+    const { ApiError } = await import('../api-error')
     const controller = new AbortController()
     vi.stubGlobal('fetch', vi.fn(async () => {
       throw new TypeError('Failed to fetch')
@@ -97,6 +112,9 @@ describe('request — a fetch cancelled by the page itself (#1604 follow-up)', (
 
     const error = await pending.then(() => undefined, (e: unknown) => e)
     expect(error).toBeInstanceOf(Error)
+    expect(error, 'the thrown object is the real ApiError class').toBeInstanceOf(ApiError)
+    expect((error as ApiError).status, 'a cancel keeps the status-0 transport identity').toBe(0)
+    expect((error as ApiError).message, 'a cancel keeps the transport message verbatim').toBe('Network unavailable. Check your connection.')
     expect((error as ApiError).code).toBe('request_cancelled')
   })
 
@@ -145,6 +163,7 @@ describe('request — a fetch cancelled by the page itself (#1604 follow-up)', (
 
   it('requestResponse — the raw-response path — cancel-classifies a pagehide cancellation the same way', async () => {
     const { requestResponse } = await importHttp()
+    const { ApiError } = await import('../api-error')
     // In flight first, then pagehide (same temporal shape as the JSON row).
     let rejectFetch!: (cause: unknown) => void
     const fetchMock = vi.fn(
@@ -164,6 +183,10 @@ describe('request — a fetch cancelled by the page itself (#1604 follow-up)', (
     const error = await pending.then(() => undefined, (e: unknown) => e)
 
     expect(error).toBeInstanceOf(Error)
+    expect(error, 'the thrown object is the real ApiError class').toBeInstanceOf(ApiError)
+    expect((error as ApiError).status, 'a cancel keeps the status-0 transport identity').toBe(0)
+    expect((error as ApiError).message, 'a cancel keeps the transport message verbatim').toBe('Network unavailable. Check your connection.')
     expect((error as ApiError).code).toBe('request_cancelled')
+    expect((error as ApiError).cause, 'the underlying fetch rejection is preserved for callers').toBe(cause)
   })
 })
