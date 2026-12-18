@@ -35,16 +35,16 @@
 // package systools because it must set the unexported hook variable, while
 // the untagged round-1 files are package systools_test.
 //
-// Round 2 notes (checker R7, hold unchanged): st_revision fails loudly
-// instead of returning ""; the injection seams return controls —
-// FailAgentChainReadBackForTest a hook-hit counter (exactly one attempt, and
-// the injected error text must be the reported reason) and
-// ChainReadBackInterleaved an accessor to the SAVED state captured inside the
-// read-back window, so the envelope revision is asserted against the exact
-// captured r2 while the store's final revision proves the competing write
-// landed after the save; the provider-config row publishes its competing
-// change through the real stored-view path (locked updater for the durable
-// file AND MutateConfig for the live view, both asserted before the update).
+// Round 3 notes (checker R7, hold unchanged): the interleave wrapper was
+// rewritten for the REQUIRED window — the round-2 wrapper read the state
+// first and published the competing change second, so the read-back returned
+// the old captured r2 and a correct revision check could have seen no
+// mismatch. Now the hook captures the saved r2 first (the independent
+// capture, inside the window), publishes the competing change second (still
+// inside the window), and performs the real read-back last, so the read-back
+// provably sees the competing version; the tests assert the hook hit, the
+// read-back's post-compete state, and the envelope revision against the
+// exact captured r2, plus the exact statuses and durable changed values.
 package systools
 
 import (
@@ -197,29 +197,47 @@ func FailAgentChainReadBackForTest(t *testing.T, err error) func() int {
 	return func() int { return hits }
 }
 
-// ChainReadBackInterleaved points readAgentChainBack at a stub that calls the
-// real reader FIRST and then makes the competing change (spec BDD-22: an
-// agent or provider-config change between update_agent's save and its chain
-// read-back), restoring the real reader via t.Cleanup. The state the real
-// reader returned is kept: the returned accessor hands the test the SAVED
-// post-write state (revision r2 and the new fallbacks), captured inside the
-// read-back window BEFORE the competing write bumps the revision — the
-// deterministic capture the exact envelope asserts compare against. A nil
-// capture after the run means the hook never ran.
-func ChainReadBackInterleaved(t *testing.T, compete func()) func() *agentstore.State {
+// ChainReadBackInterleaved points readAgentChainBack at a stub that publishes
+// the competing change INSIDE the hook window — between the update's durable
+// save and the read-back the hook performs (spec BDD-22; D-3 rows 9-10) —
+// restoring the real reader via t.Cleanup. The order inside the hook is the
+// required window, and the tests assert each step through the returned
+// accessors:
+//
+//  1. the SAVED post-write state is captured (the independent capture of the
+//     exact saved r2: the hook only runs after the durable write, so this
+//     read is inside the window, before the read-back);
+//  2. compete() publishes the competing change — still inside the window;
+//  3. the REAL read-back runs LAST and sees the competing version: its
+//     result is what the hook returns, so a correct implementation's
+//     saved-versus-read-back comparison sees the mismatch, never "no
+//     mismatch".
+//
+// saved() hands back the captured saved state, readBack() the state the
+// read-back saw, hits() the hook-hit count (a nil saved after the run means
+// the hook never ran). Round 3 (checker R7): the round-2 wrapper read first
+// and competed second, so the read-back returned the OLD captured state and a
+// correct revision check could see no mismatch — the wrong window.
+func ChainReadBackInterleaved(t *testing.T, compete func()) (saved, readBack func() *agentstore.State, hits func() int) {
 	t.Helper()
 	old := readAgentChainBack
-	var saved *agentstore.State
+	var savedState, readBackState *agentstore.State
+	hitsN := 0
 	readAgentChainBack = func(st *agentstore.Store, id string) (*agentstore.State, error) {
-		got, err := old(st, id)
+		hitsN++
+		captured, err := old(st, id)
 		if err == nil {
-			saved = got
+			savedState = captured
 		}
 		compete()
-		return got, err
+		got, err2 := old(st, id)
+		readBackState = got
+		return got, err2
 	}
 	t.Cleanup(func() { readAgentChainBack = old })
-	return func() *agentstore.State { return saved }
+	return func() *agentstore.State { return savedState },
+		func() *agentstore.State { return readBackState },
+		func() int { return hitsN }
 }
 
 func d3rbUpdate(t *testing.T, d *Deps, revision string) *tools.ToolResult {
@@ -313,26 +331,27 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 // hook, no sleeps).
 func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 	t.Run("agent changed between save and read-back", func(t *testing.T) {
-		// D-3 row 9: a competing agent-record write lands inside the
-		// read-back window, through the store's own write API. The capture
-		// accessor hands back the SAVED state read inside that window (r2 and
-		// the new fallbacks), so the envelope's revision is asserted against
-		// the exact captured r2 — not merely "not r1" — while the store's
-		// final revision (r3, carrying the competing description) proves the
-		// competing write really landed after the save and before the
-		// read-back.
+		// D-3 row 9: the competing agent-record write lands INSIDE the hook
+		// window — after the update's save, before the read-back the hook
+		// performs — so the read-back provably sees the competing version
+		// (its revision moved past r2 and it carries the competing
+		// description), while the captured saved state pins the exact r2 the
+		// envelope must report (checker R7: the round-2 wrapper read before
+		// it competed, stimulating the wrong window).
 		d, s, r1 := d3rbFixture(t)
 		var competeErr error
-		capture := ChainReadBackInterleaved(t, func() {
+		saved, readBack, hits := ChainReadBackInterleaved(t, func() {
 			_, competeErr = s.Update("d3worker", func(a *config.AgentConfig) error {
 				a.Description = "competing change between save and read-back"
 				return nil
 			})
 		})
 		res := d3rbUpdate(t, d, r1)
+		require.Equal(t, 1, hits(), "hook-hit control: exactly one read-back attempt")
 		require.NoError(t, competeErr, "the interleaved agent change must apply cleanly")
-		saved := capture()
-		require.NotNil(t, saved, "hook-hit control: the chain read-back ran and the saved state was captured")
+		captured := saved()
+		require.NotNil(t, captured, "the saved state was captured inside the window")
+		require.NotEqual(t, r1, captured.Revision, "the captured saved state is the post-save r2, not the request's r1")
 		require.True(t, res.IsError, "BDD-22: the interleaved read-back is answered as an error result")
 		assert.Contains(t, res.ForLLM, "verification incomplete",
 			"BDD-22: the answer says verification incomplete")
@@ -340,29 +359,47 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		assert.Equal(t, "d3worker", m["id"], "the envelope carries the saved id")
 		rev, _ := m["revision"].(string)
 		require.NotEmpty(t, rev, "the saved revision is reported")
-		assert.Equal(t, saved.Revision, rev, "the envelope revision is exactly the captured saved r2")
-		require.NotEqual(t, r1, rev, "the revision is the saved r2, not the request's r1")
-		assert.Len(t, saved.Agent.FallbackModels, 2, "the update's own write is durable in the captured state")
+		assert.Equal(t, captured.Revision, rev, "the envelope revision is exactly the captured saved r2")
+		assert.Len(t, captured.Agent.FallbackModels, 2, "the update's own write is durable in the captured saved state")
+		// The read-back saw the COMPETING version: the hook's read ran after
+		// the competing write, so a correct saved-versus-read-back comparison
+		// cannot see "no mismatch".
+		saw := readBack()
+		require.NotNil(t, saw, "the read-back ran inside the hook, after the competing write")
+		assert.NotEqual(t, captured.Revision, saw.Revision,
+			"the read-back saw the competing version: its revision moved past the saved r2")
+		assert.Equal(t, "competing change between save and read-back", saw.Agent.Description,
+			"the read-back's state carries the competing change")
+		// Exact statuses and durable changed values (checker held-test row).
+		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+			"the save completed, so the exact persistence status")
+		assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status (BDD-22)")
+		changed, ok := m["changed_fields"].([]any)
+		require.True(t, ok, "changed_fields is a list")
+		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
+		assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
+			"FR-030: never 'failed: nothing saved' after a completed save")
 		final, err := s.ReadState("d3worker")
 		require.NoError(t, err, "fixture read-back: the final state is readable")
-		assert.NotEqual(t, saved.Revision, final.Revision,
-			"the competing write really landed after the save: the store's revision moved past the captured r2")
+		assert.Len(t, final.Agent.FallbackModels, 2,
+			"the update's fallbacks stay durable alongside the competing change")
 		assert.Equal(t, "competing change between save and read-back", final.Agent.Description,
 			"the store's final state carries the competing change")
 	})
 
 	t.Run("provider config changed between save and read-back", func(t *testing.T) {
-		// D-3 row 10: the competing change is a provider-config write
-		// published through the real stored-view path — the locked updater
-		// makes it durable in config.json AND MutateConfig publishes it into
-		// the live in-memory view the read-back actually reads. Both sides
-		// are asserted before the update runs, so the read-back provably sees
-		// a different config. (UpdateLocked alone only writes the file: a
-		// live view left stale would make this row pass without any reader
-		// ever seeing the change.)
+		// D-3 row 10: the competing provider-config write is published INSIDE
+		// the hook window, through the real stored-view path — the locked
+		// updater makes it durable in config.json AND MutateConfig publishes
+		// it into the live in-memory view — and the hook's real read-back
+		// runs only AFTER the publication (wrapper order), so the chain the
+		// reply is built from reads the new config. The revision does NOT
+		// move (the spec: the revision hashes only record and instruction
+		// files, not provider config), which is exactly why the verification
+		// must compare the CONFIG itself, not only revisions.
 		d, _, r1 := d3rbFixture(t)
 		var competeErr error
-		capture := ChainReadBackInterleaved(t, func() {
+		saved, readBack, hits := ChainReadBackInterleaved(t, func() {
 			_, competeErr = d.UpdateConfigLocked(func(m map[string]any) error {
 				rows, _ := m["providers"].([]any)
 				m["providers"] = append(rows, map[string]any{
@@ -379,6 +416,7 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 			}
 		})
 		res := d3rbUpdate(t, d, r1)
+		require.Equal(t, 1, hits(), "hook-hit control: exactly one read-back attempt")
 		require.NoError(t, competeErr, "the interleaved config change must apply cleanly")
 		d3rbStoredHasProvider(t, d, "acme-d3rb")
 		liveHas := false
@@ -388,15 +426,27 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 			}
 		}
 		require.True(t, liveHas, "publication control: the live config view the read-back reads carries the competing provider row")
-		saved := capture()
-		require.NotNil(t, saved, "hook-hit control: the chain read-back ran and the saved state was captured")
+		captured := saved()
+		require.NotNil(t, captured, "the saved state was captured inside the window")
+		saw := readBack()
+		require.NotNil(t, saw, "the read-back ran inside the hook, after the config publication")
+		assert.Equal(t, captured.Revision, saw.Revision,
+			"the config change does not move the revision (record and instruction files only) — the mismatch the read-back must catch is in the config the reply is built from")
 		require.True(t, res.IsError, "BDD-22: the interleaved read-back is answered as an error result")
 		assert.Contains(t, res.ForLLM, "verification incomplete",
 			"BDD-22: the answer says verification incomplete")
 		m := d3rbMap(t, res)
 		rev, _ := m["revision"].(string)
 		require.NotEmpty(t, rev, "the saved revision is reported")
-		assert.Equal(t, saved.Revision, rev, "the envelope revision is exactly the captured saved r2")
-		require.NotEqual(t, r1, rev, "the revision is the saved r2")
+		assert.Equal(t, captured.Revision, rev, "the envelope revision is exactly the captured saved r2")
+		require.NotEqual(t, r1, rev, "the envelope revision is the saved r2")
+		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+			"the save completed, so the exact persistence status")
+		assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status (BDD-22)")
+		changed, ok := m["changed_fields"].([]any)
+		require.True(t, ok, "changed_fields is a list")
+		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
+		assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
+			"FR-030: never 'failed: nothing saved' after a completed save")
 	})
 }
