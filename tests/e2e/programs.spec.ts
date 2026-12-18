@@ -31,7 +31,7 @@ async function openProfile(page: Page, origin: string, workspaceId: string, devI
   await expect(team).toBeVisible();
   // #2063 (the one shared R2 step): Dev is a conversation agent — open his
   // list group; a collapsed group renders no cards.
-  await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
+  await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }), teamListKindOf('Main'));
   await team.getByTestId(`team-card-actions-${devId}`).click();
   await page.getByRole('button', { name: 'Edit Dev', exact: true }).click();
   const profile = page.getByTestId('agent-profile-sheet');

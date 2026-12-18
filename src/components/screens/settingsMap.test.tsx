@@ -435,8 +435,7 @@ it('PTA-03 FR-109 — following the real worker Runtime link removes the shared 
     // group; a collapsed group does not render its cards. Step added only;
     // the assertion below is unchanged.
     await openTeamListGroupForAgent(
-      async (groupName) =>
-        userEvent.click(await within(teamPanel).findByRole('button', { name: groupName }, { timeout: 5000 })),
+      async (groupName) => within(teamPanel).findByRole('button', { name: groupName }, { timeout: 5000 }),
       teamListKindOf(worker.type),
     )
     await userEvent.click(await within(teamPanel).findByRole('button', { name: `Actions for ${worker.name}` }))

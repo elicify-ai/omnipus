@@ -85,7 +85,7 @@ test('a built-in agent shows locked figure, role and colour and no upload', asyn
   await page.goto(`/#/workspaces/${def!.id}/chat?panel=team`)
   // #2063 (the one shared R2 step): Mia is a conversation agent — open her
   // list group; a collapsed group renders no cards.
-  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf('core'))
+  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }), teamListKindOf('core'))
   await expect(page.getByTestId('team-card-actions-mia')).toBeVisible({ timeout: 20_000 })
   await page.getByTestId('team-card-actions-mia').click()
   await page.getByRole('button', { name: 'Edit Mia' }).click()

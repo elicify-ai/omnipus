@@ -861,7 +861,7 @@ test.describe('US-9 — restart and cross-links (FR-063, FR-109)', () => {
         // #2063 (the one shared R2 step): the external worker is a
         // subagent_3p — open the Workers group; a collapsed group renders no
         // cards.
-        await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf(worker.type))
+        await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }), teamListKindOf(worker.type))
         const card = page.getByTestId(`team-card-${worker.id}`)
         await expect(card,
           'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()

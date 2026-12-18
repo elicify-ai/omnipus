@@ -277,16 +277,28 @@ export function teamListGroupName(kind: 'conversation' | 'worker'): RegExp {
 }
 
 /**
- * Opens the Team list group that holds an agent of `kind`. `clickGroup` gets
- * the group's accessible-name pattern and clicks it — a real browser page
- * (Playwright) and a jsdom render (testing-library) click the same
- * DisclosureRow button through it.
+ * Ensures the Team list group that holds an agent of `kind` is OPEN —
+ * idempotent: calling it twice in a row leaves the group open. `getGroup`
+ * returns the group's DisclosureRow button (a Playwright Locator, a jsdom
+ * element, or a promise of either — the caller resolves the accessible name
+ * to the element however it likes); the helper reads the button's
+ * aria-expanded and clicks only when it is "false".
+ *
+ * R19 (CI 72a6c5a6b9, ui-chat-links): the helper used to toggle — F24 calls
+ * editAgent() twice in one test and the second page.goto to the same URL
+ * differs only in the hash, so the page does not reload; the second call
+ * clicked the already-open group CLOSED and the card lookup timed out
+ * (CA ruling #cross-team 1583307628304535565: ensure-open, never toggle).
  */
 export async function openTeamListGroupForAgent(
-  clickGroup: (name: RegExp) => unknown,
+  getGroup: (name: RegExp) => unknown,
   kind: 'conversation' | 'worker',
 ): Promise<void> {
-  await clickGroup(teamListGroupName(kind))
+  const group = (await getGroup(teamListGroupName(kind))) as {
+    getAttribute(name: string): Promise<string | null> | string | null
+    click(): unknown
+  }
+  if ((await group.getAttribute('aria-expanded')) === 'false') await group.click()
 }
 
 export async function editAgent(page: Page, native: SkillsToolsNative, workspaceId: string, agentId: string, name: string) {
@@ -294,7 +306,7 @@ export async function editAgent(page: Page, native: SkillsToolsNative, workspace
   // #2063 step: open the group holding this agent (its kind comes from the
   // stored agent, so the callers stay untouched).
   const stored = await nativeGet(native, `/api/v1/agents/${agentId}`, wire.Agent)
-  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf(stored.type))
+  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }), teamListKindOf(stored.type))
   await page.getByTestId(`team-card-actions-${agentId}`).click()
   await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
   await expect(page.getByTestId('agent-profile-sheet')).toBeVisible()

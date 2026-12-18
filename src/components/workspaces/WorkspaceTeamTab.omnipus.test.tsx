@@ -85,11 +85,11 @@ async function listReady(client: QueryClient) {
 // shared open-the-group step for the 8 named tests. A collapsed Team list
 // group renders no cards, so a test that reads a card opens that card's
 // group first. No assertion is added, changed or removed anywhere below.
-async function openConversationGroup(user: ReturnType<typeof userEvent.setup>) {
-  await openTeamListGroupForAgent((groupName) => user.click(screen.getByRole('button', { name: groupName })), 'conversation')
+async function openConversationGroup(_user: ReturnType<typeof userEvent.setup>) {
+  await openTeamListGroupForAgent((groupName) => screen.getByRole('button', { name: groupName }), 'conversation')
 }
-async function openWorkersGroup(user: ReturnType<typeof userEvent.setup>) {
-  await openTeamListGroupForAgent((groupName) => user.click(screen.getByRole('button', { name: groupName })), 'worker')
+async function openWorkersGroup(_user: ReturnType<typeof userEvent.setup>) {
+  await openTeamListGroupForAgent((groupName) => screen.getByRole('button', { name: groupName }), 'worker')
 }
 
 async function openActions(user: ReturnType<typeof userEvent.setup>, name: string) {

@@ -244,7 +244,7 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       // #2063 (the one shared R2 step): the imported copy is a Main agent —
       // open its list group; a collapsed group renders no cards. Mia's card
       // (a conversation agent too) sits in the same group.
-      await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
+      await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }), teamListKindOf('Main'));
       await expect(page.getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
 
       // ── US-3: the sheets — no Export on Mia, Export lands on Choose ticked. ──
