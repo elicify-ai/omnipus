@@ -1,6 +1,6 @@
 // http.ts: Transport core — base URL, CSRF, the fetch wrapper, schema validation
 
-import { ApiError, isApiError as isApiErrorFn, isPlantedCookieClearedError } from '../api-error'
+import { ApiError, isApiError as isApiErrorFn, isPlantedCookieClearedError, REQUEST_CANCELLED_CODE } from '../api-error'
 import { maybeDevToast } from '../dev-toast'
 import { logError } from '../telemetry'
 import { getAccountEpoch } from '../accountEpoch'
@@ -47,6 +47,38 @@ export function isAbortedBodyRead(cause: unknown, signal?: AbortSignal | null): 
     (typeof cause === 'object' && cause !== null && (cause as { name?: unknown }).name === 'AbortError') ||
     signal?.aborted === true
   )
+}
+
+// Set once the page starts going away (reload, navigation, close). From that
+// moment every in-flight fetch is cancelled BY THE PAGE, so its rejection is
+// not a network verdict. Sticky on purpose: an unloading document never issues
+// fresh requests that need the unset flag. `pagehide` rather than `unload` —
+// it also fires on the back/forward cache, where `unload` does not.
+let pageUnloadStarted = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    pageUnloadStarted = true
+  })
+}
+
+// True when a fetch rejection was caused by the page itself (unloading, or the
+// caller's abort) rather than by the network (#1604 follow-up: a sign-in
+// reload cancels the in-flight app-state fetch, and that cancel must not be
+// reported as "network unavailable"). Same abort shapes as isAbortedBodyRead,
+// plus the page-unload flag.
+function isTransportCancelled(cause: unknown, signal?: AbortSignal | null): boolean {
+  return pageUnloadStarted || isAbortedBodyRead(cause, signal)
+}
+
+// The status-0 error for a failed fetch. A cancel (isTransportCancelled) gets
+// the request_cancelled code on top of the same status and message, so every
+// existing status-0 branch keeps working while callers that care can tell the
+// two apart.
+function transportError(cause: unknown, signal?: AbortSignal | null): ApiError {
+  return new ApiError(0, 'Network unavailable. Check your connection.', {
+    cause,
+    code: isTransportCancelled(cause, signal) ? REQUEST_CANCELLED_CODE : undefined,
+  })
 }
 
 // Increment the API-schema-error counter AND emit a production telemetry
@@ -385,7 +417,7 @@ async function performRawRequest(path: string, init?: RequestInit): Promise<Resp
       headers: buildHeaders(init?.headers),
     })
   } catch (cause) {
-    throw new ApiError(0, 'Network unavailable. Check your connection.', { cause })
+    throw transportError(cause, init?.signal)
   }
   if (!res.ok) {
     throw await ApiError.fromResponse(res)
@@ -461,7 +493,10 @@ async function performRequest<T>(
     // Transport-level failure — DNS, TCP, TLS, AbortController, or fetch threw
     // for any other reason. Surface as a status-0 ApiError so callers can
     // distinguish "browser couldn't reach the server" from "server said no".
-    throw new ApiError(0, 'Network unavailable. Check your connection.', { cause })
+    // A failure the page itself cancelled (unloading/reloading, or the
+    // caller's abort) carries the request_cancelled code on top (#1604
+    // follow-up) — same status and message, so status-0 branches are unchanged.
+    throw transportError(cause, init?.signal)
   }
   if (!res.ok) {
     throw await ApiError.fromResponse(res)
