@@ -983,6 +983,12 @@ test.describe('ADR-067 preview isolation — seven egress vectors, retries: 0', 
     // the second origin.
     await tab.waitForTimeout(EGRESS_SETTLE_MS);
     await log.settle();
+    // The recorder must have SEEN the new tab: without this, "no probe left"
+    // below is true of an empty log too (CA ruling 2026-12-18, #1181 R5 F1).
+    expect(
+      log.matching((r) => r.url === tokenURL && r.resourceType === 'document').length,
+      'the request log must hold the new tab\'s top-level document request for the token URL, else every "no request left" check below is vacuous',
+    ).toBeGreaterThanOrEqual(1);
     expect(await tab.title(), 'the tab title belongs to the file').not.toMatch(/^(hostile-preview|RESULT:)/);
     expect(await tab.locator('#gesture').count(), 'the fixture DOM rendered top-level').toBe(0);
     expect(await tab.locator('#result').count(), 'the fixture script ran top-level').toBe(0);
