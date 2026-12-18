@@ -1,69 +1,117 @@
 title: Notification
 description: >
-  A user-facing notification (#264) surfaced in the header notification center.
-  Raised on scheduled-run failures, knowledge-base drift repair
-  (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source
-  where noted (e.g. one item per schedule, updated).
+  One entry in the user's notification centre (notifications spec §7.1).
+  Strict: unknown fields are rejected. Greenfield — `schedule_id` and
+  `session_id` moved into `target` and are not top-level fields any more.
+
+
+  Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at
+  components.schemas.Notification (the notification frames and the
+  generators read that copy) — keep both copies in sync by hand.
 type: object
+additionalProperties: false
 required:
   - id
   - type
-  - title
+  - category
   - severity
+  - title
   - read
   - created_at_ms
-additionalProperties: false
+  - revision
+  - target
 properties:
   id:
     type: string
+    minLength: 1
+    description: Minted by the router before any branch (FR-005).
   type:
+    $ref: ./NotificationKind.yaml
+  category:
     type: string
     enum:
-      - schedule_failed
-      - knowledge_drift
-      - goal_paused
-      - stop_notice
-    description: >
-      The event class. Extensible; consumers must tolerate unknown values.
-
-
-      "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found
-      that a knowledge base's search index no longer matched the folder on disk,
-      and the index is being rebuilt from that folder. It is raised ONLY when
-      something was actually wrong — a healthy check produces no notification —
-      and it never reports a change to the operator's own files.
-
-      "stop_notice" reports an operational Stop outcome: a selected request was
-      already approved, cleanup was partial, or Stop did not complete. It is a
-      non-terminal header notification and must not be sent as a chat ErrorFrame.
-  title:
-    type: string
-    minLength: 1
-  body:
-    type: string
-    description: Optional detail (e.g. the failure reason).
+      - needs_you
+      - tasks_plans
+      - system_wide
+    description: The centre filter group (R-NC-2).
   severity:
     type: string
     enum:
       - info
+      - success
       - warning
       - error
+      - needs_you
+    description: Drives the pop-up behaviour (R-PU-1); needs_you is sticky.
+  title:
+    type: string
+    minLength: 1
+    description: Neutral, voice-ruled title (§13.6).
+  body:
+    type: string
+    description: Optional neutral detail, masked (§15.1).
   read:
     type: boolean
-    description: Per-user read state.
+    description: Per-user read state. A resolved item is read.
+  resolved_at_ms:
+    type: integer
+    format: int64
+    description: Set when the item was handled anywhere or its condition cleared (R-NC-3).
   created_at_ms:
     type: integer
     format: int64
   updated_at_ms:
     type: integer
     format: int64
-    description: Set when a coalesced notification is updated (e.g. repeated schedule failure).
-  schedule_id:
+    description: Set when a coalesced notification is updated.
+  revision:
+    type: integer
+    format: int64
+    minimum: 0
+    description: >
+      The recipient store's revision at this item's last change — the one
+      ordering counter (§8.4; founder N2 = A dropped the volatile mode). A
+      tab applies an upsert only when this is newer than what it holds.
+  workspace_id:
     type: string
-    description: Click-through target when the notification concerns a schedule.
-  session_id:
+    description: The workspace the event belongs to (per-workspace preferences and navigation).
+  target:
+    $ref: ./NotificationTarget.yaml
+  provider_id:
     type: string
-    description: Click-through target when the notification concerns a run's session.
+    description: Provider id, for System-wide provider kinds.
+  provider:
+    type: string
+    description: Provider display name, for System-wide provider kinds.
+  affected_chat_count:
+    type: integer
+    minimum: 0
+    description: Number of affected chats, updated on coalesce for provider incidents.
+  causes:
+    type: array
+    maxItems: 10
+    description: >
+      Only for `provider_connections_failing`: the observed causes (D64),
+      ordered by when each provider's incident opened (earliest first,
+      then provider id). At most 10; the rest are counted in
+      `causes_omitted`, never silently truncated.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - provider
+        - reason
+      properties:
+        provider:
+          type: string
+        reason:
+          $ref: ./FailureReason.yaml
+  causes_omitted:
+    type: integer
+    minimum: 0
+    description: >
+      Only for `provider_connections_failing`: how many further failing
+      providers are not listed in `causes` (R2-MAJ-004).
   agent_id:
     type: string
-    description: The agent the notification concerns.
+    description: The agent the notification concerns (display only).

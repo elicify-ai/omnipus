@@ -160,7 +160,7 @@ Each section and neighbor screen has one job.
 | Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, Backup and restore (self-hosted edition), clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
-| Profile | Your name, timezone, font size, password, workspace context, and Chat display (Verbose chat) |
+| Profile | Your name, timezone, font size, password, workspace context, Chat display (Verbose chat), and Notifications |
 | Usage | Token totals by period for agent, model and provider; up to 50 sessions by recorded total tokens, independent of the period; cache-hit percentage by agent and provider |
 
 Old links keep working. An old `?tab=` name opens the section that holds those settings now:
@@ -207,6 +207,8 @@ If the host cannot measure available memory, or reports high memory pressure, Om
 The rate limits live in Settings, Protection. Two numbers, both per agent: model calls per hour, and tool calls per minute. Leave either blank for no limit. A change is stored when you press **Save changes** and applies to running agents without a restart; if the save fails, the error appears under the field. For scripts, the same two numbers are `max_agent_llm_calls_per_hour` and `max_agent_tool_calls_per_minute` on `GET` / `PUT /api/v1/security/rate-limits`. A time limit for a single command and a time limit for background processes are not offered in Settings for now, because Omnipus does not apply them yet.
 
 Profile holds one setting your agents read every turn: **Workspace Context**. It is a free-text page about you — your role, your preferences, how you like answers — saved automatically and shared with all agents. Your display name, timezone, and font size are personal display choices stored in this browser, so they do not follow you to another machine. The timezone list offers every time zone your browser knows, for example `Africa/Nairobi` or `Asia/Singapore`, plus `UTC`; type in its search field to find one. Zones whose city starts with what you type come first, so after `Tok` the top row is `Asia/Tokyo`. When you change your password and the current password you typed is wrong, Profile says **Current password is incorrect.** and you stay signed in. Any other failure shows its own error under the password fields instead. If your sign-in has expired, Omnipus takes you back to the sign-in screen.
+
+Below **Chat display**, Profile also holds **Notifications**: for each kind of event, whether it creates an entry in the notification centre and whether it also pops up. See [Choose what notifies you](notifications.md#choose-what-notifies-you).
 
 ## System agents
 

@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -232,7 +233,7 @@ func TestCatalog2051_InstallMustNameReviewedPublisher(t *testing.T) {
 		require.Equal(t, http.StatusConflict, w.Code, "body %v answered: %s", body, w.Body.String())
 		assert.Equal(t, catalogStaleText, decodeErr2051(t, w).Error)
 		_, statErr := os.Stat(filepath.Join(api.homePath, "skills", "summarize-pro"))
-		assert.True(t, os.IsNotExist(statErr), "nothing installed after a source mismatch")
+		assert.True(t, errors.Is(statErr, os.ErrNotExist), "nothing installed after a source mismatch")
 	}
 
 	w := uat2PostSkills(t, api, "/api/v1/skills/install",

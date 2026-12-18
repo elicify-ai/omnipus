@@ -364,12 +364,12 @@ func reviewDrainStopFrames(t *testing.T, f *stopHelperApprovalFixture) ([]review
 			switch frame.Type {
 			case "error":
 				notices = append(notices, reviewStopNotice{Message: frame.Message})
-			case "notification":
-				var notice generated.NotificationFrame
+			case "notification_created":
+				var notice generated.NotificationCreatedFrame
 				require.NoError(t, json.Unmarshal(raw, &notice))
-				require.Equal(t, "stop_notice", notice.NotificationType)
-				require.NotNil(t, notice.Body)
-				notices = append(notices, reviewStopNotice{Message: *notice.Body})
+				require.Equal(t, "stop_notice", notice.Notification.Type)
+				require.NotNil(t, notice.Notification.Body)
+				notices = append(notices, reviewStopNotice{Message: *notice.Notification.Body})
 			case "tool_approval_resolved":
 				var resolved generated.ToolApprovalResolvedFrame
 				require.NoError(t, json.Unmarshal(raw, &resolved))
