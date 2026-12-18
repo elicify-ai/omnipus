@@ -107,6 +107,17 @@ func a1459Fixture(t *testing.T, a config.AgentConfig, soul, agentMD string) (*sy
 	s := agentstore.New(d.Home)
 	_, err := s.CreateState(a.ID, &a, soul)
 	require.NoError(t, err)
+	// Independent pre-read of the bound grants (checker R8, the orphan
+	// fixture's pattern): BEFORE any subject read runs, the fixture proves
+	// from its own store that the binding really persisted the expected
+	// grants, so every downstream grant assertion verifies a read against a
+	// captured expected state instead of trusting the binding silently.
+	if len(a.SkillGrants) > 0 {
+		pre, err := s.ReadState(a.ID)
+		require.NoError(t, err, "fixture pre-read: the persisted state is readable")
+		require.Equal(t, a.SkillGrants, map[string]string(pre.Agent.SkillGrants),
+			"fixture pre-read: every expected grant is bound at persist with its identity-file generation")
+	}
 	if agentMD != "" {
 		state, err := s.ReadState(a.ID)
 		require.NoError(t, err)
