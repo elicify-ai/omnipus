@@ -754,22 +754,30 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// holders with the new agent, so scanning d4Plants() over THIS create's
 	// reply is a real every-holder proof rather than a scan over unattached
 	// holders (checker R5: "the create call does not attach most carrier
-	// holders"). Attached here: the provider pin and all three fallback rows
-	// (R-05..R-08's four provider classes ride one record), the MCP binding
-	// (R-09/R-10), the installed skill — its grant binds at persist (R-12) —
-	// and, through the only writer that accepts it, the program (R-11):
-	// create_agent has no programs argument (FR-024 — programs change only
-	// through set_agent_permissions), so the attach is a real validated
+	// holders"). Attached here: the provider pin and the two fallback rows the
+	// create vocabulary accepts (the tool contract caps fallback_models at
+	// two — fallbackModelsParameters' maxItems: 2 — so the create carries the
+	// credential-ref row R-06 and the URL-credential row R-08; R-07's key-ref
+	// row stays covered by the r46 stored record's reads above), the MCP
+	// binding (R-09/R-10), the installed skill — its grant binds at persist
+	// (R-12) — and, through the only writer that accepts it, the program
+	// (R-11): create_agent has no programs argument (FR-024 — programs change
+	// only through set_agent_permissions), so the attach is a real validated
 	// permissions write. The executor-form holders (R-01..R-03) are the
 	// external-CLI worker settings and ride the subagent_3p creates above and
 	// in tests 47/48; subagents.model has no tool argument at all — that gap
 	// is reported OPEN, not invented.
+	// The skills/mcp_servers assignment validation needs the deps inventory
+	// snapshot (the gateway wires it in production; nil here would refuse any
+	// skills list with "skill inventory is unavailable"). The snapshot is the
+	// fixture's own facts: the skill installed above and the configured
+	// server with its bound tool.
+	d.AgentConfigInventory = testInventory([]string{"alpha-skill"}, map[string][]string{"srv-46": {"srv46-tool"}})
 	creH := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"name": "r46 holder worker", "description": "created", "soul": "r46 worker soul",
 			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
 			"fallback_models": []any{
 				map[string]any{"provider": "prov-46b", "model": "m9"},
-				map[string]any{"provider": "prov-46c", "model": "m9"},
 				map[string]any{"provider": "prov-46d", "model": "m9"},
 			},
 			"skills":      []any{"alpha-skill"},
@@ -787,8 +795,8 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "m1", cstH.Agent.Model.Primary, "fixture: the created record carries the pinned model")
 	assert.Equal(t, "prov-46a", cstH.Agent.Model.Provider, "fixture: the created record carries the R-05 provider pin")
-	require.Len(t, cstH.Agent.FallbackModels, 3, "fixture: all three provider-class fallback rows attached")
-	assert.Equal(t, "prov-46d", cstH.Agent.FallbackModels[2].Provider, "fixture: the R-08 URL-credential row is the third fallback")
+	require.Len(t, cstH.Agent.FallbackModels, 2, "fixture: both accepted fallback rows attached (the create contract caps the chain at two)")
+	assert.Equal(t, "prov-46d", cstH.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
 	assert.Equal(t, []string{"alpha-skill"}, cstH.Agent.Skills, "fixture: the skill is attached")
 	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
 		"fixture: the grant bound at persist with the installed generation (R-12 attached)")
@@ -812,9 +820,8 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	require.True(t, ok, "created read: fallback_models present")
 	assert.Equal(t, []any{
 		map[string]any{"provider": "prov-46b", "model": "m9"},
-		map[string]any{"provider": "prov-46c", "model": "m9"},
 		map[string]any{"provider": "prov-46d", "model": "m9"},
-	}, crdfbs, "R-06/R-07/R-08 controls: all three provider-class rows returned as stored, their credential plants absent (scan above)")
+	}, crdfbs, "R-06/R-08 controls: both attached provider-class rows returned as stored, their credential plants absent (scan above)")
 	assert.Equal(t, []any{"alpha-skill"}, created["skills"], "R-12 context: the skill name at its exact path")
 	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, created["skill_grants"],
 		"R-12 control: the bound generation is returned, the skill body plant is not (scan above)")
@@ -991,12 +998,15 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	// same registry, so their arguments and replies are logged too; the
 	// persisted state is asserted before the scan (R4) so the attached
 	// holders are proven real.
+	// Same as test 46: the assignment validation needs the deps inventory
+	// snapshot, and the snapshot is the fixture's own facts (the installed
+	// skill; the configured server with its bound tool).
+	d.AgentConfigInventory = testInventory([]string{"alpha-skill"}, map[string][]string{"srv-46": {"srv46-tool"}})
 	creH := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "create_agent",
 		map[string]any{"name": "log48 holder worker", "description": "created", "soul": "log48 worker soul",
 			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
 			"fallback_models": []any{
 				map[string]any{"provider": "prov-46b", "model": "m9"},
-				map[string]any{"provider": "prov-46c", "model": "m9"},
 				map[string]any{"provider": "prov-46d", "model": "m9"},
 			},
 			"skills":      []any{"alpha-skill"},
