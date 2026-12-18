@@ -399,10 +399,17 @@ func TestE2E_OmnipusReadsJimThenChangesFallback(t *testing.T) {
 	assert.Equal(t, "anthropic", get1["provider"], "BDD-01: stored provider pin")
 	assert.Equal(t, []any{map[string]any{"provider": "openai", "model": d3gwM2}}, get1["fallback_models"],
 		"BDD-01: the stored fallback list, exact and ordered")
+	// 2.3a's unset effort row: the key is present and exactly null — a bare
+	// Nil would also accept the key's omission as the null (checker N2).
+	assert.Contains(t, get1, "reasoning_effort", "BDD-01: the effort key is present on the full read")
 	assert.Nil(t, get1["reasoning_effort"], "BDD-01: no stored effort reads as null (2.3a unset row)")
 	sub, hasSub := get1["subagents"].(map[string]any)
 	require.True(t, hasSub, "CA pin: subagents is always present, got %T", get1["subagents"])
-	assert.Empty(t, sub["allow_agents"], "CA pin: allow_agents is [] when none are set")
+	// CA pin, exact: the allow_agents key PRESENT with exactly [] — an Empty
+	// matcher would also accept a missing key or a JSON null as "when none
+	// are set" (checker N2).
+	assert.Contains(t, sub, "allow_agents", "CA pin: the allow_agents key is present when none are set")
+	assert.Equal(t, []any{}, sub["allow_agents"], "CA pin: allow_agents is exactly [] when none are set")
 
 	// BDD-10, call 2's tool result: the update receipt.
 	upd := map[string]any{}

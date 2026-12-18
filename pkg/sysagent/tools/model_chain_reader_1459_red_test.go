@@ -137,7 +137,12 @@ func TestModelChain_CfgNil_ReaderOnly(t *testing.T) {
 		require.Len(t, rows, 2)
 		for i, row := range rows {
 			assert.Equal(t, false, row["provider_configured"], "row %d: provider not configured", i)
+			// O-10's nullable cells are contract-REQUIRED keys: the key must be
+			// present and then exactly null — a bare Nil also accepts the
+			// key's omission as the JSON null (checker N2).
+			require.Contains(t, row, "model_offered", "row %d: model_offered key present (contract: required)", i)
 			assert.Nil(t, row["model_offered"], "row %d: offered stays unknown", i)
+			require.Contains(t, row, "accepts_images", "row %d: accepts_images key present (contract: required)", i)
 			assert.Nil(t, row["accepts_images"], "row %d: images stays unknown", i)
 		}
 	})
@@ -147,7 +152,9 @@ func TestModelChain_CfgNil_ReaderOnly(t *testing.T) {
 		require.Len(t, rows, 2)
 		for _, row := range rows {
 			assert.Equal(t, false, row["provider_configured"])
+			require.Contains(t, row, "model_offered", "model_offered key present (contract: required)")
 			assert.Nil(t, row["model_offered"])
+			require.Contains(t, row, "accepts_images", "accepts_images key present (contract: required)")
 			assert.Nil(t, row["accepts_images"])
 		}
 	})
@@ -157,7 +164,9 @@ func TestModelChain_CfgNil_ReaderOnly(t *testing.T) {
 		require.Len(t, rows, 2)
 		for _, row := range rows {
 			assert.Equal(t, false, row["provider_configured"])
+			require.Contains(t, row, "model_offered", "model_offered key present (contract: required)")
 			assert.Nil(t, row["model_offered"])
+			require.Contains(t, row, "accepts_images", "accepts_images key present (contract: required)")
 			assert.Nil(t, row["accepts_images"])
 		}
 	})

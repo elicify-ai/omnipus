@@ -24,6 +24,7 @@ package systools_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -129,16 +130,27 @@ func d3Fixture(t *testing.T) (*systools.Deps, *agentstore.Store, string) {
 
 // d3RowWant is one expected chain row's facts (D-3a). providerConfigured is
 // asserted for every row: D-3a states every resulting row is
-// provider_configured: true.
+// provider_configured: true. effort is the row's effort_options fact
+// (contract: required and nullable; nil = expects JSON null, the fixture
+// pairs with no served reasoning).
 type d3RowWant struct {
 	provider string
 	model    string
 	offered  bool
 	images   *bool // nil = expects JSON null (unknown)
 	warn     bool
+	effort   any
 }
 
 func d3Bool(b bool) *bool { return &b }
+
+// d3AnthM1EffortOptions is the contract's effort_options shape for the D-3
+// primary pair: "provider_default", then the catalogue's published levels.
+// The D-3 fixture publishes levels "low", "high" on anthropic's m1 (D-3 row 5
+// stores effort "high" for the primary pair), the model has no switch-only
+// flag, and the pinned primary does not ride the default model — so no ""
+// (Not set) entry leads.
+var d3AnthM1EffortOptions = []any{"provider_default", "low", "high"}
 
 func d3AssertChain(t *testing.T, what string, raw any, want []d3RowWant) {
 	t.Helper()
@@ -152,20 +164,61 @@ func d3AssertChain(t *testing.T, what string, raw any, want []d3RowWant) {
 		assert.Equal(t, w.model, row["model"], "%s row %d: model", what, i)
 		// D-3a header: every resulting row is provider_configured: true.
 		assert.Equal(t, true, row["provider_configured"], "%s row %d: provider_configured (D-3a)", what, i)
+		// Contract-required nullable cells assert the KEY present first, then
+		// the exact value: a bare Nil also accepts the key's omission as the
+		// JSON null (checker N2).
+		require.Contains(t, row, "model_offered", "%s row %d: model_offered key present (contract: required)", what, i)
 		assert.Equal(t, w.offered, row["model_offered"], "%s row %d: model_offered (D-3a)", what, i)
+		require.Contains(t, row, "accepts_images", "%s row %d: accepts_images key present (contract: required)", what, i)
 		if w.images == nil {
 			assert.Nil(t, row["accepts_images"], "%s row %d: accepts_images unknown (D-3a)", what, i)
 		} else {
 			assert.Equal(t, *w.images, row["accepts_images"], "%s row %d: accepts_images (D-3a)", what, i)
 		}
+		// position (contract: required — "primary", or "fallback_<n>" counting
+		// from 1 in chain order) and effort_options (contract: required,
+		// nullable) are part of every row too (checker N2: the helper omitted
+		// both).
+		wantPosition := fmt.Sprintf("fallback_%d", i)
+		if i == 0 {
+			wantPosition = "primary"
+		}
+		assert.Equal(t, wantPosition, row["position"],
+			"%s row %d: position (contract: primary first, then fallback_<n> in chain order)", what, i)
+		require.Contains(t, row, "effort_options", "%s row %d: effort_options key present (contract: required)", what, i)
+		if w.effort == nil {
+			assert.Nil(t, row["effort_options"],
+				"%s row %d: effort_options exactly null (the fixture pair serves no reasoning)", what, i)
+		} else {
+			assert.Equal(t, w.effort, row["effort_options"],
+				"%s row %d: effort_options (contract: provider_default, then the catalogue's published levels)", what, i)
+		}
 		_, hasWarning := row["warning"]
 		assert.Equal(t, w.warn, hasWarning, "%s row %d: warning presence (D-3a)", what, i)
+		// The exact key set: the contract's required seven plus the
+		// conditional warning (additionalProperties: false). A row count alone
+		// cannot tell an omitted nullable key from an unrelated extra key
+		// (checker N2/N3's exact-key rule).
+		wantKeys := []string{"position", "model", "provider", "provider_configured", "model_offered", "accepts_images", "effort_options"}
+		if w.warn {
+			wantKeys = append(wantKeys, "warning")
+		}
+		gotKeys := make([]string, 0, len(row))
+		for k := range row {
+			gotKeys = append(gotKeys, k)
+		}
+		assert.ElementsMatch(t, wantKeys, gotKeys,
+			"%s row %d: exact key set (contract required + conditional warning, no extras)", what, i)
 	}
 }
 
 // d3 facts, written from D-3a row by row (never derived from the output).
+// effort_options per row: only anthropic/m1 serves reasoning in the D-3
+// catalogue (levels "low", "high", no switch); every other pair — a catalogue
+// model that does not reason, a configured offering with no catalogue entry,
+// a model no provider offers — has exactly null (the contract's null cases).
 var (
-	d3AnthM1   = d3RowWant{provider: "anthropic", model: d3M1, offered: true, images: d3Bool(true)}
+	d3AnthM1   = d3RowWant{provider: "anthropic", model: d3M1, offered: true, images: d3Bool(true), effort: d3AnthM1EffortOptions}
 	d3OpenM1   = d3RowWant{provider: "openai", model: d3M1, offered: true, images: d3Bool(false), warn: true} // D-3a: known text-only; warning present (ambiguity resolved to the default)
 	d3OpenM2   = d3RowWant{provider: "openai", model: d3M2, offered: true, images: d3Bool(false)}
 	d3OrM3     = d3RowWant{provider: "openrouter", model: d3M3, offered: true, images: nil}

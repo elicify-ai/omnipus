@@ -407,6 +407,9 @@ func TestGetAgent_MaxToolIterations_NegativeNormalised(t *testing.T) {
 		MaxToolIterations: -3}
 	d, _ := a1459Fixture(t, a, "", "")
 	got := a1459ReadAll(t, d, "sparse2")
+	// 2.3a's normalised row returns the KEY (required) carrying exactly null:
+	// a bare Nil would also accept the key's omission as the null (checker N2).
+	require.Contains(t, got, "max_tool_iterations", "2.3a: the normalised cap key is present")
 	assert.Nil(t, got["max_tool_iterations"], "2.3a: a negative stored cap is normalised to null")
 }
 

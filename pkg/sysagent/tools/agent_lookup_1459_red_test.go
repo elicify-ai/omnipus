@@ -84,6 +84,9 @@ func TestGetAgent_ThirdPartyTarget_NoSoul(t *testing.T) {
 	assert.NotContains(t, got, "agent_md", "a 3p target has no agent_md")
 	absent, _ := got["absent_fields"].([]any)
 	assert.Contains(t, absent, "soul", "the withheld fields are named in absent_fields, never silently lost")
+	// S-77: the required effort key is present and exactly null — a bare Nil
+	// would also accept the key's omission as the null (checker N2).
+	assert.Contains(t, got, "reasoning_effort", "S-77: the primary effort key is present on the 3p target")
 	assert.Nil(t, got["reasoning_effort"], "S-77: the primary effort of a 3p worker is null")
 
 	fbs, ok := got["fallback_models"].([]any)
