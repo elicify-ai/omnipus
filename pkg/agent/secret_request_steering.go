@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -252,7 +253,7 @@ func (al *AgentLoop) secretRootChatNotice(card generated.SessionStateSecretReque
 			reason = "task unreadable"
 			if store := GetTaskStore(al); store != nil {
 				if t, terr := store.Get(meta.TaskID); terr == nil && t != nil {
-					title = strings.TrimSpace(t.Title)
+					title = flattenTaskTitle(strings.TrimSpace(t.Title))
 					reason = "task has no title"
 				}
 			}
@@ -294,6 +295,18 @@ func (al *AgentLoop) secretFinishedTaskCard(sessionID, requestID, owner string) 
 		return fallback
 	}
 	return rec.Card
+}
+
+// flattenTaskTitle turns every line break and other control character in an
+// agent-settable task title into one space, so a title cannot fake a second
+// system line in the root chat (CA 06:16Z). Quotes and other text are kept.
+func flattenTaskTitle(title string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, title)
 }
 
 // secretRunRootFinished reports whether sessionID belongs to a person-started
