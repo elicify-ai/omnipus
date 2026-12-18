@@ -8,10 +8,13 @@
 // automatically — no token hand-off needed.
 //
 // Search params (ADR-067 FR-012 — deep-linking): `workspace` scopes the tab
-// to one workspace (omitted → the virtual root, which mirrors
-// LibraryExplorer's own contract exactly: undefined means "start at the
-// virtual root", not an error state, unlike /browser-live's session/agent
-// params which ARE required), and `path` names the SELECTED FILE inside it.
+// to one workspace and `path` names the SELECTED FILE inside it. #2082: the
+// Library shows only one workspace, so an omitted `workspace` (a bookmark,
+// an old `/#/library` link) means the active workspace, else the default,
+// else the first — never the disabled all-workspaces root. A fresh tab with
+// no active workspace yet adopts the link's workspace through the same
+// setter a sidebar pick uses (US-2 AS-3); no chat lives on this page, so no
+// chat navigation happens.
 // Together they are LibraryExplorer's `address`, and this route is the thing
 // that turns that address into a URL and back. That makes the selected file
 // bookmarkable, shareable and reachable by the back button — and it is the
@@ -25,6 +28,8 @@ import { LibraryExplorer } from '@/components/library/LibraryExplorer'
 import { confirmDiscardLibraryEdits } from '@/components/library/preview/unsavedGuard'
 import { announcePanelTabPresence, type PanelPresenceAnnouncement } from '@/lib/panelTabPresence'
 import { generateId } from '@/lib/constants'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { usePlainLibraryWorkspaceResolution } from '@/components/library/useLibraryWorkspaceResolution'
 
 const librarySearchSchema = z.object({
   workspace: z.string().min(1).optional(),
@@ -51,6 +56,20 @@ function LibraryRoute() {
   const navigate = useNavigate()
   const popoutIdRef = useRef(popout ?? generateId())
   const presenceAnnouncementRef = useRef<PanelPresenceAnnouncement | null>(null)
+  const activeWorkspaceId = useWorkspacesStore((state) => state.activeWorkspaceId)
+  const needsResolution = workspace === undefined && activeWorkspaceId === null
+  const workspaceList = usePlainLibraryWorkspaceResolution(null, { enabled: needsResolution })
+  const shownWorkspaceId =
+    workspace ??
+    activeWorkspaceId ??
+    (needsResolution && workspaceList.status === 'ready' ? workspaceList.resolution.workspaceId ?? undefined : undefined)
+
+  // US-2 AS-3: a tab where no workspace is active yet adopts the link's.
+  useEffect(() => {
+    if (workspace === undefined) return
+    const workspaces = useWorkspacesStore.getState()
+    if (workspaces.activeWorkspaceId === null) workspaces.setActiveWorkspaceId(workspace)
+  }, [workspace])
 
   // The unsaved-edits guard, extended to the one navigation LibraryExplorer's
   // own handlers cannot see: the browser's back/forward buttons. In-app
@@ -85,7 +104,7 @@ function LibraryRoute() {
       // changed. With the address controlled, a param change IS the state
       // change, and remounting on every navigation would throw away the
       // browsed folder, the loaded listing and the open preview each time.
-      address={{ workspaceId: workspace, path, folder }}
+      address={{ workspaceId: shownWorkspaceId, path, folder }}
       onAddressChange={(next) => {
         // Pushed, not replaced: each selected file is a place the back button
         // should return to (US-3 AS-4).

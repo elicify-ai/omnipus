@@ -9123,6 +9123,14 @@
       "lane": 4
     },
     {
+      "source": "src/components/library/resolveLibraryWorkspace.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/useLibraryWorkspaceResolution.ts",
+      "lane": 4
+    },
+    {
       "source": "src/components/notifications/NotificationPopups.tsx",
       "lane": 7
     },

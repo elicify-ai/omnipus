@@ -4,7 +4,11 @@
 // it. The workspace chat route registers a navigate while mounted; with nothing
 // registered, appNavigate does nothing and says so.
 
-/** Opens workspace `workspaceId`'s chat route naming chat `open` (#1437). */
+/**
+ * Opens workspace `workspaceId`'s chat route naming chat `open` (#1437). An
+ * empty `open` names no chat: it is the sidebar's workspace pick, and the
+ * route opens the chat it remembers for that workspace (#2082 link switch).
+ */
 export type AppNavigate = (target: { workspaceId: string; open: string }) => void
 
 let current: AppNavigate | null = null
