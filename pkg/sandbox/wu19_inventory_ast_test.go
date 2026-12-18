@@ -41,8 +41,9 @@ type wu19Inventory struct {
 	// callerIndex lazily caches caller discovery for incomingOrigin: callee
 	// identity → the functions containing at least one lexically matching call.
 	// The tree is fixed once the inventory is built, so the index is built once
-	// per inventory; wu19OfficeFixture resets it because a fixture clone
-	// replaces a whole file. Discovery results are unchanged: the index computes
+	// per inventory; addFile resets it, which covers both construction and a
+	// fixture clone (a clone replaces a whole file through addFile).
+	// Discovery results are unchanged: the index computes
 	// the same callIdentity values, and the per-query reachable-branch walk
 	// still decides which calls contribute (issue #2178: the per-query
 	// full-tree walk dominated the scan).

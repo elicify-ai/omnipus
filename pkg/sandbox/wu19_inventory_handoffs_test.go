@@ -83,7 +83,8 @@ func (p *wu19Inventory) incomingOrigin(fn *wu19Function, index int, member strin
 // the per-query reachable-branch walk above (wu19InspectReachable with the same
 // visit) still decides which calls contribute, so audit results and unresolved
 // diagnostics are unchanged. The index must be rebuilt whenever the tree
-// changes: wu19OfficeFixture resets it on every fixture clone.
+// changes: addFile resets it (every fixture clone replaces a whole file
+// through addFile).
 func (p *wu19Inventory) wu19CallersOf(key string) []*wu19Function {
 	if p.callerIndex == nil {
 		index := make(map[string][]*wu19Function)
