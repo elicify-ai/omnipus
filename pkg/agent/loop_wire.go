@@ -1723,9 +1723,11 @@ func (rs *registerSharedToolsState) pruneRemovedBrowsers() {
 	rs.al.mu.Lock()
 	pool := rs.al.browserPool
 	var removedKeys []string
-	for k := range rs.al.browserMgrs {
+	removedMgrs := make(map[string]*browser.BrowserManager)
+	for k, mgr := range rs.al.browserMgrs {
 		if !rs.liveBrowserKeys[k] {
 			removedKeys = append(removedKeys, k)
+			removedMgrs[k] = mgr
 			delete(rs.al.browserMgrs, k)
 		}
 	}
@@ -1748,6 +1750,13 @@ func (rs *registerSharedToolsState) pruneRemovedBrowsers() {
 		// expects to be logged in when an agent is added back, so the profile
 		// directory stays on disk (FR-043a: workspace DELETION is the only
 		// trigger that removes it, and that path lives in the REST handler).
+		//
+		// #2174: the manager leaves the map here, so nothing else will ever
+		// shut it down; do it now, pool or not, in the same order as
+		// AgentLoop.Close (manager first, then the pool's Chrome).
+		if mgr := removedMgrs[k]; mgr != nil {
+			mgr.Shutdown()
+		}
 		if pool != nil {
 			if key, kerr := browser.ParseBrowsingKeyString(k); kerr == nil {
 				pool.Close(key)

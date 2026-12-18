@@ -688,7 +688,11 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     case 'interrupted':
       status = 'error'
       break
+    // 'parked' → 'running' (same arm as 'pending'): the call (AskUserQuestion)
+    // is waiting for the user's answer, not finished, so it is not a result and
+    // must not show as Failed. Behaviour unchanged (#1229).
     case 'pending':
+    case 'parked':
     default:
       status = 'running'
       break

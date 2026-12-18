@@ -48,6 +48,12 @@ func undoRaceReload(t *testing.T, api *restAPI) *int {
 		if rosterErr := populateAgentsListFromEntityStoreStrict(cfg, api.homePath); rosterErr != nil {
 			return rosterErr
 		}
+		// A real reload may remove managers from the loop's current map.
+		// Retain the fixture's exact handles before that swap so cleanup can
+		// stop/join even a removed manager's live-view sweeper.
+		for _, manager := range api.agentLoop.BrowserManagers() {
+			t.Cleanup(manager.Shutdown)
+		}
 		return api.agentLoop.ReloadProviderAndConfig(context.Background(), &restMockProvider{}, cfg)
 	}
 	api.agentLoop.SetReloadFunc(reload)
