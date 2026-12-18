@@ -328,14 +328,18 @@ func bulkSnapshotPage(label string, p ChatHistoryPage) bulkPageSnapshot {
 	return bulkPageSnapshot{Label: label, Entries: p.Entries, HasEarlier: p.HasEarlier, HasLater: p.HasLater, NextBefore: p.NextBefore, NextAfter: p.NextAfter, Info: info}
 }
 
-// bulkWalkPages drives the real page reader over the cursor continuations:
-// the latest page, a full backward walk to the oldest page (first, middle and
-// last pages with continuations) and a full forward walk from the newest.
-func bulkWalkPages(t testing.TB, s *UnifiedStore, sid string) []bulkPageSnapshot {
+// bulkWalkPages drives the real page reader over BOTH cursor continuations:
+// the latest page, a full backward walk to the oldest page, then a full
+// forward walk FROM that oldest page back to the newest. It returns the
+// snapshots and the forward page count. A zero forward count fails here, and
+// the final forward page must equal the latest snapshot, so a walk that never
+// leaves its starting page cannot pass.
+func bulkWalkPages(t testing.TB, s *UnifiedStore, sid string) ([]bulkPageSnapshot, int) {
 	t.Helper()
 	out := make([]bulkPageSnapshot, 0, 64)
 	p := historyRead(t, s, sid, historyOptions(40))
-	out = append(out, bulkSnapshotPage("latest", p))
+	latest := bulkSnapshotPage("latest", p)
+	out = append(out, latest)
 	for i := 0; p.HasEarlier; i++ {
 		if i >= 64 {
 			t.Fatalf("backward walk did not end: %d pages", i+1)
@@ -345,7 +349,7 @@ func bulkWalkPages(t testing.TB, s *UnifiedStore, sid string) []bulkPageSnapshot
 		p = historyRead(t, s, sid, opts)
 		out = append(out, bulkSnapshotPage(fmt.Sprintf("before-%02d", i+1), p))
 	}
-	p = historyRead(t, s, sid, historyOptions(40))
+	forwardStart := len(out)
 	for i := 0; p.HasLater; i++ {
 		if i >= 64 {
 			t.Fatalf("forward walk did not end: %d pages", i+1)
@@ -355,7 +359,14 @@ func bulkWalkPages(t testing.TB, s *UnifiedStore, sid string) []bulkPageSnapshot
 		p = historyRead(t, s, sid, opts)
 		out = append(out, bulkSnapshotPage(fmt.Sprintf("after-%02d", i+1), p))
 	}
-	return out
+	forward := len(out) - forwardStart
+	require.Positive(t, forward, "the forward walk must traverse pages from the oldest page, not stop where it started")
+	// Reached the newest page: its entries (positions included) must equal the
+	// latest page's. The whole snapshots cannot be compared here by design: the
+	// forward reads echo request Mode "newer" while the first read was "latest",
+	// so that difference is the request shape, not page content.
+	require.True(t, reflect.DeepEqual(out[len(out)-1].Entries, latest.Entries), "the forward walk must end on the newest page: its entries must equal the latest page's")
+	return out, forward
 }
 
 // bulkCompareSessions is the one comparison both proofs share: canonical day
@@ -385,8 +396,8 @@ func bulkCompareSessions(t testing.TB, honest, bulk *UnifiedStore, sid string) (
 			canonicalDiff += fmt.Sprintf("partition %s bytes differ (real %d vs bulk %d bytes)\n", name, len(filesReal[name].Bytes), len(factBulk.Bytes))
 		}
 	}
-	pagesReal := bulkWalkPages(t, honest, sid)
-	pagesBulk := bulkWalkPages(t, bulk, sid)
+	pagesReal, _ := bulkWalkPages(t, honest, sid)
+	pagesBulk, _ := bulkWalkPages(t, bulk, sid)
 	if len(pagesReal) != len(pagesBulk) {
 		readerDiffs = append(readerDiffs, fmt.Sprintf("read count differs: real %d, bulk %d", len(pagesReal), len(pagesBulk)))
 	}
@@ -398,9 +409,13 @@ func bulkCompareSessions(t testing.TB, honest, bulk *UnifiedStore, sid string) (
 	return canonicalDiff, readerDiffs
 }
 
-// bulkPageDiff describes the first differences of two paged reads ("" when
-// reflect.DeepEqual finds none). The snapshots hold slices, so equality goes
-// through reflect and the details are listed per field for the mutant log.
+// bulkPageDiff decides equality by COMPLETE normalized comparison
+// (reflect.DeepEqual over the whole snapshot; bulkSnapshotPage has already
+// normalized away the per-session Cut and RetentionGeneration). "" is returned
+// only when the snapshots are fully equal. The field list below is NOT the
+// decision — it only explains a failure in words; any unequal shape it does
+// not explain gets a non-empty fallback message, so no unequal pair can
+// produce an empty diff.
 func bulkPageDiff(a, b bulkPageSnapshot) string {
 	if reflect.DeepEqual(a, b) {
 		return ""
@@ -438,13 +453,11 @@ func bulkPageDiff(a, b bulkPageSnapshot) string {
 	if a.NextAfter != b.NextAfter {
 		parts = append(parts, fmt.Sprintf("next_after %q vs %q", a.NextAfter, b.NextAfter))
 	}
-	if a.Info.RowCount != b.Info.RowCount || a.Info.SourceGroupCount != b.Info.SourceGroupCount ||
-		a.Info.StopReason != b.Info.StopReason || a.Info.FirstPosition != b.Info.FirstPosition || a.Info.LastPosition != b.Info.LastPosition {
-		parts = append(parts, fmt.Sprintf("info rows %d/%d groups %d/%d stop %q/%q first %q/%q last %q/%q",
-			a.Info.RowCount, b.Info.RowCount, a.Info.SourceGroupCount, b.Info.SourceGroupCount, a.Info.StopReason, b.Info.StopReason, a.Info.FirstPosition, b.Info.FirstPosition, a.Info.LastPosition, b.Info.LastPosition))
+	if !reflect.DeepEqual(a.Info, b.Info) {
+		parts = append(parts, fmt.Sprintf("page info differs: real %+v bulk %+v", a.Info, b.Info))
 	}
-	if !reflect.DeepEqual(a.Info.Context, b.Info.Context) {
-		parts = append(parts, "context differs")
+	if len(parts) == 0 {
+		return fmt.Sprintf("unequal page results not explained by the listed fields: %d entries vs %d, real info %+v, bulk info %+v", len(a.Entries), len(b.Entries), a.Info, b.Info)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -457,9 +470,6 @@ func bulkPageDiff(a, b bulkPageSnapshot) string {
 // differ (one publication transaction per append online, one for the whole
 // planned set in the bulk build).
 func TestChatHistoryBulkFixture_MatchesRealWriterAt1K(t *testing.T) {
-	if testing.Short() {
-		t.Skip("equivalence proof builds a real-writer session; not a short-mode case")
-	}
 	sid := "bulk-eq-real"
 	days := bulkProofDays(1000)
 	root := t.TempDir()
@@ -472,6 +482,14 @@ func TestChatHistoryBulkFixture_MatchesRealWriterAt1K(t *testing.T) {
 	canonicalDiff, readerDiffs := bulkCompareSessions(t, realStore, bulkStore, sid)
 	require.Empty(t, canonicalDiff, "canonical day files and the day mark must be byte-identical at 1,000 entries")
 	require.Empty(t, readerDiffs, "every paged read must return the same result on the real-writer and the bulk-built session")
+
+	// The 1,000+200 plan is 1,200 single-row entries: 30 pages of 40, so the
+	// forward continuation walk from the oldest page must run exactly 29 pages
+	// on both sides (bulkWalkPages itself fails a zero-count walk).
+	_, forwardReal := bulkWalkPages(t, realStore, sid)
+	_, forwardBulk := bulkWalkPages(t, bulkStore, sid)
+	require.Equal(t, 29, forwardReal, "forward continuations over the 30-page plan")
+	require.Equal(t, 29, forwardBulk, "forward continuations over the 30-page plan")
 
 	require.NoError(t, VerifyChatHistoryIndex(context.Background(), filepath.Join(bulkStore.BaseDir(), sid)), "the offline verifier must call the bulk-built index unchanged over the canonical bytes")
 
@@ -489,9 +507,6 @@ func TestChatHistoryBulkFixture_MatchesRealWriterAt1K(t *testing.T) {
 // green by REQUIRING the detection; its log is the red evidence, printing the
 // equality failure the mutant produces.
 func TestChatHistoryBulkFixture_MutantPrefixIsDetected(t *testing.T) {
-	if testing.Short() {
-		t.Skip("mutant proof builds a real-writer session; not a short-mode case")
-	}
 	sid := "bulk-eq-mutant"
 	honestDays := bulkProofDays(120)
 	mutantDays := bulkMutantDays(honestDays)
@@ -507,6 +522,24 @@ func TestChatHistoryBulkFixture_MutantPrefixIsDetected(t *testing.T) {
 	require.NotEmpty(t, canonicalDiff, "a prefix-omitting mutant must not reproduce the canonical day files")
 	require.NotEmpty(t, readerDiffs, "a prefix-omitting mutant must fail the reader equality the honest fixture passes")
 	t.Logf("mutant reader diff (the equality failure the proof raises): %s", firstLine(readerDiffs[0], ""))
+}
+
+// TestChatHistoryBulkFixture_PageDiffRejectsProjectedBytesOnly pins the
+// comparator hole shut (CHECK round 1, F2): two otherwise equal page
+// snapshots that differ ONLY in an unlisted page-info field must be reported
+// unequal by the complete comparator, and the failure message must name the
+// field. Synthetic values only; the real fixture is not touched.
+func TestChatHistoryBulkFixture_PageDiffRejectsProjectedBytesOnly(t *testing.T) {
+	entry := ChatHistoryEntry{Position: "hp1_a", Entry: TranscriptEntry{ID: "e1", Role: "user", Content: "x"}, RowCount: 1}
+	info := ChatHistoryPageInfo{Mode: "latest", Limit: 40, RowCount: 1, SourceGroupCount: 1, StopReason: "end", ProjectedBytes: 100}
+	a := bulkPageSnapshot{Label: "latest", Entries: []ChatHistoryEntry{entry}, Info: info}
+	differing := info
+	differing.ProjectedBytes = 101
+	b := bulkPageSnapshot{Label: "latest", Entries: []ChatHistoryEntry{entry}, Info: differing}
+	require.False(t, reflect.DeepEqual(a, b), "the two synthetic snapshots must be unequal before the comparator runs")
+	diff := bulkPageDiff(a, b)
+	require.NotEmpty(t, diff, "a ProjectedBytes-only difference must be reported unequal, never an empty diff")
+	require.Contains(t, diff, "ProjectedBytes", "the failure message must name the differing field")
 }
 
 // bulkProofDays mirrors the allocation test's day plan with deterministic
