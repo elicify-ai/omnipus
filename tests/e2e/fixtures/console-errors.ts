@@ -1,5 +1,6 @@
 import { test as base, expect } from "@playwright/test";
 import { cancelAndReportAskUserQuestions } from "./ask-user-cleanup";
+import { isAllowedSignInAuth401Error, isLoginRouteUrl } from "./sign-in-auth-401";
 
 const CONSOLE_ERROR_ALLOWLIST: RegExp[] = [
   /WebSocket.*reconnect/i,
@@ -37,6 +38,17 @@ export const test = base.extend<{
       if (msg.type() !== "error") return;
       const text = msg.text();
       if (CONSOLE_ERROR_ALLOWLIST.some((re) => re.test(text))) return;
+      // #1604 follow-up (CA ruling 2026-12-18): during the UI sign-in step
+      // (the browser on the login route) the console logs a 401 for
+      // GET /api/v1/auth/validate and POST /api/v1/auth/logout BY DESIGN —
+      // the sign-out-first sign-in (S1-R7-2). Allow exactly those, keyed on
+      // the message's own location URL (never on text), and only while the
+      // page is on the login route. A message with no location URL is still
+      // counted. Everything else counts, exactly as before.
+      const messageUrl = msg.location().url;
+      if (isAllowedSignInAuth401Error(text, messageUrl, isLoginRouteUrl(page.url()))) {
+        return;
+      }
       errors.push(text);
     });
     await use(errors);
