@@ -701,14 +701,23 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	assert.Equal(t, "ask", storedOver["PLANT-POL-a24"], "R-24 control: the persisted stale key beside the validated write")
 
 	// update: a real validated write carrying the R-03 plants (a new env
-	// value and the operator-text argument), asserted against the persisted
-	// state FIRST, then against the reply.
+	// value and the operator-text argument) AND a model-related field — the
+	// two accepted provider-class fallback rows (R-06 credential-ref and
+	// R-07 key-ref; the tool contract caps fallback_models at two) — so the
+	// provider/chain scan below judges a reply that actually carries the
+	// chain and its provider rows (checker R5: an executor-only update gave
+	// the scan no relevant chain at all). Persisted state FIRST, then the
+	// reply.
 	state, err := s.ReadState("r46")
 	require.NoError(t, err)
 	upd := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"id": "r46", "revision": state.Revision,
 			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
-			d4FreeTextKey(t): "PLANT-EXEC-a03"})
+			d4FreeTextKey(t): "PLANT-EXEC-a03",
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46c", "model": "m9"},
+			}})
 	require.False(t, upd.IsError, "%s", upd.ForLLM)
 	st, err := s.ReadState("r46")
 	require.NoError(t, err)
@@ -716,6 +725,10 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		"R-03: the value was persisted (masked only in output) — read back before the reply is judged")
 	assert.Equal(t, "PLANT-EXEC-a03", st.Agent.Subagents.Executor.CLIArgs,
 		"R-03: the operator-text argument was persisted as typed")
+	assert.Equal(t, config.FallbackModelSlice{
+		{Provider: "prov-46b", Model: "m9"}, {Provider: "prov-46c", Model: "m9"},
+	}, st.Agent.FallbackModels,
+		"R-06/R-07: both provider-class rows persisted exactly as updated (read back before the reply is judged)")
 	var updMap map[string]any
 	require.NoError(t, json.Unmarshal([]byte(upd.ForLLM), &updMap), "the update reply is JSON")
 	d4Absent(t, "update", updMap)
@@ -727,6 +740,18 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	added, ok := envOut["added"].([]any)
 	require.True(t, ok, "update: the added-names list is present")
 	assert.Contains(t, added, "B", "R-03 control: the env NAME may appear in the outcome list (the value may not)")
+	// The model-related change puts the provider chain in the reply (FR-006):
+	// the chain rows carry the provider IDS at their exact rows — the D-4
+	// must-appear fact for the provider classes on the update builder —
+	// while the credential plants stay absent (the recursive scan above).
+	updChain, hasUpdChain := updMap["model_chain"].([]any)
+	if !hasUpdChain {
+		t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the update builder")
+	}
+	require.Len(t, updChain, 3, "update: the primary plus the two updated fallback rows")
+	assert.Equal(t, "prov-46a", updChain[0].(map[string]any)["provider"], "update chain row 0: the stored pin's provider id")
+	assert.Equal(t, "prov-46b", updChain[1].(map[string]any)["provider"], "update chain row 1: the R-06 row's provider id")
+	assert.Equal(t, "prov-46c", updChain[2].(map[string]any)["provider"], "update chain row 2: the R-07 row's provider id")
 
 	// create: an independent successful create of a subagent_3p with the same
 	// R-03 plants; the result masks them while the persisted state carries
@@ -749,6 +774,18 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		"R-03 create: the planted value was persisted (masked only in the result)")
 	assert.Equal(t, "PLANT-EXEC-a03", cst.Agent.Subagents.Executor.CLIArgs,
 		"R-03 create: the operator-text argument was persisted as typed")
+	// Per-result positive controls on THIS create result (checker R5: a later
+	// get does not substitute for the result under judgment): the created
+	// subagent_3p's executor outcome names the submitted env NAME — never the
+	// value — and the receipt carries the completed save's exact status.
+	creExec, hasCreExec := creMap["executor"].(map[string]any)
+	require.True(t, hasCreExec, "create result: the executor outcome block is present for a subagent_3p create")
+	creEnv, ok := creExec["env"].(map[string]any)
+	require.True(t, ok, "create result: the env outcome is present")
+	assert.Equal(t, []any{"C"}, creEnv["added"],
+		"R-03 control: the create result's env outcome names exactly the submitted env NAME (the value may not appear)")
+	assert.Equal(t, "complete", creMap["persistence_status"],
+		"create result: the completed save's exact persistence status")
 
 	// create, holders: the every-holder NATIVE create associates the carrier
 	// holders with the new agent, so scanning d4Plants() over THIS create's
@@ -763,10 +800,16 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// (R-12) — and, through the only writer that accepts it, the program
 	// (R-11): create_agent has no programs argument (FR-024 — programs change
 	// only through set_agent_permissions), so the attach is a real validated
-	// permissions write. The executor-form holders (R-01..R-03) are the
-	// external-CLI worker settings and ride the subagent_3p creates above and
-	// in tests 47/48; subagents.model has no tool argument at all — that gap
-	// is reported OPEN, not invented.
+	// permissions write. Applicability boundary (checker R5): that LATER
+	// permissions write proves the writer and the attached record — it is NOT
+	// create coverage for R-11, because the earlier create result was judged
+	// for an agent that had no program yet; the create-result cell for the
+	// program holder is this stated boundary (no create-side writer), never a
+	// masked-or-leaked claim about a holder the result could not carry. The
+	// executor-form holders (R-01..R-03) are the external-CLI worker settings
+	// and ride the subagent_3p creates above and in tests 47/48;
+	// subagents.model has no tool argument at all — that gap is reported
+	// OPEN, not invented.
 	// The skills/mcp_servers assignment validation needs the deps inventory
 	// snapshot (the gateway wires it in production; nil here would refuse any
 	// skills list with "skill inventory is unavailable"). The snapshot is the
@@ -789,6 +832,17 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	d4Absent(t, "create holders", creHMap)
 	creHID, _ := creHMap["id"].(string)
 	require.NotEmpty(t, creHID, "create holders: the id control is present")
+	// Per-result positive controls on THIS create result (checker R5: a later
+	// get does not substitute for the result under judgment): the receipt
+	// names every attached holder and carries the submitted model and the
+	// completed save's exact status.
+	creHChanged, ok := creHMap["changed_fields"].([]any)
+	require.True(t, ok, "create holders: changed_fields is a list")
+	for _, holder := range []string{"provider", "fallback_models", "skills", "mcp_servers"} {
+		assert.Contains(t, creHChanged, holder, "create holders: the receipt names the attached holder %s", holder)
+	}
+	assert.Equal(t, "m1", creHMap["model"], "create holders: the submitted model slug at its exact path")
+	assert.Equal(t, "complete", creHMap["persistence_status"], "create holders: the completed save's exact persistence status")
 	// Persisted state FIRST: every attached holder really backs the new
 	// record, so the scans above and below are proofs about attached holders.
 	cstH, err := s.ReadState(creHID)
@@ -836,6 +890,72 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	assert.Equal(t, []any{}, crSub["allow_agents"], "created read: allow_agents [] when none (CA pin)")
 	assert.NotContains(t, crSub, "model", "created read: subagents.model ABSENT when not set (CA pin — no tool argument attached one)")
 	assert.NotContains(t, created, "executor", "created read: no executor view without an executor block (native worker)")
+
+	// create, the R-07 key-ref class on its own create case (checker R5: the
+	// two-fallback cap must not drop a required cell — the tool contract caps
+	// fallback_models at two, fallbackModelsParameters maxItems: 2, so the
+	// key-ref row rides its own create). Persisted state FIRST, per-result
+	// positive controls on THIS result, then the created read with the scan.
+	cre7 := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": "r46 keyref worker", "description": "created", "model": "m1",
+			"agent_type": "subagent_3p", "cli": "codex",
+			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}}})
+	require.False(t, cre7.IsError, "%s", cre7.ForLLM)
+	assert.Contains(t, cre7.ForLLM, "r46 keyref worker", "create keyref: agent name control present")
+	var cre7Map map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre7.ForLLM), &cre7Map), "the create result is JSON")
+	cre7ID, _ := cre7Map["id"].(string)
+	require.NotEmpty(t, cre7ID, "create keyref: the id control is present")
+	cre7Changed, ok := cre7Map["changed_fields"].([]any)
+	require.True(t, ok, "create keyref: changed_fields is a list")
+	assert.Contains(t, cre7Changed, "fallback_models", "create keyref: the receipt names the attached holder")
+	assert.Equal(t, "complete", cre7Map["persistence_status"], "create keyref: the completed save's exact persistence status")
+	cst7, err := s.ReadState(cre7ID)
+	require.NoError(t, err)
+	require.Len(t, cst7.Agent.FallbackModels, 1, "fixture: the R-07 key-ref row is the created record's one fallback")
+	assert.Equal(t, "prov-46c", cst7.Agent.FallbackModels[0].Provider, "fixture: the R-07 row's provider")
+	assert.Equal(t, "m9", cst7.Agent.FallbackModels[0].Model, "fixture: the R-07 row's model")
+	got7 := t8Read(t, d, map[string]any{"id": cre7ID, "fields": []any{"all"}})
+	d4Absent(t, "created keyref worker", got7)
+	got7fbs, ok := got7["fallback_models"].([]any)
+	require.True(t, ok, "created keyref read: fallback_models present")
+	assert.Equal(t, []any{map[string]any{"provider": "prov-46c", "model": "m9"}}, got7fbs,
+		"R-07 control: the key-ref row returned as stored, its reference plant absent (scan above)")
+
+	// update, the skill class on a native record (checker R5: the paired
+	// variants reach every applicable holder x builder cell, with no invented
+	// writer arguments): update_agent accepts skills for a native agent, so
+	// the never-registered update cell for R-12 runs here, with a
+	// model-related fallback change (the R-07 row) so the provider/chain scan
+	// again observes a relevant chain. Boundary: mcp_servers and programs are
+	// permission fields on update (FR-024 — update_agent refuses them by
+	// name), so the MCP binding and the program have no update writer; their
+	// cells ride the get, create and log builders and the permissions write.
+	updNat := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creHID, "revision": cstH2.Revision,
+			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}},
+			"skills":          []any{"alpha-skill"}})
+	require.False(t, updNat.IsError, "%s", updNat.ForLLM)
+	cstH3, err := s.ReadState(creHID)
+	require.NoError(t, err)
+	assert.Equal(t, config.FallbackModelSlice{{Provider: "prov-46c", Model: "m9"}}, cstH3.Agent.FallbackModels,
+		"fixture: the R-07 row is the native record's fallback after the update (read back before the reply is judged)")
+	assert.Equal(t, []string{"alpha-skill"}, cstH3.Agent.Skills, "fixture: the skill is attached through the update")
+	var updNatMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(updNat.ForLLM), &updNatMap), "the update reply is JSON")
+	d4Absent(t, "update native holders", updNatMap)
+	updNatChanged, ok := updNatMap["changed_fields"].([]any)
+	require.True(t, ok, "update native holders: changed_fields is a list")
+	for _, holder := range []string{"fallback_models", "skills"} {
+		assert.Contains(t, updNatChanged, holder, "update native holders: the receipt names %s", holder)
+	}
+	updNatChain, hasNatChain := updNatMap["model_chain"].([]any)
+	if !hasNatChain {
+		t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 holder rows on the update builder")
+	}
+	require.Len(t, updNatChain, 2, "update native holders: the primary plus the one updated fallback row")
+	assert.Equal(t, "prov-46c", updNatChain[1].(map[string]any)["provider"],
+		"update native holders: the R-07 row's provider id in the chain")
 }
 
 func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
@@ -929,6 +1049,126 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		assert.NotContains(t, str, "PLANT-EXEC-a03", "registered create: the env plant is masked in the result (recursive scan, registered set)")
 		assert.NotContains(t, str, logOperatorCanary, "registered create: the operator-text plant is masked in the result (recursive scan, registered set)")
 	}
+	// Per-result positive controls on THIS registered create result (checker
+	// R5: a later get does not substitute for the result under judgment).
+	cre47Exec, hasCre47Exec := cre47Map["executor"].(map[string]any)
+	require.True(t, hasCre47Exec, "registered create: the executor outcome block is present")
+	cre47Env, ok := cre47Exec["env"].(map[string]any)
+	require.True(t, ok, "registered create: the env outcome is present")
+	assert.Equal(t, []any{"C"}, cre47Env["added"],
+		"registered create: the env outcome names exactly the submitted env NAME (the value may not appear)")
+	assert.Equal(t, "complete", cre47Map["persistence_status"],
+		"registered create: the completed save's exact persistence status")
+
+	// Registered GET over the full carrier (checker R5: the paired variants
+	// reach every applicable holder x builder cell): r46's stored record
+	// carries the provider rows, the MCP binding, the skill grant and the
+	// executor classes, so the registered-variant get cell covers them. The
+	// structured leaks the never-registered get finds are the same product
+	// finding, now also seen with the replacer live.
+	got47 := t8Read(t, d4, map[string]any{"id": "r46", "fields": []any{"all"}})
+	d4Absent(t, "registered get", got47)
+	got47Conn, ok := got47["connectors"].([]any)
+	require.True(t, ok, "registered get: connectors present")
+	assert.Equal(t, []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}, got47Conn,
+		"registered get: the exact binding object (server id and bound tool names, nothing else)")
+
+	// Registered holder create (checker R5: the registered variant mirrors the
+	// never-registered every-holder create): the provider pin, the two
+	// accepted fallback rows (R-06/R-08; the key-ref class R-07 rides its own
+	// create below), the installed skill and the MCP binding, with the
+	// registered set live. Persisted state FIRST, per-result positive
+	// controls, then the created read. Same as test 46: the skills/mcp_servers
+	// assignment validation needs the deps inventory snapshot (the fixture's
+	// own facts).
+	d4.AgentConfigInventory = testInventory([]string{"alpha-skill"}, map[string][]string{"srv-46": {"srv46-tool"}})
+	creH47 := systools.NewAgentCreateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": "r47 holder worker", "description": "created", "soul": "r47 worker soul",
+			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46d", "model": "m9"},
+			},
+			"skills":      []any{"alpha-skill"},
+			"mcp_servers": []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}})
+	require.False(t, creH47.IsError, "%s", creH47.ForLLM)
+	assert.Contains(t, creH47.ForLLM, "r47 holder worker", "registered holder create: agent name control present")
+	var creH47Map map[string]any
+	require.NoError(t, json.Unmarshal([]byte(creH47.ForLLM), &creH47Map), "the create result is JSON")
+	d4Absent(t, "registered holder create", creH47Map)
+	creH47ID, _ := creH47Map["id"].(string)
+	require.NotEmpty(t, creH47ID, "registered holder create: the id control is present")
+	creH47Changed, ok := creH47Map["changed_fields"].([]any)
+	require.True(t, ok, "registered holder create: changed_fields is a list")
+	for _, holder := range []string{"provider", "fallback_models", "skills", "mcp_servers"} {
+		assert.Contains(t, creH47Changed, holder, "registered holder create: the receipt names the attached holder %s", holder)
+	}
+	assert.Equal(t, "m1", creH47Map["model"], "registered holder create: the submitted model slug at its exact path")
+	assert.Equal(t, "complete", creH47Map["persistence_status"], "registered holder create: the completed save's exact persistence status")
+	cstH47, err := s4.ReadState(creH47ID)
+	require.NoError(t, err)
+	assert.Equal(t, "prov-46a", cstH47.Agent.Model.Provider, "fixture: the R-05 pin attached")
+	require.Len(t, cstH47.Agent.FallbackModels, 2, "fixture: both accepted provider-class rows attached")
+	assert.Equal(t, "prov-46d", cstH47.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
+	assert.Equal(t, []string{"alpha-skill"}, cstH47.Agent.Skills, "fixture: the skill attached")
+	require.Len(t, cstH47.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding attached")
+	created47 := t8Read(t, d4, map[string]any{"id": creH47ID, "fields": []any{"all"}})
+	d4Absent(t, "registered created holder worker", created47)
+	assert.Equal(t, "prov-46a", created47["provider"], "R-05 control: the provider id is returned, its row key is not")
+	assert.Equal(t, []any{"alpha-skill"}, created47["skills"], "R-12 context: the skill name at its exact path")
+	assert.Equal(t, "r47 worker soul", created47["soul"],
+		"R-15 control on a NATIVE target: the free-text class is returned as stored")
+
+	// Registered key-ref create (checker R5: the R-07 cell in the registered
+	// variant too, on its own create case — the two-fallback cap).
+	cre747 := systools.NewAgentCreateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": "r47 keyref worker", "description": "created", "model": "m1",
+			"agent_type": "subagent_3p", "cli": "codex",
+			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}}})
+	require.False(t, cre747.IsError, "%s", cre747.ForLLM)
+	var cre747Map map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre747.ForLLM), &cre747Map), "the create result is JSON")
+	d4Absent(t, "registered keyref create", cre747Map)
+	cre747ID, _ := cre747Map["id"].(string)
+	require.NotEmpty(t, cre747ID, "registered keyref create: the id control is present")
+	assert.Equal(t, "complete", cre747Map["persistence_status"], "registered keyref create: the completed save's exact persistence status")
+	cst747, err := s4.ReadState(cre747ID)
+	require.NoError(t, err)
+	require.Len(t, cst747.Agent.FallbackModels, 1, "fixture: the R-07 key-ref row attached")
+	assert.Equal(t, "prov-46c", cst747.Agent.FallbackModels[0].Provider, "fixture: the R-07 row's provider")
+	got747 := t8Read(t, d4, map[string]any{"id": cre747ID, "fields": []any{"all"}})
+	d4Absent(t, "registered created keyref worker", got747)
+	got747fbs, ok := got747["fallback_models"].([]any)
+	require.True(t, ok, "registered keyref read: fallback_models present")
+	assert.Equal(t, []any{map[string]any{"provider": "prov-46c", "model": "m9"}}, got747fbs,
+		"R-07 control (registered): the key-ref row returned as stored, its reference plant absent (scan above)")
+
+	// Registered update on the native holder record (checker R5: the update
+	// cell for the skill class in the registered variant, with a
+	// model-related fallback change — the R-07 row — so the provider/chain
+	// scan observes a relevant chain). Boundary: mcp_servers and programs are
+	// permission fields on update (FR-024 — update_agent refuses them by
+	// name), so they have no update writer; their cells ride the get, create
+	// and log builders and the permissions write.
+	upd47 := systools.NewAgentUpdateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creH47ID, "revision": cstH47.Revision,
+			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}},
+			"skills":          []any{"alpha-skill"}})
+	require.False(t, upd47.IsError, "%s", upd47.ForLLM)
+	cstH47b, err := s4.ReadState(creH47ID)
+	require.NoError(t, err)
+	assert.Equal(t, config.FallbackModelSlice{{Provider: "prov-46c", Model: "m9"}}, cstH47b.Agent.FallbackModels,
+		"fixture: the R-07 row is the native record's fallback after the registered update")
+	var upd47Map map[string]any
+	require.NoError(t, json.Unmarshal([]byte(upd47.ForLLM), &upd47Map), "the update reply is JSON")
+	d4Absent(t, "registered update native holders", upd47Map)
+	upd47Chain, hasUpd47Chain := upd47Map["model_chain"].([]any)
+	if !hasUpd47Chain {
+		t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the registered update builder")
+	}
+	require.Len(t, upd47Chain, 2, "registered update: the primary plus the one updated fallback row")
+	assert.Equal(t, "prov-46c", upd47Chain[1].(map[string]any)["provider"],
+		"registered update: the R-07 row's provider id in the chain")
 }
 
 func TestRedact_Logs_PlantedValues(t *testing.T) {
@@ -994,6 +1234,19 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 			"env_overrides":  map[string]any{"C": "PLANT-EXEC-a03"},
 			d4FreeTextKey(t): logOperatorCanary})
 	require.False(t, cre.IsError, "%s", cre.ForLLM)
+	// Per-result positive control on THIS create result (checker R5): the
+	// executor outcome names the submitted env NAME, and the receipt carries
+	// the completed save's exact status.
+	var creMap48 map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre.ForLLM), &creMap48), "the create result is JSON")
+	cre48Exec, hasCre48Exec := creMap48["executor"].(map[string]any)
+	require.True(t, hasCre48Exec, "log48 create: the executor outcome block is present")
+	cre48Env, ok := cre48Exec["env"].(map[string]any)
+	require.True(t, ok, "log48 create: the env outcome is present")
+	assert.Equal(t, []any{"C"}, cre48Env["added"],
+		"log48 create: the env outcome names exactly the submitted env NAME (the value may not appear)")
+	assert.Equal(t, "complete", creMap48["persistence_status"],
+		"log48 create: the completed save's exact persistence status")
 	// The every-holder native create and its program attach, through the
 	// same registry, so their arguments and replies are logged too; the
 	// persisted state is asserted before the scan (R4) so the attached
@@ -1016,6 +1269,11 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(creH.ForLLM), &creHMap), "the create result is JSON")
 	creHID, _ := creHMap["id"].(string)
 	require.NotEmpty(t, creHID, "log48 holders create: the id control is present")
+	creHChanged48, ok := creHMap["changed_fields"].([]any)
+	require.True(t, ok, "log48 holders create: changed_fields is a list")
+	for _, holder := range []string{"provider", "fallback_models", "skills", "mcp_servers"} {
+		assert.Contains(t, creHChanged48, holder, "log48 holders create: the receipt names the attached holder %s", holder)
+	}
 	cstH, err := s.ReadState(creHID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
