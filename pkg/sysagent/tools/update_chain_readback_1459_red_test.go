@@ -279,15 +279,26 @@ func TestUpdateAgent_ReadBackFailure_Partial(t *testing.T) {
 	require.NoError(t, err, "fixture read-back: the saved state is readable after the failed read-back")
 	assert.Equal(t, final.Revision, rev, "the envelope revision is exactly the saved r2 (the store's current revision)")
 	require.NotEqual(t, r1, rev, "the revision is the saved r2, not the request's r1")
-	assert.Len(t, final.Agent.FallbackModels, 2, "the model change itself is durable: the new fallback pair is stored")
+	// Exact fallback pairs (checker R7: never a bare Len — the submitted
+	// pair, from d3rbUpdate's arguments, is the oracle).
+	assert.Equal(t, config.FallbackModelSlice{
+		{Provider: "openai", Model: d3rbM2},
+		{Provider: "openrouter", Model: d3rbM3},
+	}, final.Agent.FallbackModels, "the model change itself is durable: exactly the submitted fallback pair is stored")
 	assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
 		"the envelope carries the exact persistence status of the completed save")
-	assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status")
+	// Exact activation (checker R7): the fixture wires neither live-reload
+	// func, so publishAgentActivation returns ActivationNotAttempted
+	// ("not_attempted", pkg/agentstore/state.go) — never just "nonempty".
+	assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+		"the envelope carries the exact activation status")
 	changed, ok := m["changed_fields"].([]any)
 	require.True(t, ok, "changed_fields is a list")
 	assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the changed field")
-	assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
-		"FR-030: a failure after a side effect is never 'failed: nothing saved'")
+	// The explicit partial outcome (checker R7): not merely "not the
+	// nothing-saved sentinel" — the exact FR-030 partial value.
+	assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
+		"FR-030: the explicit partial outcome for a saved change whose verification failed — never 'failed: nothing saved'")
 	assert.NotEmpty(t, m["missing_parts"], "the envelope names what was not verified (BDD-12)")
 }
 
@@ -308,6 +319,17 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 	assert.Equal(t, 1, hits(), "hook-hit control: exactly one chain read-back attempt, so this failure is the injected one")
 	assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
 		"the explicit partial outcome for a saved change whose verification failed")
+	// Every structured envelope key's exact value (checker R7: test 43 pins
+	// id, persistence, activation and changed fields, not only their
+	// presence). Activation oracle: the fixture wires no live-reload func, so
+	// publishAgentActivation returns ActivationNotAttempted ("not_attempted").
+	assert.Equal(t, "d3worker", m["id"], "the envelope carries the saved id's exact value")
+	assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+		"the envelope carries the exact persistence status of the completed save")
+	assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+		"the envelope carries the exact activation status")
+	assert.Equal(t, []any{"fallback_models"}, m["changed_fields"],
+		"changed_fields names exactly the changed field")
 	assert.Contains(t, m["reason"], "chain read-back unavailable",
 		"fixture-read-failure control: the reason is the injected read failure, not some other error")
 	missing, ok := m["missing_parts"].([]any)
@@ -360,7 +382,12 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		rev, _ := m["revision"].(string)
 		require.NotEmpty(t, rev, "the saved revision is reported")
 		assert.Equal(t, captured.Revision, rev, "the envelope revision is exactly the captured saved r2")
-		assert.Len(t, captured.Agent.FallbackModels, 2, "the update's own write is durable in the captured saved state")
+		// Exact fallback pairs on the captured saved state (checker R7:
+		// never a bare Len — d3rbUpdate's submitted pair is the oracle).
+		assert.Equal(t, config.FallbackModelSlice{
+			{Provider: "openai", Model: d3rbM2},
+			{Provider: "openrouter", Model: d3rbM3},
+		}, captured.Agent.FallbackModels, "the update's own write is durable in the captured saved state: exactly the submitted pair")
 		// The read-back saw the COMPETING version: the hook's read ran after
 		// the competing write, so a correct saved-versus-read-back comparison
 		// cannot see "no mismatch".
@@ -373,16 +400,25 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		// Exact statuses and durable changed values (checker held-test row).
 		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
 			"the save completed, so the exact persistence status")
-		assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status (BDD-22)")
+		// Exact activation (checker R7): no live-reload func is wired in the
+		// fixture, so publishAgentActivation returns ActivationNotAttempted
+		// ("not_attempted") — never just "nonempty".
+		assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+			"the envelope carries the exact activation status (BDD-22)")
 		changed, ok := m["changed_fields"].([]any)
 		require.True(t, ok, "changed_fields is a list")
 		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
-		assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
-			"FR-030: never 'failed: nothing saved' after a completed save")
+		// The explicit partial outcome (checker R7): the exact FR-030 partial
+		// value, not merely "not the nothing-saved sentinel".
+		assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
+			"FR-030: the explicit partial outcome after a completed save — never 'failed: nothing saved'")
 		final, err := s.ReadState("d3worker")
 		require.NoError(t, err, "fixture read-back: the final state is readable")
-		assert.Len(t, final.Agent.FallbackModels, 2,
-			"the update's fallbacks stay durable alongside the competing change")
+		assert.Equal(t, config.FallbackModelSlice{
+			{Provider: "openai", Model: d3rbM2},
+			{Provider: "openrouter", Model: d3rbM3},
+		}, final.Agent.FallbackModels,
+			"the update's fallbacks stay durable alongside the competing change: exactly the submitted pair")
 		assert.Equal(t, "competing change between save and read-back", final.Agent.Description,
 			"the store's final state carries the competing change")
 		// The final-store revision observation (checker N1: this predicate was
@@ -451,11 +487,17 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		require.NotEqual(t, r1, rev, "the envelope revision is the saved r2")
 		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
 			"the save completed, so the exact persistence status")
-		assert.NotEmpty(t, m["activation_status"], "the envelope carries the actual activation status (BDD-22)")
+		// Exact activation (checker R7): no live-reload func is wired in the
+		// fixture, so publishAgentActivation returns ActivationNotAttempted
+		// ("not_attempted") — never just "nonempty".
+		assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+			"the envelope carries the exact activation status (BDD-22)")
 		changed, ok := m["changed_fields"].([]any)
 		require.True(t, ok, "changed_fields is a list")
 		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
-		assert.NotEqual(t, tools.OutcomeFailedNothingSaved, m["outcome"],
-			"FR-030: never 'failed: nothing saved' after a completed save")
+		// The explicit partial outcome (checker R7): the exact FR-030 partial
+		// value, not merely "not the nothing-saved sentinel".
+		assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
+			"FR-030: the explicit partial outcome after a completed save — never 'failed: nothing saved'")
 	})
 }
