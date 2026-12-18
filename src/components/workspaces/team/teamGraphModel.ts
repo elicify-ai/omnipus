@@ -240,20 +240,100 @@ export function roleLabel(agent: Agent | undefined): string {
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
+// Gaps of the dagre layout below; the wrapped rows reuse them so both
+// arrangements read alike.
+const LAYOUT_NODE_GAP = 64
+const LAYOUT_RANK_GAP = 96
+const LAYOUT_MARGIN = 24
+
+/** One node as the layout sees it: its id and, for the #2061 wrap, its kind. */
+export interface TeamLayoutNode { // not-wire-format: layout input, UI only
+  id: string
+  /** Workers go in the rows below the agents you chat with (#2061 wrap). */
+  isWorker?: boolean
+}
+
 /**
  * Deterministic top-down dagre layout. Positions are NOT persisted in the
  * contract, so they are recomputed every load (and then preserved across drags
  * by the canvas). Roots (no in-edges) settle at the top.
+ *
+ * #2061 layout wrap (spec team-list-2063, US-9 AS-9, FR-035, CA-4): when
+ * `maxWidth` is given and the top-down picture is wider than it, the nodes are
+ * arranged instead in rows no wider than `maxWidth` — every node that is not a
+ * worker (agents you chat with, a deleted member, the Verifier, Omnipus) in the
+ * rows above, the workers in the rows below, each group in the top-down
+ * picture's reading order. Lines are drawn between the same nodes either way;
+ * only positions change. A picture that already fits, or no `maxWidth`, keeps
+ * the top-down positions exactly. When not even one node fits `maxWidth`, the
+ * rows hold one node each.
  */
 export function layoutTeamGraph(
-  nodes: { id: string }[],
+  nodes: TeamLayoutNode[],
   edges: { from: string; to: string }[],
-  opts: { nodeWidth?: number; nodeHeight?: number } = {},
+  opts: { nodeWidth?: number; nodeHeight?: number; maxWidth?: number } = {},
 ): Record<string, { x: number; y: number }> {
   const nodeWidth = opts.nodeWidth ?? 220
   const nodeHeight = opts.nodeHeight ?? 92
+  const topDown = layoutTopDown(nodes, edges, nodeWidth, nodeHeight)
+  const { maxWidth } = opts
+  if (maxWidth === undefined || nodes.length === 0) return topDown
+  if (pictureWidth(nodes, topDown, nodeWidth) <= maxWidth) return topDown
+  return layoutInRows(nodes, topDown, nodeWidth, nodeHeight, maxWidth)
+}
+
+function pictureWidth(
+  nodes: TeamLayoutNode[],
+  positions: Record<string, { x: number; y: number }>,
+  nodeWidth: number,
+): number {
+  const xs = nodes.map((n) => positions[n.id].x)
+  return Math.max(...xs) + nodeWidth - Math.min(...xs)
+}
+
+/** The #2061 wrap: rows of at most `columns` nodes, non-workers first. */
+function layoutInRows(
+  nodes: TeamLayoutNode[],
+  topDown: Record<string, { x: number; y: number }>,
+  nodeWidth: number,
+  nodeHeight: number,
+  maxWidth: number,
+): Record<string, { x: number; y: number }> {
+  const columns = Math.max(1, Math.floor((maxWidth + LAYOUT_NODE_GAP) / (nodeWidth + LAYOUT_NODE_GAP)))
+  const readingOrder = (a: TeamLayoutNode, b: TeamLayoutNode) =>
+    topDown[a.id].y - topDown[b.id].y || topDown[a.id].x - topDown[b.id].x
+  const groups = [
+    nodes.filter((n) => !n.isWorker).sort(readingOrder),
+    nodes.filter((n) => n.isWorker).sort(readingOrder),
+  ]
+  const positions: Record<string, { x: number; y: number }> = {}
+  let y = LAYOUT_MARGIN
+  for (const group of groups) {
+    if (group.length === 0) continue
+    group.forEach((node, index) => {
+      const column = index % columns
+      const row = Math.floor(index / columns)
+      positions[node.id] = {
+        x: LAYOUT_MARGIN + column * (nodeWidth + LAYOUT_NODE_GAP),
+        y: y + row * (nodeHeight + LAYOUT_NODE_GAP),
+      }
+    })
+    const rows = Math.ceil(group.length / columns)
+    // The gap between the two groups is the top-down rank gap, so the
+    // workers read as a level below the agents you chat with.
+    y += rows * (nodeHeight + LAYOUT_NODE_GAP) - LAYOUT_NODE_GAP + LAYOUT_RANK_GAP
+  }
+  return positions
+}
+
+function layoutTopDown(
+  nodes: TeamLayoutNode[],
+  edges: { from: string; to: string }[],
+  nodeWidth: number,
+  nodeHeight: number,
+): Record<string, { x: number; y: number }> {
   const g = new dagre.graphlib.Graph()
-  g.setGraph({ rankdir: 'TB', nodesep: 64, ranksep: 96, marginx: 24, marginy: 24 })
+  g.setGraph({ rankdir: 'TB', nodesep: LAYOUT_NODE_GAP, ranksep: LAYOUT_RANK_GAP, marginx: LAYOUT_MARGIN, marginy: LAYOUT_MARGIN })
   g.setDefaultEdgeLabel(() => ({}))
 
   for (const n of nodes) g.setNode(n.id, { width: nodeWidth, height: nodeHeight })
@@ -313,6 +393,8 @@ function implicitSystemNodes(
 export function buildTeamGraphModel(
   state: TeamEditState,
   agents: Agent[],
+  /** `maxWidth`: the #2061 layout wrap's width budget (see `layoutTeamGraph`). */
+  layoutOpts: { maxWidth?: number } = {},
 ): TeamGraphModel {
   const byId = new Map(agents.map((a) => [a.id, a]))
 
@@ -362,7 +444,7 @@ export function buildTeamGraphModel(
     unknownEndpoint: !byId.has(e.from) || !byId.has(e.to),
   }))
 
-  const positions = layoutTeamGraph(allNodes, edges)
+  const positions = layoutTeamGraph(allNodes, edges, { maxWidth: layoutOpts.maxWidth })
   const nodes = allNodes
     .map((n) => ({ ...n, position: positions[n.id] ?? n.position }))
     // Tab order must follow the VISUAL (top-down) layout, not the member/edge

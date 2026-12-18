@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -12,7 +13,9 @@ import {
   getBezierPath,
   applyNodeChanges,
   useConnection,
+  useNodesInitialized,
   useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type Connection,
@@ -48,6 +51,7 @@ import {
   type TeamNodeModel,
   type TeamEditState,
 } from './teamGraphModel'
+import { isTeamFilterActive, isTeamListMember, teamMemberMatches, type TeamMemberFilter } from './TeamListView'
 
 // ── Node / edge data carried into React Flow ─────────────────────────────────
 interface AgentNodeData extends Record<string, unknown> {
@@ -113,6 +117,77 @@ function useTeamGraphCanvasContext(): TeamGraphCanvasContextValue {
   return ctx
 }
 
+// ── #2063 US-7: search and Kind fade the members that do not match ───────────
+// The ids of the faded nodes, threaded via context like the canvas-global
+// state above, so a keystroke in the search never rebuilds the React Flow
+// node objects (positions, drags and the delegation lines are untouched —
+// FR-020: a filter never hides, removes or moves a node).
+const TeamGraphFadedContext = createContext<ReadonlySet<string>>(new Set())
+
+/** Spoken after the node's name while it is faded (FR-024). */
+const FADED_NODE_DESCRIPTION = 'does not match the filters'
+
+/**
+ * The fade of one node. A faded node shows at full strength while it holds
+ * keyboard focus (on itself or one of its actions) or the pointer is over it,
+ * so its text keeps full contrast whenever a person works with it (FR-023,
+ * Ambiguity 14). The fade is an inline style — a node style, nothing else
+ * changes. The focus/pointer updates are flushed at once (flushSync): the
+ * node must be legible the moment focus lands on it, not one frame later.
+ */
+function useNodeFade(id: string) {
+  const faded = useContext(TeamGraphFadedContext).has(id)
+  const [focused, setFocused] = useState(false)
+  const [pointerOver, setPointerOver] = useState(false)
+  const descriptionId = useId()
+  const lit = focused || pointerOver
+  // #2063 hands-on F-1: native listeners on the node's own element, not React
+  // props. React sends enter/leave and focus events along the React tree, and
+  // the Delegate… menu is a portal inside that tree, so moving into the menu
+  // fired no leave — and once a choice removed the menu under the pointer, no
+  // leave ever came and the node stayed at full strength. The browser's own
+  // events follow the page, where the menu is outside the node.
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!element) return undefined
+    // Hover is a mouse state; a touch has no hover to light the node. Built on
+    // mouseover/mouseout (what the browser fires on every move between
+    // elements): the pointer is over the node until it moves to an element
+    // outside the node's own page subtree.
+    const onMouseOver = () => flushSync(() => setPointerOver(true))
+    const onMouseOut = (event: MouseEvent) => {
+      if (element.contains(event.relatedTarget as globalThis.Node | null)) return
+      flushSync(() => setPointerOver(false))
+    }
+    const onFocusIn = () => flushSync(() => setFocused(true))
+    const onFocusOut = (event: FocusEvent) => {
+      if (element.contains(event.relatedTarget as globalThis.Node | null)) return
+      flushSync(() => setFocused(false))
+    }
+    element.addEventListener('mouseover', onMouseOver)
+    element.addEventListener('mouseout', onMouseOut)
+    element.addEventListener('focusin', onFocusIn)
+    element.addEventListener('focusout', onFocusOut)
+    return () => {
+      element.removeEventListener('mouseover', onMouseOver)
+      element.removeEventListener('mouseout', onMouseOut)
+      element.removeEventListener('focusin', onFocusIn)
+      element.removeEventListener('focusout', onFocusOut)
+    }
+  }, [element])
+  return {
+    faded,
+    descriptionId,
+    /** True while the node shows faded (not focused, no pointer over it). */
+    dimmed: faded && !lit,
+    handlers: { ref: setElement },
+  }
+}
+
+// Fade changes last at most 150 ms and are instant under reduced motion (FR-025).
+const NODE_FADE_TRANSITION =
+  'transition-[color,background-color,border-color,opacity] duration-150 motion-reduce:transition-none'
+
 // Full-node-sized TARGET handle. Fills the node body so the ENTIRE shape is the
 // DROP hit-area for COMPLETING a connection (the React Flow target-only
 // easy-connect recipe). Invisible, and pointer-events are gated by the caller on
@@ -125,6 +200,10 @@ const FULL_TARGET_HANDLE_CLASS =
 function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
   const { model } = data
   const { allNodes, editState, workerIds, onDelegate } = useTeamGraphCanvasContext()
+  const fade = useNodeFade(model.id)
+  const fadedDescription = fade.faded ? (
+    <span id={fade.descriptionId} className="sr-only">{FADED_NODE_DESCRIPTION}</span>
+  ) : null
 
   const connection = useConnection()
   const isTarget = !!connection.inProgress && connection.fromNode?.id !== id
@@ -145,8 +224,13 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
       <div
         data-testid={`team-node-${model.id}`}
         data-ghost="true"
+        data-faded={fade.faded ? 'true' : undefined}
+        // The wireframe's faded-node opacity (tNode `opacity:.35`; spec band 0.30–0.50).
+        style={fade.dimmed ? { opacity: 0.35 } : undefined}
+        {...fade.handlers}
         className={cn(
-          'group relative w-[220px] rounded-xl border border-dashed border-[var(--color-warning)]/60 bg-[var(--color-warning)]/5 px-[var(--space-2-5)] py-[var(--space-2)] shadow-sm transition-colors',
+          'group relative w-[220px] rounded-xl border border-dashed border-[var(--color-warning)]/60 bg-[var(--color-warning)]/5 px-[var(--space-2-5)] py-[var(--space-2)] shadow-sm',
+          NODE_FADE_TRANSITION,
           isTarget && 'border-solid ring-2 ring-[var(--color-warning)]/70',
         )}
         title={`${model.id} no longer exists — its delegation edge is dangling. Click the edge to delete it, or remove this node.`}
@@ -175,6 +259,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
             <span className="mt-[var(--space-0-5)] block text-[length:var(--type-caption-size)] font-medium uppercase tracking-wide text-[var(--color-warning)]/80">
               deleted — dangling edge
             </span>
+            {fadedDescription}
           </div>
           <IconButton
             aria-label={`Remove ${model.id} from team`}
@@ -235,14 +320,25 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
     <div
       data-testid={`team-node-${model.id}`}
       data-can-source={canBeSource ? 'true' : 'false'}
+      data-faded={fade.faded ? 'true' : undefined}
       role={data.onOpenAgent ? 'button' : undefined}
       tabIndex={data.onOpenAgent ? 0 : undefined}
+      // FR-024: the node's name, then — only while faded — "does not match
+      // the filters".
+      aria-label={data.onOpenAgent ? model.name : undefined}
+      aria-describedby={fade.faded ? fade.descriptionId : undefined}
+      // The wireframe's faded-node opacity (tNode `opacity:.35`; spec band 0.30–0.50).
+      style={fade.dimmed ? { opacity: 0.35 } : undefined}
+      {...fade.handlers}
       onClick={
         data.onOpenAgent
           ? (e) => {
               // Skip clicks that landed on a connection Handle or an action
               // button — those have their own behaviour.
               const t = e.target as HTMLElement
+              // #2063 hands-on O-4: the Delegate… menu is a portal; its clicks
+              // reach this node through the React tree but are not the node's.
+              if (!e.currentTarget.contains(t)) return
               if (t.closest('[data-handleid]') || t.closest('[data-node-action]')) return
               data.onOpenAgent?.(id)
             }
@@ -258,6 +354,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
               // activation and opens the agent's edit panel instead of
               // running the action the user actually focused (e.g. Remove).
               const t = e.target as HTMLElement
+              if (!e.currentTarget.contains(t)) return
               if (t.closest('[data-handleid]') || t.closest('[data-node-action]')) return
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
@@ -267,7 +364,8 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
           : undefined
       }
       className={cn(
-        'group relative w-[220px] cursor-grab rounded-xl border bg-[var(--color-surface-1)] px-[var(--space-2-5)] py-[var(--space-2)] shadow-sm transition-colors active:cursor-grabbing',
+        'group relative w-[220px] cursor-grab rounded-xl border bg-[var(--color-surface-1)] px-[var(--space-2-5)] py-[var(--space-2)] shadow-sm active:cursor-grabbing',
+        NODE_FADE_TRANSITION,
         'border-[var(--color-border)] hover:border-[var(--color-accent)]/50',
         isTarget && 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/70',
       )}
@@ -347,6 +445,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
             <span className="truncate text-[length:var(--type-caption-size)] font-medium text-[var(--color-muted)]">
               {model.role}
             </span>
+            {fadedDescription}
             {model.isWorker && (
               <span
                 className="inline-flex items-center gap-[var(--space-0-5)] rounded border border-[var(--color-info)]/40 bg-[var(--color-info)]/10 px-[var(--space-1)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-medium uppercase tracking-wide text-[var(--color-info)]"
@@ -475,6 +574,62 @@ export interface WorkspaceTeamGraphProps {
   onRejectConnection: (reason: string) => void
   /** Click a non-ghost node → open the global agent's edit slide-over. */
   onOpenAgent?: (agentId: string) => void
+  /**
+   * #2063 US-7: the Team panel's shared search and Kind. While either is
+   * active, every team-list member node that does not match is faded; the
+   * Verifier and Omnipus's own node never are. Undefined = no filter.
+   */
+  filter?: TeamMemberFilter
+}
+
+// #2061 (spec team-list-2063 US-9, FR-030): the Team graph opens at a
+// readable zoom — the task graph's own legibility floor (GraphView's
+// GRAPH_FIT_VIEW_OPTIONS minZoom 0.8) — and at most 110 %. Fit (pill, key 0)
+// still reaches the whole graph below the floor: useZoomableCanvasPill's Fit
+// overrides minZoom with the true fit.
+export const TEAM_GRAPH_FIT_VIEW_OPTIONS = { padding: 0.25, maxZoom: 1.1, minZoom: 0.8 } as const
+
+/**
+ * The #2061 layout wrap's width budget for a canvas `canvasWidth` px wide: the
+ * widest picture that still fits the canvas at the opening floor, padding
+ * included (React Flow's fit leaves canvasWidth / (1 + padding) for content).
+ * Undefined while the width is unknown — then no wrap.
+ */
+export function teamGraphLayoutWidth(canvasWidth: number): number | undefined {
+  if (!(canvasWidth > 0)) return undefined
+  const { padding, minZoom } = TEAM_GRAPH_FIT_VIEW_OPTIONS
+  return Math.floor(canvasWidth / ((1 + padding) * minZoom))
+}
+
+/** --space-3 = 16 px: the opening view's inset from the canvas's top-left (as GraphView). */
+const OPENING_TOP_LEFT_INSET = 16
+
+// The mini-map at the canvas's bottom-right (#2063 hands-on H10). It shares
+// the bottom edge with the zoom pill, so it takes all the room the pill
+// leaves: canvas width − the pill's measured right edge − an 8 px gap − the
+// mini-map's own right inset, at most React Flow's default 200 × 150 (wide
+// canvases keep today's mini-map), always in that 4 : 3 shape. Both panels
+// sit at React Flow's same panel margin, so the right inset is the pill's
+// measured left inset — measured, never assumed (a rem-based class would
+// change with the root font size).
+const MINIMAP_DEFAULT_WIDTH = 200
+const MINIMAP_ASPECT = 150 / 200
+/** The fixed gap between the zoom pill's right edge and the mini-map, in px. */
+const MINIMAP_PILL_GAP = 8
+/**
+ * The narrowest mini-map that stays usable: three touch targets
+ * (--target-touch-minimum, 44 px) across, so the viewport frame inside it is
+ * still big enough to see and to drag with a finger at the opening zoom. Less
+ * room than this and no mini-map is drawn (drag the canvas or use Fit).
+ */
+const TOUCH_TARGET_MINIMUM = 44
+const MINIMAP_MIN_WIDTH = 3 * TOUCH_TARGET_MINIMUM
+
+/** The mini-map width that fits beside the pill, or 0 when it would be below the minimum. */
+export function teamMinimapWidth(canvasWidth: number, pillRight: number, panelInset: number): number {
+  const room = Math.floor(canvasWidth - pillRight - MINIMAP_PILL_GAP - panelInset)
+  const width = Math.min(MINIMAP_DEFAULT_WIDTH, room)
+  return width >= MINIMAP_MIN_WIDTH ? width : 0
 }
 
 function WorkspaceTeamGraphInner({
@@ -490,8 +645,22 @@ function WorkspaceTeamGraphInner({
   onRemoveMember,
   onRejectConnection,
   onOpenAgent,
+  filter,
 }: WorkspaceTeamGraphProps) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+
+  // US-7 / FR-020–FR-022: the same matching rule as the List (a deleted
+  // member matches by id and is filed as an agent you chat with); nodes that
+  // are not team-list members — the Verifier, Omnipus — are never faded.
+  const fadedIds = useMemo<ReadonlySet<string>>(() => {
+    if (!filter || !isTeamFilterActive(filter)) return new Set()
+    const faded = new Set<string>()
+    for (const node of nodes) {
+      if (node.isImplicit || !isTeamListMember(node.id, node.agent)) continue
+      if (!teamMemberMatches(node.id, node.agent, filter)) faded.add(node.id)
+    }
+    return faded
+  }, [nodes, filter])
 
   useEffect(() => {
     if (selectedEdgeId && !edges.some((e) => e.id === selectedEdgeId)) {
@@ -617,18 +786,76 @@ function WorkspaceTeamGraphInner({
   // recomputed for the current node set and frame — passed straight to
   // `<ReactFlow minZoom>` below so manual zoom-out/wheel/pinch can always
   // reach Fit on an oversized team, not just the pill's own "Fit" action.
-  const { getNodesBounds } = useReactFlow<AgentFlowNode>()
-  const teamFitViewOptions = useMemo(() => ({ padding: 0.25, maxZoom: 1.1 }), [])
-  const pill = useZoomableCanvasPill({ fitViewOptions: teamFitViewOptions })
+  const { getNodesBounds, getNodes, getViewport, setViewport, fitView } = useReactFlow<AgentFlowNode>()
+  const pill = useZoomableCanvasPill({ fitViewOptions: TEAM_GRAPH_FIT_VIEW_OPTIONS })
 
   // Drives the OPENING fit imperatively instead of the declarative `fitView`
   // boolean prop (removed below), which read React Flow's STATIC minZoom
-  // before any per-graph measurement was possible. Unlike GraphView, the
-  // team graph sets no legibility floor of its own (`teamFitViewOptions` has
-  // no `minZoom`) — so per D18's "Opening size" rule an oversized team opens
-  // at its true fitted scale directly (`min(25%, fit)`), same as the media
-  // viewer face, rather than at some intermediate floor.
-  useZoomableCanvasOpeningFit(teamFitViewOptions)
+  // before any per-graph measurement was possible. Since #2061 the team graph
+  // carries the task graph's legibility floor, so an oversized team opens at
+  // 80 % (and is laid out to the canvas width by TeamGraphView) instead of at
+  // its unreadable true fit.
+  useZoomableCanvasOpeningFit(TEAM_GRAPH_FIT_VIEW_OPTIONS)
+  // FR-031 (CA-5): when the floor leaves the picture larger than the canvas,
+  // the opening view starts at its top-left so the first node is whole — the
+  // task graph's frameAtTop rule. Once, after React Flow has measured the
+  // nodes; a picture that fits keeps the centred fit.
+  //
+  // The alignment must come AFTER every opening fit, or a later fit centres
+  // the view again (hands-on #2063 H10: the floored view opened centred with
+  // the first node above the canvas). React Flow queues a fit until the nodes
+  // are measured and runs it later, so this waits until its store has no fit
+  // queued or running, and once more one frame later (the opening-fit hook
+  // may queue its fit in the same commit), before aligning.
+  const flowStore = useStoreApi<AgentFlowNode>()
+  const nodesInitialized = useNodesInitialized()
+  const openingAligned = useRef(false)
+  useEffect(() => {
+    if (!nodesInitialized || openingAligned.current) return
+    let cancelled = false
+    let frameRequest = 0
+    let unsubscribe = () => {}
+    const fitSettled = () => {
+      const state = flowStore.getState()
+      return !state.fitViewQueued && state.fitViewResolver === null && state.width > 0 && state.height > 0
+    }
+    const alignAtTopLeft = () => {
+      openingAligned.current = true
+      const { width, height } = flowStore.getState()
+      const bounds = getNodesBounds(getNodes())
+      const { zoom } = getViewport()
+      if (!contentExceedsFrame({ width: bounds.width * zoom, height: bounds.height * zoom }, { width, height })) return
+      void setViewport({
+        zoom,
+        x: OPENING_TOP_LEFT_INSET - bounds.x * zoom,
+        y: OPENING_TOP_LEFT_INSET - bounds.y * zoom,
+      })
+    }
+    const alignWhenSettled = () => {
+      if (cancelled) return
+      if (!fitSettled()) {
+        unsubscribe = flowStore.subscribe(() => {
+          if (!fitSettled()) return
+          unsubscribe()
+          alignWhenSettled()
+        })
+        return
+      }
+      frameRequest = window.requestAnimationFrame(() => {
+        if (cancelled) return
+        if (fitSettled()) alignAtTopLeft()
+        else alignWhenSettled()
+      })
+    }
+    // Fit first so the alignment reads the floored opening zoom; a failed fit
+    // still aligns at the zoom the view has.
+    fitView(TEAM_GRAPH_FIT_VIEW_OPTIONS).then(alignWhenSettled, alignWhenSettled)
+    return () => {
+      cancelled = true
+      unsubscribe()
+      window.cancelAnimationFrame(frameRequest)
+    }
+  }, [nodesInitialized, flowStore, getNodesBounds, getNodes, getViewport, setViewport, fitView])
   const zoomKeyboard = useZoomableViewKeyboard({
     onZoomIn: pill.onZoomIn,
     onZoomOut: pill.onZoomOut,
@@ -644,18 +871,30 @@ function WorkspaceTeamGraphInner({
     [zoomKeyboard],
   )
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
+  // The zoom pill's right edge inside the canvas (its bottom-left panel).
+  const zoomPanelRef = useRef<HTMLDivElement>(null)
+  const [pillEdges, setPillEdges] = useState({ left: 0, right: 0 })
   useEffect(() => {
     const el = canvasDomRef.current
     if (!el) return undefined
-    const measure = () => setFrameSize({ width: el.clientWidth, height: el.clientHeight })
+    const measure = () => {
+      setFrameSize({ width: el.clientWidth, height: el.clientHeight })
+      const panel = zoomPanelRef.current
+      if (panel) setPillEdges({ left: panel.offsetLeft, right: panel.offsetLeft + panel.offsetWidth })
+    }
     measure()
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(measure)
     observer.observe(el)
+    if (zoomPanelRef.current) observer.observe(zoomPanelRef.current)
     return () => observer.disconnect()
   }, [])
   const contentBounds = getNodesBounds(flowNodes)
+  // #2063 hands-on H10: the mini-map never covers the zoom pill — it is sized
+  // to the room beside it, and left out below its usable minimum.
+  const minimapWidth = frameSize != null ? teamMinimapWidth(frameSize.width, pillEdges.right, pillEdges.left) : 0
   const showMinimap =
+    minimapWidth > 0 &&
     frameSize != null &&
     contentExceedsFrame(
       { width: contentBounds.width * pill.zoom, height: contentBounds.height * pill.zoom },
@@ -716,38 +955,47 @@ function WorkspaceTeamGraphInner({
       onKeyDown={handleCanvasKeyDown}
     >
       <TeamGraphCanvasContext.Provider value={canvasContextValue}>
-        <ReactFlow
-          className="sovereign-flow"
-          nodes={flowNodes}
-          edges={flowEdges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
-          onNodesChange={onNodesChange}
-          onConnect={handleConnect}
-          onConnectEnd={handleConnectEnd}
-          isValidConnection={isValidConnection}
-          onPaneClick={() => setSelectedEdgeId(null)}
-          nodesDraggable
-          nodesConnectable
-          // Audit fix 5c: React Flow's own `.react-flow__node` wrapper gets a
-          // SECOND tabIndex=0 (redundant tab stop) whenever `nodesFocusable` is
-          // true (the default). AgentNode already sets its own tabIndex/role on
-          // the inner content div when it's clickable (`data.onOpenAgent`), so
-          // that inner element stays reachable with this off — this just removes
-          // the duplicate outer stop, without touching drag/connect/select.
-          nodesFocusable={false}
-          elementsSelectable
-          {...zoomableCanvasFlowProps}
-          minZoom={pill.min}
-          proOptions={{ hideAttribution: true }}
-          defaultEdgeOptions={{ type: 'delegation' }}
-          colorMode="dark"
-        >
-          <Panel position="bottom-left">
-            <ZoomPill {...pill} aria-label="Zoom team graph" />
-          </Panel>
-          {showMinimap && <MiniMap pannable zoomable className="!bottom-4 !right-4" />}
-        </ReactFlow>
+        <TeamGraphFadedContext.Provider value={fadedIds}>
+          <ReactFlow
+            className="sovereign-flow"
+            nodes={flowNodes}
+            edges={flowEdges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={onNodesChange}
+            onConnect={handleConnect}
+            onConnectEnd={handleConnectEnd}
+            isValidConnection={isValidConnection}
+            onPaneClick={() => setSelectedEdgeId(null)}
+            nodesDraggable
+            nodesConnectable
+            // Audit fix 5c: React Flow's own `.react-flow__node` wrapper gets a
+            // SECOND tabIndex=0 (redundant tab stop) whenever `nodesFocusable` is
+            // true (the default). AgentNode already sets its own tabIndex/role on
+            // the inner content div when it's clickable (`data.onOpenAgent`), so
+            // that inner element stays reachable with this off — this just removes
+            // the duplicate outer stop, without touching drag/connect/select.
+            nodesFocusable={false}
+            elementsSelectable
+            {...zoomableCanvasFlowProps}
+            minZoom={pill.min}
+            proOptions={{ hideAttribution: true }}
+            defaultEdgeOptions={{ type: 'delegation' }}
+            colorMode="dark"
+          >
+            <Panel ref={zoomPanelRef} position="bottom-left">
+              <ZoomPill {...pill} aria-label="Zoom team graph" />
+            </Panel>
+            {showMinimap && (
+              <MiniMap
+                pannable
+                zoomable
+                // React Flow sizes and scales the mini-map from these two numbers.
+                style={{ width: minimapWidth, height: Math.round(minimapWidth * MINIMAP_ASPECT) }}
+              />
+            )}
+          </ReactFlow>
+        </TeamGraphFadedContext.Provider>
       </TeamGraphCanvasContext.Provider>
     </div>
   )

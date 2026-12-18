@@ -9,9 +9,13 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { WorkspaceTeamGraph } from './WorkspaceTeamGraph'
+import { WorkspaceTeamGraph, type WorkspaceTeamGraphProps } from './WorkspaceTeamGraph'
+// Namespace import so the CA-answer-A rows below can guard on the optional
+// `teamMinimapWidth` export: it ships with the fix branch, not with this
+// tree's release head, and its absence must fail loudly, never at import time.
+import * as teamGraphModule from './WorkspaceTeamGraph'
 import {
   buildTeamGraphModel,
   type TeamEditState,
@@ -73,6 +77,26 @@ vi.mock('./AgentDelegatePicker', () => ({
     )
   },
 }))
+
+// ── #2063 RED additions (lane T): capture the OPENING-FIT options ────────────
+// US-9 / FR-030: the team graph's opening fit must carry the #2061 legibility
+// floor (minZoom 0.8, the task graph's own floor reused) inside its
+// fitViewOptions — the hook then applies the caller's options unmodified
+// (zoomable-view-canvas.tsx, proven there). The hook's argument is the only
+// jsdom-visible oracle for the floor (jsdom has no layout, so the real fitted
+// zoom value is the browser spec's Dataset E tests). Wrapping the hook does
+// not change any behaviour under test here: the pill reads React Flow's own
+// store, not this hook.
+const openingFitCalls = vi.hoisted(() => [] as Array<unknown>)
+vi.mock('@/lib/zoomable-view-canvas', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/zoomable-view-canvas')>()
+  return {
+    ...actual,
+    useZoomableCanvasOpeningFit: (fitViewOptions?: unknown): void => {
+      openingFitCalls.push(fitViewOptions)
+    },
+  }
+})
 
 beforeAll(() => {
   class ResizeObserverStub {
@@ -228,7 +252,16 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
   it('renders the mini-map once the frame is smaller than the content', () => {
     const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
     const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 5 })
+    // D18 (CA 21:16Z, canvas width only). Round-12 correction (lead 21:53Z,
+    // G4): the round-11 comment wrongly assumed a 0×0 pill in jsdom — this
+    // file's beforeAll stubs HTMLElement.prototype.offsetWidth = 800, so the
+    // pill MEASURES 800 px wide and a 400 px canvas leaves room
+    // 400 − 800 − 8 < 0, below the 132 px floor, drawing no mini-map. The
+    // faked canvas width is 1000: room = 1000 − 800 − 8 − 0 = 192 ≥ 132
+    // (pill right edge 800 at the jsdom origin, inset 0). Height stays 5 so
+    // the content still exceeds the frame (contentExceedsFrame is an OR on
+    // width/height) and the drawn side of this test is unchanged.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1000 })
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 5 })
     try {
       const { container } = renderGraph()
@@ -237,6 +270,88 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
       Object.defineProperty(HTMLElement.prototype, 'clientWidth', prevWidth)
       Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
     }
+  })
+
+  it('FR-032a: below the floor (room 131 < 132) no mini-map is drawn even when the content exceeds the frame; at the floor (room 132) it is drawn', () => {
+    // FR-032a spec values, oracle-independent: room = canvas − pillRight − 8
+    // − inset, and the mini-map is drawn only at room ≥ 132 — the floor is
+    // inclusive, below it none is drawn EVEN THOUGH the content exceeds the
+    // frame. This file's stubs fix the other two inputs: the zoom panel
+    // measures offsetWidth 800 at the jsdom origin (offsetLeft 0), so
+    // pillRight = 800 and inset = 0 — a canvas of 939 gives room 131 (one
+    // below the floor) and 940 gives room 132 (exactly at it). The height
+    // fake keeps the stub-measured content (220 × 516: every element's
+    // getBoundingClientRect is stubbed 220 × 92; the mia → jim → planner
+    // chain lays out one node per rank, so height = 24 + 92 + 96 + 92 + 96
+    // + 92 + 24) bigger than the frame on the height axis, so the content
+    // condition alone is satisfied and ONLY the floor can keep the mini-map
+    // hidden — a render gate that ignores the room floor (e.g. the R5
+    // auditor's surviving mutant M4, `minimapWidth > 0 &&` → `true &&`)
+    // draws below the floor and fails the first assertion. The at-floor
+    // render is the control: it proves this setup can see the mini-map when
+    // the floor allows it.
+    const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
+    const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
+    try {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 939 })
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 5 })
+      const belowFloor = renderGraph()
+      expect(belowFloor.container.querySelector('.react-flow__minimap')).toBeNull()
+      belowFloor.unmount()
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 940 })
+      const atFloor = renderGraph()
+      expect(atFloor.container.querySelector('.react-flow__minimap')).not.toBeNull()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', prevWidth)
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
+    }
+  })
+})
+
+// ── teamMinimapWidth — the FR-032a width decision as a pure function ──────
+// CA answer A (#cross-team 1583238058726269132) moves the exact 132 px floor
+// to unit level: the fix branch exports
+// `teamMinimapWidth(canvasWidth, pillRight, panelInset)` from
+// WorkspaceTeamGraph.tsx, and these rows pin the spec's decision values —
+// room 131 → none drawn, room 132 → drawn at the room width, room 250 →
+// capped at 200. The inputs are computed here from the spec's FR-032a
+// formula (room = canvas − pillRight − 8 − inset) with fixed pill/inset
+// stand-in numbers, and every expected value comes from the spec, never
+// from the component. The export does not exist at the release head this
+// tree is on — until it ships, these rows fail loudly (BLOCKED), per the
+// missing-implementation rule (never a silent skip).
+describe('WorkspaceTeamGraph — teamMinimapWidth decides the FR-032a mini-map width (CA answer A)', () => {
+  const PILL_RIGHT = 100 // stand-in for the pill's right edge on the canvas
+  const PANEL_INSET = 12 // stand-in for the pill's left inset
+  // FR-032a solved for the canvas width: room = canvas − pillRight − 8 − inset
+  const canvasForRoom = (room: number) => room + PILL_RIGHT + 8 + PANEL_INSET
+
+  const widthFor = (canvasWidth: number): number => {
+    const fn = (teamGraphModule as {
+      teamMinimapWidth?: (canvasWidth: number, pillRight: number, panelInset: number) => number
+    }).teamMinimapWidth
+    expect(
+      fn,
+      'BLOCKED: WorkspaceTeamGraph does not export teamMinimapWidth(canvasWidth, pillRight, panelInset) — required by CA answer A',
+    ).toBeTypeOf('function')
+    return fn!(canvasWidth, PILL_RIGHT, PANEL_INSET)
+  }
+
+  it('at the 132 px floor: room 131 draws none, room 132 draws at the room width', () => {
+    const below = canvasForRoom(131)
+    const at = canvasForRoom(132)
+    // Pin the formula itself so a mistyped stand-in constant cannot smuggle
+    // a wrong canvas width past the expectations below.
+    expect(below).toBe(251)
+    expect(at).toBe(252)
+    expect(widthFor(below), 'spec FR-032a: below the 132 px floor nothing is drawn').toBe(0)
+    expect(widthFor(at), 'spec FR-032a: at the floor the drawn width IS the room').toBe(132)
+  })
+
+  it('at room 250 the width is capped at 200', () => {
+    const canvas = canvasForRoom(250)
+    expect(canvas).toBe(370)
+    expect(widthFor(canvas), 'spec FR-032a: the mini-map never exceeds 200 px').toBe(200)
   })
 })
 
@@ -476,5 +591,356 @@ describe('WorkspaceTeamGraph — seeded self-edge reaches React Flow', () => {
     expect(renderedEdges.some((e) => e.source === 'mia' && e.target === 'mia')).toBe(true)
     // And it did not displace the ordinary edge beside it.
     expect(renderedEdges).toHaveLength(2)
+  })
+})
+
+// ══ #2063 lane T additions — US-7: search and Kind fade non-matching nodes ══
+//
+// Founder Q2063-1 B: the shared search and Kind filter sit above BOTH views;
+// on the Graph, agents that do not match are shown FADED, never removed or
+// moved (the graph is an editor). Oracles, all from the spec:
+//   • Machine-Verifiable "Graph fade": a faded node renders with computed
+//     opacity between 0.30 and 0.50 (wireframe 0.35); a matching node, any
+//     node with no active filter, the Verifier node and Omnipus's node render
+//     at opacity 1; a faded node with focus or hover renders at opacity 1.
+//   • FR-005/FR-021: matching covers name, role label (ROLE_VOCABULARY) and,
+//     for unknown/deleted members, the id — NOT model text and NOT the node's
+//     type subtitle (Dataset D rows 7/9).
+//   • FR-022: the Verifier (System) node and Omnipus's own node are never
+//     faded and never counted (Dataset D rows 5/8, CA-3).
+//   • Dataset D over Dataset A (+ the Verifier) drives every row below.
+//
+// jsdom contract for the fade style: the node element carries the faded
+// opacity INLINE (the wireframe's tNode does `opacity:.35` inline), because
+// jsdom resolves no stylesheet classes — a class-only fade would be invisible
+// to this harness and to every other jsdom consumer. In a browser the computed
+// value then equals the inline one, which is what the spec's band bounds.
+//
+// Prop contract fixed for lane F: WorkspaceTeamGraph gains
+//   filter?: { search: string; kind: 'all' | 'conversation' | 'worker' }
+// (undefined, or empty search with kind 'all', = no active filter).
+interface TeamGraphFilterShape { // not-wire-format: RED-stage prop bag for the shared filter
+  search: string
+  kind: 'all' | 'conversation' | 'worker'
+}
+
+// Named filter values (lead 12:55Z item 7). The design-system lock reads a
+// `filter` prop key as the CSS `filter` paint property (ts-colors), so the
+// value must reach the component through a helper's parameter forwarding —
+// never as a bare `{ search, kind }` literal or a const read directly at the
+// key; either resolves to an object literal and fails ts-colors/unsupported.
+const FILTER_WORKERS_ONLY: TeamGraphFilterShape = { search: '', kind: 'worker' }
+const FILTER_MI: TeamGraphFilterShape = { search: 'mi', kind: 'all' }
+const FILTER_SC_WORKERS: TeamGraphFilterShape = { search: 'sc', kind: 'worker' }
+const FILTER_ZZZ: TeamGraphFilterShape = { search: 'zzz', kind: 'all' }
+const FILTER_MAIN_AGENT: TeamGraphFilterShape = { search: 'Main agent', kind: 'all' }
+const FILTER_MODEL: TeamGraphFilterShape = { search: 'graph-model-x', kind: 'all' }
+const FILTER_WRITER: TeamGraphFilterShape = { search: 'writer', kind: 'all' }
+const FILTER_GHOST: TeamGraphFilterShape = { search: 'ghost', kind: 'all' }
+
+// Dataset D: the 5-agent team of Dataset A (+ the Verifier in the agents
+// list), with 3 delegation lines.
+// Annotated with the product type (lead 12:55Z item 6: fix the fixture, the
+// product type stays) — contextual typing gives `modes` its DelegationMode[]
+// without a readonly `as const` tuple.
+const D_STATE: TeamEditState = {
+  members: ['mia', 'jim', 'ada', 'ops', 'scout'],
+  edges: [
+    { from: 'mia', to: 'jim', modes: ['direct'] },
+    { from: 'jim', to: 'ops', modes: ['task'] },
+    { from: 'ada', to: 'scout', modes: ['direct'] },
+  ],
+  defaultDepth: 3,
+}
+const D_AGENTS: Agent[] = [
+  agent('mia', { name: 'Mia', type: 'core', role: 'general', model: 'graph-model-x' }),
+  agent('jim', { name: 'Jim', type: 'core', role: 'writer', model: 'graph-model-x' }),
+  agent('ada', { name: 'Ada', type: 'Main', role: 'analyst', model: 'graph-model-x' }),
+  agent('ops', { name: 'Ops', type: 'Subagent', role: 'itops', model: 'graph-model-x' }),
+  agent('scout', { name: 'Scout', type: 'subagent_3p', role: 'researcher', model: 'graph-model-x' }),
+  agent('judge', { name: 'Judge', type: 'system' }),
+]
+
+function renderFilteredGraph(filter: TeamGraphFilterShape | undefined) {
+  const model = buildTeamGraphModel(D_STATE, D_AGENTS)
+  const props = {
+    nodes: model.nodes,
+    edges: model.edges,
+    workerIds: new Set(['ops', 'scout']),
+    editState: D_STATE,
+    defaultDepth: model.defaultDepth,
+    onConnect: vi.fn(),
+    onToggleMode: vi.fn(),
+    onSetDepth: vi.fn(),
+    onDeleteEdge: vi.fn(),
+    onRemoveMember: vi.fn(),
+    onRejectConnection: vi.fn(),
+    onOpenAgent: vi.fn(),
+    filter,
+  }
+  // #2063 RED: `filter` does not exist on WorkspaceTeamGraphProps until lane
+  // F lands it — the cast keeps typecheck green while the behaviour is
+  // missing and the tests below stay red.
+  const utils = render(
+    <WorkspaceTeamGraph {...(props as unknown as WorkspaceTeamGraphProps)} />,
+  )
+  return { props, ...utils }
+}
+
+function inlineOpacity(id: string): string {
+  return screen.getByTestId(`team-node-${id}`).style.opacity
+}
+
+function expectFaded(id: string): void {
+  const raw = inlineOpacity(id)
+  expect(raw, `node ${id} must carry an inline faded opacity — saw "${raw}"`).not.toBe('')
+  const value = Number(raw)
+  expect(value, `node ${id} faded opacity ${value} below the 0.30 band edge`).toBeGreaterThanOrEqual(0.3)
+  expect(value, `node ${id} faded opacity ${value} above the 0.50 band edge`).toBeLessThanOrEqual(0.5)
+}
+
+function expectFullStrength(id: string): void {
+  const raw = inlineOpacity(id)
+  if (raw === '') return // no inline opacity: the computed value in a browser is 1
+  expect(Number(raw), `node ${id} must render at full strength — saw "${raw}"`).toBeGreaterThanOrEqual(0.9)
+}
+
+function spokenText(id: string): string {
+  const el = screen.getByTestId(`team-node-${id}`)
+  const describedBy = el.getAttribute('aria-describedby') ?? ''
+  const description = describedBy
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((ref) => el.ownerDocument.getElementById(ref)?.textContent ?? '')
+    .join(' ')
+  return `${el.getAttribute('aria-label') ?? ''} ${description}`.trim()
+}
+
+describe('WorkspaceTeamGraph — member filter fades non-matching nodes (#2063 US-7, Dataset D)', () => {
+  it('fades nothing when there is no active filter (Dataset D row 1)', () => {
+    renderFilteredGraph(undefined)
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout', 'judge']) {
+      expectFullStrength(id)
+    }
+  })
+
+  it('search "mi" fades the four non-matching members and keeps Mia and the Verifier full (US-7 AS-1)', () => {
+    renderFilteredGraph(FILTER_MI)
+    expectFullStrength('mia')
+    expectFaded('jim')
+    expectFaded('ada')
+    expectFaded('ops')
+    expectFaded('scout')
+    expectFullStrength('judge') // the Verifier node is never faded (US-7 AS-9)
+  })
+
+  it('no node is removed while a filter is active (FR-020)', () => {
+    renderFilteredGraph(FILTER_MI)
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout', 'judge']) {
+      expect(screen.getByTestId(`team-node-${id}`)).toBeInTheDocument()
+    }
+  })
+
+  it('no delegation line changes while a filter is active (FR-020)', () => {
+    capturedEdgesCalls.length = 0
+    const { unmount } = renderFilteredGraph(undefined)
+    const unfiltered = [...(capturedEdgesCalls.at(-1) ?? [])]
+    unmount()
+    cleanup()
+    capturedEdgesCalls.length = 0
+    renderFilteredGraph(FILTER_MI)
+    const filtered = [...(capturedEdgesCalls.at(-1) ?? [])]
+    const key = (edges: Array<{ source: string; target: string }>) =>
+      edges.map((e) => `${e.source}->${e.target}`).sort().join('|')
+    expect(key(filtered)).toBe(key(unfiltered))
+    expect(filtered).toHaveLength(3)
+  })
+
+  it('Kind "Workers" fades the conversation agents (US-7 AS-2, Dataset D row 3)', () => {
+    renderFilteredGraph(FILTER_WORKERS_ONLY)
+    expectFullStrength('ops')
+    expectFullStrength('scout')
+    expectFaded('mia')
+    expectFaded('jim')
+    expectFaded('ada')
+    expectFullStrength('judge')
+  })
+
+  it('Kind and search combine — only Scout stays full (US-7 AS-3, Dataset D row 4)', () => {
+    renderFilteredGraph(FILTER_SC_WORKERS)
+    expectFullStrength('scout')
+    expectFaded('mia')
+    expectFaded('jim')
+    expectFaded('ada')
+    expectFaded('ops')
+  })
+
+  it('a search with no match fades every member node and keeps the canvas editable on screen (US-7 AS-4, FR-026)', () => {
+    renderFilteredGraph(FILTER_ZZZ)
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
+      expectFaded(id)
+    }
+    expectFullStrength('judge')
+    // The graph is NOT replaced by the List's no-match message: the canvas
+    // (and its zoom control) stay mounted.
+    expect(screen.getByTestId('team-graph-canvas')).toBeInTheDocument()
+    expect(screen.queryByText(/^No agents match/)).not.toBeInTheDocument()
+  })
+
+  it('the node type subtitle is not searched ("Main agent" finds nothing, Dataset D row 9)', () => {
+    renderFilteredGraph(FILTER_MAIN_AGENT)
+    // Ada IS a Main agent — her node's "Main agent" subtitle must not make
+    // her match (FR-005: name, role label, unknown id — nothing else).
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
+      expectFaded(id)
+    }
+  })
+
+  it('model text is not searched on the Graph (FR-005, Dataset D note)', () => {
+    renderFilteredGraph(FILTER_MODEL)
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) {
+      expectFaded(id)
+    }
+  })
+
+  it('the role label is searched ("writer" keeps Jim full, FR-005)', () => {
+    renderFilteredGraph(FILTER_WRITER)
+    expectFullStrength('jim')
+    expectFaded('mia')
+    expectFaded('ada')
+  })
+
+  it('a deleted-agent node matches by id and fades under Kind Workers (US-7 AS-10, CA-2)', () => {
+    const state = { ...D_STATE, members: [...D_STATE.members, 'ghost-1'] }
+    const model = buildTeamGraphModel(state, D_AGENTS)
+    const props = {
+      nodes: model.nodes,
+      edges: model.edges,
+      workerIds: new Set(['ops', 'scout']),
+      editState: state,
+      defaultDepth: model.defaultDepth,
+      onConnect: vi.fn(),
+      onToggleMode: vi.fn(),
+      onSetDepth: vi.fn(),
+      onDeleteEdge: vi.fn(),
+      onRemoveMember: vi.fn(),
+      onRejectConnection: vi.fn(),
+      onOpenAgent: vi.fn(),
+    }
+    const renderGhost = (filter: TeamGraphFilterShape) =>
+      render(<WorkspaceTeamGraph {...({ ...props, filter } as unknown as WorkspaceTeamGraphProps)} />)
+
+    const first = renderGhost(FILTER_GHOST)
+    expectFullStrength('ghost-1')
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout']) expectFaded(id)
+    first.unmount()
+    cleanup()
+
+    // CA-2 accepted: the deleted member is filed as an agent you chat with,
+    // so Kind "Workers" fades it, exactly as the List hides it there.
+    const second = renderGhost(FILTER_WORKERS_ONLY)
+    expectFaded('ghost-1')
+    second.unmount()
+    cleanup()
+  })
+
+  it('Omnipus\'s own node is never faded (US-7 AS-11, Dataset D row 8)', () => {
+    const state = {
+      members: ['mia', 'jim', 'omnipus'],
+      edges: [{ from: 'omnipus', to: 'omnipus', modes: ['direct' as const] }],
+      defaultDepth: 3,
+    }
+    const agents: Agent[] = [
+      agent('mia', { name: 'Mia', type: 'core' }),
+      agent('jim', { name: 'Jim', type: 'core' }),
+      agent('omnipus', { name: 'Omnipus', type: 'core' }),
+    ]
+    const model = buildTeamGraphModel(state, agents)
+    // Parameter forwarding — the shape the design-system lock accepts for the
+    // `filter` paint-property key (see the consts block above).
+    const renderOwnNode = (filter: TeamGraphFilterShape) =>
+      render(
+        <WorkspaceTeamGraph
+          {...(
+            {
+              nodes: model.nodes,
+              edges: model.edges,
+              workerIds: new Set<string>(),
+              editState: state,
+              defaultDepth: model.defaultDepth,
+              onConnect: vi.fn(),
+              onToggleMode: vi.fn(),
+              onSetDepth: vi.fn(),
+              onDeleteEdge: vi.fn(),
+              onRemoveMember: vi.fn(),
+              onRejectConnection: vi.fn(),
+              onOpenAgent: vi.fn(),
+              filter,
+            } as unknown as WorkspaceTeamGraphProps
+          )}
+        />,
+      )
+    renderOwnNode(FILTER_WORKERS_ONLY)
+    expectFullStrength('omnipus')
+    expectFaded('mia')
+    expectFaded('jim')
+  })
+})
+
+describe('WorkspaceTeamGraph — a faded node stays operable and legible (#2063 US-7 AS-6/7/8, FR-023/024)', () => {
+  it('a faded node still opens the editor by keyboard (US-7 AS-6)', () => {
+    const { props } = renderFilteredGraph(FILTER_MI)
+    expectFaded('jim')
+    fireEvent.keyDown(screen.getByTestId('team-node-jim'), { key: 'Enter' })
+    expect(props.onOpenAgent).toHaveBeenCalledWith('jim')
+  })
+
+  it('a faded node is at full strength while focused and faded again after blur (US-7 AS-7)', () => {
+    renderFilteredGraph(FILTER_MI)
+    const jim = screen.getByTestId('team-node-jim')
+    expectFaded('jim')
+    jim.focus()
+    expectFullStrength('jim')
+    jim.blur()
+    expectFaded('jim')
+  })
+
+  it('a faded node is at full strength while the pointer is over it and faded again after it leaves (FR-023)', () => {
+    // FR-023: "MUST show at full strength while it has keyboard focus OR THE
+    // POINTER IS OVER IT" — the hover half (CHECK round 2; the sibling test
+    // above covers focus/blur only).
+    renderFilteredGraph(FILTER_MI)
+    const jim = screen.getByTestId('team-node-jim')
+    expectFaded('jim')
+    fireEvent.mouseOver(jim)
+    expectFullStrength('jim')
+    fireEvent.mouseOut(jim)
+    expectFaded('jim')
+  })
+
+  it('a faded node exposes "does not match the filters" after its name; an unfaded node does not (US-7 AS-8, FR-024)', () => {
+    renderFilteredGraph(FILTER_MI)
+    expect(spokenText('jim')).toMatch(/Jim.*does not match the filters/s)
+    expect(spokenText('mia')).not.toMatch(/does not match the filters/)
+    expect(spokenText('judge')).not.toMatch(/does not match the filters/)
+  })
+})
+
+// ── US-9 / FR-030: the #2061 opening-zoom floor (unit half; the real fitted
+// zoom values need the browser and live in tests/e2e/team-list-2063.spec.ts,
+// Dataset E) ──────────────────────────────────────────────────────────────────
+describe('WorkspaceTeamGraph — the opening fit carries the #2061 legibility floor (US-9, FR-030)', () => {
+  it('passes minZoom 0.8 and maxZoom 1.1 in the opening fit options', () => {
+    renderFilteredGraph(undefined)
+    expect(openingFitCalls.length).toBeGreaterThan(0)
+    const options = openingFitCalls.at(-1) as Record<string, unknown> | undefined
+    expect(options).toEqual(
+      expect.objectContaining({
+        // "The Team graph opens at a readable zoom (at least 80 %)": the same
+        // floor the task graph declares (GRAPH_FIT_VIEW_OPTIONS minZoom 0.8).
+        minZoom: 0.8,
+        maxZoom: 1.1,
+      }),
+    )
   })
 })

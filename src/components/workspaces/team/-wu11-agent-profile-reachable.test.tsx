@@ -31,6 +31,7 @@ import { makeAgent } from '@/test/factories'
 import { TeamListView } from './TeamListView'
 import { AgentRowMenu } from '@/components/layout/sidebar/AgentRowMenu'
 import { SystemAgentsSection } from '@/components/settings/SystemAgentsSection'
+import { openTeamListGroupForAgent, teamListKindOf } from '../../../../tests/e2e/fixtures/skills-tools-native'
 
 const openEditAgentSlideOver = vi.hoisted(() => vi.fn())
 
@@ -87,6 +88,12 @@ describe('WU-11 keep-green — the agent profile editor stays reachable without 
           addAgent={<span data-testid="guard-add-agent-slot" />}
         />
       </QueryClientProvider>,
+    )
+    // #2063 (the one shared R2 step): Mia is a conversation agent — open her
+    // list group; a collapsed group does not render its cards.
+    await openTeamListGroupForAgent(
+      (groupName) => user.click(screen.getByRole('button', { name: groupName })),
+      teamListKindOf(mia.type),
     )
     await user.click(screen.getByTestId('team-card-actions-mia'))
     await user.click(screen.getByRole('button', { name: 'Edit Mia' }))
