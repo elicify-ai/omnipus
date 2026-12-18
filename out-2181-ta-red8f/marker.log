@@ -1,5 +1,0 @@
-copy marker: worktree 2181-tests-r8e at no-git
-steer_redirect_2181_test.go sha256: e6d527592ff562148ab6605bdc47c55443abc5ba42d53e03af5dc9eb51e3b096
-row-2b test-name occurrences in the source: 1
-row-2b subtest function-line: 492:	t.Run("row 2b steer saw the stop, the redirect revives first, the steer revives last", func(t *testing.T) {
-row_2b RUN-line occurrences in the run log: 10

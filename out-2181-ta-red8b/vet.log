@@ -1,3 +1,0 @@
-# github.com/elicify-ai/omnipus/pkg/agent
-# [github.com/elicify-ai/omnipus/pkg/agent]
-vet: pkg/agent/steer_stored_once_1231_test.go:66:2: "github.com/elicify-ai/omnipus/pkg/agent/testutil" imported and not used
