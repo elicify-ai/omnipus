@@ -25,7 +25,7 @@ func TestL11263B_Reentry_PersonIntoBoardRoot_AsksOnce_InRunChat(t *testing.T) {
 	// session that lands the card on the run chat trivially.
 	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	id := h.startRoute(t, "board")
-	final := h.awaitTask(t, id)
+	final := h.awaitTaskNoDrain(t, id) // CA-ordered harness change (CA 07:40Z), assertions unchanged
 	h.requireTaskOrigin(t, final.SessionID)
 	probe := l11263Script(l11263Write())
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
