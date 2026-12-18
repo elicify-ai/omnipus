@@ -102,4 +102,46 @@ describe('authenticatedBeforeLoad — offline state-fetch failure is a warning (
     expect(loggedWithPrefix(consoleWarn)).toBe(0)
     expect(outcome).toMatchObject({ status: 307, options: { to: '/login' } })
   })
+
+  // CA 13:23Z / checker F1: an OLD request that was in flight when the page was
+  // hidden, then a LATER genuine failure. The old request is a cancel (no
+  // diagnostic at all); the later one is judged on its own and is an error.
+  // Request A is held in flight, the page is hidden and restored, A rejects
+  // (before or after the restore), then request B fails for a real reason.
+  for (const rejectAfterRestore of [false, true]) {
+    it(`online: an old request cancelled by a page hide logs nothing; a later genuine failure is one error (A rejects ${rejectAfterRestore ? 'after' : 'before'} the restore)`, async () => {
+      onLine.mockReturnValue(true)
+      let rejectA!: (cause: unknown) => void
+      let stateCalls = 0
+      vi.stubGlobal('fetch', vi.fn((url: string | URL) => {
+        if (String(url) !== STATE_URL) return Promise.reject(new Error(`Unexpected request: ${String(url)}`))
+        stateCalls++
+        if (stateCalls === 1) {
+          return new Promise<Response>((_resolve, reject) => {
+            rejectA = reject
+          })
+        }
+        return Promise.reject(new TypeError('Failed to fetch'))
+      }))
+
+      const pendingA = run()
+      await vi.waitFor(() => expect(stateCalls).toBe(1), { timeout: 60_000 })
+      window.dispatchEvent(new Event('pagehide'))
+      if (!rejectAfterRestore) rejectA(new TypeError('Failed to fetch'))
+      window.dispatchEvent(new Event('pageshow'))
+      if (rejectAfterRestore) rejectA(new TypeError('Failed to fetch'))
+      const outcomeA = await pendingA
+
+      expect(loggedWithPrefix(consoleError), 'the cancelled old request logs no error').toBe(0)
+      expect(loggedWithPrefix(consoleWarn), 'the cancelled old request logs no warning').toBe(0)
+      expect(outcomeA).toMatchObject({ status: 307, options: { to: '/login' } })
+
+      const outcomeB = await run()
+
+      expect(stateCalls, 'the later request really was a second state request').toBe(2)
+      expect(loggedWithPrefix(consoleError), 'the later genuine failure is one error').toBe(1)
+      expect(loggedWithPrefix(consoleWarn), 'and not a warning while online').toBe(0)
+      expect(outcomeB).toMatchObject({ status: 307, options: { to: '/login' } })
+    })
+  }
 })
