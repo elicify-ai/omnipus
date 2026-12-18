@@ -143,7 +143,7 @@ async function openTeamPanel(page: Page, workspaceId: string): Promise<void> {
 async function openGraphView(page: Page): Promise<void> {
   await page.getByRole('radio', { name: /^Graph$/i }).click();
   await expect(page.getByTestId('team-graph-canvas')).toBeVisible();
-  await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+  await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/%\u2009?$/);
 }
 
 async function readZoomPercent(page: Page): Promise<number> {
@@ -361,7 +361,14 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       }
     });
   });
+});
 
+// R17 function-budget split (check-function-budget.sh measured the US-5
+// describe callback at 283 > 240 lines): the second half of the SAME
+// describe — the describe title, and therefore every Playwright test title,
+// stays byte-identical; only the grouping changed. Its helpers and tests are
+// moved here untouched.
+test.describe('#2063 US-5 — the List layout at real panel widths', () => {
   // Dataset C rows 2 and 4 (FR-013, Machine-Verifiable Constraints): the
   // card columns follow the LIST'S OWN width — < 560 px → 1 column;
   // 560–899 px → 2; ≥ 900 px → 3 — never the window width. Each setup
@@ -735,27 +742,40 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
 // must not stop the rows after it from reporting (the gate run lost every
 // row after the 320 px H10 row on the old build). The config keeps
 // workers at 1 and fullyParallel false, so in-file order is unchanged.
+// ── R17 function-budget split (check-function-budget.sh measured this
+// describe's callback at 465 > 240 lines): the shared setup moved out of the
+// describe callback into these named module helpers. The sibling describes
+// below keep the ORIGINAL describe title byte-identical (every Playwright
+// test title is unchanged) and seed once, in the original in-file order: the
+// first part to run seeds, the last one cleans up.
+const suffix = `r1-${Date.now().toString(36)}`;
+let agents: SeededAgent[] = [];
+let wsId: string | undefined;
+const byKey = (key: string): string => {
+  const found = agents.find((a) => a.key === key);
+  expect(found, `PREREQUISITE: seeded agent ${key} exists`).toBeDefined();
+  return found!.id;
+};
+
+let us9Seeded = false;
+async function ensureUs9Seeded(): Promise<void> {
+  if (us9Seeded) return;
+  agents = await seedAgents(ROW1_AGENTS, suffix);
+  wsId = await seedWorkspace(`2063-zoom-${suffix}`, agents.map((a) => a.id));
+  await seedDelegation(
+    wsId,
+    ROW1_LINES.map(([from, to]) => ({ from_agent: byKey(from), to_agent: byKey(to) })),
+  );
+  us9Seeded = true;
+}
+
+async function cleanupUs9(): Promise<void> {
+  await cleanup(wsId, agents);
+}
+
 test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
-  const suffix = `r1-${Date.now().toString(36)}`;
-  let agents: SeededAgent[] = [];
-  let wsId: string | undefined;
-  const byKey = (key: string): string => {
-    const found = agents.find((a) => a.key === key);
-    expect(found, `PREREQUISITE: seeded agent ${key} exists`).toBeDefined();
-    return found!.id;
-  };
-
   test.beforeAll(async () => {
-    agents = await seedAgents(ROW1_AGENTS, suffix);
-    wsId = await seedWorkspace(`2063-zoom-${suffix}`, agents.map((a) => a.id));
-    await seedDelegation(
-      wsId,
-      ROW1_LINES.map(([from, to]) => ({ from_agent: byKey(from), to_agent: byKey(to) })),
-    );
-  });
-
-  test.afterAll(async () => {
-    await cleanup(wsId, agents);
+    await ensureUs9Seeded();
   });
 
   test('a wide team opens at 80 % or more in a 400 px docked panel (US-9 AS-1)', async ({ page }) => {
@@ -959,6 +979,15 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       `US-9 AS-9: the canvas carries exactly the six seeded delegation lines (saw: ${edgeIds.join(', ')})`,
     ).toEqual(expectedPairs);
   });
+});
+
+// R17 function-budget split: the AS-2 row continues under the SAME describe
+// title (byte-identical Playwright titles); seeding is shared via
+// ensureUs9Seeded.
+test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+  test.beforeAll(async () => {
+    await ensureUs9Seeded();
+  });
 
   test('a small team in a 1200 px full-screen panel opens fitted, at most 110 % (US-9 AS-2, Dataset E row 2)', async ({ page }) => {
     // The standalone panel route (/#/panel/team?workspace=…) renders the
@@ -991,164 +1020,174 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       await cleanup(smallWs, smallAgents);
     }
   });
+});
 
-  // ── Round 8 — mini-map vs zoom control, the SPEC-VALUE oracle ───────────
-  // The CA supplied the numbers the round-7 rows had to learn from their own
-  // rendering (CHECK-gpt F2a/F2b): commit 019da0a5b4 adds FR-032a and
-  // Dataset E rows 6-8. They come from the spec, so copying them is correct
-  // and nothing comes from product code:
-  //   width = min(200 px, room); room = canvas width − the zoom control's
-  //   right edge − 8 px gap − the zoom control's own left inset (the same
-  //   margin on the right); drawn only when that width is ≥ 132 px.
-  // The learned cap/gap/minimum logic of round 7 is REMOVED — a spec number
-  // is a strictly stronger oracle than anything sampled from the drawing.
-  //   F1 stays closed: presence is read with count() and asserted with
-  //   toHaveCount(0)/toBeVisible; no catch anywhere.
-  //   W1: one init script per page; after every resize the measured canvas
-  //   width is asserted — equal to the width computed for the row (± 1)
-  //   where a width was computed, within the probe's bound otherwise.
-  const PANEL_MIN = 320; // Dataset C row 1: the panel minimum (spec, not code)
-  interface Box { x: number; y: number; width: number; height: number }
-  interface MiniMapSample { where: string; canvas: Box; pill: Box; minimap: Box }
+// ── Round 8 — mini-map vs zoom control, the SPEC-VALUE oracle ───────────
+// The CA supplied the numbers the round-7 rows had to learn from their own
+// rendering (CHECK-gpt F2a/F2b): commit 019da0a5b4 adds FR-032a and
+// Dataset E rows 6-8. They come from the spec, so copying them is correct
+// and nothing comes from product code:
+//   width = min(200 px, room); room = canvas width − the zoom control's
+//   right edge − 8 px gap − the zoom control's own left inset (the same
+//   margin on the right); drawn only when that width is ≥ 132 px.
+// The learned cap/gap/minimum logic of round 7 is REMOVED — a spec number
+// is a strictly stronger oracle than anything sampled from the drawing.
+//   F1 stays closed: presence is read with count() and asserted with
+//   toHaveCount(0)/toBeVisible; no catch anywhere.
+//   W1: one init script per page; after every resize the measured canvas
+//   width is asserted — equal to the width computed for the row (± 1)
+//   where a width was computed, within the probe's bound otherwise.
+const PANEL_MIN = 320; // Dataset C row 1: the panel minimum (spec, not code)
+interface Box { x: number; y: number; width: number; height: number }
+interface MiniMapSample { where: string; canvas: Box; pill: Box; minimap: Box }
 
-  async function installDockOverride(page: Page): Promise<void> {
-    // W1: ONE init script per page — later probes only write the width into
-    // sessionStorage, they never install another script (whose evaluation
-    // order Playwright does not define across scripts).
-    await page.addInitScript(() => {
-      const original = Storage.prototype.getItem;
-      Storage.prototype.getItem = function (this: Storage, key: string) {
-        if (typeof key === 'string' && key.startsWith('panel-width:')) {
-          const w = sessionStorage.getItem('dock-width');
-          if (w !== null) return w;
-        }
-        return original.call(this, key);
-      };
-    });
-    await openTeamPanel(page, wsId!); // first boot gives sessionStorage an origin
-  }
-
-  async function openAtDock(page: Page, dock: number): Promise<void> {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate((w) => sessionStorage.setItem('dock-width', String(w)), dock);
-    await page.reload();
-    await openTeamPanel(page, wsId!);
-    await openGraphView(page);
-  }
-
-  async function openPhoneLayout(page: Page): Promise<void> {
-    // Dataset C row 5: at a 390x844 phone the panel takes the full row.
-    // Callers must have booted the app origin first so this sessionStorage
-    // access cannot hit an opaque-origin SecurityError (CHECK r7 warning).
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => sessionStorage.removeItem('dock-width'));
-    await page.reload();
-    await openTeamPanel(page, wsId!);
-    await openGraphView(page);
-  }
-
-  // FR-032a: room = canvas width − the zoom control's right edge − 8 px gap
-  // − the zoom control's own left inset; all lengths CSS px on the page,
-  // the pill measured relative to the canvas it lives in.
-  function roomOf(canvas: Box, pill: Box): number {
-    return canvas.width - (pill.x + pill.width - canvas.x) - 8 - (pill.x - canvas.x);
-  }
-
-  async function measureRoom(page: Page, where: string, probeWidth: number): Promise<{ canvas: Box; pill: Box; room: number }> {
-    const canvas = await canvasRect(page);
-    expect(
-      canvas.width,
-      `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
-    ).toBeLessThanOrEqual(probeWidth);
-    const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
-    expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
-    return { canvas, pill: pill!, room: roomOf(canvas, pill!) };
-  }
-
-  // Solve the panel width for a target room from a measured probe, then
-  // re-measure and assert the canvas equals the computed width (W1). If the
-  // solved width falls below the panel minimum, clamp to the minimum: the
-  // row is observable only if the narrower layout's own zoom-control
-  // geometry still lands the room on target — otherwise it is declared
-  // OPEN for the CA with the measured numbers, never invented.
-  async function openAtRoom(page: Page, rowName: string, target: number): Promise<{ canvas: Box; pill: Box; room: number; where: string; dock: number }> {
-    await openAtDock(page, 520);
-    const probe = await measureRoom(page, `${rowName} probe (docked 520)`, 520);
-    const dock = Math.round(520 + (target - probe.room));
-    const computedCanvas = probe.canvas.width + (target - probe.room);
-    if (dock < PANEL_MIN) {
-      await openAtDock(page, PANEL_MIN);
-      const row = await measureRoom(page, `${rowName} (clamped to the ${PANEL_MIN} px panel minimum)`, PANEL_MIN);
-      if (Math.abs(row.room - target) > 1) {
-        expect(
-          false,
-          `OPEN for the CA (${rowName}): no supported layout reaches room = ${target} px — the solved panel width (${dock} px) is below the ${PANEL_MIN} px panel minimum, and the clamped minimum measures room ${row.room.toFixed(1)} px`,
-        ).toBe(true);
+async function installDockOverride(page: Page): Promise<void> {
+  // W1: ONE init script per page — later probes only write the width into
+  // sessionStorage, they never install another script (whose evaluation
+  // order Playwright does not define across scripts).
+  await page.addInitScript(() => {
+    const original = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (this: Storage, key: string) {
+      if (typeof key === 'string' && key.startsWith('panel-width:')) {
+        const w = sessionStorage.getItem('dock-width');
+        if (w !== null) return w;
       }
-      return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${PANEL_MIN} (panel minimum, clamped)`, dock: PANEL_MIN };
-    }
-    await openAtDock(page, dock);
-    const row = await measureRoom(page, `${rowName} (docked ${dock})`, dock);
-    expect(
-      Math.abs(row.canvas.width - computedCanvas),
-      `W1 (${rowName}): the measured canvas equals the computed width ± 1 px (measured ${row.canvas.width.toFixed(1)}, computed ${computedCanvas.toFixed(1)})`,
-    ).toBeLessThanOrEqual(1);
-    return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${dock}`, dock };
-  }
+      return original.call(this, key);
+    };
+  });
+  await openTeamPanel(page, wsId!); // first boot gives sessionStorage an origin
+}
 
-  // One probe: assert the measured canvas width (W1), then read presence
-  // without swallowing anything (F1) and measure the three boxes when shown.
-  async function probeAt(page: Page, where: string, probeWidth: number): Promise<{ hidden: boolean; sample: MiniMapSample | null }> {
-    const canvas = await canvasRect(page);
-    expect(
-      canvas.width,
-      `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
-    ).toBeLessThanOrEqual(probeWidth);
-    const minimap = page.locator('.react-flow__minimap');
-    const count = await minimap.count();
-    if (count === 0) {
-      await expect(minimap, `PREREQUISITE (${where}): the mini-map is absent`).toHaveCount(0);
-      return { hidden: true, sample: null };
+async function openAtDock(page: Page, dock: number): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate((w) => sessionStorage.setItem('dock-width', String(w)), dock);
+  await page.reload();
+  await openTeamPanel(page, wsId!);
+  await openGraphView(page);
+}
+
+async function openPhoneLayout(page: Page): Promise<void> {
+  // Dataset C row 5: at a 390x844 phone the panel takes the full row.
+  // Callers must have booted the app origin first so this sessionStorage
+  // access cannot hit an opaque-origin SecurityError (CHECK r7 warning).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => sessionStorage.removeItem('dock-width'));
+  await page.reload();
+  await openTeamPanel(page, wsId!);
+  await openGraphView(page);
+}
+
+// FR-032a: room = canvas width − the zoom control's right edge − 8 px gap
+// − the zoom control's own left inset; all lengths CSS px on the page,
+// the pill measured relative to the canvas it lives in.
+function roomOf(canvas: Box, pill: Box): number {
+  return canvas.width - (pill.x + pill.width - canvas.x) - 8 - (pill.x - canvas.x);
+}
+
+async function measureRoom(page: Page, where: string, probeWidth: number): Promise<{ canvas: Box; pill: Box; room: number }> {
+  const canvas = await canvasRect(page);
+  expect(
+    canvas.width,
+    `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
+  ).toBeLessThanOrEqual(probeWidth);
+  const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
+  expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
+  return { canvas, pill: pill!, room: roomOf(canvas, pill!) };
+}
+
+// Solve the panel width for a target room from a measured probe, then
+// re-measure and assert the canvas equals the computed width (W1). If the
+// solved width falls below the panel minimum, clamp to the minimum: the
+// row is observable only if the narrower layout's own zoom-control
+// geometry still lands the room on target — otherwise it is declared
+// OPEN for the CA with the measured numbers, never invented.
+async function openAtRoom(page: Page, rowName: string, target: number): Promise<{ canvas: Box; pill: Box; room: number; where: string; dock: number }> {
+  await openAtDock(page, 520);
+  const probe = await measureRoom(page, `${rowName} probe (docked 520)`, 520);
+  const dock = Math.round(520 + (target - probe.room));
+  const computedCanvas = probe.canvas.width + (target - probe.room);
+  if (dock < PANEL_MIN) {
+    await openAtDock(page, PANEL_MIN);
+    const row = await measureRoom(page, `${rowName} (clamped to the ${PANEL_MIN} px panel minimum)`, PANEL_MIN);
+    if (Math.abs(row.room - target) > 1) {
+      expect(
+        false,
+        `OPEN for the CA (${rowName}): no supported layout reaches room = ${target} px — the solved panel width (${dock} px) is below the ${PANEL_MIN} px panel minimum, and the clamped minimum measures room ${row.room.toFixed(1)} px`,
+      ).toBe(true);
     }
-    await expect(minimap, `PREREQUISITE (${where}): the mini-map is visible`).toBeVisible();
-    const mm = await minimap.boundingBox();
-    const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
-    expect(mm, `PREREQUISITE (${where}): the mini-map box is measured`).not.toBeNull();
-    expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
-    const sample: MiniMapSample = { where, canvas, pill: pill!, minimap: mm! };
-    // Shown ⇒ clear of the zoom control, its centre is reachable, and the
-    // mini-map sits inside the canvas — live checks at the probe's layout.
-    const overlap =
-      sample.minimap.x < sample.pill.x + sample.pill.width &&
-      sample.pill.x < sample.minimap.x + sample.minimap.width &&
-      sample.minimap.y < sample.pill.y + sample.pill.height &&
-      sample.pill.y < sample.minimap.y + sample.minimap.height;
-    expect(overlap, `FR-032a (${where}): the mini-map and the zoom control must not overlap`).toBe(false);
-    const centreHit = await page.evaluate(
-      ({ x, y }) => {
-        const el = document.elementFromPoint(x, y);
-        const pillEl = document.querySelector('[data-testid="zoomable-view-percent"]');
-        return el !== null && pillEl !== null && (el === pillEl || pillEl.contains(el));
-      },
-      { x: sample.pill.x + sample.pill.width / 2, y: sample.pill.y + sample.pill.height / 2 },
-    );
-    expect(
-      centreHit,
-      `FR-032a (${where}): elementFromPoint at the zoom control's centre must hit it (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
-    ).toBe(true);
-    expect(inside(sample.canvas, sample.minimap), `FR-032a (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
-    // Round 10 (CHECK r8 F4): FR-032a — "its height keeps today's 3:4
-    // shape". The width rows alone would accept a 1 px strip of the right
-    // width, so the height is asserted against the drawn width itself,
-    // live from the page (tolerance 1 CSS px, lead round-10 brief). Every
-    // drawn row goes through this shown branch, so the shape holds at the
-    // cap row, row 6 and row 8 alike.
-    expect(
-      Math.abs(sample.minimap.height - sample.minimap.width * 0.75),
-      `FR-032a (${where}): the drawn mini-map keeps its 3:4 shape — height ${sample.minimap.height.toFixed(1)} vs width × 3/4 = ${(sample.minimap.width * 0.75).toFixed(1)} (within 1 px)`,
-    ).toBeLessThanOrEqual(1);
-    return { hidden: false, sample };
+    return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${PANEL_MIN} (panel minimum, clamped)`, dock: PANEL_MIN };
   }
+  await openAtDock(page, dock);
+  const row = await measureRoom(page, `${rowName} (docked ${dock})`, dock);
+  expect(
+    Math.abs(row.canvas.width - computedCanvas),
+    `W1 (${rowName}): the measured canvas equals the computed width ± 1 px (measured ${row.canvas.width.toFixed(1)}, computed ${computedCanvas.toFixed(1)})`,
+  ).toBeLessThanOrEqual(1);
+  return { canvas: row.canvas, pill: row.pill, room: row.room, where: `docked ${dock}`, dock };
+}
+
+// One probe: assert the measured canvas width (W1), then read presence
+// without swallowing anything (F1) and measure the three boxes when shown.
+async function probeAt(page: Page, where: string, probeWidth: number): Promise<{ hidden: boolean; sample: MiniMapSample | null }> {
+  const canvas = await canvasRect(page);
+  expect(
+    canvas.width,
+    `PREREQUISITE (${where}): the measured canvas (${Math.round(canvas.width)} px) fits the probe width (${probeWidth} px)`,
+  ).toBeLessThanOrEqual(probeWidth);
+  const minimap = page.locator('.react-flow__minimap');
+  const count = await minimap.count();
+  if (count === 0) {
+    await expect(minimap, `PREREQUISITE (${where}): the mini-map is absent`).toHaveCount(0);
+    return { hidden: true, sample: null };
+  }
+  await expect(minimap, `PREREQUISITE (${where}): the mini-map is visible`).toBeVisible();
+  const mm = await minimap.boundingBox();
+  const pill = await page.getByTestId('zoomable-view-percent').boundingBox();
+  expect(mm, `PREREQUISITE (${where}): the mini-map box is measured`).not.toBeNull();
+  expect(pill, `PREREQUISITE (${where}): the zoom control box is measured`).not.toBeNull();
+  const sample: MiniMapSample = { where, canvas, pill: pill!, minimap: mm! };
+  // Shown ⇒ clear of the zoom control, its centre is reachable, and the
+  // mini-map sits inside the canvas — live checks at the probe's layout.
+  const overlap =
+    sample.minimap.x < sample.pill.x + sample.pill.width &&
+    sample.pill.x < sample.minimap.x + sample.minimap.width &&
+    sample.minimap.y < sample.pill.y + sample.pill.height &&
+    sample.pill.y < sample.minimap.y + sample.minimap.height;
+  expect(overlap, `FR-032a (${where}): the mini-map and the zoom control must not overlap`).toBe(false);
+  const centreHit = await page.evaluate(
+    ({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      const pillEl = document.querySelector('[data-testid="zoomable-view-percent"]');
+      return el !== null && pillEl !== null && (el === pillEl || pillEl.contains(el));
+    },
+    { x: sample.pill.x + sample.pill.width / 2, y: sample.pill.y + sample.pill.height / 2 },
+  );
+  expect(
+    centreHit,
+    `FR-032a (${where}): elementFromPoint at the zoom control's centre must hit it (on today's build it hits the mini-map svg — V-H10-ten-geometry.json zoom_center_hit)`,
+  ).toBe(true);
+  expect(inside(sample.canvas, sample.minimap), `FR-032a (${where}): the drawn mini-map sits inside the canvas`).toBe(true);
+  // Round 10 (CHECK r8 F4): FR-032a — "its height keeps today's 3:4
+  // shape". The width rows alone would accept a 1 px strip of the right
+  // width, so the height is asserted against the drawn width itself,
+  // live from the page (tolerance 1 CSS px, lead round-10 brief). Every
+  // drawn row goes through this shown branch, so the shape holds at the
+  // cap row, row 6 and row 8 alike.
+  expect(
+    Math.abs(sample.minimap.height - sample.minimap.width * 0.75),
+    `FR-032a (${where}): the drawn mini-map keeps its 3:4 shape — height ${sample.minimap.height.toFixed(1)} vs width × 3/4 = ${(sample.minimap.width * 0.75).toFixed(1)} (within 1 px)`,
+  ).toBeLessThanOrEqual(1);
+  return { hidden: false, sample };
+}
+
+// R17 function-budget split: the FR-032a / Dataset E rows 6-8 block continues
+// under the SAME describe title (byte-identical Playwright titles); the
+// spec-value helpers above moved to module scope unchanged, and this last
+// part cleans the shared seed up.
+test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+  test.beforeAll(async () => {
+    await ensureUs9Seeded();
+  });
 
   test('FR-032a cap: when the room exceeds 200 px the mini-map is drawn exactly 200 px wide', async ({ page }) => {
     test.setTimeout(180_000);
@@ -1342,6 +1381,10 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     ).toBeLessThanOrEqual(1);
     await fitWholeGraph('phone 390x844, panel full-width');
   });
+
+  test.afterAll(async () => {
+    await cleanupUs9();
+  });
 });
 
 // ══ US-9 AS-8 — the Tasks graph opens as before (Dataset E row 6) ════════════
@@ -1437,7 +1480,7 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
         })
         .toBeGreaterThan(0);
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
-      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/%\u2009?$/);
       const percent = await readZoomPercent(page);
       expect(percent, 'US-9 AS-8: the task graph still opens at 80 % or more').toBeGreaterThanOrEqual(80);
       const frame = await page.locator('.react-flow').boundingBox();
@@ -1454,7 +1497,7 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
       // board view, so choose Graph again before comparing.
       await page.getByRole('radiogroup', { name: 'Task view' }).getByRole('radio', { name: 'Graph' }).click();
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
-      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
+      await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/%\u2009?$/);
       expect(
         await readPositions(),
         'US-9 AS-8: the card positions are unchanged across loads (the layout is untouched by this change)',
