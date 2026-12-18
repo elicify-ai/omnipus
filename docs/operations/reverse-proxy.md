@@ -82,6 +82,8 @@ ln -s /etc/nginx/sites-available/omnipus /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 ```
 
+Package exports and imports run one at a time: while one export is being built or one uploaded package is being checked, the next one waits on its open connection without an answer. A long wait (a large package ahead of it) can reach the proxy's own time limit for an upload or a download (`proxy_read_timeout` above, or your proxy's equivalent) and end the request at the proxy. If that happens, try again when the other export or import has finished, or raise the limit.
+
 ---
 
 ## Caddy alternative

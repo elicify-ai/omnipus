@@ -60,11 +60,19 @@ vi.mock('@/store/ui', () => ({
 // ── API mock — partial passthrough, override the two instructions functions ──
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
+  // W10 (fe report): the tab now also renders the notifications section
+  // (§9.3), which reads GET /notification-preferences on mount. These tests'
+  // subject is the Instructions section, so the preferences read resolves
+  // healthy here — only the instructions query is driven per test. Without
+  // this, the notifications section adds a second query-error-state Retry
+  // and the /retry/i queries find multiple elements.
+  const { makePreferences } = await import('@/test/notifications-harness')
   return {
     ...actual,
     fetchWorkspaceInstructions: vi.fn(),
     updateWorkspaceInstructions: vi.fn(),
     updateWorkspace: vi.fn(),
+    getNotificationPreferences: vi.fn(() => Promise.resolve(makePreferences())),
   }
 })
 

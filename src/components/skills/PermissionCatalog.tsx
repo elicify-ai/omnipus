@@ -134,8 +134,32 @@ export function PermissionCatalog({
       row?.querySelector<HTMLElement>('button:not(:disabled)')
     if (!row || !target) return
     focusedKey.current = focusKey
-    target.focus()
     row.scrollIntoView?.({ block: 'center' })
+    // ST-07 (#2051, S-127): "in view and focused". A link from an agent's
+    // sheet arrives while that modal sheet is still closing; it would pull
+    // focus back into itself, and its teardown moves focus to the page body.
+    // Focus the row once no dialog is left (at most about 3 s), after the
+    // closing dialog's own focus handling. focusVisible shows the ring after
+    // a mouse click too.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let frame: number | undefined
+    let tries = 0
+    const focusRow = () => {
+      if (document.querySelector('[role="dialog"]') && tries < 30) {
+        tries += 1
+        timer = setTimeout(focusRow, 100)
+        return
+      }
+      frame = requestAnimationFrame(() => {
+        target.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
+        row.scrollIntoView?.({ block: 'center' })
+      })
+    }
+    timer = setTimeout(focusRow, 0)
+    return () => {
+      if (timer !== undefined) clearTimeout(timer)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+    }
   }, [focusKey, groups, expanded, disabled, testIdPrefix])
 
   const change = (changes: PolicyChange[]) => {

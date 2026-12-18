@@ -1634,7 +1634,7 @@ jobs:
           # running against an older stdlib than the release ships (a false green
           # on a security gate). This literal is the one place to keep in sync
           # with the `go` directive in go.mod.
-          go-version-input: '1.27.4'
+          go-version-input: '1.27.5'
           # The job's own "Setup Go" step above already restored the Go module
           # cache into $GOMODCACHE. The action bundles its OWN setup-go, which
           # by default restores a SECOND module cache into that same, already
@@ -1925,6 +1925,9 @@ jobs:
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
+      # Cut check (BASE-19, CA ruling 208): TestBaseNoStubAtCut in pkg/gateway
+      # skips unless this is set, so the CI run at the cut proves no stub remains.
+      OMNIPUS_CUT_CHECK: "1"
       # OPENROUTER_API_KEY is required by tests that boot a real gateway via
       # testutil.StartTestGateway (the test_harness override hook was removed
       # 2026-05-10; tests now hit real OpenRouter for any LLM-driven path).
@@ -2542,6 +2545,14 @@ jobs:
       - name: Prepare SPA embed stub (backend tests)
         run: |
           mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
+
+      - name: Setup Python for the Office inspector tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Office inspector test packages
+        run: bash scripts/office-preview-real/python-test-deps.sh
 
       - name: State which Office preview tests belong to the dedicated job
         run: bash scripts/office-preview-real/notice.sh

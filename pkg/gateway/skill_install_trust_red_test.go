@@ -16,10 +16,9 @@ package gateway
 // the literal so that the test pins the spec's vocabulary and not the name of
 // a Go constant.
 //
-// The spec's S-27 also disables the screen's Install button in the review;
-// the review endpoint itself (POST /skills/install/review) is C-13 and is
-// RED-tested by orders 35/53 — the subtest below pins only its trust-Deny
-// refusal so the rule is not lost between the two.
+// S-27 opens the review under Deny but still refuses the reviewed install:
+// founder Q42 B 1580129922607878148; CA d885e671. The screen disables
+// Install with the S-27 sentence; the server keeps S-28's publication guard.
 //
 // S-28b builds install_skill by hand over a fake registry and gives it the
 // API's live trust setting with a direct SetSkillTrust call, the way the agent
@@ -37,10 +36,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -175,18 +172,17 @@ func TestInstall_TrustDenyRefusesUnverified(t *testing.T) {
 		require.True(t, errors.Is(err, os.ErrNotExist), "no folder for the refused skill may exist")
 	})
 
-	t.Run("S-27 the install review refuses an unverified skill under trust deny", func(t *testing.T) {
+	t.Run("S-27 the install review opens under trust deny but submitting is refused", func(t *testing.T) {
+		// Authorised re-aim: founder Q42 B 1580129922607878148; CA d885e671.
+		// S-27 reviews the unverified skill; S-28 still refuses its install.
 		api := trustDenyAPI(t)
-		r := httptest.NewRequest(http.MethodPost, "/api/v1/skills/install/review",
-			strings.NewReader(`{"slug":"notes-helper"}`))
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		api.installSkill(w, r)
-		// The screen disables Install with the Deny reason (S-27); its
-		// server half refuses the staging of an unverified skill under
-		// Deny. The review route is C-13 (orders 35/53) — until it exists
-		// this subtest cannot reach the handler, which is part of the same
-		// red.
-		require.Contains(t, w.Body.String(), "Deny", "the refusal names the Deny setting (S-27)")
+		review := q42bReview(t, api, map[string]any{"slug": "notes-helper"})
+		require.Equal(t, "notes-helper", review.Name)
+		q42bNotPublished(t, api, "notes-helper")
+		w := uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{
+			"slug": "notes-helper", "review_id": review.ReviewId, "category": "research",
+		})
+		q42bDenyRefusal(t, w)
+		q42bNotPublished(t, api, "notes-helper")
 	})
 }

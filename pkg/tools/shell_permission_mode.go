@@ -723,44 +723,73 @@ func (t *ExecTool) grantProgramSites(token string, sites []string, sessionID, ag
 	return once
 }
 
+// networkNeed is the evaluate half of the D8 network pre-flight: the
+// verdict over the classified text and whether a running allowance existed
+// when it was read. networkPreflightFor and the P8 combined blind card
+// (enforceBlindPreflight) both decide from it, so the timed-grant code below
+// exists once.
+type networkNeed struct {
+	verdict  NetworkPreflightVerdict
+	hasGrant bool
+}
+
+// evaluateNetworkNeed reads the agent's running network allowances and
+// evaluates classify against them. It records and asks nothing.
+func (t *ExecTool) evaluateNetworkNeed(classify, sessionID, agentID string) networkNeed {
+	hasGrant := t.approvalGrants.HasNetworkGrant(sessionID, agentID)
+	approvedHosts := t.approvalGrants.NetworkHostsFor(sessionID, agentID)
+	return networkNeed{verdict: EvaluateNetworkPreflight(classify, hasGrant, approvedHosts), hasGrant: hasGrant}
+}
+
+// coveredNetwork is the posture of a need that does not escalate. Re-push
+// (idempotent) rather than assume a prior call already registered this
+// session's hosts with the proxy — cheap, and correct even if the proxy
+// process were ever replaced mid-session. A command whose named addresses
+// all hold a running allowance runs with the network posture those
+// addresses were approved with.
+func (t *ExecTool) coveredNetwork(need networkNeed, sessionID, agentID string) (bool, string) {
+	widened := need.hasGrant || (need.verdict.Flagged && len(need.verdict.Hosts) > 0)
+	return widened, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, true)
+}
+
+// grantApprovedNetwork is the grant half of an APPROVED network escalation.
+// "Approve once" (allowFor=0) widens THIS command's network posture without
+// storing an allowance (single-use proxy token); "Allow for …" (C-26) stores
+// the named addresses (or, none named, the usual ports to any address) for
+// the agent until the chosen time ends via RecordNetworkGrantFor — in memory
+// only, never written to the global config (D-13, founder decision B,
+// point 2), and never the no-expiry RecordNetworkGrantWithHosts.
+func (t *ExecTool) grantApprovedNetwork(sessionID, agentID string, hosts []string, allowFor time.Duration) (bool, string) {
+	recordGrant := allowFor > 0
+	if recordGrant {
+		t.approvalGrants.RecordNetworkGrantFor(agentID, hosts, allowFor)
+	}
+	return true, t.grantEgressHosts(sessionID, agentID, hosts, recordGrant)
+}
+
 // networkPreflightFor is the D8 orchestration over classify (the command, or
 // its segments that name no connected program); command is what the approval
 // and audit show.
 func (t *ExecTool) networkPreflightFor(ctx context.Context, classify, command, sessionID, agentID, toolCallID string) (granted bool, egressToken string, result *ToolResult) {
-	hasGrant := t.approvalGrants.HasNetworkGrant(sessionID, agentID)
-	approvedHosts := t.approvalGrants.NetworkHostsFor(sessionID, agentID)
-	verdict := EvaluateNetworkPreflight(classify, hasGrant, approvedHosts)
+	need := t.evaluateNetworkNeed(classify, sessionID, agentID)
+	verdict := need.verdict
 	if !verdict.NeedsEscalation() {
-		// Re-push (idempotent) rather than assume a prior call already
-		// registered this session's hosts with the proxy — cheap, and
-		// correct even if the proxy process were ever replaced mid-session.
-		// A command whose named addresses all hold a running allowance runs
-		// with the network posture those addresses were approved with.
-		widened := hasGrant || (verdict.Flagged && len(verdict.Hosts) > 0)
-		return widened, t.grantEgressHosts(sessionID, agentID, verdict.Hosts, true), nil
+		granted, egressToken = t.coveredNetwork(need, sessionID, agentID)
+		return granted, egressToken, nil
 	}
 	t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightNetwork,
 		verdict.PolicyRule, networkEscalationNote(verdict.Hosts))
 	approved, reason, allowFor := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "network_preflight",
 		networkEscalationNote(verdict.Hosts), verdict.Hosts)
-	recordGrant := allowFor > 0
 	// willRecordGrant reflects the person's actual choice (review finding
-	// #5): "Approve once" widens THIS command's network posture (the true
-	// return below) without storing an allowance; "Allow for …" stores it
-	// via RecordNetworkGrantFor, which itself emits exactly ONE FR-032(c)
+	// #5); RecordNetworkGrantFor itself emits exactly ONE FR-032(c)
 	// shell.grant_recorded event for this one approval (D-13).
-	t.emitApprovalDecision(ctx, sessionID, agentID, command, "network_preflight", approved, reason, recordGrant)
+	t.emitApprovalDecision(ctx, sessionID, agentID, command, "network_preflight", approved, reason, allowFor > 0)
 	if !approved {
 		return false, "", shellDenialResult(ctx, reason, preflightDenialMessage("network", reason))
 	}
-	if recordGrant {
-		// C-26: "Allow for …" stores the named addresses (or, none named,
-		// the usual ports to any address) for the agent until the chosen
-		// time ends — in memory only, never written to the global config
-		// (D-13, founder decision B, point 2).
-		t.approvalGrants.RecordNetworkGrantFor(agentID, verdict.Hosts, allowFor)
-	}
-	return true, t.grantEgressHosts(sessionID, agentID, verdict.Hosts, recordGrant), nil
+	granted, egressToken = t.grantApprovedNetwork(sessionID, agentID, verdict.Hosts, allowFor)
+	return granted, egressToken, nil
 }
 
 // enforceShellPermissionMode is ADR-092's entry point, called once per
@@ -899,6 +928,11 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 		}
 	}
 
+	// P8 §5 (Q3=A): an unreadable command asks ONE card for both blind
+	// checks, as the last app-level gate.
+	if _, ok := ClassifyPathOperations(command); !ok {
+		return t.enforceBlindPreflight(ctx, command, result)
+	}
 	pathGrants, fsErr := t.enforceFSPreflight(ctx, command, sessionID, agentID, toolCallID)
 	if fsErr != nil {
 		return nil, fsErr

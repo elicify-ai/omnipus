@@ -12,7 +12,7 @@ const Switch = React.forwardRef<
     // so the explicit tabIndex stamp lives here; {...props} may override.
     tabIndex={0}
     className={cn(
-      'peer relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors motion-reduce:transition-none forced-colors:border-[CanvasText] forced-colors:[forced-color-adjust:none] disabled:cursor-not-allowed disabled:opacity-50',
+      'peer relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors motion-reduce:transition-none forced-colors:border-[CanvasText] forced-colors:[forced-color-adjust:none] disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
       'data-[state=unchecked]:bg-[var(--color-surface-3)] forced-colors:data-[state=unchecked]:bg-[Canvas]',
       'data-[state=checked]:bg-[var(--color-accent)] forced-colors:data-[state=checked]:bg-[Highlight]',
       className

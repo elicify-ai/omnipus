@@ -7,6 +7,7 @@ package gateway
 // Skills & Tools C-3, C-13: what the trust setting means for an install of
 // an unverified skill through the screen or REST. Allow installs it; Ask
 // needs the person's install review of that exact revision; Deny refuses it.
+// The review itself opens under every setting; only installing is refused.
 
 import (
 	"fmt"
@@ -29,12 +30,18 @@ type installRefusal struct {
 }
 
 // stagedInstallRefusal checks a freshly staged skill: a moderation block,
-// then the trust setting. reviewed is true for the install review itself.
+// then the trust setting. reviewed is true for the install review itself:
+// staging for a review installs nothing, so it opens under every trust
+// setting, Deny included (founder Q42 B; S-27). The submit of that review
+// still applies the trust setting and refuses under Deny (S-28).
 func (a *restAPI) stagedInstallRefusal(result *skills.InstallResult, slug string, reviewed bool) *installRefusal {
 	if result != nil && result.IsMalwareBlocked {
 		return &installRefusal{http.StatusForbidden, fmt.Sprintf("skill %q is blocked by registry moderation", slug)}
 	}
-	return a.unverifiedInstallRefusal(result, reviewed)
+	if reviewed {
+		return nil
+	}
+	return a.unverifiedInstallRefusal(result, false)
 }
 
 // unverifiedInstallRefusal applies the trust setting of the loaded config to

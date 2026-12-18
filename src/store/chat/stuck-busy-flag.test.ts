@@ -245,7 +245,7 @@ describe('S2-04 (SPA half): a tagged message-scoped save/conflict refusal never 
     expect(bucket().isStreaming, 'the turn the steer was sent into keeps running').toBe(true)
     expect(bucket().messages.find((m) => m.content === 'working')?.status, 'the reply bubble is not turned into the error').not.toBe('error')
     expect(bucket().messages.find((m) => m.role === 'user')?.deliveryStatus).toBe('failed')
-    expect(bucket().messages.some((m) => m.role === 'assistant' && m.status === 'error' && m.content === message)).toBe(true)
+    expect(bucket().messages.some((m) => m.role === 'system' && m.status === 'error' && m.content === message)).toBe(true)
   })
 })
 

@@ -18,6 +18,7 @@ import { openMailDeepLink } from '@/components/workspaces/mail/mailDeepLink'
 import { mailUidRef } from '@/lib/api/mail'
 import { useUiStore } from '@/store/ui'
 import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { savedResultText } from '@/lib/savedToolResult'
 
 interface CreateEmailDraftArgs {
   workspace_id?: string
@@ -36,7 +37,10 @@ interface CreateEmailDraftResult {
   chat_link_reason?: string | null
 }
 
-function parseResult(result: unknown): CreateEmailDraftResult {
+function parseResult(saved: unknown): CreateEmailDraftResult {
+  // A reloaded result is the saved { text } envelope; its text is what the
+  // live frame carried, so it is parsed the same way (#2059).
+  const result = savedResultText(saved)
   if (!result) return {}
   if (typeof result === 'string') {
     const unwrapped = stripUntrustedContentWrapper(result)

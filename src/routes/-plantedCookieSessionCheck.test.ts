@@ -184,17 +184,25 @@ describe('authenticated route guard on reload with a planted cookie (real guard,
     return () => beforeLoad({ location: { href: RETURN_TO } })
   }
 
-  it('/state and /auth/validate both answer the planted 401 => the app loads, no forced logout, no /login redirect', async () => {
+  it('/state and /auth/validate both answer the planted 401 => nothing starts (fail closed, IdentityCheckError), no forced logout, no /login redirect (re-aimed: the simpler design)', async () => {
+    // OLD premise (superseded by the founder's simpler sign-in design,
+    // 2026-12-03): an inconclusive (planted) answer let the app load. NEW
+    // (design point 3 + the security-lead ruling): the first check of a page
+    // load must reach the server and RECORD who is signed in; an answer that
+    // confirms nothing (a planted-cookie 401 says nothing about the session)
+    // starts nothing — a visible error with Retry, no forced sign-out, and
+    // no self-reload. The stored display identity is untouched.
     localStorage.setItem('omnipus_auth_username', 'admin')
     const fetchAtNetwork = replaceNetwork({ [STATE_URL]: ['planted'], [VALIDATE_URL]: ['planted'] })
     const beforeLoad = await guard()
     const { isForceLoggingOut, LOGOUT_REASON_KEY } = await import('@/lib/authLogout')
+    const { IdentityCheckError } = await import('@/lib/accountEpoch')
 
-    await expect(beforeLoad()).resolves.toBeUndefined()
+    await expect(beforeLoad()).rejects.toBeInstanceOf(IdentityCheckError)
     expect(fetchAtNetwork.mock.calls.map(([u]) => String(u))).toEqual([STATE_URL, VALIDATE_URL])
-    expect(isForceLoggingOut()).toBe(false)
+    expect(isForceLoggingOut(), 'fail closed is not a forced sign-out').toBe(false)
     expect(sessionStorage.getItem(LOGOUT_REASON_KEY)).toBeNull()
-    expect(localStorage.getItem('omnipus_auth_username')).toBe('admin')
+    expect(localStorage.getItem('omnipus_auth_username'), 'the stored display identity is untouched').toBe('admin')
   })
 
   it('pin: /state planted, /auth/validate clean (clear lines applied) => the app loads', async () => {

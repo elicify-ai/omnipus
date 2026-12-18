@@ -9,12 +9,12 @@
  * the mouse wheel does nothing — the export cannot be finished by mouse or
  * touch with more than a few agents.
  *
- * THE ROW: at a 375x700 viewport, the export Review with 5 seeded agents
- * overflows the fold; after repeated real mouse-wheel steps, the Download
- * button is inside the viewport. RED on the current head: the page does not
- * scroll, so the button never enters the viewport and the poll fails naming
- * it. The instrument check before the wheel steps proves the setup actually
- * overflows, so a pass cannot come from a page that never overflowed.
+ * THE ROW (CA ruling 177): at 375x700 the Chosen screen with 5 seeded
+ * agents overflows the fold; real wheel steps bring Export into view. The
+ * original below-fold instrument, bounds and real wheel oracle remain. Long
+ * but valid names ensure this simpler screen still genuinely overflows; a
+ * page that never overflowed cannot pass. Review is cut from the click path
+ * by wireframe B / ruling 172, not from the reachability requirement.
  *
  * Style: export-import-b1.spec.ts (shared gateway, pre-authenticated
  * storageState; API seeding with run-unique names; ownership and cleanup by
@@ -74,14 +74,18 @@ test.setTimeout(180_000);
 
 const VIEWPORT = { width: 375, height: 700 };
 
-test('B2 visual F1: the export review scrolls — the mouse wheel brings the Download button into a 375x700 viewport', async ({
+test('B2 visual F1: the export Chosen screen scrolls — the mouse wheel brings the Export button into a 375x700 viewport', async ({
   page,
 }) => {
   // Run-unique, per-agent tokens (W03): a leftover of an earlier run can
   // never match this run's checkboxes, and no two seeded names share a token,
   // so no checkbox locator can match a second agent.
   const token = Date.now().toString(36);
-  const agentNames = Array.from({ length: 5 }, (_, i) => `Scroll B2 ${i} ${token}${i}`);
+  // Still five real agents. The create contract caps names at 100 characters
+  // (AgentCreateRequestMain.yaml); use 99, with words that wrap on a phone,
+  // without relying on fabricated memory/dependency rows. The below-fold
+  // assertion remains the authority on whether the fixture really overflows.
+  const agentNames = Array.from({ length: 5 }, (_, i) => `Scroll B2 ${i} ${token}${i} ${'export scroll reachability '.repeat(4)}`.slice(0, 99).trim());
   const createdIds = new Set<string>();
   const problems: string[] = [];
   let flowError: unknown = null;
@@ -120,35 +124,36 @@ test('B2 visual F1: the export review scrolls — the mouse wheel brings the Dow
       await closeSidebar(page);
 
       await page.getByRole('button', { name: 'Start export' }).click();
-      await expect(page.getByText('A bundle can hold up to 50 agents.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Chosen (0)' })).toBeVisible();
+      await page.getByRole('button', { name: 'Add to export' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Add to export' });
+      await dialog.getByLabel('Search', { exact: true }).fill(token);
+      await expect(dialog.getByRole('checkbox')).toHaveCount(5);
       for (const name of agentNames) {
-        await page.getByRole('checkbox', { name: new RegExp(name) }).check();
+        await dialog.getByRole('checkbox', { name: new RegExp(name) }).check();
       }
-      await expect(page.getByText('5 chosen', { exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Review' }).click();
-      await expect(page.getByText('Left out')).toBeVisible({ timeout: 20_000 });
+      await expect(dialog.getByText('5 selected', { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Add 5 items' }).click();
+      await expect(page.getByRole('heading', { name: 'Chosen (5)' })).toBeVisible();
+      const chosen = page.getByRole('list', { name: 'Chosen items' });
+      for (const name of agentNames) await expect(chosen.getByText(name, { exact: true })).toBeVisible();
 
-      // ── The finding, as a measured assertion. ──
-      const download = page.getByRole('button', { name: 'Download' });
-      // Instrument: the setup really overflows — the Download starts below the 700 px fold.
-      const before = await download.boundingBox();
-      expect(before, 'the Download button has a laid-out box on the review step').not.toBeNull();
+      // ── The same finding on Chosen, as a measured assertion. ──
+      const primary = page.getByRole('button', { name: 'Export', exact: true });
+      // Instrument: the setup really overflows — Export starts below 700 px.
+      const before = await primary.boundingBox();
+      expect(before, 'the Export button has a laid-out box on Chosen').not.toBeNull();
       expect(
         before!.y + before!.height,
-        'the Download button starts below the 375x700 fold (the finding’s setup must hold before the wheel means anything)',
+        'the Export button starts below the 375x700 fold (the finding’s setup must hold before the wheel means anything)',
       ).toBeGreaterThan(VIEWPORT.height);
 
-      // The contract: a mouse wheel brings the Download button into the
-      // viewport. Real wheel events in 400 px steps, at most 12, not one
-      // fixed wheel: the button can start more than one wheel step below the
-      // fold (the review is ~1942 px tall at 375 px width, so the Download
-      // can start below y = 1900), and a single fixed wheel distance would
-      // then miss it — a correct page would fail (false red). The loop stops
-      // at the first step where the button fits inside the viewport; on a
-      // page that does not scroll at all the button never moves, the loop
-      // runs out of steps, and the poll below fails with the same message.
+      // Same bounds as the original: real 400px wheel steps (at most 12),
+      // never scrollIntoView or a locator click that auto-scrolls the target.
+      // Place the pointer on the route so the wheel reaches its scroll area.
+      await page.mouse.move(180, 300);
       for (let wheelStep = 0; wheelStep < 12; wheelStep++) {
-        const box = await download.boundingBox();
+        const box = await primary.boundingBox();
         if (box && box.y + box.height <= VIEWPORT.height) break;
         await page.mouse.wheel(0, 400);
         await page.waitForTimeout(150);
@@ -156,19 +161,19 @@ test('B2 visual F1: the export review scrolls — the mouse wheel brings the Dow
       await expect
         .poll(
           async () => {
-            const box = await download.boundingBox();
+            const box = await primary.boundingBox();
             return box ? Math.round(box.y + box.height) : Number.POSITIVE_INFINITY;
           },
           {
             timeout: 10_000,
             message:
-              'after a mouse wheel the Download button is still below the 375x700 fold — the export page does not scroll (visual-QA finding F1)',
+              'after a mouse wheel the Export button is still below the 375x700 fold — the export page does not scroll (visual-QA finding F1)',
           },
         )
         .toBeLessThanOrEqual(VIEWPORT.height);
-      const after = await download.boundingBox();
-      expect(after, 'the Download button is still laid out after the scroll').not.toBeNull();
-      expect(after!.y, 'the Download button is inside the viewport, not scrolled past').toBeGreaterThanOrEqual(0);
+      const after = await primary.boundingBox();
+      expect(after, 'the Export button is still laid out after the scroll').not.toBeNull();
+      expect(after!.y, 'the Export button is inside the viewport, not scrolled past').toBeGreaterThanOrEqual(0);
     } catch (e) {
       // The finally block below runs on this path too; keep the primary error
       // so cleanup can never mask or replace it (CHECK 3 W03).

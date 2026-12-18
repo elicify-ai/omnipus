@@ -34,6 +34,13 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceDelegation: vi.fn<typeof import('@/lib/api').fetchWorkspaceDelegation>(),
   fetchAgents: vi.fn<typeof import('@/lib/api').fetchAgents>(),
   fetchAppState: vi.fn<typeof import('@/lib/api').fetchAppState>(),
+  // #1604 S1-R7-2: before the first router mount of this file,
+  // src/routes/-authenticatedBeforeLoad.ts dials validateToken and throws
+  // IdentityCheckError with no answer. Left real here (the @/lib/api mock keeps
+  // it), fullscreen mounts cannot answer it, so it is mocked at this same
+  // process edge in every test — no test may depend on an earlier test having
+  // recorded the identity.
+  validateToken: vi.fn<typeof import('@/lib/api').validateToken>(),
   // The real, closed AgentProfile starts these process-edge reads on mount.
   fetchProviders: vi.fn<typeof import('@/lib/api').fetchProviders>(),
   fetchActivity: vi.fn<typeof import('@/lib/api').fetchActivity>(),
@@ -107,6 +114,7 @@ beforeEach(() => {
   api.fetchWorkspaceDelegation.mockResolvedValue(DELEGATION)
   api.fetchAgents.mockResolvedValue([INITIAL_MEMBER, NEW_MEMBER])
   api.fetchAppState.mockResolvedValue(SIGNED_IN)
+  api.validateToken.mockResolvedValue({ username: 'cached-team-test' })
   api.fetchProviders.mockResolvedValue([])
   api.fetchActivity.mockResolvedValue({ events: [] })
   api.fetchSkills.mockResolvedValue([])

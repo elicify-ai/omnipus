@@ -211,11 +211,32 @@ type OutboundMessage struct {
 	// In-process only: this is not a gateway/SPA wire field.
 	ProgressNotice bool `json:"-"`
 
+	// AsyncFeedbackLiveNotice marks an async tool feedback completion (a
+	// background bash session finishing) whose text was already persisted to
+	// the transcript and delivered live as a system replay row. Webchat must
+	// consume the chat's streamed-flag bookkeeping exactly as an ordinary
+	// completion Send would, but must not ALSO deliver the text as
+	// assistant-style token/done (P6 fix round 1, B2). Other channels
+	// deliver the content unchanged. In-process only: this is not a
+	// gateway/SPA wire field.
+	AsyncFeedbackLiveNotice bool `json:"-"`
+
+	// AsyncFeedbackFallback marks an async tool feedback completion whose
+	// transcript persistence FAILED: this ordinary outbound text is the
+	// completion's only delivery, so webchat must deliver it even past a
+	// stale streamed flag, consuming the flag as usual (P6 fix round 1, B3).
+	// Other channels deliver the content unchanged. In-process only: this is
+	// not a gateway/SPA wire field.
+	AsyncFeedbackFallback bool `json:"-"`
+
 	// SystemEntry, when set, marks Content as a chat system entry the
 	// producer already saved in the session transcript under this id and
 	// time. Webchat shows it live as that entry (the replay_message frame a
 	// reload shows too), never as assistant tokens; other channels deliver
-	// Content as text. In-process only: this is not a gateway/SPA wire field.
+	// Content as text. Not interchangeable with the async-feedback markers
+	// above: those also cover a replay_error row and an unsaved token
+	// fallback, and they consume the streamed flag; this does neither.
+	// In-process only: this is not a gateway/SPA wire field.
 	SystemEntry *SystemEntryRef `json:"-"`
 
 	// Operation is the send class of channels-spec-r8 FR-040/FR-043: "" for
