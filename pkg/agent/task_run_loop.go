@@ -352,10 +352,14 @@ func (te *TaskExecutor) finishRunTurn(
 		// raw response body, which can echo a credential or the request. The
 		// raw error stays only in the ERROR log line above, where registered
 		// credentials are scrubbed.
+		// #2181 A6: the run's reason starts with the typed code the turn error
+		// classified to ("<code>: <plain message>"), so two causes that share
+		// one plain sentence stay told apart on the task result.
 		plain := turnErrorUserText(turnErr)
 		te.appendRunErrorTranscript(t, taskSessionID, sessStore, "Task execution failed: "+plain)
 		te.transitionTaskLifecycle(taskSessionID, session.LifecycleFailed, "execution_error", nil)
-		return te.failedRunStep(ctx, t, taskSessionID, "execution error: "+plain, run)
+		cause := string(TranslateTurnError(turnErr).Code) + ": " + plain
+		return te.failedRunStep(ctx, t, taskSessionID, cause, run)
 	}
 
 	te.saveRunTurnAnswer(t, taskSessionID, resp, sessStore, state)

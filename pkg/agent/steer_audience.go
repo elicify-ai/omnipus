@@ -366,6 +366,12 @@ func deliverySummary(msg generated.SessionMessage) string {
 		}
 	case "error":
 		if v, err := msg.AsSessionMessageError(); err == nil {
+			// #2181 A4: a worker's "Blocked: ..." claim travels as a fatal
+			// message but is not an error; it is introduced as a stop, with
+			// the worker's own reason. Every other error keeps its wording.
+			if strings.HasPrefix(v.Text, "Blocked: ") {
+				return fmt.Sprintf("A delegated session stopped: %s", v.Text)
+			}
 			return fmt.Sprintf("A delegated session reported an error: %s", v.Text)
 		}
 	case "goal_status":

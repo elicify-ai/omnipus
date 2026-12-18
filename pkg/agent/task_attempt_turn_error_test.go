@@ -264,8 +264,8 @@ func TestTaskAttempt_BrokenRun_UsesOneAttemptPerRunUntilTheLimit(t *testing.T) {
 	if final.AttemptCount != maxAttempts {
 		t.Errorf("attempt_count = %d, want %d — every broken run is one failed task attempt", final.AttemptCount, maxAttempts)
 	}
-	if !strings.Contains(final.Result, "execution error:") {
-		t.Errorf("result = %q, want the broken run's execution error as the reason", final.Result)
+	if !strings.Contains(final.Result, string(CodeRateLimited)+": ") {
+		t.Errorf("result = %q, want the rate_limited code and the broken run's reason", final.Result)
 	}
 	if !strings.Contains(final.Result, fmt.Sprintf("(max %d)", maxAttempts)) {
 		t.Errorf("result = %q, want it to report the attempt limit the task ran under", final.Result)
