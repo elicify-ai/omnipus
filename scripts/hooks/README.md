@@ -53,6 +53,52 @@ integration branch name is never hard-coded anywhere in the repo, design
 because it otherwise cannot tell the pusher apart from any other squad
 holding a different lock (A4).
 
+## Lint-before-push: the three-file install
+
+`pre-push` is a wrapper that runs two hooks installed beside it:
+`pre-push-ledger-check` (above) and `pre-push-lint-changed` (lints the Go
+packages the push changes with the pinned golangci-lint, through `heavy`).
+Copy all three into the common hooks directory; the wrapper looks for the
+other two in its own directory, never in `scripts/hooks/`:
+
+```sh
+hooks="$(git rev-parse --git-common-dir)/hooks"
+cp scripts/hooks/pre-push scripts/hooks/pre-push-ledger-check scripts/hooks/pre-push-lint-changed "$hooks/"
+chmod +x "$hooks/pre-push" "$hooks/pre-push-ledger-check" "$hooks/pre-push-lint-changed"
+```
+
+This replaces the single-file ledger install above (the wrapper takes the
+`pre-push` name). Failure behaviour:
+
+- The wrapper gives both hooks the same arguments and the same pushed-ref
+  lines. It runs the ledger check first; if that blocks, the push is refused
+  and the lint does not run. If the lint blocks, the push is refused. A
+  missing or non-executable hook file also refuses the push.
+- The lint hook skips deleted refs and prints `nothing to lint` (exit 0)
+  when the push changes no Go package. Like CI's `./...`, it never lints
+  directories the go tool ignores (`testdata`, `vendor`, names starting
+  with `.` or `_`), package directories the push deletes, or directories
+  left with no `.go` file (last Go file deleted or renamed away). Changes
+  inside a nested Go module (a subdirectory with its own `go.mod`, such as
+  `scripts/unsafe-error-wrap`) are not linted here; the hook prints one
+  `skipping nested Go module <dir>` line for each. Root-level `.go` files
+  are linted as package `.`; non-ASCII and
+  other unusual path names are read unquoted and linted. Otherwise it refuses the push, naming
+  the cause, when `heavy` is not on PATH, golangci-lint is missing or not the
+  version pinned in the Makefile (`make golangci-lint-version-check`),
+  `make lint-tool-error-status` fails, or `heavy golangci-lint run` reports a
+  finding or the runner fails. There is no environment-variable bypass.
+
+  Environment note: when the diff of a push touches `./pkg/gateway` (for
+  example a branch based on `landing/train-b`), the hook lints that package,
+  and Go cannot typecheck it without the folder `pkg/gateway/spa/` (the web
+  build, gitignored; a fresh worktree has none). The failure reads
+  `pkg/gateway/embed.go: pattern all:spa: no matching files found (typecheck)`.
+  Run `make spa-embed` first, or add the ignored placeholder file
+  `pkg/gateway/spa/.lint-placeholder` (never committed; `git status` stays
+  clean). This is environment preparation, not a bypass: the hook lints the
+  same packages, and such a failure is an environment error, not a finding.
+
 ## Uninstalling / bypassing
 
 Bypassing the hook is a founder-only act (design 5.9: "The hook is a
