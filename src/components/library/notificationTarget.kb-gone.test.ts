@@ -25,6 +25,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
 import { useUiStore } from '@/store/ui'
+// #2082 setup edit (CA-ordered, CA 05:06Z): the opener now reads the chat
+// draft state, which the chat store binds when it loads (see the note in
+// openLibraryAt.ts); the app has the store loaded, so the test loads it too.
+import '@/store/chat'
 import type { NotificationTarget } from '@/lib/api/generated/asyncapi-types'
 
 function kbTarget(): NotificationTarget {
@@ -53,6 +57,28 @@ function stubKnowledgeInfo(options: { info?: Record<string, unknown>; status?: n
           : (options.info ?? {})
         return new Response(JSON.stringify(body), {
           status: options.status ?? 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      // #2082 setup edit (CA-ordered, CA 05:06Z, release test from landing B):
+      // a real session has the workspace list loaded; a link to a workspace that
+      // is not the active one now waits for that list (openLibraryAt.ts, CA
+      // wait rule 16 Dec). The list holds ws-1, as it would in the app.
+      if (url.pathname === '/api/v1/workspaces') {
+        const row = {
+          id: 'ws-1',
+          name: 'Website API',
+          status: 'active',
+          pinned: false,
+          pin_order: 0,
+          task_count: 0,
+          is_default: false,
+          revision: 'a'.repeat(64),
+          created_at: '2026-12-01T00:00:00Z',
+          updated_at: '2026-12-01T00:00:00Z',
+        }
+        return new Response(JSON.stringify([row]), {
+          status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
       }

@@ -7,7 +7,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLinkRenderer } from '@/components/chat/markdown-shared'
-import type { LibraryEntry, LibraryWorkspaceNode } from '@/lib/api'
+import type { LibraryEntry, LibraryWorkspaceNode, Workspace } from '@/lib/api'
+import { workspacesQueryKeys } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -52,6 +54,14 @@ function entry(name: string, path: string, over: Partial<LibraryEntry> = {}): Li
 beforeEach(() => {
   vi.clearAllMocks()
   useUiStore.getState().closePanel()
+  // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list (the app's
+  // cached active list), so the link's click is judged at once (known)
+  // instead of waiting for the status=all list — the panel expectation below
+  // is synchronous.
+  appQueryClient.setQueryData(
+    workspacesQueryKeys.list({ status: 'active' }),
+    [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+  )
   vi.mocked(fetchLibraryWorkspaces).mockResolvedValue([
     { id: 'W', name: 'Workspace', entry_count: 2 } satisfies LibraryWorkspaceNode,
   ])
