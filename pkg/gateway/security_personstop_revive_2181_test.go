@@ -15,9 +15,16 @@ package gateway
 //     texts the model was shown, the process log, the page's frames and the
 //     published events.
 //
-// The positive control that the revive route itself reaches the model is the
-// existing TestTaskRunEnd2181_TwoMessagesInWindow_OneReviveSecondFollows
-// (revive count 2, both messages seen), run green in the same job.
+// The positive controls beside it: the existing
+// TestTaskRunEnd2181_TwoMessagesInWindow_OneReviveSecondFollows (revive
+// count 2, both messages seen) and this file's own same-fixture control
+// Test2181PersonStopControl_NoStop_TypedMessageMakesExactlyOneModelCall
+// (CA 21:51Z: same Omnipus run, same answered secret, no Stop — exactly one
+// model call follows the typed message). The planted-value self-check
+// Test2181PersonStopSweepSelfCheck_PlantedValueIsFound proves the binding
+// transcript sweep finds the value once it reaches the run chat. The events
+// sweep is best effort: the bus drops events for a full subscriber buffer
+// (CA 21:51Z); the transcript, log and page sweeps are the binding parts.
 //
 // The fixture is the 2(b) run-end harness with one addition the secret needs:
 // the run's agent is Omnipus, so the run chain-roots in Omnipus's main and the
@@ -49,6 +56,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -64,6 +72,13 @@ const personStopRevive2181Secret = "revive2181-fake-secret-value"
 func Test2181PersonStop_TypeIntoStoppedRunChat_StaysStopped_ValueNowhere(t *testing.T) {
 	readLog := runEndLogFile(t)
 	w := openPersonStopReviveWindow(t)
+	// The event subscription starts before the card is raised, so the sweep
+	// covers the answer's own events too. The bus drops events for a full
+	// subscriber buffer, so this sweep is best effort (CA 21:51Z): the buffer
+	// is sized generously and the transcript, log and page sweeps are the
+	// binding parts of assertion 4.
+	sub := w.h.api.agentLoop.SubscribeEvents(1024)
+	defer w.h.api.agentLoop.UnsubscribeEvents(sub.ID)
 
 	// The answered secret: the real registry raises the card on the run's
 	// session and the person answers it. The continuation wake stays on the
@@ -83,11 +98,6 @@ func Test2181PersonStop_TypeIntoStoppedRunChat_StaysStopped_ValueNowhere(t *test
 	inst, ok := w.h.api.agentLoop.GetRegistry().GetAgent("omnipus")
 	require.True(t, ok)
 	inst.Provider = probe
-
-	// The published events and the page's frames are captured from before the
-	// Stop, so the sweep covers everything the scenario produced.
-	sub := w.h.api.agentLoop.SubscribeEvents(64)
-	defer w.h.api.agentLoop.UnsubscribeEvents(sub.ID)
 
 	callsBefore := probe.count()
 
@@ -117,15 +127,19 @@ func Test2181PersonStop_TypeIntoStoppedRunChat_StaysStopped_ValueNowhere(t *test
 	// still inside its ending window. The send names the run chat's own
 	// agent (Omnipus owns this run session).
 	w.h.startPump(t)
-	sendPersonStopMessage(t, w, "A person's message after the stop")
+	messageRowID := sendPersonStopMessage(t, w, "A person's message after the stop")
 	letPumpQueue()
-	time.Sleep(1500 * time.Millisecond) // a revive would start well inside this
-	// The window's hold releases here so the assertions below cover the run's
-	// whole unwind (the same order as the 2(b) Stop case: release, settle,
-	// then assert).
+
+	// THE REVIVE WINDOW — no drain here. With the person-Stop guards removed,
+	// a revive dispatch waits for the run-end fence to clear, which happens
+	// only after the release below; a drain before that window would refuse
+	// the dispatch (task_executor.go ErrExecutorDraining) and HIDE a revive
+	// that would reach the model (the Opus mutant's test-side fact). The run
+	// settles here with the executor still live: fence cleared, no active
+	// turn, counter equal across a quiescence window. The executor drains
+	// only in the harness cleanup, after every assertion.
 	w.release()
-	w.h.api.taskExecutor.Drain(20 * time.Second)
-	time.Sleep(500 * time.Millisecond)
+	personStopReviveSettleLive(t, w, probe)
 
 	// ASSERTION 1: the revive is refused.
 	log := readLog()
@@ -142,10 +156,12 @@ func Test2181PersonStop_TypeIntoStoppedRunChat_StaysStopped_ValueNowhere(t *test
 	require.True(t, rec.Stopped(),
 		"ruling 3: the run's record is still stopped after the person typed into its chat (state=%s)", rec.State)
 
-	// ASSERTION 4: the secret value appears nowhere.
-	require.NotContains(t, strings.Join(runEndTranscript(t, w), "\n"), personStopRevive2181Secret,
+	// ASSERTION 4: the secret value appears nowhere. The transcript and the
+	// model texts are read un-truncated here (this file's own full-text
+	// helpers; the shared 2(b) helpers keep their cuts).
+	require.NotContains(t, personStopReviveTranscriptFull(t, w), personStopRevive2181Secret,
 		"ruling 4: no run-chat transcript line carries the value")
-	require.NotContains(t, strings.Join(probe.texts(), "\n"), personStopRevive2181Secret,
+	require.NotContains(t, personStopReviveModelTexts(probe), personStopRevive2181Secret,
 		"ruling 4: the model was never shown the value")
 	require.NotContains(t, log, personStopRevive2181Secret,
 		"ruling 4: no log line carries the value")
@@ -154,16 +170,29 @@ func Test2181PersonStop_TypeIntoStoppedRunChat_StaysStopped_ValueNowhere(t *test
 	require.NotContains(t, drainPersonStopEvents(t, sub), personStopRevive2181Secret,
 		"ruling 4: no published event carries the value")
 
-	// The Stop's own discard report stays honest: whatever it discarded, it
-	// never discarded the answered secret (a card is not a chat message).
+	// THE TYPED MESSAGE'S FATE (CA 21:51Z, OPEN-1), exactly as the intake
+	// records it today: the row stays in the run chat (the send's own wait
+	// proved it saved), and the Stop's discard path labels it discarded with
+	// its stopped-before-delivery reason (pkg/session input_disposition.go's
+	// constants), reports it once to the Stop's discard hook, and no turn
+	// ever ran on it (assertion 2's zero).
+	dispositions, err := w.h.api.agentLoop.GetSessionStore().InputDispositions(w.runSession)
+	require.NoError(t, err)
+	entry, labelled := dispositions[messageRowID]
+	require.True(t, labelled, "the typed message is labelled in the run chat's input dispositions: %v", dispositions)
+	require.Equal(t, session.InputStateDiscarded, entry.State,
+		"the typed message's disposition state is discarded (got %q)", entry.State)
+	require.Equal(t, session.InputReasonStoppedBeforeDelivery, entry.Reason,
+		"the typed message's disposition reason is stopped_before_delivery (got %q)", entry.Reason)
 	discardedMu.Lock()
 	reported := make([]agent.DiscardedInput, len(discarded))
 	copy(reported, discarded)
 	discardedMu.Unlock()
-	for _, d := range reported {
-		require.NotEqual(t, card.Card.RequestId, d.MessageID,
-			"the Stop's discard report names chat messages, not the answered secret")
-	}
+	require.Len(t, reported, 1, "the Stop's discard hook reported the typed message once")
+	require.Equal(t, messageRowID, reported[0].MessageID,
+		"the Stop's discard report names the typed message")
+	require.NotEqual(t, card.Card.RequestId, reported[0].MessageID,
+		"the Stop's discard report names chat messages, not the answered secret")
 }
 
 // openPersonStopReviveWindow is the 2(b) run-end window with the run run by
@@ -265,6 +294,145 @@ func sendPersonStopMessage(t *testing.T, w *runEndWindow, text string) string {
 		return false
 	}, 10*time.Second, 10*time.Millisecond, "SETUP: the person's message is saved in the run chat")
 	return id
+}
+
+// personStopReviveFenceCleared reports whether the record carries no
+// current-generation stop fence on a still-live state — the shape the agent
+// reads as the in-flight fence — rebuilt here from the record's own exported
+// fields, because the agent predicate is package-private.
+func personStopReviveFenceCleared(rec *session.LifecycleRecord) bool {
+	if rec == nil {
+		return false
+	}
+	if rec.Terminal() || rec.Stopped() {
+		return true
+	}
+	return rec.Stop == nil || rec.Stop.Generation != rec.Generation
+}
+
+// personStopReviveSettleLive waits for the run to settle while the executor
+// is still LIVE: the run-end fence cleared, no active turn, and the
+// model-call counter equal across a 2s quiescence window. A drain before
+// this window would refuse any revive dispatch (ErrExecutorDraining) and
+// hide it, so nothing drains here; the executor drains only in the harness
+// cleanup, after every assertion.
+func personStopReviveSettleLive(t *testing.T, w *runEndWindow, probe *runEndRecorder) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		rec, err := w.h.api.agentLoop.GetSessionLifecycleStore().Load(w.runSession)
+		require.NoError(t, err)
+		fence := personStopReviveFenceCleared(rec)
+		turn := w.h.api.agentLoop.GetActiveTurnHookForSession(w.runSession) != nil
+		before := probe.count()
+		time.Sleep(2 * time.Second)
+		after := probe.count()
+		if fence && !turn && before == after {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the run never settled with the executor live (fence cleared=%t, active turn=%t, calls %d then %d)",
+				fence, turn, before, after)
+		}
+	}
+}
+
+// personStopReviveTranscriptFull returns the run chat's transcript in full —
+// no truncation, unlike the shared 2(b) helper — for the value sweep.
+func personStopReviveTranscriptFull(t *testing.T, w *runEndWindow) string {
+	t.Helper()
+	entries, err := w.h.api.agentLoop.GetSessionStore().ReadTranscript(w.runSession)
+	require.NoError(t, err)
+	lines := make([]string, 0, len(entries))
+	for _, e := range entries {
+		lines = append(lines, e.Role+": "+e.Content)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// personStopReviveModelTexts returns every text the recorder was shown, in
+// full — no truncation, unlike the shared helper — for the value sweep.
+func personStopReviveModelTexts(p *runEndRecorder) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return strings.Join(p.seen, "\n")
+}
+
+// Test2181PersonStopControl_NoStop_TypedMessageMakesExactlyOneModelCall is
+// the same-fixture positive control (CA 21:51Z, OPEN-2): the same Omnipus
+// run, the same answered secret, NO Stop. A message typed into the ending
+// window's run chat makes EXACTLY ONE model call (assert ==1 more, measured
+// after the answer's own continuation has settled, so the count isolates the
+// typed message), and the model is shown the typed text. If no call gets
+// through on this fixture, this test is red and the CA rules.
+func Test2181PersonStopControl_NoStop_TypedMessageMakesExactlyOneModelCall(t *testing.T) {
+	readLog := runEndLogFile(t)
+	w := openPersonStopReviveWindow(t)
+
+	card, err := w.h.api.agentLoop.SecretRequests().Create(context.Background(), w.runSession, "omnipus",
+		"revive2181-chat", "", secretrequest.Input{Purpose: "OpenAI setup key", Endpoint: "https://api.openai.com/v1"})
+	require.NoError(t, err, "the run's chain roots in Omnipus's main, so it can raise a card")
+	require.Equal(t, "pending", card.Card.State, "the card is pending before the person answers")
+	values := map[string]string{"api_key": personStopRevive2181Secret}
+	submitted, err := w.h.api.agentLoop.SecretRequests().Submit(card.Card.RequestId, card.Owner,
+		gen.SecretSubmitRequest{Values: &values})
+	require.NoError(t, err, "the person answers the card")
+	require.Equal(t, "submitted", submitted.Card.State, "the answer is stored")
+
+	probe := &runEndRecorder{}
+	inst, ok := w.h.api.agentLoop.GetRegistry().GetAgent("omnipus")
+	require.True(t, ok)
+	inst.Provider = probe
+
+	// The pump starts while the run is still inside its ending window, so the
+	// answer's continuation is processed and settled BEFORE the person types;
+	// the count snapshot below then isolates the typed message's own effect.
+	// The settle waits for the counter to go quiet (two equal reads), whether
+	// the continuation ran a turn or was refused at admission.
+	w.h.startPump(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a := probe.count()
+		time.Sleep(300 * time.Millisecond)
+		if probe.count() == a || time.Now().After(deadline) {
+			break
+		}
+	}
+	callsBefore := probe.count()
+
+	sendPersonStopMessage(t, w, "A person's message without any stop")
+	letPumpQueue()
+	time.Sleep(1500 * time.Millisecond)
+
+	// The same live-settle order as the stopped case: no drain before the
+	// revive window (a drain would refuse a late revive dispatch and hide
+	// it); the executor drains only in the harness cleanup, after the
+	// assertions.
+	w.release()
+	personStopReviveSettleLive(t, w, probe)
+
+	require.Equal(t, callsBefore+1, probe.count(),
+		"control: exactly one model call follows the typed message (before=%d, after=%d)",
+		callsBefore, probe.count())
+	require.True(t, probe.saw("A person's message without any stop"),
+		"control: the model was shown the typed message (texts %q)", probe.texts())
+	require.Contains(t, readLog(), runEndRevivedLog,
+		"control: the hand-on revive started the turn that makes the call")
+}
+
+// Test2181PersonStopSweepSelfCheck_PlantedValueIsFound is the planted-value
+// self-check (CA 21:51Z, OPEN-4, one check): the binding transcript sweep
+// must FIND the fake secret value once it reaches the run chat, and must not
+// find it before. The value is planted through the real intake (the typed
+// row), the same surface assertion 4's sweep reads.
+func Test2181PersonStopSweepSelfCheck_PlantedValueIsFound(t *testing.T) {
+	w := openPersonStopReviveWindow(t)
+
+	require.NotContains(t, personStopReviveTranscriptFull(t, w), personStopRevive2181Secret,
+		"self-check: the sweep is clean before the plant")
+	sendPersonStopMessage(t, w, personStopRevive2181Secret)
+	require.Contains(t, personStopReviveTranscriptFull(t, w), personStopRevive2181Secret,
+		"self-check: the transcript sweep finds the planted value")
 }
 
 // drainPersonStopFrames returns every frame the page's connection received,
