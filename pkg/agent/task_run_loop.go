@@ -371,17 +371,7 @@ func (te *TaskExecutor) finishRunTurn(
 
 	// Another writer (a Stop) already ended the task; its outcome stands.
 	if task.IsTerminal(current.Status) {
-		if taskSessionID != "" && sessStore != nil {
-			archived := session.StatusArchived
-			if setErr := sessStore.SetMeta(taskSessionID, session.MetaPatch{Status: &archived}); setErr != nil {
-				logger.WarnCF("task_executor", "Meta update failed",
-					map[string]any{"task_id": t.ID, "error": setErr.Error()})
-			}
-		}
-		te.deliverTaskCompletionUpward(context.Background(), current, run)
-		te.finalizeTaskLifecycle(taskSessionID, current.Status)
-		te.closeRun(t.ID, run, current.Status, current.Result)
-		te.notifySourceChannel(current)
+		te.settleRunEndedByAnotherWriter(current, taskSessionID, run)
 		return runStepEnded, "", ""
 	}
 
@@ -451,6 +441,22 @@ func (te *TaskExecutor) finishRunTurn(
 
 	steer := noClaimSteeringPrompt(te.dispatchesExternalCLI(current.AgentID))
 	return te.continueAfterInnerTry(ctx, current, taskSessionID, "a turn that ended without a completion claim", steer, sessStore, run, state)
+}
+
+// settleRunEndedByAnotherWriter closes a run whose task another writer (a
+// Stop) already ended: that outcome stands.
+func (te *TaskExecutor) settleRunEndedByAnotherWriter(current *task.Task, taskSessionID string, run *activeRun) {
+	if sessStore := te.agentLoop.GetSessionStore(); taskSessionID != "" && sessStore != nil {
+		archived := session.StatusArchived
+		if setErr := sessStore.SetMeta(taskSessionID, session.MetaPatch{Status: &archived}); setErr != nil {
+			logger.WarnCF("task_executor", "Meta update failed",
+				map[string]any{"task_id": current.ID, "error": setErr.Error()})
+		}
+	}
+	te.deliverTaskCompletionUpward(context.Background(), current, run)
+	te.finalizeTaskLifecycle(taskSessionID, current.Status)
+	te.closeRun(current.ID, run, current.Status, current.Result)
+	te.notifySourceChannel(current)
 }
 
 // reasoningOnlyFailureReason is the plain reason a run fails with after two
