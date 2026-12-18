@@ -4,7 +4,7 @@
 // work/.library/, and the destructive-action (delete) confirm step.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useUiStore } from '@/store/ui'
 import type { LibraryEntry, LibraryWorkspaceNode } from '@/lib/api'
@@ -24,6 +24,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
     copyLibraryEntry: vi.fn(),
     uploadLibraryFiles: vi.fn(),
     mkdirLibraryEntry: vi.fn(),
+    // #2082: resolving which workspace the Library shows when none is named
+    // (US-6/US-7) reads the WORKSPACE list (is_default → first), which is a
+    // different fetch from the Library list above. Mocked here so the
+    // resolver's tests never hit the network edge.
+    fetchWorkspaces: vi.fn(),
     // ADR-067 stage 2. These were NOT mocked, so `...actual` handed the real
     // clients to KnowledgePanel and the reading view: the real fetch ran, the
     // query failed, and the panel rendered its red `knowledge-panel-error`
@@ -76,10 +81,14 @@ import {
   fetchHostFolders,
   createWorkspaceMount,
   deleteWorkspaceMount,
+  fetchWorkspaces,
   ApiError,
 } from '@/lib/api'
+import type { Workspace } from '@/lib/api'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 
 const mockedFetchWorkspaces = vi.mocked(fetchLibraryWorkspaces)
+const mockedFetchWsList = vi.mocked(fetchWorkspaces)
 const mockedFetchEntries = vi.mocked(fetchLibraryEntries)
 const mockedFetchContent = vi.mocked(fetchLibraryContent)
 const mockedDelete = vi.mocked(deleteLibraryEntry)
@@ -95,6 +104,36 @@ const mockedSearchFiles = vi.mocked(searchFiles)
 const mockedHostFolders = vi.mocked(fetchHostFolders)
 const mockedCreateMount = vi.mocked(createWorkspaceMount)
 const mockedDeleteMount = vi.mocked(deleteWorkspaceMount)
+
+// Radix Select is not drivable in jsdom (pointer-capture/portal mechanics);
+// the transfer dialog's destination-workspace Select gets the same shim the
+// LibraryDialogs.uat.test.tsx pack uses: the trigger renders its value, and
+// every item renders as a plain button that calls onValueChange. Only tests
+// that pick a destination workspace need it; nothing else in this tree uses
+// ui/select.
+import React from 'react'
+
+vi.mock('@/components/ui/select', () => {
+  type SelectProps = { value?: string; onValueChange?: (value: string) => void; children?: React.ReactNode }
+  type SelectItemProps = { value: string; children?: React.ReactNode }
+  const SelectCtx = React.createContext<((v: string) => void) | undefined>(undefined)
+  const Select = ({ onValueChange, children }: SelectProps) =>
+    React.createElement(SelectCtx.Provider, { value: onValueChange }, children)
+  const SelectTrigger = ({ children, ...rest }: { children?: React.ReactNode; [key: string]: unknown }) => (
+    <button type="button" {...rest}>{children}</button>
+  )
+  const SelectValue = () => null
+  const SelectContent = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
+  const SelectItem = ({ value, children }: SelectItemProps) => {
+    const onValueChange = React.useContext(SelectCtx)
+    return (
+      <button type="button" data-value={value} onClick={() => onValueChange?.(value)}>
+        {children}
+      </button>
+    )
+  }
+  return { Select, SelectTrigger, SelectValue, SelectContent, SelectItem }
+})
 
 import { LibraryExplorer } from './LibraryExplorer'
 
@@ -146,9 +185,19 @@ function makeEntry(over: Partial<LibraryEntry> = {}): LibraryEntry {
   }
 }
 
+function makeWorkspaceItem(over: Partial<Workspace> = {}): Workspace {
+  // The WORKSPACE list row (src/lib/api Workspace, DefaultWorkspaceRedirect's
+  // source) — not the LibraryWorkspaceNode the Library list returns.
+  return { id: 'ws-1', name: 'Website API', is_default: false, ...over } as Workspace
+}
+
+// The active workspace is a page-level fact; the explorer resolves against
+// it when no workspace is named (US-6). It is reset to null (nothing active
+// yet) in beforeEach so the resolution arms cannot leak.
 beforeEach(() => {
   vi.clearAllMocks()
   act_setToasts()
+  act_setActiveWorkspace(null)
   // Deterministic default so selecting the default markdown entry (see
   // makeEntry) never fires an unmocked network call — LibraryPreviewPane
   // fetches content for markdown/mermaid/text kinds as soon as a file is
@@ -228,6 +277,10 @@ function act_setToasts() {
   useUiStore.setState({ toasts: [] })
 }
 
+function act_setActiveWorkspace(id: string | null) {
+  act(() => useWorkspacesStore.setState({ activeWorkspaceId: id }))
+}
+
 // Download / Rename / Move / Delete were removed from the preview pane
 // (operator direction, 2026-08-04 — three header bars collapsed to one), so the
 // entry row's own DotsThree menu is now the single path to all four. The flows
@@ -258,61 +311,84 @@ async function createMenuItemDisabled(nameRegex: RegExp): Promise<boolean> {
   return disabled
 }
 
-describe('LibraryExplorer — virtual root (sidebar entry point, D-3)', () => {
-  it('lists every workspace as a top-level node when opened with no initial workspace', async () => {
+describe('LibraryExplorer — one workspace, no way out (sidebar entry point, #2082)', () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "lists every workspace as a top-level node when opened with no
+  // initial workspace" (asserted the root list renders). Now: no workspace
+  // node renders anywhere, and the listing shown is the ACTIVE workspace's
+  // (BS-9: "the listing of the active or default workspace renders").
+  it('no workspace nodes when opened with no address', async () => {
+    act_setActiveWorkspace('ws-1')
     mockedFetchWorkspaces.mockResolvedValue([
       makeWorkspaceNode({ id: 'ws-1', name: 'Website API', entry_count: 3 }),
       makeWorkspaceNode({ id: 'ws-2', name: 'Marketing', entry_count: 0 }),
     ])
+    mockedFetchWsList.mockResolvedValue([
+      makeWorkspaceItem({ id: 'ws-1', name: 'Website API' }),
+      makeWorkspaceItem({ id: 'ws-2', name: 'Marketing' }),
+    ])
+    mockedFetchEntries.mockResolvedValue([makeEntry({ name: 'report.md', path: 'report.md' })])
 
     renderExplorer(undefined)
 
-    await waitFor(() => {
-      expect(screen.getByTestId('library-workspace-node-ws-1')).toBeInTheDocument()
-    })
-    expect(screen.getByText('Website API')).toBeInTheDocument()
-    expect(screen.getByText('Marketing')).toBeInTheDocument()
-    expect(mockedFetchEntries).not.toHaveBeenCalled()
+    // The explorer lists the ACTIVE workspace, not a workspace list.
+    await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
+    await waitFor(() => expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument())
+    expect(screen.queryByTestId('library-workspace-node-ws-1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('library-workspace-node-ws-2')).not.toBeInTheDocument()
+    // And no listing call may ever go out for the null (all-workspaces) root.
+    for (const call of mockedFetchEntries.mock.calls) {
+      expect(call[0], 'every entries call names a real workspace, never the null root').toBeTruthy()
+    }
   })
 
-  // US-4 AS-2: "one bar, every Library location" is only true if the bar is
-  // actually MOUNTED at the virtual root. A real-browser UAT found it absent
-  // there entirely — the root rendered its workspace list INSTEAD of the bar,
-  // so the promise held everywhere except the first screen a person sees.
-  // LibrarySearchBar already knew how to render disabled for a null
-  // workspaceId; nothing mounted it.
-  it('renders the search bar DISABLED at the virtual root, wrapping the workspace list', async () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "renders the search bar DISABLED at the virtual root, wrapping the
+  // workspace list". Now: with an active workspace the ONE search bar is
+  // ENABLED (the disabled-at-null branch stays alive for the unresolvable
+  // state — its own test in LibrarySearchBar.test.tsx keeps it pinned).
+  it('search bar enabled in the resolved workspace', async () => {
+    act_setActiveWorkspace('ws-1')
     mockedFetchWorkspaces.mockResolvedValue([
       makeWorkspaceNode({ id: 'ws-1', name: 'Website API', entry_count: 3 }),
     ])
+    mockedFetchWsList.mockResolvedValue([makeWorkspaceItem({ id: 'ws-1', name: 'Website API' })])
+    mockedFetchEntries.mockResolvedValue([])
 
     renderExplorer(undefined)
 
-    await waitFor(() => {
-      expect(screen.getByTestId('library-workspace-node-ws-1')).toBeInTheDocument()
-    })
+    await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
 
+    // The listing reaches the screen one tick after the request (TanStack
+    // Query hands data over in a later task): wait for the VISIBLE outcome —
+    // the bar enabled — instead of asserting right after the request.
+    await waitFor(() => expect(screen.getAllByRole('searchbox')[0]).toBeEnabled())
     const boxes = screen.getAllByRole('searchbox')
     expect(boxes).toHaveLength(1)
-    expect(boxes[0]).toBeDisabled()
-    // The workspace list must still render THROUGH the bar, not be replaced
-    // by it — the bar renders `children` untouched while disabled.
-    expect(screen.getByText('Website API')).toBeInTheDocument()
+    expect(boxes[0]).toBeEnabled()
+    // No workspace list is wrapped — the resolved workspace's listing is.
+    expect(screen.queryByTestId('library-workspace-node-ws-1')).not.toBeInTheDocument()
   })
 
-  it('drills into a workspace on click, scoping subsequent listing calls to it (same component, D-3)', async () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "drills into a workspace on click, scoping subsequent listing calls
+  // to it (same component, D-3)". Now: there is NO node to click — opening
+  // with no address lands in the ACTIVE workspace and lists it directly.
+  it('no node to click, listing of the active workspace', async () => {
+    act_setActiveWorkspace('ws-1')
     mockedFetchWorkspaces.mockResolvedValue([makeWorkspaceNode({ id: 'ws-1', name: 'Website API' })])
+    mockedFetchWsList.mockResolvedValue([makeWorkspaceItem({ id: 'ws-1', name: 'Website API' })])
     mockedFetchEntries.mockResolvedValue([makeEntry({ name: 'notes', path: 'notes', is_dir: true })])
 
     renderExplorer(undefined)
 
-    await waitFor(() => expect(screen.getByTestId('library-workspace-node-ws-1')).toBeInTheDocument())
-    fireEvent.click(screen.getByTestId('library-workspace-node-ws-1'))
-
     await waitFor(() => {
       expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false)
     })
-    expect(screen.getByText('Website API')).toBeInTheDocument() // now the breadcrumb workspace crumb
+    expect(screen.queryByTestId('library-workspace-node-ws-1')).not.toBeInTheDocument()
+    // Wait for the listing to render (data arrives one task after the request).
+    expect(await screen.findByText('notes')).toBeInTheDocument()
+    expect(screen.getByText('Website API')).toBeInTheDocument() // the breadcrumb workspace crumb
   })
 })
 
@@ -826,12 +902,19 @@ describe('LibraryExplorer — New Folder (mkdir UAT fix)', () => {
     expect(screen.getByRole('menuitem', { name: 'Upload files' })).toBeInTheDocument()
   })
 
-  it('does NOT render the New Folder action at the virtual root (no workspace scoped yet)', async () => {
-    mockedFetchWorkspaces.mockResolvedValue([makeWorkspaceNode({ id: 'ws-1', name: 'Website API' })])
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "does NOT render the New Folder action at the virtual root (no
+  // workspace scoped yet)" (waited for the ws-1 root node). Now: with NO
+  // workspace resolving at all, the plain no-workspace state shows and the
+  // create menu still offers no New Folder. The "no New Folder when no
+  // workspace resolves" assertion stays true — only the wait line changed.
+  it('no New Folder when no workspace resolves', async () => {
+    mockedFetchWorkspaces.mockResolvedValue([])
+    mockedFetchWsList.mockResolvedValue([])
 
     renderExplorer(undefined)
 
-    await waitFor(() => expect(screen.getByTestId('library-workspace-node-ws-1')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('No workspace yet', { exact: false })).toBeInTheDocument())
     expect(screen.queryByTestId('library-new-folder-button')).not.toBeInTheDocument()
   })
 
@@ -1519,10 +1602,17 @@ describe('LibraryExplorer — the knowledge panel is mounted, and asked about th
     expect(screen.queryByTestId('knowledge-state-not-a-knowledge-base')).not.toBeInTheDocument()
   })
 
-  it('does not render the panel at the virtual root — there is no folder to ask about', async () => {
-    mockedFetchWorkspaces.mockResolvedValue([makeWorkspaceNode({ id: 'ws-1' })])
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "does not render the panel at the virtual root — there is no folder
+  // to ask about" (waited for the ws-1 root node). Now: when no workspace
+  // resolves there is no folder to ask about either — the knowledge info is
+  // never asked and no knowledge chrome renders. The not-asked assertions
+  // stay true — only the wait line changed.
+  it('knowledge info not asked when no workspace resolves', async () => {
+    mockedFetchWorkspaces.mockResolvedValue([])
+    mockedFetchWsList.mockResolvedValue([])
     renderExplorer(undefined)
-    await waitFor(() => expect(screen.getByTestId('library-workspace-node-ws-1')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('No workspace yet', { exact: false })).toBeInTheDocument())
     expect(mockedKnowledgeInfo).not.toHaveBeenCalled()
     expect(screen.queryByTestId('knowledge-panel')).not.toBeInTheDocument()
   })
@@ -1782,5 +1872,155 @@ describe('LibraryExplorer — Unmount confirm error handling', () => {
     expect(screen.getByTestId('library-unmount-confirm')).not.toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
     await waitFor(() => expect(screen.queryByTestId('library-unmount-dialog')).not.toBeInTheDocument())
+  })
+})
+
+// ── #2082: one workspace, no way out (US-3/US-6, BS-8/BS-10/BS-12) ────────
+// The new red tests for the explorer half of the epic. The resolver's pure
+// table lives in resolveLibraryWorkspace.test.ts; the panel-level
+// integration lives in LibraryPanel*.test.tsx.
+describe('LibraryExplorer — one workspace, no way out (#2082 US-3/US-6)', () => {
+  // BS-8 / US-3 AS-1 / FR-004: no control may reach above the workspace
+  // root. RED today: the "Library" root crumb (library-crumb-root) sits left
+  // of the workspace crumb and handleGoRoot returns to the all-workspaces
+  // list. After the change the workspace crumb is the FIRST crumb and
+  // clicking it only returns to the top folder of ws-1.
+  it('no all-workspaces control above the workspace root', async () => {
+    act_setActiveWorkspace('ws-1')
+    mockedFetchWorkspaces.mockResolvedValue([makeWorkspaceNode({ id: 'ws-1', name: 'Website API' })])
+    mockedFetchWsList.mockResolvedValue([makeWorkspaceItem({ id: 'ws-1', name: 'Website API' })])
+    mockedFetchEntries.mockResolvedValueOnce([makeEntry({ name: 'notes', path: 'notes', is_dir: true })])
+    mockedFetchEntries.mockResolvedValueOnce([])
+
+    renderExplorer('ws-1')
+
+    fireEvent.click(await screen.findByTestId('library-row-notes'))
+    await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', 'notes', false))
+
+    // No all-workspaces control exists…
+    expect(screen.queryByTestId('library-crumb-root')).not.toBeInTheDocument()
+    // …and the FIRST crumb is the workspace root.
+    const nav = screen.getByRole('navigation', { name: 'Library breadcrumb' })
+    const firstCrumb = within(nav).getAllByRole('button')[0]
+    expect(firstCrumb).toHaveAttribute('data-testid', 'library-crumb-workspace')
+    expect(firstCrumb).toHaveTextContent('Website API')
+    // Clicking it only returns to the top folder of ws-1 — never above it.
+    fireEvent.click(firstCrumb)
+    await waitFor(() => expect(mockedFetchEntries).toHaveBeenCalledWith('ws-1', '', false))
+    expect(screen.queryByTestId('library-crumb-root')).not.toBeInTheDocument()
+  })
+
+  // BS-10 / US-3 AS-2 / US-6 AS-3 / FR-003: with no resolvable workspace the
+  // explorer shows ONE plain empty state and never a workspace list, and no
+  // entries request goes out. RED today: the null workspace renders the
+  // all-workspaces root (its own "No workspaces yet." plural wording), not
+  // the spec's "No workspace yet" state.
+  it('No workspace yet state and no entries request', async () => {
+    mockedFetchWorkspaces.mockResolvedValue([])
+    mockedFetchWsList.mockResolvedValue([])
+
+    renderExplorer(undefined)
+
+    await waitFor(() => expect(screen.getByText('No workspace yet', { exact: false })).toBeInTheDocument())
+    expect(mockedFetchEntries).not.toHaveBeenCalled()
+    expect(screen.queryByTestId(/^library-workspace-node-/)).not.toBeInTheDocument()
+  })
+
+  // BS-12 / US-3 AS-4 (Q3 A, in force): Move/Copy across workspaces stays a
+  // FILE operation, not navigation — the dialog works as today and the
+  // person stays in ws-1. Regression guard: this must survive the switch-off
+  // of the root unchanged. GREEN by design today; it dies if the transfer
+  // path (or the stay-put behaviour) breaks.
+  it('Move/Copy to another workspace works and stays in the source workspace', async () => {
+    act_setActiveWorkspace('ws-1')
+    mockedFetchWorkspaces.mockResolvedValue([
+      makeWorkspaceNode({ id: 'ws-1', name: 'Website API' }),
+      makeWorkspaceNode({ id: 'ws-2', name: 'Marketing' }),
+    ])
+    mockedFetchWsList.mockResolvedValue([
+      makeWorkspaceItem({ id: 'ws-1', name: 'Website API' }),
+      makeWorkspaceItem({ id: 'ws-2', name: 'Marketing' }),
+    ])
+    mockedFetchEntries.mockResolvedValue([makeEntry({ name: 'report.md', path: 'report.md' })])
+    mockedMove.mockResolvedValue(makeEntry({ name: 'report.md', path: 'report.md' }))
+
+    renderExplorer('ws-1')
+
+    await waitFor(() => expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument())
+    // Show hidden ON (the D-8 toggle): the strict own-listing check below
+    // identifies the explorer's OWN listing request by call shape. The
+    // transfer dialog's destination query fetches
+    // (destWorkspaceId, '', false) — root path and includeHidden hard-coded
+    // (LibraryTransferDialog.tsx destRootQuery) — while the explorer's own
+    // listing fetches (workspaceId, browsedDir, includeHidden)
+    // (LibraryExplorer.tsx entriesQuery). With the toggle on, ONLY the
+    // explorer's own listing can emit an entries call whose third argument
+    // is true, so the dialog's destination refetch can never satisfy it.
+    fireEvent.click(screen.getByTestId('library-show-hidden-toggle'))
+    // The toggle changes the listing's query key, so the listing refetches;
+    // wait for the toggled listing to render before driving the row menu.
+    await waitFor(() => expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('library-row-report.md'))
+    await openRowMenuAndClick('report.md', /move/i)
+    await waitFor(() => expect(screen.getByTestId('library-transfer-dialog')).toBeInTheDocument())
+
+    // Destination workspace ws-2 (Marketing), destination path under it.
+    fireEvent.click(screen.getByRole('button', { name: 'Marketing' }))
+    fireEvent.change(screen.getByTestId('library-transfer-path'), {
+      target: { value: 'archive/report.md' },
+    })
+    const callsBeforeConfirm = mockedFetchEntries.mock.calls.length
+    fireEvent.click(screen.getByTestId('library-transfer-confirm'))
+
+    // The transfer call goes out, from ws-1 to ws-2.
+    await waitFor(() =>
+      expect(mockedMove).toHaveBeenCalledWith({
+        from_workspace_id: 'ws-1',
+        from_path: 'report.md',
+        to_workspace_id: 'ws-2',
+        to_path: 'archive/report.md',
+      }),
+    )
+    // …and the person STAYS in ws-1. The transfer dialog's own destination
+    // query (ws-2, still mounted) also lists entries, so "the last entries
+    // request" is not the explorer's. What the explorer does is pinned
+    // directly: its listing of ws-1 is requested again after the move, its
+    // crumb names ws-1, its rows are ws-1's, it never navigates into ws-2
+    // (no ws-2 workspace crumb, no workspace list), and the active
+    // workspace is unchanged.
+    await waitFor(() => {
+      const afterMove = mockedFetchEntries.mock.calls.slice(callsBeforeConfirm)
+      expect(afterMove.some((call) => call[0] === 'ws-1')).toBe(true)
+    })
+    // Strict own-listing check (Grok CHECK [40] fix; spec US-3 scenario 4 —
+    // the person stays in ws-1): the LAST entries call made for the
+    // explorer's OWN listing after the confirm must still be the source
+    // workspace ws-1. "The explorer's own listing" is identified by call
+    // shape, derived from the two components' call arguments, not from an
+    // observed run: with Show hidden on (above), only the explorer's own
+    // listing (LibraryExplorer.tsx entriesQuery:
+    // (workspaceId, browsedDir, includeHidden)) can emit an entries call
+    // with includeHidden=true — the move dialog's destination refetch is
+    // (destWorkspaceId, '', false), hard-coded (LibraryTransferDialog.tsx
+    // destRootQuery) — so the last includeHidden=true call after the
+    // confirm is the explorer's own listing request, and per the spec it
+    // must still name the source workspace, at the browsed root, with the
+    // toggle's flag. A follow-the-move regression (the explorer listing the
+    // destination after the transfer) makes THIS the failing line: its own
+    // post-confirm call becomes ['ws-2', 'archive', true], which never
+    // equals the expected shape, so this waitFor times out before the crumb
+    // check below can fail instead.
+    await waitFor(() => {
+      const ownListing = mockedFetchEntries.mock.calls
+        .slice(callsBeforeConfirm)
+        .filter((call) => call[2] === true)
+      expect(ownListing.length).toBeGreaterThan(0)
+      expect(ownListing[ownListing.length - 1]).toEqual(['ws-1', '', true])
+    })
+    await waitFor(() => expect(screen.getByTestId('library-crumb-workspace')).toHaveTextContent('Website API'))
+    expect(screen.getByTestId('library-crumb-workspace')).not.toHaveTextContent('Marketing')
+    expect(screen.getByTestId('library-row-report.md')).toBeInTheDocument()
+    expect(screen.queryByTestId(/^library-workspace-node-/)).not.toBeInTheDocument()
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-1')
   })
 })

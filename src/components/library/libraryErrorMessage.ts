@@ -66,12 +66,14 @@ function parseServerErrorField(body: string | undefined): string | undefined {
 
 /**
  * getLibraryErrorMessage extracts a human-displayable string from a caught
- * Library mutation error, PREFERRING the server's own `error` field (when
- * present and recoverable) over the generic status-class default that
- * `getErrorMessage` would otherwise return for a "known" HTTP status.
+ * Library error. The one Library error rule (#2082 US-8, FR-014; ruling
+ * 2026-12-04 addenda 07:30Z/07:40Z): only a 4xx answer shows the server's own
+ * `error` field (when present and recoverable); a 5xx, a network error or a
+ * body with no usable reason gets the generic status-class text that
+ * `getErrorMessage` returns, because 5xx bodies can name server internals.
  */
 export function getLibraryErrorMessage(err: unknown, fallback: string): string {
-  if (isApiError(err)) {
+  if (isApiError(err) && err.status >= 400 && err.status < 500) {
     const serverMessage = parseServerErrorField(err.body)
     if (serverMessage) return rewordServerGuidance(serverMessage)
   }
