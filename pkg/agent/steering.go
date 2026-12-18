@@ -739,9 +739,9 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 // reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
 // of the transcript entry the caller already wrote for this instruction
 // (#1231, bus.InboundMessage.TranscriptEntryID), or empty when nobody stored
-// it. transcriptText, when not empty, is what the new transcript entry shows
-// instead of instruction; see appendSteeredInstructionWith.
-func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, transcriptText string) (bool, error) {
+// it. chatRowText is the text the new chat row shows; "" means the row shows
+// instruction itself. See appendSteeredInstructionWith.
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -855,7 +855,7 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	//     upward as a real result. Failing the revive is strictly better than
 	//     running the wrong instruction.
 	if trimmed := strings.TrimSpace(instruction); trimmed != "" {
-		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID, transcriptText); aerr != nil {
+		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID, chatRowText); aerr != nil {
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
@@ -977,12 +977,15 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 
 // appendSteeredInstructionWith is appendSteeredInstruction with storedEntryID,
 // the id of the transcript entry the caller already wrote for this
-// instruction (#1231), or empty, and with transcriptText: when not empty, the
-// new transcript entry shows it instead of instruction, while the model
-// history still gets instruction. #2181: a revive that carries several
-// messages, some already shown in the person's chat, stores only the ones the
-// chat does not show yet, so no message appears twice.
-func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID, transcriptText string) error {
+// instruction (#1231), or empty, and with chatRowText: the text the new chat
+// (transcript) row shows. "" means the row shows instruction itself. The
+// model history always gets instruction, whatever chatRowText is.
+// #2181 (CA ruling 18:03Z): a run-end revive that carries several messages,
+// some already shown in the person's chat, passes only the ones the chat does
+// not show yet, so no message appears twice. Only the run-end hand-on
+// (task_run_end_input.go::handOnRunEndMessages) passes a non-empty value; a
+// non-empty value from any other caller needs the Chief Architect's yes first.
+func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID, chatRowText string) error {
 	store := al.ResolveSessionStore(sessionID)
 	if store == nil {
 		return fmt.Errorf("record the new instruction for %q: no session store owns this session", sessionID)
@@ -1008,7 +1011,7 @@ func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instructio
 		entryID = "redirect-" + uuid.NewString()
 	}
 	content := instruction
-	if shown := strings.TrimSpace(transcriptText); shown != "" {
+	if shown := strings.TrimSpace(chatRowText); shown != "" {
 		content = shown
 	}
 	entry := session.TranscriptEntry{

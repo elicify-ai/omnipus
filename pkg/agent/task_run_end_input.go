@@ -92,14 +92,14 @@ func (te *TaskExecutor) handOnRunEndMessages(sessionID, agentID string, items []
 	// one, the newest saved row names what the person sees and nothing new
 	// is stored; otherwise the new row holds only the unsaved messages
 	// (CA ruling 18:03Z), so no message is shown twice.
-	storedEntryID, transcriptText := "", ""
+	storedEntryID, chatRowText := "", ""
 	if len(unsaved) == 0 {
 		storedEntryID = strings.TrimSpace(items[len(items)-1].transcriptEntryID)
 	} else {
-		transcriptText = joinSteeringContent(unsaved)
+		chatRowText = joinSteeringContent(unsaved)
 	}
 	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: items[0].origin.gatewayUser}
-	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID, transcriptText)
+	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID, chatRowText)
 	if err != nil {
 		for _, item := range items {
 			te.surfaceRunEndError(sessionID, strings.TrimSpace(item.transcriptEntryID), item.origin, err)
