@@ -155,6 +155,47 @@ func TestGetAgent_ResultBound_TruncatesLongSoul(t *testing.T) {
 	wantEsc := string(escRunes[:tools.CutChars]) + "…[cut: 8,000 of 18,008 characters]"
 	assert.Equal(t, wantEsc, soulEsc, "escaping expansion does not bypass the cut")
 
+	// Spec-literal boundary examples (checker N4: the expected prefixes above
+	// and in exactAtBound reuse the production constant tools.CutChars — kept
+	// as the regression guards; these cases are the independent, spec-literal
+	// examples, written from the spec text (FR-019: "text cut at 8000
+	// characters"; AgentDetail.yaml: the cut text ends with "…[cut: 8,000 of
+	// <n> characters]")). First: the same 60,000-character result restated
+	// with the spec's literal numbers — the cut prefix is exactly 8,000
+	// characters and the marker names both numbers in the contract's grouped
+	// form, independent of the constant the guard above uses.
+	assert.Equal(t, strings.Repeat("a", 8000)+"…[cut: 8,000 of 60,000 characters]", soul,
+		"the long read's cut, restated with the spec's literal numbers")
+
+	// Exactly 8,000 characters: no cut at all — the whole field comes back
+	// with no truncation metadata. The result stays far under the
+	// 48,000-character result bound, so this is purely the field boundary.
+	cutWhole := config.AgentConfig{ID: "cut8000", Name: "Cut Boundary Whole", Type: config.AgentTypeCustom}
+	_, err = s.CreateState("cut8000", &cutWhole, strings.Repeat("a", 8000))
+	require.NoError(t, err)
+	gotC := t8Read(t, d, map[string]any{"id": "cut8000", "fields": []any{"soul"}})
+	soulC, _ := gotC["soul"].(string)
+	require.NotEmpty(t, soulC)
+	assert.Equal(t, strings.Repeat("a", 8000), soulC,
+		"exactly 8,000 characters: returned whole, no marker, no truncation metadata")
+	assert.NotContains(t, gotC, "truncated_fields", "exactly 8,000 characters: nothing was cut")
+
+	// One character more, on a result far under the bound: still whole. The
+	// cut is bound-driven (FR-019's edge table: "Result over 48000
+	// characters | Existing size bound cuts long text to 8000"), so an
+	// 8,001-character soul on a small result is returned as stored — the
+	// 60,000 and delta-1 cases above prove the cut itself fires over the
+	// bound.
+	cutOver := config.AgentConfig{ID: "cut8001", Name: "Cut Boundary Under Bound", Type: config.AgentTypeCustom}
+	_, err = s.CreateState("cut8001", &cutOver, strings.Repeat("a", 8001))
+	require.NoError(t, err)
+	gotO := t8Read(t, d, map[string]any{"id": "cut8001", "fields": []any{"soul"}})
+	soulO, _ := gotO["soul"].(string)
+	require.NotEmpty(t, soulO)
+	assert.Equal(t, strings.Repeat("a", 8001), soulO,
+		"8,001 characters on a result under the 48,000 bound: returned as stored, the cut is bound-driven")
+	assert.NotContains(t, gotO, "truncated_fields", "8,001 characters under the bound: nothing was cut")
+
 	// Exactly at the bound, CONSTRUCTED: the projected shape for
 	// fields ["soul"] is {id, revision, soul}; the revision is read back
 	// first and the padding adjusted until the bound's own measure

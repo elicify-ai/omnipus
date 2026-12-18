@@ -340,6 +340,19 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	assert.Equal(t, string(wantFigure), got["figure"], "2.3a: figure per the named WireIdentity normaliser")
 	assert.Equal(t, string(wantRole), got["role"], "2.3a: role per the named WireIdentity normaliser")
 	assert.Equal(t, string(wantColor), got["color"], "2.3a: color per the named WireIdentity normaliser")
+	// Spec-literal identity defaults (checker N4: the WireIdentity call above
+	// is the spec's named normaliser, kept as the guard; these literals are
+	// written from the contract's own words, not from the normaliser's
+	// output). The sparse fixture stores no figure, role or colour, so 2.3a
+	// ("defaults are supplied") reads the documented defaults: figure
+	// "Omnipus" (AgentFigure.yaml: "Default Omnipus, applied by the server
+	// when omitted on create or missing in stored config"), role "general"
+	// (a listed AgentRole.yaml value), colour Pewter "#8E9196"
+	// (AgentColor.yaml: a stored value outside the ten canonical hexes is
+	// returned as the default (Pewter) on read).
+	assert.Equal(t, "Omnipus", got["figure"], "2.3a: the documented default figure when none is stored")
+	assert.Equal(t, "general", got["role"], "2.3a: the documented default role when none is stored")
+	assert.Equal(t, "#8E9196", got["color"], "AgentColor.yaml: the Pewter default when no colour is stored")
 	assert.Equal(t, "", got["voice"], "2.3a: empty string when unset")
 	assert.Equal(t, []any{}, got["skills"], "2.3a: [] when none")
 	assert.Equal(t, []any{}, got["stale_skill_grants"], "no skills, so no stale grants — the exact empty array")
