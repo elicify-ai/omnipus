@@ -49,35 +49,54 @@ export function isAbortedBodyRead(cause: unknown, signal?: AbortSignal | null): 
   )
 }
 
-// Set once the page starts going away (reload, navigation, close). From that
-// moment every in-flight fetch is cancelled BY THE PAGE, so its rejection is
-// not a network verdict. Sticky on purpose: an unloading document never issues
-// fresh requests that need the unset flag. `pagehide` rather than `unload` —
-// it also fires on the back/forward cache, where `unload` does not.
-let pageUnloadStarted = false
+// Monotonic page-lifecycle generation (#1604 follow-up, fix round 1 — CA steer
+// 2026-12-18 08:39Z: the cancel label belongs to the request, not to the
+// page). Every `pagehide` — reload, navigation, close, and the back/forward
+// cache, where `unload` does not fire — bumps it. A request captures the
+// generation when its fetch starts; its rejection counts as page-cancelled
+// only when the generation has moved since that capture, i.e. a `pagehide`
+// happened while THIS request was in flight.
+//
+// Why a counter and not the previous sticky page-wide boolean: a page
+// restored from the back/forward cache keeps the same JS world, so the once-
+// set boolean stayed set forever and mislabelled every later genuine network
+// failure as `request_cancelled` — hiding its "Failed to fetch app state"
+// diagnostic. A request started after the restore captures the restored
+// generation and can only be classified as a cancel if ANOTHER `pagehide`
+// happens while it is in flight. An incrementing counter has nothing to
+// reset.
+let unloadGeneration = 0
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    pageUnloadStarted = true
+    unloadGeneration++
   })
 }
 
-// True when a fetch rejection was caused by the page itself (unloading, or the
-// caller's abort) rather than by the network (#1604 follow-up: a sign-in
-// reload cancels the in-flight app-state fetch, and that cancel must not be
-// reported as "network unavailable"). Same abort shapes as isAbortedBodyRead,
-// plus the page-unload flag.
-function isTransportCancelled(cause: unknown, signal?: AbortSignal | null): boolean {
-  return pageUnloadStarted || isAbortedBodyRead(cause, signal)
+// True when a fetch rejection was caused by the page itself (a `pagehide`
+// while THIS request was in flight, or the caller's abort) rather than by the
+// network (#1604 follow-up: a sign-in reload cancels the in-flight app-state
+// fetch, and that cancel must not be reported as "network unavailable"). Same
+// abort shapes as isAbortedBodyRead, plus the per-request generation capture.
+function isTransportCancelled(
+  cause: unknown,
+  startedAtGeneration: number,
+  signal?: AbortSignal | null,
+): boolean {
+  return unloadGeneration !== startedAtGeneration || isAbortedBodyRead(cause, signal)
 }
 
 // The status-0 error for a failed fetch. A cancel (isTransportCancelled) gets
 // the request_cancelled code on top of the same status and message, so every
 // existing status-0 branch keeps working while callers that care can tell the
 // two apart.
-function transportError(cause: unknown, signal?: AbortSignal | null): ApiError {
+function transportError(
+  cause: unknown,
+  startedAtGeneration: number,
+  signal?: AbortSignal | null,
+): ApiError {
   return new ApiError(0, 'Network unavailable. Check your connection.', {
     cause,
-    code: isTransportCancelled(cause, signal) ? REQUEST_CANCELLED_CODE : undefined,
+    code: isTransportCancelled(cause, startedAtGeneration, signal) ? REQUEST_CANCELLED_CODE : undefined,
   })
 }
 
@@ -410,6 +429,10 @@ export async function requestResponse(
 
 async function performRawRequest(path: string, init?: RequestInit): Promise<Response> {
   let res: Response
+  // Capture at fetch start: the unload-cancel label belongs to THIS request
+  // (#1604 follow-up, fix round 1), so a later genuine failure is never
+  // relabelled by a pagehide that happened before it began.
+  const startedAtGeneration = unloadGeneration
   try {
     res = await fetch(`${BASE_URL}/api/v1${path}`, {
       ...init,
@@ -417,7 +440,7 @@ async function performRawRequest(path: string, init?: RequestInit): Promise<Resp
       headers: buildHeaders(init?.headers),
     })
   } catch (cause) {
-    throw transportError(cause, init?.signal)
+    throw transportError(cause, startedAtGeneration, init?.signal)
   }
   if (!res.ok) {
     throw await ApiError.fromResponse(res)
@@ -480,6 +503,10 @@ async function performRequest<T>(
 ): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
   let res: Response
+  // Capture at fetch start: the unload-cancel label belongs to THIS request
+  // (#1604 follow-up, fix round 1), so a later genuine failure is never
+  // relabelled by a pagehide that happened before it began.
+  const startedAtGeneration = unloadGeneration
   try {
     res = await fetch(`${BASE_URL}/api/v1${path}`, {
       ...init,
@@ -493,10 +520,11 @@ async function performRequest<T>(
     // Transport-level failure — DNS, TCP, TLS, AbortController, or fetch threw
     // for any other reason. Surface as a status-0 ApiError so callers can
     // distinguish "browser couldn't reach the server" from "server said no".
-    // A failure the page itself cancelled (unloading/reloading, or the
-    // caller's abort) carries the request_cancelled code on top (#1604
-    // follow-up) — same status and message, so status-0 branches are unchanged.
-    throw transportError(cause, init?.signal)
+    // A failure the page itself cancelled (a pagehide while THIS request was
+    // in flight, or the caller's abort) carries the request_cancelled code on
+    // top (#1604 follow-up) — same status and message, so status-0 branches
+    // are unchanged.
+    throw transportError(cause, startedAtGeneration, init?.signal)
   }
   if (!res.ok) {
     throw await ApiError.fromResponse(res)
