@@ -894,11 +894,17 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// create, the R-07 key-ref class on its own create case (checker R5: the
 	// two-fallback cap must not drop a required cell — the tool contract caps
 	// fallback_models at two, fallbackModelsParameters maxItems: 2, so the
-	// key-ref row rides its own create). Persisted state FIRST, per-result
-	// positive controls on THIS result, then the created read with the scan.
+	// key-ref row rides its own create). Applicability boundary: fallback_models
+	// is writable only for native agents — an external CLI worker's create
+	// refuses the field outright ("external CLI workers manage their own
+	// retries", applyFallbackModels, reached from the create path) — so the
+	// R-07 create-writer cell rides a native Subagent record; the seeded 3p
+	// carrier's stored fallback row above is a fixture fact for the GET cells,
+	// not a create writer. Persisted state FIRST, per-result positive controls
+	// on THIS result, then the created read with the scan.
 	cre7 := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"name": "r46 keyref worker", "description": "created", "model": "m1",
-			"agent_type": "subagent_3p", "cli": "codex",
+			"agent_type": "Subagent", "soul": "r46 keyref worker soul",
 			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}}})
 	require.False(t, cre7.IsError, "%s", cre7.ForLLM)
 	assert.Contains(t, cre7.ForLLM, "r46 keyref worker", "create keyref: agent name control present")
@@ -1120,10 +1126,13 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		"R-15 control on a NATIVE target: the free-text class is returned as stored")
 
 	// Registered key-ref create (checker R5: the R-07 cell in the registered
-	// variant too, on its own create case — the two-fallback cap).
+	// variant too, on its own create case — the two-fallback cap). Same
+	// applicability boundary as the never-registered create above:
+	// fallback_models is writable only for native agents, so this create rides
+	// a native Subagent record.
 	cre747 := systools.NewAgentCreateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"name": "r47 keyref worker", "description": "created", "model": "m1",
-			"agent_type": "subagent_3p", "cli": "codex",
+			"agent_type": "Subagent", "soul": "r47 keyref worker soul",
 			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}}})
 	require.False(t, cre747.IsError, "%s", cre747.ForLLM)
 	var cre747Map map[string]any
