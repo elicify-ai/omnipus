@@ -189,6 +189,7 @@ func (al *AgentLoop) applyTurnAttendance(opts *processOptions) {
 		// finished task or plan root has nobody driving it — the person who
 		// started the root is not on this turn. Refused at once, no prompt.
 		att = turnAttendance{Unattended: true, RootKind: session.OriginKindTask}
+		opts.rootFinishedRefusal = true
 	}
 	if att.Unattended {
 		opts.AutoDenyAsk = true

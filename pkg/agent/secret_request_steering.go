@@ -8,8 +8,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -170,4 +173,41 @@ func secretResumeIDFromMessage(messageID string) string {
 		return strings.TrimPrefix(messageID, prefix)
 	}
 	return ""
+}
+
+// secretFinishedTaskNotice is the chat line a person sees after supplying a
+// secret into a run whose task has already finished (#2181 B4, CA 00:06Z
+// condition (a)): never silence. It carries no secret value.
+const secretFinishedTaskNotice = "Your secret is saved. This task has already finished, so I can't ask you " +
+	"to approve anything in it, and steps that need your approval are refused. To use the secret, start a new task."
+
+// noteSecretIntoFinishedTask saves secretFinishedTaskNotice once in the run's
+// chat and shows it to anyone watching. Reached only for a secret
+// continuation whose turn applyTurnAttendance refused as a system wake into a
+// finished task or plan root. A failed save is logged with ids only.
+func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID string) {
+	entry := session.TranscriptEntry{
+		ID: "secret-finished-task-" + requestID, Type: session.EntryTypeSystem, Role: "system",
+		Content: secretFinishedTaskNotice, AgentID: agentID, Timestamp: time.Now().UTC(),
+	}
+	var frame *generated.ReplayMessageFrame
+	if store := al.ResolveSessionStore(sessionID); store == nil {
+		logger.WarnCF("agent", "secret continuation into a finished task: the chat notice could not be saved",
+			map[string]any{"session_id": sessionID, "request_id": requestID, "reason": "transcript store unavailable"})
+	} else if written, err := store.AppendTranscriptOnce(sessionID, entry); err != nil {
+		logger.WarnCF("agent", "secret continuation into a finished task: the chat notice could not be saved",
+			map[string]any{"session_id": sessionID, "request_id": requestID, "error": err.Error()})
+	} else if written {
+		stamp := entry.Timestamp.Format(time.RFC3339Nano)
+		frame = &generated.ReplayMessageFrame{
+			Type: string(generated.WsFrameTypeReplayMessage), SessionId: sessionID,
+			Id: &entry.ID, Role: entry.Role, Content: entry.Content, AgentId: &entry.AgentID, Timestamp: &stamp,
+		}
+	} else {
+		return // already saved and shown by an earlier delivery of this continuation
+	}
+	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "secret.resume"}, ErrorPayload{
+		Stage: "secret_resume", Code: "secret_resume_task_finished", SessionID: sessionID,
+		Message: secretFinishedTaskNotice, ChatNotice: frame,
+	})
 }

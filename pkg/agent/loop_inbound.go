@@ -920,6 +920,12 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	if err != nil {
 		return "", err
 	}
+	if secretID != "" && ts.opts.rootFinishedRefusal {
+		// #2181 B4 (CA 00:06Z): a person who supplies a secret into a run
+		// whose task has finished is told so in that chat, never left with
+		// silence; the turn still runs with every approval refused.
+		al.noteSecretIntoFinishedTask(sessionID, secretID, rec.AgentID)
+	}
 	if secretID != "" || strings.HasPrefix(msg.Sender.CanonicalID, parentWakeSenderPrefix) ||
 		msg.Sender.CanonicalID == goalLoopFollowUpSenderID {
 		// A secret-resume wake's input is the continuation of the turn that

@@ -113,6 +113,9 @@ type processOptions struct {
 	// input. #2181 B4 (CA U3 13:58Z): such a re-entry into a FINISHED task or
 	// plan root has no person driving it and is refused, case (c).
 	systemWake bool
+	// rootFinishedRefusal is set by applyTurnAttendance when it refused this
+	// turn under the systemWake rule above (a finished task or plan root).
+	rootFinishedRefusal bool
 
 	// approvalOrigin is the server-derived origin every approval this turn
 	// raises carries (spec §6.18, K7 origin_label / room_ref): "while
