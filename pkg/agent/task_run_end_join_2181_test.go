@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 // into its one revive as one instruction, in the order they were sent,
 // joined by a blank line. The person's saved rows are not stored again:
 // when every message has a saved row the revive stores nothing new; when one
-// has none, the revive stores the joined instruction once.
+// has none, the revive stores only the unsaved messages as its new row, so no
+// text is shown twice in the chat (CA ruling, #cross-team, 18:03Z).
 
 const (
 	runEndJoinFirst  = "First queued message for the ended run"
@@ -72,6 +74,20 @@ func userRowsWith(t *testing.T, al *AgentLoop, content string) int {
 	return n
 }
 
+// userRowsContaining counts the helper chat's person rows whose text contains text.
+func userRowsContaining(t *testing.T, al *AgentLoop, text string) int {
+	t.Helper()
+	entries, err := al.GetSessionStore().ReadTranscript(sr2181HelperSession)
+	require.NoError(t, err)
+	n := 0
+	for _, e := range entries {
+		if e.Role == "user" && strings.Contains(e.Content, text) {
+			n++
+		}
+	}
+	return n
+}
+
 func settleJoinAndAwaitRevive(t *testing.T, al *AgentLoop, gate *runEndGateProvider, items []steeringQueueItem) {
 	t.Helper()
 	al.steering.prependItemsScope(sr2181HelperSession, items)
@@ -100,7 +116,11 @@ func TestTaskRunEnd2181_JoinedInstruction_AllRowsSaved_NothingStoredTwice(t *tes
 		"C2-O4: with every message saved, the revive stores no extra row (the newest saved row names the instruction)")
 }
 
-func TestTaskRunEnd2181_JoinedInstruction_OneRowUnsaved_JoinedStoredOnce(t *testing.T) {
+// CA ruling 18:03Z (#cross-team, case B), a CA-ordered change to this test:
+// the earlier rule stored the joined text, so the saved first message was
+// shown twice (its own row and inside the joined row). Now the new row holds
+// only the unsaved message; the model is still shown the joined text once.
+func TestTaskRunEnd2181_JoinedInstruction_OneRowUnsaved_OnlyUnsavedStored(t *testing.T) {
 	al, gate := endedHelperForJoin(t)
 	saveJoinRow(t, al, "row-2181-join-1", runEndJoinFirst)
 	origin := inputOrigin{gatewayUser: "mia", channel: "webchat", chatID: "chat-2181-join"}
@@ -108,8 +128,10 @@ func TestTaskRunEnd2181_JoinedInstruction_OneRowUnsaved_JoinedStoredOnce(t *test
 		{message: providers.Message{Role: "user", Content: runEndJoinFirst}, transcriptEntryID: "row-2181-join-1", origin: origin},
 		{message: providers.Message{Role: "user", Content: runEndJoinSecond}, origin: origin},
 	})
-	require.Equal(t, 1, userRowsWith(t, al, runEndJoined),
-		"C2-O4: with one message unsaved, the revive stores the joined instruction exactly once")
-	require.Equal(t, 1, userRowsWith(t, al, runEndJoinFirst), "C2-O4: the saved row is not stored a second time on its own")
-	require.Equal(t, 0, userRowsWith(t, al, runEndJoinSecond), "C2-O4: the unsaved message is stored only inside the joined row")
+	require.Equal(t, 0, userRowsWith(t, al, runEndJoined),
+		"CA 18:03Z: the revive stores no row holding the joined text")
+	require.Equal(t, 1, userRowsWith(t, al, runEndJoinFirst), "CA 18:03Z: the saved message is in the chat once, as its own row")
+	require.Equal(t, 1, userRowsWith(t, al, runEndJoinSecond), "CA 18:03Z: the unsaved message is stored once, as the revive's new row")
+	require.Equal(t, 1, userRowsContaining(t, al, runEndJoinFirst), "CA 18:03Z: no other row shows the saved message's text")
+	require.Equal(t, 1, userRowsContaining(t, al, runEndJoinSecond), "CA 18:03Z: no other row shows the unsaved message's text")
 }

@@ -276,6 +276,9 @@ func TestTaskRunEnd2181_PersonStopInWindow_NoReviveMessageDiscarded(t *testing.T
 	time.Sleep(1500 * time.Millisecond) // a revive would start well inside this
 	require.Equal(t, 0, probe.count(), "2(b): a run the person stopped is not revived by the message")
 	require.NotContains(t, readLog(), runEndRevivedLog, "2(b): no hand-on revive after a person's Stop")
+	// CHECK C2-O2 (Q-E A): the Stop discarded the message, so the run's end
+	// has nothing to hand on and posts no error for it either.
+	require.NotContains(t, readLog(), runEndFailedLog, "2(b): no hand-on error for a message the person's Stop discarded")
 	require.Len(t, discarded, 1, "the Stop discards the waiting message and reports it")
 	require.Equal(t, entryID, discarded[0].MessageID)
 	dispositions, err := w.h.api.agentLoop.GetSessionStore().InputDispositions(w.runSession)

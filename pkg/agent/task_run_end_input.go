@@ -80,19 +80,26 @@ func (te *TaskExecutor) settleRunEndInput(taskSessionID string) {
 func (te *TaskExecutor) handOnRunEndMessages(sessionID, agentID string, items []steeringQueueItem) {
 	al := te.agentLoop
 	msgs := make([]providers.Message, 0, len(items))
-	allStored := true
+	var unsaved []providers.Message
 	for _, item := range items {
 		msgs = append(msgs, item.message)
-		allStored = allStored && strings.TrimSpace(item.transcriptEntryID) != ""
+		if strings.TrimSpace(item.transcriptEntryID) == "" {
+			unsaved = append(unsaved, item.message)
+		}
 	}
-	// The newest saved row names what the person already sees; with a
-	// message that has no saved row, the revive stores the carried text.
-	storedEntryID := ""
-	if allStored {
+	// The model is shown every carried message once, joined. The person's
+	// chat already shows each message that has a saved row: when all have
+	// one, the newest saved row names what the person sees and nothing new
+	// is stored; otherwise the new row holds only the unsaved messages
+	// (CA ruling 18:03Z), so no message is shown twice.
+	storedEntryID, transcriptText := "", ""
+	if len(unsaved) == 0 {
 		storedEntryID = strings.TrimSpace(items[len(items)-1].transcriptEntryID)
+	} else {
+		transcriptText = joinSteeringContent(unsaved)
 	}
 	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: items[0].origin.gatewayUser}
-	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID)
+	ok, err := al.reviveStoppedSessionWith(context.Background(), sessionID, by, joinSteeringContent(msgs), false, storedEntryID, transcriptText)
 	if err != nil {
 		for _, item := range items {
 			te.surfaceRunEndError(sessionID, strings.TrimSpace(item.transcriptEntryID), item.origin, err)

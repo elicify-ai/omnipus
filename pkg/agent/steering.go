@@ -666,7 +666,7 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// durably stored THIS message (the web chat send, a bound connector, the
 	// channel intake); the revive then names that entry instead of storing
 	// the text a second time.
-	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID))
+	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "")
 	if rerr != nil {
 		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 	}
@@ -733,14 +733,15 @@ var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
 // is what the SPA keys on to drop the "(interrupted)" marker of the redirected
 // turn after reload. Follow-ups, answers and steer completions pass false.
 func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool) (bool, error) {
-	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "")
+	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "")
 }
 
 // reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
 // of the transcript entry the caller already wrote for this instruction
 // (#1231, bus.InboundMessage.TranscriptEntryID), or empty when nobody stored
-// it. See appendSteeredInstruction.
-func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID string) (bool, error) {
+// it. transcriptText, when not empty, is what the new transcript entry shows
+// instead of instruction; see appendSteeredInstructionWith.
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, transcriptText string) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -854,7 +855,7 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	//     upward as a real result. Failing the revive is strictly better than
 	//     running the wrong instruction.
 	if trimmed := strings.TrimSpace(instruction); trimmed != "" {
-		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID); aerr != nil {
+		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID, transcriptText); aerr != nil {
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
@@ -971,13 +972,17 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 // instruction (the convention the SPA's clearRedirectedTurnMarkers reads),
 // "<sid>-instruction-<uuid>" for every other revival.
 func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction string, asRedirect bool) error {
-	return al.appendSteeredInstructionWith(sessionID, agentID, instruction, asRedirect, "")
+	return al.appendSteeredInstructionWith(sessionID, agentID, instruction, asRedirect, "", "")
 }
 
 // appendSteeredInstructionWith is appendSteeredInstruction with storedEntryID,
 // the id of the transcript entry the caller already wrote for this
-// instruction (#1231), or empty.
-func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID string) error {
+// instruction (#1231), or empty, and with transcriptText: when not empty, the
+// new transcript entry shows it instead of instruction, while the model
+// history still gets instruction. #2181: a revive that carries several
+// messages, some already shown in the person's chat, stores only the ones the
+// chat does not show yet, so no message appears twice.
+func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID, transcriptText string) error {
 	store := al.ResolveSessionStore(sessionID)
 	if store == nil {
 		return fmt.Errorf("record the new instruction for %q: no session store owns this session", sessionID)
@@ -1002,11 +1007,15 @@ func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instructio
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
 	}
+	content := instruction
+	if shown := strings.TrimSpace(transcriptText); shown != "" {
+		content = shown
+	}
 	entry := session.TranscriptEntry{
 		ID:        entryID,
 		Role:      "user",
 		AgentID:   agentID,
-		Content:   instruction,
+		Content:   content,
 		Timestamp: time.Now().UTC(),
 	}
 	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
