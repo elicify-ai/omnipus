@@ -155,8 +155,8 @@ func Test2181Frozen_NoLifecycleRecordFailsClosed_RecordedPersonChatAsks(t *testi
 	}))
 
 	for name, id := range map[string]string{
-		"plan owner": ownerID,
-		"plan supervision": supID,
+		"plan owner":                    ownerID,
+		"plan supervision":              supID,
 		"chat with no lifecycle record": noRecordChat.ID,
 	} {
 		require.Empty(t, h.al.initiatorPersonChat(id),
