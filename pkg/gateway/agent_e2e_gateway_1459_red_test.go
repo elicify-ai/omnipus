@@ -283,6 +283,11 @@ func e2e1459AssertChain(t *testing.T, what string, raw any, want []e2e1459Want) 
 		assert.Equal(t, true, row["provider_configured"], "%s row %d: provider_configured (D-3a)", what, i)
 		assert.Equal(t, w.offered, row["model_offered"], "%s row %d: model_offered (D-3a)", what, i)
 		if w.images == nil {
+			// The nullable image fact is a REQUIRED key: presence first, then
+			// the exact null — a bare Nil also accepts the key's omission
+			// (checker N2, round 5).
+			_, hasImages := row["accepts_images"]
+			assert.True(t, hasImages, "%s row %d: accepts_images present (contract-required key AgentModelChainEntry)", what, i)
 			assert.Nil(t, row["accepts_images"], "%s row %d: accepts_images unknown (D-3a)", what, i)
 		} else {
 			assert.Equal(t, *w.images, row["accepts_images"], "%s row %d: accepts_images (D-3a)", what, i)

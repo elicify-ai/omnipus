@@ -293,6 +293,9 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 
 	assert.Equal(t, "", got["model"], "2.3a: empty string when unset")
 	assert.Equal(t, "", got["provider"], "2.3a: empty string when unset")
+	// Nullable keys are required: presence first, then the exact null — a
+	// bare Nil also accepts the key's omission (checker N2, round 5).
+	require.Contains(t, got, "reasoning_effort", "2.3a/S-19: the nullable effort key is present")
 	assert.Nil(t, got["reasoning_effort"], "2.3a/S-19: null when unset")
 	assert.Equal(t, []any{}, got["fallback_models"], "2.3a/S-20: [] when none")
 	assert.Equal(t, map[string]any{}, got["model_params"], "2.3a: model_params is an empty object when unset (contract owner confirms)")
@@ -302,7 +305,9 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	}
 	assert.Equal(t, []any{}, lf, "contract: [] when none")
 	assert.Equal(t, true, got["memory_enabled"], "2.3a: the effective value; unset inherits the true default")
+	require.Contains(t, got, "max_tool_iterations", "2.3a: the normalised cap key is present")
 	assert.Nil(t, got["max_tool_iterations"], "2.3a: null when 0 or negative (normalised)")
+	require.Contains(t, got, "context_window_override", "2.3a: the nullable window-override key is present")
 	assert.Nil(t, got["context_window_override"], "2.3a: null when unset")
 	sg, ok := got["skill_grants"]
 	if !ok {
