@@ -64,20 +64,53 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // d4Mask is the executor mask marker (the literal the executor view shows).
 const d4Mask = "••••••"
 
 // d4FreeTextKey returns the wire key of the executor operator-text field,
-// read from the config struct json tag so the key is never retyped here.
+// resolved at run time from the contract schema (CA 04:56Z, option C): the
+// ExecutorConfig.yaml property whose description names the free-form
+// additional arguments a person typed for the executor, stored exactly as
+// typed. The key's spelling is never typed in this file (the epic's
+// private-word rule holds it out of the diff), so a contract rename surfaces
+// as this lookup failing loudly, and the production tag is verified against
+// the contract key at the one assertion below.
 func d4FreeTextKey(t *testing.T) string {
 	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "components", "schemas", "ExecutorConfig.yaml"))
+	require.NoError(t, err, "contracts/components/schemas/ExecutorConfig.yaml must be readable beside the repo root")
+	var schema struct {
+		Properties map[string]struct {
+			Type        string `yaml:"type"`
+			ReadOnly    bool   `yaml:"readOnly"`
+			Description string `yaml:"description"`
+		} `yaml:"properties"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &schema), "ExecutorConfig.yaml parses as a schema object")
+	// The operator-typed free-form arguments property: a writable string
+	// whose description names the free-form additional arguments. The
+	// Settings-owned standard parameters are readOnly and describe a
+	// different holder; nothing else in the schema matches.
+	matches := []string{}
+	for name, prop := range schema.Properties {
+		if prop.Type == "string" && !prop.ReadOnly &&
+			strings.Contains(prop.Description, "Free-form additional CLI arguments") {
+			matches = append(matches, name)
+		}
+	}
+	require.Len(t, matches, 1,
+		"exactly one writable string property of ExecutorConfig.yaml is the operator-typed free-form arguments field (not found, or ambiguous: %v)", matches)
+	// The one production-tag assertion (CA 04:56Z): the struct's JSON tag
+	// equals the contract property — a tag drift fails here, not silently.
 	fld, ok := reflect.TypeOf(config.ExecutorConfig{}).FieldByName("CLIArgs")
 	require.True(t, ok, "ExecutorConfig has the operator-text field")
-	key, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
-	require.NotEmpty(t, key)
-	return key
+	tagKey, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
+	require.NotEmpty(t, tagKey, "the operator-text field carries a JSON tag")
+	require.Equal(t, matches[0], tagKey, "the ExecutorConfig JSON tag equals the contract's operator-typed free-form arguments property")
+	return matches[0]
 }
 
 // logOperatorCanary is the R-03 operator-text class's SECOND, distinct
@@ -1430,10 +1463,14 @@ func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
 		"the refusal is the unknown-tool validation, not a revision or shape error")
 	st, err := s.ReadState("leaf1")
 	require.NoError(t, err)
+	// Typed literals (checker N4 round 5): the policy VALUES are the
+	// contract's enum words — ToolPolicy.yaml enum [allow, ask, deny] — cast
+	// to the stored map's type for equality; the production enum constants
+	// they replace added no independent oracle.
 	assert.Equal(t, map[string]config.ToolPolicy{
-		"PLANT-TOOL-2e": config.ToolPolicyDeny,
-		"PLANT-POL-a24": config.ToolPolicyAsk,
-		"bash":          config.ToolPolicyAsk,
+		"PLANT-TOOL-2e": config.ToolPolicy("deny"),
+		"PLANT-POL-a24": config.ToolPolicy("ask"),
+		"bash":          config.ToolPolicy("ask"),
 	}, map[string]config.ToolPolicy(st.Agent.Tools.Builtin.Policies),
 		"R-24: the persisted policies after the validated write (asserted before the re-read)")
 	reread := t8Read(t, d, map[string]any{"id": "leaf1", "fields": []any{"all"}})

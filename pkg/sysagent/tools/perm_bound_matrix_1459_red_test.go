@@ -133,11 +133,14 @@ func TestGetAgent_ResultBound_TruncatesLongSoul(t *testing.T) {
 	got := t8Read(t, d, map[string]any{"id": "long1", "fields": []any{"all"}})
 	soul, _ := got["soul"].(string)
 	require.NotEmpty(t, soul)
-	// The field contract cuts to the first CutChars characters and appends
-	// the fixed marker "…[cut: 8,000 of <length> characters]" (fieldselect
+	// The field contract cuts to the first 8,000 characters and appends the
+	// fixed marker "…[cut: 8,000 of <length> characters]" (fieldselect
 	// cutText); the expected value below is the input transformed by that
-	// contract, never the observed output.
-	wantSoul := strings.Repeat("a", tools.CutChars) + "…[cut: 8,000 of 60,000 characters]"
+	// contract, the cut length pinned to the spec's literal — never the
+	// observed output, never the production constant.
+	// Cut length 8000: spec agent-definition-read-1459-spec.md section 1.2
+	// symbol table, "CutChars (8000)".
+	wantSoul := strings.Repeat("a", 8000) + "…[cut: 8,000 of 60,000 characters]"
 	assert.Equal(t, wantSoul, soul, "the text is cut at the 8,000-character bound with the contract marker")
 	truncated, _ := got["truncated_fields"].([]any)
 	assert.Contains(t, truncated, "soul", "truncated_fields names the cut field")
@@ -152,18 +155,21 @@ func TestGetAgent_ResultBound_TruncatesLongSoul(t *testing.T) {
 	soulEsc, _ := gotEsc["soul"].(string)
 	require.NotEmpty(t, soulEsc)
 	escRunes := []rune(escapy)
-	wantEsc := string(escRunes[:tools.CutChars]) + "…[cut: 8,000 of 18,008 characters]"
+	// Escaped cut length 8000: spec agent-definition-read-1459-spec.md
+	// section 1.2 symbol table, "CutChars (8000)" — the expected prefix is
+	// the input's own first 8,000 encoded characters, sliced here, never
+	// taken from the production constant.
+	wantEsc := string(escRunes[:8000]) + "…[cut: 8,000 of 18,008 characters]"
 	assert.Equal(t, wantEsc, soulEsc, "escaping expansion does not bypass the cut")
 
-	// Spec-literal boundary examples (checker N4: the expected prefixes above
-	// and in exactAtBound reuse the production constant tools.CutChars — kept
-	// as the regression guards; these cases are the independent, spec-literal
-	// examples, written from the spec text (FR-019: "text cut at 8000
-	// characters"; AgentDetail.yaml: the cut text ends with "…[cut: 8,000 of
-	// <n> characters]")). First: the same 60,000-character result restated
-	// with the spec's literal numbers — the cut prefix is exactly 8,000
-	// characters and the marker names both numbers in the contract's grouped
-	// form, independent of the constant the guard above uses.
+	// Spec-literal boundary examples (checker N4 round 5: the expected
+	// prefixes above and in exactAtBound now carry the literal 8000
+	// themselves; these cases stay as the whole-field restatements written
+	// from the spec text (FR-019: "text cut at 8000 characters";
+	// AgentDetail.yaml: the cut text ends with "…[cut: 8,000 of <n>
+	// characters]")). First: the same 60,000-character result restated with
+	// the spec's literal numbers — the cut prefix is exactly 8,000 characters
+	// and the marker names both numbers in the contract's grouped form.
 	assert.Equal(t, strings.Repeat("a", 8000)+"…[cut: 8,000 of 60,000 characters]", soul,
 		"the long read's cut, restated with the spec's literal numbers")
 
@@ -201,8 +207,8 @@ func TestGetAgent_ResultBound_TruncatesLongSoul(t *testing.T) {
 	// first and the padding adjusted until the bound's own measure
 	// (utf8.RuneCount of the compact JSON) is exactly ResultBoundChars.
 	exactAtBound(t, s, d, 0)
-	// One character above the bound: the field is cut at CutChars with the
-	// contract marker, and truncated_fields names it.
+	// One character above the bound: the field is cut at the 8,000-character
+	// bound with the contract marker, and truncated_fields names it.
 	exactAtBound(t, s, d, 1)
 }
 
@@ -216,7 +222,8 @@ const matrixResultBound = 48000
 // exactly matrixResultBound encoded characters plus delta soul characters, and
 // asserts the bound contract against that literal: delta 0 is returned WHOLE —
 // exact original content, exact encoded size, no truncated_fields — and delta
-// 1 is cut at CutChars with the contract marker.
+// 1 is cut at the spec's 8,000-character bound (section 1.2) with the
+// contract marker.
 func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int) {
 	t.Helper()
 	id := fmt.Sprintf("bound%d", delta)
@@ -266,8 +273,10 @@ func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int
 	}
 	// The marker groups the length in thousands ("8,000", "60,000" — the two
 	// contract literals above), so the constructed expectation groups too.
-	want := strings.Repeat("b", tools.CutChars) + "…[cut: 8,000 of " + commaInt(pad+delta) + " characters]"
-	assert.Equal(t, want, soul, "one encoded character above the bound: the field is cut at CutChars with the contract marker")
+	// Delta-1 cut length 8000: spec agent-definition-read-1459-spec.md
+	// section 1.2 symbol table, "CutChars (8000)".
+	want := strings.Repeat("b", 8000) + "…[cut: 8,000 of " + commaInt(pad+delta) + " characters]"
+	assert.Equal(t, want, soul, "one encoded character above the bound: the field is cut at the 8,000-character bound with the contract marker")
 	truncated, _ := got["truncated_fields"].([]any)
 	assert.Contains(t, truncated, "soul", "truncated_fields names the cut field")
 }

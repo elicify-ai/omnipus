@@ -285,20 +285,31 @@ func TestUpdateAgent_ReadBackFailure_Partial(t *testing.T) {
 		{Provider: "openai", Model: d3rbM2},
 		{Provider: "openrouter", Model: d3rbM3},
 	}, final.Agent.FallbackModels, "the model change itself is durable: exactly the submitted fallback pair is stored")
-	assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+	// Persistence literal (checker N4 round 5, from the contract not the
+	// constant): "complete" — ConfigurationPersistenceStatus.yaml enum
+	// [complete, partial, none]; the fixture's save completes every component
+	// (FR-007 / ADR-090 spec line 206, persistence_status
+	// complete|partial|none).
+	assert.Equal(t, "complete", m["persistence_status"],
 		"the envelope carries the exact persistence status of the completed save")
-	// Exact activation (checker R7): the fixture wires neither live-reload
-	// func, so publishAgentActivation returns ActivationNotAttempted
-	// ("not_attempted", pkg/agentstore/state.go) — never just "nonempty".
-	assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+	// Activation literal (checker N4 round 5): "not_attempted" —
+	// ConfigurationActivationStatus.yaml enum [active, failed, not_attempted];
+	// the fixture wires neither live-reload func, so nothing was attempted
+	// (ADR-090 spec line 206, activation_status active|failed|not_attempted)
+	// — never just "nonempty".
+	assert.Equal(t, "not_attempted", m["activation_status"],
 		"the envelope carries the exact activation status")
 	changed, ok := m["changed_fields"].([]any)
 	require.True(t, ok, "changed_fields is a list")
 	assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the changed field")
-	// The explicit partial outcome (checker R7): not merely "not the
-	// nothing-saved sentinel" — the exact FR-030 partial value.
-	assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
-		"FR-030: the explicit partial outcome for a saved change whose verification failed — never 'failed: nothing saved'")
+	// SPEC GAP-2: outcome word for complete save + activation not attempted is not specified; CA ruling 18 Dec; to be added to the spec after landing.
+	// The CA-ordered removal drops the word comparison (docs/tools.md's
+	// outcome table defines "partly saved" as some parts saved and others
+	// not, which a completed save cannot be). What stays required: the
+	// outcome key present and a non-empty string — never a guessed word.
+	outcomeWord, hasOutcome := m["outcome"].(string)
+	require.True(t, hasOutcome, "the FR-030 envelope's outcome key is present and a string")
+	assert.NotEmpty(t, outcomeWord, "the outcome word is non-empty; which word applies here is the SPEC GAP-2 above")
 	assert.NotEmpty(t, m["missing_parts"], "the envelope names what was not verified (BDD-12)")
 }
 
@@ -317,16 +328,24 @@ func TestUpdateAgent_ReadBackError_PartialEnvelope(t *testing.T) {
 		require.Contains(t, m, key, "the FR-030 partial envelope carries %s", key)
 	}
 	assert.Equal(t, 1, hits(), "hook-hit control: exactly one chain read-back attempt, so this failure is the injected one")
-	assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
-		"the explicit partial outcome for a saved change whose verification failed")
+	// SPEC GAP-2: outcome word for complete save + activation not attempted is not specified; CA ruling 18 Dec; to be added to the spec after landing.
+	// The CA-ordered removal drops the word comparison (a completed save
+	// cannot be the table's "partly saved"); the outcome key stays required
+	// present and a non-empty string, never a guessed word.
+	outcomeWord, hasOutcome := m["outcome"].(string)
+	require.True(t, hasOutcome, "the FR-030 envelope's outcome key is present and a string")
+	assert.NotEmpty(t, outcomeWord, "the outcome word is non-empty; which word applies here is the SPEC GAP-2 above")
 	// Every structured envelope key's exact value (checker R7: test 43 pins
 	// id, persistence, activation and changed fields, not only their
-	// presence). Activation oracle: the fixture wires no live-reload func, so
-	// publishAgentActivation returns ActivationNotAttempted ("not_attempted").
+	// presence). Persistence and activation literals are the contract's enum
+	// words (ConfigurationPersistenceStatus.yaml [complete, partial, none];
+	// ConfigurationActivationStatus.yaml [active, failed, not_attempted]):
+	// the save completes, and the fixture wires no live-reload func, so
+	// nothing was attempted.
 	assert.Equal(t, "d3worker", m["id"], "the envelope carries the saved id's exact value")
-	assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+	assert.Equal(t, "complete", m["persistence_status"],
 		"the envelope carries the exact persistence status of the completed save")
-	assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+	assert.Equal(t, "not_attempted", m["activation_status"],
 		"the envelope carries the exact activation status")
 	assert.Equal(t, []any{"fallback_models"}, m["changed_fields"],
 		"changed_fields names exactly the changed field")
@@ -398,20 +417,25 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		assert.Equal(t, "competing change between save and read-back", saw.Agent.Description,
 			"the read-back's state carries the competing change")
 		// Exact statuses and durable changed values (checker held-test row).
-		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+		// Persistence literal "complete": ConfigurationPersistenceStatus.yaml
+		// enum [complete, partial, none] — the save completed.
+		assert.Equal(t, "complete", m["persistence_status"],
 			"the save completed, so the exact persistence status")
-		// Exact activation (checker R7): no live-reload func is wired in the
-		// fixture, so publishAgentActivation returns ActivationNotAttempted
-		// ("not_attempted") — never just "nonempty".
-		assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+		// Activation literal "not_attempted" (checker N4 round 5):
+		// ConfigurationActivationStatus.yaml enum [active, failed,
+		// not_attempted]; no live-reload func is wired in the fixture, so
+		// nothing was attempted — never just "nonempty".
+		assert.Equal(t, "not_attempted", m["activation_status"],
 			"the envelope carries the exact activation status (BDD-22)")
 		changed, ok := m["changed_fields"].([]any)
 		require.True(t, ok, "changed_fields is a list")
 		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
-		// The explicit partial outcome (checker R7): the exact FR-030 partial
-		// value, not merely "not the nothing-saved sentinel".
-		assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
-			"FR-030: the explicit partial outcome after a completed save — never 'failed: nothing saved'")
+		// SPEC GAP-2: outcome word for complete save + activation not attempted is not specified; CA ruling 18 Dec; to be added to the spec after landing.
+		// The CA-ordered removal drops the word comparison; the outcome key
+		// stays required present and a non-empty string, never a guessed word.
+		outcomeWord, hasOutcome := m["outcome"].(string)
+		require.True(t, hasOutcome, "the FR-030 envelope's outcome key is present and a string")
+		assert.NotEmpty(t, outcomeWord, "the outcome word is non-empty; which word applies here is the SPEC GAP-2 above")
 		final, err := s.ReadState("d3worker")
 		require.NoError(t, err, "fixture read-back: the final state is readable")
 		assert.Equal(t, config.FallbackModelSlice{
@@ -485,19 +509,24 @@ func TestUpdateAgent_InterleavedChange_VerificationIncomplete(t *testing.T) {
 		require.NotEmpty(t, rev, "the saved revision is reported")
 		assert.Equal(t, captured.Revision, rev, "the envelope revision is exactly the captured saved r2")
 		require.NotEqual(t, r1, rev, "the envelope revision is the saved r2")
-		assert.Equal(t, string(agentstore.PersistenceComplete), m["persistence_status"],
+		// Persistence literal "complete" (checker N4 round 5):
+		// ConfigurationPersistenceStatus.yaml enum [complete, partial, none]
+		// — the save completed.
+		assert.Equal(t, "complete", m["persistence_status"],
 			"the save completed, so the exact persistence status")
-		// Exact activation (checker R7): no live-reload func is wired in the
-		// fixture, so publishAgentActivation returns ActivationNotAttempted
-		// ("not_attempted") — never just "nonempty".
-		assert.Equal(t, string(agentstore.ActivationNotAttempted), m["activation_status"],
+		// Activation literal "not_attempted": ConfigurationActivationStatus.yaml
+		// enum [active, failed, not_attempted]; no live-reload func is wired in
+		// the fixture, so nothing was attempted — never just "nonempty".
+		assert.Equal(t, "not_attempted", m["activation_status"],
 			"the envelope carries the exact activation status (BDD-22)")
 		changed, ok := m["changed_fields"].([]any)
 		require.True(t, ok, "changed_fields is a list")
 		assert.Equal(t, []any{"fallback_models"}, changed, "changed_fields names exactly the update's own change")
-		// The explicit partial outcome (checker R7): the exact FR-030 partial
-		// value, not merely "not the nothing-saved sentinel".
-		assert.Equal(t, tools.OutcomePartlySaved, m["outcome"],
-			"FR-030: the explicit partial outcome after a completed save — never 'failed: nothing saved'")
+		// SPEC GAP-2: outcome word for complete save + activation not attempted is not specified; CA ruling 18 Dec; to be added to the spec after landing.
+		// The CA-ordered removal drops the word comparison; the outcome key
+		// stays required present and a non-empty string, never a guessed word.
+		outcomeWord, hasOutcome := m["outcome"].(string)
+		require.True(t, hasOutcome, "the FR-030 envelope's outcome key is present and a string")
+		assert.NotEmpty(t, outcomeWord, "the outcome word is non-empty; which word applies here is the SPEC GAP-2 above")
 	})
 }

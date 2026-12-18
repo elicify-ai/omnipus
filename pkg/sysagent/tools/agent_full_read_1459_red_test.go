@@ -7,9 +7,10 @@ package systools_test
 // table 2.3a's null/absent/default semantics, the CA pins of 17 Dec (subagents
 // always present, allow_agents [] when none, subagents.model ABSENT when not
 // set, present-with-empty-values when set but empty), and the contract field
-// shapes in AgentDetail.yaml at 95d7c6e7ae. Figure/role/color expectations
-// come from the spec's named normaliser (pkg/coreagent WireIdentity), per
-// table 2.3a.
+// shapes in AgentDetail.yaml at 95d7c6e7ae. Figure/role/colour expectations
+// are contract literals (AgentFigure.yaml, AgentColor.yaml, docs/agents.md
+// create defaults) plus the CA 18 Dec role read fallback, per table 2.3a —
+// never read off the normaliser the table names (checker N4, round 5).
 //
 // Skill-grant fixture (round 1): agentstore's CreateState REPLACES
 // SkillGrants with skills.BindGrants(skillsRoot, agent.Skills), so a grant
@@ -30,7 +31,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -173,7 +173,6 @@ func TestGetAgent_AllReturnsEveryStoredField(t *testing.T) {
 	d, _ := a1459Fixture(t, a, "PLANT-FREE-b9 soul line", "PLANT-FREE-b9 agent md")
 	got := a1459ReadAll(t, d, "full1")
 
-	figure, role, color := coreagent.WireIdentity(a.Figure, a.Role, a.Color)
 	assert.Equal(t, "full1", got["id"])
 	// D-1 row 5: the unicode name with a trailing space is returned exactly
 	// as stored — no trim, no normalisation (Q3 = A).
@@ -181,9 +180,15 @@ func TestGetAgent_AllReturnsEveryStoredField(t *testing.T) {
 	assert.Equal(t, "PLANT-FREE-b9 description", got["description"])
 	assert.Equal(t, "Main", got["type"], "detail type keeps the wireAgentType values (2.3a)")
 	assert.Equal(t, true, got["locked"])
-	assert.Equal(t, string(figure), got["figure"])
-	assert.Equal(t, string(role), got["role"])
-	assert.Equal(t, string(color), got["color"])
+	// Identity literals (checker N4 round 5: expected values from the
+	// contract, never from the normaliser the spec names).
+	assert.Equal(t, "Robot", got["figure"],
+		"figure: a stored enum value is preserved — AgentFigure.yaml lists Robot exactly (2.3a)")
+	// role read fallback: spec agent-definition-read-1459-spec.md line 139 (WireIdentity defaults supplied); CA ruling 18 Dec
+	assert.Equal(t, "general", got["role"],
+		"role: the stored value is outside the closed role set, so the read supplies the fallback (CA 18 Dec)")
+	assert.Equal(t, "#8E9196", got["color"],
+		"color: a stored value outside the ten is returned as the default (Pewter) on read — AgentColor.yaml, no stored rewrite")
 	assert.Equal(t, "verse-fable", got["voice"])
 	assert.Equal(t, "claude-fable-5", got["model"], "stored value, not the inherited default")
 	assert.Equal(t, "anthropic", got["provider"])
@@ -336,20 +341,16 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	assert.Equal(t, "", got["description"], "2.3a: empty string when unset")
 	assert.Equal(t, "Main", got["type"], "2.3a: the wireAgentType detail value")
 	assert.Equal(t, false, got["locked"], "2.3a: stored value (unset = false)")
-	wantFigure, wantRole, wantColor := coreagent.WireIdentity(a.Figure, a.Role, a.Color)
-	assert.Equal(t, string(wantFigure), got["figure"], "2.3a: figure per the named WireIdentity normaliser")
-	assert.Equal(t, string(wantRole), got["role"], "2.3a: role per the named WireIdentity normaliser")
-	assert.Equal(t, string(wantColor), got["color"], "2.3a: color per the named WireIdentity normaliser")
-	// Spec-literal identity defaults (checker N4: the WireIdentity call above
-	// is the spec's named normaliser, kept as the guard; these literals are
-	// written from the contract's own words, not from the normaliser's
-	// output). The sparse fixture stores no figure, role or colour, so 2.3a
-	// ("defaults are supplied") reads the documented defaults: figure
-	// "Omnipus" (AgentFigure.yaml: "Default Omnipus, applied by the server
-	// when omitted on create or missing in stored config"), role "general"
-	// (a listed AgentRole.yaml value), colour Pewter "#8E9196"
-	// (AgentColor.yaml: a stored value outside the ten canonical hexes is
-	// returned as the default (Pewter) on read).
+	// Identity default literals are the oracle (checker N4 round 5: the
+	// production-derived triple that sat here was deleted in favour of these
+	// contract literals — same property, independent source). The sparse
+	// fixture stores no figure, role or colour, so 2.3a ("defaults are
+	// supplied") reads the documented defaults: figure "Omnipus"
+	// (AgentFigure.yaml: "Default Omnipus, applied by the server when omitted
+	// on create or missing in stored config"), role "general"
+	// (docs/agents.md, create defaults "Omnipus", "general", "#8E9196"),
+	// colour Pewter "#8E9196" (AgentColor.yaml: a stored value outside the
+	// ten canonical hexes is returned as the default (Pewter) on read).
 	assert.Equal(t, "Omnipus", got["figure"], "2.3a: the documented default figure when none is stored")
 	assert.Equal(t, "general", got["role"], "2.3a: the documented default role when none is stored")
 	assert.Equal(t, "#8E9196", got["color"], "AgentColor.yaml: the Pewter default when no colour is stored")
@@ -618,10 +619,15 @@ func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	assert.Equal(t, map[string]any{"bash": "deny"}, out["stored_overrides"], "registry read: stored overrides exact")
 	assert.Equal(t, map[string]any{"temperature": 0.2}, out["model_params"], "registry read: model params exact")
 
-	figure, role, color := coreagent.WireIdentity(a.Figure, a.Role, a.Color)
-	assert.Equal(t, string(figure), out["figure"], "registry read: figure per the WireIdentity normaliser (2.3a)")
-	assert.Equal(t, string(role), out["role"], "registry read: role per the WireIdentity normaliser (2.3a)")
-	assert.Equal(t, string(color), out["color"], "registry read: color per the WireIdentity normaliser (2.3a)")
+	// Identity literals, same oracle as the direct read above (checker N4
+	// round 5: contract sources, never the normaliser call).
+	assert.Equal(t, "Robot", out["figure"],
+		"registry read: figure — a stored enum value is preserved (AgentFigure.yaml lists Robot exactly, 2.3a)")
+	// role read fallback: spec agent-definition-read-1459-spec.md line 139 (WireIdentity defaults supplied); CA ruling 18 Dec
+	assert.Equal(t, "general", out["role"],
+		"registry read: role — the stored value is outside the closed role set, read fallback (CA 18 Dec)")
+	assert.Equal(t, "#8E9196", out["color"],
+		"registry read: colour — a stored value outside the ten is returned as the default (Pewter) on read (AgentColor.yaml)")
 
 	fbs, ok := out["fallback_models"].([]any)
 	require.True(t, ok, "registry read: fallback_models is an array")
