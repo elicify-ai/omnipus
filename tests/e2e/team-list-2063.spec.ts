@@ -174,13 +174,20 @@ const ROW1_AGENTS: SeedAgentSpec[] = [
   { key: 'mia', type: 'Main', role: 'general' },
   { key: 'jim', type: 'Main', role: 'writer' },
   { key: 'ada', type: 'Main', role: 'analyst' },
-  { key: 'noah', type: 'Main', role: 'planner' },
-  { key: 'liv', type: 'Main', role: 'reviewer' },
-  { key: 'sam', type: 'Main', role: 'scribe' },
+  // Round 11 (S1): planner/reviewer/scribe/runner/watcher are not curated
+  // role slugs — POST /api/v1/agents answers HTTP 400 "role must be one of
+  // the curated role slugs" (developer e2e log, green r7 line 119) and the
+  // whole serial US-9 block never ran. Slugs now come from
+  // contracts/components/schemas/AgentRole.yaml; names and kinds unchanged:
+  //   planner → project, reviewer → quality, scribe → writer,
+  //   runner → developer, watcher → analyst.
+  { key: 'noah', type: 'Main', role: 'project' },
+  { key: 'liv', type: 'Main', role: 'quality' },
+  { key: 'sam', type: 'Main', role: 'writer' },
   { key: 'ops', type: 'Subagent', role: 'itops' },
   { key: 'scout', type: 'Subagent', role: 'researcher' },
-  { key: 'rex', type: 'Subagent', role: 'runner' },
-  { key: 'zed', type: 'Subagent', role: 'watcher' },
+  { key: 'rex', type: 'Subagent', role: 'developer' },
+  { key: 'zed', type: 'Subagent', role: 'analyst' },
 ];
 const ROW1_LINES: [string, string][] = [
   ['mia', 'jim'],
@@ -244,7 +251,10 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     const model120 = `mock/${'segment-'.repeat(14)}abc`; // Dataset C row 3: a 120-char model id
     expect(model120.length, 'PREREQUISITE: the Dataset C row 3 model id is 120 characters').toBe(120);
     const agents = await seedAgents(
-      [{ key: 'long', type: 'Main', role: 'historian', name: row3Name, model: model120 }],
+      // Round 11 (S2): historian is not a curated slug (same HTTP 400 as S1);
+      // knowledge is the contract slug (AgentRole.yaml) — name and kind
+      // unchanged (Dataset C row 3's long name/model are what this row tests).
+      [{ key: 'long', type: 'Main', role: 'knowledge', name: row3Name, model: model120 }],
       suffix,
     );
     let wsId: string | undefined;
@@ -362,11 +372,92 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
   }
   async function measureColumns(page: Page): Promise<{ containerW: number; distinctLefts: number }> {
     return page.getByTestId('workspace-team-tab').evaluate((tab) => {
-      const cards = Array.from(tab.querySelectorAll('[data-testid^="team-card-"]'));
+      // Round 11 (T1): the bare [data-testid^="team-card-"] prefix also
+      // matched the cards' INNER ids (team-card-kind-, -model-, -workspaces-,
+      // -actions-) and inflated the distinct-left count (saw 3 / saw 6 in
+      // the developer's e2e logs). The card element is the direct child of
+      // the list item (TeamListView.tsx: li > Card), the inner ids live
+      // deeper, so selecting at the list-item level returns cards only.
+      const cards = Array.from(tab.querySelectorAll('li > [data-testid^="team-card-"]'));
       const grid = cards[0]?.closest('ul') ?? tab;
       const lefts = new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left)));
       return { containerW: (grid as HTMLElement).clientWidth, distinctLefts: lefts.size };
     });
+  }
+
+  // Round 12: the requested panel width does NOT translate 1:1 into the
+  // list container's width — padding and the scrollbar take their share
+  // (the gate run measured a 546 px list for a 559 px panel). Round 14
+  // (gate r12, lead 23:05Z item 1): the offset is not even fixed — the same
+  // gate measured a 591 px list for a 560 px dock — so the single-probe
+  // solve is replaced by a BISECTION on the dock width, one measured step
+  // each, until the list really measures the target. A wider dock cannot
+  // shrink the list, so the relation is monotone and bisection applies.
+  // Round 14 (harness ta-r14): the match is EXACT (no ± 1) — with ± 1 the
+  // target 560 was satisfied by a 559 px list, the wrong side of the
+  // 559/560 boundary this row exists to straddle.
+  async function openAtListWidth(page: Page, workspaceId: string, rowName: string, target: number): Promise<number> {
+    await openTeamPanel(page, workspaceId);
+    const trace: string[] = [];
+    const measureAt = async (dock: number): Promise<number> => {
+      // A dock step = set the override (the last init script wins), reload
+      // so it applies, open the group, and wait for CARDS before reading
+      // anything. The poll clicks only when the group is really closed
+      // (round 15, R14-F2: the aria-expanded attribute when present,
+      // otherwise the card-presence rule) — never a double-toggle. The
+      // width read is guarded: the list cannot be wider than its own dock
+      // (the r12 gate's 591 px reading); a violating read is re-measured
+      // once before it is used.
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        await dockPanelAt(page, dock);
+        await page.reload();
+        const group = page.getByRole('button', { name: /^Agents you chat with/ });
+        await expect
+          .poll(
+            async () => {
+              // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open
+              // group closed. Click only when the group is really closed —
+              // the component's aria-expanded when it exposes one (the fix
+              // branch's ListGroup does), otherwise a tree without the
+              // attribute gets the card-presence rule: click only while no
+              // team-card- element exists.
+              const expanded = await group.getAttribute('aria-expanded');
+              const cards = await page.locator('li > [data-testid^="team-card-"]').count();
+              if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
+              return (await measureColumns(page)).distinctLefts;
+            },
+            {
+              timeout: 15000,
+              message: `PREREQUISITE (${rowName}): the group is expanded and its cards are laid out at dock ${dock} (url ${page.url()})`,
+            },
+          )
+          .toBeGreaterThan(0);
+        const width = (await measureColumns(page)).containerW;
+        if (width <= dock) return width;
+        trace.push(`dock ${dock} attempt ${attempt}: list ${width} px is wider than its dock, re-measuring`);
+      }
+      return (await measureColumns(page)).containerW;
+    };
+    let low = 320; // Dataset C row 1: the panel minimum
+    let high = 1200;
+    let found: number | null = null;
+    for (let step = 0; step < 12 && found === null; step += 1) {
+      const mid = Math.floor((low + high) / 2);
+      const width = await measureAt(mid);
+      trace.push(`dock ${mid} → list ${width}`);
+      if (width === target) {
+        found = width;
+      } else if (width < target) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    expect(
+      found,
+      `W1-list (${rowName}): bisection reached a dock whose list measures exactly ${target} px — trace: ${trace.join('; ')}`,
+    ).not.toBeNull();
+    return found!;
   }
 
   test('columns: 559 px container = 1 column, from 560 px = 2 (Dataset C row 2, FR-013)', async ({ page }) => {
@@ -388,27 +479,22 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     try {
       wsId = await seedWorkspace(`2063-cols-559-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
-      await dockPanelAt(page, 559);
-      await openTeamPanel(page, wsId);
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const narrow = await measureColumns(page);
-      // Round 4 (lead 13:52Z): the measured width must sit on row 2's named
-      // side of the boundary before any column count is asserted.
-      expect(narrow.containerW, `PREREQUISITE: the measured list width is below 560 (saw ${narrow.containerW})`).toBeLessThan(560);
+      // Round 12: the two sides of the boundary are reached by SOLVED panel
+      // widths (openAtListWidth asserts the list measures 559 / 560 ± 1);
+      // the oracle — expectedColumns(measured width) — is unchanged.
+      const narrow = await openAtListWidth(page, wsId, 'row 2 @ 559', 559);
+      expect(narrow, `PREREQUISITE: the measured list width is below 560 (saw ${narrow})`).toBeLessThan(560);
       expect(
-        narrow.distinctLefts,
-        `Dataset C row 2: a ${narrow.containerW} px container renders 1 column (saw ${narrow.distinctLefts})`,
-      ).toBe(expectedColumns(narrow.containerW));
-      await dockPanelAt(page, 585);
-      await page.reload();
-      await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      const wide = await measureColumns(page);
-      expect(wide.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${wide.containerW})`).toBeGreaterThanOrEqual(560);
-      expect(wide.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide.containerW})`).toBeLessThan(900);
+        (await measureColumns(page)).distinctLefts,
+        `Dataset C row 2: a ${narrow} px container renders 1 column`,
+      ).toBe(expectedColumns(narrow));
+      const wide = await openAtListWidth(page, wsId, 'row 2 @ 560', 560);
+      expect(wide, `PREREQUISITE: the measured list width is 560 or above (saw ${wide})`).toBeGreaterThanOrEqual(560);
+      expect(wide, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${wide})`).toBeLessThan(900);
       expect(
-        wide.distinctLefts,
-        `Dataset C row 2: a ${wide.containerW} px container renders 2 columns (saw ${wide.distinctLefts})`,
-      ).toBe(expectedColumns(wide.containerW));
+        (await measureColumns(page)).distinctLefts,
+        `Dataset C row 2: a ${wide} px container renders 2 columns`,
+      ).toBe(expectedColumns(wide));
     } finally {
       await cleanup(wsId, agents);
     }
@@ -430,12 +516,40 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       suffix,
     );
     let wsId: string | undefined;
+    // Round 12 (lead 21:53Z): on the old build this test measured a list
+    // width of 0 three of three times while the list code is identical on
+    // both builds — a timing race right after the panel/group open, not a
+    // width defect. Round 14 (gate r12 snapshot): the r12 failure state had
+    // the group COLLAPSED — the click was lost at the full-screen face and
+    // the width-only poll passed on the empty container. Wait for CARDS:
+    // the poll clicks only when the group is really closed (round 15,
+    // R14-F2: the aria-expanded attribute when present, otherwise the
+    // card-presence rule) — never a double-toggle — and counts only
+    // laid-out cards.
+    const expandGroupAndWaitForCards = () =>
+      expect
+        .poll(
+          async () => {
+            // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open group
+            // closed — the aria-expanded attribute when the component
+            // exposes it, otherwise the card-presence rule (click only
+            // while no team-card- element exists).
+            const group = page.getByRole('button', { name: /^Agents you chat with/ });
+            const expanded = await group.getAttribute('aria-expanded');
+            const cards = await page.locator('li > [data-testid^="team-card-"]').count();
+            if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
+            return (await measureColumns(page)).distinctLefts;
+          },
+          { timeout: 15000, message: 'PREREQUISITE: the group is expanded and its cards are laid out' },
+        )
+        .toBeGreaterThan(0);
     try {
       wsId = await seedWorkspace(`2063-cols-900-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
       await dockPanelAt(page, 700);
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      await expandGroupAndWaitForCards();
       const two = await measureColumns(page);
       expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
       expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
@@ -449,6 +563,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await page.goto(`/#/panel/team?workspace=${wsId}`);
       await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
+      await expandGroupAndWaitForCards();
       const three = await measureColumns(page);
       expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
@@ -487,8 +602,20 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
       await openTeamPanel(page, wsId);
       await openGraphView(page);
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mi');
+      // Round 11 (T3): a single immediate read caught the 150 ms fade
+      // mid-transition (0.70 in the developer's run) and flaked. Settle
+      // first — poll until the faded node's opacity reaches the band — then
+      // assert the band from settled reads. The oracle (matching node 1,
+      // faded band 0.30–0.50) is unchanged.
+      const jimNode = page.getByTestId(`team-node-${agents[1]!.id}`);
+      await expect
+        .poll(async () => Number(await jimNode.evaluate((el) => getComputedStyle(el).opacity)), {
+          timeout: 4000,
+          message: 'US-7 AS-2/3: the non-matching node settles into the fade band within the fade duration',
+        })
+        .toBeLessThanOrEqual(0.5);
       const miaOpacity = await page.getByTestId(`team-node-${agents[0]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
-      const jimOpacity = await page.getByTestId(`team-node-${agents[1]!.id}`).evaluate((el) => getComputedStyle(el).opacity);
+      const jimOpacity = await jimNode.evaluate((el) => getComputedStyle(el).opacity);
       expect(Number(miaOpacity), 'US-7 AS-3: the matching node keeps opacity 1').toBe(1);
       const jim = Number(jimOpacity);
       expect(jim, 'US-7: the faded node is at most 0.50 (wireframe 0.35)').toBeLessThanOrEqual(0.5);
@@ -517,7 +644,11 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
         property: props.join(','),
         matched: index >= 0 ? props[index]!.toLowerCase() : null,
         hasFade: index >= 0,
-        duration: index >= 0 ? durations[index] ?? '' : '',
+        // Round 11 (T2): CSS repeats a SHORTER transition-duration list when
+        // the property list is longer, so duration i is durations[i mod n] —
+        // a direct durations[index] read returns '' (or the wrong entry)
+        // whenever the list is shorter than the property list.
+        duration: index >= 0 ? durations[index % durations.length] ?? '' : '',
       };
     });
   }
@@ -599,7 +730,12 @@ test.describe('#2063 US-7 — fade opacity and reduced motion (browser)', () => 
 
 // ══ US-9 — the real opening zoom, view and layout (items 11 and 12) ══════════
 
-test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+// Round 12 (lead 21:53Z): the rows are independent — each opens its own
+// page and only reads the beforeAll-seeded workspace — so a failing row
+// must not stop the rows after it from reporting (the gate run lost every
+// row after the 320 px H10 row on the old build). The config keeps
+// workers at 1 and fullyParallel false, so in-file order is unchanged.
+test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
   const suffix = `r1-${Date.now().toString(36)}`;
   let agents: SeededAgent[] = [];
   let wsId: string | undefined;
@@ -1044,117 +1180,167 @@ test.describe.serial('#2063 US-9 — opening zoom, view and layout (#2061)', () 
     ).toBeLessThanOrEqual(1);
   });
 
-  test('Dataset E row 8: at room 132 to 133 px the mini-map is drawn at the room width (FR-032a)', async ({ page }) => {
+  test('Dataset E row 8 (re-aimed, CA answer A): at the narrowest supported layout the mini-map is drawn at the measured room width (FR-032a)', async ({ page }) => {
     test.setTimeout(180_000);
     await installDockOverride(page);
-    const row = await openAtRoom(page, 'row 8', 132.5);
-    expect(row.room, `Dataset E row 8 (${row.where}): room is at least 132 px (measured ${row.room.toFixed(1)})`).toBeGreaterThanOrEqual(132);
-    expect(row.room, `Dataset E row 8 (${row.where}): room is at most 133 px (measured ${row.room.toFixed(1)})`).toBeLessThanOrEqual(133);
-    const { hidden, sample } = await probeAt(page, `row 8, ${row.where}`, row.dock);
-    expect(hidden, `Dataset E row 8 (${row.where}): the mini-map is drawn at the floor`).toBe(false);
+    // CA answer A (#cross-team 1583238058726269132): no supported layout
+    // reaches the old 132.5 px room window (the 320 px panel minimum
+    // measures room 135), so this row is re-aimed to the narrowest layout
+    // itself — the room is measured from the page (FR-032a formula) and the
+    // drawn width must equal it. The 132 px floor itself is covered by the
+    // teamMinimapWidth unit rows added this round.
+    await openAtDock(page, PANEL_MIN);
+    const row = await measureRoom(page, `row 8 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
+    const { hidden, sample } = await probeAt(page, `row 8, docked ${PANEL_MIN} (panel minimum)`, PANEL_MIN);
+    expect(hidden, `Dataset E row 8 (docked ${PANEL_MIN}): the mini-map is drawn at the narrowest layout (room ${row.room.toFixed(1)} px)`).toBe(false);
     expect(
       Math.abs(sample!.minimap.width - row.room),
-      `Dataset E row 8 (${row.where}): the drawn width equals the room ± 1 px (drawn ${sample!.minimap.width.toFixed(1)}, room ${row.room.toFixed(1)})`,
+      `Dataset E row 8 (docked ${PANEL_MIN}): the drawn width equals the room ± 1 px (drawn ${sample!.minimap.width.toFixed(1)}, room ${row.room.toFixed(1)})`,
     ).toBeLessThanOrEqual(1);
   });
 
-  test('Dataset E row 7: at room 131 px or less no mini-map is drawn and Fit still works (FR-032a)', async ({ page }) => {
+  test('Dataset E row 7: the narrowest supported layouts keep room >= 132, so the mini-map is drawn (FR-032a)', async ({ page }) => {
     test.setTimeout(180_000);
     await installDockOverride(page); // boots the app origin before any storage access
-    await openAtDock(page, PANEL_MIN);
-    const dockedRoom = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
-    let where = '';
-    let room = dockedRoom.room;
-    if (room <= 131) {
-      where = `docked ${PANEL_MIN} (panel minimum)`;
-    } else {
-      // The phone layout (Dataset C row 5) is the next narrower supported
-      // layout; the docked boot above established the origin, so the
-      // sessionStorage access below is safe (CHECK r7 phone-path warning).
-      await openPhoneLayout(page);
-      const phoneRoom = await measureRoom(page, 'row 7 (phone 390x844, panel full-width)', 390);
-      room = phoneRoom.room;
-      if (room <= 131) where = 'phone 390x844, panel full-width';
-    }
-    if (!where) {
-      expect(
-        false,
-        `OPEN for the CA (row 7): no supported layout reaches room ≤ 131 px — the ${PANEL_MIN} px panel minimum measures ${dockedRoom.room.toFixed(1)} px and the phone layout measures ${room.toFixed(1)} px; the below-floor side is unobservable with the layouts that exist today`,
-      ).toBe(true);
-    }
-    await expect(
-      page.locator('.react-flow__minimap'),
-      `Dataset E row 7 (${where}): no mini-map is drawn at or below the 132 px floor`,
-    ).toHaveCount(0);
-    // Round 10 (CHECK r8 F5): FR-032a — "no mini-map is drawn; Fit and
-    // dragging still work". The row previously went straight to Fit, so a
-    // product that disabled panning exactly while the map is hidden would
-    // pass. On THIS measured below-floor layout, before Fit: find a node
-    // wholly outside the view, drag the empty canvas and assert it is now
-    // in view. (The kept 400 px drag row requires a SHOWN mini-map, so it
-    // cannot cover the hidden state.)
-    const dragFrame = await canvasRect(page);
-    const dragBoxes = await Promise.all(
-      agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
-    );
-    expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
-    const outside = dragBoxes
-      .map((b, i) => ({ b: b!, i }))
-      .filter(({ b }) => b.y + b.height <= dragFrame.y || b.y >= dragFrame.y + dragFrame.height);
-    expect(
-      outside.length,
-      `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view below the floor (saw ${outside.length})`,
-    ).toBeGreaterThanOrEqual(1);
-    const target = outside[0]!;
-    const belowBy = target.b.y + target.b.height - (dragFrame.y + dragFrame.height);
-    const aboveBy = dragFrame.y - target.b.y;
-    // Empty-canvas drag start: sample known-clear spots and require the hit
-    // to be the pane itself — a drag begun on a node would move the node,
-    // not the viewport. No mini-map exists at the floor, but the zoom
-    // control still sits bottom-right, so the candidates hug the left edge.
-    const candidates = [
-      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
-      { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
-      { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
-    ];
-    let start: { x: number; y: number } | null = null;
-    for (const point of candidates) {
-      const onPane = await page.evaluate(
-        ({ x, y }) => {
-          const el = document.elementFromPoint(x, y);
-          return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
-        },
-        point,
+    // CA answer A (#cross-team 1583251909349867531): no supported layout
+    // reaches the below-floor side — the 320 px panel measures room 135 and
+    // the phone layout 212 — so this row is a REACHABILITY check: both
+    // narrowest layouts keep room >= 132 and draw the mini-map at
+    // min(200, room) ± 1 px, 3:4 tall and clear of the zoom control
+    // (probeAt). The below-floor side is covered by the teamMinimapWidth
+    // unit rows only.
+    // Round 15 (CA 23:33Z, #cross-team 1583266008414683242; lead 23:28Z
+    // item 1): the drag journey is restored — only its "while the mini-map
+    // is hidden" premise is dropped (no supported layout hides the map) —
+    // at the 320 px panel with the map drawn, same drag oracle as the old
+    // row; Fit is restored at BOTH narrow layouts.
+    const dragJourney = async (where: string) => {
+      const dragFrame = await canvasRect(page);
+      const dragBoxes = await Promise.all(
+        agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
       );
-      if (onPane) {
-        start = point;
-        break;
+      expect(dragBoxes.every((b) => b !== null), 'PREREQUISITE (row 7 drag): every member node is rendered').toBe(true);
+      // Round 11 addendum (CHECK r10 Sonnet F3): whole-box-outside on ANY
+      // axis — the start check and the end check use the same whole-box
+      // semantics on the same frame.
+      const outside = dragBoxes
+        .map((b, i) => ({ b: b!, i }))
+        .filter(
+          ({ b }) =>
+            b.x + b.width <= dragFrame.x ||
+            b.x >= dragFrame.x + dragFrame.width ||
+            b.y + b.height <= dragFrame.y ||
+            b.y >= dragFrame.y + dragFrame.height,
+        );
+      expect(
+        outside.length,
+        `PREREQUISITE (row 7 drag): at least one node sits wholly outside the view (saw ${outside.length})`,
+      ).toBeGreaterThanOrEqual(1);
+      const target = outside[0]!;
+      // Empty-canvas drag start: sample known-clear spots and require the
+      // hit to be the bare pane — a drag begun on a node (or on the drawn
+      // mini-map) would not pan the viewport. The candidates hug the left
+      // edge: the mini-map may be drawn top-right and the zoom control
+      // sits bottom-right.
+      const candidates = [
+        { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
+        { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
+        { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
+      ];
+      let start: { x: number; y: number } | null = null;
+      for (const point of candidates) {
+        const onPane = await page.evaluate(
+          ({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
+          },
+          point,
+        );
+        if (onPane) {
+          start = point;
+          break;
+        }
       }
-    }
-    expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
-    const dragUp = belowBy > 0 ? Math.ceil(belowBy) + 40 : 0;
-    const dragDown = dragUp === 0 ? Math.ceil(aboveBy) + 40 : 0;
-    await page.mouse.move(start!.x, start!.y);
-    await page.mouse.down();
-    await page.mouse.move(start!.x, start!.y - dragUp + dragDown, { steps: 12 });
-    await page.mouse.up();
-    const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
-    expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
+      expect(start, 'PREREQUISITE (row 7 drag): an empty-canvas drag start point exists (hit tests in the report)').not.toBeNull();
+      // The pan displacement, computed on the same axes the checks use:
+      // drag the canvas toward the missing side so the node's WHOLE box
+      // lands 40 px inside the frame. Round 15 (harness ta-r15): the old
+      // above/right branches anchored the FAR edge (bottom past the frame
+      // top / left past the frame right), which left a 60-90 px tall card
+      // hanging outside by its own height — the journey never ran before
+      // this round, so the defect sat latent since round 10.
+      let dx = 0;
+      let dy = 0;
+      if (target.b.x + target.b.width <= dragFrame.x) {
+        dx = Math.ceil(dragFrame.x - (target.b.x + target.b.width)) + 40 + Math.ceil(target.b.width);
+      } else if (target.b.x >= dragFrame.x + dragFrame.width) {
+        dx = -(Math.ceil(target.b.x - (dragFrame.x + dragFrame.width)) + 40 + Math.ceil(target.b.width));
+      }
+      if (target.b.y + target.b.height <= dragFrame.y) {
+        dy = Math.ceil(dragFrame.y - (target.b.y + target.b.height)) + 40 + Math.ceil(target.b.height);
+      } else if (target.b.y >= dragFrame.y + dragFrame.height) {
+        dy = -(Math.ceil(target.b.y - (dragFrame.y + dragFrame.height)) + 40 + Math.ceil(target.b.height));
+      }
+      expect(
+        dx !== 0 || dy !== 0,
+        'PREREQUISITE (row 7 drag): the outside node needs a pan displacement on some axis',
+      ).toBe(true);
+      await page.mouse.move(start!.x, start!.y);
+      await page.mouse.down();
+      await page.mouse.move(start!.x + dx, start!.y + dy, { steps: 12 });
+      await page.mouse.up();
+      const dragged = await page.getByTestId(`team-node-${agents[target.i]!.id}`).boundingBox();
+      expect(dragged, 'PREREQUISITE (row 7 drag): the node is still rendered after the drag').not.toBeNull();
+      expect(
+        inside(dragFrame, dragged!),
+        `FR-032a (row 7, ${where}): dragging the canvas reaches a node that sat wholly outside the view — ${agents[target.i]!.key} is whole inside it after the drag`,
+      ).toBe(true);
+    };
+    const fitWholeGraph = async (where: string) => {
+      // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
+      await page.getByTestId('zoomable-view-percent').click();
+      await page.getByTestId('zoomable-view-menu-fit').click();
+      const frame = await canvasRect(page);
+      for (const a of agents) {
+        const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
+        expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
+        expect(inside(frame, box!), `Dataset E row 7 (${where}): Fit places ${a.key} inside the view`).toBe(true);
+      }
+      const percent = await readZoomPercent(page);
+      expect(percent, `Dataset E row 7 (${where}): Fit still shows the whole graph (zoom ≤ 110 %)`).toBeLessThanOrEqual(110);
+    };
+    await openAtDock(page, PANEL_MIN);
+    const docked = await measureRoom(page, `row 7 (docked ${PANEL_MIN}, the panel minimum)`, PANEL_MIN);
     expect(
-      inside(dragFrame, dragged!),
-      `FR-032a (row 7, ${where}): DRAGGING still works with the mini-map hidden — ${agents[target.i]!.key}, which sat wholly outside the view, is whole inside it after dragging the empty canvas`,
-    ).toBe(true);
-    // Fit still works (FR-032): the whole graph fits, below 80 % when needed.
-    await page.getByTestId('zoomable-view-percent').click();
-    await page.getByTestId('zoomable-view-menu-fit').click();
-    const frame = await canvasRect(page);
-    for (const a of agents) {
-      const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
-      expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
-      expect(inside(frame, box!), `Dataset E row 7 (${where}): Fit places ${a.key} inside the view`).toBe(true);
-    }
-    const percent = await readZoomPercent(page);
-    expect(percent, `Dataset E row 7 (${where}): Fit still shows the whole graph (zoom ≤ 110 %)`).toBeLessThanOrEqual(110);
+      docked.room,
+      `Dataset E row 7 (docked ${PANEL_MIN}): room stays at or above the 132 px floor (measured ${docked.room.toFixed(1)} px)`,
+    ).toBeGreaterThanOrEqual(132);
+    const dockedProbe = await probeAt(page, `row 7, docked ${PANEL_MIN} (panel minimum)`, PANEL_MIN);
+    expect(dockedProbe.hidden, `Dataset E row 7 (docked ${PANEL_MIN}): the mini-map is drawn (room ${docked.room.toFixed(1)} px)`).toBe(false);
+    const dockedExpected = Math.min(200, docked.room);
+    expect(
+      Math.abs(dockedProbe.sample!.minimap.width - dockedExpected),
+      `Dataset E row 7 (docked ${PANEL_MIN}): the drawn width is min(200, room) ± 1 px (drawn ${dockedProbe.sample!.minimap.width.toFixed(1)}, expected ${dockedExpected.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    await dragJourney(`docked ${PANEL_MIN} (panel minimum)`);
+    await fitWholeGraph(`docked ${PANEL_MIN} (panel minimum)`);
+    // The phone layout (Dataset C row 5) is the other narrowest supported
+    // layout; the docked boot above established the origin, so the
+    // sessionStorage access below is safe (CHECK r7 phone-path warning).
+    await openPhoneLayout(page);
+    const phone = await measureRoom(page, 'row 7 (phone 390x844, panel full-width)', 390);
+    expect(
+      phone.room,
+      `Dataset E row 7 (phone): room stays at or above the 132 px floor (measured ${phone.room.toFixed(1)} px)`,
+    ).toBeGreaterThanOrEqual(132);
+    const phoneProbe = await probeAt(page, 'row 7, phone 390x844, panel full-width', 390);
+    expect(phoneProbe.hidden, `Dataset E row 7 (phone): the mini-map is drawn (room ${phone.room.toFixed(1)} px)`).toBe(false);
+    const phoneExpected = Math.min(200, phone.room);
+    expect(
+      Math.abs(phoneProbe.sample!.minimap.width - phoneExpected),
+      `Dataset E row 7 (phone): the drawn width is min(200, room) ± 1 px (drawn ${phoneProbe.sample!.minimap.width.toFixed(1)}, expected ${phoneExpected.toFixed(1)})`,
+    ).toBeLessThanOrEqual(1);
+    await fitWholeGraph('phone 390x844, panel full-width');
   });
 });
 
@@ -1174,17 +1360,48 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
     const ctx = await newAdminApiContext();
     try {
       wsId = await seedWorkspace(`2063-tasks-${suffix}`, agents.map((a) => a.id));
+      const createdIds: string[] = [];
       for (let i = 1; i <= 50; i += 1) {
         const res = await ctx.post('/api/v1/tasks', {
           data: {
             title: `Task ${i} (${suffix})`,
+            // Round 11 (S3): TaskCreateRequest (contracts/components/schemas/
+            // TaskCreateRequest.yaml) requires title, action (enum: llm) and
+            // workspace_id — without `action` the POST answers HTTP 400 and
+            // the whole Tasks-graph regression never seeded.
+            action: 'llm',
             workspace_id: wsId,
             surface: 'user',
-            acceptance_criteria: ['The step is done.'],
-            definition_of_done: ['The step is verified.'],
+            // Round 11 addendum (CHECK r10 Sonnet F2): the body must match
+            // TaskCreateRequest (additionalProperties: false) — the fields
+            // are `criteria` and `dod`, arrays of AcceptanceCriterionInput
+            // ({ text, author: { kind, id }, status }), not the retired
+            // acceptance_criteria/definition_of_done names.
+            criteria: [{ text: 'The step is done.', author: { kind: 'user', id: 'admin' }, status: 'pending' }],
+            dod: [{ text: 'The step is verified.', author: { kind: 'user', id: 'admin' }, status: 'pending' }],
           },
         });
-        expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}`).toBe(true);
+        // Round 11 (S3): the response body goes into the failure message so
+        // the server's reason is on the page, not guessed.
+        const body = await res.text();
+        expect(res.ok(), `PREREQUISITE: create task ${i}: HTTP ${res.status()}: ${body}`).toBe(true);
+        createdIds.push((JSON.parse(body) as { id: string }).id);
+      }
+      // Round 14 (gate r12 snapshot): the Graph view renders only
+      // DAG-relevant tasks — a task is graphable when it is in a plan or
+      // linked by a dependency (GraphView empty state: "not in a plan and
+      // not linked by a dependency"). The r12 run created 50 unlinked
+      // tasks, so the panel showed its empty state with Graph CHECKED and
+      // no canvas at all. Chain the first 40 tasks with
+      // PUT /tasks/{id}/dependencies (contract: array of blocker task ids,
+      // DAG max depth 50) so real nodes and edges render; the remaining 10
+      // stay unlinked, exactly the notice case the canvas surfaces.
+      for (let i = 1; i < 40; i += 1) {
+        const res = await ctx.put(`/api/v1/tasks/${createdIds[i]}/dependencies`, {
+          data: [createdIds[i - 1]],
+        });
+        const body = await res.text();
+        expect(res.ok(), `PREREQUISITE: link task ${i + 1} to task ${i}: HTTP ${res.status()}: ${body}`).toBe(true);
       }
       await page.setViewportSize({ width: 1440, height: 900 });
       const readPositions = async () =>
@@ -1194,7 +1411,31 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
             return `${Math.round(box.x)},${Math.round(box.y)}`;
           }),
         );
-      await page.goto(`/#/workspaces/${wsId}/graph`);
+      // Round 12: /graph and /board are redirect stubs; the panel opens on
+      // its Board view. Round 14 (lead 23:05Z item 3): open the panel the
+      // way a PERSON does — the workspace rail's Tasks button — and choose
+      // Graph in the "Task view" radio group by role; then wait on the node
+      // count with the page state in the failure message. Round 14 (harness
+      // ta-r14): the rail button is reached by its own testid — a name-only
+      // 'Tasks' search is ambiguous in the banner (the workspace-settings
+      // button's accessible name contains the workspace name).
+      await page.goto(`/#/workspaces/${wsId}/chat`);
+      await page.getByRole('banner').getByTestId('workspace-tab-board').click();
+      await expect(
+        page.getByRole('radiogroup', { name: 'Task view' }),
+        `PREREQUISITE (US-9 AS-8): the Tasks panel is open (url ${page.url()})`,
+      ).toBeVisible();
+      await page.getByRole('radiogroup', { name: 'Task view' }).getByRole('radio', { name: 'Graph' }).click();
+      await expect(
+        page.getByTestId('task-graph-viewport'),
+        `PREREQUISITE (US-9 AS-8): the Tasks graph view is open (url ${page.url()})`,
+      ).toBeVisible();
+      await expect
+        .poll(async () => page.locator('.react-flow__node').count(), {
+          timeout: 15000,
+          message: `US-9 AS-8: task nodes render on the Tasks graph (url ${page.url()})`,
+        })
+        .toBeGreaterThan(0);
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
       const percent = await readZoomPercent(page);
@@ -1209,6 +1450,9 @@ test.describe('#2063 — the task graph regression (US-9 AS-8, Dataset E row 6)'
       ).toBe(true);
       const positions = await readPositions();
       await page.reload();
+      // The view choice is component state — a reload lands back on the
+      // board view, so choose Graph again before comparing.
+      await page.getByRole('radiogroup', { name: 'Task view' }).getByRole('radio', { name: 'Graph' }).click();
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/% ?$/);
       expect(
@@ -1250,6 +1494,11 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
     { key: 'mia', type: 'Main', role: 'general', name: 'Mia Alpha' },
     { key: 'jim', type: 'Main', role: 'writer', name: 'Jim Bravo' },
     { key: 'ops', type: 'Subagent', role: 'itops', name: 'Ops Charlie' },
+    // Round 11 addendum (CHECK r10 Sonnet F1): a SECOND faded candidate —
+    // the keyboard variant targets the LAST menu item, which may be Ops, and
+    // the peer reference must be neither the source nor the chosen target.
+    // With two faded candidates one always remains.
+    { key: 'ada', type: 'Main', role: 'analyst', name: 'Ada Delta' },
   ];
 
   /**
@@ -1262,7 +1511,13 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
   async function runDelegateFadeScenario(page: Page, mode: 'mouse' | 'keyboard'): Promise<void> {
     const suffix = Date.now().toString(36);
     const agents = await seedAgents(AGENTS, suffix);
-    const [mia, jim, ops] = agents;
+    const [mia, jim] = agents;
+    // Round 11 addendum (CHECK r10 Sonnet F1): the faded peer reference is
+    // resolved per run, not hard-coded — it must be a node that is neither
+    // the source nor the chosen target. Both faded candidates are validated
+    // up front; the final oracle uses the one the picker did not choose.
+    const peers = agents.filter((a) => a.id !== mia!.id && a.id !== jim!.id);
+    expect(peers.length, `PREREQUISITE (${mode}): two faded candidate peers are seeded (saw ${peers.length})`).toBe(2);
     const opacityOf = (id: string) =>
       page.getByTestId(`team-node-${id}`).evaluate((el) => Number(getComputedStyle(el).opacity));
     let wsId: string | undefined;
@@ -1277,29 +1532,34 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       await page.getByRole('searchbox', { name: 'Search agents' }).fill('mia');
       const miaStart = await opacityOf(mia!.id);
       expect(miaStart, 'PREREQUISITE: the matching node is at full strength — the search filters').toBe(1);
-      // Settle the 150 ms fade, then pin the starting state: both
-      // non-matching nodes sit at the SAME faded opacity (US-7 AS-2/3).
+      // Settle the 150 ms fade, then pin the starting state: every
+      // non-matching node sits at the SAME faded opacity (US-7 AS-2/3).
       await expect
-        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(peers[0]!.id))), { timeout: 4000 })
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
-      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
+      for (const p of peers) {
+        await expect(page.getByTestId(`team-node-${p.id}`)).toHaveAttribute('data-faded', 'true');
+      }
       const jimStart = await opacityOf(jim!.id);
-      const opsStart = await opacityOf(ops!.id);
+      const peerStarts = await Promise.all(peers.map((p) => opacityOf(p.id)));
       // Round 10 (CHECK r9 F1): the peer is the live reference for the final
       // equality, so its validity is ESTABLISHED from the page instead of
       // assumed from the flag — the reference must be really faded (below
       // the matching node's opacity; the fade band is 0.30–0.50), otherwise
       // an "everything at full strength" failure would compare 1 to 1 and
-      // pass. Checked here at the start and again after the interaction.
-      expect(
-        opsStart,
-        `PREREQUISITE (${mode}): the peer reference is really faded — below the matching node's opacity (read ${opsStart} vs matching ${miaStart})`,
-      ).toBeLessThan(miaStart);
-      expect(
-        Math.abs(jimStart - opsStart),
-        `PREREQUISITE (${mode}): the source starts equal to the peer within 0.01 (read ${jimStart} vs ${opsStart})`,
-      ).toBeLessThanOrEqual(0.01);
+      // pass. Checked for BOTH candidates here at the start; after the
+      // interaction the chosen peer is re-validated (round 11 addendum F1).
+      for (let i = 0; i < peers.length; i += 1) {
+        expect(
+          peerStarts[i]!,
+          `PREREQUISITE (${mode}): the faded peer ${peers[i]!.key} is really faded — below the matching node's opacity (read ${peerStarts[i]} vs matching ${miaStart})`,
+        ).toBeLessThan(miaStart);
+        expect(
+          Math.abs(jimStart - peerStarts[i]!),
+          `PREREQUISITE (${mode}): the source starts equal to peer ${peers[i]!.key} within 0.01 (read ${jimStart} vs ${peerStarts[i]})`,
+        ).toBeLessThanOrEqual(0.01);
+      }
 
       // Open the node's Delegate… picker ("Delegate to…").
       const trigger = page.getByTestId(`team-node-delegate-${jim!.id}`);
@@ -1312,7 +1572,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       }
 
       // Choose the target — the only step that differs between the variants.
-      const targetId = `team-node-delegate-target-${jim!.id}-${mia!.id}`;
+      // The chosen agent's id is resolved from measured ids (the mouse
+      // target is Mia by construction; the keyboard target is read from the
+      // focused item's test id), and the peer is whichever faded candidate
+      // was NOT chosen (round 11 addendum, CHECK r10 Sonnet F1).
+      let targetAgentId = mode === 'mouse' ? mia!.id : '';
+      const targetId = `team-node-delegate-target-${jim!.id}-${targetAgentId}`;
       const targetItem = page.getByTestId(targetId);
       if (mode === 'mouse') {
         await targetItem.click();
@@ -1334,18 +1599,60 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         ).toBeGreaterThanOrEqual(2);
         const lastId = ids[ids.length - 1]!;
         expect(lastId, `PREREQUISITE (${mode}): every menu item carries its test id`).not.toBeNull();
-        for (let step = 0; step < ids.length - 1; step += 1) await page.keyboard.press('ArrowDown');
-        await expect(page.getByTestId(lastId)).toBeFocused();
+        // Round 14 (harness ta-r14): a fixed-count ArrowDown loop failed on
+        // the r14 tree — one press swallowed by a re-render left the LAST
+        // item unfocused while the first-item focus held. Press-and-verify
+        // instead: read the actually focused item's test id after each
+        // ArrowDown and stop on the target (budget N + 2 presses), so a
+        // swallowed press is retried inside the loop while a dead keyboard
+        // still fails the assert below with the measured active item named.
+        const focusedId = async (): Promise<string | null> =>
+          page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null);
+        let current = await focusedId();
+        for (let step = 0; step < ids.length + 2 && current !== lastId; step += 1) {
+          await page.keyboard.press('ArrowDown');
+          current = await focusedId();
+        }
+        await expect(
+          page.getByTestId(lastId),
+          `US-7 AS-6 (${mode}): the arrow keys moved the highlight to the last item (active after the loop: ${current ?? 'nothing'})`,
+        ).toBeFocused();
         await expect(menuItems.first(), `US-7 AS-6 (${mode}): the highlighted item changed with the arrow keys before Enter`).not.toBeFocused();
         await page.keyboard.press('Enter');
+        // The chosen target, measured from the focused item's test id
+        // (team-node-delegate-target-<source>-<target>).
+        targetAgentId = lastId.slice(`team-node-delegate-target-${jim!.id}-`.length);
+        expect(
+          agents.some((a) => a.id === targetAgentId),
+          `PREREQUISITE (${mode}): the keyboard target resolves to a seeded agent (read ${targetAgentId})`,
+        ).toBe(true);
       }
+      // Round 11 addendum (CHECK r10 Sonnet F1): the peer is the faded
+      // candidate that is neither the source nor the chosen target —
+      // asserted, never assumed.
+      const peer = peers.find((p) => p.id !== targetAgentId)!;
+      expect(
+        peer.id,
+        `US-7 AS-7 (${mode}): the peer reference differs from the source and the chosen target (target ${targetAgentId || 'unresolved'}, peer ${peer.id})`,
+      ).not.toBe(targetAgentId);
 
-      // Choosing a target also opens that node's editor (tester H9, O-4);
-      // close it with Escape exactly as the reproduction does.
-      await expect(page.getByTestId('agent-profile-sheet')).toBeVisible();
-      await expect(page.getByRole('heading', { name: `Edit ${jim!.name}` })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByTestId('agent-profile-sheet')).toBeHidden();
+      // Choosing a target used to open that node's editor (tester H9, O-4);
+      // with the O-4 fix it no longer does (lead 21:03Z — the developer's
+      // green r9b run failed this row waiting for a sheet that never opens).
+      // The editor is not part of the F-1 oracle. Round 12 (CHECK r11 Sonnet
+      // F2): wait BRIEFLY for one to mount before the close-if-present
+      // branch — on the old build the editor really opens and is closed
+      // here, so the F-1 path is exercised on both builds; on the fixed
+      // build the wait ends empty and the oracle below is untouched.
+      // Round 13 (CHECK r12 Sonnet R12-F1): the rejection handler of the
+      // waitFor form swallowed the wait's error, so the plain 1000 ms wait
+      // plus the immediate isVisible read replaces it (lead 22:50Z).
+      const sheet = page.getByTestId('agent-profile-sheet');
+      await page.waitForTimeout(1000);
+      if (await sheet.isVisible()) {
+        await page.keyboard.press('Escape');
+        await expect(sheet, `US-7 AS-7 (${mode}): the incidental editor is closed before the oracle`).toBeHidden();
+      }
 
       // Move the pointer to empty canvas and move focus to the search field —
       // both markers the spec names are now gone.
@@ -1357,12 +1664,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       // equals the other faded node's. Settle the fade first (a single
       // immediate read can catch the transition mid-flight on a fixed build).
       await expect
-        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(ops!.id))), { timeout: 4000 })
+        .poll(async () => Math.abs((await opacityOf(jim!.id)) - (await opacityOf(peer.id))), { timeout: 4000 })
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
-      await expect(page.getByTestId(`team-node-${ops!.id}`)).toHaveAttribute('data-faded', 'true');
+      await expect(page.getByTestId(`team-node-${peer.id}`)).toHaveAttribute('data-faded', 'true');
       const jimAfter = await opacityOf(jim!.id);
-      const opsAfter = await opacityOf(ops!.id);
+      const peerAfter = await opacityOf(peer.id);
       const miaAfter = await opacityOf(mia!.id);
       // Round 10 (CHECK r9 F1): re-validate the reference AFTER the
       // interaction too — a common-mode failure that lifts BOTH faded nodes
@@ -1374,12 +1681,12 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         `US-7 AS-7 (${mode}): the matching node is still at full strength at the end (read ${miaAfter})`,
       ).toBe(1);
       expect(
-        opsAfter,
-        `US-7 AS-7 (${mode}): the peer reference is still really faded — below the matching node's opacity (read ${opsAfter} vs matching ${miaAfter})`,
+        peerAfter,
+        `US-7 AS-7 (${mode}): the peer ${peer.key} is still really faded — below the matching node's opacity (read ${peerAfter} vs matching ${miaAfter})`,
       ).toBeLessThan(miaAfter);
       expect(
-        Math.abs(jimAfter - opsAfter),
-        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its validated faded peer's within 0.01 (read ${jimAfter} vs ${opsAfter}; peer below matching, both page reads, no constant)`,
+        Math.abs(jimAfter - peerAfter),
+        `US-7 AS-7 (${mode}): after the picker closed and pointer and focus have left, the faded node's opacity equals its validated faded peer ${peer.key}'s within 0.01 (read ${jimAfter} vs ${peerAfter}; peer differs from source and chosen target, below matching, both page reads, no constant)`,
       ).toBeLessThanOrEqual(0.01);
     } finally {
       await cleanup(wsId, agents);
@@ -1405,5 +1712,54 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
     // matching oracle applies after pointer and focus have left (AS-7).
     test.setTimeout(120_000);
     await runDelegateFadeScenario(page, 'keyboard');
+  });
+
+  test('choosing a Delegate target creates the line and opens no editor (tester O-4)', async ({ page }) => {
+    // Round 11 (lead 20:16Z, CA ruling): the tester's O-4 and the validator's
+    // fresh STEP 2 reproduction both observed the source node's editor
+    // ("Edit Jim") opening as a SIDE EFFECT of choosing a Delegate target in
+    // the picker. RED on release b6431d36b9 — the editor opens there; on the
+    // fixed product the line is created and no editor exists. Oracles: the
+    // rendered edge testid for the new line becomes visible (onDelegate ran
+    // and the line renders), while no editor sheet — and no "Edit <name>"
+    // dialog — exists anywhere.
+    test.setTimeout(120_000);
+    const suffix = Date.now().toString(36);
+    const agents = await seedAgents(AGENTS, suffix);
+    const [mia, jim] = agents;
+    let wsId: string | undefined;
+    try {
+      wsId = await seedWorkspace(`2063-o4-no-editor-${suffix}`, agents.map((a) => a.id));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await dockPanelAt(page, 400);
+      await openTeamPanel(page, wsId);
+      await openGraphView(page);
+      await page.getByTestId(`team-node-${jim!.id}`).hover();
+      await page.getByTestId(`team-node-delegate-${jim!.id}`).click();
+      await page.getByTestId(`team-node-delegate-target-${jim!.id}-${mia!.id}`).click();
+      await expect(
+        page.getByTestId(`team-edge-${jim!.id}-${mia!.id}`),
+        'O-4: the delegation line is created from the picker choice',
+      ).toBeVisible();
+      // Round 12 (CHECK r11 Sonnet F1): the editor reads used to run the
+      // instant the edge appeared — a late-mounting editor could slip past
+      // them. Settle the page first (two animation frames), then hold the
+      // zero-editor oracle over a 500 ms window (waitForTimeout, precedent
+      // in five e2e specs) so an editor that mounts late still fails this
+      // test. expect.poll cannot express this hold: it returns on the first
+      // passing read.
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.waitForTimeout(500);
+      await expect(
+        page.getByTestId('agent-profile-sheet'),
+        'O-4: no editor sheet may open when a Delegate target is chosen (release b6431d36b9 opens one — tester O-4, validator STEP 2)',
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole('heading', { name: `Edit ${jim!.name}` }),
+        `O-4: no "Edit ${jim!.name}" dialog may open when a Delegate target is chosen`,
+      ).toHaveCount(0);
+    } finally {
+      await cleanup(wsId, agents);
+    }
   });
 });

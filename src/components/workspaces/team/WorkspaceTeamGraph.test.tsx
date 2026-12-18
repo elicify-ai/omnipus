@@ -12,6 +12,10 @@ import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkspaceTeamGraph, type WorkspaceTeamGraphProps } from './WorkspaceTeamGraph'
+// Namespace import so the CA-answer-A rows below can guard on the optional
+// `teamMinimapWidth` export: it ships with the fix branch, not with this
+// tree's release head, and its absence must fail loudly, never at import time.
+import * as teamGraphModule from './WorkspaceTeamGraph'
 import {
   buildTeamGraphModel,
   type TeamEditState,
@@ -248,7 +252,16 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
   it('renders the mini-map once the frame is smaller than the content', () => {
     const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
     const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 5 })
+    // D18 (CA 21:16Z, canvas width only). Round-12 correction (lead 21:53Z,
+    // G4): the round-11 comment wrongly assumed a 0×0 pill in jsdom — this
+    // file's beforeAll stubs HTMLElement.prototype.offsetWidth = 800, so the
+    // pill MEASURES 800 px wide and a 400 px canvas leaves room
+    // 400 − 800 − 8 < 0, below the 132 px floor, drawing no mini-map. The
+    // faked canvas width is 1000: room = 1000 − 800 − 8 − 0 = 192 ≥ 132
+    // (pill right edge 800 at the jsdom origin, inset 0). Height stays 5 so
+    // the content still exceeds the frame (contentExceedsFrame is an OR on
+    // width/height) and the drawn side of this test is unchanged.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 1000 })
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 5 })
     try {
       const { container } = renderGraph()
@@ -257,6 +270,53 @@ describe('WorkspaceTeamGraph — mini-map shows only when content exceeds the fr
       Object.defineProperty(HTMLElement.prototype, 'clientWidth', prevWidth)
       Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
     }
+  })
+})
+
+// ── teamMinimapWidth — the FR-032a width decision as a pure function ──────
+// CA answer A (#cross-team 1583238058726269132) moves the exact 132 px floor
+// to unit level: the fix branch exports
+// `teamMinimapWidth(canvasWidth, pillRight, panelInset)` from
+// WorkspaceTeamGraph.tsx, and these rows pin the spec's decision values —
+// room 131 → none drawn, room 132 → drawn at the room width, room 250 →
+// capped at 200. The inputs are computed here from the spec's FR-032a
+// formula (room = canvas − pillRight − 8 − inset) with fixed pill/inset
+// stand-in numbers, and every expected value comes from the spec, never
+// from the component. The export does not exist at the release head this
+// tree is on — until it ships, these rows fail loudly (BLOCKED), per the
+// missing-implementation rule (never a silent skip).
+describe('WorkspaceTeamGraph — teamMinimapWidth decides the FR-032a mini-map width (CA answer A)', () => {
+  const PILL_RIGHT = 100 // stand-in for the pill's right edge on the canvas
+  const PANEL_INSET = 12 // stand-in for the pill's left inset
+  // FR-032a solved for the canvas width: room = canvas − pillRight − 8 − inset
+  const canvasForRoom = (room: number) => room + PILL_RIGHT + 8 + PANEL_INSET
+
+  const widthFor = (canvasWidth: number): number => {
+    const fn = (teamGraphModule as {
+      teamMinimapWidth?: (canvasWidth: number, pillRight: number, panelInset: number) => number
+    }).teamMinimapWidth
+    expect(
+      fn,
+      'BLOCKED: WorkspaceTeamGraph does not export teamMinimapWidth(canvasWidth, pillRight, panelInset) — required by CA answer A',
+    ).toBeTypeOf('function')
+    return fn!(canvasWidth, PILL_RIGHT, PANEL_INSET)
+  }
+
+  it('at the 132 px floor: room 131 draws none, room 132 draws at the room width', () => {
+    const below = canvasForRoom(131)
+    const at = canvasForRoom(132)
+    // Pin the formula itself so a mistyped stand-in constant cannot smuggle
+    // a wrong canvas width past the expectations below.
+    expect(below).toBe(251)
+    expect(at).toBe(252)
+    expect(widthFor(below), 'spec FR-032a: below the 132 px floor nothing is drawn').toBe(0)
+    expect(widthFor(at), 'spec FR-032a: at the floor the drawn width IS the room').toBe(132)
+  })
+
+  it('at room 250 the width is capped at 200', () => {
+    const canvas = canvasForRoom(250)
+    expect(canvas).toBe(370)
+    expect(widthFor(canvas), 'spec FR-032a: the mini-map never exceeds 200 px').toBe(200)
   })
 })
 
