@@ -64,7 +64,7 @@ func TestMCPServerTest_HeaderRefs_NilStore_ReportsFailClosed(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-srv/test", nil))
+	serveMCPServersWithSnapshot(api, w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-srv/test", nil))
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	var resp gen.McpServerTestResponse
@@ -93,7 +93,7 @@ func TestMCPServerTest_HeaderRefs_StoredSecret_ResolvesToConnectAttempt(t *testi
 	}
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-ok/test", nil))
+	serveMCPServersWithSnapshot(api, w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/hdr-ok/test", nil))
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	var resp gen.McpServerTestResponse
@@ -156,7 +156,7 @@ func TestDeleteMCPServer_HeaderRefSecrets_RemovedFromStore(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "seed POST must create the server; body=%s", w.Body.String())
 
 	for _, secret := range append([]string{"delete-env-secret-sentinel"}, mcpSecretValues()...) {
@@ -165,7 +165,7 @@ func TestDeleteMCPServer_HeaderRefSecrets_RemovedFromStore(t *testing.T) {
 	}
 
 	wd := httptest.NewRecorder()
-	api.HandleMCPServers(wd, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/delete-dst", nil))
+	serveMCPServersWithSnapshot(api, wd, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/delete-dst", nil))
 	require.Equal(t, http.StatusOK, wd.Code, "body=%s", wd.Body.String())
 
 	for _, secret := range append([]string{"delete-env-secret-sentinel"}, mcpSecretValues()...) {
@@ -228,7 +228,7 @@ func TestAddMCPServer_NameCollisionRace_RollsBackHeaderSecrets(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 
 	require.Equal(t, http.StatusConflict, w.Code,
 		"the in-closure collision must answer 409; body=%s", w.Body.String())

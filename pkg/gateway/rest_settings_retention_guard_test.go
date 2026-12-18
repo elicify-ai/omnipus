@@ -142,7 +142,8 @@ func putConfigBody(api *restAPI, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	api.updateConfig(w, r)
+	// The route attaches a config snapshot. Without it, a tools.mcp save fails closed with 503.
+	api.configSnapshotMiddleware(http.HandlerFunc(api.updateConfig)).ServeHTTP(w, r)
 	return w
 }
 

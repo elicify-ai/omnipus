@@ -45,7 +45,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { McpServer, RegistryTool } from '@/lib/api'
+import type { AppState, McpServer, RegistryTool } from '@/lib/api'
 import type { ComponentType } from 'react'
 
 const pageModules = import.meta.glob<Record<string, unknown>>(['/src/components/skills/SkillsToolsPage.tsx'])
@@ -74,8 +74,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchProviders: vi.fn(),
     fetchSkillMarketplaceStatus: vi.fn(),
     searchSkills: vi.fn(),
+    fetchAppState: vi.fn(),
     fetchMcpServers: vi.fn(),
     addMcpServer: vi.fn(),
+    updateMcpServer: vi.fn(),
+    deleteMcpServer: vi.fn(),
     testMcpServer: vi.fn(),
   }
 })
@@ -126,6 +129,11 @@ function service(id: string, tools: RegistryTool[]): McpServer {
 
 // What the connected services currently report, as the server would answer.
 const world: { servers: McpServer[]; tools: RegistryTool[] } = { servers: [], tools: [] }
+const APP_STATE: AppState = {
+  onboarding_complete: true,
+  dev_mode_bypass: false,
+  identity: { mode: 'local', edition: 'core', signed_in: false },
+}
 
 function pageWrapper({ children }: { children: React.ReactNode }) {
   return (
@@ -147,6 +155,7 @@ beforeEach(() => {
   vi.mocked(api.fetchProviders).mockResolvedValue([])
   vi.mocked(api.fetchSkillMarketplaceStatus).mockResolvedValue({} as never)
   vi.mocked(api.searchSkills).mockResolvedValue([])
+  vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE)
   vi.mocked(api.fetchMcpServers).mockImplementation(async () => structuredClone(world.servers))
 })
 
@@ -307,6 +316,87 @@ const HEALTHY: McpServer = {
   id: 'qa-healthy-connector', name: 'Healthy connector', transport: 'http', enabled: true,
   status: 'connected', tool_count: 1, tools: ['qa_probe'],
 }
+
+function serviceWriteControls(server: McpServer): HTMLElement[] {
+  const group = within(groupOf(server.id))
+  return [
+    screen.getByRole('button', { name: 'Add service' }),
+    group.getByRole('switch', { name: `${server.name} on` }),
+    group.getByRole('button', { name: `Test ${server.name}` }),
+    group.getByRole('button', { name: `Edit ${server.name}` }),
+    group.getByRole('button', { name: `Remove ${server.name}` }),
+    ...(server.status === 'error' ? [
+      group.getByRole('button', { name: 'Retry' }),
+      group.getByRole('button', { name: /^Edit$/ }),
+    ] : []),
+  ]
+}
+
+describe('SkillsToolsPage — development-mode bypass', () => {
+  it.each([HEALTHY, BROKEN])('disables service writes when bypass is on ($status service)', async (server) => {
+    const user = userEvent.setup()
+    vi.mocked(api.fetchAppState).mockResolvedValue({ ...APP_STATE, dev_mode_bypass: true })
+    world.servers = [server]
+    world.tools = serviceTools(server.id, server.tools ?? [])
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Ask' })).toBeEnabled())
+    expect(screen.queryByTestId('mcp-bypass-unavailable-note')).not.toBeInTheDocument()
+    await openTab(/external tools/i)
+    await openGroup(new RegExp(`^${server.id}`))
+    if (server === HEALTHY) {
+      expect(rowOf(`mcp_${server.id}_qa_probe`)).toBeVisible()
+    }
+
+    const controls = serviceWriteControls(server)
+    for (const control of controls) expect(control).toBeDisabled()
+
+    const message = 'Not available while development-mode bypass is active.'
+    const note = screen.getByTestId('mcp-bypass-unavailable-note')
+    expect(note).toBeVisible()
+    expect(screen.getAllByText(message)).toEqual([note])
+    for (const control of controls) {
+      expect(control).toHaveAccessibleDescription(message)
+      await user.click(control)
+    }
+
+    expect(api.addMcpServer).not.toHaveBeenCalled()
+    expect(api.updateMcpServer).not.toHaveBeenCalled()
+    expect(api.deleteMcpServer).not.toHaveBeenCalled()
+    expect(api.testMcpServer).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('mcp-sheet')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it.each(['off', 'unresolved'])('keeps service writes available when bypass is %s', async (state) => {
+    if (state === 'unresolved') vi.mocked(api.fetchAppState).mockReturnValue(new Promise(() => {}))
+    world.servers = [BROKEN]
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    await openGroup(new RegExp(`^${BROKEN.id}`))
+    await waitFor(() => {
+      for (const control of serviceWriteControls(BROKEN)) expect(control).toBeEnabled()
+    })
+    expect(api.fetchAppState).toHaveBeenCalled()
+    expect(screen.queryByTestId('mcp-bypass-unavailable-note')).not.toBeInTheDocument()
+  })
+
+  it('adds the bypass note to the existing live region when app state resolves', async () => {
+    let resolveAppState!: (state: AppState) => void
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    const liveRegion = screen.getByRole('tabpanel').querySelector('[aria-live="polite"]')
+    expect(liveRegion).toBeEmptyDOMElement()
+
+    resolveAppState({ ...APP_STATE, dev_mode_bypass: true })
+
+    const note = await screen.findByTestId('mcp-bypass-unavailable-note')
+    expect(liveRegion).toContainElement(note)
+  })
+})
 
 describe('SkillsToolsPage — External tools tab, service groups', () => {
   it('S-61 / #1277: the exact missing-secret reason shows inside the failing service group with Retry and Edit, and nowhere else', async () => {
