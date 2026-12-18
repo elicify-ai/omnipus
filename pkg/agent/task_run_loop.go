@@ -372,7 +372,6 @@ func (te *TaskExecutor) finishRunTurn(
 	// Another writer (a Stop) already ended the task; its outcome stands.
 	if task.IsTerminal(current.Status) {
 		te.settleRunEndedByAnotherWriter(current, taskSessionID, run)
-		te.publishOtherWriterOutcome(current) // T-37, U1L-02
 		return runStepEnded, "", ""
 	}
 
@@ -456,7 +455,9 @@ func (te *TaskExecutor) finishRunTurn(
 }
 
 // settleRunEndedByAnotherWriter closes a run whose task another writer (a
-// Stop) already ended: that outcome stands.
+// Stop) already ended: that outcome stands. It also publishes the outcome that
+// writer wrote, once (T-37, U1L-02); a Stop publishes nothing. Both callers
+// (the run loop and the approval wait) close through here.
 func (te *TaskExecutor) settleRunEndedByAnotherWriter(current *task.Task, taskSessionID string, run *activeRun) {
 	if sessStore := te.agentLoop.GetSessionStore(); taskSessionID != "" && sessStore != nil {
 		archived := session.StatusArchived
@@ -469,6 +470,7 @@ func (te *TaskExecutor) settleRunEndedByAnotherWriter(current *task.Task, taskSe
 	te.finalizeTaskLifecycle(taskSessionID, current.Status)
 	te.closeRun(current.ID, run, current.Status, current.Result)
 	te.notifySourceChannel(current)
+	te.publishOtherWriterOutcome(current) // T-37, U1L-02
 }
 
 // reasoningOnlyFailureReason is the plain reason a run fails with after two
