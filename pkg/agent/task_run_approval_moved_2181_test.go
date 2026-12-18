@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -123,18 +124,31 @@ func TestTaskRunApprovalHold2181_TaskMovedToNextDuringHold_RunClosedFailedSlotFr
 	cur, err := al.taskStore.Get(tk.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.StatusNext, cur.Status, "the other writer's status stands")
+	// CHECK commit 5 OPEN-3: closing the moved run uses no task attempt and no
+	// goal try. The goal record is the one the run activated, bound to the
+	// run's session, in the store the run spends tries in.
+	require.Equal(t, 0, cur.AttemptCount, "OPEN-3: no task attempt is used by the run closed after the move")
+	g, err := resolveGoalRecordStore().GetByOwner(generated.GoalOwnerKindTask, tk.ID)
+	require.NoError(t, err, "the task's paired goal record is readable")
+	require.Equal(t, cur.SessionID, g.ActiveSessionID, "SETUP: the run bound the goal to its own session")
+	require.Equal(t, 0, g.Round, "OPEN-3: the goal's try count stays 0, no try is spent")
 }
 
 func TestTaskRunApprovalHold2181_TaskEndedDoneDuringHold_RunClosedDoneSlotFreed(t *testing.T) {
 	al, worker, tk := startHeldTaskRun(t)
 	done := task.StatusDone
-	_, err := al.taskStore.Update(tk.ID, task.Patch{Status: &done})
-	require.NoError(t, err, "another writer ends the task Done while the approval waits")
+	// CHECK commit 5 OPEN-2: the other writer also sets a result, so the run's
+	// closing result is checked against a real value, never "" against "".
+	const otherResult = "finished by another writer while the approval waited"
+	result := otherResult
+	_, err := al.taskStore.Update(tk.ID, task.Patch{Status: &done, Result: &result})
+	require.NoError(t, err, "another writer ends the task Done, with its result, while the approval waits")
 
 	run := requireRunStandsDown(t, al, worker, tk.ID)
 	cur, err := al.taskStore.Get(tk.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.StatusDone, cur.Status, "the other writer's outcome stands")
 	require.Equal(t, task.StatusDone, run.Status, "the run closes with the task's own status")
-	require.Equal(t, cur.Result, run.Result, "the run closes with the task's own result")
+	require.Equal(t, otherResult, cur.Result, "OPEN-2: the other writer's result stands on the task")
+	require.Equal(t, otherResult, run.Result, "OPEN-2: the run closes with exactly the task's own result")
 }

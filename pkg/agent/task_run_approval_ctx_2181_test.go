@@ -8,10 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/task"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // #2181 F-O1D-1: a task run whose context ends while an approval card in its
@@ -30,13 +27,15 @@ func TestTaskRunApprovalHold2181_CancelledContext_EndsWithoutGoalTurn(t *testing
 	}
 	require.NoError(t, al.taskStore.Create(tk))
 	// The task's paired goal record (GOAL-FR-012), so "no attempt used" can
-	// be read off its try count (CHECK C1-O4).
-	g, err := goal.New(generated.GoalOwnerKindTask, tk.ID, generated.GoalSourceTaskExplicit, tk.Prompt, "",
-		nil, newFloorDoD(), config.DefaultGoalMaxRounds, time.Now().UTC())
-	require.NoError(t, err, "SETUP: goal.New")
-	require.NoError(t, tools.GoalStoreForTasks(al.taskStore).Create(g), "SETUP: the paired goal record is stored beside the task store, where the task run reads it")
-	before, err := tools.GoalStoreForTasks(al.taskStore).GetByOwner(generated.GoalOwnerKindTask, tk.ID)
-	require.NoError(t, err, "SETUP: the paired goal record is found by its task")
+	// be read off its try count (CHECK C1-O4). CHECK commit 4 OPEN-A: it is
+	// paired the way fresh creation does and activated the way run start does,
+	// so it is ACTIVE and bound to the run's session in the store the run
+	// spends tries in (activeGoalForSession, resolveGoalRecordStore).
+	pairTaskGoalRecord(t, al, tk)
+	require.NoError(t, te.activateTaskGoal(tk, taskSessionID), "SETUP: the run start activates the task's goal")
+	before, err := activeGoalForSession(taskSessionID)
+	require.NoError(t, err, "SETUP: the active goal bound to the run session is readable")
+	require.NotNil(t, before, "SETUP: the goal is active and bound to the run session, so a spent try would show")
 	require.Equal(t, 0, before.Round, "SETUP: no try is used before the hold")
 	run := te.openRun(tk.ID, nil, task.RunKindManual, taskSessionID)
 	require.NotNil(t, run, "SETUP: the run record opens")
@@ -76,8 +75,9 @@ func TestTaskRunApprovalHold2181_CancelledContext_EndsWithoutGoalTurn(t *testing
 	require.NoError(t, err)
 	require.Equal(t, task.StatusFailed, final.Status, "F-O1D-1 ctx exit: the task ends (Failed, no attempt used), it is not left in progress")
 	require.Equal(t, 0, final.AttemptCount, "C1-O4: no task attempt is used by the cancelled run")
-	after, err := tools.GoalStoreForTasks(al.taskStore).GetByOwner(generated.GoalOwnerKindTask, tk.ID)
+	after, err := resolveGoalRecordStore().GetByOwner(generated.GoalOwnerKindTask, tk.ID)
 	require.NoError(t, err)
+	require.Equal(t, before.GoalID, after.GoalID, "the goal read after the hold is the one bound to the run")
 	require.Equal(t, 0, after.Round, "C1-O4: the goal's try count stays 0, no try is spent")
 	still, _ := approvalWaits.anyWaiting([]string{taskSessionID})
 	require.True(t, still, "the card itself still waits: the run ended, the person's card was not answered for them")
