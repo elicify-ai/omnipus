@@ -58,10 +58,10 @@ func (p *holdRootProvider) Chat(ctx context.Context, _ []providers.Message, _ []
 	p.mu.Unlock()
 	still := &providers.LLMResponse{Content: holdStillWaiting}
 	claim := &providers.LLMResponse{ToolCalls: []providers.ToolCall{l11263Claim()}}
-	switch {
-	case n == 1:
+	switch n {
+	case 1:
 		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{l11263Delegate(l11263Leaf)}}, nil
-	case n == 2:
+	case 2:
 		// The parent's second turn ends only once the helper's card waits:
 		// from here on every turn the parent ends is a "still waiting" turn.
 		tick := time.NewTicker(10 * time.Millisecond)
@@ -213,10 +213,10 @@ func (p *holdScriptRoot) Chat(ctx context.Context, _ []providers.Message, _ []pr
 	n := p.calls
 	p.mu.Unlock()
 	still := &providers.LLMResponse{Content: holdStillWaiting}
-	switch {
-	case n == 1:
+	switch n {
+	case 1:
 		return &providers.LLMResponse{ToolCalls: p.first}, nil
-	case n == 2:
+	case 2:
 		tick := time.NewTicker(10 * time.Millisecond)
 		defer tick.Stop()
 		for !p.pending() {
@@ -571,8 +571,7 @@ func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testi
 	// made while the card waits (the parent's met claim comes in its second
 	// turn, during setup) is counted, not sent to the default Judge model.
 	var judge *holdCountingJudge
-	var r *holdRun
-	r = startHeldRunWith(t, l11263Script(l11263Write()), root, map[string]*l11263Provider{l11263Middle: middle}, func(h *l11263Harness) {
+	r := startHeldRunWith(t, l11263Script(l11263Write()), root, map[string]*l11263Provider{l11263Middle: middle}, func(h *l11263Harness) {
 		judgeInst, ok := h.api.agentLoop.GetRegistry().GetAgent(string(coreagent.IDJudge))
 		require.True(t, ok, "SETUP: the Judge is registered")
 		judge = &holdCountingJudge{inner: &metVerdictJudgeProvider{criteriaIDs: func() []string {

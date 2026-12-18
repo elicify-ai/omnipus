@@ -121,10 +121,10 @@ func TestTaskRunEnd2181_AnotherReviveWins_QueuedMessageJoinsNoFalseError(t *test
 
 	close(gate.gate)
 	deadline := time.Now().Add(15 * time.Second)
-	for !(gate.saw(runEndRaceWinner) && gate.saw(runEndRaceQueued)) && time.Now().Before(deadline) {
+	for (!gate.saw(runEndRaceWinner) || !gate.saw(runEndRaceQueued)) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !(gate.saw(runEndRaceWinner) && gate.saw(runEndRaceQueued)) {
+	if !gate.saw(runEndRaceWinner) || !gate.saw(runEndRaceQueued) {
 		al.steering.mu.Lock()
 		queued := len(al.steering.queues[normalizeSteeringScope(helper)])
 		finishing := -1

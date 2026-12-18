@@ -129,7 +129,7 @@ func TestTaskRunEnd2181_PersonMessageWhileRunEnds_RunIsRevived(t *testing.T) {
 	// the probe's ask-policy write raises its card in the run chat.
 	var entry *approvalEntry
 	deadline := time.Now().Add(15 * time.Second)
-	for entry == nil && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
 		if pending := h.reg.pendingApprovals(); len(pending) > 0 {
 			entry = pending[0]
 			break
@@ -141,7 +141,7 @@ func TestTaskRunEnd2181_PersonMessageWhileRunEnds_RunIsRevived(t *testing.T) {
 		calls := probe.next
 		probe.mu.Unlock()
 		entries, _ := h.api.agentLoop.GetSessionStore().ReadTranscript(runSession)
-		var after []string
+		after := make([]string, 0, len(entries)-(personRow+1))
 		for _, e := range entries[personRow+1:] {
 			after = append(after, fmt.Sprintf("%s: %.120s", e.Role, e.Content))
 		}

@@ -109,12 +109,13 @@ const treeApprovalRecheck = time.Second
 // A partial walk is still used (a card it does see is still waiting); the
 // walk error is logged.
 func (te *TaskExecutor) runTreeSessionIDs(taskSessionID string) []string {
-	ids := []string{taskSessionID}
 	descendants, err := te.agentLoop.collectDescendantSessionIDs(taskSessionID)
 	if err != nil {
 		logger.WarnCF("task_executor", "task run: helper tree read incomplete while checking for a waiting approval",
 			map[string]any{"session_id": taskSessionID, "error": err.Error()})
 	}
+	ids := make([]string, 0, 1+len(descendants))
+	ids = append(ids, taskSessionID)
 	return append(ids, descendants...)
 }
 

@@ -20,10 +20,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// #2181 2(b) follow-up (CHECK 972cd1eaf8, coordinator relay): the error,
+// #2181 2(b) follow-up (CHECK 972cd1eaf8, coordinator relay): the
 // two-message and Stop cases of a person's message that lands while a task
 // run is ending. Each test holds the run inside its real ending window with
-// runEndHoldResolver, exactly as the 2(b) test does.
+// runEndHoldResolver, exactly as the 2(b) test does. The revive-error case is
+// proven at agent level, in
+// pkg/agent/task_run_end_revive_fails_2181_test.go.
 
 // runEndRevivedLog and runEndFailedLog are the operator log lines the hand-on
 // writes; the tests read them from a file log of this test only.
@@ -210,10 +212,10 @@ func TestTaskRunEnd2181_TwoMessagesInWindow_OneReviveSecondFollows(t *testing.T)
 	letPumpQueue()
 	w.release()
 	deadline := time.Now().Add(15 * time.Second)
-	for !(probe.saw(first) && probe.saw(second)) && time.Now().Before(deadline) {
+	for (!probe.saw(first) || !probe.saw(second)) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !(probe.saw(first) && probe.saw(second)) {
+	if !probe.saw(first) || !probe.saw(second) {
 		t.Fatalf("2(b): both messages reach the revived run (first seen %v, second seen %v, model calls %d, "+
 			"texts shown to the model %q, run chat %v)", probe.saw(first), probe.saw(second), probe.count(),
 			probe.texts(), runEndTranscript(t, w))
