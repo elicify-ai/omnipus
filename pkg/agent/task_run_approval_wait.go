@@ -119,15 +119,21 @@ func (te *TaskExecutor) runTreeSessionIDs(taskSessionID string) []string {
 	return append(ids, descendants...)
 }
 
+// taskMovedDuringApprovalReason is the result a run record closes with when
+// another writer moved its task out of in progress while an approval waited.
+const taskMovedDuringApprovalReason = "the task was moved out of in progress while an approval waited"
+
 // afterApprovalHold decides how a run goes on after a hold. It reports the
 // re-read task and true when the run continues: the task is still in
 // progress and the run's context is live. Otherwise the run has been ended or
 // stands down here, and the caller returns runStepEnded:
-//   - a terminal task (a Stop or another writer ended it) settles as such;
-//   - a cancelled run context ends the task the way a stopped turn does (or
-//     hands it to a pending redirect), never another turn;
-//   - a task another writer moved out of in progress (for example blocked)
-//     is left to that writer: no turn, no try, no outcome from this run.
+//   - a terminal task (a Stop or another writer ended it) settles as such,
+//     and the run record closes with the task's own status and result;
+//   - a cancelled run context ends the task the way a stopped turn does,
+//     never another turn;
+//   - a task another writer moved out of in progress (for example back to
+//     next) keeps that writer's status: no turn, no try, and the run record
+//     closes Failed, saying the task was moved while an approval waited.
 func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, taskSessionID string, run *activeRun) (*task.Task, bool) {
 	current, err := te.store.Get(t.ID)
 	if err != nil {
@@ -141,19 +147,19 @@ func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, tas
 	}
 	if ctx.Err() != nil {
 		reason := te.stoppedTurnReason(t.ID, taskSessionID, context.Canceled)
-		if te.holdForRedirect(taskSessionID, t.ID, reason) {
-			logger.InfoCF("task_executor", "task run: stopped by a redirect while an approval waited — the redirect continues the task, no attempt used",
-				map[string]any{"task_id": t.ID, "session_id": taskSessionID})
-			return nil, false
-		}
 		logger.InfoCF("task_executor", "task run: stopped while an approval waited — ending the task, no attempt used, no restart",
 			map[string]any{"task_id": t.ID, "session_id": taskSessionID})
 		te.endTaskWithoutAttempt(current, taskSessionID, reason, run)
 		return nil, false
 	}
 	if current.Status != task.StatusInProgress {
-		logger.InfoCF("task_executor", "task run: the task left in progress while an approval waited — the run stands down, its outcome belongs to that writer",
+		logger.InfoCF("task_executor", "task run: the task left in progress while an approval waited — the run stands down, the task keeps that writer's status",
 			map[string]any{"task_id": t.ID, "session_id": taskSessionID, "status": string(current.Status)})
+		// The task's status is the other writer's; the run record still
+		// closes, as completeTaskWithResult closes it when a status conflict
+		// drops a late outcome. A terminal task never reaches this branch: it
+		// settled above with its own status and result.
+		te.closeRun(t.ID, run, task.StatusFailed, taskMovedDuringApprovalReason)
 		return nil, false
 	}
 	return current, true
