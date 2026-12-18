@@ -4,6 +4,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { AssistantMediaItem } from '@/components/chat/AssistantMediaItem'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
 import { emptySessionState } from './session'
 import { applyMediaFrame } from './slices/media-frames'
@@ -29,6 +31,13 @@ describe('library_ref reaches the file card (BS-5.1)', () => {
     expect(attachment?.url).toBe('/api/v1/media/plan.md')
 
     useUiStore.getState().closePanel()
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // card's link is judged at once (known) instead of waiting for the
+    // status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
     render(
       <AssistantMediaItem
         kind="file"

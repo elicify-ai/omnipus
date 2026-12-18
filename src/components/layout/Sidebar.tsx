@@ -688,9 +688,10 @@ export function Sidebar() {
           )
         })}
         {/* Library — NOT a route Link like the items above: it opens the
-            docked LibraryPanel (mounted once in AppShell) at the virtual
-            root, same as clicking a workspace opens it scoped (D-3). The
-            /_app/library route remains available for standalone links. */}
+            docked LibraryPanel (mounted once in AppShell) on the ACTIVE
+            workspace (#2082 FR-001: the Library shows only the active
+            workspace). The /_app/library route remains available for
+            standalone links. */}
         <Button
           variant="ghost"
           data-testid="sidebar-library-button"
@@ -698,10 +699,13 @@ export function Sidebar() {
           aria-label="Library"
           onClick={() => {
             // CRIT-001: opening Library REPLACES whatever panel is open
-            // (SP-7), so the outgoing panel's leave gate runs first. Virtual
-            // root scope (no workspaceId → the `app` width/identity bucket).
+            // (SP-7), so the outgoing panel's leave gate runs first. Scoped
+            // to the active workspace; with none active yet the context stays
+            // empty and the panel shows the default workspace without
+            // changing the active one (#2082 FR-003).
+            const libraryContext = activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}
             leaveGateThen(useUiStore.getState().activePanel?.id ?? null, () => {
-              useUiStore.getState().openPanel('library', {})
+              useUiStore.getState().openPanel('library', libraryContext)
             })
             if (!effectivelyPinned) close()
           }}

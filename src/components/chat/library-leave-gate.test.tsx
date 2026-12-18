@@ -25,6 +25,8 @@ import { useChatStore } from '@/store/chat'
 import { resetLibraryOpenState, showLibraryOpenNotice, useLibraryOpenStore } from '@/store/chat/libraryOpen'
 import { emptySessionState } from '@/store/chat/session'
 import { registerChatView } from '@/store/chatView'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 
@@ -70,6 +72,13 @@ describe('Library opens honour the leave gate (FR-008)', () => {
 
   it('a chat link Cancel stays, Discard opens the link target', async () => {
     armDirtyLibrary()
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // link is judged at once (known) and reaches the leave gate instead of
+    // waiting for the status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
     render(<MarkdownLink href="omnipus://file/W/secrets/payroll.xlsx">payroll</MarkdownLink>)
     const link = screen.getByTestId('markdown-link')
     await cancelKeepsDirtyThenDiscardOpens(
