@@ -16,11 +16,15 @@ package agent
 //   - CA 03:33Z (#cross-team 1583326133980758159; CA round-7 OK
 //     1583326358875017267): the person sees the line in the chat where they
 //     pressed Save — for a task run that is the Omnipus main (root) chat.
+//   - CA ruling 05:58Z (#cross-team 1583356054027247641): in the ROOT chat
+//     the line carries the prefix Task "<task title>" (<agent display
+//     name>):; the run's own chat keeps the bare line.
 //
 // RED on ef5a3ec8f5 (round 5) where round 6 changed behaviour: the shorter
 // wording and the cancelled-run line. GREEN on 0ebb6189b3. Case (8) (the
-// Save-chat line) is RED on 0ebb6189b3 by the CA's own expectation and goes
-// green only when the developer's round 7 lands. Runs are proven
+// Save-chat line) is RED on 4fe0aedb45 (round 7 writes the line to the root
+// chat in the bare form; the ruling's prefixed form is round 8's) and goes
+// green only when the developer's round 8 lands. Runs are proven
 // -race -count=3, plain heavy, -tags goolm,stdjson.
 //
 // Seven tests: E1 the finished-run line (F5-4/F5-1); E2 the board-cancelled
@@ -30,8 +34,9 @@ package agent
 // E4 the same cancelled-run line under a finished plan root (F6-1); E5 the
 // stopped-run branch itself (a session-level Stop of an idle finished run)
 // with its own dedup (F6-2); E6 and E7 the Save-chat case (8): the card's
-// chat is the root session and the line must reach the root chat too — after
-// a finished run (E6) and on the stopped-run branch (E7).
+// chat is the root session and the ruled prefixed line must reach the root
+// chat too (the run's own chat keeps the bare line) — after a finished run
+// (E6) and on the stopped-run branch (E7).
 //
 // The task run in every case is a REAL run: a person-started task started
 // with StartTaskNow (no initiator — spec row T2), dispatched as a MAIN-mode
@@ -67,6 +72,15 @@ const frozen2181SecretNotice = "Your secret is saved. This task has finished, so
 
 // frozen2181FakeSecret is an obvious fake: never a real secret.
 const frozen2181FakeSecret = "FAKE-2181-FROZEN-E-NOT-A-REAL-SECRET-0000"
+
+// frozen2181SaveChatLine is the ROOT (Omnipus main) chat's form of the line —
+// CA ruling 05:58Z (#cross-team 1583356054027247641): in the chat the person
+// saved in, the line carries the prefix Task "<task title>" (<agent display
+// name>):. The title and the display name are this fixture's own input data
+// (newFrozenSecretRun's task title; the fixture config's Name for agent id
+// "omnipus"), never values read off the product. The run's own chat keeps the
+// bare line (frozen2181SecretNotice), exactly once.
+const frozen2181SaveChatLine = "Task \"Frozen 2181 secret main run\" (Omnipus): " + frozen2181SecretNotice
 
 // frozenSecretRun is one real MAIN-mode run of a person-started task, held
 // open at its first model call, with a pending secret card raised mid-run.
@@ -200,10 +214,18 @@ func (r *frozenSecretRun) noticeLines(t *testing.T) (exact, prefixed int, raw st
 // saved in.
 func (r *frozenSecretRun) noticeLinesIn(t *testing.T, sid string) (exact, prefixed int, raw string) {
 	t.Helper()
+	return r.noticeLinesInExact(t, sid, frozen2181SecretNotice)
+}
+
+// noticeLinesInExact is noticeLinesIn for a specific wanted line text — the
+// CA 05:58Z ruling gives the root chat a prefixed form of the line while the
+// run's own chat keeps the bare one.
+func (r *frozenSecretRun) noticeLinesInExact(t *testing.T, sid, want string) (exact, prefixed int, raw string) {
+	t.Helper()
 	entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
 	require.NoError(t, err)
 	for _, e := range entries {
-		if e.Role == "system" && e.Content == frozen2181SecretNotice {
+		if e.Role == "system" && e.Content == want {
 			exact++
 		}
 		if strings.HasPrefix(e.ID, "secret-finished-task-") {
@@ -553,17 +575,19 @@ func Test2181Frozen_SecretCancelledUnderFinishedPlanRoot_SameNoticeOnce(t *testi
 }
 
 // (8) CA 03:33Z (#cross-team 1583326133980758159; CA round-7 OK
-// 1583326358875017267): the person must see the line in the chat where they
+// 1583326358875017267) as amended by CA 05:58Z (#cross-team
+// 1583356054027247641): the person must see the line in the chat where they
 // pressed Save — for a task run that is the Omnipus main (root) chat. A
 // secret submitted AFTER the task run finished, the card's chat the root
-// session: the exact line appears exactly once in the ROOT session's
-// transcript, a notice event is addressed to the root session, and it still
-// appears once in the run's own session; a repeat delivery adds nothing in
-// either; the value appears in neither. Expected values from the CA
-// criterion, never from the product code.
-// RED on 0ebb6189b3: round 6 writes the line and the notice event only into
-// the run's own session; the root chat gets neither. Green only when the
-// developer's round 7 lands.
+// session: the RULED PREFIXED line appears exactly once in the ROOT
+// session's transcript, a notice event addressed to the root session carries
+// it, and the bare line still appears once in the run's own session; a
+// repeat delivery adds nothing in either; the value appears in neither.
+// Expected values from the CA criterion and ruling, never from the product
+// code.
+// RED on 4fe0aedb45: round 7 writes the line to the root chat in the BARE
+// form — the ruled prefix is missing. Green only when the developer's
+// round 8 lands.
 func Test2181Frozen_SecretAfterFinish_CardInRootChat_LineInSaveChat(t *testing.T) {
 	slogs := captureSlogWarnings(t)
 	zlogs := captureLogFile(t, logger.DEBUG)
@@ -578,10 +602,11 @@ func Test2181Frozen_SecretAfterFinish_CardInRootChat_LineInSaveChat(t *testing.T
 	require.Eventually(t, func() bool { return r.f.al.getActiveTurnState(r.sid) == nil },
 		15*time.Second, 20*time.Millisecond)
 
-	// The Save chat: the root session's transcript carries the exact line once.
-	rootExact, rootPrefixed, rootRaw := r.noticeLinesIn(t, r.f.root)
+	// The Save chat: the root session's transcript carries the ruled prefixed
+	// line exactly once (CA 05:58Z); the run's own chat keeps the bare one.
+	rootExact, rootPrefixed, rootRaw := r.noticeLinesInExact(t, r.f.root, frozen2181SaveChatLine)
 	require.Equal(t, 1, rootExact,
-		"CA 03:33Z: the line appears once in the chat the person saved in (the root chat)")
+		"CA 05:58Z: the prefixed line appears once in the chat the person saved in (the root chat)")
 	require.Equal(t, 1, rootPrefixed,
 		"CA 03:33Z: exactly one finished-task notice entry in the root chat")
 	// The run's own session keeps its line (unchanged expectation).
@@ -600,7 +625,7 @@ func Test2181Frozen_SecretAfterFinish_CardInRootChat_LineInSaveChat(t *testing.T
 					return false
 				}
 				if p, isErr := ev.Payload.(ErrorPayload); isErr && p.ChatNotice != nil &&
-					p.ChatNotice.SessionId == r.f.root && p.ChatNotice.Content == frozen2181SecretNotice {
+					p.ChatNotice.SessionId == r.f.root && p.ChatNotice.Content == frozen2181SaveChatLine {
 					seen = true
 				}
 			default:
@@ -612,8 +637,8 @@ func Test2181Frozen_SecretAfterFinish_CardInRootChat_LineInSaveChat(t *testing.T
 
 	// A repeat delivery adds nothing in either chat.
 	resp2, _, runErr2 := r.f.al.processSecretResume(context.Background(), wake)
-	rootExact2, _, rootRaw2 := r.noticeLinesIn(t, r.f.root)
-	require.Equal(t, 1, rootExact2, "CA 03:33Z: the repeat adds no second line in the root chat")
+	rootExact2, _, rootRaw2 := r.noticeLinesInExact(t, r.f.root, frozen2181SaveChatLine)
+	require.Equal(t, 1, rootExact2, "CA 05:58Z: the repeat adds no second prefixed line in the root chat")
 	exact2, _, _ := r.noticeLines(t)
 	require.Equal(t, 1, exact2, "the repeat adds no second line in the run's own session")
 
@@ -629,11 +654,13 @@ func Test2181Frozen_SecretAfterFinish_CardInRootChat_LineInSaveChat(t *testing.T
 // lands Stopped while the run's turn stays parked at the blocked provider
 // gate (the executor's close-out cannot overwrite the stop — see E5's
 // receipts out-2181-frozen-r6-all1 and -e-red6). The line appears exactly
-// once in the ROOT session's transcript, a notice event is addressed to the
-// root session, it still appears once in the run's own session, a repeat
-// delivery adds nothing in either, and the value appears in neither.
-// RED on 0ebb6189b3 (round 6 addresses the line and the event to the run
-// session only); green only when the developer's round 7 lands.
+// once in the ROOT session's transcript (the ruled prefixed form), a notice
+// event is addressed to the root session, it still appears once in the run's
+// own session, a repeat delivery adds nothing in either, and the value
+// appears in neither. Expected values from the CA ruling, never from the
+// product code.
+// RED on 4fe0aedb45 (round 7 writes the bare form to the root chat; the
+// prefix is missing); green only when the developer's round 8 lands.
 func Test2181Frozen_SecretStoppedRun_CardInRootChat_LineInSaveChat(t *testing.T) {
 	slogs := captureSlogWarnings(t)
 	zlogs := captureLogFile(t, logger.DEBUG)
@@ -654,10 +681,11 @@ func Test2181Frozen_SecretStoppedRun_CardInRootChat_LineInSaveChat(t *testing.T)
 	require.NoError(t, runErr,
 		"F5-3: the stopped-run branch serves the plain line, not the retryable refusal")
 
-	// The Save chat first: the root session's transcript carries the line once.
-	rootExact, rootPrefixed, rootRaw := r.noticeLinesIn(t, r.f.root)
+	// The Save chat first: the root session's transcript carries the ruled
+	// prefixed line exactly once (CA 05:58Z).
+	rootExact, rootPrefixed, rootRaw := r.noticeLinesInExact(t, r.f.root, frozen2181SaveChatLine)
 	require.Equal(t, 1, rootExact,
-		"CA 03:33Z: the line appears once in the chat the person saved in (the root chat)")
+		"CA 05:58Z: the prefixed line appears once in the chat the person saved in (the root chat)")
 	require.Equal(t, 1, rootPrefixed,
 		"CA 03:33Z: exactly one finished-task notice entry in the root chat")
 	exact, prefixed, _ := r.noticeLines(t)
@@ -674,7 +702,7 @@ func Test2181Frozen_SecretStoppedRun_CardInRootChat_LineInSaveChat(t *testing.T)
 					return false
 				}
 				if p, isErr := ev.Payload.(ErrorPayload); isErr && p.ChatNotice != nil &&
-					p.ChatNotice.SessionId == r.f.root && p.ChatNotice.Content == frozen2181SecretNotice {
+					p.ChatNotice.SessionId == r.f.root && p.ChatNotice.Content == frozen2181SaveChatLine {
 					seen = true
 				}
 			default:
@@ -687,8 +715,8 @@ func Test2181Frozen_SecretStoppedRun_CardInRootChat_LineInSaveChat(t *testing.T)
 	// F6-2 on this branch: a repeat adds nothing in either chat.
 	resp2, _, runErr2 := r.f.al.processSecretResume(context.Background(), wake)
 	require.NoError(t, runErr2, "F6-2: the stopped-run branch handles the repeat too")
-	rootExact2, _, rootRaw2 := r.noticeLinesIn(t, r.f.root)
-	require.Equal(t, 1, rootExact2, "CA 03:33Z: the repeat adds no second line in the root chat")
+	rootExact2, _, rootRaw2 := r.noticeLinesInExact(t, r.f.root, frozen2181SaveChatLine)
+	require.Equal(t, 1, rootExact2, "CA 05:58Z: the repeat adds no second prefixed line in the root chat")
 	exact2, prefixed2, _ := r.noticeLines(t)
 	require.Equal(t, 1, exact2, "F6-2: still exactly one line in the run's own session")
 	require.Equal(t, 1, prefixed2)
