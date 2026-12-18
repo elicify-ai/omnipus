@@ -70,9 +70,9 @@ import (
 // L1-AMENDMENTS-20261013.md §1.2, so an implementation that drops or rewords
 // the row fails these tests instead of silently changing with it.
 const (
-	taskPlanDenialReason     = "auto-denied: ask-policy tool not allowed in a task or plan run"
-	taskPlanDenialModelText  = "Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
-	taskPlanDenialTranscript = "Not run: needs approval, and task and plan runs never ask."
+	taskPlanDenialReason     = "auto-denied: approval needed and nobody can be asked in this run"
+	taskPlanDenialModelText  = "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
+	taskPlanDenialTranscript = "Not run: needs approval, and nobody can be asked in this run."
 )
 
 const askProbeToolName = "probe_write_report"

@@ -666,7 +666,7 @@ func finishNativeD10(t *testing.T, h *nativeSkillHarness, run nativeSkillRun, lo
 				}
 			}
 		}
-		assert.Contains(t, results, "Not run: needs approval, and task and plan runs never ask.", "C-12 exact unattended result, not just completed-without-a-card")
+		assert.Contains(t, results, "Not run: needs approval, and nobody can be asked in this run.", "C-12 exact unattended result, not just completed-without-a-card")
 	}
 }
 

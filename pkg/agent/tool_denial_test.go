@@ -49,7 +49,7 @@ var denialTableFixture = []struct {
 	{autoDenyHeadlessReason, true},
 	{"session canceled", true},
 	{"missing_turn_id", true},
-	{"auto-denied: ask-policy tool not allowed in a task or plan run", true},
+	{"auto-denied: approval needed and nobody can be asked in this run", true},
 }
 
 // TestClassifyDenial_TableHasExactlyTheSpecifiedRows guards the table's own
@@ -86,7 +86,7 @@ func TestClassifyDenial_TableHasExactlyTheSpecifiedRows(t *testing.T) {
 // amendment-rendered strings — the model is told to finish what it can and
 // report what was blocked; the transcript row is the fixed "Not run:" text.
 func TestClassifyDenial_TaskPlanRow_IdentityIsTheAmendmentText(t *testing.T) {
-	const reason = "auto-denied: ask-policy tool not allowed in a task or plan run"
+	const reason = "auto-denied: approval needed and nobody can be asked in this run"
 	cls, known := ClassifyDenial(reason)
 	if !known {
 		t.Fatalf("ClassifyDenial(%q): known=false, want a dedicated amendment-R4 table row", reason)
@@ -94,10 +94,10 @@ func TestClassifyDenial_TaskPlanRow_IdentityIsTheAmendmentText(t *testing.T) {
 	if !cls.Permanent {
 		t.Fatalf("ClassifyDenial(%q): Permanent=false, want true — the refusal is permanent, no retry in the turn", reason)
 	}
-	if cls.ModelMessage != "Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked." {
+	if cls.ModelMessage != "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked." {
 		t.Fatalf("ClassifyDenial(%q): ModelMessage %q is not the amendment R4 model instruction", reason, cls.ModelMessage)
 	}
-	if cls.TranscriptText != "Not run: needs approval, and task and plan runs never ask." {
+	if cls.TranscriptText != "Not run: needs approval, and nobody can be asked in this run." {
 		t.Fatalf("ClassifyDenial(%q): TranscriptText %q is not the amendment R4 transcript row", reason, cls.TranscriptText)
 	}
 }

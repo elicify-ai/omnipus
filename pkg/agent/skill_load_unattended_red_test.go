@@ -33,7 +33,7 @@ import (
 )
 
 const unattendedSkillSentinel = "S12-DEEP-RESEARCH-INSTRUCTIONS-9Z"
-const unattendedSkillRefusal = "Not run: needs approval, and task and plan runs never ask."
+const unattendedSkillRefusal = "Not run: needs approval, and nobody can be asked in this run."
 
 func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
 	// Plan/oracles: D1#10 Ask/Auto off refuses; D1#11 Auto settles Ask;

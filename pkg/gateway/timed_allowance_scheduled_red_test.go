@@ -66,7 +66,7 @@ import (
 )
 
 const scheduledWeatherInstructions = "S109-WEATHER-INSTRUCTIONS-9Z"
-const scheduledWeatherRefusal = "Not run: needs approval, and task and plan runs never ask."
+const scheduledWeatherRefusal = "Not run: needs approval, and nobody can be asked in this run."
 
 // scheduledWeatherBody is the SKILL.md of the weather fixture: written as a plain folder for the
 // ordinary rows, and the very same bytes served by the external registry for the verified rows.

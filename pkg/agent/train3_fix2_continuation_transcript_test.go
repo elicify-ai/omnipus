@@ -105,7 +105,7 @@ func TestTrain3Fix2_TaskContinuationRefusalIsVisibleAndAuditedAgainstItsSession(
 	require.Len(t, calls, 1, "exactly one visible refusal row in the task conversation's own transcript")
 	assert.Equal(t, "denied", calls[0].Status)
 	assert.Equal(t, map[string]any{
-		"error": true, "text": "Not run: needs approval, and task and plan runs never ask.",
+		"error": true, "text": "Not run: needs approval, and nobody can be asked in this run.",
 		"reason": autoDenyTaskPlanReason, "permanent": true,
 	}, calls[0].Result)
 }

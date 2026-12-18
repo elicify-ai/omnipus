@@ -28,9 +28,9 @@ import (
 
 // Oracles are literal amendment §1.2 R4 text, not production constants.
 const (
-	l11263Reason     = "auto-denied: ask-policy tool not allowed in a task or plan run"
-	l11263Model      = "Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
-	l11263Transcript = "Not run: needs approval, and task and plan runs never ask."
+	l11263Reason     = "auto-denied: approval needed and nobody can be asked in this run"
+	l11263Model      = "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
+	l11263Transcript = "Not run: needs approval, and nobody can be asked in this run."
 	l11263Agent      = "approval-worker"
 	l11263Middle     = "approval-middle"
 	l11263Leaf       = "approval-leaf"
