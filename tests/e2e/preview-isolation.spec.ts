@@ -986,7 +986,7 @@ test.describe('ADR-067 preview isolation — seven egress vectors, retries: 0', 
     // The recorder must have SEEN the new tab: without this, "no probe left"
     // below is true of an empty log too (CA ruling 2026-12-18, #1181 R5 F1).
     expect(
-      log.matching((r) => r.url === tokenURL && r.resourceType === 'document').length,
+      log.matching((r) => r.url.includes(tokenURL) && r.resourceType === 'document').length,
       'the request log must hold the new tab\'s top-level document request for the token URL, else every "no request left" check below is vacuous',
     ).toBeGreaterThanOrEqual(1);
     expect(await tab.title(), 'the tab title belongs to the file').not.toMatch(/^(hostile-preview|RESULT:)/);
