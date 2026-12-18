@@ -2130,6 +2130,26 @@ func stopAndCleanupServices(runningServices *services, shutdownTimeout time.Dura
 	// these loops still live, and nothing here reconstructs them.
 	if !isReload {
 		drainBootBackgroundWriters(shutdownCtx, runningServices)
+		stopPreviewRegistries(runningServices)
+	}
+}
+
+// stopPreviewRegistries stops the web_serve registries and the egress proxy
+// wireInteractiveServices opened (#2174): a boot that fails after that step
+// (e.g. the listener bind) returns no services handle, so this teardown is
+// the only owner left. Each closer is idempotent; reload must not call it,
+// because nothing reconstructs these handles on reload.
+func stopPreviewRegistries(rs *services) {
+	if rs.servedSubdirs != nil {
+		rs.servedSubdirs.Stop()
+	}
+	if rs.devServers != nil {
+		rs.devServers.Close()
+	}
+	if rs.egressProxy != nil {
+		if err := rs.egressProxy.Close(); err != nil {
+			slog.Warn("gateway: egress proxy close error", "error", err)
+		}
 	}
 }
 

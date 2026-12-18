@@ -330,9 +330,15 @@ func setupAndStartServices(
 	// stopAndCleanupServices nil-checks each subsystem, so it is safe on a
 	// partially-started state; runningServices itself is nil until
 	// startSchedulers creates it.
+	// A panic unwinding through boot leaves retErr nil, so it is recovered
+	// here, the same cleanup runs, and the same value is re-panicked (#2174).
 	defer func() {
-		if retErr != nil && stg.runningServices != nil {
+		r := recover()
+		if (retErr != nil || r != nil) && stg.runningServices != nil {
 			stopAndCleanupServices(stg.runningServices, 5*time.Second, false)
+		}
+		if r != nil {
+			panic(r)
 		}
 	}()
 
@@ -402,6 +408,10 @@ func setupAndStartServices(
 
 	if runningServices, stop, err := stg.wireInteractiveServices(); stop {
 		return runningServices, err
+	}
+
+	if hook := afterWireInteractiveServicesHookForTest.Load(); hook != nil {
+		(*hook)(stg.runningServices)
 	}
 
 	if runningServices, stop, err := stg.setupPlans(); stop {
@@ -482,6 +492,23 @@ func SetBeforeStartSchedulersHookForTest(fn func(al *agent.AgentLoop)) {
 		return
 	}
 	beforeStartSchedulersHookForTest.Store(&fn)
+}
+
+// afterWireInteractiveServicesHookForTest, when set, runs inside
+// setupAndStartServices right after wireInteractiveServices succeeds and
+// before setupPlans: the window in which the preview handles (servedSubdirs,
+// devServers, egressProxy) exist on the running services. Nil in production;
+// set only by tests through SetAfterWireInteractiveServicesHookForTest.
+var afterWireInteractiveServicesHookForTest atomic.Pointer[func(*services)]
+
+// SetAfterWireInteractiveServicesHookForTest installs fn as the hook run right
+// after wireInteractiveServices succeeds (nil removes it). For tests only.
+func SetAfterWireInteractiveServicesHookForTest(fn func(*services)) {
+	if fn == nil {
+		afterWireInteractiveServicesHookForTest.Store(nil)
+		return
+	}
+	afterWireInteractiveServicesHookForTest.Store(&fn)
 }
 
 // startSchedulers constructs and starts the gateway's cron-backed scheduling and drain services in boot order.

@@ -437,6 +437,7 @@ func createMainAgent(t *testing.T, api *restAPI, name, soul string) string {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.NotEmpty(t, resp.ID)
+	cleanupPackageAgentSessions(t, api, resp.ID)
 	return resp.ID
 }
 
