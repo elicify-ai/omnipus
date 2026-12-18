@@ -193,9 +193,15 @@ const secretFinishedTaskNotice = "Your secret is saved. This task has finished, 
 // continuation whose turn applyTurnAttendance refused as a system wake into a
 // finished task or plan root. A failed save is logged with ids only.
 func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID string) {
+	al.noteSecretFinishedLine(sessionID, requestID, agentID, secretFinishedTaskNotice)
+}
+
+// noteSecretFinishedLine saves content once in sessionID's chat under the
+// request's finished-task entry id and shows it to anyone watching.
+func (al *AgentLoop) noteSecretFinishedLine(sessionID, requestID, agentID, content string) {
 	entry := session.TranscriptEntry{
 		ID: "secret-finished-task-" + requestID, Type: session.EntryTypeSystem, Role: "system",
-		Content: secretFinishedTaskNotice, AgentID: agentID, Timestamp: time.Now().UTC(),
+		Content: content, AgentID: agentID, Timestamp: time.Now().UTC(),
 	}
 	var frame *generated.ReplayMessageFrame
 	if store := al.ResolveSessionStore(sessionID); store == nil {
@@ -215,7 +221,7 @@ func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID st
 	}
 	al.emitEvent(EventKindError, EventMeta{SessionKey: sessionID, TracePath: "secret.resume"}, ErrorPayload{
 		Stage: "secret_resume", Code: "secret_resume_task_finished", SessionID: sessionID,
-		Message: secretFinishedTaskNotice, ChatNotice: frame,
+		Message: content, ChatNotice: frame,
 	})
 }
 
@@ -224,11 +230,45 @@ func (al *AgentLoop) noteSecretIntoFinishedTask(sessionID, requestID, agentID st
 // raised in a child run, its root session, where the web app renders the card
 // and the person pressed Save (#2181 B4, CA 03:33Z). Each chat keeps its own
 // once-per-request entry, so a repeat delivery adds nothing to either chat.
+// The root chat shows cards from many runs, so its copy names the task and
+// the agent (#2181 B4, CA 05:58Z); the run chat keeps the bare line.
 func (al *AgentLoop) noteSecretIntoFinishedTaskChats(card generated.SessionStateSecretRequest, agentID string) {
 	al.noteSecretIntoFinishedTask(card.SessionId, card.RequestId, agentID)
 	if card.RootSessionId != nil && *card.RootSessionId != "" && *card.RootSessionId != card.SessionId {
-		al.noteSecretIntoFinishedTask(*card.RootSessionId, card.RequestId, agentID)
+		al.noteSecretFinishedLine(*card.RootSessionId, card.RequestId, agentID, al.secretRootChatNotice(card))
 	}
+}
+
+// secretRootChatNotice is the root chat's copy of the finished-task line:
+// `Task "<task title>" (<agent display name>): ` before the line. The display
+// name is the one the card shows; the title is read from the run's task. If
+// either cannot be read, the root chat gets the bare line (never no line) and
+// the gap is logged with ids only.
+func (al *AgentLoop) secretRootChatNotice(card generated.SessionStateSecretRequest) string {
+	name := strings.TrimSpace(card.ActingAgentName)
+	title, reason := "", "run session unreadable"
+	if sessions := al.GetSessionStore(); sessions != nil {
+		if meta, err := sessions.GetMeta(card.SessionId); err == nil && meta != nil && meta.TaskID != "" {
+			reason = "task unreadable"
+			if store := GetTaskStore(al); store != nil {
+				if t, terr := store.Get(meta.TaskID); terr == nil && t != nil {
+					title = strings.TrimSpace(t.Title)
+					reason = "task has no title"
+				}
+			}
+		} else if err == nil {
+			reason = "run session names no task"
+		}
+	}
+	if name == "" {
+		reason = "card has no agent display name"
+	}
+	if name == "" || title == "" {
+		logger.WarnCF("agent", "secret continuation into a finished task: the root chat gets the line without the task and agent names",
+			map[string]any{"session_id": card.SessionId, "request_id": card.RequestId, "reason": reason})
+		return secretFinishedTaskNotice
+	}
+	return "Task \"" + title + "\" (" + name + "): " + secretFinishedTaskNotice
 }
 
 // secretFinishedTaskCard reads the submitted card for the finished-task line.
