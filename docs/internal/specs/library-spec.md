@@ -1,6 +1,8 @@
 # Library — spec
 
-Status: Implemented. Drove implementation on `feat/library`. Supersedes the "Media Library" surface.
+Status: Implemented
+
+Drove implementation on `feat/library`. Supersedes the "Media Library" surface.
 
 ## 1. Why
 
