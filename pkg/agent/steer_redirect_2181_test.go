@@ -1026,8 +1026,8 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 		if !al.RedirectPending(sr2181HelperSession) {
 			return false
 		}
-		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
-		return err == nil && rec.Stop != nil && rec.Stop.Generation == rec.Generation &&
+		rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		return loadErr == nil && rec.Stop != nil && rec.Stop.Generation == rec.Generation &&
 			rec.State == session.LifecycleRunning && !rec.Terminal()
 	}, 10*time.Second, 20*time.Millisecond,
 		"SETUP: the redirect's in-flight window never opened (mark held + fence stamped + record still running)")
@@ -1072,8 +1072,8 @@ func TestSteerDuringInFlightRedirectStop_DeliveredOnceToRedirectedTurnNeverDying
 		"SETUP: RedirectSteeredSession returned an error (the call's acceptance — the revival's outcome is observed by the run-level oracle below)")
 
 	require.Eventually(t, func() bool {
-		rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
-		return err == nil && rec.Terminal()
+		rec, loadErr := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
+		return loadErr == nil && rec.Terminal()
 	}, 30*time.Second, 20*time.Millisecond,
 		"the helper never reached a terminal state after the in-flight-window race")
 	rec, err := al.GetSessionLifecycleStore().Load(sr2181HelperSession)
