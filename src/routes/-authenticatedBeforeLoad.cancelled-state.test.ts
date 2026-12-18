@@ -14,8 +14,18 @@
 // cancelled request must genuinely be IN FLIGHT when pagehide fires, and the
 // restore row's pagehide/pageshow/failure steps must all run in the SAME
 // module world as the request it judges.
+//
+// Deterministic execution (fix round 1, F4): the real route tree is imported
+// ONCE per file in beforeAll, not inside a test body. Importing it per row
+// cost 25–31s of module-graph evaluation per module world on this pod (five
+// pristine-head runs: signin-followup-fix1-logs/f4-pristine-run*.log — rows
+// 1–2 hit the 30s testTimeout, and a timed-out row left its beforeLoad
+// continuation running into the NEXT row's console spy, so the control row
+// saw three "[app] Failed to fetch app state" calls instead of one). Hoisted,
+// the import runs once under the 60s hookTimeout (vite.config.ts), rows
+// finish in milliseconds, and no pending work survives a row.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const STATE_URL = '/api/v1/state'
 
@@ -49,8 +59,28 @@ function fetchHoldingState(): { rejectState: (cause: unknown) => void; stateCall
 describe('authenticatedBeforeLoad — a cancelled state fetch is not logged (#1604 follow-up)', () => {
   let consoleError: ReturnType<typeof vi.spyOn>
 
+  // One module world for the whole file, booted like the app does — the
+  // request layer (http.ts's pagehide listener) and the real route tree, once,
+  // in a hook. See the header note for why this is per-FILE and not per-row.
+  let beforeLoad: (context: { location: { href: string } }) => Promise<void>
+  beforeAll(async () => {
+    await import('@/lib/api')
+    const route = await import('./_app')
+    const wired = (route.Route as unknown as {
+      options: { beforeLoad?: (context: { location: { href: string } }) => Promise<void> }
+    }).options.beforeLoad
+    if (!wired) throw new Error('Missing real beforeLoad on _app route')
+    beforeLoad = wired
+  })
+
+  // No vi.resetModules per row (fix round 1, F4): every row here exercises
+  // only the fetch-failure path, where no module state can leak a verdict.
+  // authenticatedBeforeLoad's identityRecorded flips only after a SUCCESSFUL
+  // signed-in check — unreachable when fetchAppState throws, which it does in
+  // every row. http.ts's unload state is a per-request generation since the
+  // F1 fix (a pagehide dispatched in one row cannot relabel a later row's
+  // request). Storage is cleared below and the console spy is fresh per row.
   beforeEach(() => {
-    vi.resetModules()
     localStorage.clear()
     sessionStorage.clear()
     window.location.hash = '#/'
@@ -64,20 +94,8 @@ describe('authenticatedBeforeLoad — a cancelled state fetch is not logged (#16
     sessionStorage.clear()
   })
 
-  // Boots the request layer like the app does — at page load, long before any
-  // unload — so http.ts's pagehide listener exists before a test dispatches
-  // the event. The guard's own import('@/lib/api') resolves to this same
-  // module world (resetModules ran in beforeEach).
-  async function bootRequestLayer(): Promise<void> {
-    await import('@/lib/api')
-  }
-
   async function runBeforeLoad(): Promise<unknown> {
-    const route = await import('./_app')
-    const beforeLoad = (route.Route as unknown as {
-      options: { beforeLoad?: (context: { location: { href: string } }) => Promise<void> }
-    }).options.beforeLoad
-    if (!beforeLoad) throw new Error('Missing real beforeLoad on _app route')
+    if (!beforeLoad) throw new Error('Route tree not booted by beforeAll')
     return await beforeLoad({ location: { href: '/workspaces/ws-9/chat' } }).then(
       () => undefined,
       (error: unknown) => error,
@@ -85,17 +103,13 @@ describe('authenticatedBeforeLoad — a cancelled state fetch is not logged (#16
   }
 
   it('a pagehide-cancelled state fetch logs no error and the guard still redirects to /login', async () => {
-    await bootRequestLayer()
     const state = fetchHoldingState()
     const pending = runBeforeLoad()
     // The state fetch must be genuinely IN FLIGHT before the page starts
     // going away (fix round 1 — the previous setup dispatched pagehide before
-    // the request existed, so it never exercised the in-flight case).
-    // The guard's fetch fires only after runBeforeLoad's route-tree import
-    // finishes evaluating — measured at 25–31s per module world on this pod
-    // (five pristine-head runs, f4-pristine-run*.log) — hence the explicit
-    // waitFor budget; the condition itself holds within milliseconds once the
-    // import has landed.
+    // the request existed, so it never exercised the in-flight case). It
+    // normally fires within milliseconds; the budget only matters while the
+    // module graph is still evaluating on a cold run.
     await vi.waitFor(() => expect(state.stateCalls()).toBeGreaterThanOrEqual(1), { timeout: 60_000 })
     // The page starts unloading while the state fetch is in flight.
     window.dispatchEvent(new Event('pagehide'))
@@ -134,7 +148,6 @@ describe('authenticatedBeforeLoad — a cancelled state fetch is not logged (#16
   })
 
   it('a NEW genuine state-fetch failure after a persisted pagehide + pageshow restore is still logged exactly once (fix round 1)', async () => {
-    await bootRequestLayer()
     // One module world for the whole row: the page went into the back/forward
     // cache (persisted pagehide) and was restored (persisted pageshow) BEFORE
     // the guard's own request started — so nothing cancelled THIS request,
