@@ -219,6 +219,10 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	// fast path would keep taking the "already done" shortcut forever and the
 	// next turn's MCP state would never actually be reconciled. Other errors
 	// are surfaced via MCPServerStatus / a later successful pass instead.
+	// The registries are new: reconcileLocked and registerLiveMCPTools clear
+	// the tool-source names under initMu before any MCP tool registration
+	// when the registry the pass captured differs from the one used to compute
+	// those names.
 	if err := al.ReconcileMCP(ctx); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			al.mcp.clearInitialized()

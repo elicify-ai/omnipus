@@ -30,7 +30,10 @@ import (
 //
 // Registration grants no access. A source's tools go through the normal tool
 // policy: a name with no exact or wildcard policy entry resolves as any
-// uncatalogued tool does, to deny, and a wildcard entry such as mcp_* applies
+// uncatalogued tool does, to deny, unless the build registered a default
+// layer (tools.RegisterPolicyDefaults), which may answer ask or deny for the
+// names this source registered and nothing else holds; a wildcard entry such
+// as mcp_* applies
 // to a source tool named under it as it does to an MCP tool. Under God Mode
 // the global layer allows it, as for any other tool, while per-agent policy
 // and always-ask still apply. A build that registers a source therefore
@@ -50,13 +53,20 @@ import (
 //
 // After a full reload the source's tools are registered again once the MCP
 // reconcile pass has finished, which can include MCP connect timeouts. Until
-// then the rebuilt registries do not hold them.
+// then the rebuilt registries do not hold them. A single-agent rebuild
+// (UpsertAgentFast) clears the tool-source names for every agent, so other
+// agents' source tools resolve to deny (fail closed) until the next successful
+// refresh completes. That refresh normally runs immediately after the rebuild
+// publishes; if Tools panics, the deny lasts until a later refresh succeeds.
+// No stored policy entry is affected.
 //
 // A panic in Start, Tools or AssignableIDs is recovered and logged. A panic in
 // Start ends the source's goroutine. A panic in Tools skips that refresh and
 // leaves the registries as they were. A panic in AssignableIDs counts as no
 // assignable ids. A tool whose Name panics is logged and left off every
 // agent, and withdrawn if the source had registered it.
+// If registering a tool panics on one agent, the policy default for that
+// name is withheld on every agent until the next refresh.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -127,6 +137,12 @@ type toolSourceState struct {
 	// refused holds the listed names that are refused for the name itself
 	// (reserved or a builtin), so each is logged once. Guarded by al.mcp.initMu.
 	refused map[string]struct{}
+	// namesRegistry is the *AgentRegistry the published tool-source names
+	// (tools.SetToolSourceNames) were computed from. Guarded by al.mcp.initMu.
+	// reconcileLocked and registerLiveMCPTools clear the names before any MCP
+	// tool registration when their captured registry is not this one, so a stale
+	// name set never covers a tool another MCP server registered first.
+	namesRegistry *AgentRegistry
 }
 
 // ToolSourceRegistered reports whether a build registered a tool source.
@@ -143,7 +159,7 @@ func ToolSourceAssignableIDs() (ids []string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in AssignableIDs; no ids assignable",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			ids = nil
 		}
 	}()
@@ -184,7 +200,7 @@ func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source tool panicked in Name; skipped",
-				map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(r)})
+				map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", r)})
 			name = ""
 		}
 	}()
@@ -207,7 +223,7 @@ func toolSourceTools(s ToolSource) (list []tools.Tool, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in Tools; refresh skipped",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			list, ok = nil, false
 		}
 	}()
@@ -226,7 +242,7 @@ func (al *AgentLoop) startToolSource(ctx context.Context) {
 			defer func() {
 				if r := recover(); r != nil {
 					logger.ErrorCF("agent", "Tool source panicked in Start; it no longer refreshes",
-						map[string]any{"name": name, "panic": fmt.Sprint(r)})
+						map[string]any{"name": name, "panic_type": fmt.Sprintf("%T", r)})
 				}
 			}()
 			s.Start(ctx, al.refreshToolSource)
@@ -296,6 +312,9 @@ func (al *AgentLoop) refreshToolSource() {
 	}
 	registerPanics := make(map[int]struct{})
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
+	// held excludes names that another tool holds or could claim after a
+	// registration panic.
+	held := make(map[string]struct{})
 	for _, id := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(id)
 		if !ok || agent.Tools == nil {
@@ -334,6 +353,8 @@ func (al *AgentLoop) refreshToolSource() {
 			if got, present := reg.GetIncludingHidden(name); present {
 				if mine, ours := owned[name]; ours && sameTool(got, mine) {
 					newOwned[name] = mine
+				} else {
+					held[name] = struct{}{}
 				}
 				continue
 			}
@@ -342,10 +363,13 @@ func (al *AgentLoop) refreshToolSource() {
 				// that instance, so a tool skipped for this refresh is never left
 				// registered and untracked. Logged once per refresh.
 				reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, tool) })
+				// A later claimant on this agent could inherit an ask from
+				// the shared layer, whose only answers are ask and deny.
+				held[name] = struct{}{}
 				if _, logged := registerPanics[i]; !logged {
 					registerPanics[i] = struct{}{}
 					logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
-						map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(p)})
+						map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", p), "default_withheld": true})
 				}
 				continue
 			}
@@ -356,6 +380,8 @@ func (al *AgentLoop) refreshToolSource() {
 			case !present:
 				// RegisterMCP refuses an absent name only for the name itself.
 				refuse(name, "reserved tool name")
+			default:
+				held[name] = struct{}{}
 			}
 		}
 		next[reg] = newOwned
@@ -365,6 +391,40 @@ func (al *AgentLoop) refreshToolSource() {
 	// registry call.
 	al.toolSrc.owned = next
 	al.toolSrc.refused = refused
+	tools.SetToolSourceNames(ownedNames(next, held))
+	al.toolSrc.namesRegistry = registry
+}
+
+// clearStaleToolSourceNames clears published names when the captured registry
+// receiving MCP tools differs from the one those names came from. A rebuild
+// can replace the live registry independently. Callers MUST hold al.mcp.initMu.
+func (al *AgentLoop) clearStaleToolSourceNames(registry *AgentRegistry) {
+	if al.toolSrc.namesRegistry == nil {
+		return // nothing recorded (open build, or before the first refresh)
+	}
+	if registry != al.toolSrc.namesRegistry {
+		tools.SetToolSourceNames(nil)
+		al.toolSrc.namesRegistry = nil
+	}
+}
+
+// ownedNames returns the names this source registered on some agent, excluding
+// names held by another tool or whose registration panicked on any agent.
+func ownedNames(owned map[*tools.ToolRegistry]map[string]tools.Tool, held map[string]struct{}) []string {
+	seen := make(map[string]struct{})
+	var names []string
+	for _, byName := range owned {
+		for name := range byName {
+			if _, other := held[name]; other {
+				continue
+			}
+			if _, dup := seen[name]; !dup {
+				seen[name] = struct{}{}
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // sameTool reports whether a and b are the same pointer instance. Any other
