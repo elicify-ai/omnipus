@@ -290,6 +290,10 @@ func (te *TaskExecutor) completeTaskWithResult(
 	// whatever actually persisted rather than whatever this call was handed.
 	terminateTaskGoalRecord(t.ID, final.Status, final.CancelReason, result)
 	te.closeRun(t.ID, run, status, result)
+	// #2181 2(b): the lifecycle is terminal and the run is closed, so a
+	// person's message accepted while the run was ending revives the run
+	// now, exactly as a slightly later message does (a failure is surfaced).
+	te.settleRunEndInput(taskSessionID)
 	te.recordEvidenceBoundary(final)
 	te.onTaskCompleteAfterUpwardDelivery(final)
 	te.notifySourceChannel(final)
