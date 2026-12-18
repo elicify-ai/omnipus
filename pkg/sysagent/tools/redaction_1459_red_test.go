@@ -98,6 +98,14 @@ const logOperatorCanary = "PLANT-EXEC-a03b"
 // test's update leg).
 func isolateGlobalReplacer(t *testing.T) {
 	t.Helper()
+	// Order isolation (checker P3): SetSensitiveValueReplacer(nil) EVALUATES
+	// HERE, at test entry — it nils the process-global replacer and returns
+	// the closure that stores back exactly the value that was live at entry,
+	// nil or a pre-existing registration (pkg/logger/sensitive.go: "returns
+	// a func that restores the previous one"). The test body therefore runs
+	// against a nil replacer whatever an earlier test left behind, and the
+	// exit restores the entry state exactly — this test's isolation can
+	// neither mask behind an earlier registration nor erase one.
 	t.Cleanup(logger.SetSensitiveValueReplacer(nil))
 }
 
@@ -1212,6 +1220,16 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	// sink. Never counted as RED proof for the round's implementation claims
 	// — it is a leak evidence log.
 	isolateGlobalReplacer(t)
+	// Order isolation, sink half (checker P3): start from a KNOWN-CLOSED log
+	// sink whatever an earlier test left live. The exact entry state cannot
+	// be restored on exit: EnableFileLogging closes any previous sink
+	// (pkg/logger/logger.go, "Close old file if exists") and the sink is
+	// package-private with no exported accessor, so no test can capture and
+	// re-create it — a testability need, reported, not worked around. What
+	// this test guarantees deterministically: its own log lives in its own
+	// TempDir path, and the process exits this test with the sink closed,
+	// the same state EnableFileLogging's takeover leaves any caller in.
+	logger.DisableFileLogging()
 	d, s, _ := d4Fixture(t)
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentGetTool(d))
