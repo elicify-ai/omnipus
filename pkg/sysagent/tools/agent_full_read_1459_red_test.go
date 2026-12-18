@@ -104,18 +104,29 @@ func a1459Fixture(t *testing.T, a config.AgentConfig, soul, agentMD string) (*sy
 			a1459InstallSkill(t, d.Home, slug, gen)
 		}
 	}
+	// Capture the EXPECTED grants before CreateState (checker R8, round 5):
+	// CreateState replaces agent.SkillGrants with the binder's output, so an
+	// expectation taken from the struct after the call would compare the
+	// binder with itself. The copy below is the independent expectation.
+	wantGrants := make(map[string]string, len(a.SkillGrants))
+	for slug, gen := range a.SkillGrants {
+		wantGrants[slug] = gen
+	}
 	s := agentstore.New(d.Home)
 	_, err := s.CreateState(a.ID, &a, soul)
 	require.NoError(t, err)
 	// Independent pre-read of the bound grants (checker R8, the orphan
 	// fixture's pattern): BEFORE any subject read runs, the fixture proves
-	// from its own store that the binding really persisted the expected
-	// grants, so every downstream grant assertion verifies a read against a
-	// captured expected state instead of trusting the binding silently.
-	if len(a.SkillGrants) > 0 {
+	// from its own store that the binding really persisted the captured
+	// expectation, so every downstream grant assertion verifies a read
+	// against a captured expected state instead of trusting the binding
+	// silently. Unconditional on the binder's behaviour: an empty or wrong
+	// binding output fails here instead of skipping the control (the old
+	// condition read the post-call struct, which the binder mutates).
+	if len(wantGrants) > 0 {
 		pre, err := s.ReadState(a.ID)
 		require.NoError(t, err, "fixture pre-read: the persisted state is readable")
-		require.Equal(t, a.SkillGrants, map[string]string(pre.Agent.SkillGrants),
+		require.Equal(t, wantGrants, map[string]string(pre.Agent.SkillGrants),
 			"fixture pre-read: every expected grant is bound at persist with its identity-file generation")
 	}
 	if agentMD != "" {
