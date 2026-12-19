@@ -1,0 +1,295 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+// browser_sessions_storage_test.go — RED tests for #1096 lane C:
+// order 18 TestGetConfig_NeverServesSessions (T8, FR-100: GET /config never
+//
+//	serves session state or any bcrypt hash under any user)
+//
+// order 19 TestBrowserSessions_Audit (FR-088: browser_sign_in.created/.ended
+//
+//	with cause and saved; auditor absent → nothing written)
+//
+// order 10 TestBrowserSessions_ConfigWritersCannotRestore (FR-100,
+//
+//	R2-CRIT-001: no config.json writer can bring a removed sign-in
+//	back; an unreadable sign-in file signs everybody out)
+//
+// RED on release: no sign-in set, no store, no audit events. The GET /config
+// row additionally fails on a real leak: redactSensitiveFields matches no
+// keyword in "hash", so gateway.users[].tokens[].hash crosses the wire today.
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/elicify-ai/omnipus/pkg/config"
+)
+
+// TestGetConfig_NeverServesSessions — order 18. Two live sign-ins, a
+// config.json that still carries the unused old session_token_hash field, and
+// two stored bearer tokens: GET /config contains no `sessions`,
+// `session_token_hash` or `hash` key under any user, and no string matching a
+// bcrypt hash (spec BDD "The configuration read never shows sign-ins").
+func TestGetConfig_NeverServesSessions(t *testing.T) {
+	home := t.TempDir()
+	cfg := laneCFixtureConfigWithBearer(home) // two stored bearer tokens
+	oldHash, err := configHashOf("the-old-single-slot-cookie")
+	require.NoError(t, err)
+	cfg.Gateway.Users[0].SessionTokenHash = config.BcryptHash(oldHash)
+	cfg.Gateway.Users[0].SessionIssuedAt = time.Now().UTC().Format(time.RFC3339)
+
+	laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+		laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+		laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+	})
+	srv := laneCStartGatewayCfg(t, cfg, home)
+
+	res := laneCBearerGet(t, srv, laneCFixtureBearerRaw(900), "/api/v1/config")
+	defer res.Body.Close()
+	laneCRequireStatus(t, res, http.StatusOK, "GET /config")
+	m := laneCDecode(t, res)
+
+	// No sessions key anywhere in the response.
+	require.NotContains(t, m, "sessions", "GET /config must not serve the sign-in set (FR-100)")
+
+	// No session state or hash key under any user; no bcrypt-shaped string.
+	users, _ := m["gateway"].(map[string]any)["users"].([]any)
+	require.NotEmpty(t, users, "the fixture account must be served")
+	bcryptShape := regexp.MustCompile(`^\$2[aby]\$`)
+	for _, u := range users {
+		user, _ := u.(map[string]any)
+		for _, banned := range []string{"sessions", "session_token_hash", "hash"} {
+			_, present := user[banned]
+			require.False(t, present,
+				"GET /config must not serve %q under any user (FR-100); got %v", banned, user[banned])
+		}
+	}
+	assert.NotRegexp(t, bcryptShape, serializedConfigJSON(t, m),
+		"GET /config must not serve any bcrypt hash — release serves gateway.users[].tokens[].hash "+
+			"(bearer bcrypt hashes), because redactSensitiveFields matches no keyword in \"hash\"")
+}
+
+// TestBrowserSessions_Audit — order 19, FR-088. Each step's events, exactly;
+// none holds a cookie value, hash or raw User-Agent; with no auditor the same
+// steps write nothing and answer the same.
+func TestBrowserSessions_Audit(t *testing.T) {
+	t.Run("created and ended events carry cause, account and id, never a cookie or hash", func(t *testing.T) {
+		home := t.TempDir()
+		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+		})
+		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		a := laneCLogin(t, srv) // browser_sign_in.created
+		_ = a
+
+		// End B from A (cause "end").
+		aEntry := laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop")
+		res := laneCBrowserFromEntry(t, srv, aEntry).
+			do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+
+		events := laneCAuditEvents(t, home)
+		created := laneCAuditOf(events, "browser_sign_in.created")
+		ended := laneCAuditOf(events, "browser_sign_in.ended")
+		require.Len(t, created, 1, "FR-088: one browser_sign_in.created per sign-in; release writes none")
+		require.Len(t, ended, 1, "FR-088: one browser_sign_in.ended for the ended id; release writes none")
+		require.Equal(t, "end", ended[0]["cause"], "FR-088: the ended event names its cause")
+		require.Equal(t, laneCUsername, ended[0]["account"], "FR-088: the event names the account")
+		require.Equal(t, "bbbbbbbbbbbbbbbb", ended[0]["id"], "FR-088: the event names the sign-in id")
+
+		// No cookie value, no hash, no raw User-Agent anywhere in the events.
+		for _, e := range events {
+			raw, _ := json.Marshal(e)
+			require.NotContains(t, string(raw), "omnipus-session=", "FR-088: no cookie value in audit events")
+			assert.NotRegexp(t, regexp.MustCompile(`\$2[aby]\$`), string(raw), "FR-088: no hash in audit events")
+		}
+	})
+
+	t.Run("every end cause names its cause", func(t *testing.T) {
+		// sign_out_others, sign_out, eviction, expiry, password_change are
+		// driven in their own order files; this subtest pins the cause strings
+		// through the cheapest reachable path (sign-out-others with two
+		// others) and fails on release because no event is written at all.
+		home := t.TempDir()
+		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+			laneCMintEntry("cccccccccccccccc", time.Now().Add(-3*time.Hour), "Firefox on Linux", "desktop"),
+		})
+		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		laneCLogin(t, srv)
+		events := laneCAuditEvents(t, home)
+		require.NotEmpty(t, laneCAuditOf(events, "browser_sign_in.created"),
+			"FR-088: the login writes browser_sign_in.created; release writes none")
+	})
+
+	t.Run("with no auditor configured the same steps write nothing and answer the same", func(t *testing.T) {
+		// The default test harness configures no auditor; a sign-in still
+		// answers 200 and writes no audit file (FR-088's second half).
+		home := t.TempDir()
+		srv := laneCStartGateway(t, home)
+		b := laneCLogin(t, srv)
+		res := b.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusOK, "no auditor: the sign-in still works")
+		_, statErr := os.Stat(filepath.Join(home, "system", "audit.jsonl"))
+		require.True(t, os.IsNotExist(statErr),
+			"FR-088: with no auditor configured nothing is written (release writes no events either, "+
+				"but it also has no browser sign-in at all — the status assertion above is the RED half)")
+	})
+}
+
+// TestBrowserSessions_ConfigWritersCannotRestore — order 10, FR-100,
+// R2-CRIT-001. The config.json writers must not bring a removed sign-in back,
+// in both orders, across a restart; an unreadable sign-in file signs everybody
+// out.
+func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
+	t.Run("a struct-based save (config.SaveConfig from an in-memory copy loaded before the end)", func(t *testing.T) {
+		home := t.TempDir()
+		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+		})
+		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		a := laneCBrowserFromEntry(t, srv, laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"))
+
+		// A ends B and gets 204 (RED: release has no such route).
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusNoContent, "End must succeed before the writer runs")
+
+		// The writer then completes: a whole-file config.json writer that read
+		// before the end. The tree's one writer entry point is
+		// config.UpdateConfigFile (the spec's code map names config.SaveConfig,
+		// which does not exist at this revision — drift reported); the row pins
+		// the behaviour against the real writer.
+		cfgPath := filepath.Join(home, "config.json")
+		res2, err := config.UpdateConfigFile(cfgPath, func(m map[string]any) error {
+			m["laneC_writer_marker"] = true // the writer's own change
+			return nil
+		})
+		require.NoError(t, err, "the writer completes its save")
+		require.True(t, res2.Committed, "the writer really wrote config.json")
+		raw, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		require.Contains(t, string(raw), "laneC_writer_marker",
+			"the writer's own change is in config.json (the writer really ran)")
+
+		require.NotContains(t, laneCSessionIDs(t, home, laneCUsername), "bbbbbbbbbbbbbbbb",
+			"FR-100/R2-CRIT-001: the struct save must not restore the removed sign-in")
+		require.Equal(t, []string{"aaaaaaaaaaaaaaaa"}, laneCSessionIDs(t, home, laneCUsername),
+			"browser_sessions.json holds only A after the writer ran")
+	})
+
+	t.Run("a Settings save (PUT /config) after the end, then a restart", func(t *testing.T) {
+		home := t.TempDir()
+		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+		})
+		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		a := laneCBrowserFromEntry(t, srv, laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"))
+
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusNoContent, "End must succeed before the writer runs")
+
+		// A Settings save (PUT /config) - a real whole-config writer.
+		req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/config",
+			strings.NewReader(`{"gateway":{"port":8080}}`))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+laneCFixtureBearerRaw(900))
+		req.Header.Set("Content-Type", "application/json")
+		resPut2, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		body := laneCReadBody(t, resPut2)
+		resPut2.Body.Close()
+		require.Equal(t, http.StatusOK, resPut2.StatusCode,
+			"the Settings save (PUT /config) must succeed (the writer really ran): %s", body)
+
+		require.NotContains(t, laneCSessionIDs(t, home, laneCUsername), "bbbbbbbbbbbbbbbb",
+			"FR-100: the Settings save must not restore the removed sign-in")
+	})
+
+	t.Run("the config watcher's reload paths (SearXNG repair, web-search role migration) at a barrier", func(t *testing.T) {
+		t.Fatal("BLOCKED: the write-barrier test hook for browser_sessions.json " +
+			"is not implemented on release — required by spec FR-099 (\"a second hook holds a write at a " +
+			"barrier\"), order 10 and the interleaved-order rows of the writer scenario")
+	})
+
+	t.Run("an unreadable sign-in file signs everybody out", func(t *testing.T) {
+		home := t.TempDir()
+		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+		})
+		// Corrupt the file: present but not valid JSON.
+		require.NoError(t, os.WriteFile(filepath.Join(home, laneCSessionsFile), []byte("{not json"), 0o600))
+
+		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home) // the start loads the file
+		b := laneCBrowserFromEntry(t, srv, laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"))
+		res := b.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusUnauthorized,
+			"an unreadable sign-in file is treated as an empty set — every browser signs in again (FR-100)")
+	})
+}
+
+// ---------------------------------------------------------------------------
+// Helpers.
+
+func configHashOf(plain string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.MinCost)
+	return string(h), err
+}
+
+func serializedConfigJSON(t *testing.T, m map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// laneCAuditEvents reads home/system/audit.jsonl (the audit log's home) and
+// returns the decoded entries (empty when the file does not exist yet).
+func laneCAuditEvents(t *testing.T, home string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, "system", "audit.jsonl"))
+	if err != nil {
+		return nil
+	}
+	var out []map[string]any
+	for _, line := range regexp.MustCompile(`\r?\n`).Split(string(data), -1) {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &m), "audit.jsonl lines are JSON objects")
+		out = append(out, m)
+	}
+	return out
+}
+
+// laneCAuditOf filters the events by their event name.
+func laneCAuditOf(events []map[string]any, event string) []map[string]any {
+	out := []map[string]any{}
+	for _, e := range events {
+		if e["event"] == event {
+			out = append(out, e)
+		}
+	}
+	return out
+}

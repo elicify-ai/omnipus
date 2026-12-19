@@ -3,8 +3,9 @@
  *
  * Test Implementation Order row 18 (FR-003, Dataset D-3, SC-001): every old
  * `tab=` value opens the section D-3 lists; an unknown or differently cased
- * value, and the hidden `signin`/`devices`, open Providers without an
- * error; `backup`/`backups`/`restore` open Data & retention at the
+ * value opens Providers without an error; `signin` and the old `devices` open
+ * Sign-in (signed-in-browsers-spec.md FR-103, amending the Settings package's
+ * hidden-section rule); `backup`/`backups`/`restore` open Data & retention at the
  * Backup and restore row (FR-003 amended 2026-12-03, founder Q109 A); `chat` opens Profile at Chat display; the
  * legacy God Mode focus link lands on Protection.
  *
@@ -140,13 +141,20 @@ describe('D-3 — old and new section links land in the right place', () => {
     await expectSection('Protection')
   })
 
-  it('D3 rows 9: hidden devices and an unknown value open Providers without an error', async () => {
-    for (const tab of ['devices', 'signin', 'bogus-value']) {
+  // signed-in-browsers-spec.md FR-103 / "Changes to the Settings package":
+  // `?tab=signin` and the old `?tab=devices` open Sign-in; only a truly
+  // unknown value keeps the Providers fallback.
+  it('D3 rows 9 as amended (FR-103): signin and devices open Sign-in; an unknown value still opens Providers', async () => {
+    for (const tab of ['signin', 'devices']) {
       await openSettings(`?tab=${tab}`)
-      await expectSection('Providers')
+      await expectSection('Sign-in')
       expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
       cleanup()
     }
+    await openSettings('?tab=bogus-value')
+    await expectSection('Providers')
+    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
+    cleanup()
   })
 
   it('D3 row 10: legacy chat opens Profile at Chat display', async () => {

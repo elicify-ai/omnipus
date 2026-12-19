@@ -211,8 +211,8 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
-  it('the section list holds the three groups with their 12 sections and no Chat/Devices/Models tabs', async () => {
+describe('FR-001 / D-9 as amended by signed-in-browsers FR-103 — the map: 13 sections in three groups', () => {
+  it('the section list holds the three groups with their 13 sections and no Chat/Devices/Models tabs', async () => {
     await openSettings('')
     expect(await screen.findByText('AI & agents')).toBeInTheDocument()
     expect(screen.getByText('Security')).toBeInTheDocument()
@@ -227,16 +227,19 @@ describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
       'Sandbox & network',
       'Keys & secrets',
       'Programs',
+      // signed-in-browsers-spec.md, "Changes to the Settings package" /
+      // FR-103: the Security group gains Sign-in after Programs (13 sections).
+      'Sign-in',
       'Gateway',
       'Data & retention',
       'About',
     ]
     const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }))
     const links = nav.getAllByRole('link')
-    expect(links).toHaveLength(12)
+    expect(links).toHaveLength(13)
     expect(links.map((link) => link.textContent)).toEqual(sections)
     expect(within(nav.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
-      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
     for (const section of sections) {
       expect(screen.getByRole('link', { name: section }),
         `BLOCKED RED (FR-001/D-9): section ${section} must be in the grouped list`).toBeInTheDocument()
