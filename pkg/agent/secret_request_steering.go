@@ -44,6 +44,9 @@ func (al *AgentLoop) prepareSecretSteeredWake(ctx context.Context, msg *bus.Inbo
 	}
 	secretRecord, err := al.secretWakeInput(*msg)
 	if err != nil {
+		if al.noteVetoedSecretIntoFinishedRun(*msg, rec) {
+			return rec, generation, true, nil
+		}
 		return rec, generation, false, err
 	}
 	msg.Content = secretrequest.ResumeMessage(secretRecord)
@@ -74,6 +77,32 @@ func (al *AgentLoop) prepareSecretSteeredWake(ctx context.Context, msg *bus.Inbo
 		return rec, generation, true, al.enqueueLiveSecretWake(secretRecord)
 	}
 	return rec, generation, false, nil
+}
+
+// noteVetoedSecretIntoFinishedRun picks the line the person sees when a
+// person Stop or task cancel has vetoed an answered secret's continuation
+// (Registry.Stop sets ResumeStopped, so secretWakeInput refuses the binding)
+// and the run is no longer live under a finished task or plan root: the
+// finished-task line once per request, as the F5-3 branch below gives an
+// unvetoed continuation, never the retryable refusal (#2181 B4, founder
+// Q1 A 2026-12-19, CA 13:56Z). It only chooses that line: the veto stays,
+// nothing is claimed and no turn runs. Any other refusal keeps its error.
+func (al *AgentLoop) noteVetoedSecretIntoFinishedRun(msg bus.InboundMessage, rec *session.LifecycleRecord) bool {
+	reg := al.SecretRequests()
+	if reg == nil || rec == nil || !(rec.Stopped() || rec.Terminal()) {
+		return false
+	}
+	secretRecord, err := reg.Get(inboundMetadata(msg, secretResumeMetadataKey), msg.GatewayUserID)
+	if err != nil || !secretRecord.ResumeStopped || secretRecord.Card.State != "submitted" ||
+		secretRecord.Card.SessionId != rec.SessionID || secretRecord.Card.SessionId != msg.AsyncTranscriptSessionID ||
+		secretRecord.Card.ActingAgentId != msg.AsyncOriginAgentID {
+		return false
+	}
+	if !al.secretRunRootFinished(rec.SessionID) {
+		return false
+	}
+	al.noteSecretIntoFinishedTaskChats(secretRecord.Card, rec.AgentID)
+	return true
 }
 
 func (al *AgentLoop) claimAdmittedSecretWake(id, sessionID string, ts *turnState) (bool, error) {
