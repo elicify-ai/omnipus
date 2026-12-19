@@ -500,15 +500,15 @@ func TestTaskRunApprovalHold2181_CardExpiryEndsTheHold(t *testing.T) {
 }
 
 // CA 16:27Z rule 4: the LATE order, pinned on purpose. The helper's answer
-// lands while the parent's closing claim call is RUNNING — the leaf's final
-// answer is event-gated on the claim call's start (holdScriptRoot.claimStarted
-// closed in the claim path; l11263Provider.finalGate holds the answer until
-// then) — never a sleep — so the turn continues once more to read it
-// ("Steering arrived after direct LLM response"): the claim turn makes THREE
-// calls, r.rootCalls+3 in total. The outcome is the same as the fixed order:
-// the parent takes exactly one turn after the hold, the refused write never
-// runs, no goal try is spent, and the run's result starts "Blocked" (the
-// parent's claim).
+// lands while the parent's claim turn's SECOND call (the read call) is
+// RUNNING — the leaf's final answer is event-gated on that call's beginning
+// (holdScriptRoot.secondCallBegan, closed by the parent provider in the read
+// call; l11263Provider.finalGate holds the answer until then) — never a
+// sleep — so the turn continues once more to read it: the claim turn makes
+// THREE calls, r.rootCalls+3 in total. The outcome is the same as the fixed
+// order: the parent takes exactly one turn after the hold, the refused write
+// never runs, no goal try is spent, and the run's result starts "Blocked"
+// (the parent's claim).
 func TestTaskRunApprovalHold2181_LateHelperAnswerDuringClaimTurnSecondCall_ExactlyFiveCalls(t *testing.T) {
 	// The late order: the helper's answer lands while the parent's claim
 	// turn's SECOND call (the read call) is in flight. Two event edges make
