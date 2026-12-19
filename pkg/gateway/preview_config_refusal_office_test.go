@@ -9,6 +9,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,7 +33,7 @@ import (
 type officeConfigFixture struct {
 	api  *restAPI
 	home string
-	root string // resolved LibreOffice root
+	root string // resolved PDF renderer root
 }
 
 func newOfficeConfigFixture(t *testing.T) *officeConfigFixture {
@@ -40,7 +41,7 @@ func newOfficeConfigFixture(t *testing.T) *officeConfigFixture {
 	api := newTestRestAPIWithHome(t)
 	t.Setenv(config.EnvHome, api.homePath)
 	root := officepreview.OwnRoot(t)
-	officepreview.TrustedOffice(t, api.homePath, root)
+	trustedRendererFixture(t, api.homePath, root)
 	resolved, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	return &officeConfigFixture{api: api, home: api.homePath, root: resolved}
@@ -99,7 +100,7 @@ func TestOfficePreviewConfigWritersRefuseProgramFolderAccess(t *testing.T) {
 				before := f.configBytes(t)
 				err := f.saveAllowWriteEntry(t, entry)
 				require.Error(t, err, "T-87: the overlapping allowance must be refused")
-				assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", f.root), err.Error())
+				assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", f.root), err.Error())
 				assert.Equal(t, before, f.configBytes(t), "a refused save must not write config.json")
 			})
 		}
@@ -134,7 +135,7 @@ func TestOfficePreviewConfigWritersRefuseProgramFolderAccess(t *testing.T) {
 			return nil
 		})
 		require.Error(t, err, "T-87: a sandbox allowed path over the component must be refused")
-		assert.Equal(t, officepreview.ConfigEntryRefusal("sandbox.allowed_paths", entry, "LibreOffice", f.root), err.Error())
+		assert.Equal(t, officepreview.ConfigEntryRefusal("sandbox.allowed_paths", entry, "PDF renderer", f.root), err.Error())
 		assert.Equal(t, before, f.configBytes(t), "a refused save must not write config.json")
 	})
 
@@ -165,20 +166,27 @@ func TestOfficePreviewConfigWritersRefuseProgramFolderAccess(t *testing.T) {
 			return nil
 		})
 		require.Error(t, err, "T-87: an entry CHANGED to overlap must be refused")
-		assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", overlapping, "LibreOffice", f.root), err.Error())
+		assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", overlapping, "PDF renderer", f.root), err.Error())
 		assert.Equal(t, before, f.configBytes(t), "the refused change must leave the unrelated entry on disk")
 	})
 
 	t.Run("pairing_candidate_builder_refuses", func(t *testing.T) {
+		// C-19 retired the preview-only candidate builder (nothing runs mutate
+		// as a preview). The pairing write's refusal now runs INSIDE the one
+		// config.UpdateConfigFile change of the pairing-ordered writer, so the
+		// property is asserted there: the overlap refusal answers before any
+		// config write, and a refused change saves nothing.
 		f := newOfficeConfigFixture(t)
 		before := f.configBytes(t)
 		entry := officeAllowancePattern(f.root)
-		_, _, _, err := f.api.prepareConfigJSONLocked(func(m map[string]any) error {
+		f.api.configMu.Lock()
+		err := f.api.updateConfigJSONLocked(func(m map[string]any) error {
 			return officeAllowWriteMutate(m, entry)
 		})
-		require.Error(t, err, "T-87: the pairing candidate builder must refuse the overlap before any write")
-		assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", f.root), err.Error())
-		assert.Equal(t, before, f.configBytes(t))
+		f.api.configMu.Unlock()
+		require.Error(t, err, "T-87: the pairing write must refuse the overlap before any write")
+		assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", f.root), err.Error())
+		assert.Equal(t, before, f.configBytes(t), "the refused change must leave config.json byte-identical")
 	})
 
 	t.Run("reload_refuses_new_overlap", func(t *testing.T) {
@@ -187,7 +195,7 @@ func TestOfficePreviewConfigWritersRefuseProgramFolderAccess(t *testing.T) {
 		candidate.Sandbox.AllowedPaths = []string{f.root}
 		err := prepareReloadConfig(candidate, &services{})
 		require.Error(t, err, "T-87: the reload funnel must reject a config that would newly grant the component folder")
-		assert.Contains(t, err.Error(), officepreview.ConfigEntryRefusal("sandbox.allowed_paths", f.root, "LibreOffice", f.root),
+		assert.Contains(t, err.Error(), officepreview.ConfigEntryRefusal("sandbox.allowed_paths", f.root, "PDF renderer", f.root),
 			"a rejected reload must carry the same §3.2 text; the previous configuration stays in force")
 	})
 
@@ -211,7 +219,7 @@ func TestOfficePreviewConfigEntryInForceAtStartIsAccepted(t *testing.T) {
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	t.Setenv(config.EnvHome, tmpDir)
 	root := officepreview.OwnRoot(t)
-	officepreview.TrustedOffice(t, tmpDir, root)
+	trustedRendererFixture(t, tmpDir, root)
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	entry := officeAllowancePattern(resolvedRoot)
@@ -223,7 +231,7 @@ func TestOfficePreviewConfigEntryInForceAtStartIsAccepted(t *testing.T) {
 		Tools: config.ToolsConfig{AllowWritePaths: []string{entry}},
 	}
 	configPath := filepath.Join(tmpDir, "config.json")
-	require.NoError(t, config.SaveConfig(configPath, cfg), "the in-force entry is persisted before start")
+	require.NoError(t, cfgfile.Save(configPath, cfg), "the in-force entry is persisted before start")
 
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
@@ -256,7 +264,7 @@ func TestOfficePreviewConfigEntryInForceAtStartIsAccepted(t *testing.T) {
 		return officeAllowWriteMutate(m, newOverlap)
 	})
 	require.Error(t, saveErr, "T-87 (e): a NEW overlapping entry must still be refused")
-	assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", newOverlap, "LibreOffice", resolvedRoot), saveErr.Error())
+	assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", newOverlap, "PDF renderer", resolvedRoot), saveErr.Error())
 	after, readErr := os.ReadFile(configPath)
 	require.NoError(t, readErr)
 	require.Equal(t, before, after, "the refused save must not write config.json")

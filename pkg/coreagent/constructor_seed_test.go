@@ -106,13 +106,24 @@ func TestAgentConstructor_CustomAgent_DenyByDefaultFullCoverage(t *testing.T) {
 	// Full coverage, not just the sampled subset above: the policy map must
 	// have EXACTLY one entry per name in allStaticToolNames — no tool
 	// silently dropped (would show up as a missing key here even though the
-	// samples above wouldn't catch it) and no unexpected extra/stale key.
+	// samples above wouldn't catch it) and no unexpected extra/stale key —
+	// except `Skill`: C-21 (frozen spec lines 481 and 2589) — no seed writes
+	// a per-agent `Skill` value, because `Skill` has no permission of its
+	// own (C-6, permission_fixed).
+	wantKeys := make([]string, 0, len(allStaticToolNames))
+	for _, name := range allStaticToolNames {
+		if name != "Skill" {
+			wantKeys = append(wantKeys, name)
+		}
+	}
 	gotKeys := make([]string, 0, len(cfg.Builtin.Policies))
 	for k := range cfg.Builtin.Policies {
 		gotKeys = append(gotKeys, k)
 	}
-	assert.ElementsMatch(t, allStaticToolNames, gotKeys,
-		"custom agent policy map key set must exactly match allStaticToolNames — no gaps, no extras")
+	assert.ElementsMatch(t, wantKeys, gotKeys,
+		"custom agent policy map key set must exactly match allStaticToolNames minus `Skill` (C-21) — no gaps, no extras")
+	_, hasSkill := cfg.Builtin.Policies["Skill"]
+	assert.False(t, hasSkill, "C-21: the custom-agent seed must not write a per-agent `Skill` value")
 }
 
 // TestNewCustomAgentToolsCfg_GoalClaimAndBrowserHandoverAreExplicit guards

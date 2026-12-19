@@ -1,5 +1,8 @@
 package gateway
 
+// Re-aim authority: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1519-r8-v1-v7.md,
+// "06:35Z #2051 CodeQL clean-up: validateEntityID refuses control characters".
+
 import (
 	"bytes"
 	"encoding/json"
@@ -137,8 +140,20 @@ func TestCodeQL1666_MediaCrossWorkspaceDenialLogIsControlFree(t *testing.T) {
 			logs := captureRedactionSlog(t)
 			api := &restAPI{homePath: t.TempDir(), mediaStore: media.NewFileMediaStore()}
 			workspaceID := "ws-1666" + sample.value + "-ws"
-			require.NoError(t, validateEntityID(workspaceID),
-				"fixture: validation must let the workspace id reach the log site")
+			// CA 2026-12-04 06:31Z, validateEntityID refuses control
+			// characters (#2051): the ruling inverts this fixture's premise
+			// for the control rows. They may no longer travel the validated
+			// route; the serveMedia call below is the path that does not
+			// call validateEntityID and still reaches the log site, and the
+			// route refusal is pinned by the 400 subtest. The admitted rows
+			// keep passing validation, so their fixture premise stays.
+			if codeQL2051IsRouteRefused(sample.name) {
+				require.Error(t, validateEntityID(workspaceID),
+					"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051): the fixture id must be one the route now refuses")
+			} else {
+				require.NoError(t, validateEntityID(workspaceID),
+					"fixture: the admitted id must still pass validation")
+			}
 			ref := media.WorkspaceRefPrefix + workspaceID + "/media-1666-id"
 
 			response := httptest.NewRecorder()
@@ -154,6 +169,88 @@ func TestCodeQL1666_MediaCrossWorkspaceDenialLogIsControlFree(t *testing.T) {
 			codeQL1666AssertCaptureControlFree(t, logs)
 		})
 	}
+
+	// CA 2026-12-04 06:31Z, validateEntityID refuses control characters
+	// (#2051): the real route must now refuse a control-bearing workspace id
+	// with the existing 400 before the store, and the log site stays silent.
+	t.Run("route_refuses_control_character_workspace", func(t *testing.T) {
+		logs := captureRedactionSlog(t)
+		api := &restAPI{homePath: t.TempDir(), mediaStore: media.NewFileMediaStore()}
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet,
+			"/api/v1/media/workspace/"+url.PathEscape("ws-1666\n-ws")+"/media-1666-id", nil)
+		require.Equal(t, "/api/v1/media/workspace/ws-1666\n-ws/media-1666-id", request.URL.Path,
+			"fixture: the real request parser must decode the control-bearing segment")
+		api.HandleMediaByRef(response, request)
+		require.Equal(t, http.StatusBadRequest, response.Code,
+			"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+		require.JSONEq(t, `{"error":"invalid media ref"}`, response.Body.String(),
+			"the refusal must reuse the existing invalid-ref body")
+		codeQL2051RequireNoSiteRecord(t, logs, "rest: media ref not found")
+	})
+}
+
+// codeQL2051RouteAdmittedCases is the part of the #1618 alphabet that still
+// reaches a validateEntityID-checked route after the Chief Architect ruling
+// ("CA 2026-12-04 06:31Z, validateEntityID refuses control characters
+// (#2051)"): the ordinary case, the two Unicode line/paragraph separators
+// (not control characters, out of the ruling) and invalid UTF-8 (ranging
+// yields U+FFFD, not a control).
+func codeQL2051RouteAdmittedCases() []codeQL1618ControlCase {
+	admitted := map[string]bool{
+		"ordinary":                 true,
+		"line_separator_2028":      true,
+		"paragraph_separator_2029": true,
+		"invalid_utf8":             true,
+	}
+	var out []codeQL1618ControlCase
+	for _, sample := range codeQL1618ControlCases(false) {
+		if admitted[sample.name] {
+			out = append(out, sample)
+		}
+	}
+	return out
+}
+
+// codeQL2051RouteRefusedCases is the complement: every control character the
+// ruling refuses. Through a validating route these now stop at 400; at a log
+// site still reachable without validateEntityID they ride the direct seam.
+func codeQL2051RouteRefusedCases() []codeQL1618ControlCase {
+	admitted := map[string]bool{
+		"ordinary":                 true,
+		"line_separator_2028":      true,
+		"paragraph_separator_2029": true,
+		"invalid_utf8":             true,
+	}
+	var out []codeQL1618ControlCase
+	for _, sample := range codeQL1618ControlCases(false) {
+		if !admitted[sample.name] {
+			out = append(out, sample)
+		}
+	}
+	return out
+}
+
+// codeQL2051RequireNoSiteRecord asserts a refused request stopped before the
+// named log site: an empty capture is the proof the route refused it.
+func codeQL2051RequireNoSiteRecord(t *testing.T, logs *redactionLogCapture, message string) {
+	t.Helper()
+	for _, record := range logs.snapshot() {
+		require.NotEqual(t, message, record.message,
+			"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051): the refused request must stop before the log site %q", message)
+	}
+}
+
+// codeQL2051IsRouteRefused reports whether an #1618 alphabet case name is one
+// of the control characters the ruling refuses (the complement of
+// codeQL2051RouteAdmittedCases).
+func codeQL2051IsRouteRefused(name string) bool {
+	for _, sample := range codeQL2051RouteRefusedCases() {
+		if sample.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // codeQL1666ManifestSafeCases is the part of the #1618 alphabet that can

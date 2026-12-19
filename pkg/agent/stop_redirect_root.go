@@ -45,10 +45,23 @@ func (al *AgentLoop) redirectOrdinarySession(ctx context.Context, sessionID, ins
 	if err != nil {
 		return err
 	}
+	// Registered before this redirect's own Stop, so no later Stop can miss
+	// the instruction while it waits (#2043 FR-036); its own Stop never marks
+	// it. Every path that does not start the wait below ends it.
+	pending := al.registerPendingRedirect(sessionID)
+	started := false
+	defer func() {
+		if !started {
+			pending.finish()
+		}
+	}()
 	res, err := al.StopSession(ctx, StopRequest{
 		SessionID: sessionID,
 		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: userID},
 		Channel:   msg.Channel,
+		// This Stop is the redirect's own: it never drops a redirect already
+		// waiting on this chat (two redirects both run, as before #2043).
+		fromRedirect: true,
 	})
 	if err != nil {
 		return fmt.Errorf("stop this chat's current turn: %w", err)
@@ -63,9 +76,13 @@ func (al *AgentLoop) redirectOrdinarySession(ctx context.Context, sessionID, ins
 		return fmt.Errorf("the agent is shutting down; the current turn was stopped but the new instruction was not applied")
 	}
 	waitCtx := al.inboundRunContext()
+	started = true
 	go func() {
 		defer al.endActiveRequest()
-		al.continueOrdinaryAfterStop(waitCtx, msg, redirectWaitDeadline)
+		// The new turn's goroutine, once it took the hand-over, finishes it
+		// at admission; otherwise the wait ends it here.
+		defer pending.finishUnlessHandedOver()
+		al.continueOrdinaryAfterStopPending(waitCtx, msg, redirectWaitDeadline, pending)
 	}()
 	return nil
 }
@@ -136,10 +153,33 @@ func errNilMeta(meta *session.UnifiedMeta) error {
 // turn with it. A wait that ends without the turn stopping (deadline,
 // shutdown) or a refused recording is reported to the chat.
 func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.InboundMessage, wait time.Duration) {
+	al.continueOrdinaryAfterStopPending(ctx, msg, wait, nil)
+}
+
+// stopRedirectHandoffTestHook is a test-only synchronization seam fired in
+// continueOrdinaryAfterStopPending right after a successful beginHandoff and
+// before the hand-over's first write (transcript, capture or routing). It
+// lets a test hold the redirect inside its hand-over window and send a Stop
+// there (#2043 FR-036), without timing. It may block; no lock is held when it
+// is called. It receives the session id only. Always nil in production; set
+// only by tests in this package, which restore it with t.Cleanup.
+var stopRedirectHandoffTestHook func(sessionID string)
+
+// continueOrdinaryAfterStopPending is continueOrdinaryAfterStop for a redirect
+// whose wait is registered as pending: a Stop accepted before the new turn
+// starts drops the instruction, and the chat is told it was not run (#2043
+// FR-036). The instruction is then not recorded either. From the hand-over on
+// (beginHandoff) a new Stop waits until the new turn is admitted and then
+// stops that turn, so no Stop falls between the two
+// (stop_redirect_pending.go).
+func (al *AgentLoop) continueOrdinaryAfterStopPending(ctx context.Context, msg bus.InboundMessage, wait time.Duration, pending *pendingRedirect) {
 	deadline := time.Now().Add(wait)
 	poll := time.NewTicker(redirectPollInterval)
 	defer poll.Stop()
 	for !al.ordinaryTurnStopped(msg.SessionID) {
+		if pending.wasStopped() {
+			break
+		}
 		if time.Now().After(deadline) {
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("the current turn did not stop within %s", wait))
 			return
@@ -151,6 +191,15 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 		case <-poll.C:
 		}
 	}
+	if !pending.beginHandoff() {
+		logger.InfoCF("agent", "redirect: a Stop arrived before the new instruction started; it is not run",
+			map[string]any{"session_id": msg.SessionID})
+		al.tellRedirectChat(msg, redirectStoppedBeforeRunLine)
+		return
+	}
+	if stopRedirectHandoffTestHook != nil {
+		stopRedirectHandoffTestHook(msg.SessionID)
+	}
 	// A web chat's user messages are recorded by the web intake; this
 	// message does not pass through it, so it is recorded here. Every other
 	// channel's turn records its own user message.
@@ -160,18 +209,22 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("session %q has no store", msg.SessionID))
 			return
 		}
-		if err := store.AppendTranscriptStrict(msg.SessionID, session.TranscriptEntry{
+		entry := session.TranscriptEntry{
 			ID: "redirect-" + uuid.NewString(), Role: "user", Content: msg.Content,
 			AgentID: msg.Metadata["agent_id"], Timestamp: time.Now().UTC(),
-		}); err != nil {
+		}
+		if err := store.AppendTranscriptStrict(msg.SessionID, entry); err != nil {
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("the instruction could not be saved: %w", err))
 			return
 		}
+		// #2043 HO-1: the web intake that shows a typed message live is not
+		// on this path; show the saved instruction live as the person's bubble.
+		al.publishUserEntry(msg.SessionID, entry)
 	}
 	// #1931 FR-028: a Main continued on a connector chat runs its instruction
 	// as a captured request of that chat (admission records the transcript).
 	if al.mainConnectorTurn(msg.Channel, msg.SessionID) {
-		al.continueMainConnectorRedirect(ctx, msg)
+		al.continueMainConnectorRedirect(ctx, msg, pending)
 		return
 	}
 	route, _, err := al.resolveMessageRoute(msg)
@@ -179,7 +232,7 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 		al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("route the instruction: %w", err))
 		return
 	}
-	if !al.runRevivedOrdinaryTurn(msg, resolveScopeKey(route, msg.SessionKey)) {
+	if !al.runRevivedOrdinaryTurnNotifying(msg, resolveScopeKey(route, msg.SessionKey), nil, pending) {
 		al.reportUndeliveredOrdinaryRedirect(msg, errors.New("the agent is shutting down"))
 	}
 }

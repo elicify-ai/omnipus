@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 func fix1TelegramRevision(t *testing.T, d *systools.Deps) string {
@@ -105,8 +106,8 @@ func TestChannelReload_DisabledDuringSuccessfulTelegramStartDisposesCapturedReso
 	var writeMu sync.Mutex
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	d := &systools.Deps{ConfigPath: configPath, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, PairingAttempts: mgr.PairingAttempts,
-		LockConfigWrites: func() func() { writeMu.Lock(); return writeMu.Unlock },
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(configPath, c) },
+		LockConfigWrites:   func() func() { writeMu.Lock(); return writeMu.Unlock },
+		UpdateConfigLocked: cfgfile.UpdateLocked(configPath, al.GetConfig),
 	}
 	enabled := systools.NewChannelEnableTool(d).Execute(context.Background(), map[string]any{"id": "telegram.r7", "expected_revision": fix1TelegramRevision(t, d)})
 	require.False(t, enabled.IsError, enabled.ForLLM)

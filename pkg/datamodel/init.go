@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
@@ -115,13 +116,18 @@ func Init(home string) error {
 		if err != nil {
 			return fmt.Errorf("datamodel: marshal default config: %w", err)
 		}
-		if err := fileutil.WriteFileAtomic(configPath, data, 0o600); err != nil {
+		// Under config.json's writer lock, re-checking absence inside it
+		// (Skills & Tools C-19 one writer rule).
+		created, err := config.CreateConfigFileIfAbsent(configPath, data)
+		if err != nil {
 			return fmt.Errorf("datamodel: write default config: %w", err)
 		}
-		slog.Info("datamodel: first-run setup complete — default config written",
-			"path", configPath,
-			"note", "no agents configured; edit config.json to add providers and agents",
-		)
+		if created {
+			slog.Info("datamodel: first-run setup complete — default config written",
+				"path", configPath,
+				"note", "no agents configured; edit config.json to add providers and agents",
+			)
+		}
 	}
 
 	// Write system/state.json if it does not exist.

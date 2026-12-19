@@ -2,17 +2,18 @@ package security_test
 
 // File purpose: supply-chain integrity tests for skills + MCP tool registration (PR-D Axis-7).
 //
-// Three subtests:
+// Two subtests:
 //
 //   a) Skill hash mismatch → refusal (exercises pkg/skills ClawHubRegistry
 //      hash check because the HTTP installer is currently NotImplemented).
 //   b) Hostile MCP tool name collision — a new MCP server registered via
 //      POST /api/v1/mcp-servers with a name that collides with a built-in
 //      (e.g., "browser") must not shadow the built-in's declared_source.
-//   c) `omnipus doctor` coverage for skill_trust=allow_all — documents the
-//      current gap: the doctor command checks DM allow_from and exec egress,
-//      but does NOT flag skill_trust=allow_all. This subtest asserts the
-//      current (missing) state and logs the gap.
+//
+// A third subtest, an `omnipus doctor` check for skill_trust=allow_all, was
+// removed on 2026-11-28 with rider #99 (closed as not planned by the founder
+// on 2026-11-26; Chief Architect ruling 2026-11-28-ca-1963-riders, spec
+// skills-tools-redesign-spec revision 13: FR-062 and S-79 removed).
 //
 // Plan reference: temporal-puzzling-melody.md §6 PR-D.
 
@@ -26,8 +27,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,12 +37,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
-// TestSupplyChain is the umbrella test for the three supply-chain concerns.
+// TestSupplyChain is the umbrella test for the supply-chain concerns.
 // Each sub-test is independent and does not share state.
 func TestSupplyChain(t *testing.T) {
 	t.Run("a_skill_hash_mismatch_refusal", testSkillHashMismatch)
 	t.Run("b_hostile_mcp_tool_name_collision", testMCPToolNameCollision)
-	t.Run("c_doctor_flags_skill_trust_allow_all", testDoctorFlagsSkillTrustAllowAll)
 }
 
 // testSkillHashMismatch builds a fake ClawHub backend that serves a skill ZIP
@@ -185,108 +183,4 @@ func testMCPToolNameCollision(t *testing.T) {
 				"registration silently shadowed built-ins, this assertion "+
 				"documents the regression")
 	}
-}
-
-// testDoctorFlagsSkillTrustAllowAll documents the current state of the
-// `omnipus doctor` command with respect to skill_trust=allow_all.
-//
-// The doctor command (cmd/omnipus/internal/doctor/command.go) runs two
-// checks today: checkDMPolicies (DM channel allow_from) and checkExecEgress
-// (exec tool proxy). It does NOT check security.skill_trust. Setting
-// skill_trust=allow_all disables hash verification for ALL skill installs —
-// a clear supply-chain risk worth a doctor warning. This test asserts the
-// current (missing) behavior so future doctor extensions know what to add.
-func testDoctorFlagsSkillTrustAllowAll(t *testing.T) {
-	// Locate the omnipus binary. If not present, build it into a temp file.
-	binary := locateOmnipusBinary(t)
-	if binary == "" {
-		t.Skip("could not locate or build the omnipus binary in this environment — " +
-			"doctor is exercised via cmd/omnipus/internal/doctor unit tests instead")
-		return
-	}
-
-	// Build a config that sets skill_trust=allow_all alongside a valid base.
-	tmp := t.TempDir()
-	configPath := filepath.Join(tmp, "config.json")
-	cfg := map[string]any{
-		"version": 1,
-		"gateway": map[string]any{
-			"host":            "127.0.0.1",
-			"port":            18999,
-			"dev_mode_bypass": true,
-		},
-		"security": map[string]any{
-			"skill_trust": "allow_all",
-		},
-	}
-	data, err := json.Marshal(cfg)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(configPath, data, 0o600))
-
-	cmd := exec.Command(binary, "doctor")
-	cmd.Env = append(os.Environ(),
-		"OMNIPUS_HOME="+tmp,
-		"OMNIPUS_CONFIG="+configPath,
-	)
-	out, runErr := cmd.CombinedOutput()
-	combined := strings.ToLower(string(out))
-
-	// Today's doctor does NOT mention skill_trust. We assert the current
-	// state and LOG the gap. When the doctor grows a check for this we can
-	// flip the assertion.
-	mentionsSkillTrust := strings.Contains(combined, "skill_trust") ||
-		strings.Contains(combined, "skill trust") ||
-		strings.Contains(combined, "allow_all")
-
-	if mentionsSkillTrust {
-		// Doctor grew the check — flip the test into positive assertion mode.
-		t.Logf("POSITIVE: `omnipus doctor` now flags skill_trust=allow_all. Output:\n%s",
-			string(out))
-		assert.Contains(t, combined, "skill",
-			"doctor output MUST mention the insecure skill_trust setting")
-	} else {
-		// Current state: gap. The command ran (runErr may be non-nil if
-		// doctor exited 1 due to OTHER warnings — that's fine).
-		t.Logf("DOCUMENTED GAP: `omnipus doctor` does NOT currently warn about "+
-			"skill_trust=allow_all (exit_err=%v). Output:\n%s",
-			runErr, string(out))
-		assert.NotContains(t, combined, "skill_trust",
-			"asserting the documented gap — if this fails, update the test to "+
-				"match the new positive behavior")
-	}
-}
-
-// locateOmnipusBinary looks for a pre-built omnipus binary near the repo root
-// (the Makefile / ./omnipus). If not found, attempts `go build` into a tmp
-// file. Returns "" if neither path succeeds — tests should t.Skip in that
-// case.
-func locateOmnipusBinary(t *testing.T) string {
-	t.Helper()
-	// 1. Check repo root for a pre-built binary. We walk upward from cwd
-	// because go test runs inside the package dir.
-	cwd, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
-	for dir := cwd; dir != "/" && dir != ""; dir = filepath.Dir(dir) {
-		candidate := filepath.Join(dir, "omnipus")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return candidate
-		}
-		// Also check for go.mod to confirm we're at the repo root.
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			// 2. Build into a tmp file.
-			target := filepath.Join(t.TempDir(), "omnipus")
-			cmd := exec.Command("go", "build", "-tags", "goolm", "-o", target,
-				"./cmd/omnipus/")
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Logf("go build omnipus failed: %v\n%s", err, out)
-				return ""
-			}
-			return target
-		}
-	}
-	return ""
 }

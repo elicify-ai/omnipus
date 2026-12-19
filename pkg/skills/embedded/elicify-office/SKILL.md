@@ -1,16 +1,17 @@
 ---
 name: elicify-office
 metadata:
+  category: content_media
   display_name: Office documents
 description: Create, edit, read and check Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and PDF files. Use for reports, proposals, letters, minutes, workbooks and formulas, decks, templates, PDF forms, merging, splitting or rotating PDFs, tracked-change or template preservation, and checking how a finished document looks. Python libraries create and edit, preview_document shows the result, bundled inspectors check package structure. Not for plain chat summaries or OCR, secure redaction and signature validation, which are not provided.
 ---
 
 | Job | Use | Never |
 |---|---|---|
-| Read an existing document | `read_file` (PDF: the document itself, page images or text, depending on your model; Office: extracted text) | starting a converter |
+| Read an existing document | `read_file` (PDF: the document itself, page images or text, depending on your model; Office: extracted text) | converting files with another program |
 | Check how a document looks | `preview_document` (pages in batches) | rendering with your own tools |
 | Create / edit Word | `python-docx` (`knowledge/docx-create.md`, `knowledge/docx-edit.md`) | — |
-| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | LibreOffice recalculation |
+| Create / edit Excel | `openpyxl`; formulas calculate on open (Q3) | recalculating with another program |
 | Create / edit PowerPoint | `python-pptx`; `pptxgenjs` only where Node is already present (`knowledge/pptx-create.md`, `knowledge/pptx-edit.md`) | — |
 | Create / edit PDF | `reportlab` create; `pypdf` merge/split/rotate/fill | Poppler, `pypdfium2` |
 | Check package structure | `scripts/inspect_docx.py`, `scripts/inspect_workbook.py`, `scripts/inspect_pptx.py`, `scripts/inspect_pdf.py` | treating a clean inspector run as visual proof |
@@ -63,6 +64,18 @@ package or font is a blocker: use `environment_setup`, rerun the check in your o
 environment, and never treat the installer's exit code as proof it works. If the
 person declines or the tool is unavailable, deliver a clearly marked draft and name the
 missing prerequisite.
+
+`python3` on your command path is the bundled Python 3.12 that carries the document
+libraries while the document runtime is in use; if Omnipus reports it missing or
+disabled, `python3` is whatever the host provides and the document libraries may be
+absent. When a task needs a package the bundled Python lacks, use one
+`environment_setup` run (workspace scope) whose script builds the environment inside
+its install folder and installs into it:
+`python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"`
+Then run the printed interpreter by its full path for the steps that need the
+package; it still sees the document libraries. Never install into the bundled
+runtime folder; writes there are refused. If the document runtime is reported
+disabled, an environment built from it is unusable too; do not run it by full path.
 
 ## Be honest about limits
 

@@ -5,7 +5,9 @@ package agent
 // "Resolution per candidate", DE-5, FR-021, FR-057, FR-058).
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"strings"
@@ -232,8 +234,9 @@ func isEffortRejection(err error) bool {
 
 // callWithEffort runs one candidate request with its own effort (FR-021),
 // applying the one-retry rule (FR-057): a 400/422 to a request that carried
-// effort is resent once without it; when the resend also fails the original
-// error is returned. call receives the per-request options.
+// effort is resent once without it; when the resend also fails, the error
+// effortResendFailure picks is returned. call receives the per-request
+// options.
 func (rt *agentLoopRunTurn) callWithEffort(
 	provider, model string,
 	call func(opts map[string]any) (*providers.LLMResponse, error),
@@ -280,11 +283,46 @@ func (rt *agentLoopRunTurn) callWithEffort(
 	rt.ts.setEffortAttempt(retry)
 	resp2, err2 := call(rt.effortOptions("", resent))
 	if err2 != nil {
-		return nil, err
+		return nil, effortResendFailure(provider, model, err, err2)
 	}
 	rt.al.effortRejected.remember(provider, model)
 	rt.ts.noteEffortRejected(provider, model)
 	return resp2, nil
+}
+
+// effortResendFailure picks the error a failed effort resend reports.
+// FR-057 surfaces the original error (S-25), and still does when the resend
+// failed the ordinary way. Amended 2026-12-04 (founder ruling: a rejected
+// request falls back to the configured model, so the returned error now
+// decides the routing): when the resend fails with a stopping error — one
+// the fallback chain must not route around (a content-policy refusal,
+// context overflow) or one nothing classifies (cancellation among them) —
+// that error is returned, so the turn stops or enters its own recovery
+// instead of asking the fallback. The original rejection is kept for
+// diagnostics in a warning: statuses and classifications, never a body.
+func effortResendFailure(provider, model string, original, resend error) error {
+	routed := providers.ClassifyError(resend, provider, model)
+	if routed != nil && routed.IsRetriable() {
+		return original
+	}
+	if errors.Is(resend, context.Canceled) {
+		return resend
+	}
+	resendReason, originalReason := "unclassified", "unclassified"
+	if routed != nil {
+		resendReason = string(routed.Reason)
+	}
+	if fe := providers.ClassifyError(original, provider, model); fe != nil {
+		originalReason = string(fe.Reason)
+	}
+	slog.Warn("effort resend failed with a stopping error; that error decides the turn",
+		"provider", provider,
+		"model", model,
+		"original_status", providers.HTTPStatusOf(original),
+		"original_reason", originalReason,
+		"resend_status", providers.HTTPStatusOf(resend),
+		"resend_reason", resendReason)
+	return resend
 }
 
 // primaryEffortChoice resolves the turn's stored setting for the primary

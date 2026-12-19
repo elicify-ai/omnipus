@@ -23,6 +23,7 @@ package gateway
 // successful apply (applyFailedRegistry).
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -33,6 +34,7 @@ import (
 	"sync"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
 // applyFailedSource names which apply path failed, so a later success of the
@@ -361,7 +363,7 @@ func changedConfigKeys(before, after map[string]any) []configKeyPath {
 				walk(path, bm, am)
 				continue
 			}
-			if bok != aok || !reflect.DeepEqual(bv, av) {
+			if bok != aok || !sameConfigLeaf(bv, av) {
 				out = append(out, path)
 			}
 		}
@@ -378,11 +380,21 @@ func deepCopyJSONMap(m map[string]any) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
+	// The writer's shape: numbers stay json.Number, so a copy of the stored
+	// document keeps every number exact and compares equal to it.
+	return config.DecodeConfigJSONObject(raw)
+}
+
+// sameConfigLeaf reports whether two leaf values hold the same JSON. A
+// stored number (json.Number) and the same number set as a Go value (int,
+// float64) are the same leaf.
+func sameConfigLeaf(a, b any) bool {
+	if reflect.DeepEqual(a, b) {
+		return true
 	}
-	return out, nil
+	ra, errA := json.Marshal(a)
+	rb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ra, rb)
 }
 
 // performancePendingApplyConfigKeys maps a PUT /performance pending_apply
@@ -392,7 +404,6 @@ func deepCopyJSONMap(m map[string]any) (map[string]any, error) {
 // performance writer's own rules.
 var performancePendingApplyConfigKeys = map[gen.PerformancePendingApplyChangedFields]string{
 	gen.PerformancePendingApplyChangedFieldsMaxParallelAgents:         "performance.max_parallel_agents",
-	gen.PerformancePendingApplyChangedFieldsToolsOnDemand:             "tools.manifest.compressed",
 	gen.PerformancePendingApplyChangedFieldsGoalMaxRounds:             "planning.goal_max_rounds",
 	gen.PerformancePendingApplyChangedFieldsGoalReminderQuietSeconds:  "planning.goal_reminder_quiet_seconds",
 	gen.PerformancePendingApplyChangedFieldsGoalStalledCheckinEnabled: "planning.goal_stalled_checkin_enabled",

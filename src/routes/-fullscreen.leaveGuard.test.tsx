@@ -34,6 +34,9 @@ vi.mock('@/components/panel-shell/registry', () => {
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   fetchAppState: vi.fn(async () => ({ onboarding_complete: true, identity: { signed_in: true } })),
+  // #1604 per-tab sign-in check: authenticatedBeforeLoad (src/routes/-authenticatedBeforeLoad.ts)
+  // reads .username off the validate answer — without this mock the real call runs and throws.
+  validateToken: vi.fn(async () => ({ username: 'synthetic-owner' })),
 }))
 
 vi.mock('@/lib/panelTabPresence', async (importOriginal) => ({

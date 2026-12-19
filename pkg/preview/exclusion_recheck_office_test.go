@@ -42,10 +42,10 @@ func TestWriteExclusionConservativelyCoversRegexMatches(t *testing.T) {
 			require.NoError(t, err)
 			t.Setenv("OMNIPUS_HOME", home)
 			root := filepath.Join(base, tc.folder)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			svc := securityWriterService(t, home, func() *config.Config { return cfg })
-			require.Equal(t, "ready", svc.ComponentStatus().Office)
+			require.Equal(t, "ready", svc.ComponentStatus().Renderer)
 			pattern := "^" + regexp.QuoteMeta(base+string(filepath.Separator)) + tc.expression
 			cfg.Tools.AllowWritePaths = []string{pattern}
 			securityWrite(t, work, target, pattern)
@@ -58,7 +58,7 @@ func TestWriteExclusionConservativelyCoversRegexMatches(t *testing.T) {
 			root, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
 			t.Setenv("OMNIPUS_HOME", home)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			pattern := flag + "^" + regexp.QuoteMeta(root) + "(?:/|$)"
 			cfg.Tools.AllowWritePaths = []string{pattern}
@@ -75,7 +75,7 @@ func TestWriteExclusionRejectsUnknownAuthority(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			home, work, root := t.TempDir(), t.TempDir(), officepreview.OwnRoot(t)
 			t.Setenv("OMNIPUS_HOME", home)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			pattern := "^" + regexp.QuoteMeta(root) + "(?:/|$)"
 			securityWrite(t, work, target, pattern)
 			auth := preview.WriteAuthority{}
@@ -100,7 +100,7 @@ func securityUnknownIdentity(t *testing.T) {
 	home, work, base := t.TempDir(), t.TempDir(), officepreview.OwnRoot(t)
 	t.Setenv("OMNIPUS_HOME", home)
 	root := filepath.Join(base, "office")
-	target := officepreview.TrustedOffice(t, home, root)
+	target := officepreview.TrustedRenderer(t, home, root)
 	alias := filepath.Join(base, "writer-alias")
 	require.NoError(t, os.Symlink(root, alias))
 	pattern := "^" + regexp.QuoteMeta(alias) + "(?:/|$)"

@@ -25,6 +25,7 @@ func sysagentAgentConfigInventory(rc *runContextWithOptions) systools.AgentConfi
 			inv.ConfiguredMCP[id] = struct{}{}
 		}
 	}
+	addToolSourceInventory(&inv)
 	if rc.centralMCPReg != nil {
 		for _, entry := range rc.centralMCPReg.Describe() {
 			live := inv.LiveMCPTools[entry.ServerID]
@@ -95,4 +96,64 @@ func sysagentAgentActiveRevision(agentLoop *agent.AgentLoop, homePath, id string
 		return ""
 	}
 	return state.Revision
+}
+
+// addToolSourceInventory adds the ids a registered tool source makes assignable,
+// and each id's live tools (source tools whose MCPSource server is that id), so
+// create_agent and update_agent accept and check bindings to them.
+func addToolSourceInventory(inv *systools.AgentConfigInventory) {
+	if !toolSourceRegistered() {
+		return
+	}
+	inv.KeepUnverifiedBindings = true
+	ids := toolSourceAssignableIDs()
+	if len(ids) == 0 {
+		return
+	}
+	// An id that names a configured MCP server is not the source's: ToolSource
+	// forbids returning one, and skipping it here keeps a source from adding
+	// live tools to that server even if it does.
+	own := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, configured := inv.ConfiguredMCP[id]; id == "" || configured {
+			continue
+		}
+		own[id] = struct{}{}
+	}
+	for id := range own {
+		inv.ConfiguredMCP[id] = struct{}{}
+	}
+	for _, tool := range toolSourceTools() {
+		server, names, ok := sourceToolLiveNames(tool)
+		// Only the source's own ids: a source tool cannot add live tools to a
+		// configured MCP server.
+		if _, mine := own[server]; !ok || !mine {
+			continue
+		}
+		live := inv.LiveMCPTools[server]
+		if live == nil {
+			live = map[string]struct{}{}
+			inv.LiveMCPTools[server] = live
+		}
+		for _, name := range names {
+			live[name] = struct{}{}
+		}
+	}
+}
+
+// sourceToolLiveNames returns a source tool's MCP server and its live names.
+// ok is false for a tool that is not an MCPSource, or whose MCPSource or Name
+// panics, so a faulty source tool cannot break create_agent or update_agent.
+func sourceToolLiveNames(tool tools.Tool) (server string, names []string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			server, names, ok = "", nil, false
+		}
+	}()
+	src, isMCP := tool.(tools.MCPSource)
+	if !isMCP {
+		return "", nil, false
+	}
+	server, _ = src.MCPSource()
+	return server, systools.CollectLiveMCPNames(tool), true
 }

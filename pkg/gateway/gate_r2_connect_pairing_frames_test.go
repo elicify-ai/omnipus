@@ -10,10 +10,10 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // TestPairingStop_ConnectFramesCarryTheExactConnectCall is Train 2 gate r2
@@ -33,8 +33,8 @@ func TestPairingStop_ConnectFramesCarryTheExactConnectCall(t *testing.T) {
 	w.al.WireSysagentDeps(&systools.Deps{
 		Home: w.f1277.home, ConfigPath: w.f1277.configPath,
 		GetCfg: w.al.GetConfig, MutateConfig: w.al.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(w.f1277.configPath, c) },
-		CredStore:        w.store,
+		UpdateConfigLocked: cfgfile.UpdateLocked(w.f1277.configPath, w.al.GetConfig),
+		CredStore:          w.store,
 		WaitForReloadFunc: func() error {
 			token := w.svc.ChannelManager.PairingAttempts().TakeReady(waInstance, channels.ChannelRevision(w.al.GetConfig(), waInstance))
 			return ch.Start(channels.WithPairingStart(context.Background(), token, false))

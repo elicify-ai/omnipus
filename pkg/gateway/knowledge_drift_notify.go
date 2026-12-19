@@ -43,29 +43,24 @@
 package gateway
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
 // knowledgeDriftEmitter is the live-push half. *agent.AgentLoop satisfies it;
-// a test supplies a recorder. Declared as an interface here rather than taking
-// the loop directly so this file has no reason to reach for anything else on it.
-type knowledgeDriftEmitter interface {
-	EmitNotification(p agent.NotificationPayload)
-}
+// a test supplies a recorder.
+type knowledgeDriftEmitter = notificationEmitter
 
 // knowledgeDriftNotifier builds the KnowledgeLifecycleOptions.DriftNotify
-// callback: persist one notification per recipient and push it live.
+// callback: one knowledge_drift entry through the centre router (§8.1: every
+// configured account; §7.6: target from the mount holders), coalesced per
+// collection root.
 //
 // Returns nil when there is nothing to deliver through, which makes
 // NewKnowledgeLifecycle fall back to its slog.Warn — the previous behaviour,
@@ -81,127 +76,39 @@ func knowledgeDriftNotifier(
 	return func(r knowledge.DriftReport) {
 		// Rule 1, restated in code. HealthChecker is the authority and does not
 		// call Notify for a healthy report; this is the second lock on the same
-		// door, because the cost of being wrong is an operator who stops
-		// reading the bell.
+		// door.
 		if r.Healthy() {
 			return
 		}
-
-		title, body := knowledgeDriftMessage(r)
-		now := time.Now().UnixMilli()
-
-		// THE LOG LINE IS THE FLOOR, NOT THE FALLBACK.
-		//
-		// Before this notifier existed, NewKnowledgeLifecycle's default hook
-		// wrote a slog.Warn for every unhealthy report, and that WARN was the
-		// operator's only record. Installing a notifier silently retired it:
-		// the default hook is only used when DriftNotify is nil, and boot now
-		// always passes this function, so that WARN became unreachable in
-		// production. The notification then replaced it with something WEAKER
-		// on the most common install shape — accountless, headless, or simply
-		// no tab open — where the recipient is the broadcast sentinel, nothing
-		// is persisted, and an emit with no subscriber is discarded in silence.
-		// Drift was detected, a full re-index ran, and gateway.log said nothing.
-		//
-		// So log unconditionally, BEFORE delivery is attempted. The notification
-		// is an addition to the log, never a replacement for it: the bell is
-		// for the person watching, the log is for the person diagnosing after
-		// the fact, and those are not the same person or the same moment.
-		recipients := knowledgeDriftRecipients(getCfg)
+		// THE LOG LINE IS THE FLOOR, NOT THE FALLBACK: logged before delivery
+		// is attempted, whatever happens to the entry.
+		accounts := configuredAccounts(getCfg)
 		slog.Warn("knowledge: drift detected",
 			"collection", r.Root, "findings", len(r.Findings), "summary", r.Summary(),
-			"recipients", len(recipients))
-
-		for _, recipient := range recipients {
-			n := notifications.Notification{
-				Recipient:   recipient,
-				Type:        notifications.TypeKnowledgeDrift,
-				Title:       title,
-				Body:        body,
-				Severity:    notifications.SeverityWarning,
-				CreatedAtMs: now,
-				// One live item per COLLECTION, updated in place. Drift that a
-				// re-index cannot clear — an unreadable file, a stale rename
-				// journal, a document-count mismatch — is re-reported every
-				// cycle by design, because it is still true. Without a key
-				// that is a new bell item every six hours, forever, and the
-				// 50-item cap turns one bad file into an eviction engine for
-				// every other notification the operator has.
-				CoalesceKey: "knowledge_drift:" + r.Root,
-			}
-			stored := n
-			// The admin-broadcast sentinel is not a real username; persisting it
-			// would write a file no ListForUser ever reads (same rule the
-			// schedule-failure path follows).
-			if recipient == agent.NotificationAdminBroadcast {
-				// Same situation schedules.go reports as finding M4, and the
-				// same wording: there is no account to file this under, so the
-				// bell cannot hold it and a reload cannot recover it. The WARN
-				// above is the durable record; this line names why.
-				slog.Warn("knowledge: drift notification has no persistable recipient; live-broadcast only",
-					"collection", r.Root)
-			}
-			if store != nil && recipient != agent.NotificationAdminBroadcast {
-				persisted, err := store.Create(n)
-				if err != nil {
-					// The bell will be empty after a restart, but the operator
-					// must still be told NOW. Log loudly and push anyway.
-					slog.Error("knowledge: could not persist drift notification; pushing live anyway",
-						"collection", r.Root, "recipient", recipient, "error", err)
-				} else {
-					stored = persisted
-				}
-			}
-			// NotificationFrame.id is required and minLength 1 on the wire, so a
-			// frame with an empty id is dropped by the SPA's zod guard — which
-			// is exactly the class of silent loss this whole change exists to
-			// remove. Mint one whenever persistence did not supply it (store
-			// absent, store failed, or the live-only broadcast recipient).
-			if stored.ID == "" {
-				stored.ID = knowledgeDriftNotificationID()
-			}
-			if emitter != nil {
-				emitter.EmitNotification(agent.NotificationPayload{
-					Recipient:        recipient,
-					ID:               stored.ID,
-					NotificationType: stored.Type,
-					Title:            stored.Title,
-					Body:             stored.Body,
-					Severity:         stored.Severity,
-					Read:             stored.Read,
-					CreatedAtMs:      stored.CreatedAtMs,
-				})
-			}
+			"recipients", len(accounts))
+		if store == nil {
+			slog.Error("knowledge: drift notification store unavailable; no centre entry", "collection", r.Root)
+			return
 		}
-	}
-}
-
-// knowledgeDriftRecipients returns who is told. Single-user product: everyone
-// with an account. When there are no accounts at all (a gateway running with
-// auth bypassed, which is where a developer meets this first) it returns the
-// live-push-only broadcast sentinel, so the message still reaches whoever is
-// connected instead of being addressed to nobody.
-func knowledgeDriftRecipients(getCfg func() *config.Config) []string {
-	if getCfg == nil {
-		return []string{agent.NotificationAdminBroadcast}
-	}
-	cfg := getCfg()
-	if cfg == nil {
-		return []string{agent.NotificationAdminBroadcast}
-	}
-	seen := make(map[string]bool, len(cfg.Gateway.Users))
-	out := make([]string, 0, len(cfg.Gateway.Users))
-	for _, u := range cfg.Gateway.Users {
-		if u.Username == "" || seen[u.Username] {
-			continue
+		target, ok := knowledgeDriftTarget(r.Root)
+		if !ok {
+			// §7.6: the last holder was just removed — a race, not a state.
+			slog.Warn("knowledge: knowledge drift without a mount; no centre entry", "collection", r.Root)
+			return
 		}
-		seen[u.Username] = true
-		out = append(out, u.Username)
+		title, body := knowledgeDriftMessage(r)
+		deliverNotifications(emitter, store.Notify(notifications.Event{
+			Kind:   notifications.TypeKnowledgeDrift,
+			Title:  title,
+			Body:   body,
+			Target: target,
+			// One live item per COLLECTION, updated in place: drift a
+			// re-index cannot clear is re-reported every cycle by design.
+			CoalesceKey: "knowledge_drift:" + r.Root,
+			WorkspaceID: target.WorkspaceID,
+			Audience:    notifications.Audience{Scope: notifications.AudienceEveryone, Accounts: accounts},
+		}))
 	}
-	if len(out) == 0 {
-		return []string{agent.NotificationAdminBroadcast}
-	}
-	return out
 }
 
 // knowledgeDriftMessage turns a report into the two strings a person reads.
@@ -285,17 +192,4 @@ func knowledgeDriftPlural(n int) string {
 		return ""
 	}
 	return "s"
-}
-
-// knowledgeDriftNotificationID mints an id for a notification that was never
-// persisted. Opaque and collision-free enough for a bell item; it is never a
-// key anything else looks up.
-func knowledgeDriftNotificationID() string {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand failing is not a reason to lose the alert. A timestamp is
-		// a weaker id, not an absent one.
-		return fmt.Sprintf("kdrift-%d", time.Now().UnixNano())
-	}
-	return "kdrift-" + hex.EncodeToString(b[:])
 }

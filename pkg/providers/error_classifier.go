@@ -144,13 +144,14 @@ var (
 		substr("messages.1.content.1.tool_use.id"),
 		substr("invalid request format"),
 	}
+	// contextOverflowPatterns are the routing-only overflow phrases. The
+	// shared overflow codes and phrases (context_length_exceeded, "maximum
+	// context length", "prompt is too long", ...) are matched as whole words
+	// by common.IsContextOverflowMessage first (review round 5): an
+	// identifier that contains one (lookup_context_length_exceeded) is an
+	// ordinary rejection, not an overflow.
 	contextOverflowPatterns = []errorPattern{
-		rxp(`context[_ ]?length[_ ]?exceeded`),
-		rxp(`context[_ ]?window[_ ]?exceeded`),
-		substr("maximum context length"),
 		substr("token limit"),
-		substr("too many tokens"),
-		substr("prompt is too long"),
 		substr("request too large"),
 		// Vendor-specific patterns matching OpenClaw production classification.
 		substr("invalidparameter"),                      // Azure/Qwen: total tokens exceed max
@@ -282,6 +283,8 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 			reason = FailoverAuth
 		case common.StreamErrorInvalidRequest, common.StreamErrorContentPolicy:
 			reason = FailoverFormat
+		case common.StreamErrorContextOverflow:
+			reason = FailoverContextOverflow
 		}
 		if reason == "" {
 			return nil // a code nothing knows: not retried blindly
@@ -294,6 +297,19 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 			Provider: provider,
 			Model:    model,
 			Wrapped:  err,
+		}
+	}
+
+	// A content-policy refusal is decided by its own evidence before any
+	// status or incidental word (review round 3): OpenRouter sends its
+	// guardrail block as HTTP 403, and a structured refusal code wins over an
+	// auth word in its message. It is a request rejection (format) that
+	// FailoverError.IsRetriable never routes around.
+	var policyErr *common.ProviderError
+	if errors.As(err, &policyErr) && policyErr.Status > 0 && common.IsContentPolicyRejection(policyErr.Status, policyErr.Body) {
+		return &FailoverError{
+			Reason: FailoverFormat, Provider: provider, Model: model,
+			Status: policyErr.Status, Wrapped: err,
 		}
 	}
 
@@ -310,7 +326,10 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 
 	msg := strings.ToLower(err.Error())
 
-	// Image dimension/size errors: non-retriable, non-fallback.
+	// Image dimension/size errors: a request rejection (format). Since the
+	// founder ruling of 2026-12-04 a format rejection moves to the configured
+	// fallback (FailoverError.IsRetriable), whose own image limits may accept
+	// the request; it is never retried in place.
 	if IsImageDimensionError(msg) || IsImageSizeError(msg) {
 		return &FailoverError{
 			Reason:   FailoverFormat,
@@ -467,7 +486,7 @@ func classifyByMessage(msg string, status int) FailoverReason {
 	if matchesAny(msg, formatPatterns) {
 		return FailoverFormat
 	}
-	if matchesAny(msg, contextOverflowPatterns) {
+	if common.IsContextOverflowMessage(msg) || matchesAny(msg, contextOverflowPatterns) {
 		return FailoverContextOverflow
 	}
 	// Transient connection drops (mid-stream disconnects) are retried inline like

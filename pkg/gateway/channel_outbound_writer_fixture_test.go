@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,7 +63,7 @@ func t13Seed(t *testing.T, f *wu6Fixture, id, platform string, enabled bool, pol
 			Type: platform, Enabled: enabled,
 			Outbound: &config.ChannelOutboundConfig{Policy: policy, Targets: append([]string{}, targets...)},
 		}
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 }
 
@@ -90,7 +91,7 @@ func t13ConfiguredTelegramFixture(t *testing.T) *wu6Fixture {
 		inst := cfg.Channels["telegram"]
 		inst.TokenRef = ref
 		cfg.Channels["telegram"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	stored, err := f.store.Get(ref)
 	require.NoError(t, err, "instrument: omitted Configure token is already stored")

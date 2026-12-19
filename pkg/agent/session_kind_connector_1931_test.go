@@ -287,8 +287,17 @@ func TestRedirect1931_MainChatTypedInConnectorIsAnsweredThroughItsCapturedReques
 		require.Equal(t, "1", note.Metadata["reply_refusal_note"])
 		require.Equal(t, first.SessionID, note.SessionID)
 		require.Equal(t, "webchat", note.Channel)
+		// CA 7 Dec 23:09Z (coordination bbc85f4e): a normal plain-text
+		// end owes this captured request exactly one reminder after the note.
+		c := redirected1931Capture(t, f, first.SessionID, first.TranscriptEntryID)
+		reminder, reminded := addrDrainInbound(t, f.bus)
+		require.True(t, reminded, "#1931 plain_only: one still-unanswered reminder follows the refusal note")
+		require.Equal(t, first.SessionID, reminder.SessionID, "#1931 plain_only: the reminder addresses the same session")
+		require.Equal(t, "1", reminder.Metadata["request_reminder"], "#1931 plain_only: the second inbound is a request reminder")
+		require.Contains(t, reminder.Content, "still unanswered", "#1931 plain_only: the reminder says the request is still unanswered")
+		require.Contains(t, reminder.Content, c.RequestID, "#1931 plain_only: the reminder names the redirected request, not the earlier request")
 		_, extra := addrDrainInbound(t, f.bus)
-		require.False(t, extra, "one refusal note only")
+		require.False(t, extra, "#1931 plain_only: exactly one reminder after the refusal note, then no further inbound")
 	})
 	for _, change := range []string{"unbound", "rebound_new_main", "rebound_existing_main"} {
 		t.Run("binding_change_"+change, func(t *testing.T) { test1931BindingChange(t, change) })

@@ -279,6 +279,23 @@ var spaContentSecurityPolicy = spaCSPForVideoHosts(DefaultVideoEmbedHosts)
 // under the document policy and restore the defect below with no other symptom.
 const pdfJSWorkerPath = pdfJSAssetPathPrefix + "pdf.worker.min.mjs"
 
+// officeRenderHostPath is the Office render host page (#2054): the one SPA
+// document that may be framed, and only by the SPA itself. The Library loads
+// it by src= into its sandbox="allow-scripts" preview frame and passes the
+// file bytes in by postMessage; preview_document's built-in Chrome loads the
+// same page to take page pictures (stage 2). It is the ONE embedded file whose
+// response carries officeRenderContentSecurityPolicy instead of the SPA policy.
+//
+// It must stay in step with vite.config.ts, which emits it as a second build
+// entry. TestSpaCsp_OfficeRenderHostPathIsTheOneVitePublishes reads the
+// TypeScript and compares: a rename on either side would serve the host page
+// under the SPA policy (frame-ancestors 'none'), and the Library frame would
+// go blank with nothing naming the cause.
+const officeRenderHostPath = "office-render.html"
+
+// spaAssetsPathPrefix is the folder of Vite's hashed build output.
+const spaAssetsPathPrefix = "assets/"
+
 // spaPdfWorkerContentSecurityPolicy is spaContentSecurityPolicy with
 // 'wasm-unsafe-eval' added to script-src, and it is served on exactly one
 // path: the PDF.js parsing worker.
@@ -469,6 +486,13 @@ func newSPAHandler(videoHosts videoEmbedHostsFunc) http.Handler {
 	return newSPAHandlerFor(sub, videoHosts)
 }
 
+// spaHasFile reports whether the embedded SPA build carries name (a stub
+// embed in a source checkout has only index.html).
+func spaHasFile(name string) bool {
+	_, err := fs.Stat(spaFS, "spa/"+name)
+	return err == nil
+}
+
 // newSPAHandlerFor builds the SPA-serving handler over an arbitrary filesystem.
 // It is split from newSPAHandler so the path→CSP routing — notably the one path
 // (pdfJSWorkerPath) that carries spaPdfWorkerContentSecurityPolicy — can be
@@ -511,7 +535,23 @@ func newSPAHandlerFor(sub fs.FS, videoHosts videoEmbedHostsFunc) http.Handler {
 			w.Header().Set(headerContentSecurityPolicy, workerPolicy)
 		}
 		if _, err := fs.Stat(sub, cleanPath); err == nil {
+			// The Office render host page runs in an opaque-origin sandboxed
+			// frame, so its module scripts and stylesheets under assets/ are
+			// cross-origin requests ("Origin: null") and need this header or
+			// the browser discards them. "*" is not a widening: the files are
+			// public, hashed build output, fetched without credentials (an
+			// opaque origin cannot send any), and Allow-Credentials is never
+			// sent. Nothing outside assets/ gets it — index.html and every
+			// other document stay same-origin only.
+			if strings.HasPrefix(cleanPath, spaAssetsPathPrefix) {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			}
 			switch {
+			case cleanPath == officeRenderHostPath:
+				// One header, replaced, never appended (see above). Never
+				// cached, like index.html: it references hashed bundles.
+				w.Header().Set(headerContentSecurityPolicy, officeRenderContentSecurityPolicy)
+				w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 			case cleanPath == "index.html" || cleanPath == "":
 				// index.html must never be cached — it references hashed JS/CSS bundles.
 				w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")

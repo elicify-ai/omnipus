@@ -177,7 +177,7 @@ func TestOfficePreview_CountSuppressesToolPDFWhenBytesFit(t *testing.T) {
 func TestOfficePreview_UploadPageImagesShareTwentyPagesNewestFirst(t *testing.T) {
 	previous := preview.Shared()
 	t.Cleanup(func() { preview.SetShared(previous) })
-	preview.SetShared(officepreview.Service(t, false, true))
+	preview.SetShared(officepreview.Service(t, true))
 	limits := catalog.ResizeLimits{LongEdgePx: 2000, MaxBytes: 4 << 20}
 	cat, err := catalog.NewCatalog(catalogDocJSON(t, "gatefix-provider", "gatefix-model", "text", "image"))
 	require.NoError(t, err)

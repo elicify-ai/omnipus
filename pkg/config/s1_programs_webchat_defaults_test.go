@@ -56,12 +56,12 @@ func TestS1ProgramsWebChat_SaveOffRoundTrip(t *testing.T) {
 	// Establish an actual persisted on -> off sequence, not two fresh
 	// zero-value structs that would conceal a serialization omission.
 	cfg.Programs.WebChatAllowed = true
-	require.NoError(t, SaveConfig(path, cfg))
+	require.NoError(t, saveConfigForTest(path, cfg))
 	on, err := LoadConfig(path)
 	require.NoError(t, err)
 	require.True(t, on.Programs.WebChatAllowed, "instrument: saved on is readable")
 	on.Programs.WebChatAllowed = false
-	require.NoError(t, SaveConfig(path, on))
+	require.NoError(t, saveConfigForTest(path, on))
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var doc map[string]json.RawMessage

@@ -491,7 +491,7 @@ func TestCopyInterference_CaptureThenStage(t *testing.T) {
 		assert.Equal(t, "external_change", manifestField(t, historyRoot, "src", v2, "kind"))
 		dstHead := newestManifest(t, historyRoot, "dst", manifestIDs(t, historyRoot, "dst"))
 		assert.Equal(t, "src@"+v2, manifestField(t, historyRoot, "dst", dstHead, "restored_from"))
-		assert.Equal(t, validSkillMD("dst", "B", "B body"), readFile(t, filepath.Join(root, "dst", "SKILL.md")))
+		assert.Equal(t, "---\nname: dst\ndescription: B\nmetadata:\n  display_name: dst\n---\n\nB body\n", readFile(t, filepath.Join(root, "dst", "SKILL.md")))
 	})
 
 	t.Run("leg 3 interference after capture — destination from captured A", func(t *testing.T) {
@@ -531,8 +531,9 @@ func TestCopyInterference_CaptureThenStage(t *testing.T) {
 		require.Greater(t, atomic.LoadInt32(&sourceReads), int32(0), "instrument control: real source capture opens are observable")
 		assert.Zero(t, atomic.LoadInt32(&postBoundarySourceReads), "no live-source content open after capture")
 		assert.Equal(t, validSkillMD("src", "B", "B body"), readFile(t, filepath.Join(srcDir, "SKILL.md")), "B really landed")
-		assert.Equal(t, strings.Replace(original, "name: src", "name: dst", 1),
-			readFile(t, filepath.Join(root, "dst", "SKILL.md")), "destination is captured A with only the declared name transform")
+		assert.Equal(t, strings.Replace(strings.Replace(original, "name: src", "name: dst", 1),
+			"description: fixture skill src", "description: fixture skill src\nmetadata:\n  display_name: dst", 1),
+			readFile(t, filepath.Join(root, "dst", "SKILL.md")), "destination is captured A with only the declared name and display_name transforms")
 		ids := manifestIDs(t, historyRoot, "src")
 		require.Len(t, ids, 1)
 		head := newestManifest(t, historyRoot, "dst", manifestIDs(t, historyRoot, "dst"))
@@ -582,7 +583,8 @@ func TestCopyInterference_CaptureThenStage(t *testing.T) {
 		assert.Equal(t, "B body", strings.TrimSpace(rereadBody), "actual reader sees B, not captured A")
 		assert.Greater(t, atomic.LoadInt32(&postBoundarySourceReads), int32(0),
 			"leg 3's identical zero-read oracle detects the deliberately illegal in-copy read; disconnected instrumentation fails")
-		assert.Equal(t, strings.Replace(capturedA, "name: src", "name: dst", 1),
+		assert.Equal(t, strings.Replace(strings.Replace(capturedA, "name: src", "name: dst", 1),
+			"description: fixture skill src", "description: fixture skill src\nmetadata:\n  display_name: dst", 1),
 			readFile(t, filepath.Join(root, "dst", "SKILL.md")), "the copy's legitimate staging still consumes captured A, independently of the discarded illegal B read")
 		ids := manifestIDs(t, historyRoot, "src")
 		require.Len(t, ids, 1, "no second legitimate capture/version hides the illegal read")

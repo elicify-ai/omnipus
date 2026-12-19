@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // No native adapter replacement: these writer tests stop at ready admission.
@@ -35,14 +36,23 @@ func orderingWriterFixture(t *testing.T) (*wu6Fixture, *channels.PairingAttempts
 	f := newWU6Fixture(t)
 	require.Equal(t, http.StatusOK, f.do(http.MethodPut, "/api/v1/channels/whatsapp/configure", "{}").Code)
 	require.Equal(t, http.StatusOK, f.do(http.MethodPut, "/api/v1/channels/whatsapp/enable", "").Code)
+	// The fresh save: between this fixture's transactions the REST settings
+	// writers swap the live config pointer, so the sync must re-read the live
+	// view at every transaction boundary (see cfgfile.UpdateLockedFresh).
+	save, beginMutation, endMutation := cfgfile.UpdateLockedFresh(f.f1277.configPath, f.al.GetConfig)
 	d := &systools.Deps{
 		Home: f.f1277.home, ConfigPath: f.f1277.configPath,
-		GetCfg: f.al.GetConfig, MutateConfig: f.al.MutateConfig,
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(f.f1277.configPath, cfg) },
-		LockConfigWrites: func() func() { return lockConfigWrites(f.svc) },
-		CredStore:        f.store,
-		PairingAttempts:  f.svc.ChannelManager.PairingAttempts,
-		AdmitPairing:     f.al.AdmitConnectPairing, CommitPairing: f.al.CommitPairing,
+		GetCfg: f.al.GetConfig,
+		MutateConfig: func(fn func(*config.Config) error) error {
+			beginMutation()
+			defer endMutation()
+			return f.al.MutateConfig(fn)
+		},
+		UpdateConfigLocked: save,
+		LockConfigWrites:   func() func() { return lockConfigWrites(f.svc) },
+		CredStore:          f.store,
+		PairingAttempts:    f.svc.ChannelManager.PairingAttempts,
+		AdmitPairing:       f.al.AdmitConnectPairing, CommitPairing: f.al.CommitPairing,
 		ReleasePairing: f.al.ReleasePairing, RevokePairingForDisable: f.al.RevokePairingForDisable,
 		PairingAttemptState: f.al.PairingAttemptState, SettlePairing: f.al.SettlePairing,
 	}

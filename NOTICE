@@ -76,3 +76,62 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+===============================================================================
+Office file preview (issue #2054, stage 1) - frontend libraries
+    Added for the Library preview of .docx, .pptx and .xlsx files. Exact
+    versions are pinned in package.json; the licence of every package in their
+    tree was read from package-lock.json and the published tarballs on
+    3 Dec 2026. None of these files is modified.
+
+    Apache License, Version 2.0 (attribution reproduced per Section 4(d)):
+      docx-preview 0.4.1
+          Copyright (c) 2016-2023 Volodymyr Baydalka
+          https://github.com/VolodymyrBaydalka/docxjs
+      @aiden0z/pptx-renderer 1.4.0
+          https://github.com/aiden0z/pptx-renderer
+          The package also ships an ECMA-376 copyright notice in
+          licenses/ECMA-text-copyright-notice.txt.
+      echarts 6.1.0 (pulled in by @aiden0z/pptx-renderer). Its NOTICE file,
+          reproduced verbatim:
+
+Apache ECharts
+Copyright 2017-2026 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (https://www.apache.org/).
+
+      chevrotain 7.1.2 (pulled in by fast-formula-parser)
+      bessel 1.0.2, Copyright (C) 2013-present SheetJS (pulled in by
+          fast-formula-parser)
+
+    MIT License:
+      react-xlsx-viewer 1.0.0, Copyright (c) 2026 Afzal Ahmad
+      javascript-excel 2.6.0, Copyright 2018 Afzal Ahmad
+      fast-formula-parser 1.0.19, Copyright (c) 2019 Dishu(Lester) Lyu
+      jstat 1.9.6, Copyright (c) 2013 jStat. Its package.json has no licence
+          field; the LICENSE file inside the published tarball is the MIT
+          licence text.
+      bahttext 1.1.0, regexp-to-ast 0.5.0, immediate, lie, setimmediate,
+          readable-stream, string_decoder, safe-buffer, core-util-is,
+          isarray, process-nextick-args, util-deprecate (support packages)
+    Other permissive licences: zrender 6.1.0 (BSD-3-Clause, Copyright (c)
+      2017, Baidu Inc.), pako 1.0.11 (MIT AND Zlib), inherits 2.0.4 (ISC),
+      tslib 2.3.0 (0BSD).
+
+    jszip 3.10.2 (pulled in by docx-preview and @aiden0z/pptx-renderer) is
+      offered as "MIT OR GPL-3.0-or-later". Omnipus uses it under the MIT
+      licence only. Copyright (c) 2009-2016 Stuart Knightley, David Duponchel,
+      Franz Buchinger, Antonio Afonso.
+
+    mtx-decompressor - Mozilla Public License 2.0 (MPL-2.0), used unmodified
+      Unpacks compressed embedded fonts in PowerPoint files; required by
+      @aiden0z/pptx-renderer. The published renderer bundle contains an
+      unmodified copy of version 1.4.2, and the dependency tree also installs
+      version 1.9.0. Omnipus does not change any of its files. Its source code
+      is available at:
+          https://github.com/ChristopherVR/mtx-decompressor
+          https://github.com/ChristopherVR/mtx-decompressor/tree/v1.4.2
+          https://registry.npmjs.org/mtx-decompressor/-/mtx-decompressor-1.9.0.tgz
+      The full MPL-2.0 text is at https://mozilla.org/MPL/2.0/ and ships in
+      @aiden0z/pptx-renderer/licenses/mtx-decompressor-MPL-2.0.txt.

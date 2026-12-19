@@ -151,6 +151,15 @@ func (al *AgentLoop) resetUnifiedMetaStatusActive(sessionID string) {
 		map[string]any{"session_id": sessionID})
 }
 
+// ordinaryRedirectAdmittedTestHook is a test-only synchronization seam fired
+// in runInboundTurnWithRevival right after the admitted turn has finished a
+// redirect's hand-over (finishPendingRedirectAdmitted), before the turn runs.
+// It lets a test act exactly once a Stop can reach the new turn (#2043
+// FR-036), without timing. It receives the session id only. Always nil in
+// production; set only by tests in this package, which restore it with
+// t.Cleanup.
+var ordinaryRedirectAdmittedTestHook func(sessionID string)
+
 // runInboundTurnWithRevival prepares a genuine lifecycle-backed ordinary
 // admission before constructing its turn. Stopped resumes retain the
 // generation; terminal follow-ups use Revive's next generation. Preparation
@@ -197,6 +206,12 @@ func (al *AgentLoop) runInboundTurnWithRevival(
 	// The turn is admitted: a request this inbound carries is now given to the
 	// model (idempotent with the session worker's own mark).
 	al.markRequestDelivered(msg.SessionID, msg.TranscriptEntryID)
+	// #2043 FR-036: a redirect handing its instruction to this turn is done;
+	// a Stop that waited for the hand-over now reaches this turn.
+	finishPendingRedirectAdmitted(ctx)
+	if ordinaryRedirectAdmittedTestHook != nil {
+		ordinaryRedirectAdmittedTestHook(msg.SessionID)
+	}
 	d := preparation.execution
 	entry.disposition = d
 	opts.executionDisposition = d

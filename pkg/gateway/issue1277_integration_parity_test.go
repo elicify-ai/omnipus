@@ -14,6 +14,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +36,7 @@ func TestIssue1277_UnreadableSingleEntryDegradesOnlyItsConsumer(t *testing.T) {
 					Protocol: "openai-compatible", APIBase: f.cfg.Providers[0].APIBase, APIKeyRef: badRef,
 				})
 			}
-			require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+			require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 			issue1277TamperSingleEntry(t, f, badRef)
 			value, err := f.store.Get(issue1277ProviderRef)
 			require.NoError(t, err, "instrument: store key and unrelated provider entry must still decrypt")
@@ -117,7 +118,7 @@ func TestIssue1277_MissingProviderSecretIsVisibleAndScoped(t *testing.T) {
 		Provider: "qa1277-broken", Model: "health-probe", Models: []string{"health-probe"}, Custom: true,
 		Protocol: "openai-compatible", APIBase: f.cfg.Providers[0].APIBase, APIKeyRef: missingRef,
 	})
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api, svc, _, _ := f.startRuntime(t, cfg, bundle)
 	issue1277RequireProviderError(t, api, "qa1277-broken", missingRef)
@@ -148,7 +149,7 @@ func TestIssue1277_MissingMCPSecretIsServerSideScopedError(t *testing.T) {
 		"qa1277-mcp": {Type: "http", Enabled: true, URL: strings.TrimSuffix(f.cfg.Providers[0].APIBase, "/v1") + "/mcp",
 			EnvRefs: map[string]string{"TOKEN": ref}},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api, svc, _, _ := f.startRuntime(t, cfg, bundle)
 	require.NoError(t, api.agentLoop.ReconcileMCP(context.Background()), "missing connector secret must not abort reconciliation/reload")

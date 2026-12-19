@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/stretchr/testify/require"
@@ -67,6 +68,14 @@ func TestBootCredentials_WebSearchMigrationFollowsInject(t *testing.T) {
 		require.NoError(t, credentials.Unlock(store))
 		store.Close()
 
+		// The config load is itself a writer now (C-19 one writer): its first
+		// pass self-heals the stored file (C-2 skill map) with no role keys.
+		// That load-time write is not this row's subject — the row pins the
+		// boot migration's defer — so the file is settled with one plain load
+		// (the migration defers here too: the env the winner needs is empty)
+		// before the byte-identity read, which again isolates the migration.
+		_, err := config.LoadConfig(configPath)
+		require.NoError(t, err)
 		before, err := os.ReadFile(configPath)
 		require.NoError(t, err)
 

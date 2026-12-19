@@ -47,6 +47,10 @@ func TestWU15Rooms_TurnToolApprovalWaitsInReceiverMainNotRoom(t *testing.T) {
 	room := h.create("squad", "Launch", "mia", "jim")
 	probe := &askProbeTool{}
 	h.al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — this row's subject is
+	// where the approval waits, not discovery.
+	offerToolLevels(h.al.GetConfig(), askProbeToolName)
 	inst, ok := h.al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	policy := *inst.LoadToolPolicy()

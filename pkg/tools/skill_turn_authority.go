@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -30,6 +31,9 @@ import (
 type turnSkillAuthority struct {
 	folders []string
 	readAll bool
+	// gates are the granted installed skill folders refused this turn, with
+	// the sentence naming the setting (V-6); they decide no access.
+	gates []fspolicy.ProjectSkillGate
 }
 
 // resolveTurnSkillAuthority computes the authority for agentID under home.
@@ -70,7 +74,18 @@ func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
 	if rec.Tools != nil && len(rec.Tools.Builtin.Policies) > 0 {
 		pol.Policies = rec.Tools.Builtin.Policies
 	}
-	folders, err := skills.LoadableFolders(filepath.Join(home, "skills"), rec.Skills, rec.SkillGrants)
+	settings, err := config.ReadPersistedSkillSettings(home)
+	if err != nil {
+		logger.WarnCF("tools", "skills authority: skill settings unreadable; no skill folder is readable this turn",
+			map[string]any{"agent_id": agentID, "error": err.Error()})
+		return turnSkillAuthority{}
+	}
+	var agentSkills *config.AgentSkillsCfg
+	if rec.Tools != nil {
+		agentSkills = rec.Tools.Skills
+	}
+	usable, refused := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills)
+	folders, err := skills.LoadableFolders(filepath.Join(home, "skills"), usable, rec.SkillGrants)
 	if err != nil {
 		logger.WarnCF("tools", "skills authority: granted skill folders unreadable; no skill folder is readable this turn",
 			map[string]any{"agent_id": agentID, "error": err.Error()})
@@ -79,6 +94,7 @@ func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
 	return turnSkillAuthority{
 		folders: folders,
 		readAll: ResolveEffectivePolicy(pol, "edit_skill") != string(config.ToolPolicyDeny),
+		gates:   installedSkillGates(filepath.Join(home, "skills"), refused),
 	}
 }
 

@@ -96,6 +96,11 @@ func requireSnapshotUnchanged(t *testing.T, before, after map[string]string) {
 func TestBuildAgentCreate_MapsSharedFieldsPerSpec(t *testing.T) {
 	api := buildExecutorTestAPI(t)
 	policies := fullBuiltinPolicyMap("deny") // tools_cfg submits a complete replacement map, not sparse changes
+	// Skills & Tools C-21: `Skill` has no permission of its own, so a per-agent
+	// Skill deny is refused, and a complete map leaves the tool out ("a map that
+	// leaves `Skill` out is complete too"). The scaffolding follows the rule; the
+	// deny-for-every-other-tool intent of this test is unchanged.
+	delete(policies, "Skill")
 
 	temp := 0.4
 	maxTok := 512
@@ -168,6 +173,13 @@ func TestBuildAgentCreate_MapsSharedFieldsPerSpec(t *testing.T) {
 	require.NotNil(t, plan.Agent.Tools)
 	assert.Equal(t, config.ToolPolicyDeny, plan.Agent.Tools.Builtin.Policies["bash"])
 	for name := range buildKnownBuiltinToolNames() {
+		if name == "Skill" {
+			// C-21 row "per-agent Skill tool value": no writer stores one, the seed
+			// writes none, and a complete map without it is complete.
+			_, stored := plan.Agent.Tools.Builtin.Policies[name]
+			assert.False(t, stored, "the plan must not store a per-agent Skill value (C-21)")
+			continue
+		}
 		_, covered := plan.Agent.Tools.Builtin.Policies[name]
 		assert.True(t, covered, "seeded plan must keep an explicit policy for %q", name)
 		assert.Equal(t, config.ToolPolicyDeny, plan.Agent.Tools.Builtin.Policies[name], "the caller's deny for %q must override the seed", name)
@@ -638,7 +650,10 @@ func TestImportFieldCoverage_ResolvesEveryEditableName(t *testing.T) {
 		"model_params.temperature": true, "model_params.max_tokens": true,
 		"skills": true, "skill_grants": true,
 		"tools.builtin.policies": true, "tools.mcp.servers": true,
-		"figure": true, "role": true, "color": true,
+		// Per-agent skill permissions: the stored record field the import
+		// keeps (spec 475: "tools.skills.policies"; C-4 via tools_cfg).
+		"tools.skills.policies": true,
+		"figure":                true, "role": true, "color": true,
 		"voice": true, "memory_enabled": true, "context_window_override": true,
 		"subagents.allow_agents": true, "subagents.model": true,
 		"subagents.executor.kind": true, "subagents.executor.cli": true,
@@ -661,9 +676,13 @@ func TestImportFieldCoverage_ResolvesEveryEditableName(t *testing.T) {
 		"agent_md":            {"AGENT.md"},
 		"agent_type":          {"type"},
 		"type":                {"type"},
-		"tools_cfg":           {"tools.builtin.policies", "tools.mcp.servers"},
+		"tools_cfg":           {"tools.builtin.policies", "tools.mcp.servers", "tools.skills.policies"},
 		"tool_policy_changes": {"tools.builtin.policies"},
-		"mcp_servers":         {"tools.mcp.servers"},
+		// create_agent/set_agent_permissions skill_policy_changes (spec 501,
+		// 560) is the change-instruction form of the same stored record field
+		// the import transports (import_map.go::mapSkillToolPolicy).
+		"skill_policy_changes": {"tools.skills.policies"},
+		"mcp_servers":          {"tools.mcp.servers"},
 		"executor": {"subagents.executor.kind", "subagents.executor.cli",
 			"subagents.executor.env_overrides", "subagents.executor.cli_args", "subagents.executor.cli_path"},
 		"cli": {"subagents.executor.kind", "subagents.executor.cli",

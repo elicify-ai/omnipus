@@ -38,6 +38,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // u9rAgentRevision returns the current revision of an agent entity record, the
@@ -64,11 +65,11 @@ func TestSetPlanStore_ReWiresSysagentPlanStoreForDeleteAgentActivePlanGuard(t *t
 	// Mirrors gateway.go's sysAgentDeps construction: PlanStore is NOT set here,
 	// because in production it does not exist yet at this point in boot.
 	sysDeps := &systools.Deps{
-		Home:             home,
-		ConfigPath:       filepath.Join(home, "config.json"),
-		GetCfg:           al.GetConfig,
-		MutateConfig:     al.MutateConfig,
-		SaveConfigLocked: func(*config.Config) error { return nil },
+		Home:               home,
+		ConfigPath:         filepath.Join(home, "config.json"),
+		GetCfg:             al.GetConfig,
+		MutateConfig:       al.MutateConfig,
+		UpdateConfigLocked: cfgfile.UpdateLocked(filepath.Join(home, "config.json"), al.GetConfig),
 		// delete_agent's cascade also removes the victim's sessions. Without a
 		// store the delete fails at its CLEANUP stage ("session store
 		// unavailable: the agent's sessions could not be cleaned up") and never

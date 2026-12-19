@@ -153,6 +153,9 @@ func registerAsyncChildPublicationProbe(t *testing.T, al *AgentLoop) *asyncChild
 	probe := newAsyncChildPublicationProbe()
 	al.RegisterTool(probe)
 	setAskPolicyForAllAgents(t, al, asyncChildPublicationProbeName, config.ToolPolicyAllow)
+	// Skills & Tools C-6, D7 row 9: these tests' subject is async-result
+	// publication, not tool discovery — the probe is offered on turn 1.
+	offerToolLevels(al.GetConfig(), asyncChildPublicationProbeName)
 	return probe
 }
 
@@ -184,6 +187,9 @@ func TestInteractiveRoot_ToolPreviewStillPublishesOnExternalChannel(t *testing.T
 	probe := &childPreviewProbe{}
 	al.RegisterTool(probe)
 	setAskPolicyForAllAgents(t, al, childPreviewProbeName, config.ToolPolicyAllow)
+	// Skills & Tools C-6, D7 row 9: the subject is preview publication, not
+	// discovery — the probe is offered on turn 1 (a stored level).
+	offerToolLevels(al.GetConfig(), childPreviewProbeName)
 
 	result, err := al.processDirectWithChannelPrimaryForTest(
 		context.Background(), "run the preview probe", "root-preview-session", "telegram", "root-chat",
@@ -207,6 +213,9 @@ func TestSteeredChild_ToolPreviewDoesNotPublishToRootChannel(t *testing.T) {
 	probe := &childPreviewProbe{}
 	al.RegisterTool(probe)
 	setAskPolicyForAllAgents(t, al, childPreviewProbeName, config.ToolPolicyAllow)
+	// Skills & Tools C-6, D7 row 9: the subject is preview publication, not
+	// discovery — the probe is offered on turn 1 (a stored level).
+	offerToolLevels(al.GetConfig(), childPreviewProbeName)
 
 	steerer, err := al.GetSessionStore().NewSession(session.SessionTypeChat, "telegram", "mia")
 	require.NoError(t, err)

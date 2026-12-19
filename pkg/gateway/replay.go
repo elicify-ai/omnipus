@@ -368,7 +368,7 @@ func (sr *streamReplayState) emitFlatToolCall(
 	if err2 := emitFrame(buildStart(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
 		return streamReplayStateReturn, err2
 	}
-	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" {
+	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" || tc.Status == "parked" {
 		// A spawn/delegate call whose real sub-turn is still running but
 		// has made no (recorded) nested tool calls yet — e.g. a background
 		// delegate reloaded before its first step landed (symptom:
@@ -378,6 +378,11 @@ func (sr *streamReplayState) emitFlatToolCall(
 		// D4 likewise: any ordinary call still recorded "pending" or "running" has no
 		// completion yet. A result frame would invent one, and
 		// toolCallResultStatus would even present it as a terminal error.
+		// #1229: a "parked" call (AskUserQuestion waiting for the user's
+		// answer) is likewise not a result. The ToolCallResultFrame status enum
+		// has no "parked", and the clamp would turn it into "error" (red
+		// Failed chip after a reload or restart), so the frame is withheld
+		// and the chip stays in progress until the answer arrives.
 		return streamReplayStateContinue, nil
 	}
 	if err2 := emitFrame(buildResult(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
@@ -748,6 +753,13 @@ func (sr *streamReplayState) dispatchPersistedSubagentStart(entry session.Transc
 	f := *entry.SubagentStart
 	f.SessionId = sr.sessionID
 	f.SpanId = canonicalReplaySpanID(entry.ID, f.SpanId, f.ParentCallId)
+	// #2094 self-heal on read: writers before the write-side clamp stored an
+	// explicit task_label verbatim (175/181 runes seen in the wild) and the
+	// over-cap frame failed validateHistorySourceFrame, failing the WHOLE
+	// history page forever. Clamping here — same rune-safe bound as the
+	// launcher and resolveTaskLabel (agent.ClampSubagentTaskLabel) — opens
+	// existing affected chats again with no migration.
+	f.TaskLabel = agent.ClampSubagentTaskLabel(f.TaskLabel)
 	if err2 := emitFrame(f); err2 != nil {
 		return streamReplayStateReturn, err2, true
 	}
@@ -1644,10 +1656,10 @@ func turnCancelledContent(entry session.TranscriptEntry) string {
 // adds a Kind field to TranscriptEntry can swap this for a direct lookup
 // without touching the wire contract.
 func resolveErrorKind(content string) string {
-	if strings.HasPrefix(content, "rate limit:") {
-		return "rate_limit"
-	}
-	return "error"
+	// One shared rule with the live async-feedback notice path
+	// (pkg/agent.ResolveErrorKind, fix round 1 B1): live and reload must
+	// classify the same entry text alike.
+	return agent.ResolveErrorKind(content)
 }
 
 // buildReplayErrorFrame constructs a generated.ReplayErrorFrame from a
@@ -1890,23 +1902,31 @@ func parseRetryAfterSeconds(content string) *float64 {
 }
 
 // resolveTaskLabel extracts the task label from a spawn tool call's parameters.
-// Prefers Parameters["label"]; falls back to Parameters["task"] truncated at 60 chars.
-// A legacy call without either uses its recorded tool name as a display label,
-// not invented task text; generated span starts require a nonempty label.
+// Prefers Parameters["label"], clamped to the SubagentStartFrame wire cap
+// (agent.ClampSubagentTaskLabel, #2094); falls back to Parameters["task"]
+// truncated at 60 runes and clamped to the same wire cap (60 supplementary
+// runes are 120 UTF-16 units — the browser's z.string().max(100) drops the
+// frame above 100). A legacy call without either uses its recorded tool
+// name as a display label, not invented task text; generated span starts
+// require a nonempty label.
 func resolveTaskLabel(tc session.ToolCall) string {
 	if tc.Parameters == nil {
 		return tc.Tool
 	}
 	if label, ok := tc.Parameters["label"].(string); ok && label != "" {
-		return label
+		return agent.ClampSubagentTaskLabel(label)
 	}
 	if task, ok := tc.Parameters["task"].(string); ok {
 		runes := []rune(task)
 		if len(runes) > 60 {
-			return string(runes[:60])
+			runes = runes[:60]
 		}
 		if task != "" {
-			return task
+			// The fallback keeps its 60-rune display policy, then meets the
+			// same wire cap as the explicit label: 60 supplementary
+			// characters are 120 UTF-16 units and the browser drops the live
+			// frame above 100 (#2094 round 2).
+			return agent.ClampSubagentTaskLabel(string(runes))
 		}
 	}
 	return tc.Tool

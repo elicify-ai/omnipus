@@ -5,8 +5,11 @@
 package agent
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf16"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
@@ -138,5 +141,75 @@ func TestSteeringReceipt_FollowUpGenerationUsesOwnSpan(t *testing.T) {
 	}
 	if got != "span_call-1_g2" {
 		t.Fatalf("steering receipt span_id = %q, want span_call-1_g2", got)
+	}
+}
+
+// TestFollowUpSpanStart_TitleFallbackFitsUTF16UnitsAndRunes (review round 2,
+// R2-1/F2): ensureFollowUpSpanStart resolves the follow-up label through the
+// task fallback — subagentSpanTaskLabel("", childRec.Title) — and the stored
+// child title keeps the FULL launch text. A title of supplementary characters
+// cut to 60 runes is 120 UTF-16 code units, and the browser's
+// z.string().max(100) counts UTF-16 units, so the follow-up start frame is
+// dropped client-side. The follow-up label must satisfy the same wire cap as
+// the explicit label; the stored title itself stays untouched.
+func TestFollowUpSpanStart_TitleFallbackFitsUTF16UnitsAndRunes(t *testing.T) {
+	al, lifecycle, _, _ := newDeliverTestLoop(t)
+	const parentID, childID = "parent-fu-uni", "child-fu-uni"
+	seedParentAndChild(t, lifecycle, parentID, childID)
+	seedUnifiedSession(t, al, parentID)
+
+	rec, err := lifecycle.Load(childID)
+	if err != nil {
+		t.Fatalf("load child: %v", err)
+	}
+	// The stored title carries the full launch text (steer_launcher.go's
+	// Launch stores req.Label/req.Task uncut) — here 60 supplementary
+	// characters, 120 UTF-16 units as a fallback label.
+	fullTitle := strings.Repeat("𠮷", 60)
+	rec.Title = fullTitle
+	al.deliverSubagentStart(parentID, rec, "g1") // generation 1's bracket, as publishSteeredLaunch writes it
+
+	rec.Generation = 2
+	rec.State = session.LifecycleQueued
+	rec.ResumedFrom = childID
+	if err = lifecycle.Persist(rec); err != nil {
+		t.Fatalf("persist generation 2: %v", err)
+	}
+	rec2, err := lifecycle.Load(childID)
+	if err != nil {
+		t.Fatalf("reload generation 2: %v", err)
+	}
+	al.ensureFollowUpSpanStart(parentID, rec2)
+
+	entries, err := al.GetSessionStore().ReadTranscript(parentID)
+	if err != nil {
+		t.Fatalf("read parent transcript: %v", err)
+	}
+	var frame *generated.SubagentStartFrame
+	for i := range entries {
+		if entries[i].SubagentStart != nil && entries[i].SubagentStart.SpanId == "span_call-1_g2" {
+			frame = entries[i].SubagentStart
+			break
+		}
+	}
+	if frame == nil {
+		t.Fatal("no generation-2 subagent_start frame was persisted")
+	}
+	units := 0
+	for _, r := range frame.TaskLabel {
+		units += utf16.RuneLen(r)
+	}
+	if units > 100 {
+		t.Fatalf("follow-up task_label = %d UTF-16 units, want <= 100 — the browser drops the live frame above it", units)
+	}
+	if n := len([]rune(frame.TaskLabel)); n > 100 {
+		t.Fatalf("follow-up task_label = %d runes, want <= 100 (the server schema counts runes)", n)
+	}
+	if frame.TaskLabel != strings.Repeat("𠮷", 50) {
+		t.Fatalf("follow-up task_label = %d supplementary characters, want exactly 50 (100 UTF-16 units)", len([]rune(frame.TaskLabel)))
+	}
+	// The stored title is untouched — only the emitted display label is bounded.
+	if rec2.Title != fullTitle {
+		t.Fatalf("child title = %q, want the full stored title %q", rec2.Title, fullTitle)
 	}
 }

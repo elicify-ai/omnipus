@@ -295,7 +295,7 @@ func writeProgramValidation(w http.ResponseWriter, err error) {
 		jsonErr(w, status, verr.Message)
 		return
 	}
-	slog.Error("rest: programs", "error", err)
+	logsafeError("rest: programs", "error", err)
 	jsonErr(w, http.StatusInternalServerError, "internal server error")
 }
 
@@ -527,7 +527,7 @@ func (a *restAPI) deleteProgram(w http.ResponseWriter, id string) {
 		return writeProgramsSection(m, section)
 	})
 	if err != nil {
-		slog.Error("rest: delete program entry", "program", id, "error", err)
+		logsafeError("rest: delete program entry", "program", id, "error", err)
 		jsonErr(w, http.StatusInternalServerError, "could not save config")
 		return
 	}
@@ -557,7 +557,7 @@ func (a *restAPI) putProgramSettings(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, werr.status, werr.message)
 		return
 	case err != nil:
-		slog.Error("rest: save program settings", "error", err)
+		logsafeError("rest: save program settings", "error", err)
 		jsonErr(w, http.StatusInternalServerError, "could not save config")
 		return
 	}

@@ -82,7 +82,12 @@ const StreamCodeEmptyStream = "empty_stream"
 type StreamProviderError struct {
 	Code    string
 	Message string
-	Usage   *UsageInfo
+	// ErrorType is the provider's typed classification when it sends one
+	// beside the code (OpenRouter's error.metadata.error_type on a Chat
+	// Completions stream error, https://openrouter.ai/docs/api-reference/errors).
+	// Kind reads it as structured policy evidence only.
+	ErrorType string
+	Usage     *UsageInfo
 	// Cause, when set, is a more specific sentinel the error also matches
 	// with errors.Is (ErrEmptyStream). Nil for a provider-reported error.
 	Cause error

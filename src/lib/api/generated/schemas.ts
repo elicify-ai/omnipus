@@ -395,6 +395,7 @@ type Message = {
               position: string;
               entry_id?: string | undefined;
               turn_id?: string | undefined;
+              timestamp?: string | undefined;
             }
           | undefined;
         type: "subagent_end";
@@ -561,6 +562,7 @@ type history_origin = {
   position: string;
   entry_id?: string | undefined;
   turn_id?: string | undefined;
+  timestamp?: string | undefined;
 };
 type subagent_start = {
   history_origin?: history_origin | undefined;
@@ -644,6 +646,7 @@ type subagent_end = {
         position: string;
         entry_id?: string | undefined;
         turn_id?: string | undefined;
+        timestamp?: string | undefined;
       }
     | undefined;
   type: "subagent_end";
@@ -1599,6 +1602,7 @@ type Agent = {
   degraded_reason?: "needs_provider" | undefined;
   needs_model: boolean;
   context_window_effective?: number | undefined;
+  full_skills_tokens?: number | undefined;
   context_window_source?: ContextWindowSource | undefined;
   context_window_clamped?: boolean | undefined;
   context_window_override?: number | undefined;
@@ -1661,11 +1665,16 @@ type AgentToolsCfg = Partial<{
   mcp: Partial<{
     servers: Array<AgentToolsMcpServerBinding>;
   }>;
+  skills: AgentSkillsCfg;
 }>;
 type AgentToolsMcpServerBinding = {
   id: string;
   tools?: Array<string> | undefined;
 };
+type AgentSkillsCfg = {
+  policies: {};
+};
+type ToolPolicy = "allow" | "ask" | "deny";
 type FallbackModel = {
   model: string;
   provider?: string | undefined;
@@ -1708,6 +1717,7 @@ type AgentToolsUpdateRequest = {
         servers: Array<AgentToolsMcpServerBinding>;
       }>
     | undefined;
+  skills?: AgentSkillsCfg | undefined;
 };
 type AgentCreateRequest =
   | AgentCreateRequestMain
@@ -1848,6 +1858,7 @@ type AgentDetail = {
   skills?: Array<string> | undefined;
   stale_skill_grants?: Array<string> | undefined;
   tool_permissions?: Array<AgentToolPermission> | undefined;
+  skill_permissions?: Array<AgentSkillPermission> | undefined;
   stored_overrides?: {} | undefined;
   connectors?: Array<AgentMCPBinding> | undefined;
   soul?: string | undefined;
@@ -1868,6 +1879,11 @@ type AgentToolPermission = {
   effective: "allow" | "ask" | "deny";
   override: "allow" | "ask" | "deny" | null;
   description?: string | undefined;
+};
+type AgentSkillPermission = {
+  skill: string;
+  effective: "allow" | "ask" | "deny";
+  override: "allow" | "ask" | "deny" | null;
 };
 type AgentModelChainEntry = {
   position: string;
@@ -1903,6 +1919,110 @@ type ExecutorSmokeTestRequest = {
   model?: string | undefined;
   cli_args?: string | undefined;
 };
+type ToolRegistryEntry = {
+  name: string;
+  description: string;
+  scope: "core" | "general";
+  category: string;
+  source: "builtin" | "mcp";
+  server_id?: string | undefined;
+  auto_approve?: ("runs" | "runs_if_args" | "asks") | undefined;
+  visibility: ModelVisibility;
+  visibility_locked: boolean;
+  permission_fixed: boolean;
+};
+type ModelVisibility = "hidden" | "name_only" | "name_and_description" | "full";
+type PermissionSettings = {
+  policies: {};
+  skill_policies: {};
+  visibility: {};
+  skill_visibility: {};
+  skill_trust: ToolPolicy;
+};
+type PermissionSettingsPatch = Partial<{
+  policies: {};
+  skill_policies: {};
+  visibility: {};
+  skill_visibility: {};
+  skill_trust: ToolPolicy;
+}>;
+type AgentSkillEntry = {
+  key: string;
+  name: string;
+  display_name: string;
+  granted: boolean;
+  project_workspace: string | null;
+  configured_policy: "allow" | "ask" | "deny" | null;
+  global_policy: ToolPolicy;
+  effective_policy: ToolPolicy;
+  unverified: boolean;
+};
+type SkillInstallReview = {
+  review_id: string;
+  name: string;
+  version: string;
+  revision: ConfigurationRevision;
+  verification: "matched" | "no_registry_hash" | "mismatch" | "unavailable";
+  verified: boolean;
+  suggested_category:
+    | "tools"
+    | "business"
+    | "development"
+    | "testing_security"
+    | "data_ai"
+    | "devops"
+    | "documentation"
+    | "content_media"
+    | "research"
+    | "lifestyle"
+    | "databases"
+    | "blockchain"
+    | "uncategorised"
+    | null;
+  replaces_existing: boolean;
+  has_local_changes_to_replace: boolean;
+  expires_at: string;
+};
+type SkillInstallReviewStatus = {
+  review_id: string;
+  state:
+    | "staged"
+    | "publishing"
+    | "installed"
+    | "failed"
+    | "expired"
+    | "cancelled";
+  revision: ConfigurationRevision;
+  installed_revision: string | null;
+  replaced_revision: string | null;
+  reason?: string | undefined;
+};
+type SkillTrustApprovalRequest = {
+  revision: ConfigurationRevision;
+};
+type SkillTrustApproval = {
+  key: string;
+  revision: ConfigurationRevision;
+  approved_by: string;
+  approved_at: string;
+};
+type SkillCategoryUpdateRequest = {
+  category: SkillCategory;
+};
+type SkillCategory =
+  | "tools"
+  | "business"
+  | "development"
+  | "testing_security"
+  | "data_ai"
+  | "devops"
+  | "documentation"
+  | "content_media"
+  | "research"
+  | "lifestyle"
+  | "databases"
+  | "blockchain"
+  | "uncategorised";
 type ChannelEntry = {
   id: ChannelId;
   instance_id?: string | undefined;
@@ -1977,7 +2097,6 @@ type PerformanceSettings = Partial<{
   max_parallel_agents: number;
   effective_max_parallel_agents: number;
   max_parallel_agents_configured: boolean;
-  tools_on_demand: boolean;
   goal_max_rounds: number;
   goal_reminder_quiet_seconds: number;
   goal_stalled_checkin_enabled: boolean;
@@ -1999,7 +2118,6 @@ type PerformancePendingApply = {
   stage: "refresh" | "reload";
   changed_fields: Array<
     | "max_parallel_agents"
-    | "tools_on_demand"
     | "goal_max_rounds"
     | "goal_reminder_quiet_seconds"
     | "goal_stalled_checkin_enabled"
@@ -2009,7 +2127,6 @@ type PerformancePendingApply = {
 };
 type PerformanceSettingsUpdate = Partial<{
   max_parallel_agents: number;
-  tools_on_demand: boolean;
   goal_max_rounds: number;
   goal_reminder_quiet_seconds: number;
   goal_stalled_checkin_enabled: boolean;
@@ -2034,7 +2151,6 @@ type PerformanceReloadFailedDetails = {
   stage: "refresh" | "reload";
   changed_fields: Array<
     | "max_parallel_agents"
-    | "tools_on_demand"
     | "goal_max_rounds"
     | "goal_reminder_quiet_seconds"
     | "goal_stalled_checkin_enabled"
@@ -2240,6 +2356,9 @@ type IntegrationProvider = {
 type Skill = {
   has_local_changes: boolean;
   revision: ConfigurationRevision;
+  category: SkillCategory;
+  trust_approved: boolean;
+  load_error?: string | undefined;
   persistence_status?: ConfigurationPersistenceStatus | undefined;
   activation_status?: ConfigurationActivationStatus | undefined;
   changed_fields?: Array<string> | undefined;
@@ -2251,6 +2370,7 @@ type Skill = {
   description?: string | undefined;
   author?: string | undefined;
   source?: ("builtin" | "global" | "workspace") | undefined;
+  full_tokens?: number | undefined;
   verified: boolean;
   status: "active" | "disabled" | "inactive" | "error";
   agent_assignment?: string | undefined;
@@ -2441,6 +2561,7 @@ type AgentToolsResponse = {
   override_names: Array<string>;
   config: AgentToolsCfg;
   tools: Array<AgentToolEntry>;
+  skill_entries: Array<AgentSkillEntry>;
   agent_type?:
     | ("core" | "system" | "Main" | "Subagent" | "subagent_3p")
     | undefined;
@@ -2699,6 +2820,108 @@ type MailAttachmentSaveResponse = {
   audit_status: "recorded" | "disabled" | "failed";
   warning_code: "audit_write_failed" | null;
 };
+type PackageExportRequest = {
+  scope?: ("agents" | "pick" | "workspace" | "everything") | undefined;
+  agent_ids: Array<string>;
+  plan_id?: string | undefined;
+  roots?: Array<PackageElementRef> | undefined;
+  exclude?: Array<PackageElementRef> | undefined;
+  types?: Array<"memory" | "knowledge" | "files"> | undefined;
+};
+type PackageElementRef = {
+  type: string;
+  id: string;
+};
+type PackageExportPlanRequest = {
+  scope: "agents" | "pick" | "workspace" | "everything";
+  agent_ids: Array<string>;
+  roots?: Array<PackageElementRef> | undefined;
+  exclude?: Array<PackageElementRef> | undefined;
+  types?: Array<"memory" | "knowledge" | "files"> | undefined;
+};
+type PackageExportPlan = {
+  plan_id: string;
+  created_at: string;
+  expires_at: string;
+  scope: "agents" | "pick" | "workspace" | "everything";
+  elements: Array<{
+    type: string;
+    source_id: string;
+    name: string;
+    kind: "main" | "worker" | "external_worker";
+    files: Array<{
+      path: string;
+      size: number;
+    }>;
+    bytes: number;
+  }>;
+  left_out: Array<{
+    type: string;
+    reason: string;
+    message: string;
+    items?: Array<string> | undefined;
+    source_id?: string | undefined;
+    ref?: string | undefined;
+    exclude_effect?: string | undefined;
+  }>;
+  needs_secrets: Array<{
+    name: string;
+    used_by: string;
+    kind: string;
+    used_by_ref?: string | undefined;
+  }>;
+  disclosures: Array<{
+    code: string;
+    message: string;
+    items?: Array<string> | undefined;
+    refs?: Array<string> | undefined;
+  }>;
+  file_name: string;
+  items?: Array<PackageItemRow> | undefined;
+  size_estimate_bytes?: number | undefined;
+  entry_count?: number | undefined;
+};
+type PackageItemRow = {
+  ref: string;
+  kind: string;
+  kind_label: string;
+  source_id: string;
+  name: string;
+  action: "export" | "add" | "replace" | "merge" | "removed" | "restore";
+  agent_kind?: ("main" | "worker" | "external_worker") | undefined;
+  owner?: string | undefined;
+  proposed_name?: string | undefined;
+  final_name?: string | undefined;
+  renamed?: boolean | undefined;
+  new_id?: string | undefined;
+  workspace_id?: string | undefined;
+  target_id?: string | undefined;
+  target_name?: string | undefined;
+  target_choices?:
+    | Array<{
+        id: string;
+        name: string;
+      }>
+    | undefined;
+  bytes?: number | undefined;
+  files?:
+    | Array<{
+        path: string;
+        size: number;
+      }>
+    | undefined;
+  file_count?: number | undefined;
+  overwrites?: Array<string> | undefined;
+  overwrite_count?: number | undefined;
+  counts?: {} | undefined;
+  details?: Array<string> | undefined;
+  required_by?: Array<string> | undefined;
+  requires?: Array<string> | undefined;
+  secret_names?: Array<string> | undefined;
+  address_check?: boolean | undefined;
+  open_target?: ("agent" | "workspace" | "skills" | "mcp_servers") | undefined;
+  exclude_effect?: string | undefined;
+};
 type PackageImportPreview = {
   staging_id: string;
   expires_at: string;
@@ -2714,10 +2937,13 @@ type PackageImportPreview = {
     type: string;
     source_id: string;
     name?: string | undefined;
+    ref?: string | undefined;
+    reason?: string | undefined;
   }>;
   warnings: Array<{
     code: string;
     element_source_id?: string | undefined;
+    ref?: string | undefined;
     message: string;
     items?: Array<string> | undefined;
   }>;
@@ -2725,12 +2951,25 @@ type PackageImportPreview = {
     name: string;
     used_by: string;
     kind: string;
+    used_by_ref?: string | undefined;
   }>;
+  items?: Array<PackageItemRow> | undefined;
+  needs_target_workspace?: boolean | undefined;
+  disclosures?:
+    | Array<{
+        code: string;
+        message: string;
+        items?: Array<string> | undefined;
+        refs?: Array<string> | undefined;
+      }>
+    | undefined;
+  mode?: ("new" | "replace" | "merge") | undefined;
+  plan_digest?: string | undefined;
 };
 type PackageManifest = {
   format: "omnpkg";
   format_version: number;
-  scope: "workspace" | "system" | "custom" | "agents";
+  scope: "workspace" | "system" | "custom" | "agents" | "pick" | "everything";
   elements: Array<
     {
       type: string;
@@ -2739,6 +2978,10 @@ type PackageManifest = {
       name: string;
       files: Array<string>;
       bytes?: number | undefined;
+      ref?: string | undefined;
+      owner?: string | undefined;
+      requires?: Array<string> | undefined;
+      executable?: Array<string> | undefined;
     } & {
       [key: string]: any;
     }
@@ -2752,6 +2995,7 @@ type PackageManifest = {
     name: string;
     used_by: string;
     kind: string;
+    used_by_ref?: string | undefined;
   }>;
   left_out?:
     | Array<{
@@ -2760,6 +3004,7 @@ type PackageManifest = {
         message: string;
         items?: Array<string> | undefined;
         source_id?: string | undefined;
+        ref?: string | undefined;
       }>
     | undefined;
   selection?:
@@ -2767,6 +3012,9 @@ type PackageManifest = {
         {
           scope: string;
           agent_ids: Array<string>;
+          roots: Array<string>;
+          exclude: Array<string>;
+          types: Array<string>;
         } & {
           [key: string]: any;
         }
@@ -2775,12 +3023,61 @@ type PackageManifest = {
 } & {
   [key: string]: any;
 };
+type PackageImportApplyRequest = {
+  mode: "replace" | "merge" | "new";
+  workspace_id?: string | undefined;
+  plan_digest?: string | undefined;
+  decisions?: Array<PackageImportDecision> | undefined;
+};
+type PackageImportDecision = {
+  ref: string;
+  action: "add" | "replace" | "merge";
+  target_id?: string | undefined;
+};
+type PackageImportResult = {
+  mode: "replace" | "merge" | "new";
+  created: Array<{
+    type: string;
+    source_id: string;
+    new_id: string;
+    name: string;
+    workspace_id: string;
+  }>;
+  warnings: Array<{
+    code: string;
+    element_source_id?: string | undefined;
+    message: string;
+    items?: Array<string> | undefined;
+  }>;
+  needs_secrets: Array<{
+    name: string;
+    used_by: string;
+    kind: string;
+  }>;
+  activation: "active" | "pending";
+  activation_message?: string | undefined;
+  undo_until?: string | undefined;
+  items?: Array<PackageItemRow> | undefined;
+  disclosures?:
+    | Array<{
+        code: string;
+        message: string;
+        items?: Array<string> | undefined;
+        refs?: Array<string> | undefined;
+      }>
+    | undefined;
+};
 type PackageImportUndoneDetails = {
   staging_id: string;
   removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
   leftovers?: Array<string> | undefined;
+  leftover_count?: number | undefined;
   failed_step?: string | undefined;
   agent_id?: string | undefined;
+  removed_items?: Array<PackageItemRow> | undefined;
+  failed_ref?: string | undefined;
+  reason?: string | undefined;
+  deferred?: boolean | undefined;
 } & {
   [key: string]: any;
 };
@@ -2793,10 +3090,86 @@ type PackageImportRemovedAgent = {
   workspaces_updated: number;
   delegation_lines_removed: number;
 };
+type PackageImportPlanRequest = {
+  mode: "new" | "replace" | "merge";
+  decisions?: Array<PackageImportDecision> | undefined;
+};
+type PackageImportUndoResult = {
+  staging_id: string;
+  warnings?:
+    | Array<{
+        code: string;
+        element_source_id?: string | undefined;
+        message: string;
+        items?: Array<string> | undefined;
+      }>
+    | undefined;
+  removed_items: Array<PackageItemRow>;
+  leftovers?: Array<string> | undefined;
+  leftover_count?: number | undefined;
+  kept_items: Array<{
+    ref: string;
+    kind: string;
+    name: string;
+    target_id?: string | undefined;
+    holds?: string | undefined;
+    reason:
+      | "changed_since_import"
+      | "changed_during_undo"
+      | "holds_changed_item"
+      | "final_state_not_recorded"
+      | "removal_interrupted"
+      | "too_many_parts"
+      | "no_change_check"
+      | "unverified_item";
+  }>;
+};
+type PackageImportState = {
+  state:
+    | "staging"
+    | "applying"
+    | "committed"
+    | "undone"
+    | "partly_undone"
+    | "expired";
+  result?: PackageImportResult | undefined;
+  undo_until?: string | undefined;
+};
+type PackageImportList = {
+  imports: Array<PackageImportSummary>;
+};
+type PackageImportSummary = {
+  id: string;
+  imported_at: string;
+  undo_until: string;
+  state: "applying" | "committed" | "undone" | "partly_undone" | "expired";
+  counts: {};
+};
 type OperationResult = {
   success: boolean;
   error?: string | undefined;
   validation?: ProviderValidation | undefined;
+};
+type ToolApprovalResponse = {
+  approval_id: string;
+  action:
+    | "deny"
+    | "allow_once"
+    | "allow_for"
+    | "cancel"
+    | "approve_version"
+    | "approve_version_allow_for";
+  scope?: ("exact" | "prefix") | undefined;
+  status: "ok";
+  grant_recorded?: boolean | undefined;
+  expires_at?: string | undefined;
+  applied?: ToolApprovalApplied | undefined;
+  not_applied_reason?: string | undefined;
+};
+type ToolApprovalApplied = {
+  call_released: boolean;
+  timed_allowance: boolean;
+  trust_approved: boolean;
 };
 type UploadFilesResponse = {
   files: Array<UploadedFile>;
@@ -2942,6 +3315,22 @@ type DayBucket = {
       }
     | undefined;
 };
+type SkillCopyRequest = {
+  new_id: string;
+  category?: SkillCategory | undefined;
+};
+type ToolApprovalActionRequest = {
+  action:
+    | "deny"
+    | "allow_once"
+    | "allow_for"
+    | "cancel"
+    | "approve_version"
+    | "approve_version_allow_for";
+  duration?: ApprovalAllowDuration | undefined;
+  scope?: ("exact" | "prefix") | undefined;
+};
+type ApprovalAllowDuration = "1h" | "3h" | "1d";
 type ChannelConfigureRequest = Partial<
   {
     instance_id: string;
@@ -3056,21 +3445,103 @@ type ScheduleList = {
   schedules: Array<Schedule>;
 };
 type NotificationList = {
-  notifications: Array<Notification>;
+  items: Array<{
+    id: string;
+    type: NotificationKind;
+    category: "needs_you" | "tasks_plans" | "system_wide";
+    severity: "info" | "success" | "warning" | "error" | "needs_you";
+    title: string;
+    body?: string | undefined;
+    read: boolean;
+    resolved_at_ms?: number | undefined;
+    created_at_ms: number;
+    updated_at_ms?: number | undefined;
+    revision: number;
+    workspace_id?: string | undefined;
+    target: {
+      screen:
+        | "chat"
+        | "task"
+        | "plan"
+        | "agent"
+        | "providers_settings"
+        | "performance_settings"
+        | "knowledge_base";
+      workspace_id?: string | undefined;
+      session_id?: string | undefined;
+      task_id?: string | undefined;
+      run_id?: string | undefined;
+      plan_id?: string | undefined;
+      agent_id?: string | undefined;
+      root_path?: string | undefined;
+      collection_id?: string | undefined;
+      provider_id?: string | undefined;
+    };
+    provider_id?: string | undefined;
+    provider?: string | undefined;
+    affected_chat_count?: number | undefined;
+    causes?:
+      | Array<{
+          provider: string;
+          reason: FailureReason;
+        }>
+      | undefined;
+    causes_omitted?: number | undefined;
+    agent_id?: string | undefined;
+  }>;
   unread_count: number;
+  revision: number;
 };
-type Notification = {
-  id: string;
-  type: "schedule_failed" | "knowledge_drift" | "goal_paused" | "stop_notice";
-  title: string;
-  body?: string | undefined;
-  severity: "info" | "warning" | "error";
-  read: boolean;
-  created_at_ms: number;
-  updated_at_ms?: number | undefined;
-  schedule_id?: string | undefined;
-  session_id?: string | undefined;
-  agent_id?: string | undefined;
+type NotificationKind =
+  | "approval_requested"
+  | "question_asked"
+  | "goal_paused"
+  | "task_started"
+  | "task_finished"
+  | "task_failed"
+  | "schedule_finished"
+  | "schedule_failed"
+  | "goal_reached"
+  | "goal_given_up"
+  | "provider_unreachable"
+  | "provider_error"
+  | "provider_quota_exhausted"
+  | "provider_rate_limited"
+  | "provider_connections_failing"
+  | "connection_restored"
+  | "resources_low"
+  | "concurrency_reduced"
+  | "knowledge_drift"
+  | "stop_notice";
+type FailureReason =
+  | "dns_failure"
+  | "connection_refused"
+  | "network_unreachable"
+  | "tls_failure"
+  | "timed_out"
+  | "connection_dropped"
+  | "http_status"
+  | "invalid_response"
+  | "unknown";
+type NotificationPreferences = {
+  revision: number;
+  load_state: "ok" | "defaults" | "unreadable";
+  catalogue: Array<{
+    kind: NotificationKind;
+    category: "needs_you" | "tasks_plans" | "system_wide";
+    workspace_overridable: boolean;
+    default_notify: boolean;
+    default_popup: boolean;
+    notify_locked: boolean;
+    popup_locked: boolean;
+  }>;
+  global: {};
+  workspaces: {};
+};
+type NotificationPreferencesConflict = {
+  error: string;
+  code: "preferences_changed" | "preferences_unreadable";
+  current?: NotificationPreferences | undefined;
 };
 type Workspace = {
   delegation?: Array<WorkspaceDelegationEdge> | undefined;
@@ -4282,6 +4753,7 @@ export const history_origin: z.ZodType<history_origin> = z.object({
     .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
   entry_id: z.string().min(1).optional(),
   turn_id: z.string().min(1).optional(),
+  timestamp: z.string().datetime({ offset: true }).optional(),
 });
 export const Message: z.ZodType<Message> = z.object({
   id: z.string(),
@@ -4466,6 +4938,7 @@ export const Message: z.ZodType<Message> = z.object({
             .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
           entry_id: z.string().min(1).optional(),
           turn_id: z.string().min(1).optional(),
+          timestamp: z.string().datetime({ offset: true }).optional(),
         })
         .optional(),
       type: z.literal("subagent_end"),
@@ -4612,6 +5085,7 @@ export const subagent_end: z.ZodType<subagent_end> = z.object({
         .regex(/^hp1_[A-Za-z0-9_-]{43}$/),
       entry_id: z.string().min(1).optional(),
       turn_id: z.string().min(1).optional(),
+      timestamp: z.string().datetime({ offset: true }).optional(),
     })
     .optional(),
   type: z.literal("subagent_end"),
@@ -4910,6 +5384,10 @@ export const AgentToolsMcpServerBinding: z.ZodType<AgentToolsMcpServerBinding> =
   z
     .object({ id: z.string(), tools: z.array(z.string()).optional() })
     .passthrough();
+export const ToolPolicy = z.enum(["allow", "ask", "deny"]);
+export const AgentSkillsCfg: z.ZodType<AgentSkillsCfg> = z.object({
+  policies: z.record(ToolPolicy),
+});
 export const AgentToolsCfg: z.ZodType<AgentToolsCfg> = z
   .object({
     builtin: z
@@ -4919,6 +5397,7 @@ export const AgentToolsCfg: z.ZodType<AgentToolsCfg> = z
       .object({ servers: z.array(AgentToolsMcpServerBinding) })
       .partial()
       .passthrough(),
+    skills: AgentSkillsCfg,
   })
   .partial()
   .passthrough();
@@ -5001,6 +5480,7 @@ export const Agent: z.ZodType<Agent> = z
     degraded_reason: z.literal("needs_provider").optional(),
     needs_model: z.boolean(),
     context_window_effective: z.number().int().gte(0).optional(),
+    full_skills_tokens: z.number().int().gte(0).optional(),
     context_window_source: ContextWindowSource.optional(),
     context_window_clamped: z.boolean().optional(),
     context_window_override: z.number().int().gte(1).optional(),
@@ -5175,6 +5655,17 @@ export const AgentToolEntry: z.ZodType<AgentToolEntry> = z
     manifest_tier: z.enum(["full", "compressed", "infra"]),
   })
   .passthrough();
+export const AgentSkillEntry: z.ZodType<AgentSkillEntry> = z.object({
+  key: z.string().min(1),
+  name: z.string().min(1),
+  display_name: z.string(),
+  granted: z.boolean(),
+  project_workspace: z.string().nullable(),
+  configured_policy: z.enum(["allow", "ask", "deny"]).nullable(),
+  global_policy: ToolPolicy,
+  effective_policy: ToolPolicy,
+  unverified: z.boolean(),
+});
 export const AgentToolsResponse: z.ZodType<AgentToolsResponse> = z.object({
   revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
   persistence_status: ConfigurationPersistenceStatus.optional(),
@@ -5185,6 +5676,7 @@ export const AgentToolsResponse: z.ZodType<AgentToolsResponse> = z.object({
   override_names: z.array(z.string()),
   config: AgentToolsCfg,
   tools: z.array(AgentToolEntry),
+  skill_entries: z.array(AgentSkillEntry),
   agent_type: z
     .enum(["core", "system", "Main", "Subagent", "subagent_3p"])
     .optional(),
@@ -5207,6 +5699,7 @@ export const AgentToolsUpdateRequest: z.ZodType<AgentToolsUpdateRequest> =
       .partial()
       .passthrough()
       .optional(),
+    skills: AgentSkillsCfg.optional(),
   });
 export const RunnerTestResponse = z.object({
   ok: z.boolean(),
@@ -5312,7 +5805,13 @@ export const VersionResponse = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+(?:[-+].*)?$/),
   build_sha: z.string().regex(/^([0-9a-f]{7,40}|dev)$/),
 });
-export const ToolRegistryEntry = z
+export const ModelVisibility = z.enum([
+  "hidden",
+  "name_only",
+  "name_and_description",
+  "full",
+]);
+export const ToolRegistryEntry: z.ZodType<ToolRegistryEntry> = z
   .object({
     name: z.string(),
     description: z.string(),
@@ -5321,24 +5820,65 @@ export const ToolRegistryEntry = z
     source: z.enum(["builtin", "mcp"]),
     server_id: z.string().optional(),
     auto_approve: z.enum(["runs", "runs_if_args", "asks"]).optional(),
+    visibility: ModelVisibility,
+    visibility_locked: z.boolean(),
+    permission_fixed: z.boolean(),
   })
   .passthrough();
-export const ToolApprovalActionRequest = z.object({
-  action: z.enum(["deny", "allow_once", "allow", "cancel"]),
-  scope: z.enum(["exact", "prefix"]).optional(),
+export const ApprovalAllowDuration = z.enum(["1h", "3h", "1d"]);
+export const ToolApprovalActionRequest: z.ZodType<ToolApprovalActionRequest> =
+  z.object({
+    action: z.enum([
+      "deny",
+      "allow_once",
+      "allow_for",
+      "cancel",
+      "approve_version",
+      "approve_version_allow_for",
+    ]),
+    duration: ApprovalAllowDuration.optional(),
+    scope: z.enum(["exact", "prefix"]).optional(),
+  });
+export const ToolApprovalApplied: z.ZodType<ToolApprovalApplied> = z.object({
+  call_released: z.boolean(),
+  timed_allowance: z.boolean(),
+  trust_approved: z.boolean(),
 });
-export const ToolApprovalResponse = z
+export const ToolApprovalResponse: z.ZodType<ToolApprovalResponse> = z
   .object({
     approval_id: z.string(),
-    action: z.enum(["deny", "allow_once", "allow", "cancel"]),
+    action: z.enum([
+      "deny",
+      "allow_once",
+      "allow_for",
+      "cancel",
+      "approve_version",
+      "approve_version_allow_for",
+    ]),
     scope: z.enum(["exact", "prefix"]).optional(),
     status: z.literal("ok"),
     grant_recorded: z.boolean().optional(),
+    expires_at: z.string().datetime({ offset: true }).optional(),
+    applied: ToolApprovalApplied.optional(),
+    not_applied_reason: z.string().min(1).max(500).optional(),
   })
   .passthrough();
-export const GlobalToolPolicies = z.object({
-  policies: z.record(z.enum(["allow", "ask", "deny"])),
+export const PermissionSettings: z.ZodType<PermissionSettings> = z.object({
+  policies: z.record(ToolPolicy),
+  skill_policies: z.record(ToolPolicy),
+  visibility: z.record(ModelVisibility),
+  skill_visibility: z.record(ModelVisibility),
+  skill_trust: ToolPolicy,
 });
+export const PermissionSettingsPatch: z.ZodType<PermissionSettingsPatch> = z
+  .object({
+    policies: z.record(ToolPolicy),
+    skill_policies: z.record(ToolPolicy),
+    visibility: z.record(ModelVisibility),
+    skill_visibility: z.record(ModelVisibility),
+    skill_trust: ToolPolicy,
+  })
+  .partial();
 export const ExecProxyStatus = z
   .object({
     enabled: z.boolean(),
@@ -5346,18 +5886,6 @@ export const ExecProxyStatus = z
     address: z.string().optional(),
   })
   .passthrough();
-export const SkillTrustResponse = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
-export const SkillTrustUpdateRequest = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
-export const SkillTrustUpdateResponse = z.object({
-  saved: z.boolean(),
-  requires_restart: z.boolean(),
-  applied_level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-  warning: z.string().optional(),
-});
 export const PromptGuardResponse = z.object({
   level: z.enum(["low", "medium", "high"]),
   requires_restart: z.boolean(),
@@ -5520,7 +6048,6 @@ export const PerformancePendingApply: z.ZodType<PerformancePendingApply> =
     changed_fields: z.array(
       z.enum([
         "max_parallel_agents",
-        "tools_on_demand",
         "goal_max_rounds",
         "goal_reminder_quiet_seconds",
         "goal_stalled_checkin_enabled",
@@ -5534,7 +6061,6 @@ export const PerformanceSettings: z.ZodType<PerformanceSettings> = z
     max_parallel_agents: z.number().int().gte(1),
     effective_max_parallel_agents: z.number().int().gte(1),
     max_parallel_agents_configured: z.boolean(),
-    tools_on_demand: z.boolean(),
     goal_max_rounds: z.number().int().gte(1),
     goal_reminder_quiet_seconds: z.number().int().gte(30).lte(3600),
     goal_stalled_checkin_enabled: z.boolean(),
@@ -5551,7 +6077,6 @@ export const MaxToolIterationsConfirmedAgent: z.ZodType<MaxToolIterationsConfirm
 export const PerformanceSettingsUpdate: z.ZodType<PerformanceSettingsUpdate> = z
   .object({
     max_parallel_agents: z.number().int().gte(0),
-    tools_on_demand: z.boolean(),
     goal_max_rounds: z.number().int().gte(1),
     goal_reminder_quiet_seconds: z.number().int().gte(30).lte(3600),
     goal_stalled_checkin_enabled: z.boolean(),
@@ -5980,18 +6505,70 @@ export const CredentialSetRequest = z.object({
 export const CredentialRotateRequest = z.object({
   new_passphrase: z.string().min(1),
 });
-export const PackageExportRequest = z.object({
-  agent_ids: z.array(z.string()),
+export const PackageElementRef: z.ZodType<PackageElementRef> = z.object({
+  type: z.string().regex(/^[a-z][a-z_]{0,31}$/),
+  id: z.string().min(1).max(512),
 });
-export const PackageExportPlanRequest = z.object({
-  scope: z.literal("agents"),
+export const PackageExportRequest: z.ZodType<PackageExportRequest> = z.object({
+  scope: z.enum(["agents", "pick", "workspace", "everything"]).optional(),
   agent_ids: z.array(z.string()),
+  plan_id: z.string().uuid().optional(),
+  roots: z.array(PackageElementRef).max(500).optional(),
+  exclude: z.array(PackageElementRef).max(500).optional(),
+  types: z.array(z.enum(["memory", "knowledge", "files"])).optional(),
 });
-export const PackageExportPlan = z.object({
+export const PackageExportPlanRequest: z.ZodType<PackageExportPlanRequest> =
+  z.object({
+    scope: z.enum(["agents", "pick", "workspace", "everything"]),
+    agent_ids: z.array(z.string()),
+    roots: z.array(PackageElementRef).max(500).optional(),
+    exclude: z.array(PackageElementRef).max(500).optional(),
+    types: z.array(z.enum(["memory", "knowledge", "files"])).optional(),
+  });
+export const PackageItemRow: z.ZodType<PackageItemRow> = z.object({
+  ref: z.string(),
+  kind: z.string(),
+  kind_label: z.string(),
+  source_id: z.string(),
+  name: z.string(),
+  action: z.enum(["export", "add", "replace", "merge", "removed", "restore"]),
+  agent_kind: z.enum(["main", "worker", "external_worker"]).optional(),
+  owner: z.string().optional(),
+  proposed_name: z.string().optional(),
+  final_name: z.string().optional(),
+  renamed: z.boolean().optional(),
+  new_id: z.string().optional(),
+  workspace_id: z.string().optional(),
+  target_id: z.string().optional(),
+  target_name: z.string().optional(),
+  target_choices: z
+    .array(z.object({ id: z.string(), name: z.string() }))
+    .max(20)
+    .optional(),
+  bytes: z.number().int().gte(0).optional(),
+  files: z
+    .array(z.object({ path: z.string(), size: z.number().int().gte(0) }))
+    .max(200)
+    .optional(),
+  file_count: z.number().int().gte(0).optional(),
+  overwrites: z.array(z.string().min(1).max(512)).max(50).optional(),
+  overwrite_count: z.number().int().gte(0).optional(),
+  counts: z.record(z.number().int().gte(0)).optional(),
+  details: z.array(z.string()).max(20).optional(),
+  required_by: z.array(z.string()).optional(),
+  requires: z.array(z.string()).optional(),
+  secret_names: z.array(z.string()).optional(),
+  address_check: z.boolean().optional(),
+  open_target: z
+    .enum(["agent", "workspace", "skills", "mcp_servers"])
+    .optional(),
+  exclude_effect: z.string().min(1).max(300).optional(),
+});
+export const PackageExportPlan: z.ZodType<PackageExportPlan> = z.object({
   plan_id: z.string().uuid(),
   created_at: z.string().datetime({ offset: true }),
   expires_at: z.string().datetime({ offset: true }),
-  scope: z.literal("agents"),
+  scope: z.enum(["agents", "pick", "workspace", "everything"]),
   elements: z.array(
     z.object({
       type: z.string(),
@@ -6009,19 +6586,43 @@ export const PackageExportPlan = z.object({
       message: z.string(),
       items: z.array(z.string()).optional(),
       source_id: z.string().optional(),
+      ref: z.string().optional(),
+      exclude_effect: z.string().min(1).max(300).optional(),
     })
   ),
   needs_secrets: z.array(
-    z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+    z.object({
+      name: z.string(),
+      used_by: z.string(),
+      kind: z.string(),
+      used_by_ref: z.string().optional(),
+    })
   ),
-  disclosures: z.array(z.object({ code: z.string(), message: z.string() })),
+  disclosures: z.array(
+    z.object({
+      code: z.string(),
+      message: z.string(),
+      items: z.array(z.string()).optional(),
+      refs: z.array(z.string()).optional(),
+    })
+  ),
   file_name: z.string(),
+  items: z.array(PackageItemRow).optional(),
+  size_estimate_bytes: z.number().int().gte(0).optional(),
+  entry_count: z.number().int().gte(0).optional(),
 });
 export const PackageManifest: z.ZodType<PackageManifest> = z
   .object({
     format: z.literal("omnpkg"),
     format_version: z.number().int().gte(1),
-    scope: z.enum(["workspace", "system", "custom", "agents"]),
+    scope: z.enum([
+      "workspace",
+      "system",
+      "custom",
+      "agents",
+      "pick",
+      "everything",
+    ]),
     elements: z.array(
       z
         .object({
@@ -6031,6 +6632,10 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           name: z.string(),
           files: z.array(z.string()),
           bytes: z.number().int().gte(0).optional(),
+          ref: z.string().optional(),
+          owner: z.string().optional(),
+          requires: z.array(z.string()).optional(),
+          executable: z.array(z.string()).optional(),
         })
         .passthrough()
     ),
@@ -6045,7 +6650,12 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
     created_at: z.string().datetime({ offset: true }),
     includes_sessions: z.boolean(),
     needs_secrets: z.array(
-      z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+      z.object({
+        name: z.string(),
+        used_by: z.string(),
+        kind: z.string(),
+        used_by_ref: z.string().optional(),
+      })
     ),
     left_out: z
       .array(
@@ -6055,11 +6665,18 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           message: z.string(),
           items: z.array(z.string()).optional(),
           source_id: z.string().optional(),
+          ref: z.string().optional(),
         })
       )
       .optional(),
     selection: z
-      .object({ scope: z.string(), agent_ids: z.array(z.string()) })
+      .object({
+        scope: z.string(),
+        agent_ids: z.array(z.string()),
+        roots: z.array(z.string()),
+        exclude: z.array(z.string()),
+        types: z.array(z.string()),
+      })
       .partial()
       .passthrough()
       .optional(),
@@ -6083,25 +6700,62 @@ export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
       type: z.string(),
       source_id: z.string(),
       name: z.string().optional(),
+      ref: z.string().optional(),
+      reason: z.string().optional(),
     })
   ),
   warnings: z.array(
     z.object({
       code: z.string(),
       element_source_id: z.string().optional(),
+      ref: z.string().optional(),
       message: z.string(),
       items: z.array(z.string()).optional(),
     })
   ),
   needs_secrets: z.array(
-    z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+    z.object({
+      name: z.string(),
+      used_by: z.string(),
+      kind: z.string(),
+      used_by_ref: z.string().optional(),
+    })
   ),
+  items: z.array(PackageItemRow).optional(),
+  needs_target_workspace: z.boolean().optional(),
+  disclosures: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        items: z.array(z.string()).optional(),
+        refs: z.array(z.string()).optional(),
+      })
+    )
+    .optional(),
+  mode: z.enum(["new", "replace", "merge"]).optional(),
+  plan_digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
-export const PackageImportApplyRequest = z.object({
-  mode: z.enum(["replace", "merge", "new"]),
-  workspace_id: z.string().optional(),
+export const PackageImportSummary: z.ZodType<PackageImportSummary> = z.object({
+  id: z.string(),
+  imported_at: z.string().datetime({ offset: true }),
+  undo_until: z.string().datetime({ offset: true }),
+  state: z.enum([
+    "applying",
+    "committed",
+    "undone",
+    "partly_undone",
+    "expired",
+  ]),
+  counts: z.record(z.number().int().gte(0)),
 });
-export const PackageImportResult = z.object({
+export const PackageImportList: z.ZodType<PackageImportList> = z.object({
+  imports: z.array(PackageImportSummary),
+});
+export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
   mode: z.enum(["replace", "merge", "new"]),
   created: z.array(
     z.object({
@@ -6125,7 +6779,139 @@ export const PackageImportResult = z.object({
   ),
   activation: z.enum(["active", "pending"]),
   activation_message: z.string().optional(),
+  undo_until: z.string().datetime({ offset: true }).optional(),
+  items: z.array(PackageItemRow).optional(),
+  disclosures: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        items: z.array(z.string()).optional(),
+        refs: z.array(z.string()).optional(),
+      })
+    )
+    .optional(),
 });
+export const PackageImportState: z.ZodType<PackageImportState> = z.object({
+  state: z.enum([
+    "staging",
+    "applying",
+    "committed",
+    "undone",
+    "partly_undone",
+    "expired",
+  ]),
+  result: PackageImportResult.optional(),
+  undo_until: z.string().datetime({ offset: true }).optional(),
+});
+export const PackageImportDecision: z.ZodType<PackageImportDecision> = z.object(
+  {
+    ref: z.string().min(3).max(545),
+    action: z.enum(["add", "replace", "merge"]),
+    target_id: z.string().min(1).max(512).optional(),
+  }
+);
+export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
+  z.object({
+    mode: z.enum(["replace", "merge", "new"]),
+    workspace_id: z.string().optional(),
+    plan_digest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    decisions: z.array(PackageImportDecision).max(2000).optional(),
+  });
+export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
+  z.object({
+    staging_id: z.string(),
+    warnings: z
+      .array(
+        z.object({
+          code: z.string(),
+          element_source_id: z.string().optional(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+        })
+      )
+      .optional(),
+    removed_items: z.array(PackageItemRow),
+    leftovers: z.array(z.string()).max(50).optional(),
+    leftover_count: z.number().int().gte(0).optional(),
+    kept_items: z.array(
+      z.object({
+        ref: z.string(),
+        kind: z.string(),
+        name: z.string(),
+        target_id: z.string().optional(),
+        holds: z.string().optional(),
+        reason: z.enum([
+          "changed_since_import",
+          "changed_during_undo",
+          "holds_changed_item",
+          "final_state_not_recorded",
+          "removal_interrupted",
+          "too_many_parts",
+          "no_change_check",
+          "unverified_item",
+        ]),
+      })
+    ),
+  });
+export const PackageCatalog = z.object({
+  scopes: z.array(
+    z.object({
+      scope: z.enum(["agents", "pick", "workspace", "everything"]),
+      label: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+      default_types: z
+        .array(z.enum(["memory", "knowledge", "files"]))
+        .optional(),
+    })
+  ),
+  kinds: z.array(
+    z.object({
+      kind: z.string(),
+      label_one: z.string(),
+      label_many: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+      root_eligible: z.boolean().optional(),
+      include_option: z.string().optional(),
+    })
+  ),
+  items: z.array(
+    z.object({
+      ref: z.string(),
+      kind: z.string(),
+      id: z.string(),
+      name: z.string(),
+      exportable: z.boolean(),
+      reason: z.string().optional(),
+      agent_kind: z.enum(["main", "worker", "external_worker"]).optional(),
+      requires: z.array(z.string()),
+      owner: z.string().optional(),
+      exclude_effect: z.string().min(1).max(300).optional(),
+      bytes: z.number().int().gte(0).optional(),
+    })
+  ),
+  options: z.array(
+    z.object({
+      type: z.string(),
+      label: z.string(),
+      description: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+      owner_kinds: z.array(z.string()),
+      default_on: z.boolean().optional(),
+    })
+  ),
+});
+export const PackageImportPlanRequest: z.ZodType<PackageImportPlanRequest> =
+  z.object({
+    mode: z.enum(["new", "replace", "merge"]),
+    decisions: z.array(PackageImportDecision).max(2000).optional(),
+  });
 export const StorageStats = z
   .object({
     workspace_size_bytes: z.number().int().gte(0),
@@ -6355,9 +7141,27 @@ export const SlashCommand = z.object({
   available_while_streaming: z.boolean().optional(),
   delivery: z.enum(["client", "agent"]),
 });
+export const SkillCategory = z.enum([
+  "tools",
+  "business",
+  "development",
+  "testing_security",
+  "data_ai",
+  "devops",
+  "documentation",
+  "content_media",
+  "research",
+  "lifestyle",
+  "databases",
+  "blockchain",
+  "uncategorised",
+]);
 export const Skill: z.ZodType<Skill> = z.object({
   has_local_changes: z.boolean(),
   revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  category: SkillCategory,
+  trust_approved: z.boolean(),
+  load_error: z.string().optional(),
   persistence_status: ConfigurationPersistenceStatus.optional(),
   activation_status: ConfigurationActivationStatus.optional(),
   changed_fields: z.array(z.string()).optional(),
@@ -6369,6 +7173,7 @@ export const Skill: z.ZodType<Skill> = z.object({
   description: z.string().optional(),
   author: z.string().optional(),
   source: z.enum(["builtin", "global", "workspace"]).optional(),
+  full_tokens: z.number().int().gte(0).optional(),
   verified: z.boolean(),
   status: z.enum(["active", "disabled", "inactive", "error"]),
   agent_assignment: z.string().optional(),
@@ -6398,11 +7203,77 @@ export const SkillMarketplaceStatus = z.object({
   registries: z.array(z.object({ name: z.string(), enabled: z.boolean() })),
 });
 export const SkillInstallRequest = z.union([z.unknown(), z.unknown()]);
-export const SkillCopyRequest = z.object({
+export const SkillInstallReviewStatus: z.ZodType<SkillInstallReviewStatus> =
+  z.object({
+    review_id: z.string().min(1).max(128),
+    state: z.enum([
+      "staged",
+      "publishing",
+      "installed",
+      "failed",
+      "expired",
+      "cancelled",
+    ]),
+    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+    installed_revision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    replaced_revision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable(),
+    reason: z.string().max(500).optional(),
+  });
+export const SkillInstallReview: z.ZodType<SkillInstallReview> = z.object({
+  review_id: z.string().min(1).max(128),
+  name: z.string().min(1),
+  version: z.string(),
+  revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  verification: z.enum([
+    "matched",
+    "no_registry_hash",
+    "mismatch",
+    "unavailable",
+  ]),
+  verified: z.boolean(),
+  suggested_category: z
+    .enum([
+      "tools",
+      "business",
+      "development",
+      "testing_security",
+      "data_ai",
+      "devops",
+      "documentation",
+      "content_media",
+      "research",
+      "lifestyle",
+      "databases",
+      "blockchain",
+      "uncategorised",
+    ])
+    .nullable(),
+  replaces_existing: z.boolean(),
+  has_local_changes_to_replace: z.boolean(),
+  expires_at: z.string().datetime({ offset: true }),
+});
+export const SkillCopyRequest: z.ZodType<SkillCopyRequest> = z.object({
   new_id: z
     .string()
     .max(64)
     .regex(/^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$/),
+  category: SkillCategory.optional(),
+});
+export const SkillCategoryUpdateRequest: z.ZodType<SkillCategoryUpdateRequest> =
+  z.object({ category: SkillCategory });
+export const SkillTrustApprovalRequest: z.ZodType<SkillTrustApprovalRequest> =
+  z.object({ revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/) });
+export const SkillTrustApproval: z.ZodType<SkillTrustApproval> = z.object({
+  key: z.string().min(1),
+  revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  approved_by: z.string().min(1),
+  approved_at: z.string().datetime({ offset: true }),
 });
 export const ActivityEvent: z.ZodType<ActivityEvent> = z
   .object({
@@ -6820,6 +7691,7 @@ export const McpServer = z
     env_file: z.string().optional(),
     env_keys: z.array(z.string()).optional(),
     header_names: z.array(z.string()).optional(),
+    missing_secrets: z.array(z.string()).optional(),
   })
   .passthrough();
 export const McpServerCreate = z.object({
@@ -6935,28 +7807,96 @@ export const ScheduleRunResult = z.object({
   session_id: z.string().optional(),
   error: z.string().optional(),
 });
-export const Notification: z.ZodType<Notification> = z.object({
-  id: z.string(),
-  type: z.enum([
-    "schedule_failed",
-    "knowledge_drift",
-    "goal_paused",
-    "stop_notice",
-  ]),
-  title: z.string().min(1),
-  body: z.string().optional(),
-  severity: z.enum(["info", "warning", "error"]),
-  read: z.boolean(),
-  created_at_ms: z.number().int(),
-  updated_at_ms: z.number().int().optional(),
-  schedule_id: z.string().optional(),
-  session_id: z.string().optional(),
-  agent_id: z.string().optional(),
-});
+export const NotificationKind = z.enum([
+  "approval_requested",
+  "question_asked",
+  "goal_paused",
+  "task_started",
+  "task_finished",
+  "task_failed",
+  "schedule_finished",
+  "schedule_failed",
+  "goal_reached",
+  "goal_given_up",
+  "provider_unreachable",
+  "provider_error",
+  "provider_quota_exhausted",
+  "provider_rate_limited",
+  "provider_connections_failing",
+  "connection_restored",
+  "resources_low",
+  "concurrency_reduced",
+  "knowledge_drift",
+  "stop_notice",
+]);
+export const FailureReason = z.enum([
+  "dns_failure",
+  "connection_refused",
+  "network_unreachable",
+  "tls_failure",
+  "timed_out",
+  "connection_dropped",
+  "http_status",
+  "invalid_response",
+  "unknown",
+]);
 export const NotificationList: z.ZodType<NotificationList> = z.object({
-  notifications: z.array(Notification),
-  unread_count: z.number().int(),
-});
+  items: z.array(
+    z.lazy(() => Notification)
+  ),
+  unread_count: z.number().int().gte(0),
+  revision: z.number().int().gte(0),
+}).strict();
+export const NotificationPreferences: z.ZodType<NotificationPreferences> =
+  z.object({
+    revision: z.number().int().gte(0),
+    load_state: z.enum(["ok", "defaults", "unreadable"]),
+    catalogue: z.array(
+      z.object({
+        kind: NotificationKind,
+        category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
+        workspace_overridable: z.boolean(),
+        default_notify: z.boolean(),
+        default_popup: z.boolean(),
+        notify_locked: z.boolean(),
+        popup_locked: z.boolean(),
+      })
+    ),
+    global: z.record(z.object({ notify: z.boolean(), popup: z.boolean() })),
+    workspaces: z.record(
+      z.record(
+        z.object({
+          notify: z.enum(["inherit", "on", "off"]),
+          popup: z.enum(["inherit", "on", "off"]),
+        })
+      )
+    ),
+  }).strict();
+export const NotificationPreferencesUpdate = z.object({
+  base_revision: z.number().int().gte(0),
+  replace_unreadable: z.boolean().optional().default(false),
+  global: z
+    .record(z.object({ notify: z.boolean(), popup: z.boolean() }).partial())
+    .optional(),
+  workspaces: z
+    .record(
+      z.record(
+        z
+          .object({
+            notify: z.enum(["inherit", "on", "off"]),
+            popup: z.enum(["inherit", "on", "off"]),
+          })
+          .partial()
+      )
+    )
+    .optional(),
+}).strict();
+export const NotificationPreferencesConflict: z.ZodType<NotificationPreferencesConflict> =
+  z.object({
+    error: z.string().min(1),
+    code: z.enum(["preferences_changed", "preferences_unreadable"]),
+    current: NotificationPreferences.optional(),
+  }).strict();
 export const WorkspaceDelegationEdge: z.ZodType<WorkspaceDelegationEdge> =
   z.object({
     from_agent: z.string().min(1),
@@ -8652,6 +9592,11 @@ export const AgentToolPermission: z.ZodType<AgentToolPermission> = z.object({
   override: z.enum(["allow", "ask", "deny"]).nullable(),
   description: z.string().max(40).optional(),
 });
+export const AgentSkillPermission: z.ZodType<AgentSkillPermission> = z.object({
+  skill: z.string().min(1),
+  effective: z.enum(["allow", "ask", "deny"]),
+  override: z.enum(["allow", "ask", "deny"]).nullable(),
+});
 export const AgentModelChainEntry: z.ZodType<AgentModelChainEntry> = z.object({
   position: z.string().regex(/^(primary|fallback_[1-9][0-9]*)$/),
   model: z.string(),
@@ -8686,6 +9631,7 @@ export const AgentDetail: z.ZodType<AgentDetail> = z.object({
   skills: z.array(z.string()).optional(),
   stale_skill_grants: z.array(z.string()).optional(),
   tool_permissions: z.array(AgentToolPermission).optional(),
+  skill_permissions: z.array(AgentSkillPermission).optional(),
   stored_overrides: z.record(z.enum(["allow", "ask", "deny"])).optional(),
   connectors: z.array(AgentMCPBinding).optional(),
   soul: z.string().optional(),
@@ -8734,7 +9680,6 @@ export const AgentSession = z
     updated_at: z.string().datetime({ offset: true }),
   })
   .passthrough();
-export const ToolPolicy = z.enum(["allow", "ask", "deny"]);
 export const RateLimitConfig = z
   .object({
     enabled: z.boolean(),
@@ -8749,7 +9694,6 @@ export const PerformanceReloadFailedDetails: z.ZodType<PerformanceReloadFailedDe
     changed_fields: z.array(
       z.enum([
         "max_parallel_agents",
-        "tools_on_demand",
         "goal_max_rounds",
         "goal_reminder_quiet_seconds",
         "goal_stalled_checkin_enabled",
@@ -8788,9 +9732,14 @@ export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
     .object({
       staging_id: z.string(),
       removed_with_work: z.array(PackageImportRemovedAgent).optional(),
-      leftovers: z.array(z.string()).optional(),
+      leftovers: z.array(z.string()).max(50).optional(),
+      leftover_count: z.number().int().gte(0).optional(),
       failed_step: z.string().optional(),
       agent_id: z.string().optional(),
+      removed_items: z.array(PackageItemRow).optional(),
+      failed_ref: z.string().optional(),
+      reason: z.string().optional(),
+      deferred: z.boolean().optional(),
     })
     .passthrough();
 export const OnboardingStatusResponse = z
@@ -12798,84 +13747,6 @@ The loader is the one the Library listing uses (include_views on GET .../entries
     ],
   },
   {
-    method: "get",
-    path: "/library/:workspace_id/office-pdf",
-    alias: "getLibraryOfficePdf",
-    description: `Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library&#x27;s PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace&#x27;s work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file&#x27;s content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
-`,
-    requestFormat: "json",
-    parameters: [
-      {
-        name: "workspace_id",
-        type: "Path",
-        schema: z.string(),
-      },
-      {
-        name: "path",
-        type: "Query",
-        schema: z.string(),
-      },
-    ],
-    response: z.void(),
-    errors: [
-      {
-        status: 400,
-        description: `Bad request — missing or invalid field.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 403,
-        description: `Insufficient permissions or CSRF validation failed.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 404,
-        description: `Resource not found.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 413,
-        description: `office_preview_too_large: the file is larger than the 50 MiB preview input limit.
-`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 415,
-        description: `office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected).
-`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 422,
-        description: `office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output.
-`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 500,
-        description: `Internal server error.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 503,
-        description: `office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names &quot;omnipus office register&quot;.
-`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 504,
-        description: `office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit.
-`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
     method: "post",
     path: "/library/:workspace_id/rename",
     alias: "renameLibraryEntry",
@@ -13486,7 +14357,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "get",
     path: "/mcp-servers",
     alias: "listMcpServers",
-    description: `Returns all configured MCP servers and their connection status.`,
+    description: `Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).`,
     requestFormat: "json",
     response: z.array(McpServer),
     errors: [
@@ -13747,8 +14618,71 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
   },
   {
     method: "get",
+    path: "/notification-preferences",
+    alias: "getNotificationPreferences",
+    description: `The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+`,
+    requestFormat: "json",
+    response: NotificationPreferences,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "patch",
+    path: "/notification-preferences",
+    alias: "updateNotificationPreferences",
+    description: `Field-level partial update guarded by &#x60;base_revision&#x60; (notifications spec §9.2). Any 400 rejects the whole update.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: NotificationPreferencesUpdate,
+      },
+    ],
+    response: NotificationPreferences,
+    errors: [
+      {
+        status: 400,
+        description: `The update was rejected and nothing was written. &#x60;code&#x60; is one of &#x60;unknown_notification_kind&#x60;, &#x60;notification_switch_locked&#x60;, &#x60;system_wide_kind_global_only&#x60; or &#x60;unknown_workspace&#x60;. &#x60;unknown_notification_kind&#x60; also answers a kind that is absent from this server&#x27;s catalogue (the one GET returns), even when the NotificationKind enum lists it.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `&#x60;preferences_changed&#x60; (stale &#x60;base_revision&#x60;; &#x60;current&#x60; carries the current preferences) or &#x60;preferences_unreadable&#x60; (the stored file could not be read and &#x60;replace_unreadable&#x60; was not true). Nothing was written.
+`,
+        schema: NotificationPreferencesConflict,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
     path: "/notifications",
     alias: "listNotifications",
+    description: `A snapshot of the caller&#x27;s notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
+`,
     requestFormat: "json",
     response: NotificationList,
     errors: [
@@ -13765,9 +14699,33 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
   },
   {
-    method: "post",
-    path: "/notifications/:id/read",
-    alias: "markNotificationRead",
+    method: "delete",
+    path: "/notifications",
+    alias: "clearNotifications",
+    description: `Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one &#x60;notification_cleared&#x60; frame with all its ids (notifications spec §7.2, §7.3). 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is removed and nothing is pushed.
+`,
+    requestFormat: "json",
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the notification file could not be written; nothing was removed or pushed.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/notifications/:id",
+    alias: "deleteNotification",
+    description: `Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as &#x60;notification_deleted&#x60; (notifications spec §7.2, §7.3).
+`,
     requestFormat: "json",
     parameters: [
       {
@@ -13788,18 +14746,66 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Resource not found.`,
         schema: ErrorResponse,
       },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the removal could not be written; nothing was removed or pushed.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/notifications/:id/read",
+    alias: "markNotificationRead",
+    description: `The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is marked read and nothing is pushed.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the read state could not be written; nothing was marked read or pushed.
+`,
+        schema: ErrorResponse,
+      },
     ],
   },
   {
     method: "post",
     path: "/notifications/read-all",
     alias: "markAllNotificationsRead",
+    description: `Each change is pushed to every connection of the caller (FR-007). 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is marked read and nothing is pushed.
+`,
     requestFormat: "json",
     response: z.void(),
     errors: [
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the notification file could not be written; nothing was marked read or pushed.
+`,
         schema: ErrorResponse,
       },
     ],
@@ -13891,10 +14897,41 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
   },
   {
+    method: "get",
+    path: "/packages/catalog",
+    alias: "getPackageCatalog",
+    description: `Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    response: PackageCatalog,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only GET).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+    description: `Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over the bundle size limit (details.limit_bytes) is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review&#x27;s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
 `,
     requestFormat: "json",
     parameters: [
@@ -13908,7 +14945,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).`,
+        description: `The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots).`,
         schema: ErrorResponse,
       },
       {
@@ -13928,7 +14965,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).`,
+        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over the bundle size limit (export_too_large, details.limit_bytes).`,
         schema: ErrorResponse,
       },
       {
@@ -13941,13 +14978,18 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Developer bypass mode is on.`,
         schema: ErrorResponse,
       },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
+        schema: ErrorResponse,
+      },
     ],
   },
   {
     method: "post",
     path: "/packages/export/plan",
     alias: "createPackageExportPlan",
-    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
 `,
     requestFormat: "json",
     parameters: [
@@ -13961,7 +15003,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
+        description: `The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property.`,
         schema: ErrorResponse,
       },
       {
@@ -13992,6 +15034,11 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 503,
         description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
         schema: ErrorResponse,
       },
     ],
@@ -14035,10 +15082,68 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
   },
   {
+    method: "get",
+    path: "/packages/export/plan/:plan_id/file",
+    alias: "downloadPackageExport",
+    description: `Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "plan_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `An item of the review was removed (agent_not_found and the kind&#x27;s not-found codes).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only GET).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The review is unknown, malformed or expired, or the selection changed since the review (plan_stale; base r5 K27).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `An item cannot be exported (the export&#x27;s 422 codes) or the bundle would be too large (export_too_large).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The audit entry could not be written (audit_failed); no bytes were sent.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/packages/import",
     alias: "uploadPackage",
-    description: `Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+    description: `Copies the whole body (at most the upload limit) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
 `,
     requestFormat: "binary",
     parameters: [
@@ -14062,12 +15167,60 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 413,
-        description: `Body over 64 MiB, or a decoded size limit was passed (package_too_large, details.limit).`,
+        description: `Body over the upload limit, or a decoded size limit was passed (package_too_large, details.limit).`,
         schema: ErrorResponse,
       },
       {
         status: 422,
         description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/packages/import/:staging_id",
+    alias: "getPackageImport",
+    description: `Returns the state of one import from its journal (I33), so a reload or a lost answer can show the result and whether &quot;Undo this import&quot; is still offered (undo_until, 7 days after the import, founder Q139). Never sends or repeats an apply. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportState,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Unknown upload or import (staging_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (GET and DELETE on this path).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
         schema: ErrorResponse,
       },
       {
@@ -14105,7 +15258,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 405,
-        description: `Method not allowed (only DELETE on this path; POST on /apply).`,
+        description: `Method not allowed (GET and DELETE on this path; POST on /apply).`,
         schema: ErrorResponse,
       },
       {
@@ -14129,7 +15282,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
 `,
     requestFormat: "json",
     parameters: [
@@ -14178,7 +15331,164 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
+        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/packages/import/:staging_id/preview",
+    alias: "replanPackageImport",
+    description: `Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item&#x27;s action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: PackageImportPlanRequest,
+      },
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportPreview,
+    errors: [
+      {
+        status: 400,
+        description: `The body is not valid (mode or decisions).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Staging unknown, expired or used (staging_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only POST).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The upload is being received, applied or kept for clean-up (staging_busy).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `JSON body over 1 MiB.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/packages/import/:staging_id/undo",
+    alias: "undoPackageImport",
+    description: `Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. No password is asked (founder, 4 Dec 2026). Each Undo outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7 days after the import (founder Q139); after that the import is unknown here (404).
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportUndoResult,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `The import is unknown, or older than 7 days (import_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only POST).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start. A 500 without import_rollback_incomplete means nothing was changed; Undo can be pressed again.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/packages/imports",
+    alias: "listPackageImports",
+    description: `Lists the imports still inside the 7 days &quot;Undo this import&quot; is offered (founder Q139), newest first, read from their journals (CA ruling 3 Dec 2026, wireframe Q2), so the Import page can find a finished import and offer Undo from a new tab or another browser. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    response: PackageImportList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (GET only).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
         schema: ErrorResponse,
       },
       {
@@ -16010,6 +17320,73 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
   },
   {
     method: "get",
+    path: "/security/permissions",
+    alias: "getPermissionSettings",
+    description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
+`,
+    requestFormat: "json",
+    response: PermissionSettings,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "patch",
+    path: "/security/permissions",
+    alias: "patchPermissionSettings",
+    description: `Skills &amp; Tools spec C-2. Changes only the keys the request names, under the config write lock: read stored config, change the named keys, write atomically, reload agents. A key the request does not name is never written. The whole request is validated before anything is written; one bad key → 400 naming the first bad key, nothing saved. A request whose values equal the stored values is valid: 200, nothing written, no audit entry, running agents reloaded again (this is how &quot;Retry applying&quot; works, C-16). One audit entry per changed key. A changed tool or skill permission ends that tool&#x27;s or skill&#x27;s running timed allowances for every agent (C-26 point 7).
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: PermissionSettingsPatch,
+      },
+    ],
+    response: PermissionSettings,
+    errors: [
+      {
+        status: 400,
+        description: `Nothing stored. Texts include &quot;Nothing to change.&quot; (no key named), a null member or value (naming the key), &quot;&#x60;&lt;key&gt;&#x60; is not a known skill.&quot;, &quot;&#x60;&lt;key&gt;&#x60; is listed twice.&quot;, &quot;Use allow, ask or deny.&quot; (skill_trust), &quot;&#x60;&lt;tool&gt;&#x60; has no permission of its own.&quot; (ToolSearch, Skill), a locked level, allow for an always-ask tool, and today&#x27;s tool-key validation errors.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Nothing was stored (the atomic write did not happen): &quot;Not saved: the settings file could not be written.&quot;
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Stored, not applied to running agents. The error field is exactly &quot;The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus.&quot;
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
     path: "/security/prompt-guard",
     alias: "getPromptGuard",
     description: `Returns the current prompt injection detection strictness level. Default is &quot;medium&quot;. Requires restart is always false (hot-reloaded).
@@ -16262,106 +17639,6 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       {
         status: 500,
         description: `Internal server error.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "get",
-    path: "/security/skill-trust",
-    alias: "getSkillTrust",
-    description: `Returns the current skill trust level from sandbox.skill_trust. Default is &quot;warn_unverified&quot; when not set.
-`,
-    requestFormat: "json",
-    response: SkillTrustResponse,
-    errors: [
-      {
-        status: 401,
-        description: `Missing or invalid bearer token.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "put",
-    path: "/security/skill-trust",
-    alias: "updateSkillTrust",
-    description: `Persists the new skill trust level to config.sandbox.skill_trust. Only the three canonical values are accepted (case-sensitive). Changes are audit-logged.
-`,
-    requestFormat: "json",
-    parameters: [
-      {
-        name: "body",
-        type: "Body",
-        schema: SkillTrustUpdateRequest,
-      },
-    ],
-    response: SkillTrustUpdateResponse,
-    errors: [
-      {
-        status: 400,
-        description: `Invalid trust level value.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 503,
-        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "get",
-    path: "/security/tool-policies",
-    alias: "getGlobalToolPolicies",
-    description: `Returns the current global tool policy configuration from sandbox.tool_policies and sandbox.default_tool_policy.
-`,
-    requestFormat: "json",
-    response: GlobalToolPolicies,
-    errors: [
-      {
-        status: 401,
-        description: `Missing or invalid bearer token.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "put",
-    path: "/security/tool-policies",
-    alias: "updateGlobalToolPolicies",
-    description: `Persists new global tool policies to config.json under the sandbox key and waits until the running-agent reload has finished. Changes are audit-logged (SEC-15). HTTP 200 means the policies were saved and the reload completed and was confirmed, so running agents are enforcing the saved policies. A reload that fails, or that does not confirm, does not roll the save back and is not HTTP 200: the response is 503 with ErrorResponse. This operation is not the dev_mode_bypass guard.
-`,
-    requestFormat: "json",
-    parameters: [
-      {
-        name: "body",
-        type: "Body",
-        schema: GlobalToolPolicies,
-      },
-    ],
-    response: GlobalToolPolicies,
-    errors: [
-      {
-        status: 400,
-        description: `Invalid policy values. Also refused, nothing saved: storing allow for an always-ask tool — &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot; (channels spec FR-037, T-10 row 15).
-`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 503,
-        description: `The policies were saved and were not rolled back, but they could not be applied to running agents because the reload failed or did not confirm. Retrying the same update, or restarting Omnipus, is the recovery. This 503 is not 503BypassActive and does not mean dev_mode_bypass refused the write. The error field is exactly &quot;The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus.&quot; No other field is required. The response must not say the write was undone.
-`,
         schema: ErrorResponse,
       },
     ],
@@ -17169,6 +18446,50 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     ],
   },
   {
+    method: "put",
+    path: "/skills/:name/category",
+    alias: "setSkillCategory",
+    description: `Skills &amp; Tools spec C-21. Allowed only while the stored category is uncategorised; after that no edit exists.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: SkillCategoryUpdateRequest,
+      },
+      {
+        name: "name",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: Skill,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The category is already set: &quot;The category is set at install and cannot be changed.&quot;
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/skills/:name/copy",
     alias: "copySkill",
@@ -17179,12 +18500,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       {
         name: "body",
         type: "Body",
-        schema: z.object({
-          new_id: z
-            .string()
-            .max(64)
-            .regex(/^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$/),
-        }),
+        schema: SkillCopyRequest,
       },
       {
         name: "name",
@@ -17223,9 +18539,54 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
   },
   {
     method: "post",
+    path: "/skills/:name/trust-approval",
+    alias: "approveSkillVersion",
+    description: `Skills &amp; Tools spec C-24. More actions → &quot;Approve this version&quot;. A person&#x27;s action only: no agent tool reaches this endpoint. Stores a trust approval of the revision the screen showed, in the protected system area; audited as skill.trust_approved.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: SkillTrustApprovalRequest,
+      },
+      {
+        name: "name",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: SkillTrustApproval,
+    errors: [
+      {
+        status: 400,
+        description: `Malformed body, or the skill is verified: &quot;This skill is verified; it needs no approval.&quot;
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The current revision differs from the one sent: &quot;This skill changed since the page loaded. Review it again.&quot;
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
     path: "/skills/install",
     alias: "installSkill",
-    description: `Installs a skill by its slug from the ClawHub registry. The slug is the identifier returned in a SkillSearchResult. An optional version pins the installed version; when omitted the latest version is installed.
+    description: `Installs a skill by its slug from the ClawHub registry. The slug is the identifier returned in a SkillSearchResult. An optional version pins the installed version; when omitted the latest version is installed. Skills &amp; Tools spec C-3, C-13: with review_id the server publishes exactly the staged folder of that review, idempotently per review. An unverified skill needs a review while skill trust is ask (409 without one) and is refused (403) while trust is deny; trust is re-checked at publish.
 `,
     requestFormat: "json",
     parameters: [
@@ -17248,13 +18609,25 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
         schema: ErrorResponse,
       },
       {
+        status: 403,
+        description: `C-3: skill trust is deny and the skill is unverified: &quot;This skill is unverified, and unverified skills are set to Deny in Skills &amp; Tools. Nothing was installed.&quot;
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 404,
         description: `Resource not found.`,
         schema: ErrorResponse,
       },
       {
         status: 409,
-        description: `Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller&#x27;s expected revision and the skill changed since it was read).
+        description: `Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller&#x27;s expected revision and the skill changed since it was read). Skills &amp; Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder&#x27;s revision differs from the reviewed one (&quot;The skill changed after review. Review it again.&quot;); the review already failed or was cancelled (the same terminal answer again); the request names a different slug or owner_handle than the review staged (the same &quot;The skill changed after review. Review it again.&quot;). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog; the screen sends the owner_handle of the picked search result.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 410,
+        description: `C-13: the review expired: &quot;This review expired. Open the skill again to review it.&quot;
 `,
         schema: ErrorResponse,
       },
@@ -17266,7 +18639,122 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 502,
-        description: `Bad gateway — an upstream dependency (e.g. a skill registry) is unreachable or returned an error.`,
+        description: `SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/skills/install/review",
+    alias: "reviewSkillInstall",
+    description: `Skills &amp; Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400. Before answering 200 the review runs the same checks Install runs on the staged folder (path rules, a valid SKILL.md, sizes, secret check), so Install is never offered for a package it would refuse.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.union([z.unknown(), z.unknown()]),
+      },
+    ],
+    response: SkillInstallReview,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request, or the staged package fails the install checks: code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no review is recorded.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The skill is blocked by registry moderation: &quot;skill &quot;&lt;slug&gt;&quot; is blocked by registry moderation&quot;. Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog. Nothing was staged.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `The download does not match the catalog checksum: &quot;The downloaded skill does not match the catalog&#x27;s checksum. Nothing was installed.&quot;
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 502,
+        description: `SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/skills/install/review/:review_id",
+    alias: "getSkillInstallReviewStatus",
+    description: `Skills &amp; Tools spec C-13. The review id is also the install operation&#x27;s id. The screen reads this after a lost Install answer. A terminal state is kept 15 minutes, then the record is removed.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "review_id",
+        type: "Path",
+        schema: z.string().min(1).max(128),
+      },
+    ],
+    response: SkillInstallReviewStatus,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/skills/install/review/:review_id",
+    alias: "discardSkillInstallReview",
+    description: `Skills &amp; Tools spec C-13. Discards the staged folder (&quot;Nothing was installed.&quot; is then true). Unknown or expired id → 404.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "review_id",
+        type: "Path",
+        schema: z.string().min(1).max(128),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
         schema: ErrorResponse,
       },
     ],
@@ -18104,7 +19592,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     method: "post",
     path: "/tool-approvals/:approval_id",
     alias: "postToolApproval",
-    description: `Approve, deny, or cancel a pending tool call approval. For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038, T-10 row 15) the action allow (approve and record a grant) is refused with 400 &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot; and nothing is recorded; only allow_once, deny and cancel are accepted, and no approval of such a tool is ever remembered. Every other tool is unchanged.
+    description: `Answer a pending tool call approval (Skills &amp; Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card&#x27;s offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038) allow_for is refused with 400 (today&#x27;s text) before the offered-actions rule and nothing is recorded; no approval of such a tool is ever remembered. An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config) never offers allow_for; answering allow_for gets 409 and nothing is stored.
 `,
     requestFormat: "json",
     parameters: [
@@ -18123,7 +19611,7 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
     errors: [
       {
         status: 400,
-        description: `Malformed body or unknown action, or action allow for an always-ask tool (&quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot;; nothing recorded).
+        description: `Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → &quot;This choice is no longer offered. Choose Approve Once or a time limit.&quot;; allow_for or approve_version_allow_for without duration or with another value → &quot;Choose 1 hour, 3 hours or 1 day.&quot;; duration with any other action → &quot;A time limit applies only to Allow for.&quot;; allow_for for an always-ask tool → &quot;set_channel_outbound always asks for approval; it can be set to ask or deny, not allow&quot;.
 `,
         schema: ErrorResponse,
       },
@@ -18134,12 +19622,25 @@ It exposes nothing new: post-ADR-062 reading is open, so an agent can already re
       },
       {
         status: 404,
-        description: `Approval ID not found.`,
+        description: `Approval ID not found; also an approval already answered or timed out (&quot;approval … not found&quot;). Nothing happens twice.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Nothing stored. The action is not in the card&#x27;s offered_actions (including allow_for for an exact-action tool): &quot;This choice is not available for this request.&quot; The re-check before any effect failed (C-24): &quot;The skill changed after this request.&quot; or &quot;This skill is now set to Deny.&quot;; the waiting call is refused with the same reason.
+`,
         schema: ErrorResponse,
       },
       {
         status: 410,
         description: `Approval already resolved (FR-018).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The trust approval could not be stored (C-24 step 1): &quot;Could not save the approval. Nothing was changed.&quot; The card stays open for another answer until the approval times out.
+`,
         schema: ErrorResponse,
       },
     ],
@@ -20148,13 +21649,14 @@ export function createApiClient(baseUrl: string, options?: ZodiosOptions) {
 // Do not edit directly — re-run: node scripts/_gen-asyncapi-types.mjs
 // These extend the REST schemas above with all WS frame types.
 
-export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
+export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
 
 export const HistoryEntryOrigin = z
   .object({
     position: z.string().min(47).max(47).regex(/^hp1_[A-Za-z0-9_-]{43}$/),
     entry_id: z.string().min(1).optional(),
     turn_id: z.string().min(1).optional(),
+    timestamp: z.string().optional(),
   })
   .strict();
 
@@ -20187,8 +21689,8 @@ export const RoomRef = z
 
 export const WorkflowStart = z
   .object({
-    workflow: z.enum(["W1", "W18"]),
-    target_workspace_id: z.string().min(1).max(128),
+    workflow: z.enum(["W1", "W5", "W18"]),
+    target_workspace_id: z.string().min(1).max(128).optional(),
   })
   .strict();
 
@@ -20308,7 +21810,7 @@ export const MediaPreview = z
     first_page: z.number().int().min(1),
     last_page: z.number().int().min(1),
     outcome: z.enum(["complete", "partial", "unavailable"]),
-    unavailable_reason: z.enum(["renderer_missing", "renderer_damaged", "renderer_failed", "storage_failed"]).optional(),
+    unavailable_reason: z.enum(["renderer_missing", "renderer_damaged", "renderer_failed", "storage_failed", "browser_missing", "platform_unsupported"]).optional(),
   })
   .strict();
 
@@ -20691,6 +22193,16 @@ export const HistoryResultPreview = z
   })
   .strict();
 
+export const BashSessionResult = z
+  .object({
+    sessionId: z.string().min(1),
+    status: z.string().min(1),
+    exitCode: z.number().int().optional(),
+    output: z.string().optional(),
+    startedAt: z.number().int().min(1).optional(),
+  })
+  .strict();
+
 export const DelegationFailure = z
   .object({
     error: z.literal("delegation_denied"),
@@ -20910,8 +22422,9 @@ export const ReplayErrorFrame = z
     entry_id: z.string(),
     timestamp: z.string(),
     kind: z.enum(["rate_limit", "error"]),
-    message: z.string().min(1).max(4096),
+    message: z.string().min(1),
     agent_id: z.string().optional(),
+    seq: z.number().int().min(1).optional(),
     payload: z
     .object({
       llm_error: LLMErrorReplay,
@@ -21085,6 +22598,17 @@ export const CommandSegmentInfo = z
   })
   .strict();
 
+export const ToolApprovalSkill = z
+  .object({
+    key: z.string().min(1),
+    name: z.string().min(1),
+    display_name: z.string(),
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    unverified: z.boolean(),
+    open_checks: z.array(z.enum(["permission", "trust"])).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+  })
+  .strict();
+
 export const ToolApprovalRequiredFrame = z
   .object({
     root_session_id: z.string().min(1).max(255).optional(),
@@ -21102,6 +22626,9 @@ export const ToolApprovalRequiredFrame = z
     expires_in_ms: z.number().int().min(0).max(86400000),
     workspace_id: z.string().min(1).max(128).optional(),
     segments: z.array(CommandSegmentInfo).optional(),
+    offered_actions: z.array(z.enum(["allow_once", "allow_for", "deny", "cancel", "approve_version", "approve_version_allow_for"])).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    allow_durations: z.array(z.enum(["1h", "3h", "1d"])).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    skill: ToolApprovalSkill.optional(),
   })
   .strict();
 
@@ -21195,6 +22722,9 @@ export const SessionStatePendingApproval = z
     agent_id: z.string().min(1),
     expires_in_ms: z.number().int().min(0).max(86400000),
     workspace_id: z.string().min(1).max(128).optional(),
+    offered_actions: z.array(z.enum(["allow_once", "allow_for", "deny", "cancel", "approve_version", "approve_version_allow_for"])).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    allow_durations: z.array(z.enum(["1h", "3h", "1d"])).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    skill: ToolApprovalSkill.optional(),
   })
   .strict();
 
@@ -21359,19 +22889,83 @@ export const WhatsAppPairingSubscribeFrame = z
   })
   .strict();
 
-export const NotificationFrame = z
+export const NotificationTargetBase = z
   .object({
-    type: z.literal("notification"),
+    screen: z.enum(["chat", "task", "plan", "agent", "providers_settings", "performance_settings", "knowledge_base"]),
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    task_id: z.string().min(1).optional(),
+    run_id: z.string().min(1).optional(),
+    plan_id: z.string().min(1).optional(),
+    agent_id: z.string().min(1).optional(),
+    root_path: z.string().min(1).optional(),
+    collection_id: z.string().min(1).optional(),
+    provider_id: z.string().min(1).optional(),
+  })
+  .strict();
+
+export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["screen"] === undefined || ["chat"].includes(v["screen"])) && v["session_id"] !== undefined) || ((v["screen"] === undefined || ["task"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["task_id"] !== undefined) || ((v["screen"] === undefined || ["plan"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["plan_id"] !== undefined) || ((v["screen"] === undefined || ["agent"].includes(v["screen"])) && v["agent_id"] !== undefined) || ((v["screen"] === undefined || ["providers_settings","performance_settings"].includes(v["screen"]))) || ((v["screen"] === undefined || ["knowledge_base"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["root_path"] !== undefined && v["collection_id"] !== undefined), {
+  message: "does not satisfy the schema's anyOf constraint",
+});
+
+export const Notification = z
+  .object({
     id: z.string().min(1),
-    notification_type: z.enum(["schedule_failed", "knowledge_drift", "goal_paused", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift", "stop_notice"]),
+    category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
+    severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),
     body: z.string().optional(),
-    severity: z.enum(["info", "warning", "error"]),
     read: z.boolean(),
+    resolved_at_ms: z.number().int().optional(),
     created_at_ms: z.number().int(),
-    schedule_id: z.string().optional(),
-    session_id: z.string().optional(),
+    updated_at_ms: z.number().int().optional(),
+    revision: z.number().int().min(0),
+    workspace_id: z.string().optional(),
+    target: NotificationTarget,
+    provider_id: z.string().optional(),
+    provider: z.string().optional(),
+    affected_chat_count: z.number().int().min(0).optional(),
+    causes: z.array(z
+    .object({
+      provider: z.string(),
+      reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]),
+    })
+    .strict()).max(10).optional(),
+    causes_omitted: z.number().int().min(0).optional(),
     agent_id: z.string().optional(),
+  })
+  .strict();
+
+export const NotificationCreatedFrame = z
+  .object({
+    type: z.literal("notification_created"),
+    notification: Notification,
+    popup: z.boolean(),
+  })
+  .strict();
+
+export const NotificationChangedFrame = z
+  .object({
+    type: z.literal("notification_changed"),
+    change: z.enum(["updated", "read", "resolved"]),
+    notification: Notification,
+  })
+  .strict();
+
+export const NotificationDeletedFrame = z
+  .object({
+    type: z.literal("notification_deleted"),
+    id: z.string().min(1),
+    revision: z.number().int().min(0),
+  })
+  .strict();
+
+export const NotificationClearedFrame = z
+  .object({
+    type: z.literal("notification_cleared"),
+    cleared_ids: z.array(z.string().min(1)).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    revision: z.number().int().min(0),
   })
   .strict();
 
@@ -22061,7 +23655,10 @@ export const WsFrame = z.discriminatedUnion("type", [
   DevicePairingRequestFrame,
   WhatsAppPairingFrame,
   WhatsAppPairingSubscribeFrame,
-  NotificationFrame,
+  NotificationCreatedFrame,
+  NotificationChangedFrame,
+  NotificationDeletedFrame,
+  NotificationClearedFrame,
   BrowserAttachFrame,
   BrowserInputFrame,
   BrowserControlFrame,

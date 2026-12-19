@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -334,10 +335,7 @@ func (nal *newAgentLoop) initializeSecurity() {
 	// both — the more specific exact-IP entry takes O(1) precedence in
 	// CheckIP's lookup map.
 	if nal.cfg.Sandbox.SSRF.Enabled {
-		merged := make([]string, 0,
-			len(nal.cfg.Sandbox.SSRF.AllowInternal)+len(nal.cfg.Sandbox.EgressAllowCIDRs))
-		merged = append(merged, nal.cfg.Sandbox.SSRF.AllowInternal...)
-		merged = append(merged, nal.cfg.Sandbox.EgressAllowCIDRs...)
+		merged := slices.Concat(nal.cfg.Sandbox.SSRF.AllowInternal, nal.cfg.Sandbox.EgressAllowCIDRs)
 		nal.al.ssrfChecker = security.NewSSRFChecker(merged)
 		logger.InfoCF("agent", "SSRF protection enabled",
 			map[string]any{
@@ -386,6 +384,9 @@ func (nal *newAgentLoop) initializeRuntime() (*AgentLoop, error) {
 	// by the gateway's tool-approval REST path and the delegate tool's
 	// async/await paths. Always non-nil.
 	nal.al.approvalGrants = security.NewApprovalGrantStore()
+	// Skills & Tools C-26: skill decisions made outside a session (file
+	// authority, Full injection) read this loop's skill allowances.
+	tools.SetSkillAllowanceStore(nal.al.approvalGrants)
 	// Review finding #8(a) (LOW, 2026-09-23 security fix lane): wire the
 	// audit logger in AT CONSTRUCTION, not only on the first bash call
 	// (pkg/tools/shell_permission_mode.go::enforceShellPermissionMode also
@@ -407,6 +408,16 @@ func (nal *newAgentLoop) initializeRuntime() (*AgentLoop, error) {
 	// built over it. Constructed before wireExecToolDeps below, which
 	// injects the gate into every agent's bash tool.
 	nal.al.sessionModes = NewSessionModeStore()
+	// #1604 Q2: a chat's stored Auto-approve OFF is back before any turn runs.
+	// Failing boot is the safe direction: serving on would silently let the
+	// global default (possibly ON) decide for chats the person set OFF.
+	if err := nal.al.restorePersistedAutoApproveOff(); err != nil {
+		if relErr := releaseSharedSessionStore(nal.sharedStore); relErr != nil {
+			logger.ErrorCF("agent", "Failed to close shared session store",
+				map[string]any{"error": relErr.Error()})
+		}
+		return nil, err
+	}
 	nal.al.shellGate = &ShellPermissionGate{Loop: nal.al}
 
 	// Process-wide AsyncNotifier (async-notifier-spec.md): the reusable

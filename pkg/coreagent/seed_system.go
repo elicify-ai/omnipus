@@ -90,11 +90,9 @@ func systemAgentSeed(id CoreAgentID) map[string]config.ToolPolicy {
 			// search-only) tool at all — seeded here as real data rather than
 			// the retired compositor.go hardcoded force-allow.
 			"ToolSearch": allow,
-			// Structural floor (ADR-072 D1, mirroring the ToolSearch
-			// structural floor immediately above): every agent needs the
-			// Skill tool to load ANY skill's content at all — the "# Skills"
-			// menu advertises skills but nothing else can ever load one.
-			"Skill": allow,
+			// The Skill tool (ADR-072 D1) has no per-agent value (Skills &
+			// Tools C-21 row): it rides the global ceiling's fixed allow, so
+			// every agent can load the skills its per-skill values allow.
 			// ADR-081 D11 (FR-009, founder ruling): grep is unprompted allow
 			// for every agent tier, including the Judge. Unlike inspect_session
 			// (structurally scoped to the verifier role) this is not a new
@@ -240,11 +238,9 @@ func systemAgentSeed(id CoreAgentID) map[string]config.ToolPolicy {
 		return denyAllThenOverride(map[string]config.ToolPolicy{
 			"plan_correct": allow,
 			"ToolSearch":   allow,
-			// Structural floor (ADR-072 D1, mirroring the ToolSearch
-			// structural floor immediately above): every agent needs the
-			// Skill tool to load ANY skill's content at all — the "# Skills"
-			// menu advertises skills but nothing else can ever load one.
-			"Skill": allow,
+			// The Skill tool (ADR-072 D1) has no per-agent value (Skills &
+			// Tools C-21 row): it rides the global ceiling's fixed allow, so
+			// every agent can load the skills its per-skill values allow.
 			// ADR-081 D11 (FR-009, founder ruling) — see the dedicated
 			// paragraph above this map: the one deliberate FOURTH grant,
 			// unrelated to PlanSupervisor's role, required by the grep

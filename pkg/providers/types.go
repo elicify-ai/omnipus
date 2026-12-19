@@ -2,8 +2,10 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/providers/protocoltypes"
 )
 
@@ -113,14 +115,45 @@ func (e *FailoverError) Unwrap() error {
 }
 
 // IsRetriable returns true if this error should trigger fallback to next candidate.
-// Non-retriable: request format and context overflow. A bad_model — the
-// provider says the model was not found or not offered (founder decision
-// 2026-10-24, Q70) — falls back to the next candidate like any other
-// retriable failure: with a backup configured the backup answers, and with
-// no backup, or when every candidate is rejected this way, the chain stays
-// terminal bad_model.
+// Non-retriable: context overflow (compaction recovers it) and a
+// content-policy refusal (a decision about the content, never routed around
+// through another provider). A bad_model — the provider says the model was
+// not found or not offered (founder decision 2026-10-24, Q70) — falls back to
+// the next candidate like any other retriable failure: with a backup
+// configured the backup answers, and with no backup, or when every candidate
+// is rejected this way, the chain stays terminal bad_model. Any other
+// provider rejection (format, HTTP 400) also moves to the next candidate
+// (founder ruling 2026-12-04: a provider error must not block the configured
+// fallback).
+//
+// A content-policy refusal stops the chain whatever reason it was filed
+// under (review round 3): OpenRouter sends its guardrail block as HTTP 403,
+// which a status-only reading would call an auth failure.
 func (e *FailoverError) IsRetriable() bool {
-	return e.Reason != FailoverFormat && e.Reason != FailoverContextOverflow
+	if e.Reason == FailoverContextOverflow {
+		return false
+	}
+	return !IsContentPolicyRefusal(e.Wrapped)
+}
+
+// IsContentPolicyRefusal reports whether a rejection is a content-policy
+// refusal: a stream error of that kind, or an HTTP error whose structured
+// code/type or message names it (common.IsContentPolicyRejection — the
+// rule the user's message shares). The agent asks it too, so no recovery
+// path (the image-rejection guidance) turns a refusal into another outcome.
+func IsContentPolicyRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	var spe *common.StreamProviderError
+	if errors.As(err, &spe) {
+		return spe.Kind() == common.StreamErrorContentPolicy
+	}
+	var pe *common.ProviderError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	return common.IsContentPolicyRejection(pe.Status, pe.Body)
 }
 
 // ModelConfig holds primary model and fallback list.

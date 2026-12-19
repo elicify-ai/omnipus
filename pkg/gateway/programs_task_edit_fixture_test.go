@@ -21,6 +21,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,7 +104,7 @@ func programsRestartTaskRuntime(t *testing.T, x *programsTaskFixture) {
 		actor := cfgBefore.Agents.List[i]
 		require.NoError(t, agentstore.New(old.home).Create(actor.ID, &actor))
 	}
-	require.NoError(t, config.SaveConfig(configPath, cfgBefore))
+	require.NoError(t, cfgfile.Save(configPath, cfgBefore))
 	old.shutdown()
 	store := credentials.NewStore(filepath.Join(old.home, "credentials.json"))
 	require.NoError(t, store.UnlockWithKey(bytes.Repeat([]byte{0x39}, 32)))

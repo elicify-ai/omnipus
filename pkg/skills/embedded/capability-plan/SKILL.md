@@ -2,6 +2,7 @@
 name: capability-plan
 description: Use inside create-agent and team-setup to map a purpose to abilities and to the tools, skills, connectors and dependencies that cover them.
 metadata:
+  category: tools
   display_name: Capability Plan
 ---
 # Capability plan (sub-skill of W1 and W18)

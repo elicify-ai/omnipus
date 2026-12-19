@@ -35,18 +35,20 @@ func TestGoalPauseB1StoreContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, first.ID, otherStored.ID)
 	require.NoError(t, store.MarkRead(input.Recipient, first.ID))
+	// §8.3: a later pause coalesces onto the UNRESOLVED entry in place and
+	// the update keeps the read state; only a resolve frees the coalesce key
+	// for a new row (the frozen spec supersedes this draft's old
+	// "may create a new item after read" reading).
 	later, err := store.Create(input)
 	require.NoError(t, err)
-	assert.NotEqual(t, first.ID, later.ID, "a later pause after read may create a new item")
+	assert.Equal(t, first.ID, later.ID, "§8.3: a later pause updates the unresolved entry in place")
 	rows, err = NewStore(dir).ListForUser(input.Recipient)
 	require.NoError(t, err)
-	require.Len(t, rows, 2)
-	byID := map[string]Notification{}
-	for _, n := range rows {
-		byID[n.ID] = n
-	}
-	assert.True(t, byID[first.ID].Read)
-	assert.False(t, byID[later.ID].Read)
+	require.Len(t, rows, 1, "§8.3: the refresh updates in place — still one entry")
+	assert.True(t, rows[0].Read, "§8.3: updated keeps the read state")
+	unreadAfter, err := store.UnreadCount(input.Recipient)
+	require.NoError(t, err)
+	assert.Equal(t, 0, unreadAfter, "§8.3: the refreshed entry stays read")
 	otherRows, err := store.ListForUser(other.Recipient)
 	require.NoError(t, err)
 	require.Len(t, otherRows, 1)

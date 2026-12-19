@@ -97,7 +97,6 @@
         "tests/e2e/chat-header-narrow.spec.ts",
         "tests/e2e/connectors-programs.spec.ts",
         "tests/e2e/programs.spec.ts",
-        "tests/e2e/security-tools.spec.ts",
         "tests/e2e/side-panel-expand-multitab.spec.ts",
         "tests/e2e/sidebar.spec.ts",
         "tests/e2e/skills.spec.ts",
@@ -161,6 +160,7 @@
         "tests/e2e/fresh-install.spec.ts",
         "tests/e2e/iframe-preview-warmup.spec.ts",
         "tests/e2e/chat-history-paging.keyboard-reader-states.spec.ts",
+        "tests/e2e/helper-model-notices.order-announcement.spec.ts",
         "tests/e2e/omnipus-retired-surfaces.spec.ts",
         "tests/e2e/room-history-paging.spec.ts"
       ]
@@ -170,13 +170,14 @@
       "key_slot": "c",
       "port": 6077,
       "specs": [
+        "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
         "tests/e2e/mcp-add.spec.ts",
+        "tests/e2e/notifications-centre.spec.ts",
         "tests/e2e/onboarding.spec.ts",
         "tests/e2e/profile-fontsize.spec.ts",
-        "tests/e2e/providers.spec.ts",
         "tests/e2e/providers-toast.spec.ts",
-        "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
-        "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/providers.spec.ts",
         "tests/e2e/trace-secret-canary.spec.ts"
       ]
     },
@@ -185,15 +186,16 @@
       "key_slot": "a",
       "port": 6078,
       "specs": [
+        "tests/e2e/chat-history-paging.large-output-preview.spec.ts",
+        "tests/e2e/chat-history-paging.soft-budget-screen-coverage.spec.ts",
+        "tests/e2e/chat-history-paging.usage-reload.spec.ts",
+        "tests/e2e/helper-model-notices.spec.ts",
+        "tests/e2e/memory-scripted.spec.ts",
+        "tests/e2e/notifications-preferences.spec.ts",
         "tests/e2e/settings-gateway.spec.ts",
         "tests/e2e/version-drift.spec.ts",
         "tests/e2e/web-serve-canonical.spec.ts",
-        "tests/e2e/web-serve-malformed.spec.ts",
-        "tests/e2e/chat-history-paging.soft-budget-screen-coverage.spec.ts",
-        "tests/e2e/chat-history-paging.usage-reload.spec.ts",
-        "tests/e2e/chat-history-paging.large-output-preview.spec.ts",
-        "tests/e2e/helper-model-notices.spec.ts",
-        "tests/e2e/memory-scripted.spec.ts"
+        "tests/e2e/web-serve-malformed.spec.ts"
       ]
     },
     {
@@ -201,14 +203,16 @@
       "key_slot": "b",
       "port": 6079,
       "specs": [
-        "tests/e2e/whatsapp-qr.spec.ts",
+        "tests/e2e/agent-parity-approval.spec.ts",
         "tests/e2e/channel-instance-crud.spec.ts",
         "tests/e2e/channel-routing.spec.ts",
         "tests/e2e/channels-outbound.spec.ts",
-        "tests/e2e/tool-iteration-limit.spec.ts",
         "tests/e2e/chat-history-paging.unavailable-history-live-controls.spec.ts",
-        "tests/e2e/agent-parity-approval.spec.ts",
-        "tests/e2e/sidebar-session-backdrop.spec.ts"
+        "tests/e2e/helper-model-notices.helper-rows.spec.ts",
+        "tests/e2e/notifications-popups.spec.ts",
+        "tests/e2e/sidebar-session-backdrop.spec.ts",
+        "tests/e2e/tool-iteration-limit.spec.ts",
+        "tests/e2e/whatsapp-qr.spec.ts"
       ]
     },
     {
@@ -234,12 +238,16 @@
       ]
     },
     {
-      "_comment": "Chat links (chat-links spec TDD row 22). One render spec; kept off the solo list and off the ~6-spec render shards.",
+      "_comment": "Chat links (TDD row 22), Skills & Tools (#1963 order 31), its FR-070 Learn more touch target, the design-system browser checks of the five Skills & Tools surfaces (fix round 4, Part G) and the Library active-workspace spec (#2082 T-E-01..05, chat-links precedent). Five render specs, with the Skills & Tools and Library specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
       "group": "ui-chat-links",
       "key_slot": "a",
       "port": 6084,
       "specs": [
-        "tests/e2e/chat-links.spec.ts"
+        "tests/e2e/chat-links.spec.ts",
+        "tests/e2e/skills-tools.spec.ts",
+        "tests/e2e/skills-tools-surfaces.spec.ts",
+        "tests/e2e/mcp-learn-more-touch.spec.ts",
+        "tests/e2e/library-active-workspace.spec.ts"
       ]
     },
     {

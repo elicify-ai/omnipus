@@ -106,7 +106,7 @@ func TestFixF2_LegacySearXNGBlockStaysRemovedAfterSaveReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig legacy file: %v", err)
 	}
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig after load: %v", err)
 	}
 	if _, err := LoadConfig(path); err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/health"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -195,7 +196,7 @@ func newIssue1277Fixture(t *testing.T) *issue1277Fixture {
 		"line.healthy": {Type: "line", Enabled: true, ChannelSecretRef: issue1277HealthyRef,
 			ChannelAccessTokenRef: "QA1277_HEALTHY_LINE_ACCESS", WebhookPath: "/webhook/qa1277-healthy"},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	return f
 }
 

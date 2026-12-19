@@ -25,7 +25,7 @@ func TestStreamProviderError_Kind(t *testing.T) {
 		{"400", "bad", StreamErrorInvalidRequest},
 		{"invalid_request_error", "messages: field required", StreamErrorInvalidRequest},
 		{"content_policy_violation", "blocked", StreamErrorContentPolicy},
-		{"moderation", "flagged", StreamErrorContentPolicy},
+		{"moderation_blocked", "flagged", StreamErrorContentPolicy}, // review round 4: documented codes only
 		{"some_new_code", "something odd", StreamErrorOther},
 	} {
 		got := (&StreamProviderError{Code: tc.code, Message: tc.msg}).Kind()

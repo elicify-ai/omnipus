@@ -13,6 +13,8 @@ import {
   applyNodeChanges,
   useConnection,
   useReactFlow,
+  useStore,
+  getViewportForBounds,
   type Node,
   type Edge,
   type Connection,
@@ -35,11 +37,17 @@ import { useLibraryTabIndex } from '@/hooks/useLibraryTabIndex'
 import { ZoomPill, useZoomableViewKeyboard } from '@/components/ui/zoomable-view'
 import {
   contentExceedsFrame,
-  useZoomableCanvasOpeningFit,
   useZoomableCanvasPill,
   zoomableCanvasFlowProps,
 } from '@/lib/zoomable-view-canvas'
 import {
+  layoutTeamGraphRows,
+  teamGraphColumnsForWidth,
+  TEAM_GRAPH_FIT_MAX_ZOOM,
+  TEAM_GRAPH_FIT_PADDING,
+  TEAM_GRAPH_OPENING_MIN_ZOOM,
+  TEAM_NODE_HEIGHT,
+  TEAM_NODE_WIDTH,
   validateConnection,
   rejectionMessageForFailedConnection,
   REJECTION_MESSAGE,
@@ -565,6 +573,36 @@ function WorkspaceTeamGraphInner({
     [handleConnect],
   )
 
+  // The zoom pill's own buttons (ZoomPill, catalogued Button/IconButton) stamp
+  // an explicit tabIndex in their own JSX — useLibraryTabIndex is no longer
+  // needed for them. It stays wired for React Flow's own attribution
+  // `<a href>` link, the one remaining library-rendered interactive element
+  // (WebKit Tab reachability; see useLibraryTabIndex).
+  const canvasDomRef = useRef<HTMLDivElement>(null)
+  useLibraryTabIndex(canvasDomRef)
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
+  useEffect(() => {
+    const el = canvasDomRef.current
+    if (!el) return undefined
+    const measure = () => setFrameSize({ width: el.clientWidth, height: el.clientHeight })
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // #2061 (F05): the layout wraps to the panel width — chat agents and the
+  // Verifier on top, workers below, in rows that fit at the 80% opening zoom
+  // (teamGraphModel.ts::layoutTeamGraphRows). Until the panel is measured the
+  // model's own default-column positions stand. Recomputed only when the
+  // column count changes; dragged positions still win (below).
+  const columns = frameSize && frameSize.width > 0 ? teamGraphColumnsForWidth(frameSize.width) : null
+  const framePositions = useMemo(
+    () => (columns === null ? null : layoutTeamGraphRows(nodes, columns)),
+    [nodes, columns],
+  )
+
   // Depends ONLY on the actual per-node model (+ the two stable node-level
   // callbacks) — NOT on editState/workerIds/handleDelegate, which are
   // canvas-global and now flow through TeamGraphCanvasContext instead. This is
@@ -577,11 +615,11 @@ function WorkspaceTeamGraphInner({
       nodes.map((model) => ({
         id: model.id,
         type: 'agent' as const,
-        position: model.position,
+        position: framePositions?.[model.id] ?? model.position,
         data: { model, onOpenAgent, onRemoveMember },
         connectable: true,
       })),
-    [nodes, onOpenAgent, onRemoveMember],
+    [nodes, framePositions, onOpenAgent, onRemoveMember],
   )
 
   // Canvas-global state for AgentNode/AgentDelegatePicker — see
@@ -599,14 +637,6 @@ function WorkspaceTeamGraphInner({
   const [flowNodes, setFlowNodes] = useState<AgentFlowNode[]>(modelNodes)
   const draggedPositions = useRef<Record<string, { x: number; y: number }>>({})
 
-  // The zoom pill's own buttons (ZoomPill, catalogued Button/IconButton) stamp
-  // an explicit tabIndex in their own JSX — useLibraryTabIndex is no longer
-  // needed for them. It stays wired for React Flow's own attribution
-  // `<a href>` link, the one remaining library-rendered interactive element
-  // (WebKit Tab reachability; see useLibraryTabIndex).
-  const canvasDomRef = useRef<HTMLDivElement>(null)
-  useLibraryTabIndex(canvasDomRef)
-
   // ZoomableView canvas preset (D18, docs/internal/design/components/zoomable-view.md)
   // — same wiring as GraphView (graph/GraphView.tsx): the shared ZoomPill
   // driven by this live React Flow instance, `+ − 0 1` keyboard shortcuts
@@ -617,18 +647,47 @@ function WorkspaceTeamGraphInner({
   // recomputed for the current node set and frame — passed straight to
   // `<ReactFlow minZoom>` below so manual zoom-out/wheel/pinch can always
   // reach Fit on an oversized team, not just the pill's own "Fit" action.
-  const { getNodesBounds } = useReactFlow<AgentFlowNode>()
-  const teamFitViewOptions = useMemo(() => ({ padding: 0.25, maxZoom: 1.1 }), [])
+  const { getNodesBounds, setViewport } = useReactFlow<AgentFlowNode>()
+  const teamFitViewOptions = useMemo(() => ({ padding: TEAM_GRAPH_FIT_PADDING, maxZoom: TEAM_GRAPH_FIT_MAX_ZOOM }), [])
   const pill = useZoomableCanvasPill({ fitViewOptions: teamFitViewOptions })
 
-  // Drives the OPENING fit imperatively instead of the declarative `fitView`
-  // boolean prop (removed below), which read React Flow's STATIC minZoom
-  // before any per-graph measurement was possible. Unlike GraphView, the
-  // team graph sets no legibility floor of its own (`teamFitViewOptions` has
-  // no `minZoom`) — so per D18's "Opening size" rule an oversized team opens
-  // at its true fitted scale directly (`min(25%, fit)`), same as the media
-  // viewer face, rather than at some intermediate floor.
-  useZoomableCanvasOpeningFit(teamFitViewOptions)
+  // #2061 (F05), wireframe row #104: the OPENING frame has a legibility floor
+  // of 80%, like the task graph (graph/GraphView.tsx, GRAPH_FIT_VIEW_OPTIONS
+  // minZoom 0.8). Per D18's "Opening size" rule a team that does not fit at
+  // that floor opens at the floor, anchored at the start of the content (the
+  // top-left, 16px in, --space-3), and the user pans to the rest; the pill's
+  // Fit and manual zoom-out still reach the true fit (pill.min). The frame is
+  // computed from the panel-width layout itself, so it does not depend on
+  // node measurement. Fires once, when the panel and React Flow's own frame
+  // are both measured; a refused viewport write is retried on the next change.
+  const flowWidth = useStore((state) => state.width)
+  const flowHeight = useStore((state) => state.height)
+  const openingFramed = useRef(false)
+  useEffect(() => {
+    if (openingFramed.current || !framePositions || !frameSize || !flowWidth || !flowHeight) return
+    const placed = Object.values(framePositions)
+    if (placed.length === 0) return
+    const minX = Math.min(...placed.map((p) => p.x))
+    const minY = Math.min(...placed.map((p) => p.y))
+    const bounds = {
+      x: minX,
+      y: minY,
+      width: Math.max(...placed.map((p) => p.x)) + TEAM_NODE_WIDTH - minX,
+      height: Math.max(...placed.map((p) => p.y)) + TEAM_NODE_HEIGHT - minY,
+    }
+    const { zoom } = getViewportForBounds(
+      bounds,
+      frameSize.width,
+      frameSize.height,
+      TEAM_GRAPH_OPENING_MIN_ZOOM,
+      TEAM_GRAPH_FIT_MAX_ZOOM,
+      TEAM_GRAPH_FIT_PADDING,
+    )
+    openingFramed.current = true
+    void setViewport({ zoom, x: 16 - bounds.x * zoom, y: 16 - bounds.y * zoom }).then((applied) => {
+      if (!applied) openingFramed.current = false
+    })
+  }, [framePositions, frameSize, flowWidth, flowHeight, setViewport])
   const zoomKeyboard = useZoomableViewKeyboard({
     onZoomIn: pill.onZoomIn,
     onZoomOut: pill.onZoomOut,
@@ -643,17 +702,6 @@ function WorkspaceTeamGraphInner({
     },
     [zoomKeyboard],
   )
-  const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null)
-  useEffect(() => {
-    const el = canvasDomRef.current
-    if (!el) return undefined
-    const measure = () => setFrameSize({ width: el.clientWidth, height: el.clientHeight })
-    measure()
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
   const contentBounds = getNodesBounds(flowNodes)
   const showMinimap =
     frameSize != null &&

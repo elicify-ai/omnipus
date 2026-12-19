@@ -414,6 +414,12 @@ func TestAutoApprove_Reachability_ProductionWiring(t *testing.T) {
 	}).WithText("done")
 	al := newAutoTestLoop(t, provider, true, func(c *config.Config) {
 		c.Sandbox.ToolPolicies = map[string]string{"write_file": "ask", "delete_task": "ask"}
+		// Skills & Tools C-6, D7 row 18: delete_task starts Hidden on a fresh
+		// install, and this test's subject is the approval prompt, not tool
+		// discovery — the install stores delete_task at Full. Storing the
+		// fresh-install levels plus the one override keeps write_file at its
+		// fresh-install Full; a one-entry map would drop write_file to Hidden.
+		c.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{"delete_task": config.VisibilityFull})
 	})
 	inst, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok)

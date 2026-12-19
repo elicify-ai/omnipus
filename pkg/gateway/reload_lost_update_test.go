@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // sessionCookieResolves reports whether a browser presenting token as its
@@ -60,7 +61,7 @@ func TestExecuteReload_KeepsConfigWriteCommittedBetweenLoadAndSwap(t *testing.T)
 			Defaults: config.AgentDefaults{Home: tmpDir, MaxTokens: 4096},
 		},
 	}
-	require.NoError(t, config.SaveConfig(configPath, seed))
+	require.NoError(t, cfgfile.Save(configPath, seed))
 
 	credStore := newUnlockedStore(t, tmpDir)
 	bootCfg, err := config.LoadConfigWithStore(configPath, credStore)

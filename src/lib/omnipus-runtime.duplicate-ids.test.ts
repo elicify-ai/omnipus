@@ -11,7 +11,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
 
-vi.mock('@/lib/api', () => ({ uploadFiles: vi.fn(), createSession: vi.fn() }))
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  uploadFiles: vi.fn(),
+  createSession: vi.fn(),
+}))
 
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'

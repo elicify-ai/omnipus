@@ -19,6 +19,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -86,7 +87,7 @@ func (x *programsMixedHelperFixture) restart(t *testing.T) {
 	for _, actor := range old.al.GetConfig().Agents.List {
 		require.NoError(t, entities.Create(actor.ID, &actor))
 	}
-	require.NoError(t, config.SaveConfig(path, old.al.GetConfig()))
+	require.NoError(t, cfgfile.Save(path, old.al.GetConfig()))
 	x.closeLoop()
 	old.bus.Close()
 	old.al.sysagentDeps.CredStore.Close()

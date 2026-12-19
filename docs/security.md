@@ -29,7 +29,7 @@ The installation-wide tool-permission editor and the unverified-skill trust cont
 
 To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
-For scripts, saving a global policy and applying it to running agents are separate steps. A saved-but-not-applied response from `PUT /api/v1/security/tool-policies` means running agents may still use the previous policies. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
+For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
 
 On a new installation the shell tool, `bash`, is set to **Ask**.
 
@@ -42,7 +42,7 @@ Auto-approve can be set in two places. On a new installation it is **on** global
 | Where | What it does | Example |
 |---|---|---|
 | **Settings → Protection → Auto-approve** | The default for every agent and chat. It carries a **Password** badge: a change waits for **Save changes**, which asks you to re-type your password once (with the prompt-injection Defense level and the rate limits, if you changed them too; those two need no password of their own). When you sign in through omnipus.ai, it asks for a confirmation instead of the password. Turning God Mode on or off does not save it. | You turn it off. Every tool set to Ask now prompts every time, in every chat. |
-| The **Auto** switch next to the message box in a chat | Turns Auto-approve on or off for that chat. You can flip it before typing anything — a brand-new chat has no conversation yet, so the switch records your choice and applies it from your very first message, before any tool call in that first turn runs. In a chat that is already running, a flip applies from the agent's very next tool call, not just your next typed message — even mid-turn, while the agent is still working. A prompt that is already open when you flip the switch is not resolved for you; it has already asked, and stays open until you answer it. | Auto-approve is off globally, but you are watching this chat closely. You switch it on before typing your first message, and that first message already runs under it. In a chat that is already going, you switch it on mid-turn and the agent's next tool call already runs under it. |
+| The **Auto** switch next to the message box in a chat | Turns Auto-approve on or off for that chat. You can flip it before typing anything — a brand-new chat has no conversation yet, so the switch records your choice and applies it from your very first message, before any tool call in that first turn runs. In a chat that is already running, a flip applies from the agent's very next tool call, not just your next typed message — even mid-turn, while the agent is still working. A prompt that is already open when you flip the switch is not resolved for you; it has already asked, and stays open until you answer it. Switching it **off** for a chat is kept: the chat is still off after Omnipus restarts. Switching it **on** for a chat lasts only until Omnipus restarts or the chat closes after 30 minutes without a message; the chat then follows the global default again. Deleting the chat removes its setting. If a chat's main settings file (`meta.json`) cannot be read when Omnipus starts, Omnipus refuses to start and names that chat. Other damaged files of a chat do not stop the start: that chat is logged as an error and left out, and its kept OFF may then not be restored. | Auto-approve is off globally, but you are watching this chat closely. You switch it on before typing your first message, and that first message already runs under it. In a chat that is already going, you switch it on mid-turn and the agent's next tool call already runs under it. |
 
 In **Settings → Protection**, the Auto-approve switch carries this description:
 
@@ -212,14 +212,26 @@ For reading, this matches the shell. Under Auto-approve, the shell command `cat 
 - may need the network. For example, `curl https://example.com`, `git push` or `npm install` ask. Omnipus recognises this from the program (such as `git`, `curl`, `wget`, `ssh`, `npm`, `pip`, `docker`, `gh` and the main cloud command-line tools) or from a web address in the command. Because it goes by the program, even `git status` asks the first time in a chat;
 - matches an `ask` command rule you wrote (see "Shell command rules" below).
 
-Under Auto-approve, a shell pre-flight that identifies a protected internal path, such as the master key, refuses it rather than offering a path grant. Other call paths can ask for general tool approval before checking the path; that approval still cannot open it. For the ordinary workspace-access prompts described above, **Approve Once** lets that one command through. **Always Allow** on a file prompt opens that one path, for the access the command needed, for the rest of that chat. Denying either prompt refuses the command; it never runs with less access instead.
+Under Auto-approve, a shell pre-flight that identifies a protected internal path, such as the master key, refuses it rather than offering a path grant. Other call paths can ask for general tool approval before checking the path; that approval still cannot open it. For the ordinary workspace-access prompts described above, **Approve Once** lets that one command through. **Allow for 1 hour**, **3 hours** or **1 day** on a file prompt opens that one path, for the access the command needed, to that agent until the time ends (see "What a time choice covers" below). Denying either prompt refuses the command; it never runs with less access instead.
 
-**A network prompt names the address(es) it needs, and approving covers exactly those.** When Omnipus can read the address from the command (for example the `https://example.com` in a `curl` command, or the `example.com` in `scp file.txt user@example.com:`), the card says *"Allows network access to: example.com"* and lists it. **Approve Once** lets the command reach exactly that address, this one time. **Always Allow** lets any shell command in the rest of that chat reach that address without asking again — a *different* address still asks, even in the same chat; it is not "network access in general." When Omnipus cannot read an address from the command at all (for example `npm install`, which reaches whatever registry it is configured for), the card says so — *"no specific host could be identified from the command text"* — and approving only opens the usual web and name-lookup ports (80, 443, 53) to any address, because there is no specific address to restrict to.
+**A network prompt names the address(es) it needs, and approving adds those.** When Omnipus can read the address from the command (for example the `https://example.com` in a `curl` command, or the `example.com` in `scp file.txt user@example.com:`), the card says *"Allows network access to: example.com"* and lists it. **Approve Once** adds that address for this one command. **Allow for** a time lets that agent's shell commands reach that address without asking again until the time ends — a *different* address still asks; it is not "network access in general." Approving adds permission for the address through Omnipus's proxy; it does not limit the command to exactly that address. The operator's permanent address list stays available through the proxy, and a program that connects without the proxy is limited only by the port rules below. When Omnipus cannot read an address from the command at all (for example `npm install`, which reaches whatever registry it is configured for), the card says so — *"no specific host could be identified from the command text"* — and approving only opens the usual web and name-lookup ports (80, 443, 53) to any address, because there is no specific address to restrict to.
 
-Approving any network prompt also opens one more port: the port of Omnipus's own local proxy (see "How this is enforced" below), so the command can actually reach that proxy. The kernel filters by port, not by address, so in principle the command could reach that one port number on another machine too; the operating system assigns that port when Omnipus starts, usually a random high number, so this adds practically nothing. In Ask mode, shell commands can reach the same local proxy port.
+Approving any network prompt also opens one more port: the port of Omnipus's own local proxy (see "How the proxy is used" below), so the command can actually reach that proxy. The kernel filters by port, not by address, so in principle the command could reach that one port number on another machine too; the operating system assigns that port when Omnipus starts, usually a random high number, so this adds practically nothing. In Ask mode, shell commands can reach the same local proxy port.
 <!-- verify-ui-string -->
 
-**How this is enforced, briefly.** Every shell command, except in God Mode, runs through a loopback proxy Omnipus starts for it; approving a network prompt is what tells that proxy which address(es) this chat's commands may reach. The approval is remembered for the rest of the chat only, never written to your `config.json` — that file's own `sandbox.egress_allow_list` field (a separate, permanent, operator-set list of addresses every chat can reach without ever asking) is untouched by an approval; the two lists are additive, not one replacing the other.
+**A command Omnipus cannot read gets one card, not two.** Some commands hide what they touch behind a variable, for example `curl "$X" https://example.com` or `ls "$OMNIPUS_ENV_PREFIX"`. With Auto-approve on and a kernel sandbox enforcing, Omnipus used to ask twice for such a command, once for files and once for the network. Now one answer settles both:
+
+- If the command may need the network and no running allowance already covers it, the card says that Omnipus could not read which files or network addresses the command uses. It lists any address it can see in the command text, and says plainly that variables, scripts or configuration can name others. It says what approving really allows, as the operating system actually enforces it:
+  - **macOS:** the command can reach any address on ports 53, 80 and 443, plus Omnipus's local proxy port when one is running; the operating system limits ports, not addresses.
+  - **Linux with kernel network rules (Landlock version 4 or newer):** the same, but only for TCP: the command can reach any address on TCP destination ports 53, 80 and 443 plus the proxy port, and UDP ports are not confined.
+  - **Linux with older kernels (Landlock below version 4):** port limits are not enforced, so approving allows any port.
+
+  On every system, the proxy's own address list still applies to traffic sent through it.
+- **Approve Once** runs this command once and remembers nothing. **Allow for** a time remembers only the network access, for that agent in all its chats, until the time ends. It never remembers a file path, the command itself or a command start.
+- If the network part needs no new approval, a file-only card asks about files. It shows its explanation in the banner, with no time choice and no **What approving does** box, and remembers nothing. If a running network allowance covers the command, the banner says until when the network is already allowed and that the click adds no network access; if no network need is found, it states the file rule instead. Omnipus treats unreadable command text conservatively, so a command whose program is not normally a network program can still get the combined card.
+- Either way, file access applies to that one run only and is never added: approving an unreadable command creates no new file-path allowance, and the kernel sandbox and the protected-file rules still apply. If the pre-flight finds a protected internal path in the command text, it refuses the command without offering a card. A path built by a variable or a script may not be visible to that check; an enforcing kernel sandbox still applies when the program runs.
+
+**How the proxy is used, briefly.** Outside God Mode, Omnipus points every shell command and every `environment_setup` run at its local proxy through the standard proxy environment settings, and their kernel sandbox lets them reach the proxy's port. A request sent through that proxy is checked against the operator's address list plus any allowance that applies to that run; approving a network prompt is what adds an address there. The proxy is not a compulsory route for every connection: a program that ignores the proxy settings is limited only by the port rules above. Setup downloads from PyPI through the proxy are refused while the package hosts are not on the operator's list. A time choice is kept in memory only, until its time ends or Omnipus restarts, and is never written to your `config.json` — that file's own `sandbox.egress_allow_list` field (a separate, permanent, operator-set list used by the proxy; it does not bypass tool permissions or shell approval) is untouched by an approval; the two lists are additive, not one replacing the other.
 
 Auto-approve does not check what a command means. A command that deletes files inside your workspace, or stops a process, runs without a prompt, because it stays inside the sandbox. Use a `deny` or `ask` command rule for commands like that.
 
@@ -276,7 +288,7 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Task, plan, scheduled and other unattended runs
 
-An unattended run has nobody present to answer a prompt. The same rule applies there as in a chat: anything Auto-approve would run in a chat also runs in an unattended run, and so does a call an operator `command_rules` rule or an existing "Always Allow" grant already covers. Anything that would still need a person is refused straight away; no approval card ever appears. In a task or plan run the agent is told:
+An unattended run has nobody present to answer a prompt. The same rule applies there as in a chat: anything Auto-approve would run in a chat also runs in an unattended run, and so does a call an operator `command_rules` rule or a running time allowance for that agent already covers. Anything that would still need a person is refused straight away; no approval card ever appears. In a task or plan run the agent is told:
 
 ```
 Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked.
@@ -294,9 +306,11 @@ The agent then reports what was blocked and the task ends **Failed** with its ex
 Not run: this is a headless scheduled run with no operator available to approve ask-policy tools.
 ```
 
+A skill that still needs an answer is refused the same way in a task or plan run, whether the agent loads it or installs an unverified one: the call shows `Not run: needs approval, and task and plan runs never ask.` and an install drops its staged copy. A running time allowance for the agent counts here like any other approval.
+
 A shell command that would need a prompt (for example one that needs the network) is refused the same way; its error ends with `auto-denied: no operator attached to this headless/scheduled run to approve it`.
 
-For example, with Auto-approve on, an unattended agent can write its report into the workspace, but a `delete_task` call is refused. An unattended call must either clear Auto-approve, match an operator rule or grant, or have an effective Allow policy. An explicit Deny always stays a deny. Setting one agent to Allow cannot override a global Ask or Deny. If a required tool still resolves to Ask, review both policy layers. Changing the global ceiling affects every agent; use per-agent restrictions to retain tighter access elsewhere.
+For example, with Auto-approve on, an unattended agent can write its report into the workspace, but a `delete_task` call is refused. An unattended call must either clear Auto-approve, match an operator rule or a running time allowance, or have an effective Allow policy. An explicit Deny always stays a deny. Setting one agent to Allow cannot override a global Ask or Deny. If a required tool still resolves to Ask, review both policy layers. Changing the global ceiling affects every agent; use per-agent restrictions to retain tighter access elsewhere.
 
 **What counts as unattended.** Who answers an approval is decided by where the work started — the first conversation of the chain, not the helper doing the work and not whoever wrote last:
 
@@ -315,26 +329,47 @@ On a host without an enforcing kernel sandbox (Windows, or the process sandbox n
 
 ### Approve a request
 
-When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). There is no separate notice; open that chat to answer. Read the named agent, tool and arguments before choosing Approve Once, Deny, Always Allow or Cancel. Some tool-specific requests use more specific button labels.
+When a tool needs your decision, an approval card appears in the chat the request belongs to, above the message box. A helper's request appears in the chat that started the helper, for example an Omnipus helper's in Omnipus's chat. Requests in one chat are shown one at a time; **+N more** indicates when more are queued. While a request waits, that main chat needs your attention: its agent's row in the sidebar shows the attention halo, and a collapsed workspace counts it among the main chats that need you (see [the sidebar](using-omnipus-ui.md#the-sidebar)). There is no separate notice; open that chat to answer. Read the named agent, tool and arguments before you answer. A card shows only the answers that fit the request, usually **Approve Once**, **Allow for 1 hour**, **3 hours** or **1 day**, **Deny** and **Cancel**. Some tool-specific requests use more specific button labels.
 
 | Button | What it does |
 |---|---|
 | **Approve Once** | Runs this one call. Nothing is remembered; the next identical call asks again. |
-| **Always Allow** | Runs the call and remembers it for the rest of this chat, so an identical call does not ask again. |
+| **Allow for 1 hour**, **3 hours** or **1 day** | Runs the call and lets this agent use the tool, with any arguments, without asking until the time ends. Under the choices the card says what it covers, for example "Covers Mia in all its chats, tasks and its own helpers until the time ends or Omnipus restarts. Other agents still ask." When your answer is saved the card says so, for example "Allowed for Mia until 14:05." |
 | **Deny** | Refuses the call. |
 | **Cancel** | Closes the request without running it. |
 
 The card never takes focus. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
 
-An unanswered request expires without running the action. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card you can approve, deny or always allow.
+An unanswered request expires without running the action. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card with the same answers as before.
 
 **Where a request came from.** When the work being approved was triggered by someone other than you in the web app, the card names it: *"while answering <person> on <connection>"* for a channel message, *"for group <name>"* for a group-chat request, *"asked by <Agent>"* for another agent's request. A conversation that has taken in several such inputs shows the most significant one — a channel person first, then a group, then another agent — and keeps the first of each kind; it never drops back to a lesser one. A request that is already waiting keeps the label it was raised with.
 
-**Requests in a group chat.** When an agent's work for a [group chat](group-chats.md#approvals-and-questions) needs your decision, and that step of the agent is working on that one group's request alone, the card is shown in the group as well as in the agent's own chat. It is the same request: the same decision and the same grant scope wherever you answer it — **Always Allow** still lasts for the agent's own chat — and the first valid decision wins; the other place shows the result without a reload. A step that also handles other input (a message typed in the agent's own chat, a channel message, a task or another agent's message), or that answers requests of two different groups, keeps its cards in the agent's own chat only; so do a helper's cards and secret cards. The group then shows the agent's attention cue and a link to its chat. Agent text in a group can never approve or answer a card. There is no Stop in a group chat; stopping, and the cancelling of pending approvals that comes with it, happens in the agent's own chat.
+**Requests in a group chat.** When an agent's work for a [group chat](group-chats.md#approvals-and-questions) needs your decision, and that step of the agent is working on that one group's request alone, the card is shown in the group as well as in the agent's own chat. It is the same request: the same decision and the same scope wherever you answer it — a time choice covers the agent, not the group — and the first valid decision wins; the other place shows the result without a reload. A step that also handles other input (a message typed in the agent's own chat, a channel message, a task or another agent's message), or that answers requests of two different groups, keeps its cards in the agent's own chat only; so do a helper's cards and secret cards. The group then shows the agent's attention cue and a link to its chat. Agent text in a group can never approve or answer a card. There is no Stop in a group chat; stopping, and the cancelling of pending approvals that comes with it, happens in the agent's own chat.
 
 **Which sidebar entry is marked.** It is the asking agent's main chat in that workspace. This also holds when the request comes from another of that agent's chats, from a per-person channel conversation, or from a helper working for one of them; a helper's request marks the main chat of the agent whose chat started the work. Known limit: when that agent has no main chat in the workspace, or the conversation belongs to no workspace, no sidebar entry is marked — the request still shows in its own chat.
 
-What **Always Allow** remembers lasts only for that chat and ends with it. Agents that this chat hands work to inherit it. Nobody else's chats are affected, and there is no list of remembered approvals to review. For most tools it remembers the exact call, with the same arguments. For a shell command it offers a choice; see "Command rules compared with one-time approvals" below.
+Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set the tool or skill to Allow on **Skills & Tools**, or for one agent on its Tools tab.
+
+#### What a time choice covers
+
+- **The whole tool, for one agent.** On an ordinary tool card, a time choice lets that agent use the tool with any arguments. Shell cards stay narrow: a command card remembers the exact command or the start you chose (see "Command rules compared with one-time approvals" below), a file prompt one path with its access, a network prompt the named addresses.
+- **Everywhere that agent works.** It covers the agent in all its chats, its task, plan and scheduled runs, and the helpers it starts for itself. Other agents still ask, and so does work handed to another agent.
+- **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, or by editing `config.json`). Saving the same value again ends nothing. Each ended allowance is written to the audit log. Deleting the agent ends its allowances too.
+- **Nothing is saved.** A time choice lives in memory only and is never written to `config.json`. There is no list of running allowances to review.
+- **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only, so you see every action they take.
+
+#### Skill cards
+
+When an agent loads or installs a skill, one card can ask for two things at once: the skill's permission (it is set to Ask) and its trust (it is unverified and this version is not approved yet; see [skills](skills.md)).
+
+| What the card asks | Answers |
+|---|---|
+| Permission only | **Approve Once**, **Allow for** a time, **Deny** |
+| Trust only | **Approve this version**, **Deny** |
+| Both | **Approve this version**, **Approve this version and allow for** a time, **Deny** |
+| An agent installs an unverified skill under Ask | **Install and approve this version**, **Deny** |
+
+When you pick a skill yourself with `/` in chat, that counts as your yes for its permission; an open trust check still shows the trust card first, and the skill's instructions stay out unless you approve this version. Auto-approve and a running time allowance answer the permission part only; they never approve a version. When a version is approved, the card closes with "Approved this version of <skill>." If the skill changed, or was set to Deny, after the card appeared, your answer stores nothing and the card says why: "The skill changed after this request." or "This skill is now set to Deny." If the version approval cannot be saved, the card stays open with "Could not save the approval. Nothing was changed." A choice the card no longer offers is refused with "This choice is no longer offered. Choose Approve Once or a time limit."
 
 These controls answer different questions.
 
@@ -433,7 +468,7 @@ When an `ask` rule triggers the prompt, you see **one** approval card for the co
 matches an operator rule that requires approval (binary="npm" arg_prefix="publish")
 ```
 
-Choosing **Always Allow** on that card remembers the exact command for the rest of the chat, so the same command does not prompt again there. **Approve Once** remembers nothing, and the next `npm publish` asks again.
+Choosing **Allow for** a time on that card remembers the exact command for that agent until the time ends, so the same command does not prompt again. **Approve Once** remembers nothing, and the next `npm publish` asks again.
 
 **An allow rule only covers a plain command.** It skips the card only for a part with nothing added around the program and its arguments:
 
@@ -458,12 +493,17 @@ On Windows, a command is always judged as one unit, and `arg_prefix` must match 
 
 ### Command rules compared with one-time approvals
 
-When a shell approval card appears, **Always Allow** offers a choice of how much to remember:
+When you pick **Allow for** a time on a shell approval card, you also choose how much to remember:
 
 - **Allow this exact command.** Only the identical command, run from the same folder, skips the card again.
 - **Allow commands starting with `<program and its leading words>`.** For example, approving `npm run test -- --watch` this way can remember `npm run test`, so `npm run test` with any later arguments skips the card. It does not match `npm run testfoo`.
 
-Either way, the memory lasts for the rest of that chat only. It ends with the chat, and nobody else's chats are affected. **Approve Once** never remembers anything. A command rule in `config.json` is the opposite: it applies to every agent and every chat, permanently, until you edit the file again.
+Either way, it covers that agent only and ends as described in "What a time choice covers" above; other agents still ask. **Approve Once** never remembers anything. A command rule in `config.json` is the opposite: it applies to every agent and every chat, permanently, until you edit the file again.
+
+A file prompt, a network prompt and the card for a command Omnipus could not read do not show this choice and never remember the command itself: there a time choice covers the path or the network access the card describes. Only the card that asks about both files and network for an unreadable command shows a **What approving does** box above the buttons. It says that file access applies to this run only and is never added, which addresses the command shows, which ports it can reach, and that a time choice remembers only network access, for that agent in all its chats, until it ends. The file-only card for an unreadable command has no time choice and no such box.
+
+After a time choice on one of these shell cards, the card does not show an end time: the gateway accepts the duration but returns no end time, because the shell records the allowance itself after the approval is released, as the command passes the file or network check the card was for, before the program starts. A later step can still refuse the command (for example audit logging, limits or the sandbox policy), and the allowance can already be recorded then. The card's acknowledgement reads *"Time choice accepted for Mia. The shell records the allowance after approval."* (with the agent's name); it confirms the choice, not that the program started. It does not say that the time limit was not saved.
+<!-- verify-ui-string: shell pre-flight time-choice result, ApprovalCard.tsx::shellPreflightTimedResult -->
 
 The "starting with" choice is offered only for a single plain command, where approving the prefix cannot quietly cover more than you saw. It is not offered for:
 
@@ -474,9 +514,9 @@ The "starting with" choice is offered only for a single plain command, where app
 - a command with redirection, substitution or an environment-variable prefix;
 - any command on Windows.
 
-In those cases **Always Allow** remembers the exact command only. The card shows a chained command part by part so you can see what each part runs, and the confirmation tells you exactly what was recorded.
+In those cases a time choice remembers the exact command only. The card shows a chained command part by part so you can see what each part runs, and the confirmation tells you exactly what was recorded.
 
-Use a one-time approval for something you only expect to approve in this chat. Use a command rule for a standing decision, such as "this team always needs `npm publish` reviewed" or "never run `rm -rf` on this machine", that should not depend on clicking the same way every time.
+Use **Approve Once** or a time choice for something you only expect to approve for a while. Use a command rule for a standing decision, such as "this team always needs `npm publish` reviewed" or "never run `rm -rf` on this machine", that should not depend on clicking the same way every time.
 
 ### Agents cannot change these rules
 
@@ -543,7 +583,7 @@ Things to know:
 - **Linux kernels older than 6.2 cannot stop a program from emptying a skill file.** Landlock (the Linux feature that enforces the sandbox) can block truncation, which means cutting a file down to nothing, only from kernel 6.2 (Landlock ABI v3) on. On kernel 5.13 to 6.1, the sandbox still stops a program from creating, renaming or deleting anything under the skills folder, and still stops writes to skill files it did not already have open, but it cannot stop a program running as your user from truncating an existing skill file. A skill file can therefore be emptied even though `edit_skill` is set to Ask or Deny, and even when the sandbox status says it is enforcing. Omnipus records such a change as "changed outside Omnipus" at the next load. Use kernel 6.2 or newer if you rely on this protection, and see [Landlock rights are gated by kernel version](operations/sandbox-limitations.md#landlock-rights-are-gated-by-kernel-version).
 - **Windows has no kernel protection for skill folders.** The text check and the file-tool checks are all there is.
 - **Agents change skills only through Omnipus.** Every change by an agent goes through one checked path: permission, save check, version, audit entry. The permission is the stricter of the file tool's and `edit_skill`, and it is worked out before the approval step, so Auto-approve never lets a skill write through without a card when the permission is Ask.
-- **History is out of reach.** Saved versions live under Omnipus's `system` folder, which no tool or program can read. The one exception is LibreOffice on macOS when it is registered with `omnipus office register`: it can read, but not change, one folder there that holds the checked list of LibreOffice parts it may load. That folder holds no saved versions.
+- **History is out of reach.** Saved versions live under Omnipus's `system` folder, which no tool or program can read.
 - **Accepted operator channels.** A mount that points inside the skills folder, a path you allow in the sandbox settings, or an approved path grant for a skill folder can let a program do more than read. These are things you do on purpose; Omnipus does not stop them. On macOS, a skill folder created after a program started can be read, not written, by that program until it ends.
 - **Built-in skills are read-only for everyone.** They are put back to the shipped version at every start.
 - **Outside changes are recorded, not blocked.** Your own editor is allowed to change a skill. Omnipus records the new state as a version.
@@ -563,7 +603,12 @@ The secret check has an honest limit: it finds a stored value written out in ful
 
 ### Document preview program folders
 
-Agents can never get write access to the folders that hold LibreOffice and the PDF renderer. A shell approval, a mount or a new or changed write allowance that would give it is refused where it would be created, and access already in force keeps the component off for everyone. The rules, exact texts and limits are in [Documents in chat](documents.md#what-previews-need) and [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs). LibreOffice itself can read only the folders listed in [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs).
+The folder of the packaged document Python, which agents run for document work, is protected more strictly: no agent can write into it at all. `write_file`, `edit_file` and the other file tools that write refuse a path inside it whatever grant, mount or write allowance exists, and where a kernel sandbox is enforcing, shell commands see the folder as read-only. If an agent can still write there, Omnipus does not use that Python, and what happens next depends on when the access shows up:
+
+- **Already in the configuration when Omnipus starts.** Omnipus does not select that Python. It writes the reason to its log and carries it into the normal shell results and setup start and completion results; a call refused before those results (for example by a command rule) returns only its own refusal reason ("Document Python is in a folder an agent can write (…); disabled until that access is removed"). Document work then uses `environment_setup` instead, as on an installation without it.
+- **Added later, for example by an approval.** Shell commands and setup runs stop using that Python for as long as the access lasts, and their result gives the same reason. Document checks still accept only that Python, so a Python installed through `environment_setup` does not take its place; document work that needs Python fails until the access is removed or ends.
+
+Agents can never get write access to the folder that holds the PDF renderer. A shell approval, a mount or a new or changed write allowance that would give it is refused where it would be created, and access already in force keeps the renderer off for everyone. The rules, exact texts and limits are in [Documents in chat](documents.md#what-previews-need) and [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs).
 
 ### Limits of the protection
 
@@ -782,6 +827,34 @@ The check only asks whether an agent could have planted the program. It does not
 On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.cmd` or `.bat` file, without short `8.3` names (such as `PROGRA~1`) or alternate data streams. **Windows junctions are not followed yet:** a program reached through a junction (a Windows folder link) that points into an agent-writable folder is not recognised as being there. Use the check on Windows only for programs installed outside agent folders and reached without junctions.
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
+
+## Settings stored by a release before Skills & Tools
+
+Omnipus does not convert settings stored by an older release when it starts. A missing setting gets its fresh-install default.
+
+- **Trust.** Skill trust is **Allow**, **Ask** or **Deny**. A missing or empty trust value means Ask.
+- **A permission value Omnipus does not recognise reads as Deny.** This covers skill trust, the global permission of a tool, service or skill, and an agent's own tool and skill permissions. Any other text counts as unrecognised, for example the older trust words `block_unverified`, `warn_unverified` and `allow_all`, a different letter case such as `Deny`, a typo or an empty permission. For the `Skill` tool only `allow` is recognised, so a stored `ask` or `deny` there also reads as Deny and the agents it applies to load no skill through it. Omnipus still loads the file, shows Deny for that setting and acts on it exactly as a stored Deny: for trust, every unverified install and load is refused. God Mode lifts a global Deny as usual, but never trust or an agent's own value. Each load of the file logs one error line per such value, naming the file and the setting, for example: "Unrecognised permission value in /home/mia/.omnipus/config.json at sandbox.skill_trust; Omnipus treats it as Deny until it is saved again." The line never repeats the stored text. The file keeps the value until you save that setting again; the audit entry of that save records the old value as `unrecognised`.
+- **A settings file that cannot be written.** If Omnipus cannot write `config.json` (for example its folder is not writable or the disk is full), it logs an error naming the file and keeps going with the stored values plus the defaults for missing settings, in memory only. A save made in that state is reported as not saved: "Not saved: the settings file could not be written."
+
+**Edit settings files by hand only while Omnipus is stopped.** This covers `config.json` and the agent files under `entities/agents/`. Omnipus reads and writes them under its own locks, and a hand edit made while any Omnipus process runs can be overwritten or can overwrite a change Omnipus just saved.
+
+## Notifications
+
+Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:
+
+- every secret value saved in Omnipus that is longer than 3 bytes, also when it appears split across lines or by spaces (a saved value of 3 bytes or fewer is too short to mask without hiding ordinary words, so it is not masked as a saved value);
+- authentication carriers: the rest of an `Authorization:` or `Proxy-Authorization:` header line; the whole word after `Bearer`, however short; the word after `Basic` when it looks like a credential (it decodes to a `user:password` pair, contains a digit, `+`, `/` or `=`, or mixes lower case with a capital after its first letter), so ordinary phrases such as "Basic settings" stay as written; and the value of a secret-named field such as `"api_key": "…"` or `token=…` — a text value (escaped quotes inside it included), a number, another plain value, or a whole list or object, also when the JSON is quoted inside other text;
+- key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
+- partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
+- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
+
+Text that is shortened for a notification, such as a long command in an approval or a long goal, is masked whole before it is shortened, so a cut never leaves part of a secret behind. If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
+
+**Limit.** Masking recognises known key shapes only. A short fragment with no known prefix — for example the last few characters of a key, such as `…a1b2c3` — cannot be told apart from ordinary text, so it is not masked and is shown as it was received.
+
+**Deletion.** Notifications are deleted for real, not hidden: an entry is removed from disk when you delete it, when you clear all, and when it is 30 days old. Each account keeps at most 50 entries; when there are more, the oldest handled or informational entries are removed first, and an approval, question or paused goal that is still waiting for you is never removed this way. Deleting an entry does not answer the request behind it: a waiting approval keeps waiting in its chat.
+
+Each account's notifications are stored in a file named from a one-way hash of the username, inside the `notifications` folder of your Omnipus data folder.
 
 ## Limits and things to watch
 

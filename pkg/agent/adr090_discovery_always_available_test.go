@@ -137,8 +137,10 @@ func TestADR090_DiscoveryInfrastructure_NotDeniableGlobally(t *testing.T) {
 func TestADR090_DiscoveryInfrastructure_DeniedTargetsStayDenied(t *testing.T) {
 	const deniedTarget = "knowledge_edit"
 	cfg := newCompressedCfg(t)
-	cfg.Tools.Manifest.PreviewAllLazy = true
-	t.Cleanup(func() { tools.SetPreviewAllLazy(false) })
+	// List every tool that is not Full under More tools (name and short
+	// description), so a denied target that leaked into the preview would show
+	// as a line — the removed "preview all lazy tools" switch did the same.
+	cfg.Sandbox.ToolVisibility = listEveryTool()
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
 	defer al.Close()
 
@@ -156,7 +158,7 @@ func TestADR090_DiscoveryInfrastructure_DeniedTargetsStayDenied(t *testing.T) {
 	assert.NotContains(t, toolNameSet(pf), deniedTarget,
 		"denied target must not ride the infra floor onto the filtered slice")
 
-	ts := fakeTurnState(ava, "sess-discovery-target-deny")
+	ts := leveledTurnState(al, ava, "sess-discovery-target-deny")
 	names := adr090DefNames(mustBuildCompressedToolDefs(t, al, ts, pf))
 	assert.True(t, names["ToolSearch"], "discovery door stays offered")
 	assert.False(t, names[deniedTarget],
@@ -165,6 +167,11 @@ func TestADR090_DiscoveryInfrastructure_DeniedTargetsStayDenied(t *testing.T) {
 		"exec must deny a target the filter omitted")
 
 	note := al.buildToolManifestNote(ts, pf)
+	// Control: listing is really on for this agent — an allowed tool that is not
+	// Full has its line — so the absence below is the policy filter, not an
+	// empty block.
+	require.Contains(t, note, "  - knowledge_read",
+		"control: omnipus's allowed knowledge_read must be listed when every tool is listed")
 	assert.NotContains(t, note, "  - "+deniedTarget,
 		"preview must not list a policy-denied target")
 

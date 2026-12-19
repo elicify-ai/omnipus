@@ -36,6 +36,20 @@ func (s *PairingAttempts) LockChannel(instance string) *PairingOrder {
 	return s.lockConnectorOrder(instance, c)
 }
 
+// TryLockChannel is LockChannel without waiting: ok is false while another
+// holder has the order. A config writer that already holds the config.json
+// lock uses it, because waiting there could deadlock with an order holder
+// that waits for that lock (Skills & Tools C-19 lock order).
+func (s *PairingAttempts) TryLockChannel(instance string) (*PairingOrder, bool) {
+	s.mu.Lock()
+	c := s.connectorLocked(instance)
+	s.mu.Unlock()
+	if !c.guard.TryLock() {
+		return nil, false
+	}
+	return &PairingOrder{store: s, instance: instance, connector: c}, true
+}
+
 // LockExistingChannel observes an existing real-channel/tombstone order. It
 // never allocates a connector for passive traffic carrying an unknown id.
 func (s *PairingAttempts) LockExistingChannel(instance string) (*PairingOrder, bool) {
@@ -62,6 +76,9 @@ func (s *PairingAttempts) lockConnectorOrder(instance string, c *pairingConnecto
 }
 
 func (o *PairingOrder) Unlock() { o.connector.guard.Unlock() }
+
+// Instance names the channel instance whose order this is.
+func (o *PairingOrder) Instance() string { return o.instance }
 
 // SetOrderContendedHookForTest installs a passive acknowledgement after a
 // failed guard TryLock and before waiting. Nil is the production default.

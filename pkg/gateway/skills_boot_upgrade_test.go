@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 func upgradeBootEnv(t *testing.T) (home, configPath string) {
@@ -35,7 +36,7 @@ func upgradeFreshConfig(t *testing.T, home, configPath string) *config.Config {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
-	require.NoError(t, config.SaveConfig(configPath, cfg))
+	require.NoError(t, cfgfile.Save(configPath, cfg))
 	return cfg
 }
 

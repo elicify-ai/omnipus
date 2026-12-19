@@ -7,7 +7,9 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"time"
 
+	agent "github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -30,7 +32,11 @@ func historyNewField[T any](p **T) *T    { *p = new(T); return *p }
 // historyFactOrigin is the one origin builder for every entry-derived carrier.
 // turn_id is the persisted source record's OWN recorded turn (spec D1 S11d):
 // omitted when the record has none (unknown), never inferred from the active
-// turn, the session or a neighbouring record.
+// turn, the session or a neighbouring record. timestamp is the record's OWN
+// write time (fix round 2, C2): filled from e.Entry.Timestamp when non-zero,
+// omitted when zero (unknown) — never another record's time or the clock,
+// so a socket snapshot carries the same per-record time the REST path
+// already had (Message.timestamp).
 func historyFactOrigin(e *session.ChatHistoryEntry) *generated.HistoryEntryOrigin {
 	o := &generated.HistoryEntryOrigin{Position: string(e.Position)}
 	if e.Entry.ID != "" {
@@ -40,6 +46,10 @@ func historyFactOrigin(e *session.ChatHistoryEntry) *generated.HistoryEntryOrigi
 	if e.Entry.TurnID != "" {
 		turn := e.Entry.TurnID
 		o.TurnId = &turn
+	}
+	if !e.Entry.Timestamp.IsZero() {
+		stamp := e.Entry.Timestamp.UTC().Format(time.RFC3339Nano)
+		o.Timestamp = &stamp
 	}
 	return o
 }
@@ -76,6 +86,12 @@ func historyWirePageInfo(info session.ChatHistoryPageInfo, sid string) (generate
 			f.SessionId = sid
 			f.HistoryOrigin = historyFactOrigin(span.Start)
 			f.SpanId = canonicalReplaySpanID(span.Start.Entry.ID, f.SpanId, f.ParentCallId)
+			// #2094 read-side self-heal, the same rune-safe bound the replay
+			// frames apply (agent.ClampSubagentTaskLabel): writers before the
+			// write-side clamp stored an explicit over-cap task_label verbatim,
+			// and this span context fails SessionHistoryPageInfo's frame schema
+			// (maxLength 100) — failing the WHOLE page, not just the row.
+			f.TaskLabel = agent.ClampSubagentTaskLabel(f.TaskLabel)
 			v.Start = &f
 		}
 		if span.State != nil && span.State.Entry.SubagentState != nil {

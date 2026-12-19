@@ -486,7 +486,6 @@ export interface PerformanceReloadFailure { // not-wire-format: constructor opti
 // these keys) instead of falling back to an unnamed list.
 const CHANGED_FIELD_LABELS: Record<PerformanceChangedField, string> = {
   max_parallel_agents: 'agents running at once',
-  tools_on_demand: 'on-demand tool loading',
   goal_max_rounds: 'goal tries',
   goal_reminder_quiet_seconds: 'idle reminder quiet window',
   goal_stalled_checkin_enabled: 'stalled-work check-ins',

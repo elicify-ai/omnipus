@@ -131,11 +131,10 @@ func expandedLogsRunTurn(t *testing.T) (*AgentLoop, string, int, *expandedLogsPr
 			},
 			List: []config.AgentConfig{{ID: "mia", Home: tmp}},
 		},
-		// Fixture pins the uncompressed manifest path explicitly: compressed
-		// mode withholds lazy/unknown names until a ToolSearch loads them.
-		// The probe must be advertised by fixture fact, not by production
-		// mode.
-		Tools: config.ToolsConfig{Manifest: config.ManifestConfig{Compressed: false}},
+		// Fixture stores every tool Full explicitly: a tool that is not Full is
+		// withheld until a ToolSearch loads it. The probe must be advertised by
+		// fixture fact, not by production mode.
+		Sandbox: config.OmnipusSandboxConfig{ToolVisibility: everyToolFullLevels("expanded_logs_probe")},
 	}
 	probe := &expandedLogsProbeTool{}
 	provider := &expandedLogsScripted{steps: []*providers.LLMResponse{

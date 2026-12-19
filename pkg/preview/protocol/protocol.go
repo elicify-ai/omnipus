@@ -57,9 +57,8 @@ const (
 
 // Limits from the AD-2 table and AD-6.
 const (
-	MaxInputPDF       = 50 << 20  // a PDF the person or agent supplied
-	MaxInputConverted = 200 << 20 // a PDF LibreOffice produced
-	MaxPagesPerCall   = 20        // last - first < 20
+	MaxInputPDF       = 50 << 20 // a PDF the person or agent supplied
+	MaxPagesPerCall   = 20       // last - first < 20
 	MaxLongEdgePx     = 2000
 	MaxMetaBytes      = 4 << 10
 	MaxPageFrameBytes = 4 << 20
@@ -88,8 +87,9 @@ type Request struct {
 	LastPage    uint32
 	MaxLongEdge uint32
 	Flags       uint32
-	// MaxInput is the input-length ceiling for this request: MaxInputPDF
-	// for a supplied PDF, MaxInputConverted for LibreOffice output.
+	// MaxInput is the input-length ceiling for this request: MaxInputPDF,
+	// the one input limit. (The native renderer keeps its own, larger
+	// 200 MiB ceiling; this side never sends more than MaxInputPDF.)
 	MaxInput int64
 }
 
@@ -100,8 +100,8 @@ func (r Request) Validate(inputLen int64) error {
 	default:
 		return fmt.Errorf("protocol: unknown op %d", r.Op)
 	}
-	if r.MaxInput != MaxInputPDF && r.MaxInput != MaxInputConverted {
-		return fmt.Errorf("protocol: input ceiling %d is neither the PDF nor the converted-PDF limit", r.MaxInput)
+	if r.MaxInput != MaxInputPDF {
+		return fmt.Errorf("protocol: input ceiling %d is not the PDF limit", r.MaxInput)
 	}
 	if inputLen <= 0 || inputLen > r.MaxInput {
 		return fmt.Errorf("protocol: input length %d outside 1..%d", inputLen, r.MaxInput)
@@ -146,7 +146,7 @@ func WriteRequest(w io.Writer, r Request, input io.Reader, inputLen int64) error
 // ReadRequest parses a request header on the program side (extract-text
 // mode). It returns the request and the declared input length; the caller
 // reads exactly that many bytes next. The declared length is bounded by the
-// converted-PDF ceiling, the larger of the two input limits.
+// PDF input limit.
 func ReadRequest(rd io.Reader) (Request, int64, error) {
 	var h [requestHeaderSize]byte
 	if _, err := io.ReadFull(rd, h[:]); err != nil {
@@ -164,11 +164,11 @@ func ReadRequest(rd io.Reader) (Request, int64, error) {
 		LastPage:    binary.LittleEndian.Uint32(h[12:16]),
 		MaxLongEdge: binary.LittleEndian.Uint32(h[16:20]),
 		Flags:       binary.LittleEndian.Uint32(h[20:24]),
-		MaxInput:    MaxInputConverted,
+		MaxInput:    MaxInputPDF,
 	}
 	declared := binary.LittleEndian.Uint64(h[24:32])
-	if declared == 0 || declared > MaxInputConverted {
-		return Request{}, 0, fmt.Errorf("protocol: input length %d outside 1..%d", declared, MaxInputConverted)
+	if declared == 0 || declared > MaxInputPDF {
+		return Request{}, 0, fmt.Errorf("protocol: input length %d outside 1..%d", declared, MaxInputPDF)
 	}
 	inputLen := int64(declared)
 	if err := r.Validate(inputLen); err != nil {

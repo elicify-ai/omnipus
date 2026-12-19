@@ -35,6 +35,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // Independent existing guard oracle: RequireNotBypass and its
@@ -442,7 +443,7 @@ func TestIntegrationSecurity_RemovalWithFailedAsyncReloadReportsPartialFailure(t
 	faulty, loadErr := config.LoadConfig(api.configPath())
 	require.NoError(t, loadErr)
 	faulty.Schedules.RetryBackoffMs = []int64{60000, -1}
-	require.NoError(t, config.SaveConfig(api.configPath(), faulty))
+	require.NoError(t, cfgfile.Save(api.configPath(), faulty))
 
 	w := integrationSecurityRequest(t.Context(), handler, http.MethodPut,
 		"/api/v1/integrations/providers/tavily", removeSearchKeyJSON, diagnosticBearer, consent)

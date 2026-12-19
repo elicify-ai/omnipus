@@ -154,7 +154,7 @@ func (a *restAPI) persistBedrockInferenceProfiles(providerID string, profiles ma
 		}
 		return nil
 	}); err != nil {
-		slog.Warn("rest: could not persist the bedrock inference profiles cache",
+		logsafeWarn("rest: could not persist the bedrock inference profiles cache",
 			"provider", providerID, "error", err)
 		return
 	}

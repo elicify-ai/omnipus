@@ -93,6 +93,7 @@ func checkConfig(cfg *config.Config) []warning {
 	warnings = append(warnings, checkBrowserVideoCapability(cfg)...)
 	warnings = append(warnings, checkBrowserPackageChrome()...)
 	warnings = append(warnings, checkDocumentPreview(cfg)...)
+	warnings = append(warnings, checkOfficePictureChrome(cfg)...)
 	return warnings
 }
 

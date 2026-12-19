@@ -60,7 +60,7 @@ type Reply = (call: GateCall) => Response | Promise<Response>
 export function transportG1() {
   const defaults: Record<string, unknown> = {
     '/state': { onboarding_complete: true, identity: { mode: 'local', edition: 'core', signed_in: true } },
-    '/auth/validate': {}, '/auth/reauth': { verified: true, token: 'g1-single-use-consent', expires_in: 300 },
+    '/auth/validate': { username: 'g1-tester' }, '/auth/reauth': { verified: true, token: 'g1-single-use-consent', expires_in: 300 },
     '/config': { gateway: { host: '127.0.0.1', port: 5000, hot_reload: true, log_level: 'info', dev_mode_bypass: false }, agents: { defaults: { default_model: { provider: 'openrouter', model: 'g1-model-a' } } }, security: { exec_timeout_seconds: 0, max_background_seconds: 0, rate_limits: {} }, storage: { retention: { session_days: 90 } }, tools: { exec: { enable_proxy: false } } },
     '/config/pending-restart': [], '/about': aboutG1, '/version': { version: '1.2.3', build_sha: 'abc1234' },
     '/providers': providersG1, '/providers/catalog': catalogG1,
@@ -75,6 +75,10 @@ export function transportG1() {
     '/security/prompt-guard': { level: 'medium', requires_restart: false },
     '/gateway/god-mode': { enabled: false, persisted: false, available: true, supported: true },
     '/security/exec-proxy-status': { enabled: false, running: false },
+    // Retired with Q-B (CA ruling 2026-11-30): GET /security/skill-trust and
+    // GET /security/tool-policies are removed with the upgrade path (Q39 A);
+    // no G1-gate screen fetches them, so no mock answers them — an unexpected
+    // call now falls through to the helper's 404 "Unexpected G1 transport".
     '/credentials': [], '/storage/stats': { workspace_size_bytes: 10, session_count: 3, memory_entry_count: 5, warnings: [] },
     '/status': { daily_cost: 0, uptime_seconds: 3600 }, '/doctor': null, '/tools': [],
     '/audit-log': { entries: [], chain_status: 'unknown' },

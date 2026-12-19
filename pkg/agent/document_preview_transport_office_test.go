@@ -103,7 +103,7 @@ func TestOfficePDFTransport_AllAdaptersAndEntryPoints(t *testing.T) {
 						if entry == "read_file" {
 							result = tools.NewReadFileTool(ws, true, 0).Execute(context.Background(), map[string]any{"path": path})
 						} else {
-							result = tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(officepreview.Service(t, false, false))).Execute(context.Background(), map[string]any{"file": path})
+							result = tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(officepreview.Service(t, false))).Execute(context.Background(), map[string]any{"file": path})
 						}
 						require.False(t, result.IsError, "%s", result.ForLLM)
 						h, rr, _ := officeRecordResult(t, result, entry)
@@ -174,7 +174,7 @@ func TestOfficeUpload_ImageOnlyPDFOffersPagesAndActionablePath(t *testing.T) {
 	// the previous service so this test cannot alter another test's gateway.
 	previous := preview.Shared()
 	t.Cleanup(func() { preview.SetShared(previous) })
-	svc := officepreview.Service(t, false, true)
+	svc := officepreview.Service(t, true)
 	preview.SetShared(svc)
 	// Instrument control: this service actually renders before the resolver
 	// is tested. A missing component is not a routing-failure oracle.

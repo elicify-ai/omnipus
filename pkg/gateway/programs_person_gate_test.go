@@ -55,6 +55,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/onboarding"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/elicify-ai/omnipus/tests/testutil/programstore"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -233,7 +234,7 @@ func pgNewGateway(t *testing.T, recordRoutes bool) (*pgGateFixture, []string) {
 	f.cliToken = "omnipus_" + strings.Repeat("c", 64)
 	require.NoError(t, api.agentLoop.MutateConfig(func(c *config.Config) error {
 		c.Gateway.CLIToken = &config.TokenEntry{Hash: mustBcryptHash(t, f.cliToken)}
-		return config.SaveConfig(api.configPath(), c)
+		return cfgfile.Save(api.configPath(), c)
 	}))
 	require.NoError(t, api.agentLoop.GetConfig().Gateway.VerifyCLIToken(f.cliToken),
 		"instrument: the negative probe presents a valid configured CLI token")
@@ -289,7 +290,7 @@ func pgMintUserToken(t *testing.T, api *restAPI) string {
 				})
 			}
 		}
-		return config.SaveConfig(api.configPath(), c)
+		return cfgfile.Save(api.configPath(), c)
 	}))
 	return raw
 }
@@ -515,7 +516,7 @@ func TestProgramsREST_PersonSessionOnly(t *testing.T) {
 		require.NotEqual(t, agentToken, f.cliToken, "instrument: the row's credential is distinct from row 2's")
 		require.NoError(t, f.api.agentLoop.MutateConfig(func(c *config.Config) error {
 			c.Gateway.CLIToken = &config.TokenEntry{Hash: mustBcryptHash(t, agentToken)}
-			return config.SaveConfig(f.api.configPath(), c)
+			return cfgfile.Save(f.api.configPath(), c)
 		}), "instrument: the second machine credential is configured")
 		require.NoError(t, f.api.agentLoop.GetConfig().Gateway.VerifyCLIToken(agentToken),
 			"instrument: the row presents a valid machine credential")

@@ -71,7 +71,7 @@ func (a *restAPI) HandleSandboxAuditLog(w http.ResponseWriter, r *http.Request) 
 			ensureMap(m, "sandbox")["audit_log"] = newEnabled
 			return nil
 		}); err != nil {
-			slog.Error("rest: update sandbox audit_log", "error", err)
+			logsafeError("rest: update sandbox audit_log", "error", err)
 			if writeRequestRefusal(w, err) {
 				return
 			}

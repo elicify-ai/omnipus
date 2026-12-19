@@ -97,6 +97,64 @@ func fallbackAttemptPair(attempts []providers.FallbackAttempt) (unavailableProvi
 	return a.Provider, a.Model, a.Error
 }
 
+// recoveredErrorCodeMax bounds the provider error code a recovered-rejection
+// warning carries.
+const recoveredErrorCodeMax = 64
+
+// logRecoveredRejections keeps a rejection the fallback recovered from
+// visible to the operator (review round 2, sfh-R2-3): the chat says only that
+// the first model "was unavailable", and the turn succeeds, so without this a
+// recurring request bug (a binding signature, an unsupported field, a bad tool
+// schema) disappears behind a working fallback. One warning per rejected
+// attempt, at the shipped level: failed provider and model, status,
+// classification, turn id and the provider's own error code — never a body,
+// thinking or a signature.
+func (ts *turnState) logRecoveredRejections(fb *providers.FallbackResult) {
+	if fb == nil {
+		return
+	}
+	for _, a := range fb.Attempts {
+		if a.Skipped || a.Reason != providers.FailoverFormat {
+			continue
+		}
+		logger.WarnCF("agent", "provider rejected the request; the fallback answered", map[string]any{
+			"provider":          a.Provider,
+			"model":             a.Model,
+			"status":            providers.HTTPStatusOf(a.Error),
+			"reason":            string(a.Reason),
+			"error_code":        safeProviderErrorCode(a.Error),
+			"turn_id":           ts.turnID,
+			"answered_provider": fb.Provider,
+			"answered_model":    fb.Model,
+		})
+	}
+}
+
+// safeProviderErrorCode is the provider's structured error code for a log
+// line: the error body's code member or a stream error's code, kept only when
+// it is a short identifier (letters, digits, "_", "-", "."), else "".
+func safeProviderErrorCode(err error) string {
+	code := ""
+	var spe *common.StreamProviderError
+	var pe *common.ProviderError
+	switch {
+	case errors.As(err, &spe):
+		code = spe.Code
+	case errors.As(err, &pe):
+		code = common.StructuredErrorCode(pe.Body)
+	}
+	if code == "" || len(code) > recoveredErrorCodeMax {
+		return ""
+	}
+	for _, r := range code {
+		ok := r == '_' || r == '-' || r == '.' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		if !ok {
+			return ""
+		}
+	}
+	return code
+}
+
 // queueProviderFallbackNote is the §7.4 fallback-success hook, called from
 // callProviderOnce on every fallback success. Always emits the
 // EventKindProviderFallback frame (§7.4: a later iteration re-frames); queues

@@ -19,6 +19,10 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	// Generic S113 request/refusal probe is appropriate for these non-program
 	// credential endpoints. I3/S127 and the typed writer allowlist independently
 	// guard credential mutations; this row is not a declaration of reachability.
+	// Skills & Tools C-22 row 6 (spec lines 140 and 160; CA ruling Q-B): the
+	// retired /security/skill-trust and /security/tool-policies rows left with
+	// their routes (S-101 pins their 404); /security/permissions is their one
+	// replacement route and writer (spec line 103, merge C-2).
 	const generic = `
 /
 /api/
@@ -58,11 +62,13 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/notifications/
 /api/v1/onboarding/complete
 /api/v1/onboarding/probe-provider
+/api/v1/packages/catalog
 /api/v1/packages/export
 /api/v1/packages/export/plan
 /api/v1/packages/export/plan/
 /api/v1/packages/import
 /api/v1/packages/import/
+/api/v1/packages/imports
 /api/v1/performance
 /api/v1/performance/max-tool-iterations/preview
 /api/v1/plans
@@ -78,6 +84,7 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/secrets/
 /api/v1/security/audit-log
 /api/v1/security/exec-proxy-status
+/api/v1/security/permissions
 /api/v1/security/prompt-guard
 /api/v1/security/rate-limits
 /api/v1/security/retention
@@ -85,8 +92,6 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/security/sandbox-config
 /api/v1/security/sandbox-status
 /api/v1/security/session-scope
-/api/v1/security/skill-trust
-/api/v1/security/tool-policies
 /api/v1/sessions
 /api/v1/sessions/
 /api/v1/sessions/all
@@ -123,6 +128,12 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	for _, pattern := range strings.Fields(generic) {
 		rows = append(rows, pgLiveMuxRow{pattern, "generic", "Generic S113 refusal/state probe; program ownership protected separately by I3/S127 and the typed writer allowlist."})
 	}
+	// Notification centre (#1604 line): GET/PATCH of the signed-in user's own
+	// notification switches (HandleNotificationPreferences, behind withAuth).
+	// It stores per-kind notify/popup booleans and never reads, writes or
+	// returns a program token or credential, so no program writer exists here;
+	// the generic S113 request/refusal probe is the right and sufficient row.
+	rows = append(rows, pgLiveMuxRow{"/api/v1/notification-preferences", "generic", "Notification-centre preference switches (per-user notify/popup booleans); handler touches no program token or credential, so no writer exemption; generic S113 request/refusal probe."})
 	for _, pattern := range []string{"/api/v1/programs", "/api/v1/programs/", "/api/v1/credentials", "/api/v1/credentials/", "/api/v1/secret-requests/"} {
 		rows = append(rows, pgLiveMuxRow{pattern, "payload", "S113 route-specific valid method/payload rows in pgSweepTarget/pgConcreteProgramsPayloads and the prepared secret-request fixture; no generic-only writer exemption."})
 	}

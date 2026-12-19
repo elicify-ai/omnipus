@@ -113,7 +113,7 @@ func TestJudgeTimeout_LoadConfigAppliesRoundClamp(t *testing.T) {
 
 	cfg := DefaultConfig()
 	cfg.Judge.TimeoutSec = 700
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 

@@ -39,7 +39,13 @@ func TestWU4B_ChannelAllSingleCardFieldsSelectTheirExactConfigReference(t *testi
 		t.Run(tc.field, func(t *testing.T) {
 			f := newWU4BFixture(t)
 			id := tc.platform + ".wu4b"
-			original := config.ChannelInstanceConfig{Type: tc.platform, Enabled: false, WorkspaceID: "unchanged-workspace"}
+			// A workspace-bound instance must be fully bound: DecodeDocument
+			// refuses a half-bound one (workspace_id without an agent identity),
+			// which would fail the save for a reason this row is not about.
+			// The subject is the exact credential-field selection, so the
+			// fixture stores the binding a real configured channel carries.
+			original := config.ChannelInstanceConfig{Type: tc.platform, Enabled: false, WorkspaceID: "unchanged-workspace",
+				Identity: &config.ChannelIdentity{Kind: "agent", ID: "omnipus"}}
 			f.cfg.Channels[id] = original
 			ref := systools.IssueCardReferencesForTest(t, f.d, secretrequest.Input{Instance: id, Field: tc.field}, "WU4B-CHANNEL-VALUE")[0]
 			tool := systools.NewChannelConfigureTool(f.d)

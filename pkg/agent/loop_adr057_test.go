@@ -210,6 +210,8 @@ func TestToolExecPayloads_RealRootTurn_StampsRoutingKeyOnly(t *testing.T) {
 
 	stub := &u9StubTool{}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	customAgent, ok := al.GetRegistry().GetAgent(customAgentID)
 	require.True(t, ok, "SETUP: custom agent must be registered")
 	// No-default-policy model (CLAUDE.md hard constraint 6): u9_stub_tool has

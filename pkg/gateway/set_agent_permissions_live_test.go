@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // TestSetAgentPermissions_TakesEffectInTheLiveRegistryWithoutRestart pins the
@@ -42,11 +43,11 @@ func TestSetAgentPermissions_TakesEffectInTheLiveRegistryWithoutRestart(t *testi
 	require.NoError(t, err)
 	reloads := 0
 	deps := &systools.Deps{
-		Home:             api.homePath,
-		ConfigPath:       filepath.Join(api.homePath, "config.json"),
-		GetCfg:           al.GetConfig,
-		MutateConfig:     al.MutateConfig,
-		SaveConfigLocked: func(*config.Config) error { return nil },
+		Home:               api.homePath,
+		ConfigPath:         filepath.Join(api.homePath, "config.json"),
+		GetCfg:             al.GetConfig,
+		MutateConfig:       al.MutateConfig,
+		UpdateConfigLocked: cfgfile.RefuseWrite("set_agent_permissions writes the entity record, not config.json"),
 		UpsertAgentFastFunc: sysagentFastUpsert(al, api.homePath, func() error {
 			reloads++
 			return nil

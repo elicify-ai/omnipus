@@ -23,23 +23,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func wu3WiredAPI(t *testing.T, provider *testutil.ScenarioProvider) *restAPI {
-	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	api := l1WU2WiredPermissionAPI(t)
-	rc := &runContextWithOptions{
-		homePath: api.homePath, configPath: api.configPath(), cfg: api.agentLoop.GetConfig(), agentLoop: api.agentLoop,
-		runningServices: &services{restAPIRef: api}, centralMCPReg: tools.NewMCPRegistry(),
-	}
-	rc.wireSystemTools() // actual production wiring, including the shared-lock owner
-	if provider != nil {
-		clone, err := api.agentLoop.GetConfig().Clone()
-		require.NoError(t, err)
-		require.NoError(t, api.agentLoop.ReloadProviderAndConfig(context.Background(), provider, clone))
-	}
-	return api
-}
-
 func wu3ToolResultFromTurn(t *testing.T, provider *testutil.ScenarioProvider, callID string) map[string]any {
 	t.Helper()
 	for _, messages := range provider.AllRequests() {

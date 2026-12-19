@@ -1,6 +1,7 @@
 ---
 name: inbox-triage
 metadata:
+  category: tools
   display_name: Inbox Triage
 description: Classify permitted inbox messages into summaries, tasks, and drafts while keeping external sends approval-gated.
 ---

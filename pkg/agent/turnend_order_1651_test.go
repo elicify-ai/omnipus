@@ -618,6 +618,8 @@ func newTurnend1651StopApprovalTurn(t *testing.T) (*AgentLoop, *bus.MessageBus, 
 	installTestSessionLauncher(t, al)
 
 	al.RegisterTool(&interruptibleTool{name: "approval_stop_test_tool"})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "approval_stop_test_tool")
 	if inst, ok := al.GetRegistry().GetAgent("mia"); ok {
 		inst.StoreToolPolicy(&tools.ToolPolicyCfg{
 			Policies: map[string]config.ToolPolicy{"approval_stop_test_tool": "ask"},

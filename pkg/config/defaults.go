@@ -1081,13 +1081,16 @@ func defaultToolsConfig() ToolsConfig {
 		TaskUpdate: ToolConfig{
 			Enabled: true,
 		},
-		Manifest: ManifestConfig{
-			Compressed: true,
-		},
 	}
 }
 
 // defaultProviders is the seeded default for Config.Providers.
+// DefaultProviderRows returns the provider rows a file without a providers
+// key loads with (the in-memory defaults). configure_provider writes them,
+// with its one change, to such a file (Skills & Tools C-19 "Defaults are
+// written only by the operation that changes them").
+func DefaultProviderRows() []*ModelConfig { return defaultProviders() }
+
 func defaultProviders() []*ModelConfig {
 	return []*ModelConfig{
 		// Z.ai (GLM) — https://z.ai/manage-apikey/apikey-list

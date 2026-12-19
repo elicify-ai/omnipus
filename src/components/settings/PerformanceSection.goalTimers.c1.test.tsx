@@ -68,7 +68,7 @@ const savedFields = {
   max_parallel_agents: 4,
   effective_max_parallel_agents: 4,
   max_parallel_agents_configured: true,
-  tools_on_demand: true,
+  // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line 508).
   goal_max_rounds: 20,
   max_tool_iterations: 1000,
 }
@@ -158,12 +158,14 @@ let recorder: ReturnType<typeof promptRecorder>
 function timerControls() {
   const quiet = screen.getByRole('spinbutton', { name: 'Idle reminder quiet window' }) as HTMLInputElement
   const minutes = screen.getByRole('spinbutton', { name: 'Check-in interval' }) as HTMLInputElement
+  // The Tool loading switch is retired (C-22 row 2, spec line 508; FR-039
+  // line 3134); the group's one remaining switch is the check-in switch,
+  // addressed by its visible label (C-7, D-10 rows 6–7).
   const all = screen.getAllByRole('switch')
-  const toolLoading = screen.getByRole('switch', { name: 'Tool loading' })
-  const stalled = all.filter((control) => control !== toolLoading)
-  expect(stalled, 'the check-in switch beside Tool loading (the group holds no other switch)').toHaveLength(1)
-  expect(all).toHaveLength(2)
-  return { quiet, minutes, stalled: stalled[0] }
+  expect(all, 'after the C-22 row 2 removal the group holds exactly one switch').toHaveLength(1)
+  const stalled = screen.getByRole('switch', { name: 'Stalled-work check-ins' })
+  expect(stalled).toBe(all[0])
+  return { quiet, minutes, stalled }
 }
 
 /** The row's error: the alert the field's aria-describedby names (FR-013). */
@@ -293,7 +295,7 @@ describe('C1 goal timer rows under the one save rule (FR-010)', () => {
     // The rows outside this flow were never written.
     expect(server.goal_max_rounds).toBe(20)
     expect(server.max_parallel_agents).toBe(4)
-    expect(server.tools_on_demand).toBe(true)
+    expect(server.max_tool_iterations).toBe(1000)
   })
 
   for (const [field, values] of [

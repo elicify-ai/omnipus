@@ -921,6 +921,16 @@ func (s *TaskTriggerScheduler) RunScheduled(ctx context.Context, job *cron.CronJ
 	return out, err
 }
 
+// notifyDispatchFailure reports a Calendar fire that failed before a run
+// opened as schedule_failed on the task (notifications spec §8.1). A task
+// deleted mid-fire has nothing left to point at and reports nothing.
+func (s *TaskTriggerScheduler) notifyDispatchFailure(t *task.Task, err error) {
+	if s.executor == nil || s.executor.agentLoop == nil || t == nil {
+		return
+	}
+	s.executor.agentLoop.NotifyCalendarDispatchFailure(t, err)
+}
+
 // errScheduledFireTaskGone is runScheduledFire's outcome when the task was
 // deleted mid-fire (job removed, tracking dropped). RunScheduled reports it as
 // a plain nil to the engine; a held fire's release audits it
@@ -950,6 +960,7 @@ func (s *TaskTriggerScheduler) runScheduledFire(ctx context.Context, job *cron.C
 		return "", errScheduledFireTaskGone
 	}
 	if d.err != nil {
+		s.notifyDispatchFailure(d.t, d.err)
 		return "", d.err
 	}
 	if !d.dispatch {
@@ -983,6 +994,7 @@ func (s *TaskTriggerScheduler) runScheduledFire(ctx context.Context, job *cron.C
 		if handOff {
 			s.forgetOnceRun(taskID, job.ID)
 		}
+		s.notifyDispatchFailure(d.t, err)
 		if d.isRrule {
 			slog.Warn("task_trigger: dispatch failed for rrule task, re-arming next occurrence (no retry backoff)",
 				"task_id", taskID, "job_id", job.ID, "error", err)

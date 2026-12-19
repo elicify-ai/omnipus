@@ -44,14 +44,14 @@ type d9Outcome struct {
 	before     []byte
 }
 
-// d9SeedOverlap registers a trusted LibreOffice under the fixture home and
+// d9SeedOverlap registers the PDF renderer under the fixture home and
 // writes an overlapping tools.allow_write_paths entry directly into
 // config.json. Returns the exact §3.2 refusal sentence this state produces
 // and the seeded file's bytes (the byte-identical oracle's baseline).
 func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	t.Helper()
 	root := officepreview.OwnRoot(t)
-	officepreview.TrustedOffice(t, api.homePath, root)
+	trustedRendererFixture(t, api.homePath, root)
 	resolved, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 	entry := officeAllowancePattern(resolved)
@@ -64,10 +64,19 @@ func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	seeded, err := json.Marshal(disk)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, seeded, 0o600))
+	// Settle the file through the one writer before capturing `before`: a
+	// refused save still enters the writer (spec line 429 — its check runs on
+	// the document read inside the lock), and a file left in a non-writer
+	// shape would make that pass commit its own canonical/C-2 heal write,
+	// which is not the byte this row pins. After the settle the refused
+	// change itself writes nothing, so byte-identity again isolates the
+	// refusal (the overlap entry survives the canonical rewrite).
+	_, err = config.UpdateConfigFile(path, nil)
+	require.NoError(t, err)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(before), entry, "instrument: the overlap really sits on disk")
-	return officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", resolved), before
+	return officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "PDF renderer", resolved), before
 }
 
 // d9BreakConfigWrite makes the config write fail with a plain write error —
@@ -442,7 +451,15 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			} else {
 				d9BreakConfigWrite(t, api)
 			}
-			w := skillTrustPUT(t, api, "block_unverified")
+			// C-22 row 6 (spec line 160, Q-B CA ruling 2026-11-30) retired PUT
+			// /security/skill-trust. The skill-trust write and its §3.4 D9
+			// refusal moved to PATCH /security/permissions (merge C-2), so the
+			// row drives that route with the same member. The value uses the
+			// C-3 vocabulary (pkg/config/skill_permissions.go: allow / ask /
+			// deny — the row's old block_unverified is retired words that the
+			// PATCH validation refuses before the §3.4 check runs): deny is
+			// the floor the retired block_unverified read as.
+			w := nsPatch(api, `{"skill_trust":"deny"}`)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 	}
@@ -505,6 +522,18 @@ func TestD9SettingsRoutesRefuseProgramFolderOverlap(t *testing.T) {
 		require.Equal(t, configureCredentialSavedNotText+" "+refusal, body.Error,
 			"D9 route 7b: the existing sentence, one space, then the exact §3.2 sentence")
 	})
+
+	// C-22 row 6 (spec lines 104 and 160; Q-B CA ruling 2026-11-30): the
+	// retired skill-trust route this row used to drive stays retired. Row 20
+	// now drives PATCH /security/permissions; a re-registered PUT
+	// /security/skill-trust would silently reintroduce an unrefused write, so
+	// the real route table must keep answering 404. That 404 pin lives in
+	// TestLegacySecurityEndpoints_Retired (S-101, the one file the C-22 guard
+	// excludes for carrying the retired path strings) — PUT
+	// /security/skill-trust through the real route table answers 404 there,
+	// with the populated-table instrument proving it is the retired path's
+	// own answer. A duplicate probe here would reference the retired path
+	// outside the guard's exclusion and fail its no-caller scan.
 }
 
 // createMCPServerForD9 seeds one stdio MCP server through the real POST route

@@ -32,13 +32,17 @@ import { isExternalType } from '@/lib/agentKind'
 import {
   fetchRegistryTools,
   fetchAgentTools,
-  fetchGlobalToolPolicies,
+  fetchGodMode,
   fetchMcpServersForAgent,
+  fetchPermissionSettings,
   updateAgentTools,
   type AgentKind,
   type AgentToolsCfg,
+  type AgentToolsResponse,
 } from '@/lib/api'
 import { MCPServerPicker } from './MCPServerPicker'
+import { AgentSkillsGroup } from './AgentSkillsGroup'
+import { ToolsAndPermissionsSlot } from '@/lib/editionSlots'
 import { Button } from '@/components/ui/button'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
 import { useReAuthGate, isReAuthCancelled } from '@/components/settings/useReAuthGate'
@@ -74,15 +78,18 @@ function cfgToValue(tools: AgentToolsCfg): ToolPolicyValue {
   }
 }
 
-/** Convert ToolPolicyValue (editor shape) back to AgentToolsCfg (wire shape). */
-function valueToCfg(value: ToolPolicyValue, existing: AgentToolsCfg): AgentToolsCfg {
-  return {
-    ...existing,
-    builtin: {
-      ...existing.builtin,
-      policies: value.policies,
-    },
-  }
+/**
+ * The agent's own stored skill overrides, read only from that agent's own
+ * GET /agents/{id}/tools response (never from shared editor or parent state):
+ * the stored config.skills.policies map, plus any configured_policy a skill
+ * row reports (F2, #2051).
+ */
+function storedSkillOverrides(data: AgentToolsResponse | undefined): Record<string, ToolPolicy> {
+  if (!data) return {}
+  const fromEntries = Object.fromEntries(
+    (data.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
+  ) as Record<string, ToolPolicy>
+  return { ...fromEntries, ...((data.config.skills?.policies ?? {}) as Record<string, ToolPolicy>) }
 }
 
 // ── Component ──────────────────────────────────────────────────────────────────
@@ -108,7 +115,7 @@ export function ToolsAndPermissions({
   const isExternal = isExternalType(agentType)
   const toolsEditable = isEditable ?? !isLocked
 
-  // Re-auth gate — mirrors GlobalToolPoliciesSection (SecuritySection.tsx).
+  // Re-auth gate.
   // The gate opens a consent dialog if the server returns a re-auth 403.
   // On confirmation, the minted token is replayed into the mutation retry.
   const { runGated, dialog: reAuthDialog } = useReAuthGate({
@@ -142,20 +149,34 @@ export function ToolsAndPermissions({
     enabled: isMcpEditable && !!agentId,
   })
 
-  // Global (Settings → Security) tool policy — locks per-agent controls that
-  // would contradict a global deny/ask (most-restrictive-wins; no contradictions).
+  // The global permissions (Skills & Tools, GET /security/permissions) — they
+  // lock per-agent controls that would contradict a global deny/ask
+  // (most-restrictive-wins; no contradictions).
   const {
     data: globalPolicies,
     isError: globalPoliciesError,
     refetch: refetchGlobalPolicies,
   } = useQuery({
-    queryKey: ['global-tool-policies'],
-    queryFn: fetchGlobalToolPolicies,
+    queryKey: ['permission-settings'],
+    queryFn: fetchPermissionSettings,
   })
   const globalPolicyValue: ToolPolicyValue | undefined = globalPolicies
     ? { policies: globalPolicies.policies ?? {} }
     : undefined
   const ceilingReady = globalPolicyValue !== undefined
+  // God Mode floors the global side only (rider #1297, S-76): a global Ask
+  // reads as Allow, a global Deny and the agent's own values stay. The
+  // displayed row is what the run does: strictest(God-adjusted global, own).
+  const { data: godMode } = useQuery({ queryKey: ['god-mode'], queryFn: fetchGodMode })
+  const godOn = godMode?.enabled === true
+  const displayedGlobal = useMemo<ToolPolicyValue | undefined>(() => {
+    if (!globalPolicyValue || !godOn) return globalPolicyValue
+    return {
+      policies: Object.fromEntries(
+        Object.entries(globalPolicyValue.policies).map(([name, policy]) => [name, policy === 'ask' ? 'allow' : policy]),
+      ) as Record<string, ToolPolicy>,
+    }
+  }, [globalPolicyValue, godOn])
 
   // Local copy for ToolPolicyEditor (controlled).
   const [editorValue, setEditorValue] = useState<ToolPolicyValue>(() => cfgToValue(tools))
@@ -163,17 +184,16 @@ export function ToolsAndPermissions({
   // undefined = GET omitted mcp (preserve on policy-only save).
   // { servers: [] } = operator explicitly assigned none.
   const [mcpConfig, setMcpConfig] = useState<AgentToolsCfg['mcp']>(undefined)
+  // The agent's own skill overrides once edited here; undefined = not
+  // touched, so a save does not name skills and the stored ones stay (C-21).
+  // The edit is tagged with the agent it was made on and only counts for
+  // that agent, so it can never travel into another agent's save (F2, #2051).
+  const [skillEdit, setSkillEdit] = useState<{ agentId: string; policies: Record<string, ToolPolicy> } | undefined>(undefined)
+  const skillOverrides = agentId && skillEdit?.agentId === agentId ? skillEdit.policies : undefined
 
   // isDraftReady gates useAutoSave: stays false until the server data has
-  // arrived and hydrated editorValue. This prevents a spurious save on open
-  // (the same pattern used in GlobalToolPoliciesSection in SecuritySection.tsx).
+  // arrived and hydrated editorValue. This prevents a spurious save on open.
   const [isDraftReady, setIsDraftReady] = useState(false)
-
-  // toolsRef always holds the latest `tools` prop. The save function reads
-  // from it so it always builds the cfg from the most recent prop snapshot
-  // without needing tools in the useAutoSave dependency array.
-  const toolsRef = useRef(tools)
-  toolsRef.current = tools
 
   // agentIdRef always holds the latest agentId so the save closure captures
   // the current id even if the agent changes between debounce and fire.
@@ -225,6 +245,7 @@ export function ToolsAndPermissions({
       // Agent switched — reset so the incoming agentToolsData hydrates fresh.
       prevAgentIdRef.current = agentId
       setIsDraftReady(false)
+      setSkillEdit(undefined)
       setEditorValue(cfgToValue(tools))
     }
      
@@ -239,32 +260,38 @@ export function ToolsAndPermissions({
   //   - The save is coalesced (debounce collapses rapid edits into one PUT).
   //   - The unmount flush fires the final edit even if the user navigates away
   //     before the debounce settles.
-  //
-  // Mirrors GlobalToolPoliciesSection in SecuritySection.tsx exactly.
   const draft = useMemo(
     () => ({
+      agentId,
       policies: editorValue.policies,
       overrideNames,
       mcp: mcpConfig,
+      skills: skillOverrides,
     }),
-    [editorValue.policies, overrideNames, mcpConfig],
+    [agentId, editorValue.policies, overrideNames, mcpConfig, skillOverrides],
   )
   const mcpEditable = isMcpEditable && !isExternal
 
   const { status: saveStatus, error: saveError } = useAutoSave(
     draft,
     async (value) => {
-      const id = agentIdRef.current
+      // The draft names the agent it was edited on. A draft for another
+      // agent than the open sheet is never sent (F2, #2051).
+      const id = value.agentId
       if (!id) return
-      const cfg: AgentToolsCfg = {
-        ...valueToCfg({ policies: value.policies }, toolsRef.current),
+      if (id !== agentIdRef.current) {
+        throw new Error("This change was made on another agent's sheet and was not saved. Open that agent and make it again.")
       }
+      // Built only from this sheet's own state, which was hydrated from this
+      // agent's own GET /agents/{id}/tools. Nothing is copied from the parent
+      // `tools` prop: that prop outlives an agent switch and can still hold
+      // another agent's saved config (F2, #2051).
+      const cfg: AgentToolsCfg = { builtin: { policies: value.policies } }
       // Omit mcp when GET did not return it and the operator has not edited
       // connectors. Sending { servers: [] } would unassign every server.
-      if (mcpEditable) {
-        if (value.mcp !== undefined) cfg.mcp = { servers: value.mcp.servers ?? [] }
-        else delete cfg.mcp
-      }
+      if (mcpEditable && value.mcp !== undefined) cfg.mcp = { servers: value.mcp.servers ?? [] }
+      // The complete set of the agent's skill overrides, only once edited.
+      if (value.skills !== undefined) cfg.skills = { policies: value.skills }
       const revision = revisionRef.current
       if (!revision) throw new Error('Tool settings have no reviewed revision. Reload before saving.')
       const nextOverrideNames = [...value.overrideNames]
@@ -533,7 +560,6 @@ export function ToolsAndPermissions({
 
       {/* #333 (US-D2) / B-1 (#331) / US-E5 (#337):
           ToolPolicyEditor handles:
-          - Cautious / Balanced / Full access role preset selector
           - category==='system' tools in the Advanced disclosure (NOT scope-based)
           - MCP tools grouped per-server with a source badge
           - Summary pill per category
@@ -560,11 +586,25 @@ export function ToolsAndPermissions({
         value={editorValue}
         onChange={handleEditorChange}
         disabled={!toolsEditable || isExternal || !ceilingReady || !isDraftReady}
-        presetsDisabled={!ceilingReady}
-        globalPolicies={globalPolicyValue}
+        globalPolicies={displayedGlobal}
         overrideNames={overrideNames}
         onInherit={handleInherit}
       />
+
+      {agentId && agentToolsData && (
+        <AgentSkillsGroup
+          agentId={agentId}
+          skills={agentToolsData.skill_entries ?? []}
+          overrides={skillOverrides ?? storedSkillOverrides(agentToolsData)}
+          godMode={godOn}
+          disabled={!toolsEditable || isExternal || !isDraftReady}
+          onChange={(key, policy) => {
+            if (!toolsEditable || isExternal || !isDraftReady) return
+            // Start from this agent's own stored overrides, never another sheet's.
+            setSkillEdit({ agentId, policies: { ...(skillOverrides ?? storedSkillOverrides(agentToolsData)), [key]: policy } })
+          }}
+        />
+      )}
 
       {mcpEditable && (
         <section className="space-y-[var(--space-2)]" data-testid="mcp-assignment-section">
@@ -596,6 +636,14 @@ export function ToolsAndPermissions({
               onChange={handleMcpChange}
               disabled={!mcpEditable || !isDraftReady}
               serverToolNames={mcpToolNamesByServer}
+            />
+          )}
+          {agentId !== null && (
+            <ToolsAndPermissionsSlot
+              agentId={agentId}
+              mcpConfig={mcpConfig}
+              onMcpChange={handleMcpChange}
+              disabled={!mcpEditable || !isDraftReady}
             />
           )}
         </section>

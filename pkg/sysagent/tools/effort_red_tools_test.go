@@ -29,6 +29,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // ---- spec fixture constants (from the spec tables, not from code) ----
@@ -71,14 +72,14 @@ func tlPersistentDeps(t *testing.T) (*systools.Deps, *config.Config) {
 	t.Helper()
 	tlInstallEffortCatalog(t)
 	deps, cfg := newTestDeps(t)
-	deps.SaveConfigLocked = func(c *config.Config) error { return config.SaveConfig(deps.ConfigPath, c) }
+	deps.UpdateConfigLocked = cfgfile.UpdateLocked(deps.ConfigPath, deps.GetCfg)
 	// S-76/S-77: get_agent fields ["all"] reads tool_permissions from the
 	// central tool metadata catalog (r17 §7.12.1); with none wired the read
 	// is refused CATALOG_UNAVAILABLE. Wire the real builtin metadata, the
 	// same catalog defaultToolsExistingBody uses.
 	metadata := append(systools.AllTools(deps), tools.GeneralBuiltinMetadata()...)
 	deps.ToolCatalog = func() []tools.Tool { return metadata }
-	if err := config.SaveConfig(deps.ConfigPath, cfg); err != nil {
+	if err := cfgfile.Save(deps.ConfigPath, cfg); err != nil {
 		t.Fatal(err)
 	}
 	return deps, cfg

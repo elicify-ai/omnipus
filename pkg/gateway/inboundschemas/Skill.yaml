@@ -11,6 +11,8 @@ required:
   - verified
   - status
   - has_local_changes
+  - category
+  - trust_approved
 additionalProperties: false
 properties:
   has_local_changes:
@@ -24,6 +26,32 @@ properties:
       unreadable. Always false for built-ins.
   revision:
     $ref: './ConfigurationRevision.yaml'
+    description: >
+      Content revision of the installed folder (pkg/skills/capture.go
+      ContentRevision). Server-derived; ignored if a client sends it (C-5).
+  category:
+    $ref: './SkillCategory.yaml'
+    x-go-type: SkillCategory
+    description: >
+      Skills & Tools spec C-5. Set at install (or from the skill's own
+      metadata.category for a built-in skill), stored in Omnipus's own data,
+      never in the skill file. A skill stored as uncategorised can have it
+      chosen once (PUT /skills/{name}/category, C-21).
+  trust_approved:
+    type: boolean
+    description: >
+      Skills & Tools spec C-24: true when the current revision has a stored
+      trust approval. Server-derived; ignored if a client sends it.
+    example: false
+  load_error:
+    type: string
+    description: >
+      Skills & Tools spec FR-063 (S-80, #1570): why this skill cannot be
+      loaded, in plain words, when its files could not be read. Present only
+      then, with status "error"; the rest of the list is unaffected. While it
+      is set, revision is a placeholder that matches no stored state, so a
+      write naming it is refused as stale.
+    example: "a file in the skill folder is not readable (permission denied)"
   persistence_status:
     $ref: './ConfigurationPersistenceStatus.yaml'
   activation_status:
@@ -70,11 +98,24 @@ properties:
       Skill origin: "builtin" = pre-installed/system skill (cannot be deleted),
       "global"/"workspace" = user-installed (community/3rd-party).
     example: "builtin"
+  full_tokens:
+    type: integer
+    minimum: 0
+    readOnly: true
+    description: >
+      Skills & Tools spec C-14 "Page warning" (ruling spec-gaps-1): the
+      estimate a chat turn charges for this skill's Full block
+      ("### Skill: <id>" and its body), made with the turn's estimator.
+      Served for every installed skill whatever its level. Absent when the
+      skill file cannot be read (load_error is then set).
+    example: 3240
   verified:
     type: boolean
     description: >
-      True when the skill has been verified by the Omnipus team.
-      Unverified skills require explicit trust grant before use.
+      Skills & Tools spec C-5: true for a built-in skill, or for a skill
+      whose install was checked against a registry hash AND whose folder has
+      no local changes since; false otherwise. Unverified skills follow the
+      skill trust setting (allow / ask / deny, C-3).
     example: true
   status:
     type: string

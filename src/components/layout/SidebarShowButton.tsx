@@ -31,6 +31,10 @@ export function SidebarShowButton({
       variant="ghost"
       aria-label="Show sidebar"
       aria-expanded={false}
+      // A click opens the sidebar as a modal dialog on every width
+      // (Sidebar.tsx, #sidebar-overlay-panel role="dialog"), so the button
+      // announces that popup. It is not a group disclosure of the page.
+      aria-haspopup="dialog"
       data-testid={testId}
       onClick={open}
       className={className}

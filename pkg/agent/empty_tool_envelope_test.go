@@ -25,6 +25,8 @@ func runEnvelopeTurn(t *testing.T, provider providers.LLMProvider) (reply string
 	mia := registerAgent(t, al, home, "mia", provider)
 	stub = &argsRecordingTool{}
 	mia.Tools.Register(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"args_tool": "allow"}})
 	meta, nerr := al.GetSessionStore().NewScheduledSession("mia")
 	require.NoError(t, nerr)

@@ -29,8 +29,8 @@ import (
 // calling canLoad, so the denial is never surfaced.
 func TestCanLoad_PolicyDeniedFullTierToolRejected(t *testing.T) {
 	// read_file is a canonical full-tier (ManifestFull) tool.
-	if ToolManifestTier("read_file") != ManifestFull {
-		t.Skip("read_file must be ManifestFull for this test to be valid")
+	if (ToolSurface{}).TierOf("read_file") != ManifestFull {
+		t.Fatalf("precondition: read_file must be ManifestFull on a fresh-install surface (Dataset D7 row 1)")
 	}
 
 	// canLoad that denies read_file (simulating a policy-denied full-tier tool).
@@ -67,8 +67,8 @@ func TestCanLoad_PolicyDeniedFullTierToolRejected(t *testing.T) {
 // tool that is NOT denied by policy still gets the "already available" response
 // (i.e., the fix only gates on denial, doesn't break the happy path).
 func TestCanLoad_AllowedFullTierToolStillReportsAvailable(t *testing.T) {
-	if ToolManifestTier("read_file") != ManifestFull {
-		t.Skip("read_file must be ManifestFull for this test to be valid")
+	if (ToolSurface{}).TierOf("read_file") != ManifestFull {
+		t.Fatalf("precondition: read_file must be ManifestFull on a fresh-install surface (Dataset D7 row 1)")
 	}
 
 	// canLoad that allows read_file.
@@ -97,8 +97,8 @@ func TestCanLoad_AllowedFullTierToolStillReportsAvailable(t *testing.T) {
 
 // TestCanLoad_DeniedInfraTool proves the same fix applies to infra-tier tools.
 func TestCanLoad_DeniedInfraTool(t *testing.T) {
-	if ToolManifestTier("ToolSearch") != ManifestInfra {
-		t.Skip("ToolSearch must be ManifestInfra for this test to be valid")
+	if (ToolSurface{}).TierOf("ToolSearch") != ManifestInfra {
+		t.Fatalf("precondition: ToolSearch must be ManifestInfra (C-6: locked full, infrastructure)")
 	}
 
 	// canLoad that denies ToolSearch itself (extreme edge case, but must behave correctly).
@@ -145,14 +145,14 @@ func TestExecLoad_MixedBatch_DenialNotSilenced(t *testing.T) {
 	)
 
 	// Guard: tier assumptions must hold for the test to be meaningful.
-	if ToolManifestTier(deniedFull) != ManifestFull {
-		t.Skipf("%s must be ManifestFull", deniedFull)
+	if (ToolSurface{}).TierOf(deniedFull) != ManifestFull {
+		t.Fatalf("precondition: %s must be ManifestFull on a fresh-install surface (Dataset D7 row 1)", deniedFull)
 	}
-	if ToolManifestTier(allowedFull) != ManifestFull {
-		t.Skipf("%s must be ManifestFull", allowedFull)
+	if (ToolSurface{}).TierOf(allowedFull) != ManifestFull {
+		t.Fatalf("precondition: %s must be ManifestFull on a fresh-install surface (Dataset D7 row 1)", allowedFull)
 	}
-	if ToolManifestTier(allowedLazy) != ManifestLazy {
-		t.Skipf("%s must be ManifestLazy", allowedLazy)
+	if (ToolSurface{}).TierOf(allowedLazy) != ManifestLazy {
+		t.Fatalf("precondition: %s must be ManifestLazy on a fresh-install surface (Dataset D7 row 3)", allowedLazy)
 	}
 
 	// canLoad:
@@ -259,8 +259,8 @@ func TestExecLoad_MixedBatch_DenialNotSilenced(t *testing.T) {
 // the strictly-denied case (no lazy tools load) remains an error.
 func TestExecLoad_AllDenied_IsError(t *testing.T) {
 	const deniedFull = "read_file"
-	if ToolManifestTier(deniedFull) != ManifestFull {
-		t.Skipf("%s must be ManifestFull", deniedFull)
+	if (ToolSurface{}).TierOf(deniedFull) != ManifestFull {
+		t.Fatalf("precondition: %s must be ManifestFull on a fresh-install surface (Dataset D7 row 1)", deniedFull)
 	}
 
 	canLoad := func(_ context.Context, name string) (bool, string) {

@@ -45,6 +45,9 @@ type restAPIUpdateAgent struct {
 	modelIdentityChanged    bool
 	mutationResult          agentstore.MutationResult
 	activationFailed        string
+	// skillPolicies is the checked tools_cfg.skills.policies (C-4, C-21);
+	// nil when tools_cfg names no skills (the stored overrides stay).
+	skillPolicies map[string]config.ToolPolicy
 }
 
 // restAPIUpdateAgentFlow carries the shared state of updateAgent across its stages.
@@ -330,6 +333,13 @@ func (uf *restAPIUpdateAgentFlow) refuseOmnipusRules() bool {
 		if refuseOmnipusPerAgentAsk(uf.w, uf.ru.id, policyMapOf(tc.Builtin.Policies)) {
 			return true
 		}
+	}
+	if tc := uf.ru.req.ToolsCfg; tc != nil && tc.Skills != nil {
+		checked, ok := checkAgentSkillPolicies(uf.w, uf.ru.a.homePath, uf.ru.id, uf.cfg.Sandbox.SkillPolicies, tc.Skills.Policies)
+		if !ok {
+			return true
+		}
+		uf.ru.skillPolicies = checked
 	}
 	return false
 }
@@ -637,6 +647,12 @@ func (uf *restAPIUpdateAgentFlow) preparePersistence() bool {
 	// seeded global map covers the whole catalog. Reproduced live (UAT
 	// 2026-09-02, batch 4 S83): a PUT omitting `stop_plan` returned 200.
 	if uf.ru.req.ToolsCfg != nil && uf.ru.req.ToolsCfg.Builtin != nil {
+		// Skills & Tools C-21 row: a submitted Skill allow is not stored,
+		// ask or deny is refused.
+		if err := config.DropSubmittedSkillToolPolicy(uf.ru.req.ToolsCfg.Builtin.Policies); err != nil {
+			jsonErr(uf.w, http.StatusBadRequest, err.Error())
+			return true
+		}
 		if defects := validateSubmittedBuiltinToolPolicyMap(uf.ru.req.ToolsCfg.Builtin.Policies); !defects.Empty() {
 			jsonErr(uf.w, http.StatusBadRequest,
 				"tools_cfg.builtin.policies "+defects.String())
@@ -1024,13 +1040,17 @@ func (rp *restAPIUpdateAgentPersistAgent) updateRecord(agentRec *config.AgentCon
 	storedModelBefore, storedFallbacksBefore := agentModelIdentity(agentRec)
 	providerBefore, modelBefore := agentPrimaryPair(agentRec)
 	effortBefore := agentRec.ReasoningEffort
+	var storedMCP []config.AgentMCPServerBinding
+	if agentRec.Tools != nil {
+		storedMCP = append(storedMCP, agentRec.Tools.MCP.Servers...)
+	}
 	rp.updateIdentityAndModel(agentRec)
 	if err := rp.updateEffort(agentRec, providerBefore, modelBefore); err != nil {
 		return err
 	}
 	rp.updatePresentationAndFallbacks(agentRec)
 	rp.updateToolsConfig(agentRec)
-	if err := rp.updateMCPServers(agentRec); err != nil {
+	if err := rp.updateMCPServers(agentRec, storedMCP); err != nil {
 		return err
 	}
 	if err := rp.updateToolPolicies(agentRec); err != nil {
@@ -1200,7 +1220,7 @@ func (rp *restAPIUpdateAgentPersistAgent) updateToolsConfig(agentRec *config.Age
 		if rp.ru.req.ToolsCfg.Mcp != nil && rp.ru.req.ToolsCfg.Mcp.Servers != nil {
 			servers := make([]config.AgentMCPServerBinding, 0, len(*rp.ru.req.ToolsCfg.Mcp.Servers))
 			for _, s := range *rp.ru.req.ToolsCfg.Mcp.Servers {
-				binding := config.AgentMCPServerBinding{ID: s.Id}
+				binding := config.AgentMCPServerBinding{ID: s.Id, ToolsSpecified: s.Tools != nil}
 				if s.Tools != nil {
 					binding.Tools = *s.Tools
 				}
@@ -1213,17 +1233,29 @@ func (rp *restAPIUpdateAgentPersistAgent) updateToolsConfig(agentRec *config.Age
 			// silently drop the agent's existing MCP server bindings.
 			newTools.MCP = agentRec.Tools.MCP
 		}
+		switch {
+		case rp.ru.req.ToolsCfg.Skills != nil && len(rp.ru.skillPolicies) > 0:
+			newTools.Skills = &config.AgentSkillsCfg{Policies: rp.ru.skillPolicies}
+		case rp.ru.req.ToolsCfg.Skills != nil:
+			newTools.Skills = nil // {} clears every skill override (C-4)
+		case agentRec.Tools != nil:
+			newTools.Skills = agentRec.Tools.Skills // C-21: a writer naming no skills keeps them
+		}
 		agentRec.Tools = newTools
 	}
 }
 
-func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.AgentConfig) error {
+// updateMCPServers applies mcp_servers. stored is the agent's bindings before
+// this request changed anything (tools_cfg.mcp may already have replaced
+// them), which is what an existing binding is checked against.
+func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.AgentConfig, stored []config.AgentMCPServerBinding) error {
 	if rp.ru.req.McpServers == nil {
 		return nil
 	}
 	if agentRec.Tools == nil {
 		agentRec.Tools = &config.AgentToolsCfg{}
 	}
+	assignable := assignableServerIDs(rp.ru.a.agentLoop.MCPServersSnapshot())
 	servers := make([]config.AgentMCPServerBinding, 0, len(*rp.ru.req.McpServers))
 	for _, s := range *rp.ru.req.McpServers {
 		binding := config.AgentMCPServerBinding{ID: s.Id, ToolsSpecified: s.Tools != nil}
@@ -1233,7 +1265,7 @@ func (rp *restAPIUpdateAgentPersistAgent) updateMCPServers(agentRec *config.Agen
 		if err := config.ValidateAgentMCPServerBinding(binding); err != nil {
 			return err
 		}
-		if _, ok := rp.ru.a.agentLoop.GetConfig().Tools.MCP.Servers[s.Id]; !ok {
+		if !mcpBindingIDAllowed(s.Id, assignable, stored) {
 			return fmt.Errorf("MCP server %q is not configured", s.Id)
 		}
 		servers = append(servers, binding)

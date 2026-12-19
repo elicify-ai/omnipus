@@ -64,7 +64,7 @@ func (p *historyD16DoneProbe) enqueue(frame []byte) bool {
 // must read that turn's turn_canceled record.
 func TestCancelledTool_DoneFrameAfterCancelRecord(t *testing.T) {
 	home, cfg := historyD16Config(t)
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg, historyD16ToolName)
 	cfg.Sandbox.ToolPolicies[historyD16ToolName] = "allow"
 	provider := &historyD16Provider{replies: []historyD16Reply{{content: "D16 original target reply before Stop", calls: []providers.ToolCall{
 		historyD16RequestedCall(historyD16CompletedID, "completed"),

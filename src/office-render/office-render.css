@@ -1,0 +1,49 @@
+/* Office preview render host (#2054). Only the page chrome around the drawn
+   document and the "not shown in preview" mark are styled here; the document
+   itself carries the viewer's own styles. Values come from the design tokens. */
+@import '../styles/tokens.generated.css';
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--color-surface-1);
+  font-family: var(--font-family-body);
+}
+
+#office-render-root {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+#office-render-root[data-format='pptx'] {
+  height: 100vh;
+  overflow-y: auto;
+}
+
+/* Capture mode (a top-level tab, main.ts): the slides spill into the
+   document's own scroll, so their positions are document positions. */
+#office-render-root[data-format='pptx'][data-mode='capture'] {
+  overflow: visible;
+}
+
+.omnipus-not-shown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--space-7);
+  min-height: var(--space-6);
+  width: 100%;
+  height: 100%;
+  padding: var(--space-1);
+  border: var(--border-width-hairline) var(--border-style-dashed) var(--color-muted);
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--color-muted) 12%, transparent);
+  color: var(--color-muted);
+  font-family: var(--font-family-body);
+  font-size: var(--type-utility-xs-size);
+  font-style: normal;
+  text-align: center;
+  overflow: hidden;
+}

@@ -48,6 +48,12 @@ func l1AttentionSetup(t *testing.T) *l1AttentionHarness {
 	}))
 	probe := &askProbeTool{}
 	h.al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the probe is a registered stub outside the
+	// static catalog, so with no stored level the compressed request omits it
+	// and the offer gate refuses the call. This family's subject is attention
+	// cues, not discovery — the fixture's levels gain the probe at Full so the
+	// Ask stimulus actually reaches the approval card.
+	offerToolLevels(h.al.GetConfig(), askProbeToolName)
 	// Per-agent policies through the live store: the probe calls are Ask —
 	// the approval stimulus — and mia may delegate and report. Nothing else
 	// is loosened.

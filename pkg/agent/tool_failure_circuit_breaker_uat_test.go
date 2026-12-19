@@ -179,7 +179,10 @@ func TestRunTurn_OscillationBreaker_RefusesFifthCycle(t *testing.T) {
 	create := &countingOKStubTool{name: "osc_create"}
 	del := &countingOKStubTool{name: "osc_delete"}
 	al.RegisterTool(create)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), create.Name())
 	al.RegisterTool(del)
+	offerToolLevels(al.GetConfig(), del.Name())
 	// One policy map carrying BOTH tools: setAskPolicyForAllAgents replaces
 	// the whole map, so calling it twice would drop the first tool's entry.
 	for _, agentID := range al.GetRegistry().ListAgentIDs() {

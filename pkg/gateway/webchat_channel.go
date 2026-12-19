@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -115,6 +116,23 @@ func (c *webchatChannel) IsRunning() bool                       { return true }
 func (c *webchatChannel) IsAllowed(_ string) bool               { return true }
 func (c *webchatChannel) IsAllowedSender(_ bus.SenderInfo) bool { return true }
 
+// consumeStreamedState consumes the chat's streamed-flag bookkeeping exactly
+// as the ordinary Send path does — the flag and, when it was set, the stale
+// recorded turn identity (#1857 X1) — and reports whether a flag was set.
+// Used by the async-feedback markers (P6 fix round 1, B2/B3): a completion
+// delivered as a system replay row still owns this bookkeeping, and a
+// fallback completion must not be swallowed by a stale flag.
+func (c *webchatChannel) consumeStreamedState(chatID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	alreadyStreamed := c.streamed[chatID]
+	delete(c.streamed, chatID) // consume the flag
+	if alreadyStreamed {
+		delete(c.turnIdentity, chatID)
+	}
+	return alreadyStreamed
+}
+
 // Send delivers an outbound message to the WebSocket client.
 // If the response was already delivered via streaming (wsStreamer), this is a no-op.
 func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error {
@@ -123,6 +141,34 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	// Return before consuming either real-completion bookkeeping slot.
 	if msg.ProgressNotice {
 		return nil
+	}
+	// A chat system entry the producer already saved (#2043 HO-14: the
+	// redirect's "Stopped. Your instruction was not run."). It is not a
+	// turn's reply, so it consumes neither bookkeeping slot, and it goes out
+	// as the saved entry, never as tokens: after a Stop the SPA discards
+	// tokens that would land on the interrupted bubble.
+	if msg.SystemEntry != nil {
+		c.sendSystemEntry(msg)
+		return nil
+	}
+
+	// P6 fix round 1 (B2): an async completion whose text was already
+	// persisted and delivered live as a system replay row. Unlike a progress
+	// notice this IS a real completion, so it consumes the real-completion
+	// bookkeeping exactly as the ordinary Send path below would — the stale
+	// streamed flag and any recorded turn identity are cleared — but the text
+	// itself must not also arrive as assistant token/done.
+	if msg.AsyncFeedbackLiveNotice {
+		c.consumeStreamedState(msg.ChatID)
+		return nil
+	}
+
+	// P6 fix round 1 (B3): the completion's transcript persistence FAILED, so
+	// this ordinary outbound text is the completion's only delivery. Consume
+	// any stale streamed flag (and stale identity) first so the ordinary
+	// delivery below actually reaches the user.
+	if msg.AsyncFeedbackFallback {
+		c.consumeStreamedState(msg.ChatID)
 	}
 
 	c.mu.Lock()
@@ -196,6 +242,31 @@ func (c *webchatChannel) Send(_ context.Context, msg bus.OutboundMessage) error 
 	identity.stampFrame(&doneFrame.TurnId, &doneFrame.MessageId)
 	c.wsHandler.hubPublishFrameMeta(sid, string(generated.WsFrameTypeDone), hubFrameMeta{kind: hubKindDone}, doneFrame)
 	return nil
+}
+
+// sendSystemEntry delivers an already-saved chat system entry
+// (bus.OutboundMessage.SystemEntry) as the replay_message frame a reload
+// would show for it: through the session hub to every tab bound to the
+// session (and journaled), or, with no session to number against, to the
+// chat's own connection only.
+func (c *webchatChannel) sendSystemEntry(msg bus.OutboundMessage) {
+	id := msg.SystemEntry.ID
+	stamp := msg.SystemEntry.Timestamp.UTC().Format(time.RFC3339Nano)
+	sid, origin := c.resolveOutbound(msg.ChatID, msg.SessionID)
+	frame := generated.ReplayMessageFrame{
+		Type: string(generated.WsFrameTypeReplayMessage), SessionId: sid,
+		Role: "system", Content: msg.Content, Id: &id, Timestamp: &stamp,
+	}
+	if sid != "" {
+		c.wsHandler.hubPublishFrame(sid, string(generated.WsFrameTypeReplayMessage), frame, nil)
+		return
+	}
+	if origin != nil {
+		sendConnGenFrame(origin, string(generated.WsFrameTypeReplayMessage), frame)
+		return
+	}
+	slog.Warn("webchat: a saved system entry had no session or connection to reach; it shows after a reload",
+		"chat_id", msg.ChatID, "entry_id", id)
 }
 
 // resolveOutbound returns the session an outbound message belongs to (its

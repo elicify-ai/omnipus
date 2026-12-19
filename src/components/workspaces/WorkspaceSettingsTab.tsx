@@ -5,10 +5,12 @@ import { Archive, ArrowCounterClockwise, Trash, ArrowsClockwise } from '@phospho
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { WorkspaceQuickExportButton } from './WorkspaceQuickExportButton'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
 import { Card } from '@/components/ui/card'
+import { WorkspaceNotificationsSection } from './WorkspaceNotificationsSection'
 import { useAutoSave } from '@/hooks/useAutoSave'
 import { useUiStore } from '@/store/ui'
 import {
@@ -494,6 +496,9 @@ export function WorkspaceSettingsTab({ workspace }: WorkspaceSettingsTabProps) {
           )}
         </div>
 
+        {/* Notifications #1604 §9.3: per-workspace notification overrides. */}
+        <WorkspaceNotificationsSection workspaceId={workspace.id} />
+
         {/* Danger zone */}
         <Card variant="default" className="mt-[var(--space-2)] flex flex-col gap-[var(--space-2-5)] p-[var(--space-3)]">
           <span className="text-[length:var(--type-utility-xs-size)] font-semibold uppercase tracking-widest text-[var(--color-muted)]">
@@ -524,6 +529,7 @@ export function WorkspaceSettingsTab({ workspace }: WorkspaceSettingsTabProps) {
                 Delete workspace
               </Button>
             )}
+            <WorkspaceQuickExportButton workspace={workspace} />
           </div>
           {isDefault && (
             <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">

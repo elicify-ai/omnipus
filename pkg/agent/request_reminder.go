@@ -111,8 +111,16 @@ func (al *AgentLoop) takeUnansweredRequests(sessionID string) []string {
 }
 
 // remindUnansweredRequests is called when a turn of sessionID ends.
+//
+// A session a person stopped gets no reminder while it stays stopped (CA
+// 2026-12-04 20:10Z): the check runs BEFORE the once-only mark is taken, so the
+// withheld reminder stays owed and the first turn end after a Resume sends it.
+// The request itself is untouched: still pending and answerable.
 func (al *AgentLoop) remindUnansweredRequests(sessionID string) {
 	if al == nil || al.bus == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if al.receiverStopped(sessionID) {
 		return
 	}
 	ids := al.takeUnansweredRequests(sessionID)

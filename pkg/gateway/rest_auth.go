@@ -180,6 +180,20 @@ func (l *apiRateLimiter) allow(ip string) bool {
 	return true
 }
 
+// forgetLatest takes back the newest request counted for ip — the one allow
+// just recorded — so a limiter can count by outcome: count every request on
+// the way in (a burst can never pass the ceiling), then take a successful one
+// back. Used only by withFailedValidateLimit.
+func (l *apiRateLimiter) forgetLatest(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	sw, ok := l.windows[ip]
+	if !ok || len(sw.timestamps) == 0 {
+		return
+	}
+	sw.timestamps = sw.timestamps[:len(sw.timestamps)-1]
+}
+
 // retryAfter returns the number of seconds until the oldest entry in the window
 // expires, giving the caller a Retry-After value.
 func (l *apiRateLimiter) retryAfter(ip string) int {
@@ -202,9 +216,9 @@ func (l *apiRateLimiter) retryAfter(ip string) int {
 
 // Global rate limiters for auth-sensitive endpoints.
 var (
-	// /api/v1/auth/validate — 30 requests/minute per IP.
-	// GET-only, so read-sized: the 30/min is the exact ceiling for
-	// authenticated callers too.
+	// /api/v1/auth/validate — 30 FAILED checks/minute per IP
+	// (withFailedValidateLimit): a successful validation is not counted,
+	// every wrong guess is. GET-only, so read-sized: no companion budget.
 	validateLimiter = newReadSizedAPIRateLimiter(30, 1*time.Minute)
 	// /api/v1/onboarding/complete — 3 requests/minute per IP (highly sensitive).
 	onboardingCompleteLimiter = newAPIRateLimiter(3, 1*time.Minute)
@@ -652,6 +666,29 @@ func withRateLimit(limiter *apiRateLimiter, handler http.HandlerFunc) http.Handl
 	}
 }
 
+// withFailedValidateLimit wraps /api/v1/auth/validate so limiter counts only
+// failed token checks (#1604, CA 2026-12-10). The limiter sits OUTSIDE
+// withAuth, so a request that withAuth refuses with 401 stays counted; a
+// request that passes withAuth is taken back (forgetLatest) before handler
+// runs. Every request is counted on the way in, so concurrent guesses can
+// never pass the ceiling, and once an IP is over it even a valid token gets
+// 429 (answering 200 there would tell a guesser which token is right). A CORS
+// preflight is not a token check: it skips the limiter.
+func (a *restAPI) withFailedValidateLimit(limiter *apiRateLimiter, handler http.HandlerFunc) http.HandlerFunc {
+	authed := a.withAuth(func(w http.ResponseWriter, r *http.Request) {
+		limiter.forgetLatest(clientIP(r))
+		handler(w, r)
+	})
+	limited := withRateLimit(limiter, authed)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			authed(w, r)
+			return
+		}
+		limited(w, r)
+	}
+}
+
 // withOptionalAuth is like withAuth but allows unauthenticated requests to pass through.
 // Authenticated requests get the *config.UserConfig injected into context; anonymous
 // requests get a context without a user so downstream handlers can distinguish.
@@ -852,7 +889,7 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
-		slog.Error("auth: login failed", "error", err)
+		logsafeError("auth: login failed", "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -1034,7 +1071,7 @@ func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		return fmt.Errorf("user not found in config")
 	}); err != nil {
-		slog.Error("auth: logout failed", "error", err, "username", user.Username)
+		logsafeError("auth: logout failed", "error", err, "username", user.Username)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -1130,7 +1167,7 @@ func (a *restAPI) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusNotFound, "user not found")
 			return
 		}
-		slog.Error("auth: change-password failed", "error", err, "username", user.Username)
+		logsafeError("auth: change-password failed", "error", err, "username", user.Username)
 		if writeRequestRefusal(w, err) {
 			return
 		}

@@ -55,6 +55,17 @@ type agentCreateInput struct {
 	ToolsCfg          *agentCreateToolsCfgInput
 	MaxToolIterations *int
 	Executor          *executorRequestInput // subagent_3p only
+	// SkillPolicies are per-skill values for granted skills (package
+	// import only: a package agent's Skill ask or deny, translated into
+	// per-skill values by omnpkg's mapSkillToolPolicy, plus the package's own
+	// per-skill values; Skills & Tools C-21 row). Keys are skill keys of Skills.
+	SkillPolicies map[string]config.ToolPolicy
+	// ImportSkills are the skill slugs a package import installs in its
+	// skill phase before it creates its agents (package import only: the
+	// final slugs of the bundle's own skills, base S7 rename map, spec-b3
+	// B3S-16, CA ruling 179 item 3). The skill check accepts them as if
+	// installed. nil for every other create.
+	ImportSkills map[string]bool
 }
 
 // agentCreateRefusalError is a create-rule refusal. The REST adapter writes it
@@ -173,7 +184,7 @@ func (b *agentCreateBuild) validateCreateFields() (createFields, *agentCreateRef
 	var out createFields
 	// Referential validation: reject unknown skill IDs before doing any work.
 	if b.in.Skills != nil && len(*b.in.Skills) > 0 {
-		if errMsg := b.a.validateSkillIDs(*b.in.Skills); errMsg != "" {
+		if errMsg := b.a.validateSkillIDsWith(*b.in.Skills, b.in.ImportSkills); errMsg != "" {
 			return out, createRefusal(http.StatusBadRequest, errMsg)
 		}
 	}
@@ -350,9 +361,9 @@ func (b *agentCreateBuild) buildExecutor() *agentCreateRefusalError {
 // configuration.
 func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 	if b.toolsCfgIn != nil {
-		configured := b.a.agentLoop.GetConfig().Tools.MCP.Servers
+		assignable := assignableServerIDs(b.a.agentLoop.MCPServersSnapshot())
 		for _, server := range b.toolsCfgIn.MCPServers {
-			if _, ok := configured[server.ID]; !ok || server.ID == "" {
+			if _, ok := assignable[server.ID]; !ok || server.ID == "" {
 				return createRefusal(http.StatusUnprocessableEntity, fmt.Sprintf("MCP server %q is not configured", server.ID))
 			}
 			if err := config.ValidateAgentMCPServerBinding(config.AgentMCPServerBinding{ID: server.ID, Tools: server.Tools, ToolsSpecified: server.ToolsSpecified}); err != nil {
@@ -367,6 +378,11 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 	// a builtin policy map; no tools_cfg at all falls through to the complete,
 	// server-generated baseline.
 	if b.toolsCfgIn != nil && b.toolsCfgIn.BuiltinPolicies != nil {
+		// Skills & Tools C-21 row: a submitted Skill allow is not stored,
+		// ask or deny is refused.
+		if err := config.DropSubmittedSkillToolPolicy(b.toolsCfgIn.BuiltinPolicies); err != nil {
+			return createRefusal(http.StatusBadRequest, err.Error())
+		}
 		if defects := validateSubmittedBuiltinToolPolicyMap(b.toolsCfgIn.BuiltinPolicies); !defects.Empty() {
 			return createRefusal(http.StatusBadRequest, "tools_cfg.builtin.policies "+defects.String())
 		}
@@ -423,9 +439,22 @@ func (b *agentCreateBuild) buildToolConfig() *agentCreateRefusalError {
 		b.ac.Tools.Builtin.Policies = updated
 	}
 	for name := range buildKnownBuiltinToolNames() {
+		if name == config.SkillToolName {
+			continue // no per-agent value (Skills & Tools C-21 row)
+		}
 		if _, exists := b.ac.Tools.Builtin.Policies[name]; !exists {
 			b.ac.Tools.Builtin.Policies[name] = config.ToolPolicyDeny
 		}
+	}
+	if len(b.in.SkillPolicies) > 0 {
+		policies := make(map[string]config.ToolPolicy, len(b.in.SkillPolicies))
+		for k, v := range b.in.SkillPolicies {
+			if v != config.ToolPolicyAllow && v != config.ToolPolicyAsk && v != config.ToolPolicyDeny {
+				return createRefusal(http.StatusBadRequest, fmt.Sprintf("invalid policy %q for skill %q", v, k))
+			}
+			policies[config.NormalizeSkillKey(k)] = v
+		}
+		b.ac.Tools.Skills = &config.AgentSkillsCfg{Policies: policies}
 	}
 	return nil
 }

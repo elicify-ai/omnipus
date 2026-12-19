@@ -23,6 +23,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // #1274: fixtures use the same system-tool registration, entity roster refresh
@@ -79,7 +80,7 @@ func newL11274Fixture(t *testing.T, ceiling string, agentDeny bool) *l11274Fixtu
 	}
 	l11274WriteWorkspace(t, home)
 	configPath := filepath.Join(home, "config.json")
-	if err := config.SaveConfig(configPath, cfg); err != nil {
+	if err := cfgfile.Save(configPath, cfg); err != nil {
 		t.Fatalf("SETUP: save real config: %v", err)
 	}
 	provider := &l11274Provider{}
@@ -109,7 +110,7 @@ func newL11274Fixture(t *testing.T, ceiling string, agentDeny bool) *l11274Fixtu
 	deps := &systools.Deps{
 		Home: home, ConfigPath: configPath, GetCfg: al.GetConfig,
 		MutateConfig:        al.MutateConfig,
-		SaveConfigLocked:    func(c *config.Config) error { return config.SaveConfig(configPath, c) },
+		UpdateConfigLocked:  cfgfile.UpdateLocked(configPath, al.GetConfig),
 		UpsertAgentFastFunc: func(id string) error { return l11274Publish(al, home, id) },
 		DeleteSessionStore:  func() systools.AgentSessionStore { return al.GetSessionStore() },
 	}

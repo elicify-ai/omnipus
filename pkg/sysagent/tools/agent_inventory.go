@@ -16,10 +16,18 @@ type AgentConfigInventory struct {
 	// SkillsListed is true when this snapshot came from a real inventory
 	// listing (possibly empty). False means inventory was unavailable — not
 	// "nothing is installed".
-	SkillsListed  bool
-	Skills        map[string]struct{}
+	SkillsListed bool
+	Skills       map[string]struct{}
+	// ConfiguredMCP holds the server ids a new MCP binding may name: the
+	// configured MCP servers plus, when the gateway builds the inventory, the
+	// ids a registered tool source makes assignable. It is used only to
+	// validate bindings.
 	ConfiguredMCP map[string]struct{}
 	LiveMCPTools  map[string]map[string]struct{}
+	// KeepUnverifiedBindings is true while a tool source is registered: an id
+	// the agent is already bound to is then kept even when it is missing from
+	// ConfiguredMCP right now, such as one the source cannot reach.
+	KeepUnverifiedBindings bool
 }
 
 func fieldErr(field, reason string) error {
@@ -87,9 +95,17 @@ func validateSkillAssignment(ids []string, inv AgentConfigInventory) error {
 	return nil
 }
 
-func validateMCPAssignment(bindings []config.AgentMCPServerBinding, inv AgentConfigInventory) error {
+// validateMCPAssignment checks new bindings against the inventory. When the
+// inventory keeps unverified bindings (a tool source is registered), an id the
+// agent's existing bindings already name is kept even when it is not
+// assignable right now, such as one the source cannot reach; its tools cannot
+// be checked then, so its tool list is kept as given.
+func validateMCPAssignment(bindings, existing []config.AgentMCPServerBinding, inv AgentConfigInventory) error {
 	for _, b := range bindings {
 		if _, ok := inv.ConfiguredMCP[b.ID]; !ok {
+			if inv.KeepUnverifiedBindings && alreadyBound(b.ID, existing) {
+				continue
+			}
 			return fieldErr("mcp_servers", fmt.Sprintf("MCP server %q is not configured", b.ID))
 		}
 		if !b.ToolsSpecified {
@@ -106,6 +122,15 @@ func validateMCPAssignment(bindings []config.AgentMCPServerBinding, inv AgentCon
 		}
 	}
 	return nil
+}
+
+func alreadyBound(id string, existing []config.AgentMCPServerBinding) bool {
+	for _, b := range existing {
+		if b.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func knownToolPolicies(d *Deps) map[string]struct{} {

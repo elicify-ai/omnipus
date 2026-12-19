@@ -57,9 +57,13 @@ func TestPreviewProtocol_RequestWireAndLimits(t *testing.T) {
 	}
 	require.ErrorContains(t, req.Validate((50<<20)+1), "input length")
 	require.ErrorContains(t, req.Validate(0), "input length")
-	req.MaxInput = 200 << 20
-	require.NoError(t, req.Validate(200<<20))
-	require.ErrorContains(t, req.Validate((200<<20)+1), "input length")
+	// 50 MiB is the ceiling: exactly 50 MiB accepted, 50 MiB + 1 refused,
+	// and a request that raises its own ceiling to 200 MiB is refused.
+	require.NoError(t, req.Validate(50<<20))
+	require.ErrorContains(t, req.Validate((50<<20)+1), "input length")
+	raised := req
+	raised.MaxInput = 200 << 20
+	require.ErrorContains(t, raised.Validate(1), "input ceiling")
 	req.LastPage = 21
 	require.ErrorContains(t, req.Validate(1), "page range")
 	req.LastPage = 19

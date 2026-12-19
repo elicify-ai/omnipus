@@ -12,6 +12,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -128,7 +129,7 @@ func TestT34_ReplyOnlyForumAdditionIsRefusedAndCannotSurfaceOnLaterPolicyFlip(t 
 	f, _ := t32Fixture(t, "discord", []string{"discord:222"})
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		cfg.Channels["discord"].Outbound.Policy = "reply_only"
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	_ = t33RealDiscord(t, f, "discord")
 	network := t33ExternalHTTP(t)

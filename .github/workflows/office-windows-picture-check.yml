@@ -1,0 +1,284 @@
+name: Office Windows picture check
+
+# Manual only. Windows check of #2054 stage 3 on a hosted Windows runner. It
+# checks three things:
+#   1. Text kept: the Windows preview keeps the Word file text (the
+#      TestOfficeRendererPlatform_* tests in pkg/gateway).
+#   2. platform_unsupported: on Windows the Office renderer reports the reason
+#      platform_unsupported, and still reports browser_missing when there is no
+#      browser (same tests).
+#   3. W8: the Windows-only preview tests (renderer sandbox and recovery) in
+#      pkg/preview.
+# The Verdict step is red on: a missing exit file, a nonzero exit, an empty or
+# missing log, a FAIL line, a SKIP line, "no tests to run", or no PASS line at
+# all. It does NOT pin the number of PASS lines: a single renamed or deleted
+# test is not caught. Expected counts: 7 platform tests in platformc.log; in
+# w8.log three --- PASS lines (TestPreviewQ62_WindowsFinalSystemRootSemantics,
+# the memory-office parent and its extract subtest — the bomb subtest is
+# skipped); in w8q.log a --- PASS or --- FAIL line for each of the two
+# quarantined entries below, plus the memory-office parent line that the bomb
+# call also prints.
+#
+# Quarantine (#2175, founder 2026-12-19): two known Windows reds are
+# quarantined, not deleted — the test still runs, its result is reported, and
+# it is never counted as passed:
+#   - the "bomb" subtest of TestWindowsExtractTextAndAllocationBombInside512MiBJob
+#     (-skip'd in the W8 step)
+#   - TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps (left out of
+#     the W8 -run pattern)
+#
+# Why the quarantined entries run as TWO separate go test calls in "W8
+# quarantined" (go1.27.5 src/testing/match.go, splitRegexp, plus probes): Go
+# splits a -run/-skip pattern at top-level '|' into alternation pieces and,
+# inside each piece, at top-level '/'. The filter accepts partial matches —
+# a depth-1 name that prefix-matches only the first chunk still runs — while
+# the skip matcher ignores partial matches. On go1.27.5 ONE combined pattern
+# would also select both entries explicitly by name: splitRegexp makes a
+# top-level '|' open its own alternation piece, so
+# '...Job/bomb|TestPreviewRecovery...' matches the recovery test in its own
+# piece, not as a subtest of the memory-office test (writer probe b4 ran
+# both entries). The two plain calls are still used because they are the
+# simple, obviously correct shape: each call names exactly one entry and
+# keeps its own exit code, and the selection does not rest on matcher
+# details (how splitRegexp chops a pattern) that could differ in another Go
+# version.
+#
+# The "W8 quarantined" step re-runs exactly those two and prints
+# "QUARANTINED #2175 until 2027-01-02: <test>: PASS|FAIL" — derived from
+# each entry's own terminal result line in w8q.log; the Verdict enforces the
+# same record rule. A go test -v terminal result record starts at the
+# beginning of its line, with optional leading spaces only (subtests are
+# indented): the lookups strip leading spaces/tabs and require the line to
+# START with the fixed string "--- PASS: <name> (" or "--- FAIL: <name> (".
+# A match anywhere else in a line never counts — a diagnostic line like
+# "receipt_probe_test.go:42: previous result: --- PASS: <name> (0.01s)" is
+# not a result — and the trailing " (" keeps the name boundary, so a
+# descendant (.../bomb/child) or suffixed (.../bomb2) result line never
+# counts as the entry's own result either. The lines go into the step log
+# and the step summary. A -skip'd or unselected test prints nothing (the
+# matcher drops it before it runs), so no SKIP line reaches the Verdict and
+# its rules for platformc and w8 are unchanged. The Verdict is additionally
+# red when the w8q log is missing or empty, when either quarantined entry has
+# no PASS and no FAIL result line, or when today (date -u +%F; QUARANTINE_TODAY
+# is only a plain shell default inside the Verdict — never a workflow input,
+# repo variable or workflow env value; it exists for local simulations alone)
+# is after 2027-01-02. A FAIL of a quarantined entry is printed, not red,
+# until that date. The final line is always "PASS, 2 tests quarantined
+# (#2175)", never "all green".
+# Removing the quarantine is part of the #2175 fix. Moving the end date needs
+# the founder.
+#
+# Out of scope (founder choice C): the Windows picture check. The TestWinCheck_
+# tests and their file stay in the repo unchanged, but this workflow no longer
+# runs them: no Chrome install, no page pictures. Also not covered here (a
+# person on Windows with the Office app does these): W9 (look next to real
+# PowerPoint, Excel and Word), W10 (the old registration text), W11 (installer
+# or desktop app).
+#
+# No secrets. The logs go up as an artifact for 7 days.
+#
+# Manual start only (workflow_dispatch). A manual-start file runs only once it is
+# on the default branch.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character SHA of the candidate commit (empty = the pushed commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows-picture-check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: ${{ inputs.sha || github.sha }}
+      CGO_ENABLED: "0"
+      OUT_DIR: ${{ github.workspace }}/windows-picture-check-out
+    steps:
+      - name: Require a full commit SHA
+        run: |
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be the full 40-character commit SHA"
+            exit 1
+          fi
+
+      - name: Checkout the candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Fail unless HEAD is the candidate
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$CANDIDATE_SHA" ]; then
+            echo "::error::HEAD is $actual, not the input SHA $CANDIDATE_SHA"
+            exit 1
+          fi
+          mkdir -p "$OUT_DIR"
+          echo "HEAD $actual" | tee "$OUT_DIR/head.txt"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Add the SPA embed stub (pkg/gateway needs pkg/gateway/spa to compile)
+        run: |
+          mkdir -p pkg/gateway/spa/assets
+          echo '<!doctype html>' > pkg/gateway/spa/index.html
+          touch pkg/gateway/spa/assets/.keep
+
+      - name: W8 Windows-only preview tests (renderer sandbox and recovery)
+        continue-on-error: true
+        run: |
+          set +e
+          # Quarantine #2175 until 2027-01-02: the bomb subtest is -skip'd and
+          # the recovery test is left out of -run (-run already excludes it);
+          # both run in "W8 quarantined" below.
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^(TestPreviewQ62_WindowsFinalSystemRootSemantics|TestWindowsExtractTextAndAllocationBombInside512MiBJob)$' -skip '^TestWindowsExtractTextAndAllocationBombInside512MiBJob$/^bomb$' ./pkg/preview/ > "$OUT_DIR/w8.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/w8.exit"
+          tail -40 "$OUT_DIR/w8.log"
+          exit $code
+
+      - name: W8 quarantined (#2175 known reds — still run, reported, never counted as passed)
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          # Quarantine #2175 until 2027-01-02: TWO go test calls, one per
+          # quarantined entry, into the same w8q.log. Two calls are the
+          # simple, obviously correct shape: each call names exactly one
+          # entry and keeps its own exit code. On go1.27.5 a single -run
+          # pattern would also select both entries — a top-level '|' opens
+          # its own alternation piece (see the matcher note in the file
+          # header) — but then the selection would rest on those matcher
+          # details, not on this step's own explicit -run patterns.
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^TestWindowsExtractTextAndAllocationBombInside512MiBJob$/^bomb$' ./pkg/preview/ > "$OUT_DIR/w8q.log" 2>&1
+          code1=$?
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps$' ./pkg/preview/ >> "$OUT_DIR/w8q.log" 2>&1
+          code2=$?
+          code="$code1"
+          if [ "$code2" -ne 0 ]; then code="$code2"; fi
+          echo "$code" > "$OUT_DIR/w8q.exit"
+          echo "w8q go test exit codes: bomb call=$code1, recovery call=$code2, combined=$code"
+          # A go test -v terminal result record starts at the beginning of
+          # its line, with optional leading spaces only (subtests are
+          # indented). After stripping leading spaces/tabs the line must
+          # START with the fixed string "--- PASS/FAIL: <name> (" — compared
+          # with index() as a FIXED STRING, never a regex (the name contains
+          # '/' and '.'). A match anywhere else in a line never counts (a
+          # diagnostic line such as
+          # "receipt_probe_test.go:42: previous result: --- PASS: <name>
+          # (0.01s)" is not a result), and the trailing " (" keeps the name
+          # boundary: a descendant (.../bomb/child) or suffixed (.../bomb2)
+          # result line must never stand in for this entry's own result.
+          has_record() {
+            awk -v prefix="$1" '
+              { line = $0; sub(/^[ \t]+/, "", line); if (index(line, prefix) == 1) { found = 1; exit } }
+              END { exit found ? 0 : 1 }
+            ' "$2"
+          }
+          for name in TestWindowsExtractTextAndAllocationBombInside512MiBJob/bomb TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps; do
+            if has_record "--- PASS: $name (" "$OUT_DIR/w8q.log"; then
+              result=PASS
+            elif has_record "--- FAIL: $name (" "$OUT_DIR/w8q.log"; then
+              result=FAIL
+            else
+              result=NO-RESULT
+            fi
+            line="QUARANTINED #2175 until 2027-01-02: $name: $result"
+            echo "$line"
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          done
+          tail -40 "$OUT_DIR/w8q.log"
+          exit $code
+
+      - name: W-C Windows platform tests (text kept, platform_unsupported)
+        continue-on-error: true
+        run: |
+          set +e
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^TestOfficeRendererPlatform_' ./pkg/gateway/ > "$OUT_DIR/platformc.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/platformc.exit"
+          tail -40 "$OUT_DIR/platformc.log"
+          exit $code
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-picture-check
+          path: windows-picture-check-out/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verdict
+        if: always()
+        run: |
+          red=()
+          for run in platformc w8; do
+            code="$(cat "$OUT_DIR/$run.exit" 2>/dev/null || true)"
+            log="$OUT_DIR/$run.log"
+            if [ "$code" != "0" ]; then red+=("$run exit code is '$code'"); fi
+            if [ ! -s "$log" ]; then
+              red+=("$run log is missing or empty")
+            elif grep -Eq -- '--- (FAIL|SKIP)|no tests to run' "$log"; then
+              red+=("$run log has a FAIL, SKIP or 'no tests to run' line")
+            elif ! grep -q -- '--- PASS' "$log"; then
+              red+=("$run log has no PASS line")
+            fi
+          done
+          # Quarantine #2175: each known red must have produced a result, and
+          # the quarantine must not have expired.
+          # Same terminal-record rule as the quarantine step: a record is a
+          # line that, after stripping leading spaces/tabs, STARTS with the
+          # fixed string "--- PASS/FAIL: <name> (" — compared with index(),
+          # never a regex. Diagnostic text containing that string anywhere
+          # else in a line never counts, and a descendant (.../bomb/child)
+          # or suffixed (.../bomb2) result line cannot stand in for the
+          # entry's own terminal result.
+          has_record() {
+            awk -v prefix="$1" '
+              { line = $0; sub(/^[ \t]+/, "", line); if (index(line, prefix) == 1) { found = 1; exit } }
+              END { exit found ? 0 : 1 }
+            ' "$2"
+          }
+          if [ ! -s "$OUT_DIR/w8q.log" ]; then
+            red+=("w8q log is missing or empty")
+          else
+            for name in TestWindowsExtractTextAndAllocationBombInside512MiBJob/bomb TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps; do
+              { has_record "--- PASS: $name (" "$OUT_DIR/w8q.log" || has_record "--- FAIL: $name (" "$OUT_DIR/w8q.log"; } || red+=("w8q has no PASS or FAIL result line for $name")
+            done
+          fi
+          today="${QUARANTINE_TODAY:-$(date -u +%F)}"
+          if [[ "$today" > "2027-01-02" ]]; then
+            red+=("quarantine #2175 end date 2027-01-02 has passed (today $today): remove the quarantine as part of the #2175 fix, or move the date with the founder")
+          fi
+          if [ "${#red[@]}" -gt 0 ]; then
+            printf '::error::%s\n' "${red[@]}"
+            exit 1
+          fi
+          # Same terminal-record rule, printing form: only genuine records
+          # (line start after optional leading spaces, fixed-string prefix
+          # ending at the duration's " (") are displayed, so FAIL text
+          # inside a diagnostic line is never shown as if it were the
+          # entry's own failing record.
+          show_fail_records() {
+            awk -v prefix="$1" '
+              { line = $0; sub(/^[ \t]+/, "", line); if (index(line, prefix) == 1) { print; found = 1 } }
+              END { exit found ? 0 : 1 }
+            ' "$2"
+          }
+          show_fail_records '--- FAIL: TestWindowsExtractTextAndAllocationBombInside512MiBJob/bomb (' "$OUT_DIR/w8q.log" || true
+          show_fail_records '--- FAIL: TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps (' "$OUT_DIR/w8q.log" || true
+          echo "PASS, 2 tests quarantined (#2175)"

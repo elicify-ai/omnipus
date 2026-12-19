@@ -32,6 +32,8 @@ import { handleCatchUpFrame } from './catchup-frames'
 import { handleProviderFrame } from './provider-frames'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
+import { handleCancelIdleFrame } from './cancel-idle-frames'
+import { assertedWorkspaceRefusalText } from '@/lib/asserted-workspace-refusal'
 import { handleTurnStartedFrame } from './turn-started-frames'
 import { handleOpenInLibraryFrame } from './open-in-library-frames'
 import { handleSecretRequestFrame } from './secret-request-frames'
@@ -42,7 +44,7 @@ import { refreshRosterAfterAgentMutation } from '../agentMutationRefresh'
 import { handleFirstSendFrame } from './first-send-frames'
 import { findFirstSendMessage } from '../first-send'
 import { bindUnboundQueueItems } from '../queue-target'
-import { appendErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
+import { appendErrorNotice, appendSystemErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
 import { recordCombinedPart, singlePart } from '../history-parts'
 import { isTokenAfterStop, recordAppliedToken, settleCancelAck } from '../stop-checkpoint'
 
@@ -73,6 +75,47 @@ type FrameSlice = Pick<ChatStore, 'handleFrame'>
 type ToolCallResultFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'tool_call_result' }>
 type MessageStatusFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'message_status' }>
 type TokenFrameType = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'token' }>
+type ToolCallStartFrame = Extract<Parameters<ChatStore['handleFrame']>[0], { type: 'tool_call_start' }>
+
+// The two helpers below are kept at module scope (not inlined in handleFrame)
+// so their bodies add nothing to handleFrame's/createFrameSlice's
+// grandfathered line budgets (scripts/budgets/functions.txt).
+
+// The running entry a tool_call_start records for its call.
+// R4 (fix round 2): a call replayed from saved history carries its source
+// record's provenance — savedFromHistory whenever the carrier names a history
+// origin (this frame exists because a record was persisted), savedAt only
+// when that origin carries the record's write time. A saved carrier without a
+// readable time anchors the finished window as already expired — never the
+// wall clock, never a neighbouring record's time. Live frames have no
+// history_origin and stay unmarked (first-observation anchor, as before). The
+// result frame only mutates fields, so the stamp survives it.
+function runningToolCallFromStart(frame: ToolCallStartFrame): SessionChatState['toolCalls'][string] {
+  const origin = frame.history_origin
+  return {
+    id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running',
+    ...(origin
+      ? { savedFromHistory: true, ...(origin.timestamp ? { savedAt: origin.timestamp } : {}) }
+      : {}),
+  }
+}
+
+// The live notice for a message-scoped refusal (see the C2 / N5 comments at
+// its call site in handleFrame's 'error' case): a coded refusal keeps the
+// assistant error card with its "Technical details" disclosure; an uncoded
+// one is the system/error notice it is saved and re-delivered as.
+function appendMessageScopedRefusal(
+  bucket: SessionChatState,
+  llmError: ReturnType<typeof readLLMErrorFromFrame>,
+  translatedMessage: string,
+  safeMessage: string,
+  errorEntryId: string | undefined,
+  errorDetail: string | undefined,
+): Partial<SessionChatState> {
+  return llmError
+    ? appendErrorNotice(bucket, translatedMessage, llmError, errorEntryId, errorDetail)
+    : appendSystemErrorNotice(bucket, safeMessage, errorEntryId)
+}
 
 // Both helpers below are kept at module scope (not inlined in handleFrame)
 // so their bodies don't count against handleFrame's/createFrameSlice's
@@ -1134,7 +1177,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }
@@ -1837,7 +1880,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // reading `frame.message` directly — the original wire string,
             // not the sanitized display copy — since those are content
             // classifiers/logs, not user-facing text.
-            const safeMessage = sanitizeLegacyErrorMessage(frame.message ?? '')
+            const safeMessage = assertedWorkspaceRefusalText(frameSessionId, frame.message) ?? sanitizeLegacyErrorMessage(frame.message ?? '')
             // Resolve the visible message: translated code→display copy when
             // the typed payload is present, else the sanitized `frame.message`
             // (legacy). `errorDetail` is non-undefined only when verbose is on
@@ -1877,9 +1920,20 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // (replay-and-status-frames.ts, findLiveCopyOfSavedError). An error frame
             // without client_message_id keeps today's full turn-ending
             // behaviour below.
+            // N5 (fix round 4, founder Q21 A): an uncoded refusal is saved —
+            // and re-delivered — as a system/error record (the task-chat
+            // refusal, ws_task_chat_refusal.go::refuseTaskChat) or shown
+            // from saved history as the centred red notice, so the live row
+            // must be that shape too: appendSystemErrorNotice, not an
+            // assistant refusal bubble that renders unmarked. A coded
+            // message-scoped refusal keeps the assistant error card with its
+            // "Technical details" disclosure. The replay of a later
+            // re-delivery adopts this uncoded system row through
+            // findLiveCopyOfSavedError (role system, status error, no
+            // errorEntryId yet — the live frame carries no entry id).
             if (frameSessionId && frame.client_message_id && !frame.first_message_error) {
               const refusalSid = frameSessionId
-              withBucket(refusalSid, (b) => appendErrorNotice(b, llmError ? translatedMessage : safeMessage, llmError, errorEntryId, errorDetail))
+              withBucket(refusalSid, (b) => appendMessageScopedRefusal(b, llmError, translatedMessage, safeMessage, errorEntryId, errorDetail))
               logDiagnostic('chatMessageScopedRefusal', { sessionId: refusalSid })
               break
             }
@@ -2271,7 +2325,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                   draft.isStreaming = true
                 }
                 if (!existingTC || existingTC.status === 'running') {
-                  draft.toolCalls[frame.call_id] = { id: frame.call_id, call_id: frame.call_id, tool: frame.tool, params: frame.params, status: 'running' }
+                  // R4 (fix round 2): saved-history provenance — see runningToolCallFromStart.
+                  draft.toolCalls[frame.call_id] = runningToolCallFromStart(frame)
                 }
                 if (!orderHasCall && !alreadyBaked) draft.toolCallOrder.push(frame.call_id)
                 if (existingSnapshot === undefined && !alreadyBaked) {

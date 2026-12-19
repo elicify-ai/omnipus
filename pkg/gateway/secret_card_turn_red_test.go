@@ -116,7 +116,7 @@ func (p *secretScriptProvider) promptText(n int) string {
 
 func secretCardAgentConfig(agentID, name string, auto bool) *config.Config {
 	home := "" // mustAgentLoop pins the home to the isolated test directory.
-	return &config.Config{
+	cfg := &config.Config{
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080, DevModeBypass: true},
 		Sandbox: config.OmnipusSandboxConfig{
 			AutoApprove:  auto,
@@ -136,6 +136,13 @@ func secretCardAgentConfig(agentID, name string, auto bool) *config.Config {
 			}},
 		},
 	}
+	// Skills & Tools C-6, D7 row 9: request_secret starts Hidden on a fresh
+	// install, but this family's subject is the secret card's policy edges
+	// (BDD-3.8/6.6/6.11), not discovery — the fixture offers it at Full. The
+	// BDD-6.6 row's refusal stays the channel-policy text ("open the web app
+	// and ask Mia there"), never the offer-gate text.
+	offerToolLevels(cfg, "request_secret")
+	return cfg
 }
 
 func startSecretCardLoop(t *testing.T, cfg *config.Config, provider providers.LLMProvider) (*agent.AgentLoop, *bus.MessageBus, *WSHandler) {

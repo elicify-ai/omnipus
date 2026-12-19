@@ -4,8 +4,8 @@
 // (mail-panel-observer-frames.ts pattern): the main switch in
 // slices/frames.ts::handleFrame is a grandfathered budget entry.
 //
-// cancel_idle is deliberately NOT listed: nothing in the web client consumes
-// it yet, so it stays visible through the unknown-frame diagnostic.
+// cancel_idle is not listed here: it changes chat state, so it has its own
+// handler (cancel-idle-frames.ts, #2043 HO-14).
 
 import type { ChatStore } from '../types'
 

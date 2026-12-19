@@ -49,7 +49,7 @@ func TestLoadTool_FullTierReturnsNoopSuccess(t *testing.T) {
 	defer al.Close()
 
 	// search_web is full-tier.
-	require.Equal(t, tools.ManifestFull, tools.ToolManifestTier("search_web"),
+	require.Equal(t, tools.ManifestFull, freshSurface.TierOf("search_web"),
 		"search_web must be ManifestFull for this test to be meaningful")
 
 	tt := loadToolFor(t, al, "jim")
@@ -101,7 +101,7 @@ func TestLoadTool_PolicyDeniedCarriesReason(t *testing.T) {
 	subject := ""
 	for _, tool := range allTools {
 		name := tool.Name()
-		if !allowed[name] && tools.ToolManifestTier(name) == tools.ManifestFull && (subject == "" || name < subject) {
+		if !allowed[name] && freshSurface.TierOf(name) == tools.ManifestFull && (subject == "" || name < subject) {
 			subject = name
 		}
 	}
@@ -156,7 +156,7 @@ func TestLoadTool_AllowedLazySucceeds_Omnipus(t *testing.T) {
 	defer al.Close()
 
 	// find_skills must be lazy (control assertion).
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("find_skills"),
+	require.Equal(t, tools.ManifestLazy, freshSurface.TierOf("find_skills"),
 		"find_skills must be ManifestLazy")
 
 	tt := loadToolFor(t, al, "omnipus")

@@ -82,6 +82,8 @@ func newMediaWorkspaceIDTestLoop(
 	defaultAgent = al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "expected default agent")
 	defaultAgent.Tools.Register(&handledMediaTool{store: store, path: imagePath})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "handled_media_tool")
 	defaultAgent.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"handled_media_tool": "allow"},
 	})

@@ -5,6 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { IntegrationProvidersResponse, ProvidersCatalog } from '@/lib/api/generated/openapi-types'
 import { ProfileSection } from '@/components/settings/ProfileSection'
+import { SkillsToolsPage } from '@/components/skills/SkillsToolsPage'
 import { catalogG1, integrationsG1, jsonG1, providersG1, renderG1, sectionG1, transportG1 } from './settings-gate-g1'
 
 // not-wire-format: test campaign labels, not gateway data.
@@ -89,13 +90,57 @@ const SEARCH_U43: IntegrationProvidersResponse = { ...integrationsG1, search: [
   { id: 'duckduckgo', kind: 'search', display_name: 'DuckDuckGo U43', configured: true, requires_key: false, usable: true },
 ], default_search: 'brave', fallback_search: 'tavily' }
 
+// not-wire-format: transport-recorder fixtures for the Skills & Tools page load,
+// shaped like the generated PermissionSettings / ToolRegistryEntry contracts.
+const PERMISSIONS_U43 = {
+  policies: { fetch_url: 'ask' },
+  skill_policies: {},
+  visibility: { fetch_url: 'full' },
+  skill_visibility: {},
+  skill_trust: 'ask',
+}
+const WEB_TOOL_U43 = {
+  name: 'fetch_url',
+  description: 'U43 fixture: fetch one URL so the Web & Search group exists.',
+  scope: 'general', category: 'web', source: 'builtin',
+  visibility: 'full', visibility_locked: false, permission_fixed: false,
+}
+
+// C-22 row 5 (a1b321371; skills-tools spec R30a): web search left Settings →
+// Providers. The cards now live in the "Web & Search" side panel that the
+// Settings button of the Web & Search group on Skills & Tools opens, so the
+// popup path drives that real page and opens that real sheet.
+async function openWebSearchPanelU43(t: ReturnType<typeof transportG1>) {
+  t.on('GET', '/skills', () => jsonG1([]))
+  t.on('GET', '/mcp-servers', () => jsonG1([]))
+  t.on('GET', '/security/permissions', () => jsonG1(PERMISSIONS_U43))
+  t.on('GET', '/tools', () => jsonG1([WEB_TOOL_U43]))
+  const view = renderG1(<SkillsToolsPage />)
+  await waitFor(() => expect(view.client.isFetching()).toBe(0))
+  await userEvent.click(await screen.findByRole('tab', { name: /^Omnipus tools/ }))
+  const disclosure = await waitFor(() => {
+    const hit = screen.queryAllByRole('button')
+      .filter((button) => button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup'))
+      .find((button) => /^web & search/i.test((button.textContent ?? '').replace(/\s+/g, ' ').trim()))
+    expect(hit, 'the Web & Search group disclosure').toBeDefined()
+    return hit!
+  })
+  if (disclosure.getAttribute('aria-expanded') === 'false') await userEvent.click(disclosure)
+  await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+  await screen.findByRole('dialog', { name: 'Web & Search' })
+  return view
+}
+
 export async function openPopupU43(kind: PopupU43, coarse: boolean) {
   const t = transportG1()
   pointerU43(coarse) // transport installs its default first; never overwrite this input later.
   t.on('GET', '/integrations/providers', () => jsonG1(SEARCH_U43))
   t.on('GET', '/user-context', () => jsonG1({ content: 'U43 popup test account.' }))
-  const section = kind.startsWith('memory-') ? 'memory' : kind.startsWith('audit-') ? 'protection' : 'providers'
-  const view = kind === 'profile-timezone' ? renderG1(<ProfileSection />) : sectionG1(section)
+  const view = kind.startsWith('search-')
+    ? await openWebSearchPanelU43(t)
+    : kind === 'profile-timezone'
+      ? renderG1(<ProfileSection />)
+      : sectionG1(kind.startsWith('memory-') ? 'memory' : kind.startsWith('audit-') ? 'protection' : 'providers')
   await waitFor(() => expect(view.client.isFetching()).toBe(0))
   let popup: HTMLElement
   if (kind === 'more') {

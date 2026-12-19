@@ -219,12 +219,22 @@ func (t *PreviewDocumentTool) buildResult(ctx context.Context, name string, res 
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (version %s)\n", name, res.SourceVersion)
-	fmt.Fprintf(&b, "pages %d–%d of %d", res.First, res.Last, res.PageCount)
-	if res.Clamped {
-		fmt.Fprintf(&b, " (requested %d–%d)", res.RequestedFirst, res.RequestedLast)
+	if res.PagesUncounted {
+		b.WriteString("pages: not counted (no page pictures)\n")
+	} else {
+		fmt.Fprintf(&b, "%s %d–%d of %d", previewUnitWord(res), res.First, res.Last, res.PageCount)
+		if res.Clamped {
+			fmt.Fprintf(&b, " (requested %d–%d)", res.RequestedFirst, res.RequestedLast)
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
-	if res.Last < res.PageCount {
+	if res.Approximate {
+		b.WriteString(msgPreviewApproximatePages + "\n")
+	}
+	for _, note := range res.Notes {
+		b.WriteString(note + "\n")
+	}
+	if !res.PagesUncounted && res.Last < res.PageCount {
 		next := min(res.Last+preview.DefaultPages, res.PageCount)
 		fmt.Fprintf(&b, "next batch: call preview_document with pages \"%d-%d\"\n", res.Last+1, next)
 	}
@@ -246,11 +256,39 @@ func (t *PreviewDocumentTool) buildResult(ctx context.Context, name string, res 
 		b.WriteString(t.storeThumbnails(ctx, name, res, doc))
 	}
 	b.WriteString(DocumentPreviewNotRetained)
+	if res.OfficeText && len(doc.Pages) > 0 {
+		// Office files reach the model as page pictures plus text (#2054,
+		// design §1 F-8): when the pictures are sent, the request's tool
+		// message carries the text too, so the model gets both forms.
+		doc.NativeContent = b.String() + "\n" + doc.Text
+	}
 	return &ToolResult{ForLLM: b.String(), DocumentPreview: doc}
+}
+
+// msgPreviewApproximatePages is the Word note when a page had no stored
+// break and was cut at page proportions (#2054 ruling Q6, design §7 row 5).
+const msgPreviewApproximatePages = "approximate pages: this Word file has no stored page breaks, so the pictures are cut at page proportions; Word may break pages differently"
+
+// previewUnitWord names what a batch counts: slides for PowerPoint, sheets
+// for Excel, pages otherwise (design §7 row 9).
+func previewUnitWord(res *preview.Result) string {
+	if !res.OfficeText {
+		return "pages"
+	}
+	switch res.Ext {
+	case ".pptx":
+		return "slides"
+	case ".xlsx":
+		return "sheets"
+	}
+	return "pages"
 }
 
 // previewTextForm is the extracted-text model form (≤ 4 MiB, AD-15).
 func previewTextForm(res *preview.Result) string {
+	if res.OfficeText {
+		return officeTextForm(res)
+	}
 	var b strings.Builder
 	empty := true
 	for _, p := range res.Text {
@@ -271,6 +309,20 @@ func previewTextForm(res *preview.Result) string {
 		b.WriteString("[text truncated: a page exceeded the 1 MiB per-page text limit or the call reached the 4 MiB text limit; use page images for the rest]\n")
 	}
 	return b.String()
+}
+
+// officeTextForm is an Office file's text form: exactly the text read_file
+// returns for the file (pkg/docextract, ruling Q1), not split by page.
+func officeTextForm(res *preview.Result) string {
+	switch {
+	case res.DocText == "" && res.TextProblem != "":
+		return "[text extraction unavailable for this document: " + res.TextProblem + "]"
+	case res.DocText == "":
+		return "[no extractable text in this document]"
+	case res.TextTruncated:
+		return res.DocText + "\n[text truncated: the call reached the 4 MiB text limit; read_file reads the rest]"
+	}
+	return res.DocText
 }
 
 // storeThumbnails stores the rendered pages like browser screenshots

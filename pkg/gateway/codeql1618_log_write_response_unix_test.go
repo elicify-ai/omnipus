@@ -2,9 +2,13 @@
 
 package gateway
 
+// Re-aim authority: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1519-r8-v1-v7.md,
+// "06:35Z #2051 CodeQL clean-up: validateEntityID refuses control characters".
+
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,8 +39,10 @@ func (w *codeQL1618WriteFailure) Write(data []byte) (int, error) {
 
 func TestCodeQL1618_ToolResultWriteResponseLogHasSafeIdentifiers(t *testing.T) {
 	for _, field := range []string{"session_id", "ref"} {
-		for _, sample := range codeQL1618ControlCases(false) {
-			t.Run(field+"/"+sample.name, func(t *testing.T) {
+		// CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051): the route-driven loop keeps exactly the cases that
+		// still pass validation; the refused controls follow below.
+		for _, sample := range codeQL2051RouteAdmittedCases() {
+			t.Run("route/"+field+"/"+sample.name, func(t *testing.T) {
 				logs := captureRedactionSlog(t)
 				api := &restAPI{homePath: t.TempDir()}
 				sessionID, ref := "session-write-1618", "result-write-1618"
@@ -70,7 +76,42 @@ func TestCodeQL1618_ToolResultWriteResponseLogHasSafeIdentifiers(t *testing.T) {
 				require.Equal(t, body, response.attempted, "fixture: the handler must attempt the complete stored JSON, not a validation or storage error body")
 				record := codeQL1618SingleRecord(t, logs, "rest: tool-results: write response failed")
 				codeQL1618AssertSafeErrorRecord(t, record, "session_id", "ref")
+				codeQL1666AssertRecordSafe(t, record, "session_id", "ref", "error")
+				codeQL1666AssertCaptureControlFree(t, logs)
 			})
 		}
 	}
+	// Both chosen ids now stop at the existing 400 before the store. The
+	// transport error is a separate carrier and keeps its full control
+	// alphabet at this site's raw-record assertions below.
+	for _, field := range []string{"session_id", "ref"} {
+		t.Run("route_refuses_control_character_"+field, func(t *testing.T) {
+			logs := captureRedactionSlog(t)
+			api := &restAPI{homePath: t.TempDir()}
+			sessionID, ref := "session-write-1618", "result-write-1618"
+			var guarded string
+			if field == "session_id" {
+				sessionID += "\n-item"
+				guarded = sessionID
+			} else {
+				ref += "\n-item"
+				guarded = ref
+			}
+			require.Error(t, validateEntityID(guarded),
+				"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+			recorder := httptest.NewRecorder()
+			api.HandleToolResults(recorder, codeQL1618ToolResultRequest(t, sessionID, ref))
+			require.Equal(t, http.StatusBadRequest, recorder.Code,
+				"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+			if field == "session_id" {
+				require.JSONEq(t, `{"error":"invalid session_id"}`, recorder.Body.String())
+			} else {
+				require.JSONEq(t, `{"error":"invalid ref"}`, recorder.Body.String())
+			}
+			codeQL2051RequireNoSiteRecord(t, logs, "rest: tool-results: write response failed")
+		})
+	}
+	// The transport error is independent of the validated ids: it can still
+	// carry controls, so keep those reaching the real response-write log site.
+	codeQL2051TransportErrorCases(t)
 }

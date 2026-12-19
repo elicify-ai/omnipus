@@ -6,6 +6,7 @@ import (
 	"errors"
 	"unicode/utf8"
 
+	agent "github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -104,6 +105,17 @@ func (r *historyPageRequest) prepareResult(ctx context.Context, tc session.ToolC
 }
 func historyWireMessage(sid string, e session.ChatHistoryEntry) (generated.Message, []byte, error) {
 	var message generated.Message
+	// #2094 read-side self-heal, the same rune-safe bound the replay frames and
+	// the span context apply (agent.ClampSubagentTaskLabel): a stored over-cap
+	// task_label fails the generated Message schema (the embedded
+	// subagent_start fact carries the SubagentStartFrame cap), which would
+	// degrade the row to the D4 placeholder in every affected chat forever.
+	// The frame copy is clamped — never the caller's shared record.
+	if e.Entry.SubagentStart != nil {
+		f := *e.Entry.SubagentStart
+		f.TaskLabel = agent.ClampSubagentTaskLabel(f.TaskLabel)
+		e.Entry.SubagentStart = &f
+	}
 	// This existing verdict adapter is the same one the unpaged REST path used.
 	// Decoding into the generated projection drops every private archive member.
 	raw, err := json.Marshal(withWireJudgeVerdict(sid, e.Entry))
@@ -309,6 +321,18 @@ func (r *historyPageRequest) prepareGroup(ctx context.Context, p session.ChatHis
 	return out, nil
 }
 
+// historyFrameFormatError is one prepared historical frame failing its
+// format check. frameType is the frame's wire type taken from the fixed
+// names map in validateHistorySourceFrame — a wire enum value, never frame
+// content — so the projection log may name it (see historyProjectionClass).
+type historyFrameFormatError struct {
+	frameType string
+}
+
+func (e *historyFrameFormatError) Error() string {
+	return "invalid prepared historical frame"
+}
+
 func validateHistorySourceFrame(raw []byte) error {
 	var kind wsTypeOnly
 	if err := json.Unmarshal(raw, &kind); err != nil {
@@ -333,7 +357,7 @@ func validateHistorySourceFrame(raw []byte) error {
 		return nil
 	}
 	if msg, _ := validateBodyAgainstSchema(schema, raw); msg != "" {
-		return errors.New("invalid prepared historical frame")
+		return &historyFrameFormatError{frameType: kind.Type}
 	}
 	if schema == "ToolCallResultFrame" {
 		return historyFrameMarkerValid(raw)

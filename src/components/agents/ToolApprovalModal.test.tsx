@@ -8,7 +8,9 @@
 //  3. Approve button calls POST /api/v1/tool-approvals/{id} with action:"allow_once"
 //  4. Deny button calls POST with action:"deny"
 //  5. Cancel button calls POST with action:"cancel"
-//  5b. Always Allow button calls POST with action:"allow" (ADR-036 §3.4 gap closure)
+//  5b. C-26 timed choice: "Allow for 1 hour" POSTs action:"allow_for" with
+//      duration:"1h" (spec Regression row, commit b7526b2e60; R2-Q1 removed
+//      action:"allow" from the wire, so there is no Always Allow case anymore)
 //  6. On 410 response, modal entry is dismissed without a toast
 //  7. On 403 response, shows admin-required toast
 //  8. On 401 response, shows re-auth toast
@@ -24,6 +26,7 @@ import type { ToolApprovalRequiredFrame } from '@/lib/api/generated/asyncapi-typ
 // are doubled by the shared test fixture.
 
 import { useToolApprovalStore } from '@/store/toolApproval'
+import type { PendingToolApproval } from '@/store/toolApproval'
 import { useAuthStore } from '@/store/auth'
 import { useSessionStore } from '@/store/session'
 import type { ComponentType } from 'react'
@@ -38,15 +41,36 @@ beforeEach(async () => {
   ToolApprovalPanel = await loadApprovalPanel()
 })
 
-const SAMPLE_APPROVAL = {
+// C-24 / C-26: a card renders exactly the answers the server listed when it
+// raised the card (`offered_actions`, `allow_durations`; both are required in the
+// wire types, contracts ToolApprovalRequiredFrame). An ordinary tool's card
+// lists Approve Once, the time choices, Deny and Cancel; an exact-action tool's
+// card (environment_setup, request_mount, send_email, browser_evaluate,
+// set_config) lists Approve Once, Deny and Cancel and no time choice. Every
+// store-entry fixture below carries the list the server sends for its tool, so no
+// test depends on a rule the client would apply when a list is missing.
+const ORDINARY_TOOL_ANSWERS: Pick<PendingToolApproval, 'offeredActions' | 'allowDurations'> = {
+  offeredActions: ['allow_once', 'allow_for', 'deny', 'cancel'],
+  allowDurations: ['1h', '3h', '1d'],
+}
+const EXACT_ACTION_TOOL_ANSWERS: Pick<PendingToolApproval, 'offeredActions' | 'allowDurations'> = {
+  offeredActions: ['allow_once', 'deny', 'cancel'],
+  allowDurations: [],
+}
+
+const SAMPLE_APPROVAL: PendingToolApproval = {
   approvalId: 'appr-001',
   toolCallId: 'call-001',
   toolName: 'fetch_url',
   args: { url: 'https://example.com' },
   agentId: 'agent-main',
+  // K7 acting_agent_name: the frame names the acting agent, so the result
+  // line's "<agent>" is a known value in these tests (CHECK round 1 R5–R7).
+  actingAgentName: 'Mia',
   sessionId: 'sess-001',
   turnId: 'turn-001',
   expiresAt: Date.now() + 300_000, // 5 minutes
+  ...ORDINARY_TOOL_ANSWERS,
 }
 
 describe('ToolApprovalPanel — rendering', () => {
@@ -68,7 +92,9 @@ describe('ToolApprovalPanel — rendering', () => {
     expect(screen.getByText('Tool Approval Required')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Approve/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Deny/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Always Allow/i })).toBeInTheDocument()
+    // Regression row (b7526b2e60) + C-26: the card offers a time limit, not
+    // Always Allow (R2-Q1 removed it from every card).
+    expect(screen.getByRole('button', { name: /1 hour/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Cancel/i })).toBeInTheDocument()
   })
 
@@ -100,7 +126,7 @@ describe('ToolApprovalPanel — rendering', () => {
 // here for `bash` calls — verify it renders, in addition to the generic
 // Arguments JSON dump, and does NOT render for other tools.
 describe('ToolApprovalPanel — bash command preview (ADR-036 §3.4 port)', () => {
-  const BASH_APPROVAL = {
+  const BASH_APPROVAL: PendingToolApproval = {
     approvalId: 'appr-bash-001',
     toolCallId: 'call-bash-001',
     toolName: 'bash',
@@ -109,6 +135,7 @@ describe('ToolApprovalPanel — bash command preview (ADR-036 §3.4 port)', () =
     sessionId: 'sess-001',
     turnId: 'turn-001',
     expiresAt: Date.now() + 300_000,
+    ...ORDINARY_TOOL_ANSWERS,
   }
 
   it('L1 §1.2 R6: renders a Command preview with the binary highlighted and env prefix separated', () => {
@@ -199,77 +226,136 @@ describe('ToolApprovalPanel — button dispatch', () => {
     })
   })
 
-  // ADR-036 §3.4 gap closure: the retired ExecApprovalBlock's 3-way decision
-  // (Allow / Deny / "Always Allow") is now fully reachable from the generic
-  // modal for every tool, not just bash.
-  it('L1 §1.2 R6: Always Allow button calls submitToolApproval with action:"allow"', async () => {
+  // Regression row "Always Allow on approval cards" (skills-tools-redesign-spec,
+  // Regression Test Requirements, added in commit b7526b2e60): the R6 'Always
+  // Allow' cases are rewritten to their C-26 timed-choice equivalents. C-26
+  // replaced Always Allow with Approve Once / Allow for 1 hour / 3 hours /
+  // 1 day / Deny, and R2-Q1 removed action:"allow" from the wire — so the
+  // wiring case now dispatches the timed choice: allow_for with duration.
+  it('L1 §1.2 R6 → C-26: the "Allow for 1 hour" choice calls submitToolApproval with action:"allow_for", duration:"1h"', async () => {
     act(() => {
       useToolApprovalStore.setState({ queue: [SAMPLE_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 hour/i }))
 
     await waitFor(() => {
-      expect(approvalPosts()).toContainEqual({ id: 'appr-001', body: { action: 'allow' } })
+      expect(approvalPosts()).toContainEqual({
+        id: 'appr-001',
+        body: { action: 'allow_for', duration: '1h' },
+      })
     })
   })
 
-  it('L1 §1.2 R6: toasts when Always Allow approved this call but the grant did not stick', async () => {
+  // Regression row (b7526b2e60) + C-26 / spec approval-card row: when the
+  // timed choice released this call but the allowance was NOT saved
+  // (ToolApprovalResponse.applied.timed_allowance = false with
+  // not_applied_reason), the card closes and the toast is the spec's
+  // partial-failure text "Approved for this request only. The time limit was
+  // not saved: <reason>." — the C-26 replacement of the old Always Allow
+  // did-not-stick toast (R2-Q1).
+  it('L1 §1.2 R6 → C-26: toasts when the timed choice released this call but the allowance did not stick', async () => {
     setApprovalReply({
       approval_id: 'appr-001',
-      action: 'allow',
+      action: 'allow_for',
       status: 'ok',
-      grant_recorded: false,
+      // The contract records expires_at only when the timed allowance stuck
+      // (CHECK round 1, R3 reconciliation): a reply that did NOT save the
+      // allowance carries no recorded expiry — supplying one here would
+      // teach a wire state the server never sends.
+      applied: { call_released: true, timed_allowance: false, trust_approved: false },
+      not_applied_reason: 'the approval store is read-only',
     })
     act(() => {
       useToolApprovalStore.setState({ queue: [SAMPLE_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 hour/i }))
 
     await waitFor(() => {
       expect(toasts()).toContainEqual({
-        message: 'This call is allowed, but Always Allow did not stick. The next identical call will ask again.',
+        message:
+          'Approved for this request only. The time limit was not saved: the approval store is read-only.',
         variant: 'warning',
       })
     })
     expect(useToolApprovalStore.getState().queue).toHaveLength(0)
   })
 
-  it('L1 §1.2 R6: toasts when Always Allow omits grant_recorded — treated as did-not-stick', async () => {
+  // Regression row (b7526b2e60) + C-26: a reply that never says the allowance
+  // stuck — no ToolApprovalResponse.applied at all — is treated the same as
+  // timed_allowance:false: the call was released, the time limit was not
+  // saved, and the partial-failure text is shown (spec approval-card row).
+  // CHECK round 1 R4: the reason is server-supplied, so the test supplies a
+  // fixed one explicitly and asserts the exact sentence — a prefix regex
+  // would also pass an absent reason or trailing garbage.
+  it('L1 §1.2 R6 → C-26: toasts when the reply omits applied — treated as allowance-did-not-stick', async () => {
     setApprovalReply({
       approval_id: 'appr-001',
-      action: 'allow',
+      action: 'allow_for',
       status: 'ok',
+      // Recorded-only expiry (CHECK R3): no allowance saved, no expires_at.
+      not_applied_reason: 'the approval store is read-only',
     })
     act(() => {
       useToolApprovalStore.setState({ queue: [SAMPLE_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 hour/i }))
 
     await waitFor(() => {
-      expect(toasts()).toContainEqual({
-        message: 'This call is allowed, but Always Allow did not stick. The next identical call will ask again.',
-        variant: 'warning',
-      })
+      expect(toasts()).toEqual([
+        {
+          message:
+            'Approved for this request only. The time limit was not saved: the approval store is read-only.',
+          variant: 'warning',
+        },
+      ])
     })
     expect(useToolApprovalStore.getState().queue).toHaveLength(0)
   })
 
-  // Item 4 (ADR-092 D4/FR-024): show the scope the server actually
-  // RECORDED (ToolApprovalResponse.scope), not the client's own request —
-  // this is the SPA's only confirmation of what stuck, since the card
-  // closes immediately after a successful allow.
-  it('L1 §1.2 R6: toasts the actually-recorded scope ("prefix") after a successful Always Allow, distinct from the did-not-stick warning', async () => {
+  // S-126 fixes the clock concretely: a card answered at 13:05 with "Allow
+  // for 1 hour" closes with "Allowed for Mia until 14:05.", and "Allow for
+  // 1 day" with "Allowed for Mia until tomorrow 13:05." (the day shows when
+  // the end is not today). The client formats the server-recorded end, so
+  // the test fixes that clock input in the scripted reply instead of
+  // leaving the displayed time to Date.now() (CHECK round 1 R5/R6/R7).
+  // Known agent: the frame's acting_agent_name names Mia (store field
+  // actingAgentName, K7).
+  function endsTodayAtLocal(hour: number, minute: number): string {
+    const end = new Date()
+    end.setHours(hour, minute, 0, 0)
+    return end.toISOString()
+  }
+  function endsTomorrowAtLocal(hour: number, minute: number): string {
+    const end = new Date()
+    end.setDate(end.getDate() + 1)
+    end.setHours(hour, minute, 0, 0)
+    return end.toISOString()
+  }
+
+  // Regression row (b7526b2e60) + C-26 / S-126: after a timed choice sticks
+  // (ToolApprovalResponse.applied.timed_allowance = true) the card closes and
+  // the toast is the spec's result line "Allowed for <agent> until <time>.",
+  // with the server-recorded scope (ToolApprovalResponse.scope) carried on the
+  // reply. The old "Always allowed — … for this session." toasts are removed
+  // by R2-Q1, so their text must never reappear. The displayed time and the
+  // agent display name are both pinned by the fixtures below (the scripted
+  // reply's recorded end; the frame's acting_agent_name), so the exact spec
+  // sentences are asserted (CHECK round 1 R5/R6).
+  it('L1 §1.2 R6 → C-26: closes with the result line naming the recorded timed allowance when the server recorded scope "prefix"', async () => {
     setApprovalReply({
       approval_id: 'appr-shell-001',
-      action: 'allow',
+      action: 'allow_for',
       status: 'ok',
-      grant_recorded: true,
+      // S-126's fixed clock: the 1-hour choice answered at 13:05 records
+      // 14:05 today.
+      expires_at: endsTodayAtLocal(14, 5),
+      applied: { call_released: true, timed_allowance: true, trust_approved: false },
       scope: 'prefix',
     })
     act(() => {
@@ -281,34 +367,43 @@ describe('ToolApprovalPanel — button dispatch', () => {
             toolName: 'bash',
             args: { command: 'npm run build' },
             agentId: 'agent-main',
+            actingAgentName: 'Mia',
             sessionId: 'sess-001',
             turnId: 'turn-001',
             expiresAt: Date.now() + 300_000,
+            ...ORDINARY_TOOL_ANSWERS,
           },
         ],
       })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 hour/i }))
 
     await waitFor(() => {
-      expect(toasts()).toContainEqual({
-        message: 'Always allowed — every command starting with that prefix is now allowed for this session.',
-        variant: 'success',
-      })
+      // Exact spec sentence (S-126) with the fixed clock and known agent; a
+      // wrong agent name or a wrong/relative time fails. The exact one-item
+      // list also excludes every other toast — including the retired
+      // "Always allowed" wording (R2-Q1), which needs no separate negative.
+      expect(toasts()).toEqual([
+        { message: 'Allowed for Mia until 14:05.', variant: 'success' },
+      ])
     })
-    expect(toasts()).not.toContainEqual(
-      expect.objectContaining({ variant: 'warning' }),
-    )
   })
 
-  it('L1 §1.2 R6: toasts the actually-recorded "exact" scope, not a prefix, when the server recorded exact even though a prefix was offered', async () => {
+  // Regression row (b7526b2e60) + C-26 / S-126: same exact result line when
+  // the server recorded the other narrow bash scope ("exact") — the recorded
+  // scope flows through without changing or dropping the sentence, and no
+  // "Always allowed" wording returns (R2-Q1). CHECK round 1 R6: the two
+  // scope cases share the same exact-sentence oracle deliberately — what
+  // varies is the recorded scope, not the sentence.
+  it('L1 §1.2 R6 → C-26: closes with the result line naming the recorded timed allowance when the server recorded scope "exact"', async () => {
     setApprovalReply({
       approval_id: 'appr-shell-002',
-      action: 'allow',
+      action: 'allow_for',
       status: 'ok',
-      grant_recorded: true,
+      expires_at: endsTodayAtLocal(14, 5),
+      applied: { call_released: true, timed_allowance: true, trust_approved: false },
       scope: 'exact',
     })
     act(() => {
@@ -320,22 +415,23 @@ describe('ToolApprovalPanel — button dispatch', () => {
             toolName: 'bash',
             args: { command: 'npm run build' },
             agentId: 'agent-main',
+            actingAgentName: 'Mia',
             sessionId: 'sess-001',
             turnId: 'turn-002',
             expiresAt: Date.now() + 300_000,
+            ...ORDINARY_TOOL_ANSWERS,
           },
         ],
       })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 hour/i }))
 
     await waitFor(() => {
-      expect(toasts()).toContainEqual({
-        message: 'Always allowed — this exact command is now allowed for this session.',
-        variant: 'success',
-      })
+      expect(toasts()).toEqual([
+        { message: 'Allowed for Mia until 14:05.', variant: 'success' },
+      ])
     })
   })
 
@@ -352,24 +448,37 @@ describe('ToolApprovalPanel — button dispatch', () => {
     })
   })
 
-  it('L1 §1.2 R6: removes approval from queue after successful Always Allow', async () => {
+  // Regression row (b7526b2e60) + C-26 / S-126: a timed choice whose
+  // allowance stuck (applied.timed_allowance = true) resolves the card — the
+  // queue empties and the result line "Allowed for <agent> until <time>."
+  // names the recorded allowance (the C-26 replacement of the old silent
+  // Always Allow success; R2-Q1). This leg is S-126's second sentence: the
+  // 1-day choice at 13:05 shows the day because the end is not today.
+  // CHECK round 1 R7/W2: the toast list is asserted exactly — one success
+  // toast, no extra warning/success toast passes.
+  it('L1 §1.2 R6 → C-26: removes approval from queue after a successful timed choice, showing the 1-day result line', async () => {
     setApprovalReply({
       approval_id: 'appr-001',
-      action: 'allow',
+      action: 'allow_for',
       status: 'ok',
-      grant_recorded: true,
+      // S-126's fixed clock: the 1-day choice answered at 13:05 records
+      // tomorrow 13:05.
+      expires_at: endsTomorrowAtLocal(13, 5),
+      applied: { call_released: true, timed_allowance: true, trust_approved: false },
     })
     act(() => {
       useToolApprovalStore.setState({ queue: [SAMPLE_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Always Allow/i }))
+    fireEvent.click(screen.getByRole('button', { name: /1 day/i }))
 
     await waitFor(() => {
       expect(useToolApprovalStore.getState().queue).toHaveLength(0)
     })
-    expect(toasts()).toEqual([])
+    expect(toasts()).toEqual([
+      { message: 'Allowed for Mia until tomorrow 13:05.', variant: 'success' },
+    ])
   })
 })
 
@@ -515,6 +624,8 @@ describe('ToolApprovalPanel — expires_in_ms countdown (FR-082)', () => {
         session_id: 's',
         turn_id: 't',
         expires_in_ms: EXPIRES_IN_MS,
+      offered_actions: ['allow_once', 'allow_for', 'deny'],
+      allow_durations: ['1h', '3h', '1d'],
       })
     })
 
@@ -552,6 +663,8 @@ describe('ToolApprovalPanel — session_state reset handler (FR-052, FR-073, FR-
           tool_name: 'fetch_url',
           agent_id: 'agent-main',
           expires_in_ms: 299_000,
+        offered_actions: ['allow_once', 'allow_for', 'deny'],
+        allow_durations: ['1h', '3h', '1d'],
         },
       ],
       emitted_at: new Date().toISOString(),
@@ -592,6 +705,8 @@ describe('ToolApprovalPanel — session_state reset handler (FR-052, FR-073, FR-
             tool_name: 'fetch_url',
             agent_id: 'agent-main',
             expires_in_ms: newExpiresInMs,
+          offered_actions: ['allow_once', 'allow_for', 'deny'],
+          allow_durations: ['1h', '3h', '1d'],
           },
         ],
         emitted_at: new Date().toISOString(),
@@ -649,6 +764,8 @@ const baseFrame: ToolApprovalRequiredFrame = {
   session_id: 'sess-edge',
   turn_id: 'turn-edge',
   expires_in_ms: 300_000,
+offered_actions: ['allow_once', 'allow_for', 'deny'],
+allow_durations: ['1h', '3h', '1d'],
 }
 
 // Edge cases: [label, partial override of ToolApprovalRequiredFrame]
@@ -699,14 +816,16 @@ describe.each(edgeCases)(
   },
 )
 
-// ── "Always Allow" for request_mount ────────────────────────────────────────
+// ── C-26 exact-action tools: request_mount ─────────────────────────────────
 //
-// Grants remember the whole arguments object, so Always Allow on Add folder
-// means "this folder, this session" — not "any folder". The button is shown
-// when a folder path is present. It stays hidden on reconnect stubs and when
-// request_mount arrives with no host_path/path.
+// request_mount is one of the five exact-action tools (C-26 point 9; S-129;
+// Dataset D17 rows 21–25): its card offers Approve Once and Deny only and
+// NEVER a time choice — whether or not a folder path is present. The old
+// "hides Always Allow when no folder path is present" case is retained as
+// the missing-path exact-action case (CHECK round 1 R10/W1): no time
+// choices, and one-time approve/deny remain.
 
-const MOUNT_APPROVAL = {
+const MOUNT_APPROVAL: PendingToolApproval = {
   approvalId: 'appr-mount',
   toolCallId: 'call-mount',
   toolName: 'request_mount',
@@ -715,39 +834,67 @@ const MOUNT_APPROVAL = {
   sessionId: 'sess-001',
   turnId: 'turn-001',
   expiresAt: Date.now() + 300_000,
+  // C-26 point 9: the server never lists allow_for for an exact-action tool.
+  ...EXACT_ACTION_TOOL_ANSWERS,
 }
 
-describe('ToolApprovalPanel — Always Allow for request_mount', () => {
-  it('L1 §1.2 R6: offers Always Allow for an ordinary tool', () => {
+const MOUNT_APPROVAL_NO_PATH = {
+  ...MOUNT_APPROVAL,
+  approvalId: 'appr-mount-no-path',
+  toolCallId: 'call-mount-no-path',
+  turnId: 'turn-mount-no-path',
+  args: { reason: 'to run the build' },
+}
+
+describe('ToolApprovalPanel — C-26 exact-action request_mount', () => {
+  // Regression row (b7526b2e60) + C-26 approval-card row: the choices on an
+  // ORDINARY card are Approve Once, Allow for 1 hour / 3 hours / 1 day,
+  // Deny — and no Always Allow anywhere (R2-Q1).
+  it('L1 §1.2 R6 → C-26: offers the three time choices for an ordinary tool, and never Always Allow', () => {
     act(() => {
       useToolApprovalStore.setState({ queue: [SAMPLE_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
-    expect(screen.getByTestId('always-allow-toggle')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /1 hour/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /3 hours/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /1 day/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Always Allow/i })).not.toBeInTheDocument()
   })
 
-  it('L1 §1.2 R6: offers Always Allow for request_mount when args are present', () => {
+  it('L1 §1.2 R6 → C-26/S-129: request_mount is exact-action — no time choice even with a folder path present', () => {
+    // C-26 point 9 / S-129 (CHECK round 1 R9): request_mount never offers a
+    // time choice, args present or not — the earlier draft asserting three
+    // duration buttons here carried the wrong final-spec oracle (it
+    // contradicted order 64 / D17 row 22).
     act(() => {
       useToolApprovalStore.setState({ queue: [MOUNT_APPROVAL] })
     })
     render(<ToolApprovalPanel />)
-    expect(screen.getByTestId('always-allow-toggle')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /1 hour/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /3 hours/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /1 day/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Always Allow/i })).not.toBeInTheDocument()
   })
 
-  it('L1 §1.2 R6: hides Always Allow for request_mount when no folder path is present', () => {
+  it('L1 §1.2 R6 → C-26/S-129: request_mount without a folder path — still no time choice, one-time approve and deny remain', () => {
+    // Restored missing-path case (CHECK round 1 R10/W1): the exact-action
+    // rule strengthens the old per-call negative — no time choice with no
+    // path either, and the one-time approve/deny pair stays.
     act(() => {
-      useToolApprovalStore.setState({
-        queue: [{ ...MOUNT_APPROVAL, args: { reason: 'UAT folder A' } }],
-      })
+      useToolApprovalStore.setState({ queue: [MOUNT_APPROVAL_NO_PATH] })
     })
     render(<ToolApprovalPanel />)
-    expect(screen.queryByTestId('always-allow-toggle')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Add folder|Approve/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /1 hour/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /3 hours/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /1 day/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Add folder/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Don't add/i })).toBeInTheDocument()
   })
 
   it('L1 §1.2 R6: still offers a way to approve and a way to deny request_mount', () => {
-    // Always Allow is offered when args are present (a grant is this folder,
-    // this session). Approve and Deny must still be there either way.
+    // C-26 / S-129: the exact-action card is Approve Once + Deny only — no
+    // time choice (asserted above); the one-time controls remain (CHECK
+    // round 1 R11).
     //
     // request_mount's copy diverges from the generic Approve/Deny labels
     // (operator-approved "Add folder" / "Don't add" — see

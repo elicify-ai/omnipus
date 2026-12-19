@@ -5,7 +5,7 @@ package doctor
 // T-131 (c) — office-preview spec §3.9 (2026-11-21, founder decision OF;
 // FR-068): doctor reports a pre-§3.9 registration whose recorded root lies
 // outside Omnipus's own folder with exactly the OF-4 doctor texts, on
-// WARN-PREVIEW-002 (LibreOffice) and WARN-PREVIEW-001 (PDF renderer). The
+// WARN-PREVIEW-001 (PDF renderer). The
 // oracles are the spec's OF-4 doctor texts, never the code. RED on the code
 // before §3.9: doctor reports the generic damaged finding instead, so the
 // exact-text assertions fail.
@@ -19,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,6 +57,7 @@ func t131DoctorPlantOperatorManifest(t *testing.T, home string, kind component.K
 // them; as root the lock cannot hold and the row fails loudly (T-131 runs
 // as a non-root user).
 func TestT131_DoctorWarnsRegisteredOutsideOwnFolder(t *testing.T) {
+	ownfolderlock.LockOwnFolder(t)
 	if os.Getuid() == 0 {
 		t.Fatalf("BLOCKED: T-131(c) runs as a non-root user — required by office-preview spec §3.9 T-131; as root the mode-000 roots cannot prove the doctor opened nothing inside them")
 	}
@@ -73,10 +75,6 @@ func TestT131_DoctorWarnsRegisteredOutsideOwnFolder(t *testing.T) {
 		exeName string
 		want    string
 	}{
-		{
-			kind: component.KindOffice, code: "WARN-PREVIEW-002", exeName: "soffice.bin",
-			want: "LibreOffice is registered outside Omnipus's own folder (%root%; on Linux only folders inside %own% are used): Office previews are refused; PDF previews still work. Remove the registration with `omnipus office unregister`, or register LibreOffice 26.8 from a folder inside %own%.",
-		},
 		{
 			kind: component.KindPDFRenderer, code: "WARN-PREVIEW-001", exeName: "omnipus-pdfium",
 			want: "PDF renderer is registered outside Omnipus's own folder (%root%; on Linux only folders inside %own% are used): PDF previews send the PDF or its text, without page images. Remove the registration with `omnipus pdf-renderer unregister`, or register an unpacked renderer release from a folder inside %own%.",
@@ -102,7 +100,7 @@ func TestT131_DoctorWarnsRegisteredOutsideOwnFolder(t *testing.T) {
 			want := strings.ReplaceAll(strings.ReplaceAll(tc.want, "%root%", root), "%own%", own)
 
 			warnings := checkDocumentPreview(&config.Config{})
-			matched := officeDoctorWarnings(warnings, tc.code)
+			matched := rendererDoctorWarnings(warnings, tc.code)
 			require.Len(t, matched, 1,
 				"T-131(c): exactly one %s finding for the outside-own registration; got %+v", tc.code, warnings)
 			require.Equal(t, want, matched[0],

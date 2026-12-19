@@ -184,7 +184,7 @@ func TestSaveConfig_ExplicitAuditLogFalseSurvivesRoundTrip(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Sandbox.AuditLog = false
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 
@@ -241,7 +241,7 @@ func TestAuditLogFromDefault_IsNotSettableFromOperatorJSON(t *testing.T) {
 	// And it must never be written back out.
 	out := filepath.Join(t.TempDir(), "out.json")
 	cfg.Sandbox.AuditLogFromDefault = true
-	if saveErr := SaveConfig(out, cfg); saveErr != nil {
+	if saveErr := saveConfigForTest(out, cfg); saveErr != nil {
 		t.Fatalf("SaveConfig: %v", saveErr)
 	}
 	raw, err := os.ReadFile(out)

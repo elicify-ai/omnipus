@@ -287,19 +287,34 @@ func newE2EHarnessCustom(
 	})
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
-	cfg := &config.Config{Agents: config.AgentsConfig{
-		Defaults: config.AgentDefaults{
-			Home: filepath.Join(home, "agents"), DefaultModel: config.DefaultModel{Model: "scripted-model"}, MaxTokens: 4096,
+	cfg := &config.Config{
+		Agents: config.AgentsConfig{
+			Defaults: config.AgentDefaults{
+				Home: filepath.Join(home, "agents"), DefaultModel: config.DefaultModel{Model: "scripted-model"}, MaxTokens: 4096,
+			},
+			List: []config.AgentConfig{
+				{ID: "adr091-fixture-agent-root", Name: "ADR-091 fixture root", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "root")},
+				{ID: "adr091-fixture-agent-a", Name: "ADR-091 fixture A", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "a")},
+				{ID: "adr091-fixture-agent-b", Name: "ADR-091 fixture B", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "b")},
+				{ID: "adr091-fixture-agent-c", Name: "ADR-091 fixture C", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "c")},
+				{ID: "mia", Name: "ADR-091 fixture agent", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "mia")},
+				{ID: "adr091-fixture-task-agent", Name: "ADR-091 task fixture agent", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "task")},
+			},
 		},
-		List: []config.AgentConfig{
-			{ID: "adr091-fixture-agent-root", Name: "ADR-091 fixture root", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "root")},
-			{ID: "adr091-fixture-agent-a", Name: "ADR-091 fixture A", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "a")},
-			{ID: "adr091-fixture-agent-b", Name: "ADR-091 fixture B", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "b")},
-			{ID: "adr091-fixture-agent-c", Name: "ADR-091 fixture C", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "c")},
-			{ID: "mia", Name: "ADR-091 fixture agent", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "mia")},
-			{ID: "adr091-fixture-task-agent", Name: "ADR-091 task fixture agent", Type: config.AgentTypeCustom, Home: filepath.Join(home, "agents", "task")},
+		Sandbox: config.OmnipusSandboxConfig{
+			// C-6 (frozen spec lines 125 and 226): a registered tool with no
+			// stored level starts Hidden ("every other static tool →
+			// hidden") and is never offered, so the model's probe call is
+			// refused with tool_not_offered. This test's promise is the
+			// delegation chain and its no-leak assertions — not the
+			// visibility gate — so the fixture gives the probe the `full`
+			// level; the per-agent allow policy below stays as the separate
+			// policy gate. (Scripting a ToolSearch call first would entangle
+			// the visibility system into a delegation test and change the
+			// chat-call-count expectations this harness documents.)
+			ToolVisibility: map[string]string{e2eProbeToolName: "full"},
 		},
-	}}
+	}
 	// Applied before any real admission. With no option, every existing
 	// caller retains the original fixture configuration unchanged.
 	for _, apply := range configure {

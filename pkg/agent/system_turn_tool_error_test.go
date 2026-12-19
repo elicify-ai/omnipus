@@ -97,6 +97,8 @@ func TestProcessSystemMessage_ExternalChannelPublishesAttributedToolError(t *tes
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&systemTurnErrorProbe{})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "system_turn_error_probe")
 	setAskPolicyForAllAgents(t, al, systemTurnErrorProbeToolName, config.ToolPolicyAllow)
 
 	msg := drainNotify(t, al, msgBus, AsyncNotifyEvent{
@@ -126,6 +128,7 @@ func TestProcessSystemMessage_ExternalChannelPublishesAttributedAsyncToolError(t
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&asyncSystemTurnErrorProbe{})
+	offerToolLevels(al.GetConfig(), "async_system_turn_error_probe")
 	setAskPolicyForAllAgents(t, al, asyncSystemTurnErrorProbeToolName, config.ToolPolicyAllow)
 
 	msg := drainNotify(t, al, msgBus, AsyncNotifyEvent{
@@ -155,6 +158,7 @@ func TestProcessSystemMessage_ExternalChannelSuppressesSuccessfulToolOutput(t *t
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&systemTurnOutputProbe{})
+	offerToolLevels(al.GetConfig(), "system_turn_output_probe")
 	setAskPolicyForAllAgents(t, al, systemTurnProbeToolName, config.ToolPolicyAllow)
 
 	msg := drainNotify(t, al, msgBus, AsyncNotifyEvent{
@@ -180,6 +184,7 @@ func TestProcessSystemMessage_ExternalChannelSuppressesSuccessfulAsyncToolOutput
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&asyncSystemTurnOutputProbe{})
+	offerToolLevels(al.GetConfig(), "async_system_turn_output_probe")
 	setAskPolicyForAllAgents(t, al, asyncSystemTurnProbeToolName, config.ToolPolicyAllow)
 
 	msg := drainNotify(t, al, msgBus, AsyncNotifyEvent{
@@ -205,6 +210,7 @@ func TestProcessSystemMessage_WebchatKeepsToolErrorStructured(t *testing.T) {
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&systemTurnErrorProbe{})
+	offerToolLevels(al.GetConfig(), "system_turn_error_probe")
 	setAskPolicyForAllAgents(t, al, systemTurnErrorProbeToolName, config.ToolPolicyAllow)
 	sub := al.SubscribeEvents(32)
 	t.Cleanup(func() { al.UnsubscribeEvents(sub.ID) })
@@ -244,6 +250,7 @@ func TestProcessSystemMessage_WebchatPublishesAttributedAsyncToolError(t *testin
 		WithText(systemTurnNarration)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&asyncSystemTurnErrorProbe{})
+	offerToolLevels(al.GetConfig(), "async_system_turn_error_probe")
 	setAskPolicyForAllAgents(t, al, asyncSystemTurnErrorProbeToolName, config.ToolPolicyAllow)
 	sub := al.SubscribeEvents(32)
 	t.Cleanup(func() { al.UnsubscribeEvents(sub.ID) })
@@ -321,6 +328,7 @@ func TestProcessSystemMessage_ImmediateAsyncErrorSurvivesPostDispatchAbort(t *te
 	provider := testutil.NewScenario().WithToolCall(asyncSystemTurnErrorProbeToolName, `{}`)
 	al, msgBus, delegate, _ := newAsyncResultTestLoop(t, provider)
 	al.RegisterTool(&asyncSystemTurnErrorProbe{})
+	offerToolLevels(al.GetConfig(), "async_system_turn_error_probe")
 	setAskPolicyForAllAgents(t, al, asyncSystemTurnErrorProbeToolName, config.ToolPolicyAllow)
 	require.NoError(t, al.MountHook(NamedHook("abort-after-async-tool", &abortAfterAsyncToolHook{})))
 	sub := al.SubscribeEvents(32)

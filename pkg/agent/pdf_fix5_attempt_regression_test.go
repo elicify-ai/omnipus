@@ -207,6 +207,8 @@ func TestPDFRecovery_GenuineRejectionsStillRecoverOnce(t *testing.T) {
 		{"stream-format", 200, "invalid_request_error", "PDF input is unsupported"},
 		{"context", 400, "context_length_exceeded", "context window exceeded"},
 		{"413", 413, "request_too_large", "body too large"},
+		// Review round 4 (pta R4-3): a context overflow inside a 200 stream.
+		{"stream-context", 200, "400", "This model's maximum context length is 8192 tokens."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := pdfFix5NewStreamPeer(t, tc.status, tc.code, tc.message)

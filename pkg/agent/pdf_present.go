@@ -656,9 +656,13 @@ func pdfRecoveryQualifies(rec pdfAttemptRecord) bool {
 	// Content policy, auth, billing, rate limit and transient stream errors
 	// never do (FR-16 "never policy"; security finding F3) — the generic
 	// classification below maps a policy stream error to a format failure.
+	// A streamed context overflow qualifies as its HTTP form does
+	// (FailoverContextOverflow below).
 	var streamErr *common.StreamProviderError
-	if errors.As(err, &streamErr) && streamErr.Kind() != common.StreamErrorInvalidRequest {
-		return false
+	if errors.As(err, &streamErr) {
+		if k := streamErr.Kind(); k != common.StreamErrorInvalidRequest && k != common.StreamErrorContextOverflow {
+			return false
+		}
 	}
 	pe := errorToProviderError(err)
 	code := classifyByProviderError(pe, err.Error())

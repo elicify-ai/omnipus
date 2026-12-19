@@ -7,6 +7,8 @@
 package fileutil
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"sync"
@@ -49,5 +51,9 @@ func WithFlock(path string, fn func() error) error {
 			"concurrent Omnipus processes sharing one OMNIPUS_HOME can lose writes",
 			"file", path)
 	})
-	return fn()
+	err := fn()
+	if uerr := unlockFaultFor(path); uerr != nil {
+		err = errors.Join(err, fmt.Errorf("fileutil: release flock %q: %w", path, uerr))
+	}
+	return err
 }

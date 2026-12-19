@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentmutation"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -97,6 +98,14 @@ type restAPIUpdateAgentTools struct {
 		ToolsSpecified bool
 	}
 	mcpSpecified bool
+	// skillsOnly is a C-4 request carrying skills and no builtin map: the
+	// stored tool overrides stay as they are.
+	skillsOnly      bool
+	skillsSpecified bool
+	skillPolicies   map[string]config.ToolPolicy
+	// permissionChanges is what persistState changed of the agent's own
+	// stored values (C-26 point 7).
+	permissionChanges []agent.PermissionChange
 }
 
 // updateAgentTools handles PUT /api/v1/agents/{id}/tools — replaces the
@@ -113,6 +122,10 @@ func (a *restAPI) updateAgentTools(w http.ResponseWriter, r *http.Request, agent
 	}
 
 	if rau.validateMCPBindings() {
+		return
+	}
+
+	if rau.normalizeSkillPolicies() {
 		return
 	}
 
@@ -170,7 +183,14 @@ func (rau *restAPIUpdateAgentTools) validateRequest() bool {
 	}
 
 	validateEnabled := rau.a.agentLoop.GetConfig().Gateway.ValidateInbound
-	return !decodeAndValidate(rau.w, rau.r, "AgentToolsUpdateRequest", &rau.req, validateEnabled)
+	body, ok := bufferRequestBody(rau.w, rau.r)
+	if !ok {
+		return true
+	}
+	if !decodeAndValidate(rau.w, rau.r, "AgentToolsUpdateRequest", &rau.req, validateEnabled) {
+		return true
+	}
+	return refuseNullSkills(rau.w, body)
 }
 
 // normalizeBuiltinPolicies normalizes and validates the complete built-in tool policy map.
@@ -206,9 +226,21 @@ func (rau *restAPIUpdateAgentTools) normalizeBuiltinPolicies() bool {
 	// so a client can read, modify and write back the same shape. When the
 	// top-level `builtin` is absent and `config.builtin` is present, the
 	// policy map (and MCP bindings, from `config.mcp`) are read from there;
-	// `tools` and `agent_type` are read-only echoes and are ignored. A body
+	// `tools`, `agent_type` and `skill_entries` are read-only echoes and are
+	// ignored (`skill_entries` was named `skills` before the Chief Architect
+	// ruling of 2026-12-02; a top-level `skills` is now only the C-4
+	// AgentSkillsCfg write, spec line 180, and an array there is refused as
+	// a body that does not decode). A body
 	// carrying NEITHER `builtin` nor `config.builtin` is still rejected.
 	rau.roundTrip = rau.req.Builtin == nil && rau.req.Config != nil && rau.req.Config.Builtin != nil
+	if rau.req.Builtin == nil && !rau.roundTrip && len(rau.req.OverrideNames) > 0 {
+		jsonErr(rau.w, http.StatusBadRequest, "override_names names tools that are not in this request.")
+		return true
+	}
+	if _, skillsSent := rau.requestedSkillPolicies(); skillsSent && rau.req.Builtin == nil && !rau.roundTrip {
+		rau.skillsOnly = true // C-4: a skills-only write leaves the tool map alone
+		return false
+	}
 	if rau.req.Builtin == nil && !rau.roundTrip {
 		jsonErr(rau.w, http.StatusBadRequest,
 			"builtin.policies is required: this endpoint replaces the agent's complete tool-policy map, "+
@@ -275,6 +307,12 @@ func (rau *restAPIUpdateAgentTools) normalizeBuiltinPolicies() bool {
 	// This also gives the documented 400 for the legacy mode="explicit" +
 	// visible[] shape sent alone, exactly as
 	// contracts/components/schemas/AgentToolsUpdateRequest.yaml describes.
+	// Skills & Tools C-21 row: a submitted Skill allow is not stored, ask
+	// or deny is refused.
+	if err := config.DropSubmittedSkillToolPolicy(rau.builtinPolicies); err != nil {
+		jsonErr(rau.w, http.StatusBadRequest, err.Error())
+		return true
+	}
 	if defects := validateSubmittedBuiltinToolPolicyMap(rau.builtinPolicies); !defects.Empty() {
 		jsonErr(rau.w, http.StatusBadRequest, "builtin.policies "+defects.String())
 		return true
@@ -311,14 +349,18 @@ func (rau *restAPIUpdateAgentTools) validateMCPBindings() bool {
 		}
 	}
 	if mcpBindings != nil {
-		configuredServers := rau.cfg.Tools.MCP.Servers
+		// An assignable id is accepted here. With a tool source registered, an
+		// id that is not assignable now is checked again in persistPolicy,
+		// against the agent's existing bindings read under the store lock;
+		// with no source it is refused here, before any policy work.
+		assignable := assignableServerIDs(rau.a.agentLoop.MCPServersSnapshot())
 		for _, s := range mcpBindings {
 			if s.Id == "" {
 				jsonErr(rau.w, http.StatusUnprocessableEntity, "mcp.servers[].id must not be empty")
 				return true
 			}
-			if _, exists := configuredServers[s.Id]; !exists {
-				jsonErr(rau.w, http.StatusUnprocessableEntity, fmt.Sprintf("MCP server %q is not configured", s.Id))
+			if _, ok := assignable[s.Id]; !ok && !toolSourceRegistered() {
+				jsonErr(rau.w, http.StatusUnprocessableEntity, mcpServerNotAssignableError{id: s.Id}.Error())
 				return true
 			}
 			var toolList []string
@@ -342,6 +384,9 @@ func (rau *restAPIUpdateAgentTools) validateMCPBindings() bool {
 
 // persistPolicy validates policy coverage and persists the agent tool configuration atomically.
 func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
+	if rau.skillsOnly {
+		return rau.persistState(nil)
+	}
 	complete := make(map[string]config.ToolPolicy, len(rau.builtinPolicies))
 	for name, policy := range rau.builtinPolicies {
 		complete[name] = config.ToolPolicy(policy)
@@ -374,6 +419,13 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 	if refuseOmnipusPerAgentAsk(rau.w, rau.agentID, overrides) {
 		return true
 	}
+	return rau.persistState(overrides)
+}
+
+// persistState writes the agent record: the tool overrides (nil on a
+// skills-only write), the MCP bindings when sent and the skill overrides
+// when sent.
+func (rau *restAPIUpdateAgentTools) persistState(overrides map[string]config.ToolPolicy) bool {
 	mutation, updateErr := agentstore.New(rau.a.homePath).MutateState(rau.agentID, rau.req.Revision, func(agentRec *config.AgentConfig) error {
 		if err := agentmutation.ValidateFields(*agentRec, []string{"tools_cfg"}); err != nil {
 			return err
@@ -381,11 +433,22 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 		if agentRec.Tools == nil {
 			agentRec.Tools = &config.AgentToolsCfg{}
 		}
-		retainReservedBuiltinToolPolicies(overrides, agentRec.Tools.Builtin.Policies, rau.builtinPolicies)
-		agentRec.Tools.Builtin.Policies = overrides
+		beforeTools, beforeSkills := storedAgentPermissions(agentRec.Tools)
+		defer func() {
+			rau.permissionChanges = changedAgentPermissions(rau.agentID, beforeTools, beforeSkills, agentRec.Tools)
+		}()
+		if !rau.skillsOnly {
+			retainReservedBuiltinToolPolicies(overrides, agentRec.Tools.Builtin.Policies, rau.builtinPolicies)
+			agentRec.Tools.Builtin.Policies = overrides
+		}
+		rau.applySkillPolicies(agentRec.Tools)
 		if rau.mcpSpecified {
+			assignable := assignableServerIDs(rau.a.agentLoop.MCPServersSnapshot())
 			servers := make([]config.AgentMCPServerBinding, 0, len(rau.mcpServers))
 			for _, s := range rau.mcpServers {
+				if !mcpBindingIDAllowed(s.ID, assignable, agentRec.Tools.MCP.Servers) {
+					return mcpServerNotAssignableError{id: s.ID}
+				}
 				servers = append(servers, config.AgentMCPServerBinding{ID: s.ID, Tools: s.Tools, ToolsSpecified: s.ToolsSpecified})
 			}
 			agentRec.Tools.MCP.Servers = servers
@@ -394,7 +457,10 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 	}, nil)
 	if updateErr != nil {
 		var fieldErr *agentmutation.FieldError
+		var notAssignable mcpServerNotAssignableError
 		switch {
+		case errors.As(updateErr, &notAssignable):
+			jsonErr(rau.w, http.StatusUnprocessableEntity, notAssignable.Error())
 		case errors.Is(updateErr, agentstore.ErrInvalidRevision):
 			jsonErr(rau.w, http.StatusBadRequest, updateErr.Error())
 		case errors.Is(updateErr, agentstore.ErrRevisionConflict):
@@ -408,6 +474,7 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 		}
 		return true
 	}
+	rau.a.endChangedAllowances(rau.r, rau.permissionChanges)
 	return false
 }
 

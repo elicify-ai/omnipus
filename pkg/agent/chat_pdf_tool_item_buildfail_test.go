@@ -292,6 +292,21 @@ func pdf1968AnthropicToolResultMessages(t *testing.T, body string) []int {
 	return counts
 }
 
+// pdf1968OfferStubTool registers the stub on al and grants the pdf1968-agent
+// an explicit allow, plus the stored Full level the C-6 offer gate needs
+// (Skills & Tools D7 row 9: the subject here is PDF transport, not tool
+// discovery — the stub must be offered on turn 1; a catalog-external name
+// with no stored level resolves Hidden and the gate refuses tool_not_offered).
+func pdf1968OfferStubTool(al *AgentLoop, agents map[string]*AgentInstance, tool *pdf1968StubTool) {
+	al.RegisterTool(tool)
+	// No-default-policy model (CLAUDE.md hard constraint 6): the stub tool
+	// needs an explicit agent-level grant or it fails closed to deny.
+	agents["pdf1968-agent"].StoreToolPolicy(&tools.ToolPolicyCfg{
+		Policies: map[string]config.ToolPolicy{"pdf1968_stub_tool": config.ToolPolicyAllow},
+	})
+	offerToolLevels(al.GetConfig(), tool.Name())
+}
+
 // pdf1968ToolHarness wires one flagged agent on the given fixture row with
 // the stub tool registered and granted, returning the loop, the agent map,
 // the session store, the media store and the new session id. The operator
@@ -305,12 +320,7 @@ func pdf1968ToolHarness(t *testing.T, peer *pdf1968Peer, row pdf1968ProviderRow,
 		c.PDFLimits = pdf1968LimitTable(t, nil, []pdf1968ProviderRow{row})
 		c.Agents.Defaults.MaxMediaSize = 100000000
 	}, pdf1968Pair{provider: row.id, model: row.models[0].id})
-	al.RegisterTool(tool)
-	// No-default-policy model (CLAUDE.md hard constraint 6): the stub tool
-	// needs an explicit agent-level grant or it fails closed to deny.
-	agents["pdf1968-agent"].StoreToolPolicy(&tools.ToolPolicyCfg{
-		Policies: map[string]config.ToolPolicy{"pdf1968_stub_tool": config.ToolPolicyAllow},
-	})
+	pdf1968OfferStubTool(al, agents, tool)
 	sid := pdf1968NewSession(t, store, "pdf1968-agent")
 	return al, agents, store, mediaStore, sid
 }
@@ -791,10 +801,7 @@ func TestToolPDF_NotRetained(t *testing.T) {
 		al, agents, store, _ := pdf1968NewPeerHarnessAt(t, peer, cat, cat, home, func(c *config.Config) {
 			c.Agents.Defaults.MaxMediaSize = 100000000
 		}, pdf1968Pair{provider: "fx/doc-reader-9", model: "fx/tiny-haiku-pdf"})
-		al.RegisterTool(tool)
-		agents["pdf1968-agent"].StoreToolPolicy(&tools.ToolPolicyCfg{
-			Policies: map[string]config.ToolPolicy{"pdf1968_stub_tool": config.ToolPolicyAllow},
-		})
+		pdf1968OfferStubTool(al, agents, tool)
 		sid := pdf1968NewSession(t, store, "pdf1968-agent")
 
 		answer, err := pdf1968RunTurn(t, al, agents["pdf1968-agent"], store, sid)
@@ -1070,10 +1077,7 @@ func TestToolPDF_NoCatalogDocument_Refused(t *testing.T) {
 				func(c *config.Config) {
 					c.Agents.Defaults.MaxMediaSize = 100000000
 				}, pdf1968Pair{provider: "fx/doc-reader-9", model: "fx/tiny-haiku-pdf"})
-			al.RegisterTool(tool)
-			agents["pdf1968-agent"].StoreToolPolicy(&tools.ToolPolicyCfg{
-				Policies: map[string]config.ToolPolicy{"pdf1968_stub_tool": config.ToolPolicyAllow},
-			})
+			pdf1968OfferStubTool(al, agents, tool)
 			events := pdf1968Capture(al)
 			sid := pdf1968NewSession(t, store, "pdf1968-agent")
 

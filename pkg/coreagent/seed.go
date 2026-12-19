@@ -418,6 +418,9 @@ func denyAllThenOverride(overrides map[string]config.ToolPolicy) map[string]conf
 	for name, policy := range overrides {
 		out[name] = policy
 	}
+	// Skill has no permission of its own, so no seed stores it (Skills &
+	// Tools C-21 row); it rides the global ceiling's fixed allow.
+	delete(out, config.SkillToolName)
 	return out
 }
 
@@ -957,10 +960,10 @@ func NewCustomAgentToolsCfg() *config.AgentToolsCfg {
 				"update_task":         allow,
 				"create_task":         allow,
 				"delete_task":         ask,
-				// Discovery and skill loading are seeded data, not forced
-				// grants in the compositor. Skill changes keep Ask (skills
-				// spec r15 §10); the read of one skill is allowed.
-				"Skill":       allow,
+				// Discovery is seeded data, not a forced grant in the
+				// compositor. Skill changes keep Ask (skills spec r15 §10);
+				// the read of one skill is allowed. Skill itself has no
+				// per-agent value (C-21 row).
 				"ToolSearch":  allow,
 				"find_skills": allow,
 				"list_skills": allow,

@@ -138,6 +138,10 @@ func TestFallback_ContextCanceled(t *testing.T) {
 	}
 }
 
+// Spec change (founder ruling 2026-12-04): OLD — this used a format error,
+// which was non-retriable. NEW — a format error moves to the next candidate
+// (fallback_format_ruling_test.go); context overflow is the non-retriable
+// class that still stops the chain, so it carries this test.
 func TestFallback_NonRetriableError(t *testing.T) {
 	ct := NewCooldownTracker()
 	fc := NewFallbackChain(ct)
@@ -150,7 +154,7 @@ func TestFallback_NonRetriableError(t *testing.T) {
 	attempt := 0
 	run := func(ctx context.Context, provider, model string) (*LLMResponse, error) {
 		attempt++
-		return nil, errors.New("string should match pattern")
+		return nil, errors.New("maximum context length is 128000 tokens")
 	}
 
 	_, err := fc.Execute(context.Background(), candidates, run)
@@ -161,8 +165,8 @@ func TestFallback_NonRetriableError(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected exactly *FailoverError (Execute returns it unwrapped), got %T", err)
 	}
-	if fe.Reason != FailoverFormat {
-		t.Errorf("reason = %q, want format", fe.Reason)
+	if fe.Reason != FailoverContextOverflow {
+		t.Errorf("reason = %q, want context_overflow", fe.Reason)
 	}
 	if attempt != 1 {
 		t.Errorf("attempt = %d, want 1 (non-retriable should not try next)", attempt)
