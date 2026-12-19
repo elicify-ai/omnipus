@@ -42,6 +42,17 @@ func runEndLogFile(t *testing.T) func() string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "run-end.log")
 	require.NoError(t, logger.EnableFileLogging(path))
+	// CA 00:32Z (#cross-team 1583643248491102210): the lines these tests read
+	// (runEndRevivedLog / runEndFailedLog) are INFO lines, and the global
+	// level is whatever an earlier test of this binary left behind — a config
+	// save in TestSkillConsent_Table case D10#12 applies the shipped default
+	// "warn" (rest_config.go calls logger.SetLevelFromString) and used to
+	// drop them. A test that reads INFO lines owns its level: raise it to
+	// INFO here and restore the earlier level in cleanup (the
+	// boot_order_test.go pattern).
+	levelBefore := logger.GetLevel()
+	logger.SetLevel(logger.INFO)
+	t.Cleanup(func() { logger.SetLevel(levelBefore) })
 	t.Cleanup(logger.DisableFileLogging)
 	return func() string {
 		data, err := os.ReadFile(path)
