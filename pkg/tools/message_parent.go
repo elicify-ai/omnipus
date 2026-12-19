@@ -22,6 +22,7 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/google/uuid"
@@ -86,6 +87,10 @@ type MessageParentWakeEvent struct {
 	Content             string
 	MessageID           string
 	Generation          int
+	// Provenance is the reporting helper's saved origin (its stored lineage),
+	// stamped on the parent's woken turn. Zero value = unresolved (I-2: a
+	// missing lineage never widens anything).
+	Provenance bus.Provenance
 }
 
 // ContentEgressFilter redacts/filters untrusted child-authored text before

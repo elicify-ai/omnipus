@@ -34,10 +34,14 @@ vi.mock('remark-gfm', () => ({ default: () => {} }))
 vi.mock('remark-math', () => ({ default: () => {} }))
 vi.mock('rehype-katex', () => ({ default: () => {} }))
 vi.mock('katex/dist/katex.min.css', () => ({}))
-vi.mock('@tanstack/react-query', () => ({
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   useQuery: () => ({ data: null }),
 }))
-vi.mock('@/lib/api', () => ({ fetchAboutInfo: vi.fn().mockResolvedValue({}) }))
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  fetchAboutInfo: vi.fn().mockResolvedValue({}),
+}))
 vi.mock('@/lib/rehype-phosphor-emoji', () => ({ rehypePhosphorEmoji: () => {} }))
 vi.mock('./image-lightbox', () => ({ ImageLightbox: () => null }))
 

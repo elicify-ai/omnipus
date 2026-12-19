@@ -53,8 +53,10 @@ func TestRouting1340_CodexStructuredErrors(t *testing.T) {
 // R3: wrong-model evidence on400 is classified bad_model. Spec change
 // (founder Q70, 2026-10-24): OLD — bad_model was retriable=false and stopped
 // the request. NEW — bad_model is retriable and falls back to the backup
-// (rule 1); format and context overflow stay retriable=false (rule 4). Every
-// other row's classification and retriability are unchanged.
+// (rule 1); context overflow stays retriable=false (rule 4). Spec change
+// (founder ruling 2026-12-04): OLD — format was retriable=false (rule 4); NEW
+// — a provider rejection is retriable and moves to the configured fallback.
+// Every other row's classification and retriability are unchanged.
 func TestRouting1340_Classification(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -68,12 +70,12 @@ func TestRouting1340_Classification(t *testing.T) {
 		{"bad_model_named_unquoted", 400, `{"error":{"message":"Model requested-model not found"}}`, "bad_model", true},
 		{"invalid_model_id", 400, `{"error":{"message":"missing is not a valid model ID"}}`, "bad_model", true},
 		{"not_offered", 400, `{"error":{"message":"Model 'missing' is not available on this provider"}}`, "bad_model", true},
-		{"empty400", 400, "", FailoverFormat, false},
-		{"arbitrary400", 400, `{"error":{"message":"account header missing"}}`, FailoverFormat, false},
-		{"unrelated_not_found", 400, `{"error":{"message":"file not found for model input"}}`, FailoverFormat, false},
-		{"model_response_missing", 400, `{"error":{"message":"model response not found"}}`, FailoverFormat, false},
-		{"model_input_missing", 400, `{"error":{"message":"model input not found"}}`, FailoverFormat, false},
-		{"model_input_format", 400, `{"error":{"message":"model does not support image input"}}`, FailoverFormat, false},
+		{"empty400", 400, "", FailoverFormat, true},
+		{"arbitrary400", 400, `{"error":{"message":"account header missing"}}`, FailoverFormat, true},
+		{"unrelated_not_found", 400, `{"error":{"message":"file not found for model input"}}`, FailoverFormat, true},
+		{"model_response_missing", 400, `{"error":{"message":"model response not found"}}`, FailoverFormat, true},
+		{"model_input_missing", 400, `{"error":{"message":"model input not found"}}`, FailoverFormat, true},
+		{"model_input_format", 400, `{"error":{"message":"model does not support image input"}}`, FailoverFormat, true},
 		{"context_override", 400, `{"error":{"message":"context length exceeded"}}`, FailoverContextOverflow, false},
 		{"billing_override", 400, `{"error":{"message":"credit balance is too low"}}`, FailoverBilling, true},
 		{"auth_status_wins", 401, `{"error":{"code":"model_not_found"}}`, FailoverAuth, true},

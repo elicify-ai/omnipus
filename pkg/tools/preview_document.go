@@ -84,10 +84,11 @@ func (t *PreviewDocumentTool) SetAuditLogger(l *audit.Logger) {
 
 func (t *PreviewDocumentTool) Name() string { return "preview_document" }
 
-// Description is placeholder text owned by prometheus-prompt-engineer, who
-// writes the final tool description (spec §18 W4).
+// Description carries the spec section 4 item 2 cross-reference (epic #2035).
+// The page-batch sentence stays so the agent still knows how to ask for pages.
 func (t *PreviewDocumentTool) Description() string {
-	return "Show a .docx, .xlsx, .pptx or .pdf file from the workspace so you can check how it looks. " +
+	return "preview_document checks how a .docx, .xlsx, .pptx or .pdf looks, page by page. " +
+		"read_file reads a file's content; show_to_user shows a file to the person. " +
 		"Pages come in batches: pass pages as \"N\" or \"N-M\" (at most 20 pages per call); " +
 		"without pages you get the first 10."
 }

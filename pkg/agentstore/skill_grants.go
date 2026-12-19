@@ -20,6 +20,7 @@ package agentstore
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -50,7 +51,9 @@ func (s *Store) bindSkillGrants(agent *config.AgentConfig) error {
 // NOT take the skills mutation lock, so it is the one agent persist the
 // skills pipeline and built-in retirement may call while holding that lock.
 // changed is false (and nothing is written) when the agent holds no grant
-// for the key.
+// for the key. A removal moves updated_at like any agent edit (CA ruling 232
+// addendum), so a skill delete or a package undo that drops the grant from a
+// kept agent is seen as a newer record.
 func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 	current, err := s.Get(id)
 	if err != nil {
@@ -60,7 +63,7 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 		return false, nil
 	}
 	key := skills.SkillKey(name)
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateRecord(id, func(agent *config.AgentConfig) error {
 		kept := agent.Skills[:0:0]
 		for _, granted := range agent.Skills {
 			if skills.SkillKey(granted) == key {
@@ -77,14 +80,15 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 		if len(agent.SkillGrants) == 0 {
 			agent.SkillGrants = nil
 		}
+		if changed {
+			stampUpdatedAt(agent)
+		}
 		return nil
 	})
 	if err != nil {
 		return false, fmt.Errorf("agentstore: remove skill grant %q from %q: %w", name, id, err)
 	}
-	if s.notifier != nil {
-		s.notifier.AgentUpserted(id, updated)
-	}
+	s.notifyWritten(id, updated)
 	return changed, nil
 }
 
@@ -94,7 +98,8 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 // RemoveSkillGrant it does NOT rebind the remaining names (so a user-skill
 // grant saved while its folder was absent stays unbound, SD-30) and does NOT
 // take the skills mutation lock. It returns the bindings it added (empty,
-// and no write, when there is nothing to add).
+// and no write, when there is nothing to add). Adding a binding moves
+// updated_at like RemoveSkillGrant.
 func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]string, error) {
 	current, err := s.Get(id)
 	if err != nil {
@@ -104,7 +109,7 @@ func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]s
 		return map[string]string{}, nil
 	}
 	var added map[string]string
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateRecord(id, func(agent *config.AgentConfig) error {
 		added = missingBindings(agent, add)
 		if len(added) == 0 {
 			return nil
@@ -115,15 +120,28 @@ func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]s
 		for key, gen := range added {
 			agent.SkillGrants[key] = gen
 		}
+		stampUpdatedAt(agent)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("agentstore: bind skill grants of %q: %w", id, err)
 	}
-	if len(added) > 0 && s.notifier != nil {
-		s.notifier.AgentUpserted(id, updated)
+	if len(added) > 0 {
+		s.notifyWritten(id, updated)
 	}
 	return added, nil
+}
+
+// stampUpdatedAt sets updated_at to now (UTC) on a record a write really
+// changed, as PUT /agents/{id} does (rest_agents_update.go). The new value is
+// strictly after the stored one even when the clock has not moved on, so a
+// reader that only takes a newer record always takes this one.
+func stampUpdatedAt(agent *config.AgentConfig) {
+	now := time.Now().UTC()
+	if agent.UpdatedAt != nil && !now.After(*agent.UpdatedAt) {
+		now = agent.UpdatedAt.UTC().Add(time.Nanosecond)
+	}
+	agent.UpdatedAt = &now
 }
 
 // missingBindings is the subset of add whose key agent's list holds and whose

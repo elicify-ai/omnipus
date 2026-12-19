@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,7 +67,7 @@ func (a *t8DecisionRecorder) snapshot() []PolicyApprovalReq {
 }
 func t8WireRealAgentTools(t *testing.T, al *AgentLoop, home string) {
 	t.Helper()
-	deps := &systools.Deps{Home: home, ConfigPath: filepath.Join(home, "config.json"), GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(filepath.Join(home, "config.json"), c) }}
+	deps := &systools.Deps{Home: home, ConfigPath: filepath.Join(home, "config.json"), GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, UpdateConfigLocked: cfgfile.UpdateLocked(filepath.Join(home, "config.json"), al.GetConfig)}
 	// Publication is the production fast path: the writer's saved agent becomes
 	// the live registry agent (the same wiring gateway.go::wireSystemTools uses).
 	deps.UpsertAgentFastFunc = func(id string) error { return l11274Publish(al, home, id) }

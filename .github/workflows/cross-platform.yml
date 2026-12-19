@@ -56,11 +56,11 @@ jobs:
             arch: arm64
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 65
 
     env:
       CGO_ENABLED: "0"
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
@@ -131,8 +131,15 @@ jobs:
         # grew; nothing was stuck. -timeout is raised to 30m while the slow
         # tests are identified and cut (founder 2026-10-29: find out why they
         # are slow). A real hang still trips it; the job limit stays 45.
+        #
+        # 2026-11-25 (S1, #1991): the s1seams tag turns on the S1 runtime
+        # tests, which start real gateways and git repositories; pkg/gateway
+        # then needed more than 30m on the 4-core runners (amd64 and arm64 both
+        # hit the deadline with nothing stuck: one test was running at the
+        # alarm). -timeout is 50m and the job limit 65 until the slow S1
+        # tests are measured and cut.
         shell: bash
-        run: go test -tags goolm,stdjson -short -timeout 30m ./...
+        run: go test -tags goolm,stdjson,s1seams -short -timeout 50m ./...
 
       - name: Smoke boot + /health
         # Run the compiled binary once with --allow-empty on the local runner
@@ -322,3 +329,61 @@ jobs:
             exit 1
           fi
           echo "all eight DS-4 subtests passed on Windows"
+
+  windows-omnpkg-tests:
+    name: Windows bundle extraction and name tests (#1094)
+    # spec-large-files-jobs.md LJ-24 / LJT-30: the bundle name rules, the
+    # canonical (case and Unicode) keys, the disk extraction with exclusive
+    # create and the free-disk call run on a real Windows file system. The job
+    # fails unless every test named below reports PASS (a SKIP, FAIL or a
+    # test that did not run counts as missing: no zero-test green).
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the #1094 Windows bundle tests (LJ-24)
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/omnpkg-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestLJ(Names|Canonical|Extract|Exclusive|FreeBytes|Rooted|CaptureFileIn|PrivateStoreWriteReopenRemove|PrivateStoreNames|ListDirIn)' ./pkg/omnpkg/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if grep -q "no tests to run" "$log"; then
+            echo "::error::the #1094 Windows tests did not run (no tests to run) — refusing a false green" >&2
+            exit 1
+          fi
+          missing=0
+          for name in \
+            TestLJNamesRefusedWithReason TestLJNamesAcceptedControls TestLJNamesThroughExtract TestLJNamesThroughExtractTrailingSlash \
+            TestLJCanonicalKeyPairs TestLJCanonicalClashSet \
+            TestLJExtractWritesListedFiles TestLJExtractVerifyModeWritesNothing TestLJExtractClashBeforeListing \
+            TestLJExtractUnlistedDeferred TestLJExtractHashAndSkip TestLJExtractEntryTypeAndCap \
+            TestLJExtractReservesManifestTotal TestLJExtractManifestTotalChecked TestLJExtractCancelled TestLJExclusiveCreate \
+            TestLJFreeBytesReal TestLJFreeBytesSeam \
+            TestLJRootedReadsNestedFile TestLJRootedBadNames TestLJRootedLeafLinkRefused TestLJRootedFolderLinkRefused \
+            TestLJRootedSwapBeforeOpen TestLJCaptureFileIn TestLJPrivateStoreWriteReopenRemove TestLJPrivateStoreNames \
+            TestLJListDirInPlain TestLJListDirInLinkEntryDescribedAsItself TestLJListDirInFolderLinkRefused; do
+            if ! grep -q -- "--- PASS: $name " "$log"; then
+              echo "::error::missing '--- PASS: $name' (a SKIP or FAIL counts as missing)" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "all #1094 Windows bundle tests passed"

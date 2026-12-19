@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -213,6 +214,12 @@ func replayBootSkillAudit(report skills.SyncReport, l *audit.Logger) error {
 type skillGrantEditor struct {
 	store *agentstore.Store
 	cfg   *config.Config
+	// skip names stored agents RemoveGrant leaves alone. Only a person undo
+	// sets it (packageHost.grantSkip, CA ruling 226): the agents it is about
+	// to remove under its guard keep the grant until their record goes, so
+	// the undo never writes an agent record before checking it. nil for every
+	// other caller.
+	skip map[string]bool
 
 	mu      sync.Mutex
 	changed map[string]map[string]struct{}
@@ -239,6 +246,9 @@ func (e *skillGrantEditor) RemoveGrant(name string) error {
 	}
 	var errs []error
 	for _, a := range agents {
+		if e.skip[a.ID] {
+			continue
+		}
 		changed, err := e.store.RemoveSkillGrant(a.ID, name)
 		if err != nil {
 			errs = append(errs, err)
@@ -299,4 +309,22 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 		delete(a.SkillGrants, key)
 	}
 	return changed
+}
+
+// healSkillPolicyMaps runs the C-2 skill-map self-heal through the one
+// config.json writer (after the built-in sync) and adds the healed keys to
+// the in-memory config. It never stops the gateway: a failure is logged at error
+// level and the heal runs again at the next start (its record of known
+// built-ins is only grown after config.json is written).
+func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {
+	policies, visibility, err := skillperm.HealConfigFile(configPath)
+	if err != nil {
+		logsafeError("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
+		return
+	}
+	if cfg == nil {
+		return
+	}
+	cfg.Sandbox.SkillPolicies = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillPolicies, policies)
+	cfg.Sandbox.SkillVisibility = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillVisibility, visibility)
 }

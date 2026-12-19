@@ -41,6 +41,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // shippedCeiling is the global tool-policy ceiling a fresh install ships.
@@ -124,7 +125,7 @@ func TestGoalClaimDefaultsToAllow_EveryAgentCreationPath(t *testing.T) {
 				defer mu.Unlock()
 				return fn(getCfg())
 			},
-			SaveConfigLocked: func(*config.Config) error { return nil },
+			UpdateConfigLocked: cfgfile.RefuseWrite("create_agent and set_agent_permissions write entity files, not config.json"),
 		}
 		result := systools.NewAgentCreateTool(deps).Execute(context.Background(), map[string]any{
 			"name":        "Tool Made",

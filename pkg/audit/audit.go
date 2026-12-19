@@ -116,6 +116,10 @@ const (
 	EventSkillBuiltinUpdated     = "skill.builtin_updated"
 	EventSkillBuiltinRetired     = "skill.builtin_retired"
 	EventSkillBuiltinRetiredKept = "skill.builtin_retired_kept"
+	// EventSkillTrustApproved records a person's trust approval of one
+	// revision of an unverified skill (Skills & Tools C-24): key, revision
+	// and actor.
+	EventSkillTrustApproved = "skill.trust_approved"
 	// EventPlatformSignIn records every attempt to open a session from an
 	// omnipus.ai account (ADR-0008 ruling 5; pkg/gateway/rest_platform_auth.go).
 	// Decision is allow for a completed sign-in and deny for every refusal
@@ -304,6 +308,8 @@ var validEventNames = map[EventName]struct{}{
 	EventSkillBuiltinUpdated:     {},
 	EventSkillBuiltinRetired:     {},
 	EventSkillBuiltinRetiredKept: {},
+	EventSkillTrustApproved:      {},
+	EventApprovalAllowanceEnded:  {},
 	// AskUserQuestion default-safe auto-resolution (askuserquestion-tool-
 	// spec v3 US-3 S2/§4; emitted by the gateway's askuser.AuditSink
 	// adapter for every 30-minute timer fire).
@@ -335,6 +341,11 @@ var validEventNames = map[EventName]struct{}{
 	// orphaned `<id>_API_KEY` credentials whose provider row is gone
 	// (ADR-068 FR-010 last clause, T068-10).
 	"provider.deleted": {},
+	// "credential.deleted" is emitted once per committed
+	// DELETE /credentials/{key} (Settings redesign #1519, FR-056) by
+	// pkg/gateway/rest_settings.go; details carry the credential REF NAME
+	// (never the value) and the outcome.
+	"credential.deleted": {},
 	// pkg/gateway/rest_sign_in.go. Bare literals, no constants.
 	"provider.signed_in":        {},
 	"provider.signed_out":       {},
@@ -921,6 +932,16 @@ func (l *Logger) RunRetentionCleanup() error {
 
 func (l *Logger) auditPath() string {
 	return filepath.Join(l.dir, "audit.jsonl")
+}
+
+// Path returns the active audit file this logger writes and Verify checks.
+// The directory is fixed at construction, so the path never follows a later
+// config change. Returns "" for a nil logger.
+func (l *Logger) Path() string {
+	if l == nil {
+		return ""
+	}
+	return l.auditPath()
 }
 
 func (l *Logger) openCurrentFile() error {

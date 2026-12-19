@@ -204,34 +204,62 @@ func TestDocs_WindowsAcceptedGVisorSupported(t *testing.T) {
 // reading it as "Omnipus does not work on Windows" is wrong, and reading it as
 // "nothing changed" is also wrong. The docs must state the distinction, in
 // words, not leave it to be inferred from a number.
+//
+// Round 21 (item 4), TEST-STALE re-aim: the page's floor paragraph was
+// corrected by commit 8db0c04a0 ("docs: correct Settings guidance and
+// document limits", #1519) to say what pkg/agent/admission.go has always
+// implemented — memoryAdmissionCap holds concurrency at the floor of two
+// when memory cannot be measured OR is above the pressure threshold, and
+// applyMemoryCap lets memory only LOWER an operator's cap, so a larger
+// configured value does not lift the floor. The pre-correction text ("Set
+// performance.max_parallel_agents explicitly if the host can safely support
+// more") described a way out the code does not give on such a host.
+//
+// Round 25 (item 15), second re-aim: the Settings round then rewrote the
+// same paragraph on purpose (8c7def817) — same three facts, new words. This
+// test pins the three load-bearing BEHAVIOURAL facts, not either page's
+// exact sentence: the floor's value (two) stated in the floor sentence
+// itself, an explicit smaller cap still applying, and a larger configured
+// value not lifting the floor. The page is located by the grow-vs-run
+// refusal clause, the one sentence that names the distinction this test
+// exists for.
 func TestDocs_UnmeasurableFloorRefusesToGrowNotToRun(t *testing.T) {
 	root := repoRoot(t)
 	configPage := readHandbookPageContaining(t, root, "refuses to grow, never to run")
 	configDoc := configPage.body
 
-	// Normalise markdown emphasis and whitespace so the assertion is on the
-	// SENTENCE, not on how it happens to be marked up.
-	normalised := strings.Join(strings.Fields(strings.ReplaceAll(configDoc, "*", "")), " ")
+	// Normalise markdown emphasis, code spans and whitespace so the assertion
+	// is on the SENTENCE, not on how it happens to be marked up.
+	normalised := strings.Join(strings.Fields(strings.NewReplacer("*", "", "`", "").Replace(configDoc)), " ")
 
-	// The exact contrast, as one sentence. A weaker check (does the word
-	// "grow" appear anywhere) passes against a doc that says "the system stops
-	// there" and mentions growth in an unrelated paragraph — verified by
-	// mutation: that is exactly what happened on the first attempt at this
-	// test, and it went green.
-	if !strings.Contains(normalised, "refuses to grow, never to run") {
-		t.Errorf("docs/configuration.md does not contain the sentence \"refuses to grow, never to run\".\n\n" +
-			"This is the part of the change an operator is most likely to get wrong, and it is expensive in BOTH directions: " +
-			"reading the floor as \"Omnipus does not work on this host\" is wrong, and reading it as \"nothing changed\" is also wrong. " +
-			"The contrast has to be stated in one sentence, not inferred from a number.")
+	// The floor's value, stated as the count the operator experiences, in
+	// the floor sentence itself. A weaker check (does "two" appear anywhere)
+	// passes against a page that mentions two in an unrelated paragraph —
+	// the same mutation that went green on the first attempt of the
+	// pre-correction version of this test.
+	if !strings.Contains(normalised, "floor of two turns") {
+		t.Errorf("%s does not state the memory floor's value as a floor of two turns.\n\n"+
+			"An operator seeing their third concurrent turn gated needs to recognise the behaviour as the documented floor rather than as a bug; "+
+			"the value has to be stated in the floor sentence, not inferred.", configPage.name)
 	}
 
-	if !strings.Contains(strings.ToLower(configDoc), "floor of **two**") &&
-		!strings.Contains(strings.ToLower(configDoc), "floor of two") {
-		t.Errorf("%s does not say what the floor actually IS. An operator seeing their third concurrent turn refused needs to recognise the behaviour as the documented floor rather than as a bug.", configPage.name)
+	// The operator's explicit cap still applies when it is SMALLER — the
+	// memory gate never RAISES what the operator asked for
+	// (pkg/agent/admission.go::applyMemoryCap).
+	if !strings.Contains(normalised, "set explicitly still applies") {
+		t.Errorf("%s does not say that an explicit smaller cap still applies under the memory gate.\n\n"+
+			"Without this clause an operator who deliberately configured 1 reads the floor sentence as \"the system will run two anyway\".", configPage.name)
 	}
 
-	if !strings.Contains(configDoc, "explicitly") {
-		t.Errorf("%s does not tell an operator on an unmeasurable host that setting performance.max_parallel_agents explicitly is the way out. The floor is not the end of the story and the doc should not leave it as one.", configPage.name)
+	// The cannot-bypass clause: a larger configured value does not lift the
+	// memory gate on an unmeasurable or high-pressure host. First stated by
+	// the 8db0c04a0 correction (the superseded sentence had offered a way
+	// out the code does not give) and kept through the Settings rewrite.
+	if !strings.Contains(normalised, "does not lift this floor") {
+		t.Errorf("%s does not say that a larger configured value does not lift the memory floor.\n\n"+
+			"The memory gate is the one cap an operator cannot configure their way out of on a host that cannot be measured or is under pressure "+
+			"(pkg/agent/admission.go::memoryAdmissionCap); the docs must say so in words, because reading the floor as \"set the setting higher\" "+
+			"sends the operator tuning a value that cannot help.", configPage.name)
 	}
 }
 

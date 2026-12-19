@@ -222,6 +222,41 @@ func ResolveInstalledSlug(root, slug string) (string, bool, error) {
 	return resolveLiveFolder(root, slug)
 }
 
+// InstalledInstructionEntry reports whether root/slug is a real folder that
+// holds a SKILL.md entry (a regular file or a link), inspecting both levels
+// with Lstat only, so nothing a link points at is touched. A skill folder
+// that is itself a link is refused with the write-path rule's
+// SAVE_CHECK_FAILED refusal (a skill write never goes through a link); a
+// SKILL.md link is reported as an entry for the caller's observation, which
+// resolves it inside the folder (§9.5) or refuses it.
+func InstalledInstructionEntry(root, slug string) (bool, error) {
+	if !ValidSlug(slug) {
+		return false, fmt.Errorf("%q is not a valid skill name", slug)
+	}
+	dir := filepath.Join(root, slug)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect skill folder '%s': %w", slug, err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		r := saveCheck(fmt.Sprintf("'%s' is a symlink; a skill write never goes through a link", slug))
+		return false, &ChangeError{Code: r.code, Text: refusalText(slug, r)}
+	}
+	if !fi.IsDir() {
+		return false, nil
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "SKILL.md")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect skill '%s': %w", slug, err)
+	}
+	return true, nil
+}
+
 // isStampedBuiltin reports whether dir carries the built-in stamp.
 func isStampedBuiltin(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, builtinMarkerFile))

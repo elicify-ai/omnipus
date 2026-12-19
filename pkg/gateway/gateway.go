@@ -758,7 +758,10 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 	// Agent package imports (epic #1094 FR-062): finish or roll back any
 	// import a previous run left unfinished, BEFORE the first roster load, so
 	// nothing loads or lists a half-imported agent. Never fatal.
-	bootRecoverImports(context.Background(), rc.homePath, rc.cfg, nil)
+	bootRecoverImports(context.Background(), rc.homePath, rc.cfg, nil,
+		withBootConfigPath(rc.configPath), withBootCredentials(rc.credStore))
+	// Export and review run folders a previous run left (DLJ-2). Never fatal.
+	bootWipeExports(rc.homePath)
 
 	// ADR-054 D2/D3 + SeedConfig + its one-time migrations, persisted. The
 	// whole sequence lives in seedAndPersistAgentRoster (boot_agent_roster.go)
@@ -775,6 +778,10 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 	if _, skillsErr := bootSkills(rc.cfg, rc.homePath); skillsErr != nil {
 		slog.Warn("gateway: skills start-up step did not complete; it runs again at the next start", "error", skillsErr)
 	}
+	// Skills & Tools C-2: the skill-map self-heal runs after the C-19 upgrade
+	// (top of this function) and after the built-in sync, so a built-in the
+	// sync just installed is known as one shipped by a newer release.
+	healSkillPolicyMaps(rc.cfg, rc.homePath, rc.configPath)
 
 	// Eagerly seed every System Agent's SOUL.md right after SeedConfig.
 	// For the Judge this closes an operator-reported UX gap: its soul only
@@ -958,7 +965,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	// boot path; when the endpoint answers, reloadOnLiveWindow rebuilds those
 	// agents with the window it reported. Without this a fresh Ollama install
 	// stays refused indefinitely and the refusal points the operator at a
-	// control (Settings → Models → Model overrides) they should not have
+	// control (Settings → Limits → Model overrides) they should not have
 	// needed. Not a timer: one pass, only for agents that are already broken.
 	rc.bootBackgroundWG.Add(1)
 	go func() {
@@ -1229,6 +1236,9 @@ func (rc *runContextWithOptions) validateAndApplySandbox() (err error, stop bool
 	// ListenAndServe on the shared HTTP server. During the Apply→Install→listen
 	// window, external TCP probes receive ECONNREFUSED because the socket does
 	// not exist yet.
+	// S-14: park the self-restart's exec thread while every thread is still
+	// unconfined, so a later restart does not inherit the boot Landlock domain.
+	startRestartExecThread()
 	var sandboxErr error
 	rc.sandboxResult, sandboxErr = applySandbox(SandboxApplyOptions{
 		CLIMode:  rc.opts.SandboxMode,
@@ -1508,8 +1518,10 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		ConfigPath:   rc.configPath,
 		GetCfg:       rc.agentLoop.GetConfig,
 		MutateConfig: rc.agentLoop.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
-			return config.SaveConfig(rc.configPath, c)
+		// Skills & Tools C-19: system-agent saves are named operations,
+		// each one config.UpdateConfigFile call.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.UpdateConfigFile(rc.configPath, change, opts...)
 		},
 		// omnipus-system-agent FR-085: tool writes to providers, MCP servers
 		// and channel instances take the Settings config write lock first
@@ -1567,6 +1579,7 @@ func (rc *runContextWithOptions) wireSystemTools() {
 			return nil
 		},
 		StopSessionForDelete: rc.runningServices.stopSessionForDelete,
+		EndAgentAllowances:   rc.agentLoop.EndAgentAllowances,
 		// WaitForReloadFunc: AgentDeleteTool's synchronous reload wait (see
 		// systools.Deps.WaitForReloadFunc's doc comment for the delete_agent →
 		// list_agents ghost-listing race this closes). Built on the same
@@ -1743,6 +1756,9 @@ func (rc *runContextWithOptions) startBackgroundServices() {
 		}()
 		rc.agentLoop.Run(rc.agentLoopCtx)
 	}()
+	// C-26, Dataset D17 row 9: a timed address allowance that ends during a
+	// running command revokes the command's egress token.
+	rc.startAllowanceExpirySweep()
 
 	// Launch the nightly retention sweep goroutine. Uses ctx (not agentLoopCtx)
 	// so it shuts down on gateway stop regardless of agent-loop liveness.
@@ -2114,6 +2130,26 @@ func stopAndCleanupServices(runningServices *services, shutdownTimeout time.Dura
 	// these loops still live, and nothing here reconstructs them.
 	if !isReload {
 		drainBootBackgroundWriters(shutdownCtx, runningServices)
+		stopPreviewRegistries(runningServices)
+	}
+}
+
+// stopPreviewRegistries stops the web_serve registries and the egress proxy
+// wireInteractiveServices opened (#2174): a boot that fails after that step
+// (e.g. the listener bind) returns no services handle, so this teardown is
+// the only owner left. Each closer is idempotent; reload must not call it,
+// because nothing reconstructs these handles on reload.
+func stopPreviewRegistries(rs *services) {
+	if rs.servedSubdirs != nil {
+		rs.servedSubdirs.Stop()
+	}
+	if rs.devServers != nil {
+		rs.devServers.Close()
+	}
+	if rs.egressProxy != nil {
+		if err := rs.egressProxy.Close(); err != nil {
+			slog.Warn("gateway: egress proxy close error", "error", err)
+		}
 	}
 }
 

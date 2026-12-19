@@ -461,6 +461,11 @@ def isolation_universe(name):
 VOICE_ROLES = {"backend-lead", "frontend-lead", "prometheus-prompt-engineer", "docs-verifier"}
 
 
+# omnipus-visual-qa (the visual check): founder decisions 2026-12-02 and
+# Q85 A (2026-12-03). frontend-lead follows it for its own look; team-lead
+# names it in the independent visual-check dispatch.
+
+
 def role_allowed(role, skill):
     if skill == "omnipus-shared-rules":
         return True
@@ -472,7 +477,8 @@ def role_allowed(role, skill):
         return skill.startswith("gitnexus")
     if role == "frontend-lead":
         if skill in {"omnipus-frontend-rules", "omnipus-failure-triage", "omnipus-design-system",
-                      "ux-heuristics-review", "elicify-ui-ux-design", "grill-code"}:
+                      "ux-heuristics-review", "elicify-ui-ux-design", "grill-code",
+                      "omnipus-visual-qa"}:
             return True
         return skill.startswith("gitnexus")
     if role == "security-lead":
@@ -486,7 +492,7 @@ def role_allowed(role, skill):
             return True
         return skill.startswith("gitnexus")
     if role == "team-lead":
-        if skill == "omnipus-planning-orchestration":
+        if skill in {"omnipus-planning-orchestration", "omnipus-visual-qa"}:
             return True
         return skill in SPEC_PROCESS_SKILLS
     # uat-tester, uat-validator, docs-verifier, prometheus-prompt-engineer:

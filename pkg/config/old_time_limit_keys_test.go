@@ -41,7 +41,7 @@ func TestOldTimeLimitKeysAreIgnoredOnLoad(t *testing.T) {
 			cfg.Agents.Defaults.MaxToolIterations, cfg.Performance.MaxDelegationDepth, cfg.Schedules.MaxConcurrentRuns)
 	}
 
-	if serr := SaveConfig(path, cfg); serr != nil {
+	if serr := saveConfigForTest(path, cfg); serr != nil {
 		t.Fatalf("SaveConfig: %v", serr)
 	}
 	saved, err := os.ReadFile(path)

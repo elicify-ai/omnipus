@@ -1,6 +1,6 @@
 # Landing trains — landing branches, the cut and verification
 
-Last reviewed: 2026-10-29 — trunk-based landing branches, cut when the leads say ready, Test Lab lane
+Last reviewed: 2026-12-02 — visual-check receipt in the landing evidence
 Process version: 2026-10-29.1
 
 Root `CLAUDE.md` is the rule source: "Landing trains", "Feature ownership", "Change
@@ -115,8 +115,9 @@ issues filed by the chief.
 ## 5. Present evidence, then land under the lock
 
 Use `coordination-ledger.md`'s landing sequence. The founder sees the exact cut commit,
-review verdicts, CI result (including qualified exceptions), hands-on receipts and
-reachability evidence before the specific landing ask. Approval still precedes the
+review verdicts, CI result (including qualified exceptions), hands-on receipts, for a
+UI change the independent visual check's screenshots and verdict, and reachability
+evidence before the specific landing ask. Approval still precedes the
 lock. If the target moved, merge and re-check affected code/rows on the new version,
 then update the evidence and ask for that commit; never hold the lock across checks.
 

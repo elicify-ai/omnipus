@@ -96,6 +96,8 @@ tags:
   description: Usage statistics and aggregations.
 - name: system
   description: System-level probes (e.g. host-CLI availability) — read-only diagnostics used by the SPA roster UI.
+- name: Programs
+  description: "Connected command-line programs: presets, custom entries, tokens, account checks and per-channel settings (spec cli-credentials S1). Person-session only."
 - name: Secrets
   description: "Secure secret card requests and stored secret names (Omnipus system agent, landing 1). Values travel only in the authenticated submit."
 - name: Rooms
@@ -1503,20 +1505,52 @@ components:
       $ref: ./components/schemas/AgentToolEntry.yaml
     ToolPolicy:
       $ref: ./components/schemas/ToolPolicy.yaml
-    GlobalToolPolicies:
-      $ref: ./components/schemas/GlobalToolPolicies.yaml
+    ModelVisibility:
+      $ref: ./components/schemas/ModelVisibility.yaml
+    SkillCategory:
+      $ref: ./components/schemas/SkillCategory.yaml
+    PermissionSettings:
+      $ref: ./components/schemas/PermissionSettings.yaml
+    PermissionSettingsPatch:
+      $ref: ./components/schemas/PermissionSettingsPatch.yaml
+    AgentSkillsCfg:
+      $ref: ./components/schemas/AgentSkillsCfg.yaml
+    AgentSkillEntry:
+      $ref: ./components/schemas/AgentSkillEntry.yaml
+    AgentSkillPermission:
+      $ref: ./components/schemas/AgentSkillPermission.yaml
+    SkillInstallReview:
+      $ref: ./components/schemas/SkillInstallReview.yaml
+    SkillInstallReviewStatus:
+      $ref: ./components/schemas/SkillInstallReviewStatus.yaml
+    SkillTrustApprovalRequest:
+      $ref: ./components/schemas/SkillTrustApprovalRequest.yaml
+    SkillTrustApproval:
+      $ref: ./components/schemas/SkillTrustApproval.yaml
+    SkillCategoryUpdateRequest:
+      $ref: ./components/schemas/SkillCategoryUpdateRequest.yaml
+    ApprovalAllowDuration:
+      $ref: ./components/schemas/ApprovalAllowDuration.yaml
+    ToolApprovalApplied:
+      $ref: ./components/schemas/ToolApprovalApplied.yaml
     ChannelId:
       $ref: ./components/schemas/ChannelId.yaml
     ChannelIdentity:
       $ref: ./components/schemas/ChannelIdentity.yaml
     ChannelEntry:
       $ref: ./components/schemas/ChannelEntry.yaml
-    RetentionConfig:
-      $ref: ./components/schemas/RetentionConfig.yaml
+    RetentionSettings:
+      $ref: ./components/schemas/RetentionSettings.yaml
+    RetentionSettingsUpdate:
+      $ref: ./components/schemas/RetentionSettingsUpdate.yaml
     RetentionSweepResult:
       $ref: ./components/schemas/RetentionSweepResult.yaml
     SandboxConfig:
       $ref: ./components/schemas/SandboxConfig.yaml
+    ConfigView:
+      $ref: ./components/schemas/ConfigView.yaml
+    ConfigViewGateway:
+      $ref: ./components/schemas/ConfigViewGateway.yaml
     SandboxStatus:
       $ref: ./components/schemas/SandboxStatus.yaml
     AuditEntry:
@@ -1529,8 +1563,6 @@ components:
       $ref: ./components/schemas/RateLimitConfig.yaml
     ExecProxyStatus:
       $ref: ./components/schemas/ExecProxyStatus.yaml
-    SkillTrustResponse:
-      $ref: ./components/schemas/SkillTrustResponse.yaml
     PromptGuardResponse:
       $ref: ./components/schemas/PromptGuardResponse.yaml
     PendingRestartEntry:
@@ -1780,10 +1812,6 @@ components:
       $ref: ./components/schemas/AuditLogToggleRequest.yaml
     AuditLogUpdateResponse:
       $ref: ./components/schemas/AuditLogUpdateResponse.yaml
-    SkillTrustUpdateRequest:
-      $ref: ./components/schemas/SkillTrustUpdateRequest.yaml
-    SkillTrustUpdateResponse:
-      $ref: ./components/schemas/SkillTrustUpdateResponse.yaml
     PromptGuardUpdateRequest:
       $ref: ./components/schemas/PromptGuardUpdateRequest.yaml
     PromptGuardUpdateResponse:
@@ -1796,8 +1824,6 @@ components:
       $ref: ./components/schemas/RateLimitsUpdateResponse.yaml
     SessionScopeUpdateResponse:
       $ref: ./components/schemas/SessionScopeUpdateResponse.yaml
-    RetentionUpdateResponse:
-      $ref: ./components/schemas/RetentionUpdateResponse.yaml
     AgentToolsResponse:
       $ref: ./components/schemas/AgentToolsResponse.yaml
     RunnerTestResponse:
@@ -1828,6 +1854,24 @@ components:
       $ref: ./components/schemas/ChannelRejectedSenders.yaml
     ChannelRouting:
       $ref: ./components/schemas/ChannelRouting.yaml
+    ChannelProgramsSetting:
+      $ref: ./components/schemas/ChannelProgramsSetting.yaml
+    ProgramConnection:
+      $ref: ./components/schemas/ProgramConnection.yaml
+    ProgramCredentialRequest:
+      $ref: ./components/schemas/ProgramCredentialRequest.yaml
+    ProgramCustomRequest:
+      $ref: ./components/schemas/ProgramCustomRequest.yaml
+    ProgramEntry:
+      $ref: ./components/schemas/ProgramEntry.yaml
+    ProgramGit:
+      $ref: ./components/schemas/ProgramGit.yaml
+    ProgramIdentityCheck:
+      $ref: ./components/schemas/ProgramIdentityCheck.yaml
+    ProgramList:
+      $ref: ./components/schemas/ProgramList.yaml
+    ProgramSettingsUpdate:
+      $ref: ./components/schemas/ProgramSettingsUpdate.yaml
     ChannelRoutingUpdateRequest:
       $ref: ./components/schemas/ChannelRoutingUpdateRequest.yaml
     ChannelCreateRequest:
@@ -1914,6 +1958,28 @@ components:
       $ref: ./components/schemas/PackageImportApplyRequest.yaml
     PackageImportResult:
       $ref: ./components/schemas/PackageImportResult.yaml
+    PackageImportRemovedAgent:
+      $ref: ./components/schemas/PackageImportRemovedAgent.yaml
+    PackageImportUndoneDetails:
+      $ref: ./components/schemas/PackageImportUndoneDetails.yaml
+    PackageElementRef:
+      $ref: ./components/schemas/PackageElementRef.yaml
+    PackageItemRow:
+      $ref: ./components/schemas/PackageItemRow.yaml
+    PackageCatalog:
+      $ref: ./components/schemas/PackageCatalog.yaml
+    PackageImportDecision:
+      $ref: ./components/schemas/PackageImportDecision.yaml
+    PackageImportPlanRequest:
+      $ref: ./components/schemas/PackageImportPlanRequest.yaml
+    PackageImportUndoResult:
+      $ref: ./components/schemas/PackageImportUndoResult.yaml
+    PackageImportState:
+      $ref: ./components/schemas/PackageImportState.yaml
+    PackageImportSummary:
+      $ref: ./components/schemas/PackageImportSummary.yaml
+    PackageImportList:
+      $ref: ./components/schemas/PackageImportList.yaml
     OnboardingStatusResponse:
       $ref: ./components/schemas/OnboardingStatusResponse.yaml
     OperationResult:
@@ -2008,8 +2074,6 @@ components:
       $ref: ./components/schemas/CliValidateRequest.yaml
     CliValidateResponse:
       $ref: ./components/schemas/CliValidateResponse.yaml
-    RetentionUpdateRequest:
-      $ref: ./components/schemas/RetentionUpdateRequest.yaml
     McpToolsListResponse:
       $ref: ./components/schemas/McpToolsListResponse.yaml
     McpToolCallRequest:
@@ -2032,10 +2096,23 @@ components:
       $ref: ./components/schemas/ScheduleList.yaml
     ScheduleRunResult:
       $ref: ./components/schemas/ScheduleRunResult.yaml
-    Notification:
-      $ref: ./components/schemas/Notification.yaml
+    # Notification and NotificationTarget are generated as named Go/WS types by
+    # their inline AsyncAPI copies (the notification frames carry them);
+    # NotificationList reaches Notification through a cross-file x-go-type ref
+    # so neither is declared twice. NotificationKind and FailureReason are
+    # OpenAPI-owned; the AsyncAPI copies carry their values inline.
     NotificationList:
       $ref: ./components/schemas/NotificationList.yaml
+    NotificationKind:
+      $ref: ./components/schemas/NotificationKind.yaml
+    FailureReason:
+      $ref: ./components/schemas/FailureReason.yaml
+    NotificationPreferences:
+      $ref: ./components/schemas/NotificationPreferences.yaml
+    NotificationPreferencesUpdate:
+      $ref: ./components/schemas/NotificationPreferencesUpdate.yaml
+    NotificationPreferencesConflict:
+      $ref: ./components/schemas/NotificationPreferencesConflict.yaml
     Workspace:
       $ref: ./components/schemas/Workspace.yaml
     WorkspaceMemberConfig:
@@ -4573,13 +4650,20 @@ paths:
       operationId: postToolApproval
       summary: Resolve a pending tool approval (FR-011, FR-082)
       description: >
-        Approve, deny, or cancel a pending tool call approval. For an
-        always-ask tool (today exactly set_channel_outbound; channels spec
-        FR-038, T-10 row 15) the action allow (approve and record a grant) is
-        refused with 400 "set_channel_outbound always asks for approval; it
-        can be set to ask or deny, not allow" and nothing is recorded; only
-        allow_once, deny and cancel are accepted, and no approval of such a
-        tool is ever remembered. Every other tool is unchanged.
+        Answer a pending tool call approval (Skills & Tools spec C-24, C-26):
+        approve once, allow for a time (1h, 3h or 1d; a timed allowance for
+        the agent named on the card, in memory only), deny, cancel, or, on
+        a skill card, approve this version (with or without a time). The
+        server accepts only an action listed in the card's offered_actions.
+        Effects run in order: (1) trust approval, (2) timed allowance, (3)
+        release of the waiting call; the response reports what was stored
+        (applied, expires_at). For an always-ask tool (today exactly
+        set_channel_outbound; channels spec FR-038) allow_for is refused with
+        400 (today's text) before the offered-actions rule and nothing is
+        recorded; no approval of such a tool is ever remembered. An
+        exact-action tool (environment_setup, request_mount, send_email,
+        browser_evaluate, set_config) never offers allow_for; answering
+        allow_for gets 409 and nothing is stored.
       tags:
       - Tools
       parameters:
@@ -4605,9 +4689,15 @@ paths:
                 $ref: '#/components/schemas/ToolApprovalResponse'
         '400':
           description: >
-            Malformed body or unknown action, or action allow for an
-            always-ask tool ("set_channel_outbound always asks for approval;
-            it can be set to ask or deny, not allow"; nothing recorded).
+            Malformed body or unknown action; nothing stored. Texts:
+            action allow (a screen from before the upgrade) → "This choice
+            is no longer offered. Choose Approve Once or a time limit.";
+            allow_for or approve_version_allow_for without duration or with
+            another value → "Choose 1 hour, 3 hours or 1 day."; duration
+            with any other action → "A time limit applies only to Allow
+            for."; allow_for for an always-ask tool →
+            "set_channel_outbound always asks for approval; it can be set
+            to ask or deny, not allow".
           content:
             application/json:
               schema:
@@ -4619,7 +4709,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Approval ID not found.
+          description: >
+            Approval ID not found; also an approval already answered or
+            timed out ("approval … not found"). Nothing happens twice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >
+            Nothing stored. The action is not in the card's offered_actions
+            (including allow_for for an exact-action tool): "This choice is
+            not available for this request." The re-check before any effect
+            failed (C-24): "The skill changed after this request." or "This
+            skill is now set to Deny."; the waiting call is refused with the
+            same reason.
           content:
             application/json:
               schema:
@@ -4630,39 +4734,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /security/tool-policies:
-    get:
-      operationId: getGlobalToolPolicies
-      summary: Get global tool policies
-      description: 'Returns the current global tool policy configuration from sandbox.tool_policies and sandbox.default_tool_policy.
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Current global tool policies.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GlobalToolPolicies'
-        '401':
-          description: Missing or invalid bearer token.
+        '500':
+          description: >
+            The trust approval could not be stored (C-24 step 1): "Could not
+            save the approval. Nothing was changed." The card stays open for
+            another answer until the approval times out.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-    put:
-      operationId: updateGlobalToolPolicies
-      summary: Update global tool policies
+  /security/permissions:
+    get:
+      operationId: getPermissionSettings
+      summary: Get global tool and skill permissions, levels and skill trust
       description: >
-        Persists new global tool policies to config.json under the sandbox key
-        and waits until the running-agent reload has finished. Changes are
-        audit-logged (SEC-15). HTTP 200 means the policies were saved and the
-        reload completed and was confirmed, so running agents are enforcing the
-        saved policies. A reload that fails, or that does not confirm, does not
-        roll the save back and is not HTTP 200: the response is 503 with
-        ErrorResponse. This operation is not the dev_mode_bypass guard.
+        Skills & Tools spec C-2. Returns the complete stored maps: tool
+        permissions, skill permissions, tool levels, skill levels and skill
+        trust. It replaces the retired GET routes for tool policies and
+        skill trust (C-22 row 6).
+      tags:
+      - Security
+      responses:
+        '200':
+          description: The complete stored permission settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionSettings'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+    patch:
+      operationId: patchPermissionSettings
+      summary: Change named permission, level or trust keys
+      description: >
+        Skills & Tools spec C-2. Changes only the keys the request names,
+        under the config write lock: read stored config, change the named
+        keys, write atomically, reload agents. A key the request does not
+        name is never written. The whole request is validated before
+        anything is written; one bad key → 400 naming the first bad key,
+        nothing saved. A request whose values equal the stored values is
+        valid: 200, nothing written, no audit entry, running agents reloaded
+        again (this is how "Retry applying" works, C-16). One audit entry per
+        changed key. A changed tool or skill permission ends that tool's or
+        skill's running timed allowances for every agent (C-26 point 7).
       tags:
       - Security
       requestBody:
@@ -4670,40 +4784,44 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/GlobalToolPolicies'
+              $ref: '#/components/schemas/PermissionSettingsPatch'
       responses:
         '200':
-          description: >
-            The policies were saved and the in-memory reload completed and was
-            confirmed. Running agents are enforcing the returned policies. This
-            status is not used when the save succeeded but the reload failed or
-            did not confirm.
+          description: Stored and applied. The body is the complete stored settings.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/GlobalToolPolicies'
+                $ref: '#/components/schemas/PermissionSettings'
         '400':
           description: >
-            Invalid policy values. Also refused, nothing saved: storing allow
-            for an always-ask tool — "set_channel_outbound always asks for
-            approval; it can be set to ask or deny, not allow" (channels spec
-            FR-037, T-10 row 15).
+            Nothing stored. Texts include "Nothing to change." (no key
+            named), a null member or value (naming the key), "`<key>` is not
+            a known skill.", "`<key>` is listed twice.", "Use allow, ask or
+            deny." (skill_trust), "`<tool>` has no permission of its own."
+            (ToolSearch, Skill), a locked level, allow for an always-ask
+            tool, and today's tool-key validation errors.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '500':
+          description: >
+            Nothing was stored (the atomic write did not happen): "Not
+            saved: the settings file could not be written."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: >
-            The policies were saved and were not rolled back, but they could
-            not be applied to running agents because the reload failed or did
-            not confirm. Retrying the same update, or restarting Omnipus,
-            is the recovery. This 503 is not 503BypassActive and does not mean
-            dev_mode_bypass refused the write. The error field is exactly
+            Stored, not applied to running agents. The error field is exactly
             "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-            No other field is required. The response must not say the write was
-            undone.
           content:
             application/json:
               schema:
@@ -4734,59 +4852,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /security/skill-trust:
-    get:
-      operationId: getSkillTrust
-      summary: Get skill trust level
-      description: 'Returns the current skill trust level from sandbox.skill_trust. Default is "warn_unverified" when not set.
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Current skill trust level.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SkillTrustResponse'
-        '401':
-          description: Missing or invalid bearer token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    put:
-      operationId: updateSkillTrust
-      summary: Update skill trust level
-      description: 'Persists the new skill trust level to config.sandbox.skill_trust. Only the three canonical values are accepted (case-sensitive). Changes are audit-logged.
-
-        '
-      tags:
-      - Security
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SkillTrustUpdateRequest'
-      responses:
-        '200':
-          description: Updated skill trust level.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SkillTrustUpdateResponse'
-        '400':
-          description: Invalid trust level value.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '503':
-          $ref: '#/components/responses/503BypassActive'
   /security/prompt-guard:
     get:
       operationId: getPromptGuard
@@ -5045,57 +5110,6 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '503':
           $ref: '#/components/responses/503BypassActive'
-  /security/retention:
-    get:
-      operationId: getRetention
-      summary: Get session retention configuration
-      description: 'Returns session_days and disabled flag from storage.retention.
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Current retention configuration.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RetentionConfig'
-        '401':
-          description: Missing or invalid bearer token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    put:
-      operationId: updateRetention
-      summary: Update session retention configuration
-      description: "Partial update \u2014 any subset of session_days and disabled. session_days must be a non-negative integer (floats and strings rejected). disabled must be a JSON boolean (string \"true\"/\"false\" rejected). Empty body is accepted as a no-op. Hot-reloaded (requires_restart: false).\n"
-      tags:
-      - Security
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RetentionConfig'
-      responses:
-        '200':
-          description: Updated retention configuration.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RetentionUpdateResponse'
-        '400':
-          description: Type mismatch (float for session_days, string for disabled).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '503':
-          $ref: '#/components/responses/503BypassActive'
   /security/retention/sweep:
     post:
       operationId: triggerRetentionSweep
@@ -5344,13 +5358,18 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
     put:
       operationId: updateMemorySettings
-      summary: Update global memory and recap/retention settings
+      summary: Update global memory and recap settings
       description: >
-        Writes the global memory/recap and retention settings. Reads/writes
-        ONLY the MemorySettings fields — no merge of sibling config sections
-        or secrets (A2/G-02). Writable by any authenticated user (operator
-        decision, no admin gate). Uses safeUpdateConfigJSON server-side to
-        preserve all other config fields including API keys.
+        Writes the global memory/recap settings. Reads/writes ONLY the
+        MemorySettings fields — no merge of sibling config sections or secrets
+        (A2/G-02). Writable by any authenticated user (operator decision, no
+        admin gate). Uses safeUpdateConfigJSON server-side to preserve all
+        other config fields including API keys. Retention is NOT writable
+        here: a body carrying session_days or memory_retros_days is refused
+        with 400 naming the field, nothing in the body is applied — including
+        its other fields — and this holds whatever gateway.validate_inbound
+        is (Settings redesign #1519, FR-045). Retention is changed only
+        through PUT /settings/retention.
       tags:
         - Settings
       security:
@@ -5369,13 +5388,98 @@ paths:
               schema:
                 $ref: '#/components/schemas/MemorySettings'
         '400':
-          description: Invalid field value (e.g. negative session_days).
+          description: Invalid field value, or a retired retention field (session_days / memory_retros_days) in the body.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+  /settings/retention:
+    get:
+      operationId: getRetentionSettings
+      summary: Get the retention settings (Settings → Data & retention)
+      description: >
+        Returns RetentionSettings: how long chat history and memory are kept,
+        as stored. The read shape has no range so a hand-edited out-of-range
+        value can be shown and repaired; 0 or a negative stored day count is
+        returned as its effective default (90 / 180). keep_everything_forever
+        mirrors the legacy config-file-only storage.retention.disabled.
+        Writable by any authenticated user (withAuth + RequireNotBypass, the
+        /settings/memory posture; no password).
+      tags:
+        - Settings
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The current retention settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionSettings'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
+    put:
+      operationId: updateRetentionSettings
+      summary: Update the retention settings
+      description: >
+        The only write path for retention (Settings redesign #1519, C-3).
+        Takes RetentionSettingsUpdate, applies the sent fields to the stored
+        values read inside the config write lock, writes once, and answers
+        200 with RetentionSettings. Ranges are enforced in the handler
+        whatever gateway.validate_inbound is (review MAJ-004): session_days
+        1–365, memory_retros_days 1–730 (validated whenever sent, also while
+        memory_retros_forever is true), memory_retros_forever a boolean; a
+        body carrying keep_everything_forever or any unknown field, an empty
+        body, and a wrong type each answer 400 naming the field and its
+        range. Every other writer that would change the effective retention
+        values — the generic PUT /config included — is refused by effect
+        (FR-044). If config.json was written but the running settings could
+        not be refreshed afterwards, the answer is 500 ErrorResponse with
+        code "saved_not_refreshed" and details.keys naming the changed
+        storage.retention.* keys, which are also listed as apply_failed in
+        GET /config/pending-restart (C-6 outcome table): saved, not in use;
+        the retention sweeps keep the running values until a later refresh
+        or a restart. A failure before config.json was written answers 500
+        without that code.
+      tags:
+        - Settings
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetentionSettingsUpdate'
+      responses:
+        '200':
+          description: The updated retention settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetentionSettings'
+        '400':
+          description: A field outside its range or type, an unknown or read-only field, or an empty body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            Failed before the write (no code), or written and then the live
+            refresh failed (code "saved_not_refreshed", details.keys).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /settings/context:
     get:
       operationId: getContextSettings
@@ -5385,7 +5489,7 @@ paths:
         (finite fraction of the resolved model window W, 0 < f ≤ 1, default
         0.5), the ingest bound, the global default context window and the
         per-(provider, model) window overrides. User-facing location:
-        Settings → Models; Tool-result share limit displays a percentage.
+        Settings → Limits; Tool-result share limit displays a percentage.
         Readable by any authenticated user (withAuth, the /settings/memory
         precedent — not RequireNotBypass).
       tags:
@@ -5417,6 +5521,17 @@ paths:
         Every 200 write triggers a registry reload so the next turn uses the
         new values without a restart; overrides whose provider no longer
         exists are pruned on write. Writable by any authenticated user (withAuth).
+        The sent fields are applied to the stored values read INSIDE the
+        config write lock (Settings redesign #1519, FR-021): two writes
+        changing different fields both survive in either order; on the same
+        field the later write wins; a list value is one field. When
+        config.json was written but the live refresh or reload failed
+        afterwards, the answer is 500 ErrorResponse with code
+        "saved_not_refreshed" and details.keys naming the changed
+        context.<field> paths — saved, not in use — and the keys are recorded
+        as apply_failed entries in GET /config/pending-restart inside the
+        write lock, before the response is sent (#995, FR-102). A failure
+        before config.json was written answers 500 without that code.
       tags:
         - Settings
       security:
@@ -5438,6 +5553,14 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            Failed before the write (no code), or written and then the live
+            refresh/reload failed (code "saved_not_refreshed", details.keys).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /settings/third-party-agents:
     get:
       operationId: getThirdPartyAgentSettings
@@ -5480,7 +5603,11 @@ paths:
         (RequirePersonSession): no session 401, an agent or tool token 403;
         no password step. A 500 with code saved_not_refreshed means the write
         reached disk and the change is audited, but the running settings could
-        not be refreshed; saving again applies it.
+        not be refreshed; saving again applies it. That answer carries
+        details.keys naming the changed clis.<cli> dotted keys, and the keys
+        are recorded as apply_failed entries in GET /config/pending-restart
+        inside the write lock, before the response is sent (Settings redesign
+        #1519, FR-102).
       tags:
         - Settings
       security:
@@ -5988,6 +6115,315 @@ paths:
                 $ref: '#/components/schemas/ChannelOutboundRejection'
         '503':
           $ref: '#/components/responses/503BypassActive'
+  /channels/{id}/programs:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Channel instance id.
+    get:
+      operationId: getChannelPrograms
+      summary: Read the channel's connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). Signed-in person's browser session
+        only. Absent setting reads `allowed: false`.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: The setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelProgramsSetting'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+    put:
+      operationId: setChannelPrograms
+      summary: Set the channel's connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). The only writer of
+        `programs_allowed`; set_config and the generic config writer refuse it.
+        Signed-in person's browser session only; a stale revision answers 409.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelProgramsSetting'
+      responses:
+        '200':
+          description: The stored setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelProgramsSetting'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs:
+    get:
+      operationId: listPrograms
+      summary: List connected-program entries
+      description: >
+        Spec cli-credentials FR-002 (S1). Presets and custom entries with their
+        value-free connection state. Signed-in person's browser session only.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+    post:
+      operationId: createProgram
+      summary: Create a custom program entry
+      description: >
+        Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom
+        entries. Signed-in person's browser session only.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCustomRequest'
+      responses:
+        '201':
+          description: The created entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs/settings:
+    put:
+      operationId: updateProgramSettings
+      summary: Set the web-chat connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). Independent work follows this
+        setting (founder Q1 = A). Signed-in person's browser session only.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramSettingsUpdate'
+      responses:
+        '200':
+          description: The catalog after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramList'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    put:
+      operationId: updateProgram
+      summary: Edit a custom program entry
+      description: >
+        Spec cli-credentials FR-019, FR-042 (S1). Requires `revision`; a stale
+        revision or a git-host conflict for an agent the entry is on for
+        answers 409. Presets answer 422.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCustomRequest'
+      responses:
+        '200':
+          description: The edited entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '422':
+          $ref: '#/components/responses/422UnprocessableEntity'
+    delete:
+      operationId: deleteProgram
+      summary: Delete a custom program entry
+      description: >
+        Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for
+        an agent (the message names the agent); presets answer 422.
+      tags:
+      - Programs
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '422':
+          $ref: '#/components/responses/422UnprocessableEntity'
+  /programs/{id}/credential:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    put:
+      operationId: saveProgramCredential
+      summary: Save a program token and start its account check
+      description: >
+        Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the
+        entry in `checking` with the new generation. A body over 65,536 bytes
+        answers 413; a failed save keeps the previous token (500).
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCredentialRequest'
+      responses:
+        '200':
+          description: Saved; the account check is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '413':
+          description: Body larger than 65,536 bytes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+    delete:
+      operationId: disconnectProgram
+      summary: Disconnect a program (remove the local token)
+      description: >
+        Spec cli-credentials FR-023 (S1). Increments the generation; agent
+        switches stay on.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: Disconnected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+  /programs/{id}/check:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    post:
+      operationId: recheckProgram
+      summary: Run the account check again
+      description: >
+        Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check;
+        the generation is unchanged.
+      tags:
+      - Programs
+      responses:
+        '202':
+          description: The check is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
   /channels/{id}/test:
     post:
       operationId: testChannel
@@ -6399,6 +6835,102 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/500InternalServerError'
+  /config:
+    get:
+      operationId: getConfig
+      summary: Get the generic configuration map
+      description: >
+        Returns the full configuration (config.Config serialized; secrets
+        redacted as "[redacted]" placeholders). Read by Settings → Gateway and
+        the SPA's config round-trip.
+      tags:
+        - Config
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: >
+            The configuration map. gateway.log_level_env_override is true
+            while OMNIPUS_LOG_LEVEL outranks the saved log level.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+    put:
+      operationId: updateConfig
+      summary: Update the generic configuration (deep merge, one level)
+      description: >
+        Deep-merges the body into config.json (maps merge one level deep;
+        scalars and arrays replace). Refusals, in order, before anything is
+        written: 403 for a credential-like field (providers, or a key whose
+        folded name contains api_key, secret or password — a raw GET /config
+        echo is refused here); 403 for a blocked path (sandbox, security,
+        credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …);
+        400 for a merged result that changes any effective retention value —
+        "retention settings can only be changed through
+        PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) —
+        or any effective Performance value — "performance settings can only
+        be changed through PUT /api/v1/performance" (FR-100) — or that does
+        not decode into the configuration ("this write does not decode: …"),
+        or that would change the protected agent defaults (#904), or that
+        changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set
+        ("the log level is set by the OMNIPUS_LOG_LEVEL environment
+        variable …", Settings redesign #1519, S-01). The read-only
+        gateway.log_level_env_override is dropped from the body before the
+        merge; it is never stored. A write
+        that stored config.json and then failed to refresh the live settings
+        answers 500 ErrorResponse with code "saved_not_refreshed" and
+        details.keys naming the dotted keys the body changed — saved, not in
+        use — with the keys recorded as apply_failed entries in
+        GET /config/pending-restart inside the write lock, before the
+        response is sent (FR-102). A failure before the write answers 500
+        without that code. A successful write answers 200 with the
+        configuration map (the GET shape).
+      tags:
+        - Config
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: The configuration after the write (the GET shape).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigView'
+        '400':
+          description: >
+            Retention or Performance guard, protected agent defaults, a log
+            level change while OMNIPUS_LOG_LEVEL is set, or a merged result
+            that does not decode. Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Credential-like field or blocked path. Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            Failed before the write (no code), or written and then the live
+            refresh failed (code "saved_not_refreshed", details.keys).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /config/gateway/rotate-token:
     post:
       operationId: rotateGatewayToken
@@ -6434,10 +6966,25 @@ paths:
   /config/pending-restart:
     get:
       operationId: getPendingRestart
-      summary: Get pending restart-gated config changes
-      description: 'Returns an array of config keys whose persisted (disk) value differs from the boot-time applied value. Only RestartGatedKeys are checked; hot-reload keys never appear here. An empty array means no restart is needed.
-
-        '
+      summary: Get pending restart-gated and apply-failed config changes
+      description: >
+        Returns an array of entries: (a) config keys whose persisted (disk)
+        value differs from the boot-time applied value, with reason
+        "restart_required", and (b) hot-reloaded keys whose last save did not
+        apply since boot, with reason "apply_failed". The restart_required
+        key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log,
+        sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
+        gateway.host, gateway.port, gateway.public_url,
+        tools.run_in_workspace.warmup_timeout_seconds,
+        sandbox.filesystem_model, tools.exec.enable_proxy,
+        security.platform_auth.issuer, security.platform_auth.client_id,
+        security.platform_auth.instance_id, security.platform_auth.keys.
+        Hot-reload keys (prompt-injection defense level, rate limits,
+        sandbox.auto_approve) and God Mode never appear as
+        restart_required. An empty array means no restart is needed. For an
+        apply_failed entry, persisted_value is read from config.json at
+        request time; a later successful apply of that key, or a restart,
+        removes the entry.
       tags:
       - Config
       responses:
@@ -6771,6 +7318,15 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '409':
+          description: >
+            The key is owned by a connected program: "<reference> belongs to
+            the program <name>. Change it in Settings -> Programs." No store
+            change (spec cli-credentials FR-048).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Key field is required (empty key).
           content:
@@ -6787,7 +7343,12 @@ paths:
     delete:
       operationId: deleteCredential
       summary: Delete a credential
-      description: Removes a credential by key. Returns 404 if not found.
+      description: >
+        Removes a credential by key. Returns 404 if not found. No
+        X-Reauth-Token and no password (Settings redesign #1519, B7 / FR-056;
+        ADR-022 corrected at landing): the existing sign-in, admin and bypass
+        guards and the audit entry stay. Setting (POST /credentials) and
+        rotating (POST /credentials/rotate) still require the reauth token.
       tags:
       - Settings
       parameters:
@@ -6821,6 +7382,15 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           description: Credential key not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >
+            The key is owned by a connected program: "<reference> belongs to
+            the program <name>. Change it in Settings -> Programs." No store
+            change (spec cli-credentials FR-048).
           content:
             application/json:
               schema:
@@ -6880,8 +7450,8 @@ paths:
   /packages/export:
     post:
       operationId: exportPackage
-      summary: Export one custom agent as an .omnpkg package
-      description: 'Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+      summary: Export a selection (up to 500 agents) as one .omnpkg package
+      description: 'Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over the bundle size limit (details.limit_bytes) is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review''s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
 
         '
       tags:
@@ -6897,7 +7467,7 @@ paths:
           description: The package bytes.
           headers:
             Content-Disposition:
-              description: attachment; filename="<safe-name>.omnpkg"
+              description: attachment; filename="<safe-name>.omnpkg" for one agent, filename="omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg" (UTC date) for several.
               schema:
                 type: string
           content:
@@ -6906,7 +7476,7 @@ paths:
                 type: string
                 format: binary
         '400':
-          description: agent_ids does not hold exactly one ID (export_selection_invalid).
+          description: The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots).
           content:
             application/json:
               schema:
@@ -6926,13 +7496,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).
+          description: An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over the bundle size limit (export_too_large, details.limit_bytes).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: The audit entry could not be written (audit_failed); no bytes were sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
           content:
             application/json:
               schema:
@@ -6946,8 +7522,8 @@ paths:
   /packages/export/plan:
     post:
       operationId: createPackageExportPlan
-      summary: Review what a bundle of one agent would contain (export review)
-      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+      summary: Review what a bundle (up to 500 agents) would contain (export review)
+      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
 
         '
       tags:
@@ -6966,7 +7542,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PackageExportPlan'
         '400':
-          description: agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.
+          description: The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property.
           content:
             application/json:
               schema:
@@ -6992,7 +7568,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).
+          description: An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
           content:
             application/json:
               schema:
@@ -7046,11 +7628,84 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /packages/export/plan/{plan_id}/file:
+    get:
+      operationId: downloadPackageExport
+      summary: Download the bundle of an export review as a plain link
+      description: 'Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      parameters:
+      - name: plan_id
+        in: path
+        required: true
+        description: The plan_id of the review.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The package bytes.
+          headers:
+            Content-Disposition:
+              description: attachment; filename is the review's file_name.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: An item of the review was removed (agent_not_found and the kind's not-found codes).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only GET).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The review is unknown, malformed or expired, or the selection changed since the review (plan_stale; base r5 K27).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: An item cannot be exported (the export's 422 codes) or the bundle would be too large (export_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The audit entry could not be written (audit_failed); no bytes were sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /packages/import:
     post:
       operationId: uploadPackage
       summary: Upload an .omnpkg package and get a provisional preview
-      description: 'Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+      description: 'Copies the whole body (at most the upload limit) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
 
         '
       tags:
@@ -7078,13 +7733,59 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '413':
-          description: Body over 64 MiB, or a decoded size limit was passed (package_too_large, details.limit).
+          description: Body over the upload limit, or a decoded size limit was passed (package_too_large, details.limit).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).
+          description: The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/imports:
+    get:
+      operationId: listPackageImports
+      summary: List the imports that can still be undone
+      description: >
+        Lists the imports still inside the 7 days "Undo this import" is
+        offered (founder Q139), newest first, read from their journals (CA
+        ruling 3 Dec 2026, wireframe Q2), so the Import page can find a
+        finished import and offer Undo from a new tab or another browser.
+        Writes nothing. Local mode only; refused while developer bypass mode
+        is on.
+      tags:
+      - Settings
+      responses:
+        '200':
+          description: The imports, newest first (an empty list when there are none).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '405':
+          description: Method not allowed (GET only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
           content:
             application/json:
               schema:
@@ -7096,6 +7797,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
   /packages/import/{staging_id}:
+    get:
+      operationId: getPackageImport
+      summary: Read the state of one import
+      description: >
+        Returns the state of one import from its journal (I33), so a reload
+        or a lost answer can show the result and whether "Undo this import"
+        is still offered (undo_until, 7 days after the import, founder Q139).
+        Never sends or repeats an apply. Writes nothing. Local mode only;
+        refused while developer bypass mode is on.
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id of the upload or import.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The import's state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportState'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: Unknown upload or import (staging_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (GET and DELETE on this path).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       operationId: cancelPackageImport
       summary: Cancel an unused upload
@@ -7123,7 +7875,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '405':
-          description: Method not allowed (only DELETE on this path; POST on /apply).
+          description: Method not allowed (GET and DELETE on this path; POST on /apply).
           content:
             application/json:
               schema:
@@ -7150,7 +7902,7 @@ paths:
     post:
       operationId: applyPackageImport
       summary: Apply a staged package import
-      description: 'Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
 
         '
       tags:
@@ -7204,7 +7956,196 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete).
+          description: The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/import/{staging_id}/undo:
+    post:
+      operationId: undoPackageImport
+      summary: Undo a whole committed import
+      description: >
+        Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole
+        committed import with the same steps as the automatic undo, newest
+        first. Every item the import added is removed and every item it
+        replaced or merged into is put back; an item changed after the import
+        is kept and listed (kept_items). There is no per-item undo and no
+        request body. No password is asked (founder, 4 Dec 2026). Each Undo
+        outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7
+        days after the import (founder Q139); after that the import is
+        unknown here (404).
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id the import was applied from.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The import is undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportUndoResult'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: The import is unknown, or older than 7 days (import_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only POST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start. A 500 without import_rollback_incomplete means nothing was changed; Undo can be pressed again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/catalog:
+    get:
+      operationId: getPackageCatalog
+      summary: List what this install can export
+      description: 'Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      responses:
+        '200':
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageCatalog'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '405':
+          description: Method not allowed (only GET).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/import/{staging_id}/preview:
+    post:
+      operationId: replanPackageImport
+      summary: Preview a staged import again in a mode with the person's choices (Replace or Merge)
+      description: 'Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item''s action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id from the upload's preview.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackageImportPlanRequest'
+      responses:
+        '200':
+          description: The preview of this plan, with its plan_digest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportPreview'
+        '400':
+          description: The body is not valid (mode or decisions).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: Staging unknown, expired or used (staging_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only POST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The upload is being received, applied or kept for clean-up (staging_busy).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: JSON body over 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
           content:
             application/json:
               schema:
@@ -8045,6 +8986,11 @@ paths:
         Installs a skill by its slug from the ClawHub registry. The slug is the
         identifier returned in a SkillSearchResult. An optional version pins the
         installed version; when omitted the latest version is installed.
+        Skills & Tools spec C-3, C-13: with review_id the server publishes
+        exactly the staged folder of that review, idempotently per review.
+        An unverified skill needs a review while skill trust is ask (409
+        without one) and is refused (403) while trust is deny; trust is
+        re-checked at publish.
       tags:
       - Skills
       security:
@@ -8057,15 +9003,34 @@ paths:
               $ref: '#/components/schemas/SkillInstallRequest'
       responses:
         '200':
-          description: Skill installed.
+          description: >
+            Skill installed. With review_id: also the repeated answer after
+            the review reached installed (same result, no second publish).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Skill'
+        '202':
+          description: >
+            C-13: the review's install is still publishing; read GET
+            /skills/install/review/{review_id} for the outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillInstallReviewStatus'
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            C-3: skill trust is deny and the skill is unverified: "This skill
+            is unverified, and unverified skills are set to Deny in Skills &
+            Tools. Nothing was installed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/404NotFound'
         '409':
@@ -8074,7 +9039,24 @@ paths:
             built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed
             skill has local changes; resend with replace_local_changes: true),
             SKILL_CHANGED (revision is the caller's expected revision and the
-            skill changed since it was read).
+            skill changed since it was read). Skills & Tools C-3, C-13: an
+            unverified skill under trust ask without review_id; the staged
+            folder's revision differs from the reviewed one ("The skill
+            changed after review. Review it again."); the review already
+            failed or was cancelled (the same terminal answer again); the
+            request names a different slug or owner_handle than the review
+            staged (the same "The skill changed after review. Review it
+            again."). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the
+            slug is published by several publishers in the catalog; the
+            screen sends the owner_handle of the picked search result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '410':
+          description: >
+            C-13: the review expired: "This review expired. Open the skill
+            again to review it."
           content:
             application/json:
               schema:
@@ -8089,7 +9071,148 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConfigurationMutationFailureState'
         '502':
-          $ref: '#/components/responses/502BadGateway'
+          description: >
+            SKILL_CATALOG_FAILED: the skill catalog could not be reached, or
+            answered with an error (its own message is quoted in error), or
+            sent a package over the download limit. Nothing was installed.
+            A local staging failure (disk, permissions) is a 502 without
+            this code and with the storage text.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /skills/install/review:
+    post:
+      operationId: reviewSkillInstall
+      summary: Stage a skill for review before installing it
+      description: >
+        Skills & Tools spec C-13. Stages the skill (catalog slug and version,
+        or upload reference) with the existing staging code without
+        publishing it, and returns what the review screen shows. A staged
+        review lives 15 minutes and is removed on expiry, on DELETE and
+        after publish. review_id in the body is refused with 400. Before
+        answering 200 the review runs the same checks Install runs on the
+        staged folder (path rules, a valid SKILL.md, sizes, secret check), so
+        Install is never offered for a package it would refuse.
+      tags:
+      - Skills
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillInstallRequest'
+      responses:
+        '200':
+          description: The staged review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillInstallReview'
+        '400':
+          description: >
+            Bad request, or the staged package fails the install checks:
+            code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no
+            review is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The skill is blocked by registry moderation: "skill "<slug>" is
+            blocked by registry moderation". Nothing was staged. The trust
+            setting never refuses the review: under Deny an unverified skill
+            still opens its review (founder Q42 B, S-27); installing it is
+            refused on POST /skills/install (C-3, S-28).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is
+            published by several publishers in the catalog. Nothing was
+            staged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: >
+            The download does not match the catalog checksum: "The downloaded
+            skill does not match the catalog's checksum. Nothing was
+            installed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: >
+            SKILL_CATALOG_FAILED: the skill catalog could not be reached, or
+            answered with an error (its own message is quoted in error), or
+            sent a package over the download limit. Nothing was installed.
+            A local staging failure (disk, permissions) is a 502 without
+            this code and with the storage text.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /skills/install/review/{review_id}:
+    parameters:
+    - name: review_id
+      in: path
+      required: true
+      description: The review id from POST /skills/install/review.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    get:
+      operationId: getSkillInstallReviewStatus
+      summary: Read what happened to a review and its install
+      description: >
+        Skills & Tools spec C-13. The review id is also the install
+        operation's id. The screen reads this after a lost Install answer.
+        A terminal state is kept 15 minutes, then the record is removed.
+      tags:
+      - Skills
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The review's current state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillInstallReviewStatus'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+    delete:
+      operationId: discardSkillInstallReview
+      summary: Discard a staged review
+      description: >
+        Skills & Tools spec C-13. Discards the staged folder ("Nothing was
+        installed." is then true). Unknown or expired id → 404.
+      tags:
+      - Skills
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: The staged review was discarded.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
   /skills/{name}/copy:
     post:
       operationId: copySkill
@@ -8139,6 +9262,104 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConfigurationMutationFailureState'
+  /skills/{name}/category:
+    put:
+      operationId: setSkillCategory
+      summary: Choose the category of an uncategorised skill (once)
+      description: >
+        Skills & Tools spec C-21. Allowed only while the stored category is
+        uncategorised; after that no edit exists.
+      tags:
+      - Skills
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: name
+        in: path
+        required: true
+        description: Skill slug.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillCategoryUpdateRequest'
+      responses:
+        '200':
+          description: The skill with its category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Skill'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            The category is already set: "The category is set at install and
+            cannot be changed."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /skills/{name}/trust-approval:
+    post:
+      operationId: approveSkillVersion
+      summary: Approve the current version of an unverified skill
+      description: >
+        Skills & Tools spec C-24. More actions → "Approve this version". A
+        person's action only: no agent tool reaches this endpoint. Stores a
+        trust approval of the revision the screen showed, in the protected
+        system area; audited as skill.trust_approved.
+      tags:
+      - Skills
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: name
+        in: path
+        required: true
+        description: Skill slug.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillTrustApprovalRequest'
+      responses:
+        '200':
+          description: The stored trust approval.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillTrustApproval'
+        '400':
+          description: >
+            Malformed body, or the skill is verified: "This skill is
+            verified; it needs no approval."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            The current revision differs from the one sent: "This skill
+            changed since the page loaded. Review it again."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /skills/{name}:
     delete:
       operationId: deleteSkill
@@ -9165,7 +10386,7 @@ paths:
     get:
       operationId: listMcpServers
       summary: List MCP servers
-      description: Returns all configured MCP servers and their connection status.
+      description: Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).
       tags:
       - Tools
       security:
@@ -9719,13 +10940,16 @@ paths:
     get:
       operationId: listNotifications
       summary: List the authenticated user's notifications
+      description: >
+        A snapshot of the caller's notification centre: each id once, plus
+        the store revision at read time (notifications spec §7.1, §8.4).
       tags:
       - notifications
       security:
       - BearerAuth: []
       responses:
         '200':
-          description: Notifications + unread count.
+          description: Notifications, unread count and the snapshot revision.
           content:
             application/json:
               schema:
@@ -9734,10 +10958,41 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '500':
           $ref: '#/components/responses/500InternalServerError'
+    delete:
+      operationId: clearNotifications
+      summary: Clear all of the user's notifications
+      description: >
+        Removes every entry of the caller, waiting Needs-you entries
+        included (D80) — clearing never approves, denies or cancels a
+        request. One store change, pushed as one `notification_cleared`
+        frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when
+        the file could not be written: nothing is removed and nothing is
+        pushed.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: Cleared. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            `notification_store_unwritable` — the notification file could not
+            be written; nothing was removed or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notifications/read-all:
     post:
       operationId: markAllNotificationsRead
       summary: Mark all of the user's notifications read
+      description: >
+        Each change is pushed to every connection of the caller (FR-007).
+        500 with code `notification_store_unwritable` when the file could
+        not be written: nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -9747,6 +11002,48 @@ paths:
           description: All marked read. No response body.
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            `notification_store_unwritable` — the notification file could not
+            be written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notifications/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    delete:
+      operationId: deleteNotification
+      summary: Delete one notification
+      description: >
+        Removes one entry. A waiting Needs-you entry may be
+        deleted (D80) — there is no 409, and deleting never approves, denies
+        or cancels the request. The removal is pushed as
+        `notification_deleted` (notifications spec §7.2, §7.3).
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '500':
+          description: >
+            `notification_store_unwritable` — the removal could not be
+            written; nothing was removed or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notifications/{id}/read:
     parameters:
     - name: id
@@ -9757,6 +11054,11 @@ paths:
     post:
       operationId: markNotificationRead
       summary: Mark one notification read
+      description: >
+        The change is pushed to every connection of the caller (FR-007).
+        404 when the caller has no entry with this id. 500 with code
+        `notification_store_unwritable` when the file could not be written:
+        nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -9768,6 +11070,85 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '500':
+          description: >
+            `notification_store_unwritable` — the read state could not be
+            written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notification-preferences:
+    get:
+      operationId: getNotificationPreferences
+      summary: Get the user's notification preferences
+      description: >
+        The catalogue (read-only, every kind this server produces), the global switches and
+        the per-workspace overrides (notifications spec §7.3, §9.1).
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The current preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+    patch:
+      operationId: updateNotificationPreferences
+      summary: Update the user's notification preferences
+      description: >
+        Field-level partial update guarded by `base_revision`
+        (notifications spec §9.2). Any 400 rejects the whole update.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdate'
+      responses:
+        '200':
+          description: The preferences after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+        '400':
+          description: >
+            The update was rejected and nothing was written. `code` is one of
+            `unknown_notification_kind`, `notification_switch_locked`,
+            `system_wide_kind_global_only` or `unknown_workspace`.
+            `unknown_notification_kind` also answers a kind that is absent
+            from this server's catalogue (the one GET returns), even when the
+            NotificationKind enum lists it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '409':
+          description: >
+            `preferences_changed` (stale `base_revision`; `current` carries
+            the current preferences) or `preferences_unreadable` (the stored
+            file could not be read and `replace_unreadable` was not true).
+            Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesConflict'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
 
   /workspaces:
     get:
@@ -14432,6 +15813,16 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The stored request's recipient kind is `program` and the caller is
+            not a signed-in person's browser session ("this action requires a
+            signed-in person"). Decided before the body is read (spec
+            cli-credentials FR-028).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/404NotFound'
         '409':

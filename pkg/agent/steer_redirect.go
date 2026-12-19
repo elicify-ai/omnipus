@@ -75,6 +75,19 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 
 	bg := context.Background()
 
+	// #2043 HO-3: this Stop continues the session, so a task run it stops is
+	// held for the continuation, not ended (task_redirect_stop.go). Every exit
+	// that does not reach the revive below ends the mark (a held task is then
+	// ended as a Stop ends it). The mark has its own id: this redirect drops
+	// or ends only its own mark, never a later redirect's.
+	markID := al.taskExecutor.markRedirectStop(sessionID)
+	waiting := false
+	defer func() {
+		if !waiting {
+			al.taskExecutor.endRedirectStop(sessionID, markID)
+		}
+	}()
+
 	// Stop half — the one Stop (stop_session.go::StopSession), this session
 	// only: the fence and note are stamped durably first, the live turn is
 	// asked to stop at once and forced 3 s later on the selected execution.
@@ -120,9 +133,11 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 		return fmt.Errorf("steer: redirect %q: the agent is shutting down; the session was stopped but the replacement instruction was not delivered", sessionID)
 	}
 	waitCtx := al.inboundRunContext()
+	waiting = true
 	go func() {
 		defer al.endActiveRequest()
-		al.awaitStoppedAndRevive(withStopSelection(waitCtx, selection), rec, by, instruction)
+		defer al.taskExecutor.endRedirectStop(sessionID, markID)
+		al.awaitStoppedAndRevive(withRedirectMarkID(withStopSelection(waitCtx, selection), markID), rec, by, instruction)
 	}()
 	return nil
 }

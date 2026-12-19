@@ -119,7 +119,7 @@ func officeRetrySharedRenderer(t *testing.T) {
 	t.Helper()
 	previous := preview.Shared()
 	t.Cleanup(func() { preview.SetShared(previous) })
-	svc := officepreview.Service(t, false, true)
+	svc := officepreview.Service(t, true)
 	preview.SetShared(svc)
 	adm, err := svc.Admit(context.Background(), false)
 	require.NoError(t, err)

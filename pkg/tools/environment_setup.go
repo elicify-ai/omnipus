@@ -37,7 +37,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -115,6 +117,8 @@ type EnvironmentSetupToolDeps struct {
 	// PrivateEnv supplies the turn's agent-private variables (FR-076),
 	// appended after the setup layer. Nil = none.
 	PrivateEnv PrivateEnvSource
+	// Programs supplies the turn's connected programs (FR-011). Nil = none.
+	Programs ProgramSource
 }
 
 // EnvironmentSetupTool implements the `environment_setup` builtin tool.
@@ -130,6 +134,14 @@ type EnvironmentSetupTool struct {
 	store EnvironmentSetupStore
 
 	privateEnv PrivateEnvSource
+	programs   ProgramSource
+
+	// documentRuntime / documentWriters: the document toolchain the setup
+	// child may run and the write-authority source of its packaged runtime's
+	// per-start writer exclusion (P8 §7.1 d/f). A nil documentWriters refuses
+	// the packaged runtime.
+	documentRuntime *documentruntime.Layout
+	documentWriters func() []component.WriteRoot
 
 	sessionManager *SessionManager
 
@@ -153,6 +165,7 @@ func NewEnvironmentSetupTool(deps EnvironmentSetupToolDeps) *EnvironmentSetupToo
 		proxy:           deps.Proxy,
 		store:           deps.Store,
 		privateEnv:      deps.PrivateEnv,
+		programs:        deps.Programs,
 		sessionManager:  getSessionManager(),
 		auditFailClosed: deps.AuditFailClosed,
 	}
@@ -379,7 +392,7 @@ func (t *EnvironmentSetupTool) execute(ctx context.Context, args map[string]any,
 		// FR-030 (chief ruling Q3): a run refused before launch is
 		// "failed: nothing saved"; a started run reports its verdict when it
 		// finishes (environmentSetupOutcome).
-		res := t.startRun(ctx, args, cb)
+		res := maskProgramTokens(t.startRun(ctx, args, cb))
 		if res != nil && res.IsError {
 			return FinalizeChangeResult(t.Name(), res)
 		}
@@ -387,7 +400,7 @@ func (t *EnvironmentSetupTool) execute(ctx context.Context, args map[string]any,
 	case "poll":
 		return t.executePoll(ctx, args)
 	case "read":
-		return t.executeRead(ctx, args)
+		return maskProgramTokens(t.executeRead(ctx, args))
 	case "kill":
 		return t.executeKill(ctx, args)
 	default:
@@ -472,7 +485,10 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 	if err != nil {
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, fmt.Sprintf("runtime environment error: %v", err)))
 	}
-	lim, err := t.buildSetupLimits(ctx, area, target.Root, runtimeEnv, timeoutSeconds)
+	// P8 §3.3: one writer-exclusion decision per start feeds the policy, PATH
+	// and the visible notice alike.
+	doc := t.setupDocumentView(area)
+	lim, err := t.buildSetupLimitsWith(ctx, area, target.Root, runtimeEnv, timeoutSeconds, doc)
 	if err != nil {
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, fmt.Sprintf("sandbox limits error: %v", err)))
 	}
@@ -482,12 +498,19 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 		return t.emitDeny(ctx, args, setupStartAbortResult(area, auditResult.ForLLM))
 	}
 
-	env := t.setupEnv(lim, area, runtimeEnv)
+	env := t.setupEnvWith(lim, area, runtimeEnv, doc)
 	privateVars, privateNotice := privateEnvFor(ctx, t.privateEnv)
-	for _, private := range privateVars {
+	privateNotice = joinNotice(doc.notice, privateNotice)
+	// FR-011: the agent's connected programs reach this child only through
+	// programs.Attach in startSession; the notices ride the start result.
+	turnPrograms := resolveTurnPrograms(ctx, t.programs, privateVars)
+	// FR-024: a variable a connected program also sets is set by neither.
+	for _, private := range withoutProgramConflicts(turnPrograms, privateVars) {
 		env = withPrivateVariable(env, private.Name, private.Value)
 	}
+	privateNotice = joinNotice(privateNotice, programNotices(turnPrograms))
 	return appendRuntimeNotice(t.startSession(ctx, startPlan{
+		programs:       turnPrograms.Attachment(nil),
 		command:        command,
 		purpose:        purpose,
 		scope:          scope,
@@ -500,6 +523,7 @@ func (t *EnvironmentSetupTool) startRun(ctx context.Context, args map[string]any
 		ownerSessionID: ToolTranscriptSessionID(ctx),
 		agentID:        ToolAgentID(ctx),
 		cb:             cb,
+		documentNotice: doc.notice,
 	}), privateNotice)
 }
 

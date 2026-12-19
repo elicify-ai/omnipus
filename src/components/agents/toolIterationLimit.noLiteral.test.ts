@@ -53,9 +53,16 @@ const BANNED: { name: string; re: RegExp }[] = [
   { name: 'bare 50 literal', re: /(?<![\w.$-])50(?![\w.])/ },
 ]
 
-/** Strips block and line comments so prose citing the old numbers is not a hit. */
+/** Strips block and line comments so prose citing the old numbers is not a
+ * hit, and HTTP status literal pairs (`status: 200`) so the fetch Response
+ * statuses of the FR-020 pending-apply/lowering-confirm flow (added to
+ * PerformanceSection.tsx with fe round 6) are not mistaken for limit
+ * defaults — FR-004/SC-002 hunt literal LIMIT defaults, not HTTP codes. */
 function codeOnly(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+    .replace(/\bstatus:\s*\d{3}\b/g, 'status: HTTP')
 }
 
 describe('FR-004: no literal tool-iteration default in the SPA', () => {
@@ -71,6 +78,8 @@ describe('FR-004: no literal tool-iteration default in the SPA', () => {
       expect(b!.re.test(codeOnly(snippet)), `${name} must fire on: ${snippet}`).toBe(true)
     }
     expect(codeOnly('// Default 200\n/* 50 */ const ok = 1'), 'comments are stripped').not.toMatch(/200|50/)
+    expect(codeOnly('return { ok: true, status: 200 }'), 'HTTP status pairs are stripped').not.toMatch(/200/)
+    expect(codeOnly('return { ok: true, status: 200 }'), 'the stripping must not hide a real default: bare literal still fires').toMatch(/ok: true/)
   })
 
   it.each(FILES)('$path has no hidden limit default', ({ path, known }) => {

@@ -54,6 +54,7 @@ func newTestRestAPIWithValidation(t *testing.T) *restAPI {
 	require.NoError(t, os.WriteFile(tmpDir+"/config.json", minimalCfg, 0o600))
 
 	msgBus := bus.NewMessageBus()
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	return &restAPI{
 		agentLoop:     al,

@@ -16,14 +16,15 @@ import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
  *   (a) agent source line — REAL gateway end to end: an agent created through
  *       the real API with an own value of 50 is read back by the real
  *       profile screen, whose source line renders the server-computed fields.
- *   (b) Settings → D11 dialog — the shipped SPA bundle driven against
- *       intercepted /performance + preview responses (the interception
- *       precedent uat-audit-and-settings.spec.ts sets for the same 503).
- *       Cancel must send no PUT (US-6 AS-2).
- *   (c) D20 — a RAISE shows no lowering dialog, even when a preview would list
- *       a capped agent.
+ *   (b) Settings → Save changes → D11 dialog — the shipped SPA driven against
+ *       intercepted /performance + preview responses (the existing 503 edge).
+ *       FR-010 stages the edit; FR-016 previews before any password/write.
+ *       Cancel must send no PUT and keep the draft (US-6 AS-2).
+ *   (c) D20 — Save on a RAISE reaches step-up without a lowering preview or
+ *       dialog, even when a preview would list a capped agent.
  *
- * CI-verified only: this spec was written without a local full-stack run.
+ * Local collection/static checks only; CI judges these real-browser journeys.
+ * Oracle: settings-redesign-spec.md FR-010/FR-016 plus #904 D11/D20.
  */
 
 const PERF_URL = '**/api/v1/performance';
@@ -68,11 +69,18 @@ async function stubPerformance(page: Page, global: number, previewAgents: unknow
 
 async function openPerformanceTab(page: Page) {
   await page.goto('/#/settings?tab=performance');
-  const perfTab = page.locator('button[role="tab"]', { hasText: 'Performance' });
+  const perfTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Limits', exact: true });
   await expect(perfTab).toBeVisible({ timeout: 20_000 });
   await perfTab.click();
-  const panel = page.locator('[role="tabpanel"][data-state="active"]').first();
+  await expect(perfTab).toHaveAttribute('aria-current', 'page');
+  const panel = page.locator('#settings-content');
   await expect(panel).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByRole('heading', { name: 'Limits', exact: true, level: 2 })).toBeVisible();
+  // FR-001: the tool-call control now lives in the Agents and goals group.
+  const agents = panel.getByRole('button', { name: 'Agents and goals', exact: true });
+  await expect(agents).toBeVisible();
+  if (await agents.getAttribute('aria-expanded') === 'false') await agents.click();
+  await expect(agents).toHaveAttribute('aria-expanded', 'true');
   return panel;
 }
 
@@ -170,8 +178,19 @@ test.describe('#904 tool iteration limit', () => {
     await expect(input).toHaveValue('300', { timeout: 15_000 });
 
     await input.fill('200');
+    const save = panel.getByRole('button', { name: 'Save changes', exact: true });
+    await expect(save).toBeVisible();
+    await expect(page.getByTestId('settings-save-bar')).toContainText('1 unsaved change');
+    await expect(page.getByRole('alertdialog'), 'FR-010: editing alone opens no confirm').toHaveCount(0);
+    await expect(page.getByTestId('reauth-password-input'), 'FR-010: editing alone asks for no password').toHaveCount(0);
+    expect(seen.puts, 'FR-010: editing alone writes nothing').toBe(0);
+    expect(seen.previews, 'the affected-agents preview belongs to Save, not editing').toEqual([]);
+    await save.click();
+
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('reauth-password-input'), 'FR-016: affected agents are confirmed before the password').toHaveCount(0);
+    expect(seen.puts, 'FR-016: nothing is written before the affected-agents confirm').toBe(0);
     await expect(dialog.getByTestId('max-tool-iterations-lowering-entry')).toHaveCount(1);
     await expect(dialog.getByTestId('max-tool-iterations-lowering-entry').first()).toContainText(agentName);
     await expect(dialog.getByTestId('max-tool-iterations-lowering-entry').first()).toContainText(/250[\s\S]*200/);
@@ -182,6 +201,9 @@ test.describe('#904 tool iteration limit', () => {
     // Give a debounced autosave every chance to fire before concluding "no PUT".
     await page.waitForTimeout(1_500);
     expect(seen.puts, 'Cancel in the D11 dialog writes nothing').toBe(0);
+    await expect(input, 'FR-016: Cancel keeps the unsaved limit').toHaveValue('200');
+    await expect(page.getByTestId('settings-save-bar')).toContainText('1 unsaved change');
+    await expect(page.getByTestId('reauth-password-input'), 'Cancel must not continue into the password gate').toHaveCount(0);
   });
 
   test('(c) raising the global opens no lowering dialog (D20)', async ({ page }) => {
@@ -195,6 +217,15 @@ test.describe('#904 tool iteration limit', () => {
     await expect(input).toHaveValue('200', { timeout: 15_000 });
 
     await input.fill('300');
+    const save = panel.getByRole('button', { name: 'Save changes', exact: true });
+    await expect(save).toBeVisible();
+    await expect(page.getByTestId('settings-save-bar')).toContainText('1 unsaved change');
+    await expect(page.getByRole('alertdialog'), 'FR-010: a staged raise opens no confirm').toHaveCount(0);
+    await expect(page.getByTestId('reauth-password-input'), 'FR-010: a staged raise asks for no password').toHaveCount(0);
+    expect(seen.puts, 'FR-010: a staged raise writes nothing').toBe(0);
+    expect(seen.previews, 'D20: a staged raise is never previewed').toEqual([]);
+    await save.click();
+
     // Positive signal instead of a fixed sleep (CHECK round 2, finding D): a
     // raise goes straight to the step-up gate (D20 + US-1 AS-4) — the password
     // dialog in local mode, a confirmation (alertdialog) in platform mode.
@@ -205,5 +236,11 @@ test.describe('#904 tool iteration limit', () => {
     await expect(page.getByTestId('max-tool-iterations-lowering-list'), 'no lowering dialog on a raise (D20)').toHaveCount(0);
     expect(seen.previews.filter((u) => u.includes('value=300')), 'a raise is never previewed (D20)').toEqual([]);
     expect(seen.puts, 'nothing is written before the step-up gate is passed').toBe(0);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(stepUp).toHaveCount(0);
+    await expect(input, 'Cancelling step-up keeps the staged raise').toHaveValue('300');
+    await expect(page.getByTestId('settings-save-bar')).toContainText('1 unsaved change');
+    expect(seen.previews, 'D20 still holds after cancelling step-up').toEqual([]);
+    expect(seen.puts, 'Cancelling step-up writes nothing').toBe(0);
   });
 });

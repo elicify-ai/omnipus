@@ -76,6 +76,17 @@ func sharedSessionStoreFor(homePath string, own bool) (*session.UnifiedStore, er
 	return e.store, nil
 }
 
+// SharedSessionStoreFor returns the one shared session store of the home cfg
+// names, opening it on first use without taking ownership: the loop that
+// starts later acquires the same store and is the one that closes it.
+// Start-up recovery of an unfinished import uses it to remove an agent that
+// import had already published, before the roster loads and before HTTP
+// (epic #1094 slice B2, B2A-16; Chief Architect ruling option (a): no second
+// store).
+func SharedSessionStoreFor(cfg *config.Config) (*session.UnifiedStore, error) {
+	return openSharedSessionStore(sessionsHomeFor(cfg))
+}
+
 // releaseSharedSessionStore gives up one ownership of store. The store is
 // forgotten and closed when the last owner releases; a store that is no longer
 // registered was already released and is not closed again.

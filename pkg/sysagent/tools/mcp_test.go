@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // newTestDepsWithEmptySessions returns a Deps whose ListSessions is wired to
@@ -26,11 +27,11 @@ func newTestDepsWithEmptySessions() *systools.Deps {
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	return &systools.Deps{
-		Home:             "/tmp/omnipus-test",
-		ConfigPath:       "/tmp/omnipus-test/config.json",
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(*config.Config) error { return nil },
+		Home:               "/tmp/omnipus-test",
+		ConfigPath:         "/tmp/omnipus-test/config.json",
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("get_usage is a read-only report"),
 		ListSessions: func() ([]*session.UnifiedMeta, []error) {
 			return nil, nil
 		},

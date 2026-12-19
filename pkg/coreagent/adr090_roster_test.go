@@ -83,13 +83,26 @@ func TestADR090_ExactRosterAndPolicyInventory(t *testing.T) {
 
 func assertADR090PolicyInventory(t *testing.T, cfg *config.Config) {
 	t.Helper()
+	// C-21 (frozen spec lines 481 and 2589): no core-agent seed writes a
+	// per-agent `Skill` value — `Skill` has no permission of its own (C-6,
+	// permission_fixed) — so the per-agent coverage floor is the catalog
+	// minus `Skill`, and `Skill` must be absent from every seeded map.
+	storable := 0
+	for _, name := range AllStaticToolNames() {
+		if name != "Skill" {
+			storable++
+		}
+	}
 	ordinary := map[string]bool{"mia": true, "jim": true, "omnipus": true, "planner": true, "researcher": true, "worker": true}
 	for _, got := range cfg.Agents.List {
+		if _, stored := got.Tools.Builtin.Policies["Skill"]; stored {
+			t.Errorf("agent %q policy carries a per-agent `Skill` value; C-21: no core-agent seed writes one", got.ID)
+		}
 		if ordinary[got.ID] && len(got.Tools.Builtin.Policies) >= len(AllStaticToolNames()) {
 			t.Errorf("ordinary role %q policy has %d entries; want a sparse map smaller than catalog %d", got.ID, len(got.Tools.Builtin.Policies), len(AllStaticToolNames()))
 		}
-		if !ordinary[got.ID] && len(got.Tools.Builtin.Policies) < len(AllStaticToolNames()) {
-			t.Errorf("hidden role %q policy has %d entries, want at least complete static catalog %d", got.ID, len(got.Tools.Builtin.Policies), len(AllStaticToolNames()))
+		if !ordinary[got.ID] && len(got.Tools.Builtin.Policies) < storable {
+			t.Errorf("hidden role %q policy has %d entries, want at least the complete static catalog minus `Skill` (C-21) %d", got.ID, len(got.Tools.Builtin.Policies), storable)
 		}
 	}
 }

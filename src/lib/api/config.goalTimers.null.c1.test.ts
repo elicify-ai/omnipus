@@ -16,7 +16,7 @@ function validSettings(enabled: boolean): PerformanceSettings {
     max_parallel_agents: 4,
     effective_max_parallel_agents: 4,
     max_parallel_agents_configured: true,
-    tools_on_demand: false,
+    // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line 508).
     goal_max_rounds: 11,
     goal_reminder_quiet_seconds: 120,
     goal_stalled_checkin_enabled: enabled,

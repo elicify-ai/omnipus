@@ -12,7 +12,7 @@ if [ -z "$names" ]; then
   exit 1
 fi
 count="$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
-message="$count Office preview tests need real LibreOffice or the real PDF renderer. They are not run here: they belong to the job \"$job\", which fails the PR unless each one passes."
+message="$count Office preview tests need the real PDF renderer. They are not run here: they belong to the job \"$job\", which fails the PR unless each one passes."
 echo "::notice title=Office preview tests handed over::$message"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {

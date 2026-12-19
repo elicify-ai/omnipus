@@ -188,6 +188,10 @@ func DefaultConfig() *Config {
 		// the file, so an operator's persisted values (including an explicit
 		// []) survive every boot — see workspace_seed_defaults.go.
 		WorkspaceSeedDefaults: defaultWorkspaceSeedDefaults(),
+		// Connected programs (spec FR-009, founder Q1 = A): the web-chat
+		// setting is on by default; each agent's program list and each
+		// connection's setting still default off.
+		Programs: ProgramsConfig{WebChatAllowed: true},
 		BuildInfo: BuildInfo{
 			Version:   Version,
 			GitCommit: GitCommit,
@@ -1077,13 +1081,16 @@ func defaultToolsConfig() ToolsConfig {
 		TaskUpdate: ToolConfig{
 			Enabled: true,
 		},
-		Manifest: ManifestConfig{
-			Compressed: true,
-		},
 	}
 }
 
 // defaultProviders is the seeded default for Config.Providers.
+// DefaultProviderRows returns the provider rows a file without a providers
+// key loads with (the in-memory defaults). configure_provider writes them,
+// with its one change, to such a file (Skills & Tools C-19 "Defaults are
+// written only by the operation that changes them").
+func DefaultProviderRows() []*ModelConfig { return defaultProviders() }
+
 func defaultProviders() []*ModelConfig {
 	return []*ModelConfig{
 		// Z.ai (GLM) — https://z.ai/manage-apikey/apikey-list

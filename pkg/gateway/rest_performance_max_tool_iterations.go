@@ -550,7 +550,7 @@ func (a *restAPI) writePerformanceLocked(ctx context.Context, upd *maxToolIterat
 	if err != nil {
 		return out, a.loweringFailure(ctx, store, defaults, upd, done, failing, err)
 	}
-	written, writeErr := a.writeConfigJSONLocked(mutate)
+	written, writeErr := a.writeConfigJSONLocked(removingRetiredToolLoadingKeys(mutate))
 	if writeErr != nil {
 		// writeConfigJSONLocked fails reading, parsing, serializing or
 		// writing config.json (a filesystem or JSON error — no refresh or

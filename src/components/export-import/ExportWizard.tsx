@@ -3,10 +3,13 @@
 //
 // The step lives in the address (`wizard=export&step=…&plan_id=…`); see
 // useAddressView for how the local view and the address stay together.
-import { Stepper } from '@/components/ui/stepper'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
-import { EXPORT_STEPS, useAddressView } from './shared'
-import { ExportChooseStep, EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
+import { EXPORT_STEPS, useAddressView, WizardStepper } from './shared'
+import { EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
+import { ExportChosenScreen } from './ExportChosenScreen'
+import { ExportFileCount } from './ExportFileCount'
+import { EXPORT_STALE_NOTICE } from './ExportPickScreen'
+import type { ExportSelection } from './exportSelection'
 import { ExportReviewStep } from './ExportReviewStep'
 import { ExportDownloadStep } from './ExportDownloadStep'
 
@@ -16,8 +19,14 @@ interface ExportView {
   step: ExportStep
   planId?: string
   notice?: string
-  /** The agent chosen before Review, kept when going Back (spec "Back navigation"). */
-  chosenId?: string
+  /**
+   * The agents chosen on Choose, in chosen order: carried through Review to
+   * Download (the export posts all of them) and kept when going Back (spec
+   * "Back navigation"). Not in the address: a reload re-reads the review.
+   */
+  chosenIds?: string[]
+  /** The Chosen screen's selection (step 4): kept for Download and for the way back on a stale plan (D1 = A). */
+  selection?: ExportSelection
 }
 
 function viewFromSearch(search: ExportImportSearch): ExportView {
@@ -42,7 +51,7 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
   }
 
   // The review is gone (expired, evicted, or the gateway restarted): back to
-  // Choose with the notice; the agent stays ticked only through the address.
+  // Choose with the notice; only a preselected agent stays ticked (through the address).
   function expired() {
     goStep({ step: 'choose', notice: EXPORT_EXPIRED_NOTICE })
   }
@@ -51,28 +60,33 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
 
   return (
     <>
-      <Stepper steps={EXPORT_STEPS} current={current} label="Export steps" />
+      <WizardStepper steps={EXPORT_STEPS} current={current} label="Export steps" />
       {view.step === 'choose' && (
-        <ExportChooseStep
+        <ExportChosenScreen
           preselect={preselect}
           notice={view.notice}
-          initialChosen={view.chosenId}
-          onReviewed={(planId) => goStep({ step: 'review', planId })}
+          initialSelection={view.selection}
+          onPlan={(planId, selection) => goStep({ step: 'download', planId, selection })}
         />
       )}
       {view.step === 'review' && view.planId && (
         <ExportReviewStep
           planId={view.planId}
-          onBack={(agentId) => goStep({ step: 'choose', chosenId: agentId })}
-          onDownload={() => goStep({ step: 'download', planId: view.planId })}
+          chosenIds={view.chosenIds}
+          onBack={(agentIds) => goStep({ step: 'choose', chosenIds: agentIds })}
+          onDownload={() => goStep({ step: 'download', planId: view.planId, chosenIds: view.chosenIds })}
           onExpired={expired}
         />
+      )}
+      {view.step === 'download' && view.planId && view.selection && (
+        <ExportFileCount planId={view.planId} chosenRefs={view.selection.roots} />
       )}
       {view.step === 'download' && view.planId && (
         <ExportDownloadStep
           planId={view.planId}
-          onBackToReview={() => goStep({ step: 'review', planId: view.planId })}
-          onExpired={expired}
+          // A stale or gone plan goes back to the Chosen screen with the notice
+          // and the same choice (D1 = A); after a reload only the notice remains.
+          onStale={() => goStep({ step: 'choose', notice: EXPORT_STALE_NOTICE, selection: view.selection })}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
         />

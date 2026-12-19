@@ -9,6 +9,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // newSwitchTestAgentLoop builds an AgentLoop with the models needed by the
@@ -75,6 +77,36 @@ func newSwitchTestAgentLoop(t *testing.T, models ...string) (al *AgentLoop, cfg 
 	mp := &mockProvider{}
 	al = mustNewAgentLoop(t, cfg, bus.NewMessageBus(), mp)
 	return al, cfg, al.Close
+}
+
+// switchTimeUnofferedStub is registered but never offered: it is outside the
+// static catalog, so under the C-6 level set it resolves below full and the
+// wire carries only a manifest line for it — never its schema. Its one job is
+// to separate the two accountings: the offered surface the window trim must
+// budget (spec: levels decide what is sent) versus the retired
+// send-every-tool sum that still charges every registered schema.
+type switchTimeUnofferedStub struct {
+	tools.BaseTool
+}
+
+func (*switchTimeUnofferedStub) Name() string { return "switch_time_unoffered_probe" }
+func (*switchTimeUnofferedStub) Description() string {
+	return "Registered but not offered: its full schema must stay out of the window budget (C-6)"
+}
+func (*switchTimeUnofferedStub) Parameters() map[string]any {
+	props := map[string]any{}
+	for i := 0; i < 24; i++ {
+		props[fmt.Sprintf("switch_time_unoffered_parameter_%02d", i)] = map[string]any{
+			"type": "string",
+			"description": fmt.Sprintf("Padding parameter %d: present only so the full schema the "+
+				"offer set withholds is far larger than the trim's derivation slack.", i),
+		}
+	}
+	return map[string]any{"type": "object", "properties": props}
+}
+func (*switchTimeUnofferedStub) Scope() tools.ToolScope { return tools.ScopeGeneral }
+func (*switchTimeUnofferedStub) Execute(context.Context, map[string]any) *tools.ToolResult {
+	return tools.ErrorResult("switch-time fixture stub must never dispatch")
 }
 
 // --- decideSwitchCompressAction purity tests (unchanged logic) ---
@@ -149,30 +181,41 @@ func TestSwitchTime_EndToEnd_HappyPath(t *testing.T) {
 	agent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, agent)
 
+	// Skills & Tools C-6 (spec line 202): levels decide what is sent. The
+	// stub is registered but outside the static catalog, so the offer set
+	// withholds its schema — its cost separates the offered surface from the
+	// retired send-every-tool registry sum in the assertions below.
+	al.RegisterTool(&switchTimeUnofferedStub{})
+
 	// --- Fixture calibration (derived, NOT hardcoded) -----------------------
 	//
-	// The builtin tool catalog is sent on EVERY request, and it grows as tools
-	// are added: it cost 13347 estimated tokens before the ADR-055/056 epic and
-	// 16059 after plan_correct + stop_plan + list_jobs landed. A hardcoded
-	// context window therefore ROTS. This fixture used to pin cw=20000 on the
-	// (by then already stale) assumption "toolDefsTokens ≈ 5876"; once
-	// toolDefs + maxTokens alone exceeded 20000 the scenario became
-	// unsatisfiable — NO amount of eviction can make the request fit, so
-	// windowTrim correctly bottomed out on its FR-003 last-user-Turn floor and
-	// the post-trim assertion below could never hold.
+	// Skills & Tools C-6 (spec line 202): tool LEVELS decide what is sent —
+	// the send-every-tool behaviour is retired. The wire no longer carries a
+	// full schema for every registered tool, so the trim's non-evictable
+	// overhead is the OFFERED surface (full schemas of the full-level tools
+	// plus the compact manifest block), not the registry sum. The fixture
+	// measures it with the same production accounting the trim itself uses
+	// (sentToolSurfaceTokens, the same empty transcript id and session key
+	// the switch-time path passes), so the derivation cannot drift from what
+	// the trim charges.
 	//
-	// Derive the window from the MEASURED catalog cost instead, so this test
-	// keeps asserting windowTrim's BEHAVIOUR (it evicts until the request fits)
-	// rather than a constant that silently expires the next time a tool lands.
+	// Summing the whole registry would under-derive nothing today, but this
+	// test registers switchTimeUnofferedStub, whose schema is withheld from
+	// the offer set precisely so the two accountings differ. Derive the
+	// window from the MEASURED offered surface instead, so this test keeps
+	// asserting windowTrim's BEHAVIOUR (it evicts until the request fits)
+	// against the surface the request actually carries.
 	//
 	// windowTrim keeps the largest suffix window[b:] satisfying
-	//   suffix + toolDefs <= cw - maxTokens - ceil(0.05*cw) - pinnedCore
+	//   suffix + offeredSurface <= cw - maxTokens - ceil(0.05*cw) - pinnedCore
 	// so the smallest cw leaving room for keepTurns turns of history solves
-	//   0.95*cw >= maxTokens + pinnedCore + toolDefs + keepTurns*turnTokens.
+	//   0.95*cw >= maxTokens + pinnedCore + offeredSurface + keepTurns*turnTokens.
 	const maxTokens = 4096
 	const keepTurns = 3
 
-	toolDefsTokens := estimateToolDefsTokens(agent.Tools.ToProviderDefs())
+	const sessionKey = "switch-test-session"
+
+	toolDefsTokens := al.sentToolSurfaceTokens(agent, "", sessionKey)
 	pinnedCore := breadcrumbTokenCap
 	if agent.ContextBuilder != nil {
 		// Same chars*2/5 heuristic windowTrim uses for the system prompt.
@@ -207,7 +250,6 @@ func TestSwitchTime_EndToEnd_HappyPath(t *testing.T) {
 	oldModel := agent.Model
 	require.NotEmpty(t, oldModel, "test setup: default agent must have a model")
 
-	const sessionKey = "switch-test-session"
 	// Seed enough turns that the conversation overflows the new window, so
 	// decideSwitchCompressAction returns Compress and a trim actually fires.
 	seedTurns := contextWindow/turnTokens + 4
@@ -268,15 +310,30 @@ func TestSwitchTime_EndToEnd_HappyPath(t *testing.T) {
 		"windowTrim must cut at a real Turn boundary, not bottom out on the "+
 			"FR-003 last-user-Turn floor (floor keeps 2 msgs)")
 
-	// The full request (history + tool defs + maxTokens) must fit within cw.
-	// windowTrim enforces: suffixTokens + toolDefsTokens + recallSpanTokens <=
-	// budget, where budget = cw - maxTokens - ceil(0.05*cw) - pinnedCore.  We
-	// verify the looser, user-visible constraint post-trim — deliberately NOT
-	// windowTrim's internal formula — to confirm windowTrim did its job.
-	postToolDefsTokens := estimateToolDefsTokens(updatedAgent.Tools.ToProviderDefs())
-	totalAfter := tokensAfter + postToolDefsTokens + maxTokens
+	// The full request (history + the OFFERED tool surface + maxTokens) must
+	// fit within cw. windowTrim enforces: suffixTokens + surface +
+	// recallSpanTokens <= budget, where budget = cw - maxTokens -
+	// ceil(0.05*cw) - pinnedCore. We verify the looser, user-visible
+	// constraint post-trim — deliberately NOT windowTrim's internal formula —
+	// but against the surface the request actually carries (C-6: levels
+	// decide what is sent), not the retired registry sum.
+	postSurfaceTokens := al.sentToolSurfaceTokens(updatedAgent, "", sessionKey)
+	totalAfter := tokensAfter + postSurfaceTokens + maxTokens
 	assert.LessOrEqual(t, totalAfter, contextWindow,
-		"post-trim total (history+tool_defs+max_tokens) must fit within the new cw")
+		"post-trim total (history+offered tool surface+max_tokens) must fit within the new cw")
+
+	// And the retired accounting must NOT be what the trim budgeted: summing
+	// every registered schema — the unoffered stub's included — overflows the
+	// same window the trim just satisfied, proving the trim counts only the
+	// offered definitions (C-6, spec line 202).
+	allDefsTokens := estimateToolDefsTokens(updatedAgent.Tools.ToProviderDefs())
+	assert.Greater(t, allDefsTokens, postSurfaceTokens,
+		"fixture: the registry must cost more than the offered surface — "+
+			"the unoffered stub's schema is withheld, so the two accountings must differ")
+	totalIfEverythingSent := tokensAfter + allDefsTokens + maxTokens
+	assert.Greater(t, totalIfEverythingSent, contextWindow,
+		"C-6: charging every registered definition would overflow the window — "+
+			"the trim must not have budgeted the retired send-every-tool surface")
 
 	// ApplyAgentModel swap: provider pool must be queryable for the new model.
 	require.NotNil(t, updatedAgent.Provider,

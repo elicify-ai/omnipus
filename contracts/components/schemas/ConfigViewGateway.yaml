@@ -1,0 +1,26 @@
+title: ConfigViewGateway
+description: >
+  The gateway section of the configuration map. Open like the map itself;
+  only the fields with a contract of their own are listed.
+type: object
+additionalProperties: true
+properties:
+  log_level:
+    type: string
+    description: >
+      The log level the gateway runs with. While log_level_env_override is
+      true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+    example: info
+  log_level_env_override:
+    type: boolean
+    readOnly: true
+    description: >
+      True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is
+      therefore outranking the saved value (Settings redesign #1519, S-01).
+      While it is true a change to log_level would persist and change nothing
+      at runtime, so the UI presents the control as locked and names the
+      variable, and every write that changes gateway.log_level (PUT
+      /api/v1/config, the set_config tool) is refused with nothing written.
+      Read-only: never stored in config.json; a PUT body that carries it has
+      it dropped before the merge.
+    example: false

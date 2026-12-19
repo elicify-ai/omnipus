@@ -7,8 +7,8 @@ import { vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import type {
   AboutResponse, ActivityEventsResponse, AgentToolsResponse, AppState,
-  GlobalToolPolicies, NotificationList, PerformanceSettings, Session,
-  SessionDetail, SessionPage, Task, ToolRegistryEntry, VersionResponse,
+  NotificationList, PerformanceSettings, PermissionSettings, ProgramList, Session,
+  SessionDetail, SessionPage, Task, ToolRegistryEntry, UserContextResponse, VersionResponse,
 } from '@/lib/api/generated/openapi-types'
 import type { ClientFrame, ServerFrame, ToolApprovalRequiredFrame } from '@/lib/api/generated/asyncapi-types'
 // tsconfig.tests follows this harness into the full application route tree.
@@ -30,6 +30,7 @@ import { resetTokenValidationCache } from '@/routes/authValidation'
 import { json, MAIN_ID, Network, NOW, resetRealStores, TestSocket, WS } from './harness'
 import { availableDetail, page } from '../chat-history-paging/fixtures'
 import { wireHistorySnapshot } from '../chat-history-paging/legacy-wire'
+import { makePreferences } from '@/test/notifications-harness'
 
 export const MAIN_PATH = `/workspaces/${WS}/chat`
 export const SETTINGS_PATH = '/settings?tab=chat'
@@ -70,7 +71,14 @@ export class Stage1Network extends Network {
       onboarding_complete: true, dev_mode_bypass: false,
       identity: { mode: 'platform', edition: 'hosted', signed_in: true },
     }
-    const notifications: NotificationList = { notifications: [], unread_count: 0 }
+    const notifications: NotificationList = { items: [], unread_count: 0, revision: 0 }
+    // #1519 FR-003 sends ?tab=chat to Profile, and Profile now hosts the
+    // Notifications section (#1604, CA ruling 2026-12-02 17:02Z), which reads
+    // GET /notification-preferences and GET /user-context on mount. Answer
+    // both with valid payloads so the strict network check stays green; the
+    // values are fixtures, not assertions.
+    const preferences = makePreferences()
+    const userContext: UserContextResponse = { content: '' }
     const version: VersionResponse = { version: '0.1.1', build_sha: 'ca09d06f9' }
     const about: AboutResponse = {
       version: '0.1.1', go_version: 'go1.26.9', os: 'linux', arch: 'amd64',
@@ -87,6 +95,8 @@ export class Stage1Network extends Network {
     const tasks: Task[] = []
     this.respond('GET', '/api/v1/state', () => json(appState))
     this.respond('GET', '/api/v1/notifications', () => json(notifications))
+    this.respond('GET', '/api/v1/notification-preferences', () => json(preferences))
+    this.respond('GET', '/api/v1/user-context', () => json(userContext))
     this.respond('GET', '/api/v1/tasks', () => json(tasks))
     this.respond('GET', '/api/v1/version', () => json(version))
     this.respond('GET', '/api/v1/about', () => json(about))
@@ -111,16 +121,31 @@ export class Stage1Network extends Network {
     }
     const tools: ToolRegistryEntry[] = [{
       name: 'write_file', description: 'Write a file', scope: 'general', category: 'filesystem', source: 'builtin',
+      visibility: 'full',
+      visibility_locked: false,
+      permission_fixed: false,
     }]
     const agentTools: AgentToolsResponse = {
       revision: '0'.repeat(64), override_names: [], config: { builtin: { policies: {} } },
       tools: [], agent_type: 'core',
+      skill_entries: [],
     }
-    const globalPolicies: GlobalToolPolicies = { policies: { write_file: 'ask' } }
+    // C-22: the agent's Tools tab reads the one canonical read model, the same
+    // `write_file: ask` ceiling this fixture served through the retired global
+    // policies read, with every other map present and empty.
+    const permissions: PermissionSettings = {
+      policies: { write_file: 'ask' }, skill_policies: {}, visibility: { write_file: 'full' },
+      skill_visibility: {}, skill_trust: 'ask',
+    }
     this.respond('GET', '/api/v1/tools', () => json(tools))
     this.respond('GET', '/api/v1/agents/mia/tools', () => json(agentTools))
-    this.respond('GET', '/api/v1/security/tool-policies', () => json(globalPolicies))
+    this.respond('GET', '/api/v1/security/permissions', () => json(permissions))
     this.respond('GET', '/api/v1/mcp-servers', () => json([]))
+    // The shell's agent profile shows the Programs section (cli-credentials S1,
+    // UI row "Agent profile -> Programs"), which reads GET /programs.
+    // Contract ConfigurationRevision: exactly 64 lower-case hex characters.
+    const programs: ProgramList = { entries: [], web_chat_allowed: false, revision: '0'.repeat(64) }
+    this.respond('GET', '/api/v1/programs', () => json(programs))
     // Deliberately supplied so a forbidden read remains a successful,
     // observable regression rather than being masked by a transport error.
     this.respond('GET', '/api/v1/secrets', () => json([]))
@@ -243,6 +268,8 @@ export function approval(overrides: Partial<ToolApprovalRequiredFrame> = {}): To
     agent_id: 'mia', session_id: MAIN_ID, turn_id: 'stage1-turn',
     // Fixture: five-minute live request, safely away from expiry; no timing oracle.
     expires_in_ms: 300_000, workspace_id: WS, ...overrides,
+  offered_actions: ['allow_once', 'allow_for', 'deny'],
+  allow_durations: ['1h', '3h', '1d'],
   }
 }
 

@@ -192,6 +192,83 @@ html {
   outline: none !important;
 }
 
+/* Switch hit region (FR-070, U1-5; design-system rule 12). The kit's shared
+   [data-ds-action] expander from library.css, shipped in the app for the
+   Switch only: the visible track stays 36x20 while the tap area grows to the
+   touch minimum under a coarse pointer. Other kit controls size themselves
+   explicitly in the app, so the expander is not applied to them here. */
+[role='switch'][data-ds-action]::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, var(--icon-target-pointer));
+  height: max(100%, var(--icon-target-pointer));
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+@media (pointer: coarse) {
+  [role='switch'][data-ds-action]::before {
+    width: max(100%, var(--icon-target-touch));
+    height: max(100%, var(--icon-target-touch));
+  }
+}
+
+/* Inline text link hit region (FR-070, U5-3; no inline-link exemption). A
+   link inside a sentence keeps its text size; under a coarse pointer its tap
+   area grows to the touch minimum around it, so the sentence does not reflow.
+   Mark the link with data-inline-touch and the class relative. */
+@media (pointer: coarse) {
+  a[data-inline-touch]::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--target-touch-minimum));
+    height: max(100%, var(--target-touch-minimum));
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+  }
+}
+
+/* Native radio hit region (FR-070, U8-A; design-system rule 12). A native
+   radio inside a card-style label draws a 13 px glyph near the card's edge, so
+   a touch-sized box around the glyph reached past the card into dead space.
+   Wrap the input in an element with data-radio-target and the class
+   relative: under a coarse pointer the wrapper's ::before grows the tap area
+   to the touch minimum around the glyph. The wrapper sits inside the option's
+   label, so every point of it selects that option. Inputs draw no ::before,
+   hence the wrapper. Fine pointer unchanged. */
+@media (pointer: coarse) {
+  [data-radio-target]::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--target-touch-minimum));
+    height: max(100%, var(--target-touch-minimum));
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+  }
+}
+
+/* U8-B: model ids that share a long prefix (anthropic/claude-opus-4.x)
+   must stay apart when a name is too long for its row. An element with
+   data-id-start-cut shortens at its START: right-to-left base direction,
+   left-aligned while it fits, so the ellipsis (from truncate) lands on the
+   provider side and the end of the id stays visible. A leading "~" or a
+   trailing ")" is a bidi neutral that a right-to-left base would draw at
+   the other end; the left-to-right marks before and after keep the id's
+   own character order. textContent stays exactly the id. */
+[data-id-start-cut] {
+  direction: rtl;
+  text-align: left;
+}
+[data-id-start-cut]::before,
+[data-id-start-cut]::after {
+  content: '\200E';
+}
+
 body {
   margin: 0;
   background-color: var(--color-primary);
@@ -304,6 +381,38 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .skeleton-shimmer {
     background-image: none;
+    animation: none;
+  }
+  /* FR-075 / US-9 (U4-3): one rule for the whole app, so no spinner rotates
+     and no placeholder pulses under reduced motion, whichever element uses
+     them, arbitrary-value animations (animate-[...]) included. Important,
+     so no utility or variant ordering can start them again. */
+  .animate-spin,
+  .animate-pulse,
+  [class*='animate-['] {
+    animation: none !important;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings row jump (FR-075)                                          */
+/* A Settings search result or a `?row=` link opens the section and    */
+/* marks the setting row it names. The mark (a left accent bar) stays  */
+/* while the row is the target; the surface flash runs once. Under     */
+/* reduced motion the row is still scrolled to and marked, without     */
+/* the flash.                                                          */
+@keyframes ds-settings-row-flash {
+  from { background-color: var(--color-surface-3); }
+  to   { background-color: transparent; }
+}
+[data-settings-row-target] {
+  border-radius: var(--radius-medium);
+  box-shadow: inset var(--space-0-5) 0 0 var(--color-accent);
+  scroll-margin-block: var(--space-8);
+  animation: ds-settings-row-flash calc(var(--motion-duration-slow) * 4) ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-settings-row-target] {
     animation: none;
   }
 }

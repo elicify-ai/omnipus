@@ -638,6 +638,7 @@ func (al *AgentLoop) UpsertAgentFast(cfg *config.Config, agentID string) (*Agent
 		// does the same here, after al.mu is released, or the agent would lose
 		// every connector tool until the next reconcile or restart.
 		al.registerLiveMCPTools()
+		al.refreshToolSource()
 		return instance, nil
 	}
 
@@ -673,6 +674,7 @@ func (al *AgentLoop) rewireFastUpsertRegistry(newRegistry *AgentRegistry, cfg *c
 	if al.memoryRateLimiter != nil {
 		al.wireMemoryRateLimiterOn(newRegistry, al.memoryRateLimiter)
 	}
+	al.wireRetroRecallSourceOn(newRegistry)
 	wireDelegationInjectors(al, newRegistry)
 	wireWorkingDirInjectors(al, newRegistry)
 	wireModeNoteInjectors(al, newRegistry)

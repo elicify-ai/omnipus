@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,7 +111,7 @@ func train1SeedBoundDeletionChannels(t *testing.T, api *restAPI) map[string]conf
 		"whatsapp.other": {Type: "whatsapp", Enabled: true, WorkspaceID: "train1-other-workspace",
 			Identity: &config.ChannelIdentity{Kind: "agent", ID: "mia"}, SessionStorePath: "keep-other-store"},
 	}
-	require.NoError(t, config.SaveConfig(api.configPath(), cfg))
+	require.NoError(t, cfgfile.Save(api.configPath(), cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
 	snapshot, err := api.agentLoop.GetConfig().Clone()
 	require.NoError(t, err)

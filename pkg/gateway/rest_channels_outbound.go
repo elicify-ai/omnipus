@@ -344,16 +344,16 @@ func (a *restAPI) commitOutboundChange(ctx context.Context, id string, desired *
 		// what was persisted — in force alone.
 		accepted, ok, readErr := a.savedChannelInstance(id)
 		if readErr != nil || !ok {
-			slog.Error("rest: channel outbound saved but could not be read back for the live publish",
+			logsafeError("rest: channel outbound saved but could not be read back for the live publish",
 				"channel", id, "refresh_error", writeErr, "read_error", readErr)
 			return none, fmt.Errorf("outbound saved, live publish impossible: %w", writeErr)
 		}
 		if err := a.publishOutboundOnly(id, accepted.Outbound); err != nil {
-			slog.Error("rest: channel outbound saved but the narrow live publish failed",
+			logsafeError("rest: channel outbound saved but the narrow live publish failed",
 				"channel", id, "refresh_error", writeErr, "publish_error", err)
 			return none, fmt.Errorf("outbound saved, live publish failed: %w", err)
 		}
-		slog.Warn("rest: channel outbound saved; other settings could not be refreshed",
+		logsafeWarn("rest: channel outbound saved; other settings could not be refreshed",
 			"channel", id, "actor", actor, "error", writeErr)
 		text := "Saved and in force for starting messages. Other settings could not be refreshed: " +
 			"the running configuration could not be reloaded. Check the server log."
@@ -517,7 +517,7 @@ func (a *restAPI) putChannelOutbound(w http.ResponseWriter, r *http.Request, id 
 	case errors.Is(err, errOutboundNotConfigured):
 		jsonErr(w, http.StatusNotFound, fmt.Sprintf("channel %q is not configured", id))
 	default:
-		slog.Error("rest: save channel outbound", "channel", id, "error", err)
+		logsafeError("rest: save channel outbound", "channel", id, "error", err)
 		jsonErr(w, http.StatusInternalServerError, outboundSaveFailedText)
 	}
 }

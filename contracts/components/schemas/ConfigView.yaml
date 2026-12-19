@@ -1,0 +1,11 @@
+title: ConfigView
+description: >
+  The configuration map served by GET /api/v1/config and by a successful
+  PUT /api/v1/config (config.Config serialized; secrets redacted as
+  "[redacted]" placeholders). The map is open: only the fields the SPA
+  reads with a contract of their own are listed here.
+type: object
+additionalProperties: true
+properties:
+  gateway:
+    $ref: './ConfigViewGateway.yaml'

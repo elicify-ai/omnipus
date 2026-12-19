@@ -49,6 +49,14 @@ func newLimitAPI(t *testing.T, global int, agents ...config.AgentConfig) *restAP
 		},
 		Context: config.DefaultContextSettings(),
 	}
+	// This fixture's subject is the tool-iteration limit, not tool policy. It
+	// writes a raw config.json (no load-time reconcile runs on it), so it
+	// stores the shipped ceiling itself: an empty ceiling fails the one-writer
+	// coverage check and refuses agent creation ("no policy entry for tool
+	// Skill"), which would fail the limit rows for the wrong reason. It must
+	// be on DISK before the loop starts — the performance PUT re-reads the
+	// file, so a memory-only seed would be dropped on the first write.
+	cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), marshalConfigForDisk(t, cfg), 0o600))
 	al := mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{})
 	api := &restAPI{agentLoop: al, homePath: tmpDir}

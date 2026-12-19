@@ -2,6 +2,7 @@
 name: shell-diagnosis
 description: Use when diagnosing this machine needs shell commands — propose the command, state its purpose, and let the approval gate it (W17).
 metadata:
+  category: tools
   display_name: Shell Diagnosis (W17)
 ---
 # Shell and files — diagnosis only (W17)

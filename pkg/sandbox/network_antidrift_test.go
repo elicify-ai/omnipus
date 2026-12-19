@@ -52,13 +52,17 @@ func TestD8_BashAutoNetwork_DeniesByDefault(t *testing.T) {
 	}
 }
 
-// TestD8_BashAutoNetwork_GrantWidensToDefaultConnectPorts is FR-044: once
-// granted, the render is EXACTLY DefaultConnectPorts — port-level, not
-// domain-level, and NOT also the dev-server range TurnPolicyInput.ConnectPorts
-// would otherwise carry (a granted bash network escalation is about outbound
-// need, not binding a local listener — BindPortRules stays empty even after
-// a grant).
-func TestD8_BashAutoNetwork_GrantWidensToDefaultConnectPorts(t *testing.T) {
+// TestD8_BashAutoNetwork_GrantWidensToExactlyDefaultConnectPorts_NoProxy is
+// FR-044 as corrected (ADR-092 D8 correction 2026-11-29, #1044): once
+// granted — with EgressProxyPort 0, the no-running-proxy sentinel, so the
+// proxy port adds nothing — the render is EXACTLY DefaultConnectPorts:
+// port-level, not domain-level, and NOT also the dev-server range
+// TurnPolicyInput.ConnectPorts would otherwise carry (a granted bash network
+// escalation is about outbound need, not binding a local listener —
+// BindPortRules stays empty even after a grant). The granted render WITH a
+// running proxy (defaults plus its listener port) is the s1_proxy_port_test.go
+// derivation table's row, not this one.
+func TestD8_BashAutoNetwork_GrantWidensToExactlyDefaultConnectPorts_NoProxy(t *testing.T) {
 	home := t.TempDir()
 	policy := fspolicy.FSPolicy{WorkDir: home}
 	kernel := sandbox.DeriveKernelPolicy(policy, sandbox.TurnPolicyInput{
@@ -69,6 +73,9 @@ func TestD8_BashAutoNetwork_GrantWidensToDefaultConnectPorts(t *testing.T) {
 		// A widened bash render does NOT also inherit the dev-server range —
 		// this must be ignored entirely once NetworkAutoDeny is set.
 		ConnectPorts: []uint16{5173},
+		// No proxy is running in this row: 0 is the sentinel that adds
+		// nothing, so the assertion below stays exactly the defaults.
+		EgressProxyPort: 0,
 	})
 
 	got := connectPorts(kernel)

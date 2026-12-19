@@ -34,13 +34,15 @@ With the workspace-path guard enabled, `../` text is still refused rather than r
 
 ## External command-line workers run outside the Omnipus sandbox
 
-A worker that runs on Claude Code, Codex or opencode, and **Check CLI** under **Settings → Third-party agents** (`POST /api/v1/system/cli-validate`), start their program directly, not through the sandboxed execution path, on every platform. Omnipus scrubs the program's environment and forces a worker's HTTP and HTTPS traffic through the runner egress proxy, but it applies no Landlock, seccomp or other filesystem confinement of its own: the tool relies on its own sandbox, and a working folder is not a boundary. Restrictions the program inherits from the gateway still apply: on Linux, the gateway's installed system-call filter applies to it too. Claude Code runs with its own permission prompts turned off, and a Codex standard parameter such as `--dangerously-bypass-approvals-and-sandbox`, set under **Settings → Third-party agents**, removes Codex's own sandbox, so Codex can then read and write anything the operating-system account running Omnipus can. The standard parameters are person-only, not passed through the safety filter (only a model option is dropped, when Omnipus passes the worker's own model), and each run that uses them is audited; see [security](../security.md#third-party-agent-programs-and-parameters). The program checks decide who may set or check a program and which file may start (see [security](../security.md#checking-an-external-command-line-program)); they do not confine the program once it runs. Their list of folders agents can write to also includes the operating system's temporary folder when it is absolute and is not the shared `/tmp` or `/private/tmp`, together with its resolved spelling. On macOS this is normally the folder named by `TMPDIR`; Windows uses its own temporary-folder selection. Shared temporary folders are not added automatically by this rule, but locations there are still checked when another configured root covers them. This reflects the normal enforcing per-turn sandbox policy, which removes the blanket shared-temp write grant. It is not a promise of protection in God Mode or without an enforcing sandbox.
+A worker that runs on Claude Code, Codex or opencode, and **Check** under **Settings → Third-party agents** (`POST /api/v1/system/cli-validate`), start their program directly, not through the sandboxed execution path, on every platform. Omnipus scrubs the program's environment and forces a worker's HTTP and HTTPS traffic through the runner egress proxy, but it applies no Landlock, seccomp or other filesystem confinement of its own: the tool relies on its own sandbox, and a working folder is not a boundary. Restrictions the program inherits from the gateway still apply: on Linux, the gateway's installed system-call filter applies to it too. Claude Code runs with its own permission prompts turned off, and a Codex standard parameter such as `--dangerously-bypass-approvals-and-sandbox`, set under **Settings → Third-party agents**, removes Codex's own sandbox, so Codex can then read and write anything the operating-system account running Omnipus can. The standard parameters are person-only, not passed through the safety filter (only a model option is dropped, when Omnipus passes the worker's own model), and each run that uses them is audited; see [security](../security.md#third-party-agent-programs-and-parameters). The program checks decide who may set or check a program and which file may start (see [security](../security.md#checking-an-external-command-line-program)); they do not confine the program once it runs. Their list of folders agents can write to also includes the operating system's temporary folder when it is absolute and is not the shared `/tmp` or `/private/tmp`, together with its resolved spelling. On macOS this is normally the folder named by `TMPDIR`; Windows uses its own temporary-folder selection. Shared temporary folders are not added automatically by this rule, but locations there are still checked when another configured root covers them. This reflects the normal enforcing per-turn sandbox policy, which removes the blanket shared-temp write grant. It is not a promise of protection in God Mode or without an enforcing sandbox.
 
 ## Document preview programs
 
-The programs behind document previews (LibreOffice, the PDF renderer and the
+The programs behind document previews (the PDF renderer and the
 PDF text extractor; see [Documents in chat](../documents.md)) run as separate,
-resource-limited processes. Their memory limit differs by platform:
+resource-limited processes. Agents' Word, Excel and PowerPoint pages are drawn
+by the built-in browser, not by one of these programs. The
+programs' memory limit differs by platform:
 
 | Platform | Memory limit |
 |---|---|
@@ -52,34 +54,13 @@ resource-limited processes. Their memory limit differs by platform:
 When the kernel sandbox cannot be set up for these programs, they run with
 the limits only and the result says `converted without sandbox: <reason>`.
 
-When the kernel sandbox is active, LibreOffice can read only its own program
-files, the folder that holds the Omnipus program, the system libraries and
-fonts, and the temporary folder of the current preview. On Linux it can also
-read the random-number source (`/dev/urandom`) and the local list of user
-accounts (`/etc/passwd` and `/etc/nsswitch.conf`). On macOS it can also
-read, but not change, the checked list of LibreOffice parts it may load, and
-it can check that the folders above these exist, without seeing what is in
-them. It cannot read your files, the agents' files, other previews or anything
-else Omnipus stores. Checking a folder shows when something in it was last
-added or removed, but not what. On Linux the kernel sandbox cannot stop any
-program from checking whether a file or folder exists; LibreOffice still
-cannot list folders or read files outside the folders and files named here.
-
-**LibreOffice on Linux.** LibreOffice keeps its control connection point in the
-shared `/tmp` folder. While it converts a document, it may create connection
-points there, and it may delete files and connection points (not folders) in
-`/tmp` and its sub-folders that the account Omnipus runs as is allowed to
-delete. A document crafted to take over LibreOffice could use this during the
-preview to delete such files, including other programs' connection points, and
-to put its own connection point in their place. It cannot read, list or change
-what is inside files there, and it cannot create files, folders or links there.
-If the Omnipus data folder lies under `/tmp`, it is inside this delete right
-too, so keep the data folder outside `/tmp`.
-
-LibreOffice also reads the list of user accounts (account names, home folders
-and login shells; no passwords, and every account on the computer can already
-read it), so that its connection point belongs to the account Omnipus runs as
-instead of being open to every account on the computer.
+When the kernel sandbox is active, the PDF renderer can read only its own
+program files, the folder that holds the Omnipus program, the system libraries
+and the temporary folder of the current preview. It cannot read your files, the
+agents' files, other previews or anything else Omnipus stores. On Linux the
+kernel sandbox cannot stop any program from checking whether a file or folder
+exists; the renderer still cannot list folders or read files outside the
+folders and files named here.
 
 With `sandbox.filesystem_model` set to `confined`, Omnipus's own sandbox on
 Linux is set up at startup with these extra permissions for document previews,
@@ -87,9 +68,8 @@ and nothing more:
 
 | Extra permission | What it covers | Why |
 |---|---|---|
-| Read | The list of user accounts (`/etc/passwd`) and the system font folders (`/usr/share/fonts` and, when it exists, `/usr/local/share/fonts`) | Previews keep the installed fonts, and LibreOffice's connection point stays private to the account Omnipus runs as |
-| Read and run | The Office preview and PDF preview program folders installed with Omnipus: `/usr/share/omnipus/office` and `/usr/share/omnipus/pdfium` for the `.deb` and `.rpm` packages, `/usr/local/share/omnipus/office` and `/usr/local/share/omnipus/pdfium` for the one-line installer's default and the Docker image, `<install folder>/../share/omnipus/office` and `…/pdfium` for another installer folder | Without it, the preview programs cannot read their own files in this mode and every preview fails |
-| Read and run | Each folder registered with `omnipus office register` or `omnipus pdf-renderer register`; on Linux only a folder inside Omnipus's own folder can be registered (`/usr/share/omnipus` for the `.deb` and `.rpm` packages, `/usr/local/share/omnipus` for the one-line installer's default and the Docker image, `$HOME/.local/share/omnipus` for the per-user installer folder `$HOME/.local/bin`, `<install folder>/../share/omnipus` for another installer folder) | The same, for a copy you installed yourself |
+| Read and run | The PDF renderer folder installed with Omnipus: `/usr/share/omnipus/pdfium` for the `.deb` and `.rpm` packages, `/usr/local/share/omnipus/pdfium` for the one-line installer's default and the Docker image, `<install folder>/../share/omnipus/pdfium` for another installer folder | Without it, the renderer cannot read its own files in this mode and every PDF preview fails |
+| Read and run | Each folder registered with `omnipus pdf-renderer register`; on Linux only a folder inside Omnipus's own folder can be registered (`/usr/share/omnipus` for the `.deb` and `.rpm` packages, `/usr/local/share/omnipus` for the one-line installer's default and the Docker image, `$HOME/.local/share/omnipus` for the per-user installer folder `$HOME/.local/bin`, `<install folder>/../share/omnipus` for another installer folder) | The same, for a copy you installed yourself |
 | Read and run | The Omnipus program file itself (only the file, not its folder) | Omnipus starts each preview program through itself |
 
 Only folders that are installed when Omnipus starts get these permissions, and
@@ -107,7 +87,7 @@ programs, with two exceptions:
   followed, lies inside a system folder that agents can already read and run,
   such as `/opt`, `/usr/lib`, `/usr/lib64`, `/lib`, `/lib64` or `/usr/bin`.
   What counts is where Omnipus's own folder (`<install folder>/../share/omnipus`)
-  or a packaged program folder (`<install folder>/../office`, `…/pdfium`)
+  or the packaged program folder (`<install folder>/../pdfium`)
   really is, not where the `omnipus` program file is. This happens, for example, when
   the installer is run with `OMNIPUS_INSTALL_DIR=/opt/omnipus/bin`, or when
   `/usr/local/share/omnipus` is a link to a folder under `/opt`. Agents can
@@ -131,16 +111,12 @@ A preview program installed, registered, moved or reinstalled while Omnipus
 runs is used only after Omnipus is stopped and started (for example with your
 service manager). The in-app restart is not enough in the confined sandbox,
 because the restarted Omnipus can keep the permissions of the first start.
-Until then a preview says so, and `omnipus office register` and
-`omnipus pdf-renderer register` print a reminder. If a program was added after
-the first start and Omnipus was then restarted from inside the app, a preview
-says: `Office preview cannot read its program files (<reason>). If Omnipus was
-restarted from inside the app after this component was installed or registered,
-stop and start Omnipus (for example with your service manager); otherwise
-reinstall or re-register the Office preview component.` The PDF renderer says
-the same in its own words.
-
-A stricter setup is not switched on yet (issue #1856): a separate private folder for each preview, and a filter that stops LibreOffice from creating network connections of its own.
+Until then a PDF preview says so, and `omnipus pdf-renderer register` prints
+a reminder. If the renderer was added after the first start and Omnipus was then
+restarted from inside the app, a PDF preview says: `PDF renderer cannot read its
+program files (<reason>); if Omnipus was restarted from inside the app after it
+was installed or registered, stop and start Omnipus (for example with your
+service manager); otherwise reinstall or re-register it`.
 
 Agents can never get write access to these programs' folders: shell approvals
 (**Allow** and **Allow once**), mounts (including one that contains a program
@@ -199,7 +175,7 @@ Omnipus is tested on Linux kernels 6.x. Kernel 5.13–5.18 (Landlock ABI v1) —
 
 Running Omnipus on such a kernel is not recommended. Use kernel 5.19 or newer for kernel-level file protection. On an older kernel you get application-level checks only: a program that ignores those checks is not contained by the operating system.
 
-To see what you have: open the Security screen (or the sandbox status), and look for the `sandbox.degraded` warning in the log.
+To see what you have: open **Settings → Sandbox & network** and its **Show capabilities** list, and look for the `sandbox.degraded` warning in the log.
 
 ## Permissive mode on kernels < 6.12
 

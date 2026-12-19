@@ -232,8 +232,12 @@ func TestClassifyError_ImageDimensionError(t *testing.T) {
 	if result.Reason != FailoverFormat {
 		t.Errorf("reason = %q, want format", result.Reason)
 	}
-	if result.IsRetriable() {
-		t.Error("image dimension error should not be retriable")
+	// Spec change (founder ruling 2026-12-04): OLD — an image dimension
+	// rejection was terminal. NEW — like any provider rejection it moves to
+	// the configured fallback, whose own image resize and limits may accept
+	// it; with no fallback the chain still ends on this rejection.
+	if !result.IsRetriable() {
+		t.Error("image dimension rejection should move to the configured fallback")
 	}
 }
 
@@ -446,12 +450,15 @@ func TestFailoverError_IsRetriable(t *testing.T) {
 		{FailoverBilling, true},
 		{FailoverTimeout, true},
 		{FailoverOverloaded, true},
-		{FailoverFormat, false},
+		// Spec change (founder ruling 2026-12-04): OLD — format was terminal
+		// (rule 4). NEW — a provider rejection moves to the configured
+		// fallback; only a content-policy refusal stays terminal
+		// (fallback_format_ruling_test.go).
+		{FailoverFormat, true},
 		{FailoverContextOverflow, false},
 		// Spec change (founder Q70, 2026-10-24): OLD — bad_model was terminal
 		// and absent from this table. NEW — bad_model falls back to the
-		// backup model like a rate limit (rule 1); format/overflow stay
-		// terminal (rule 4).
+		// backup model like a rate limit (rule 1); overflow stays terminal.
 		{FailoverBadModel, true},
 		{FailoverUnknown, true},
 	}

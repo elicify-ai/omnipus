@@ -89,10 +89,10 @@ import type {
   SessionStats,
   Attachment,
   ToolRegistryEntry,
-  GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
-  RetentionConfig,
+  RetentionSettings,
+  RetentionSettingsUpdate,
   RetentionSweepResult,
   SandboxConfig,
   SandboxStatus,
@@ -101,7 +101,6 @@ import type {
   AuditLogToggle,
   RateLimitConfig,
   ExecProxyStatus,
-  SkillTrustResponse,
   PromptGuardResponse,
   PendingRestartEntry,
   AboutResponse,
@@ -148,8 +147,6 @@ import type {
   DevicesResponse,
   StorageStats,
   // Newly promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateRequest,
-  SkillTrustUpdateResponse,
   PromptGuardUpdateRequest,
   PromptGuardUpdateResponse,
   ChannelEnabledResponse,
@@ -182,7 +179,7 @@ import type {
   WorkspaceInstructionsResponse,
   WorkspaceInstructionsRequest,
   TokenUsageSummary,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings,
   ContextSettingsUpdate,
   ContextModelOverride,
@@ -281,10 +278,10 @@ export type {
   SessionStats,
   Attachment,
   ToolRegistryEntry,
-  GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
-  RetentionConfig,
+  RetentionSettings,
+  RetentionSettingsUpdate,
   RetentionSweepResult,
   SandboxConfig,
   SandboxStatus,
@@ -293,7 +290,6 @@ export type {
   AuditLogToggle,
   RateLimitConfig,
   ExecProxyStatus,
-  SkillTrustResponse,
   PromptGuardResponse,
   PendingRestartEntry,
   AboutResponse,
@@ -339,8 +335,6 @@ export type {
   DevicesResponse,
   StorageStats,
   // Promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateRequest,
-  SkillTrustUpdateResponse,
   PromptGuardUpdateRequest,
   PromptGuardUpdateResponse,
   ChannelEnabledResponse,
@@ -373,7 +367,7 @@ export type {
   WorkspaceInstructionsResponse,
   WorkspaceInstructionsRequest,
   TokenUsageSummary,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings,
   ContextSettingsUpdate,
   ContextModelOverride,
@@ -478,7 +472,9 @@ export * from './api/channels'
 export * from './api/config'
 export { ApiSchemaError, CSRF_HEADER_NAME, getApiSchemaErrorCount, getCsrfCookie, resetApiSchemaErrorCount } from './api/http'
 export * from './api/library'
+export * from './api/permissions'
 export * from './api/plans'
+export * from './api/programs'
 export * from './api/providers'
 export * from './api/secrets'
 export * from './api/security'

@@ -1,6 +1,10 @@
 package bus
 
-import "github.com/elicify-ai/omnipus/pkg/api/generated"
+import (
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+)
 
 // PeerKind classifies the routing peer type for a message.
 type PeerKind string
@@ -95,6 +99,13 @@ type InboundMessage struct {
 	// task/scheduled inbound messages never set this field, so it is empty
 	// there structurally — not by a runtime guard.
 	AsyncOriginAgentID string `json:"async_origin_agent_id,omitempty"`
+	// Provenance is where the work this message feeds came from (connected
+	// programs, I-2): set from nothing only by a channel adapter
+	// ({connector:<id>}), the web-chat handler ({web}) and the heartbeat
+	// and person-created work ({independent}); every other producer copies
+	// or joins the provenance of the turn that produced it. The zero value is
+	// unresolved, which never makes a turn eligible (fail closed).
+	Provenance Provenance `json:"provenance,omitzero"`
 	// AsyncTranscriptSessionID is the transcript-store session ID the
 	// originating turn was persisting to (turnState.transcriptSessionID). Set
 	// ONLY by AsyncNotifier.Notify (FIX 5d), mirroring AsyncOriginAgentID
@@ -200,6 +211,34 @@ type OutboundMessage struct {
 	// In-process only: this is not a gateway/SPA wire field.
 	ProgressNotice bool `json:"-"`
 
+	// AsyncFeedbackLiveNotice marks an async tool feedback completion (a
+	// background bash session finishing) whose text was already persisted to
+	// the transcript and delivered live as a system replay row. Webchat must
+	// consume the chat's streamed-flag bookkeeping exactly as an ordinary
+	// completion Send would, but must not ALSO deliver the text as
+	// assistant-style token/done (P6 fix round 1, B2). Other channels
+	// deliver the content unchanged. In-process only: this is not a
+	// gateway/SPA wire field.
+	AsyncFeedbackLiveNotice bool `json:"-"`
+
+	// AsyncFeedbackFallback marks an async tool feedback completion whose
+	// transcript persistence FAILED: this ordinary outbound text is the
+	// completion's only delivery, so webchat must deliver it even past a
+	// stale streamed flag, consuming the flag as usual (P6 fix round 1, B3).
+	// Other channels deliver the content unchanged. In-process only: this is
+	// not a gateway/SPA wire field.
+	AsyncFeedbackFallback bool `json:"-"`
+
+	// SystemEntry, when set, marks Content as a chat system entry the
+	// producer already saved in the session transcript under this id and
+	// time. Webchat shows it live as that entry (the replay_message frame a
+	// reload shows too), never as assistant tokens; other channels deliver
+	// Content as text. Not interchangeable with the async-feedback markers
+	// above: those also cover a replay_error row and an unsaved token
+	// fallback, and they consume the streamed flag; this does neither.
+	// In-process only: this is not a gateway/SPA wire field.
+	SystemEntry *SystemEntryRef `json:"-"`
+
 	// Operation is the send class of channels-spec-r8 FR-040/FR-043: "" for
 	// system producers, OperationChecked when the send tool already applied
 	// ADR-065's ownership rule to a non-start send, and OperationStart for a
@@ -289,4 +328,11 @@ type OutboundMediaMessage struct {
 	ToolCallID   string                  `json:"tool_call_id,omitempty"`
 	Presentation string                  `json:"presentation,omitempty"`
 	Preview      *generated.MediaPreview `json:"preview,omitempty"`
+}
+
+// SystemEntryRef names a saved chat system entry (OutboundMessage.SystemEntry).
+// In-process only. // not-wire-format
+type SystemEntryRef struct {
+	ID        string
+	Timestamp time.Time
 }

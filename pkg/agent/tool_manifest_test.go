@@ -2,9 +2,17 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Tests for the compressed-manifest mechanism in the agent loop. Each test is
+// Tests for the tool-level manifest mechanism in the agent loop. Each test is
 // scoped narrowly so it does not OOM the dev pod — never run the full
 // pkg/agent suite here.
+//
+// Skills & Tools C-6 / C-15: the stored levels are the only control. The old
+// "Load tools on demand" switch and the fixed tier lists (ToolManifestTier,
+// ToolManifestVisibility, FullManifestToolNames) are deleted. A turn reads its
+// levels once at its start (loop.readTurnToolSurface); a loop whose config
+// stores none answers with the fresh-install starting levels (Dataset D7
+// row 18 — the same levels a "compression on" install converts to). An old
+// install with the switch off converts to every static tool Full (D7 row 9).
 
 package agent
 
@@ -24,21 +32,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newCompressedCfg builds a minimal config with Compressed=true and the four
-// core agents seeded (Mia, Jim, Omnipus, Ray).
-// firstPreviewedLazyName returns the first previewed (Tier 2) lazy tool in the
-// given policy-filtered set, failing the test when there is none. ADR-090
-// §5.4 shrinks the previewed set to exactly serve_web, so only General
-// Purpose (seeded allowed) can supply one — Jim legitimately has none.
+// freshSurface is a tool surface with no stored levels: every tool answers with
+// its fresh-install starting level (Dataset D7 row 18 — the 36 upfront tools
+// full, serve_web name_and_description, every other static tool hidden, and
+// ToolSearch locked full). It replaces the deleted fixed tier lists as the
+// answer to "what would this tool be on a default install?". Tests that store
+// levels in the config read them through the loop instead (leveledTurnState).
+var freshSurface tools.ToolSurface
+
+// firstPreviewedLazyName returns the first listed (name_and_description) lazy
+// tool in the given policy-filtered set, failing the test when there is none.
+// The fresh-install levels list exactly serve_web (Dataset D7 row 18), so only
+// General Purpose (seeded allowed) can supply one — Jim legitimately has none.
 func firstPreviewedLazyName(t *testing.T, policyFiltered []tools.Tool) string {
 	t.Helper()
 	for _, tl := range policyFiltered {
-		if tools.ToolManifestTier(tl.Name()) == tools.ManifestLazy &&
-			tools.ToolManifestVisibility(tl.Name()) == tools.ManifestPreviewed {
+		if freshSurface.TierOf(tl.Name()) == tools.ManifestLazy &&
+			freshSurface.LevelOf(tl.Name()) == config.VisibilityNameAndDescription {
 			return tl.Name()
 		}
 	}
-	t.Fatal("fixture: agent must have at least one previewed lazy tool (ADR-090: serve_web for General Purpose)")
+	t.Fatal("fixture: agent must have at least one listed lazy tool (D7 row 18: serve_web for General Purpose)")
 	return ""
 }
 
@@ -50,6 +64,11 @@ func requirePreviewedLazyPresent(t *testing.T, policyFiltered []tools.Tool) {
 	firstPreviewedLazyName(t, policyFiltered)
 }
 
+// newCompressedCfg builds a minimal config that stores NO tool levels, with the
+// core agents seeded. The loop therefore answers with the fresh-install
+// starting levels (Dataset D7 row 18): the same request surface an install with
+// the old "Load tools on demand" switch on converts to. The name is historical;
+// the switch no longer exists (C-6).
 func newCompressedCfg(t *testing.T) *config.Config {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -72,7 +91,6 @@ func newCompressedCfg(t *testing.T) *config.Config {
 	}
 	// Ordinary roles inherit the shipped ceiling through sparse overrides.
 	cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
-	cfg.Tools.Manifest.Compressed = true
 	coreagent.SeedConfig(cfg)
 	return cfg
 }
@@ -93,12 +111,27 @@ func newCompressedLoopWithServeWeb(t *testing.T) *AgentLoop {
 	return al
 }
 
-// newUncompressedCfg builds a minimal config with Compressed=false.
-func newUncompressedCfg(t *testing.T) *config.Config {
+// newEveryToolFullCfg builds the same minimal config as newCompressedCfg with
+// every static tool stored at the Full level — what the one-time upgrade writes
+// for an install whose old "Load tools on demand" switch was off (Dataset D7
+// row 9, scenario S-44). The set is the whole static catalog plus serve_web
+// (registered by the web-serving wiring); ToolSearch is locked Full whatever is
+// stored (D7 row 16).
+func newEveryToolFullCfg(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := newCompressedCfg(t)
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg)
 	return cfg
+}
+
+// leveledTurnState is fakeTurnState with the tool levels the loop's loaded
+// config stores, read the way every real turn reads them at its start
+// (turn.go: ts.toolSurface = loop.readTurnToolSurface()). fakeTurnState alone
+// sees no stored levels, so it answers with the fresh-install starting levels.
+func leveledTurnState(al *AgentLoop, agent *AgentInstance, sessionID string) *turnState {
+	ts := fakeTurnState(agent, sessionID)
+	ts.toolSurface = al.readTurnToolSurface()
+	return ts
 }
 
 // fakeTurnState builds a minimal turnState with the given agent and sessionID,
@@ -189,7 +222,7 @@ func TestCompressedToolDefs_LazyTierAbsentWhenNotLoaded(t *testing.T) {
 	hasLazy := false
 	var lazyName string
 	for _, t := range policyFiltered {
-		if tools.ToolManifestTier(t.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(t.Name()) == tools.ManifestLazy {
 			hasLazy = true
 			lazyName = t.Name()
 			break
@@ -224,7 +257,7 @@ func TestCompressedToolDefs_LazyToolAppearsAfterLoad(t *testing.T) {
 	// Find a lazy tool in Jim's policy-filtered set.
 	var lazyName string
 	for _, t := range policyFiltered {
-		if tools.ToolManifestTier(t.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(t.Name()) == tools.ManifestLazy {
 			lazyName = t.Name()
 			break
 		}
@@ -260,7 +293,7 @@ func TestCompressedToolDefs_DifferentSessionNoInheritance(t *testing.T) {
 
 	var lazyName string
 	for _, t := range policyFiltered {
-		if tools.ToolManifestTier(t.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(t.Name()) == tools.ManifestLazy {
 			lazyName = t.Name()
 			break
 		}
@@ -302,60 +335,69 @@ func TestCompressedToolDefs_InfraAlwaysPresent(t *testing.T) {
 	assert.True(t, defNames["ToolSearch"], "`ToolSearch` (infra) must always be in compressed defs")
 }
 
-// TestCompressedToolDefs_LegacyPath proves backward compat of the uncompressed
-// path and that the manifest note is absent on the legacy (Compressed=false) path.
+// TestToolDefs_EveryToolFull_SendsEveryAllowedToolAndListsNothing is the S-44 /
+// Dataset D7 row 9 shape. An install whose old "Load tools on demand" switch was
+// off converts to every static tool stored Full (ST-Q4 B). Its normal request
+// then carries the definition of every tool the agent may use, ToolSearch
+// included (D7 row 16, the one named difference), and the "More tools" block
+// lists nothing ("the tool tabs show no note" — the levels are the only control).
 //
-// Strengthened assertions (reviewer finding):
-//  1. The legacy defs contain EXACTLY the policy-filtered tool names (set equality).
-//  2. buildToolManifestNote is the compressed-path helper — calling it with an
-//     uncompressed loop still returns a string (it doesn't know about cfg.Compressed),
-//     but the runTurn injection site only calls it when cfg.Tools.Manifest.Compressed
-//     is true. Assert cfg.Compressed==false on the uncompressed loop to document the
-//     guard.
-func TestCompressedToolDefs_LegacyPath(t *testing.T) {
-	cfgOn := newCompressedCfg(t)
-	cfgOff := newUncompressedCfg(t)
+// Renamed from TestCompressedToolDefs_LegacyPath: the switch and its legacy
+// path are gone (C-6); the rule it protected survives as stored levels. The old
+// test compared ToolsToProviderDefs against the filtered set, which never
+// touched the loop; this one asks the production builder.
+func TestToolDefs_EveryToolFull_SendsEveryAllowedToolAndListsNothing(t *testing.T) {
+	alFull := mustNewAgentLoop(t, newEveryToolFullCfg(t), bus.NewMessageBus(), &mockProvider{})
+	defer alFull.Close()
+	alFresh := mustNewAgentLoop(t, newCompressedCfg(t), bus.NewMessageBus(), &mockProvider{})
+	defer alFresh.Close()
 
-	alOn := mustNewAgentLoop(t, cfgOn, bus.NewMessageBus(), &mockProvider{})
-	defer alOn.Close()
-	alOff := mustNewAgentLoop(t, cfgOff, bus.NewMessageBus(), &mockProvider{})
-	defer alOff.Close()
-
-	jimOn, ok := alOn.registry.GetAgent("jim")
+	jimFull, ok := alFull.registry.GetAgent("jim")
 	require.True(t, ok)
-	jimOff, ok := alOff.registry.GetAgent("jim")
+	jimFresh, ok := alFresh.registry.GetAgent("jim")
 	require.True(t, ok)
 
-	allOn := jimOn.Tools.GetAll()
-	pfOn, _ := tools.FilterToolsByPolicy(allOn, jimOn.AgentType, jimOn.LoadToolPolicy())
+	pfFull, _ := tools.FilterToolsByPolicy(jimFull.Tools.GetAll(), jimFull.AgentType, jimFull.LoadToolPolicy())
+	pfFresh, _ := tools.FilterToolsByPolicy(jimFresh.Tools.GetAll(), jimFresh.AgentType, jimFresh.LoadToolPolicy())
 
-	allOff := jimOff.Tools.GetAll()
-	pfOff, _ := tools.FilterToolsByPolicy(allOff, jimOff.AgentType, jimOff.LoadToolPolicy())
-
-	// Legacy path: defs names must equal the policy-filtered tool names exactly
-	// (set equality, not just length).
-	legacyDefs := tools.ToolsToProviderDefs(pfOff)
-	legacyNames := make(map[string]bool, len(legacyDefs))
-	for _, d := range legacyDefs {
-		legacyNames[d.Function.Name] = true
+	// Fixture guards: the levels really are stored, and every tool Jim may use
+	// has one (a registered tool outside the static catalog would read as
+	// Hidden on a leveled surface and fail the equality below for a reason that
+	// is about this fixture, not about the builder).
+	surface := alFull.readTurnToolSurface()
+	require.True(t, surface.Leveled(), "fixture: the every-Full config must store levels")
+	for _, tl := range pfFull {
+		require.Equal(t, config.VisibilityFull, surface.LevelOf(tl.Name()),
+			"fixture: %q must read Full on the every-Full surface", tl.Name())
 	}
-	pfOffNames := make(map[string]bool, len(pfOff))
-	for _, tool := range pfOff {
-		pfOffNames[tool.Name()] = true
+
+	tsFull := leveledTurnState(alFull, jimFull, "sess-every-full")
+	defsFull := mustBuildCompressedToolDefs(t, alFull, tsFull, pfFull)
+	gotNames := make([]string, 0, len(defsFull))
+	for _, d := range defsFull {
+		gotNames = append(gotNames, d.Function.Name)
 	}
-	assert.Equal(t, pfOffNames, legacyNames,
-		"uncompressed: legacy def names must equal policy-filtered tool names exactly")
+	wantNames := make([]string, 0, len(pfFull))
+	for _, tl := range pfFull {
+		wantNames = append(wantNames, tl.Name())
+	}
+	sort.Strings(gotNames)
+	sort.Strings(wantNames)
+	assert.Equal(t, wantNames, gotNames,
+		"every static tool Full: the request must carry the definition of exactly the tools the agent may use")
+	assert.Contains(t, gotNames, "ToolSearch",
+		"S-44: the normal request of an install that had the switch off now offers ToolSearch (C-6, D7 row 16)")
+	assert.Empty(t, alFull.buildToolManifestNote(tsFull, pfFull),
+		"every static tool Full: nothing is left to list, so no \"More tools\" block is written")
 
-	// Compressed=false guard: the uncompressed config must have Compressed==false
-	// so the injection site (cfg.Tools.Manifest.Compressed) correctly skips the note.
-	assert.False(t, cfgOff.Tools.Manifest.Compressed,
-		"uncompressed config must have Compressed==false so manifest note is not injected")
-
-	// Compressed path must be strictly smaller.
-	ts := fakeTurnState(jimOn, "sess-compare")
-	compressedDefs := mustBuildCompressedToolDefs(t, alOn, ts, pfOn)
-	assert.Less(t, len(compressedDefs), len(pfOn),
-		"compressed defs must be a strict subset of all policy-filtered tools (token win)")
+	// Control: the fresh-install levels send strictly fewer definitions (the
+	// token win), so the equality above is not what an unfiltered builder does.
+	tsFresh := fakeTurnState(jimFresh, "sess-compare")
+	defsFresh := mustBuildCompressedToolDefs(t, alFresh, tsFresh, pfFresh)
+	assert.Less(t, len(defsFresh), len(pfFresh),
+		"fresh-install levels must send fewer definitions than every-Full (token win)")
+	assert.Less(t, len(defsFresh), len(defsFull),
+		"fresh-install levels must send fewer definitions than the every-Full conversion")
 }
 
 // TestCompressedToolDefs_TokenWin proves the compressed defs are materially
@@ -408,13 +450,23 @@ func TestBuildToolManifestNote_ContainsLazyTools(t *testing.T) {
 	// Must contain at least one lazy tool entry.
 	require.NotEmpty(t, note, "manifest note must be non-empty for worker with unloaded lazy tools")
 
-	// Full-tier tools must NOT appear as manifest entries.
-	for _, name := range tools.FullManifestToolNames() {
+	// Full-level tools must NOT appear as manifest entries (D2 row 1: a Full
+	// tool is a definition in the tool list, not a line in the block). The
+	// fixed list of 36 names is deleted (C-15), so the full set is read from the
+	// worker's own tools at their fresh-install levels.
+	fullChecked := 0
+	for _, tl := range policyFiltered {
+		if freshSurface.LevelOf(tl.Name()) != config.VisibilityFull {
+			continue
+		}
+		fullChecked++
 		// The manifest header prose mentions 'names' and 'query' but not individual
 		// tool names, so we only check for the bullet-entry format "  - <name>".
-		assert.NotContains(t, note, "  - "+name,
-			"full-tier tool %q must not appear as a manifest entry", name)
+		assert.NotContains(t, note, "  - "+tl.Name(),
+			"full-level tool %q must not appear as a manifest entry", tl.Name())
 	}
+	require.Greater(t, fullChecked, 0,
+		"fixture: the worker must hold at least one Full-level tool, or the loop above proves nothing")
 }
 
 // TestBuildToolManifestNote_LoadedToolsExcluded proves that a tool that was
@@ -573,35 +625,43 @@ func TestBudgetEstimatesAgreeWithLoadedState_ADR071D3BugFix(t *testing.T) {
 		beforeSurface, afterSurface)
 }
 
-// TestBuildToolManifestNote_EmptyWhenAllLoaded proves an empty note is returned
-// when all lazy tools for a simple agent have been loaded.
+// TestBuildToolManifestNote_EmptyWhenAllLoaded proves the "More tools" block is
+// empty once every tool it would list has been loaded for the session (D2: a
+// listed tool becomes a definition in the tool list after a ToolSearch load, so
+// the line is not repeated).
+//
+// The subject agent is General Purpose, not Mia as before: the fresh-install
+// levels list exactly one tool, serve_web (D7 row 18), and only General Purpose
+// is seeded allowed it. Mia's block is empty before any load, so the Mia form of
+// this test could not fail; the control below shows the worker's block is
+// non-empty first. The old precondition skip is a loud failure now.
 func TestBuildToolManifestNote_EmptyWhenAllLoaded(t *testing.T) {
-	cfg := newCompressedCfg(t)
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	defer al.Close()
+	al := newCompressedLoopWithServeWeb(t)
 
-	// Use Mia — she has a small deny-by-default allow-list, so few lazy tools.
-	miaAgent, ok := al.registry.GetAgent("mia")
-	require.True(t, ok)
+	workerAgent, ok := al.registry.GetAgent("worker")
+	require.True(t, ok, "worker (General Purpose) must be in the seeded roster")
 
-	allTools := miaAgent.Tools.GetAll()
-	policyFiltered, _ := tools.FilterToolsByPolicy(allTools, miaAgent.AgentType, miaAgent.LoadToolPolicy())
+	allTools := workerAgent.Tools.GetAll()
+	policyFiltered, _ := tools.FilterToolsByPolicy(allTools, workerAgent.AgentType, workerAgent.LoadToolPolicy())
 
-	// Collect all lazy names for Mia.
 	sessionID := "sess-all-loaded"
+
+	// Control: before any load the worker's block lists serve_web.
+	before := al.buildToolManifestNote(fakeTurnState(workerAgent, sessionID), policyFiltered)
+	require.Contains(t, before, "  - serve_web — ",
+		"control: the worker's block must list serve_web before anything is loaded")
+
+	// Load every lazy tool the worker may use.
 	var lazyNames []string
-	for _, t := range policyFiltered {
-		if tools.ToolManifestTier(t.Name()) == tools.ManifestLazy {
-			lazyNames = append(lazyNames, t.Name())
+	for _, tl := range policyFiltered {
+		if freshSurface.TierOf(tl.Name()) == tools.ManifestLazy {
+			lazyNames = append(lazyNames, tl.Name())
 		}
 	}
-	if len(lazyNames) == 0 {
-		t.Skip("Mia has no lazy tools — skip")
-	}
-	al.markToolsLoaded(bucketFor(miaAgent, sessionID), lazyNames)
+	require.NotEmpty(t, lazyNames, "fixture: the worker must hold lazy tools to load")
+	al.markToolsLoaded(bucketFor(workerAgent, sessionID), lazyNames)
 
-	ts := fakeTurnState(miaAgent, sessionID)
-	note := al.buildToolManifestNote(ts, policyFiltered)
+	note := al.buildToolManifestNote(fakeTurnState(workerAgent, sessionID), policyFiltered)
 	assert.Empty(t, note, "manifest note must be empty when all lazy tools are loaded")
 }
 
@@ -657,7 +717,7 @@ func TestReachabilityInvariant_AllCoreAgents(t *testing.T) {
 			// and ≥1 lazy-tier tool so both branches of the switch below fire.
 			var fullCount, lazyCount int
 			for _, tool := range policyFiltered {
-				switch tools.ToolManifestTier(tool.Name()) {
+				switch freshSurface.TierOf(tool.Name()) {
 				case tools.ManifestFull:
 					fullCount++
 				case tools.ManifestLazy:
@@ -681,23 +741,28 @@ func TestReachabilityInvariant_AllCoreAgents(t *testing.T) {
 
 			for _, tool := range policyFiltered {
 				name := tool.Name()
-				tier := tools.ToolManifestTier(name)
+				tier := freshSurface.TierOf(name)
 				switch tier {
 				case tools.ManifestFull, tools.ManifestInfra:
 					// Must be in defs.
 					assert.True(t, defNames[name],
 						"agent %q: full/infra tool %q must be in compressed defs", agentID, name)
 				case tools.ManifestLazy:
-					// ADR-071 D3: a lazy tool's reachability channel now
-					// depends on its visibility. The entry format is
-					// "  - <name>".
-					switch tools.ToolManifestVisibility(name) {
-					case tools.ManifestPreviewed:
+					// D2: a lazy tool's reachability channel depends on its
+					// level. A listed level shows a line "  - <name>" (with its
+					// short description at name_and_description, the bare name
+					// at name_only); a hidden tool shows nothing and is
+					// reachable only through ToolSearch.
+					switch freshSurface.LevelOf(name) {
+					case config.VisibilityNameAndDescription, config.VisibilityNameOnly:
 						assert.Contains(t, note, "  - "+name,
-							"agent %q: previewed lazy tool %q must appear in manifest note", agentID, name)
-					case tools.ManifestSearchOnly:
+							"agent %q: listed lazy tool %q must appear in manifest note", agentID, name)
+					case config.VisibilityHidden:
 						assert.NotContains(t, note, "  - "+name,
-							"agent %q: search-only lazy tool %q must NOT appear in manifest note (ADR-071 D3) — it is reachable only via ToolSearch", agentID, name)
+							"agent %q: hidden lazy tool %q must NOT appear in manifest note (D2 row 5) — it is reachable only via ToolSearch", agentID, name)
+					default:
+						t.Errorf("agent %q: lazy tool %q has level %q, want hidden, name_only or name_and_description",
+							agentID, name, freshSurface.LevelOf(name))
 					}
 				}
 			}
@@ -747,7 +812,7 @@ func TestCanLoad_LazyAllowedTool(t *testing.T) {
 
 	// find_skills is in Omnipus's supporting set (§6.5) and is a lazy tool. It is registered
 	// by registerSharedTools (no sysagent deps needed).
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("find_skills"),
+	require.Equal(t, tools.ManifestLazy, freshSurface.TierOf("find_skills"),
 		"find_skills must be a lazy tool for this test to be meaningful")
 
 	// Verify find_skills is actually registered for Omnipus.
@@ -785,7 +850,7 @@ func TestCanLoad_FullTierNotLoadable(t *testing.T) {
 	require.True(t, ok)
 
 	// send_message is full-tier and allowed for Jim.
-	require.Equal(t, tools.ManifestFull, tools.ToolManifestTier("send_message"),
+	require.Equal(t, tools.ManifestFull, freshSurface.TierOf("send_message"),
 		"send_message must be a full-tier tool")
 
 	ctx := tools.WithAgentID(context.Background(), "jim")
@@ -832,7 +897,7 @@ func TestCanLoad_PolicyDeniedToolRejected(t *testing.T) {
 
 	var deniedLazyName string
 	for _, tool := range allTools {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy && !allowed[tool.Name()] {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy && !allowed[tool.Name()] {
 			deniedLazyName = tool.Name()
 			break
 		}
@@ -884,7 +949,7 @@ func TestSessionID_NoTranscript_LoadedToolsVisible(t *testing.T) {
 	// Find a lazy tool in Jim's policy-filtered set.
 	var lazyName string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyName = tool.Name()
 			break
 		}
@@ -997,14 +1062,16 @@ func TestMarkLoaded_UnregisteredNameRejected(t *testing.T) {
 
 // ─── Search-tool registration (Gap 2) ──────────────────────────────────────
 
-// TestSearchToolsRegistered_CompressedMode proves that with Compressed=true and
-// MCP discovery OFF, the unified `tools` infra tool is registered in each
-// agent's Tools registry (replaces old search_tools_bm25 / search_tools_regex
-// / ToolSearch trio after the tools-tool unification).
-func TestSearchToolsRegistered_CompressedMode(t *testing.T) {
+// TestSearchToolsRegistered_FreshInstallLevels proves that with no levels
+// stored (the fresh-install levels) and MCP discovery OFF, the unified `tools`
+// infra tool is registered in each agent's Tools registry (replaces old
+// search_tools_bm25 / search_tools_regex / ToolSearch trio after the tools-tool
+// unification). Renamed from TestSearchToolsRegistered_CompressedMode: the
+// compression switch is gone (C-6).
+func TestSearchToolsRegistered_FreshInstallLevels(t *testing.T) {
 	cfg := newCompressedCfg(t)
 	// Ensure MCP discovery is off (the default in test configs) so we verify
-	// the Compressed=true path specifically (not the MCP discovery union path).
+	// the fresh-install-levels path specifically (not the MCP discovery union path).
 	cfg.Tools.MCP.Discovery.Enabled = false
 
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
@@ -1024,7 +1091,7 @@ func TestSearchToolsRegistered_CompressedMode(t *testing.T) {
 
 		_, hasTools := agentInst.Tools.Get("ToolSearch")
 		assert.True(t, hasTools,
-			"agent %q (type %s): unified `ToolSearch` infra tool must be registered when Compressed=true",
+			"agent %q (type %s): unified `ToolSearch` infra tool must be registered with the fresh-install levels",
 			agentID, agentInst.AgentType)
 
 		// Old names must NOT be registered (they are now collapsed into `ToolSearch`).
@@ -1153,7 +1220,7 @@ func TestLoadToCallableRoundTrip(t *testing.T) {
 	// Find a lazy tool for Jim.
 	var lazyName string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyName = tool.Name()
 			break
 		}
@@ -1378,7 +1445,7 @@ func TestTokenWin_ByteSizeMaterially(t *testing.T) {
 	// Collect all lazy tools for Jim in a stable order.
 	var lazyNames []string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyNames = append(lazyNames, tool.Name())
 		}
 	}
@@ -1451,7 +1518,7 @@ func TestTokenWin_LoadingAllLazyReachesFullSize(t *testing.T) {
 	// Collect all lazy names.
 	var lazyNames []string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyNames = append(lazyNames, tool.Name())
 		}
 	}
@@ -1503,7 +1570,7 @@ func TestSearchThenLoad_Reachability(t *testing.T) {
 	// policy-filtered set as the search target).
 	var lazyName string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyName = tool.Name()
 			break
 		}
@@ -1650,7 +1717,7 @@ func TestVisibility_SearchOnlyToolFoundByDescriptionBecomesUsable(t *testing.T) 
 		"exactly the tools the result says were loaded must become callable; result said %v, manifest gained %v", loadedSorted, newlyCallable)
 
 	for _, promoted := range newlyCallable {
-		assert.Equal(t, tools.ManifestLazy, tools.ToolManifestTier(promoted),
+		assert.Equal(t, tools.ManifestLazy, freshSurface.TierOf(promoted),
 			"the auto-loaded tool %q must have been ManifestLazy before promotion (that is the whole point of the discovery path)", promoted)
 	}
 }
@@ -1679,7 +1746,7 @@ func TestManifestDeterminism_LoadSameToolTwice(t *testing.T) {
 	// Find a lazy tool for Jim.
 	var lazyName string
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			lazyName = tool.Name()
 			break
 		}
@@ -1741,7 +1808,7 @@ func TestManifestDeterminism_LoadChurn(t *testing.T) {
 	// Load the first lazy tool to give the session some state.
 	sessionID := "sess-churn"
 	for _, tool := range policyFiltered {
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestLazy {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestLazy {
 			al.markToolsLoaded(bucketFor(jimAgent, sessionID), []string{tool.Name()})
 			break
 		}
@@ -1839,7 +1906,7 @@ func TestCanLoad_HiddenMCPTool_AllowDefaultAgent(t *testing.T) {
 //     permitted tool in the 37-name global set has its full callable
 //     definition in context from the first ordinary request and does not
 //     require ToolSearch. This rewrite pins the promotion:
-//     1. ToolManifestTier("get_workspace") == ManifestFull.
+//     1. The fresh-install tier of get_workspace is ManifestFull (stored level Full).
 //     2. On turn 1, with no prior markToolsLoaded call, get_workspace IS in
 //     buildCompressedToolDefs for Omnipus (whose seeded policy allows it).
 //     3. It has NO manifest-note presence (the full tier has none).
@@ -1850,19 +1917,19 @@ func TestCanLoad_HiddenMCPTool_AllowDefaultAgent(t *testing.T) {
 //     (Main) now holds get_workspace allow, so the boundary probe moved
 //     from get_workspace to bash, the one per-agent carve-out the table
 //     kept (jim bash deny survives, pkg/coreagent/seed.go) and itself an
-//     ADR-090 §5.4 upfront name (pkg/tools/manifest.go
-//     fullManifestToolNames).
+//     ADR-090 §5.4 upfront name (Dataset D7 row 18: one of the 36 Full tools).
 //
-// Traces to: ADR-090 §5.4; pkg/tools/manifest.go fullManifestToolNames;
+// Traces to: ADR-090 §5.4; Dataset D7 row 18 (the 36 upfront names are stored Full);
 // superseding the ADR-071 D3 §4.1 pin this function previously held.
 func TestGetWorkspace_UpfrontFullTier_ADR090(t *testing.T) {
-	// Precondition: the classification is the single source of truth. If this
-	// assertion fails, get_workspace was removed from fullManifestToolNames in
-	// pkg/tools/manifest.go — i.e. the ADR-090 upfront set regressed.
-	require.Equal(t, tools.ManifestFull, tools.ToolManifestTier("get_workspace"),
-		"ToolManifestTier(\"get_workspace\") must be ManifestFull. If this assertion "+
-			"breaks, get_workspace was removed from fullManifestToolNames in pkg/tools/manifest.go "+
-			"(ADR-090 §5.4 global upfront set regression).")
+	// Precondition: the starting level is the single source of truth. If this
+	// assertion fails, get_workspace is no longer one of the 36 tools a fresh
+	// install starts at Full (Dataset D7 row 18) — i.e. the ADR-090 upfront set
+	// regressed.
+	require.Equal(t, tools.ManifestFull, freshSurface.TierOf("get_workspace"),
+		"get_workspace must start at the Full level (tier ManifestFull). If this assertion "+
+			"breaks, get_workspace left the 36 upfront tools of the fresh-install levels "+
+			"(ADR-090 §5.4 global upfront set; Dataset D7 row 18).")
 
 	cfg := newCompressedCfg(t)
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
@@ -1925,7 +1992,7 @@ func TestGetWorkspace_UpfrontFullTier_ADR090(t *testing.T) {
 	// (Main) now holds get_workspace allow and the probe moved to bash —
 	// the one per-agent carve-out the table kept (Jim's bash deny survives
 	// the seed, pkg/coreagent/seed.go), itself an ADR-090 §5.4 upfront name
-	// (pkg/tools/manifest.go fullManifestToolNames) and registered for
+	// (Dataset D7 row 18, stored Full) and registered for
 	// every agent (pkg/agent/loop_wire.go wireExecToolDepsOn).
 	jimAgent, ok := al.registry.GetAgent("jim")
 	require.True(t, ok, "jim must be in registry")
@@ -1983,21 +2050,21 @@ func (f *fakeGetWorkspaceTool) Execute(_ context.Context, _ map[string]any) *too
 // ManifestFull, directly callable from the first ordinary request without
 // ToolSearch, subject to each agent's policy. This rewrite pins the ADR-090
 // contract:
-//  1. ToolManifestTier is ManifestFull for all three.
+//  1. The fresh-install tier is ManifestFull (stored level Full) for all three.
 //  2. On turn 1 (no markToolsLoaded) all three appear in
 //     buildCompressedToolDefs for both Jim and Mia.
 //  3. None of the three has manifest-note presence (the full tier has none).
 //  4. Two DIFFERENT agents (different policies and registries) prove the
 //     assertion is not hardcoded.
 //
-// Traces to: ADR-090 §5.4 Work tracking row; pkg/tools/manifest.go
-// fullManifestToolNames; superseding the ADR-071 D3 §4.1/§4.2 split pin.
+// Traces to: ADR-090 §5.4 Work tracking row; Dataset D7 row 18;
+// superseding the ADR-071 D3 §4.1/§4.2 split pin.
 func TestPromotedTaskTools_CallableOnTurn1_NoLoad(t *testing.T) {
 	// Precondition: the ADR-090 upfront classification, fails fast if reverted.
 	for _, name := range []string{"create_task", "list_tasks", "update_task"} {
-		require.Equal(t, tools.ManifestFull, tools.ToolManifestTier(name),
-			"ADR-090 §5.4 REGRESSION: ToolManifestTier(%q) must be ManifestFull — "+
-				"the Work tracking row of the global upfront set names it verbatim.", name)
+		require.Equal(t, tools.ManifestFull, freshSurface.TierOf(name),
+			"ADR-090 §5.4 REGRESSION: %q must start at the Full level — "+
+				"the Work tracking row of the global upfront set names it verbatim (Dataset D7 row 18).", name)
 	}
 
 	cfg := newCompressedCfg(t)
@@ -2075,7 +2142,7 @@ func TestPromotedTaskTools_CallableOnTurn1_NoLoad(t *testing.T) {
 // it proves the upfront/search-only/previewed assertions are NOT vacuous.
 // Under ADR-090 §5.4 the full tier IS the upfront 36 (+ToolSearch infra), so
 // the meaningful negative control is a genuinely SEARCH-ONLY tool:
-// find_skills (ManifestLazy AND ManifestSearchOnly, in Mia's ADR-090 seeded
+// find_skills (ManifestLazy and stored Hidden, in Mia's ADR-090 seeded
 // allow set) must NOT appear in defs on turn 1 without a load call, and must
 // NOT appear in the manifest note either. The previewed positive control is
 // serve_web for General Purpose (the one previewed name, seeded allowed only
@@ -2088,17 +2155,17 @@ func TestPromotedTaskTools_CallableOnTurn1_NoLoad(t *testing.T) {
 //
 // Traces to: ADR-090 §5.4; QA anti-shortcut: differentiation test.
 func TestPromotedTaskTools_DifferentiationCheck(t *testing.T) {
-	// find_skills is ManifestLazy AND ManifestSearchOnly (Tier 3) and in Mia's
+	// find_skills starts Hidden (lazy and listed nowhere) and is in Mia's
 	// ADR-090 allow-list — it is the search-only control for both properties.
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("find_skills"),
+	require.Equal(t, tools.ManifestLazy, freshSurface.TierOf("find_skills"),
 		"find_skills must be ManifestLazy for this differentiation test to be valid")
-	require.Equal(t, tools.ManifestSearchOnly, tools.ToolManifestVisibility("find_skills"),
-		"find_skills must be ManifestSearchOnly (Tier 3) for this differentiation test to be valid")
-	// serve_web is the single previewed (Tier 2) name under ADR-090 §5.4.
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("serve_web"),
+	require.Equal(t, config.VisibilityHidden, freshSurface.LevelOf("find_skills"),
+		"find_skills must start Hidden (search-only) for this differentiation test to be valid (D7 row 18)")
+	// serve_web is the single listed name under D7 row 18 (name_and_description).
+	require.Equal(t, tools.ManifestLazy, freshSurface.TierOf("serve_web"),
 		"serve_web must be ManifestLazy for this differentiation test to be valid")
-	require.Equal(t, tools.ManifestPreviewed, tools.ToolManifestVisibility("serve_web"),
-		"serve_web must be ManifestPreviewed (Tier 2) for this differentiation test to be valid")
+	require.Equal(t, config.VisibilityNameAndDescription, freshSurface.LevelOf("serve_web"),
+		"serve_web must start at name_and_description (listed) for this differentiation test to be valid (D7 row 18)")
 
 	al := newCompressedLoopWithServeWeb(t)
 
@@ -2148,8 +2215,8 @@ func TestPromotedTaskTools_DifferentiationCheck(t *testing.T) {
 	// empty; the within-agent previewed positive is asserted below on worker).
 	assert.NotContains(t, note, "  - find_skills",
 		"DIFFERENTIATION: find_skills (search-only lazy) must NOT appear in the manifest note. "+
-			"If this assertion fails, the ManifestSearchOnly filter in BuildCompressedManifest is not "+
-			"actually filtering anything, and every lazy tool renders a preview line regardless of ADR-071 D3.")
+			"If this assertion fails, the level filter in ToolSurface.BuildManifest is not "+
+			"actually filtering anything, and every lazy tool renders a listing line whatever its level (D2 row 5).")
 
 	// Within-agent previewed positive: General Purpose holds the one previewed
 	// name (serve_web, seeded allowed) plus a search-only one (environment_setup,
@@ -2185,152 +2252,154 @@ func TestPromotedTaskTools_DifferentiationCheck(t *testing.T) {
 	}
 }
 
-// ─── Live-toggle regression: ToolSearch always registered ────────────────────
+// ─── ToolSearch is registered whatever the stored levels say ─────────────────
 
-// TestLoadToolRegistered_UncompressedBoot proves that ToolSearch is registered
-// in every agent's Tools registry even when the loop is booted with
-// cfg.Tools.Manifest.Compressed=false.
+// TestToolSearchRegistered_WhateverLevelsAreStored proves ToolSearch is
+// registered in every agent's Tools registry however the config stores its
+// levels at boot: none stored (fresh install), every static tool Full (an
+// install whose old loading switch was off, D7 row 9) and every static tool
+// Hidden. ToolSearch is locked Full (C-6, D7 row 16), so a level change must
+// never leave an agent without the one tool that finds the hidden ones.
 //
-// Before the fix: the registration was gated on Compressed=true at boot. A
-// gateway booting with compressed=false would never register ToolSearch. After a
-// live tools_on_demand PUT (false→true), the per-turn code paths would call
-// Get("ToolSearch") expecting it to be present — and silently get !ok, causing
-// every lazy tool to become unreachable with no error or log.
-//
-// After the fix: registration is unconditional. This test asserts the invariant
-// for the same agents TestSearchToolsRegistered_CompressedMode covers, but for
-// the Compressed=false boot path.
-func TestLoadToolRegistered_UncompressedBoot(t *testing.T) {
-	cfg := newUncompressedCfg(t)
-	// Confirm the config is uncompressed so this test is meaningful.
-	require.False(t, cfg.Tools.Manifest.Compressed,
-		"test precondition: cfg.Tools.Manifest.Compressed must be false")
+// Replaces TestLoadToolRegistered_UncompressedBoot: its subject, the old
+// Compressed=false boot and the live false→true toggle, no longer exists
+// (C-6, ST-Q4 B). The invariant it protected — registration does not depend on
+// how tools are listed — is asked of every stored shape instead of one.
+func TestToolSearchRegistered_WhateverLevelsAreStored(t *testing.T) {
+	everyHidden := func(t *testing.T) *config.Config {
+		cfg := newCompressedCfg(t)
+		cfg.Sandbox.ToolVisibility = make(map[string]string)
+		for _, name := range coreagent.AllStaticToolNames() {
+			cfg.Sandbox.ToolVisibility[name] = config.VisibilityHidden
+		}
+		return cfg
+	}
+	cases := []struct {
+		name string
+		cfg  func(t *testing.T) *config.Config
+	}{
+		{"no levels stored", newCompressedCfg},
+		{"every static tool Full", newEveryToolFullCfg},
+		{"every static tool Hidden", everyHidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			al := mustNewAgentLoop(t, tc.cfg(t), bus.NewMessageBus(), &mockProvider{})
+			defer al.Close()
 
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
-	defer al.Close()
+			ids := al.registry.ListAgentIDs()
+			require.NotEmpty(t, ids)
+			for _, agentID := range ids {
+				agentInst, ok := al.registry.GetAgent(agentID)
+				require.True(t, ok, "agent %q must be in registry", agentID)
 
-	ids := al.registry.ListAgentIDs()
-	require.NotEmpty(t, ids)
-	for _, agentID := range ids {
-		agentInst, ok := al.registry.GetAgent(agentID)
-		require.True(t, ok, "agent %q must be in registry", agentID)
-
-		_, hasLoadTool := agentInst.Tools.Get("ToolSearch")
-		assert.True(t, hasLoadTool,
-			"agent %q: ToolSearch must be registered even when Compressed=false at boot "+
-				"(live tools_on_demand toggle must not break the registry)", agentID)
+				_, hasLoadTool := agentInst.Tools.Get("ToolSearch")
+				assert.True(t, hasLoadTool,
+					"agent %q: ToolSearch must be registered whatever levels are stored (it is locked Full)", agentID)
+			}
+		})
 	}
 }
 
-// TestLoadTool_LiveToggle_CompressedDefsWork is the runtime-reachability test
-// required by the reviewer. It proves the critical scenario:
-//   - The loop boots with Compressed=false (ToolSearch was NOT registered before
-//     the fix; IS registered after the fix).
-//   - A live tools_on_demand false→true toggle occurs (Compressed is flipped in
-//     SwapConfig, not by re-running registration).
-//   - After the toggle, Get("ToolSearch") succeeds for a deny-default agent (Omnipus).
-//   - buildCompressedToolDefs for Omnipus includes ToolSearch in its defs.
-//   - A lazy tool is reachable for Omnipus: it appears in the manifest note and can
-//     be loaded via ToolSearch.Execute.
+// TestToolSearch_LoadsADemotedTool_AfterALiveLevelChange is the
+// runtime-reachability test for a live level change (C-15, S-92, Dataset D11
+// rows 2 and 3). The loop boots with every static tool Full. While it runs, the
+// person sets find_skills to Hidden. From the next NEW chat on:
+//   - find_skills is no longer a definition in the tool list and is not listed;
+//   - ToolSearch is still offered (locked Full), also to deny-default Omnipus;
+//   - ToolSearch loads find_skills for Omnipus, whose policy allows it, and the
+//     definition is then in that chat's tool list.
 //
-// The toggle is simulated by calling buildCompressedToolDefs with a modified
-// config snapshot (Compressed=true) on a loop that was booted with Compressed=false,
-// which is exactly the condition the live PUT creates.
-func TestLoadTool_LiveToggle_CompressedDefsWork(t *testing.T) {
-	// Boot with Compressed=false — the critical precondition.
-	cfg := newUncompressedCfg(t)
-	require.False(t, cfg.Tools.Manifest.Compressed)
-
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+// Replaces TestLoadTool_LiveToggle_CompressedDefsWork, whose false→true
+// "Load tools on demand" toggle is gone (C-6); a level change is the live
+// change now. Whether a chat that was already sent the Full definition keeps it
+// after the demotion is not stated for an unloaded tool (D11 row 1 covers a
+// loaded one), so this test uses a new chat and asserts nothing about the old one.
+func TestToolSearch_LoadsADemotedTool_AfterALiveLevelChange(t *testing.T) {
+	al := mustNewAgentLoop(t, newEveryToolFullCfg(t), bus.NewMessageBus(), &mockProvider{})
 	defer al.Close()
 
-	// Deny-default agent: Omnipus. It is the hardest case — ToolSearch is not in its
-	// explicit allow-list, so FilterToolsByPolicy denies it; only the infra
-	// force-include in buildCompressedToolDefs makes it reachable.
 	omnipusAgent, ok := al.registry.GetAgent("omnipus")
 	require.True(t, ok, "omnipus must be in registry")
-
-	// ASSERTION 1: After an uncompressed boot, ToolSearch IS registered (the fix).
-	// Before the fix this would return !ok, making every lazy tool unreachable
-	// after a live toggle.
-	_, registeredAfterUncompressedBoot := omnipusAgent.Tools.Get("ToolSearch")
-	require.True(t, registeredAfterUncompressedBoot,
-		"ToolSearch must be registered for omnipus even after Compressed=false boot "+
-			"(the fix: unconditional registration)")
-
-	// Simulate the live toggle: Compressed is now true (PUT tools_on_demand:true
-	// called SwapConfig). The per-turn code in runTurn will call
-	// buildCompressedToolDefs with the updated cfg. We simulate that here.
-	allTools := omnipusAgent.Tools.GetAll()
-	policyFiltered, policyMap := tools.FilterToolsByPolicy(allTools, omnipusAgent.AgentType, omnipusAgent.LoadToolPolicy())
-
-	// Force infra into execution snapshot (mirrors the runTurn path).
-	policyFiltered = ensureInfraToolsExecutable(omnipusAgent.Tools, policyFiltered, policyMap)
-
-	// ASSERTION 2: ToolSearch is now in the execution policy snapshot as "allow".
-	require.Equal(t, "allow", policyMap["ToolSearch"],
-		"after live toggle: ToolSearch must be allow in Omnipus's exec policy snapshot")
-
-	// ASSERTION 3: buildCompressedToolDefs includes ToolSearch in the sent defs.
-	ts := fakeTurnState(omnipusAgent, "sess-live-toggle-omnipus")
-	defs := mustBuildCompressedToolDefs(t, al, ts, policyFiltered)
-	defNames := make(map[string]bool, len(defs))
-	for _, d := range defs {
-		defNames[d.Function.Name] = true
-	}
-	assert.True(t, defNames["ToolSearch"],
-		"after live toggle: ToolSearch must be in compressed defs for deny-default agent omnipus")
-
-	// ASSERTION 4: A lazy tool is reachable for Omnipus (find_skills is in its supporting set
-	// and is ManifestLazy). Without the fix the entire lazy tier becomes unreachable
-	// because ToolSearch.Execute would not exist. With the fix it works.
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("find_skills"),
-		"find_skills must be ManifestLazy for this assertion to be meaningful")
 	_, findSkillsReg := omnipusAgent.Tools.Get("find_skills")
 	require.True(t, findSkillsReg, "find_skills must be registered for omnipus")
 
+	allTools := omnipusAgent.Tools.GetAll()
+	policyFiltered, policyMap := tools.FilterToolsByPolicy(allTools, omnipusAgent.AgentType, omnipusAgent.LoadToolPolicy())
+	policyFiltered = ensureInfraToolsExecutable(omnipusAgent.Tools, policyFiltered, policyMap)
+	require.Equal(t, "allow", policyMap["ToolSearch"],
+		"ToolSearch must be allow in Omnipus's exec policy snapshot")
+	require.Contains(t, toolNameSet(policyFiltered), "find_skills",
+		"fixture: Omnipus's policy must allow find_skills (its supporting set)")
+
+	defNamesOf := func(sessionID string) map[string]bool {
+		ts := leveledTurnState(al, omnipusAgent, sessionID)
+		defs := mustBuildCompressedToolDefs(t, al, ts, policyFiltered)
+		names := make(map[string]bool, len(defs))
+		for _, d := range defs {
+			names[d.Function.Name] = true
+		}
+		return names
+	}
+
+	// Before: find_skills is Full, so a chat's first request carries it.
+	before := defNamesOf("sess-level-before")
+	require.True(t, before["find_skills"], "control: a Full tool is a definition in the tool list")
+	require.True(t, before["ToolSearch"], "control: ToolSearch is offered")
+
+	// The person demotes find_skills to Hidden; the change publishes through the
+	// same copy-and-swap the loop uses for every live config change.
+	require.NoError(t, al.MutateConfig(func(c *config.Config) error {
+		c.Sandbox.ToolVisibility["find_skills"] = config.VisibilityHidden
+		return nil
+	}))
+	require.Equal(t, config.VisibilityHidden, al.readTurnToolSurface().LevelOf("find_skills"),
+		"fixture: the demotion must be what the next turn reads")
+
+	// A new chat: not in the tool list, ToolSearch still there.
+	const newChat = "sess-level-after"
+	after := defNamesOf(newChat)
+	assert.False(t, after["find_skills"], "a Hidden tool is not a definition in a new chat's tool list (S-92)")
+	assert.True(t, after["ToolSearch"], "ToolSearch stays offered after a level change (locked Full)")
+	note := al.buildToolManifestNote(leveledTurnState(al, omnipusAgent, newChat), policyFiltered)
+	assert.NotContains(t, note, "find_skills", "a Hidden tool is not listed either (D2 row 5)")
+
+	// ToolSearch finds and loads it.
 	toolsToolRaw, ok := omnipusAgent.Tools.Get("ToolSearch")
-	require.True(t, ok, "ToolSearch must be Get-able for omnipus after uncompressed boot (the fix)")
+	require.True(t, ok, "ToolSearch must be Get-able for omnipus")
 	tt, ok := toolsToolRaw.(*tools.ToolsTool)
 	require.True(t, ok, "ToolSearch must be *tools.ToolsTool")
-
 	ctx := tools.WithAgentID(context.Background(), "omnipus")
-	ctx = tools.WithTranscriptSessionID(ctx, "sess-live-toggle-omnipus")
+	ctx = tools.WithTranscriptSessionID(ctx, newChat)
+	ctx = tools.WithSessionKey(ctx, newChat)
 	result := tt.Execute(ctx, map[string]any{"names": []any{"find_skills"}})
-	assert.False(t, result.IsError,
-		"after live toggle: find_skills must be loadable by omnipus via ToolSearch; got error: %s", result.ForLLM)
+	require.False(t, result.IsError,
+		"find_skills must be loadable by omnipus via ToolSearch once Hidden; got error: %s", result.ForLLM)
+	assert.Contains(t, result.ForLLM, "\"loaded\"", "the result must report the tool as loaded, not as already available")
+
+	loaded := defNamesOf(newChat)
+	assert.True(t, loaded["find_skills"], "after the ToolSearch load the definition is in the chat's tool list")
 }
 
-// TestLoadTool_UncompressedDefs_LoadToolNotSentToModel proves that in uncompressed
-// mode (Compressed=false), the ToolSearch infra tool does NOT appear in the provider
-// defs surfaced to the model — for ANY agent, regardless of whether its own seeded
-// policy data allows or denies it.
+// TestToolSearch_OfferedWhenEveryToolIsFull_S44 is the one named difference of
+// S-44 and Dataset D7 row 16: an install whose old "Load tools on demand" switch
+// was off never offered ToolSearch (the old request stripped the infrastructure
+// tools); once it is converted (every static tool Full) the normal request offers
+// it, for every kind of agent — including those whose own policy denies most
+// tools. It changes no permission: ToolSearch finds only what the agent may use.
 //
-// Post-unification (#438): ToolSearch resolves through the SAME global×agent
-// merge as every other static builtin tool (compositor.go's former
-// unconditional infra force-allow was a CLAUDE.md hard-constraint-6 violation
-// and has been removed). It is seeded "allow" as real, explicit data for
-// every agent (pkg/coreagent/core.go), so it IS present in policyFiltered for
-// every seeded agent below — not because of a bypass, but because that is its
-// real resolved policy. The observable behavior (ToolSearch never surfaced
-// when compression is off) is preserved by stripInfraToolDefs on the
-// non-compressed defs path in runTurn, independent of whatever policy value
-// ToolSearch actually resolved to.
-//
-// The test mirrors the real path (ToolsToProviderDefs(stripInfraToolDefs(...))).
-func TestLoadTool_UncompressedDefs_LoadToolNotSentToModel(t *testing.T) {
-	cfg := newUncompressedCfg(t)
-	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
+// Flips TestLoadTool_UncompressedDefs_LoadToolNotSentToModel, which pinned the
+// OLD behaviour (ToolSearch absent when uncompressed). The spec reverses that
+// on purpose (C-6, SC-003, DOC-014), so the old assertion would now be a
+// regression guard for the opposite of the requirement.
+func TestToolSearch_OfferedWhenEveryToolIsFull_S44(t *testing.T) {
+	al := mustNewAgentLoop(t, newEveryToolFullCfg(t), bus.NewMessageBus(), &mockProvider{})
 	defer al.Close()
 
 	// Every seeded agent (ADR-090 §2.0 roster) seeds ToolSearch "allow"
-	// explicitly — the discovery infrastructure floor is always available
-	// (ADR-090 §5.4: ToolSearch is in the global upfront set and cannot be
-	// denied) — so it resolves "allow" and is present in the filtered slice
-	// like any other allowed tool, regardless of what the agent's own role
-	// policy says about the rest of the catalog.
+	// explicitly, so it resolves "allow" and is in the filtered slice.
 	for _, agentID := range []string{"mia", "jim", "omnipus", "worker"} {
-		t.Run("deny-default/"+agentID, func(t *testing.T) {
+		t.Run(agentID, func(t *testing.T) {
 			agentInst, ok := al.registry.GetAgent(agentID)
 			require.True(t, ok)
 
@@ -2340,53 +2409,22 @@ func TestLoadTool_UncompressedDefs_LoadToolNotSentToModel(t *testing.T) {
 				agentInst.AgentType,
 				agentInst.LoadToolPolicy(),
 			)
-
-			// ToolSearch resolves "allow" from its own real seeded policy entry.
 			require.Equal(t, "allow", policyMap["ToolSearch"],
 				"agent %q: ToolSearch must resolve allow from its own seeded policy entry", agentID)
 
-			// ...but the real uncompressed path strips it before surfacing,
-			// regardless of its resolved policy.
-			uncompressedDefs := tools.ToolsToProviderDefs(stripInfraToolDefs(policyFiltered))
-			for _, d := range uncompressedDefs {
-				assert.NotEqual(t, "ToolSearch", d.Function.Name,
-					"agent %q: ToolSearch must NOT appear in uncompressed surfaced defs", agentID)
+			ts := leveledTurnState(al, agentInst, "sess-s44-"+agentID)
+			defs := mustBuildCompressedToolDefs(t, al, ts, policyFiltered)
+			names := make(map[string]bool, len(defs))
+			for _, d := range defs {
+				names[d.Function.Name] = true
 			}
+			assert.True(t, names["ToolSearch"],
+				"agent %q: the normal request of an every-Full install must offer ToolSearch (S-44, D7 row 16)", agentID)
+			// Control: the request is not empty — ToolSearch is not the only thing sent.
+			assert.Greater(t, len(names), 1,
+				"agent %q: the request must also carry the agent's other tools", agentID)
 		})
 	}
-
-	// An agent whose OWN policy explicitly allows ToolSearch (mirroring real
-	// seeded data — pkg/coreagent/core.go grants it to every agent) still
-	// must not see it surfaced uncompressed: stripInfraToolDefs strips it
-	// unconditionally, independent of the resolved policy value. This used to
-	// synthesize an EMPTY ToolPolicyCfg and rely on compositor.go's
-	// unconditional infra force-allow to put ToolSearch in policyFiltered —
-	// that bypass is gone (CLAUDE.md hard constraint 6), so the cfg here
-	// carries a real, explicit "ToolSearch": allow entry instead. We borrow
-	// Omnipus's registry (ToolSearch is always registered there).
-	t.Run("explicit-allow/synthetic", func(t *testing.T) {
-		omnipus, ok := al.registry.GetAgent("omnipus")
-		require.True(t, ok)
-		allTools := omnipus.Tools.GetAll()
-
-		explicitAllow := &tools.ToolPolicyCfg{
-			Policies: map[string]config.ToolPolicy{"ToolSearch": config.ToolPolicyAllow},
-		}
-		policyFiltered, policyMap := tools.FilterToolsByPolicy(allTools, omnipus.AgentType, explicitAllow)
-
-		// ToolSearch resolves "allow" from its own real seeded policy entry.
-		require.Equal(t, "allow", policyMap["ToolSearch"],
-			"explicit-allow: ToolSearch is allow in the filtered set")
-		require.Contains(t, toolNameSet(policyFiltered), "ToolSearch",
-			"explicit-allow: ToolSearch present in policyFiltered")
-
-		// The uncompressed path strips it regardless of the resolved policy.
-		uncompressedDefs := tools.ToolsToProviderDefs(stripInfraToolDefs(policyFiltered))
-		for _, d := range uncompressedDefs {
-			assert.NotEqual(t, "ToolSearch", d.Function.Name,
-				"explicit-allow: ToolSearch must NOT be surfaced uncompressed (stripped regardless of resolved policy)")
-		}
-	})
 }
 
 // TestRegistrationGuard_DerivesFromInfraNames pins ADR-071 D1 / spec FR-013

@@ -168,8 +168,16 @@ GENERIC_EXEMPT_LINES = {
         'return nil, fmt.Errorf("read config for CLI-token migration: %w", err)',
         'return nil, fmt.Errorf("parse config for CLI-token migration: %w", unmarshalErr)',
         'if username, _ := um["username"].(string); username == legacyCLIUsername {',
-        'return nil, fmt.Errorf("serialize config for CLI-token migration: %w", err)',
-        'return nil, fmt.Errorf("write config for CLI-token migration: %w", writeErr)',
+        # C-19 B14 (one config.json writer): the reviewed CLI-token relocation now
+        # writes through UpdateConfigFile; same mechanism, rewritten write line.
+        'return nil, fmt.Errorf("write config for CLI-token migration: %w", err)',
+    },
+    # Row 3's load-time drop (CA ruling A, coordination edd74eb; founder Q2 A
+    # 5 Dec): one exact sanctioned call site — StripRetiredToolLoadingKeys(doc)
+    # drops the retired section from the in-memory config at load, config.json
+    # untouched. Every other line in this file stays a violation.
+    'pkg/config/migration.go': {
+        'if len(StripRetiredToolLoadingKeys(doc)) == 0 {',
     },
     'pkg/config/config.go': {
         # ADR-096 web-search roles marker — founder decision 2026-09-27: amend ADR-067
@@ -238,13 +246,13 @@ GENERIC_EXEMPT_LINES = {
         'web.RolesMigratedAt = time.Now().UTC().Format(time.RFC3339)',
         'logger.WarnCF("config", "web-search roles migration: a switched-off DuckDuckGo was the live provider (final fallback branch); turning the flag back on", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration: a keyed provider with a stored, resolving key was switched off; treating it as the operator\'s default (the UI\'s \'Set active\' never set enabled:true)", map[string]any{',
-        'written, err := writeMigratedConfig(cfgPath, m, w, web, step9, step8, &tavilyDepth, &glmSize)',
+        # C-19 B14 (one config.json writer): the reviewed web-roles migration now
+        # patches the document inside UpdateConfigFile instead of writing it itself.
+        'patchMigratedConfig(w, web, step9, step8, tavilyDepth, glmSize)',
         '"(in-memory state is migrated), but the next boot will retry", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration wrote tavily.search_depth", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration wrote glm_search.content_size", map[string]any{',
-        'func writeMigratedConfig(',
-        'return nil, fmt.Errorf("serialize config for web-roles migration: %w", err)',
-        'return nil, fmt.Errorf("write config for web-roles migration: %w", err)',
+        'func patchMigratedConfig(',
         'if marker, present := w["roles_migrated_at"].(string); present && marker != "" {',
         'logger.WarnF("failed to persist web-search roles migration to config.json; runtime behavior is still correct "+',
         'w["roles_migrated_at"] = web.RolesMigratedAt',
@@ -252,6 +260,34 @@ GENERIC_EXEMPT_LINES = {
     # ADR-096 web-search roles migration (founder 2026-09-27: keep it, amend ADR-067).
     'pkg/config/defaults.go': {
         'RolesMigratedAt:  time.Now().UTC().Format(time.RFC3339),',
+    },
+    # ADR-067 §8d (Chief Architect 2026-12-02, narrowed by the Chief Architect
+    # ruling of 2026-12-03, retired tool-loading keys: A): the helper that
+    # removes the retired tool-loading keys from a config.json document. Only
+    # a person's Settings or tool save calls it (pkg/gateway), never the shared
+    # config.json writer, so no start removes the keys (founder Q39 A). The
+    # gate catches it only because its names contain "retired"; it renames no
+    # provider and translates no stored id. Exact-line rows, same discipline
+    # as every list above: a NEW retired line in this file, or one of these
+    # lines anywhere else, still trips the gate. Narrowness is proven by the
+    # self-test cases below and by TestGreenfield_ConversionExemptionIsNarrow;
+    # the Go-side rows live in pkg/providers/greenfield_test.go
+    # (conversionExemptSites) and must stay in step with these.
+    'pkg/config/retired_tool_loading_keys.go': {
+        'func StripRetiredToolLoadingKeys(doc map[string]any) []string {',
+        'paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)',
+        'func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) []string {',
+    },
+}
+
+# Occurrence cap (founder Q2 A 5 Dec: ONE exact sanctioned call site —
+# Sonnet check G-M1b): entries here are allowed EXACTLY ONCE in their file;
+# a second occurrence, identical text included, is a violation again.
+# Lines not listed here keep the unlimited GENERIC_EXEMPT_LINES semantics,
+# unchanged.
+GENERIC_EXEMPT_LINE_ONCE = {
+    'pkg/config/migration.go': {
+        'if len(StripRetiredToolLoadingKeys(doc)) == 0 {',
     },
 }
 
@@ -329,11 +365,17 @@ def main() -> int:
                 in_catalog = os.path.normpath(path).startswith(CATALOG_PREFIX)
                 rel = os.path.normpath(path).replace(os.sep, '/')
                 exempt_lines = GENERIC_EXEMPT_LINES.get(rel)
+                once_lines = GENERIC_EXEMPT_LINE_ONCE.get(rel) or {}
+                once_seen = {}
                 for lineno, line in enumerate(strip_comments(src).splitlines(), 1):
                     if not PATTERN.search(line):
                         continue
                     stripped = line.strip()
                     if exempt_lines is not None and stripped in exempt_lines:
+                        if stripped in once_lines:
+                            once_seen[stripped] = once_seen.get(stripped, 0) + 1
+                            if once_seen[stripped] > 1:
+                                print('%s:%d: %s — occurs %d times; the row allows exactly 1 (GENERIC_EXEMPT_LINE_ONCE)' % (path, lineno, stripped, once_seen[stripped]))
                         continue
                     probe = line
                     if in_catalog:
@@ -675,6 +717,72 @@ func init() {
 }
 GO
   expect "ADR-096: the sanctioned line itself, copied into a non-exempt pkg/config file, is still red" 1
+
+  # ── ADR-067 §8d: the Skills & Tools C-19 conversion exemption (CA 2026-12-02,
+  # founder ST-Q4 B). Exact-line and never file-wide: a NEW retired line in the
+  # exempted files, or one of the sanctioned lines anywhere else, is still red.
+
+  fixture
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
+package config
+
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
+	var paths []string
+	for key, section := range sections(doc) {
+		paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)
+	}
+	return paths
+}
+
+func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) []string {
+	return nil
+}
+GO
+  expect "§8d: the sanctioned helper lines pass clean" 0
+
+  fixture
+  cat > "$tmp/case/pkg/config/config_file_write.go" <<'GO'
+package config
+
+func heal(doc map[string]any) bool {
+	return len(StripRetiredToolLoadingKeys(doc)) > 0
+}
+GO
+  expect "§8d: the shared writer calling the helper is red (CA 2026-12-03: no start removes the keys)" 1
+
+  fixture
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
+package config
+
+var providerRetiredShim = true
+GO
+  expect "§8d: a NEW retired line in the exempted file is still red" 1
+
+  fixture
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
+package config
+
+var providerLegacyShim = true
+GO
+  expect "§8d: a NEW legacy line in the exempted file is still red" 1
+
+  fixture
+  cat > "$tmp/case/pkg/config/providerstate.go" <<'GO'
+package config
+
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
+GO
+  expect "§8d: a sanctioned line copied into a non-exempt pkg/config file is still red" 1
+
+  fixture
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
+package config
+
+func StripRetiredToolLoadingKeys(doc  map[string]any) []string {
+	return nil
+}
+GO
+  expect "§8d: a sanctioned line edited by one character is still red" 1
 
   fixture
   cat > "$tmp/case/pkg/config/web_search_roles.go" <<'GO'

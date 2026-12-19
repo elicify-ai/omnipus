@@ -36,10 +36,12 @@ const taskChatReadFailureText = "I couldn't deliver your message because I could
 	"Check disk space and permissions, then retry."
 
 // taskChatRefusalNotSavedText follows a task-chat refusal that could not be
-// saved; the person's message was not saved either (SFH-R5-1). Approved
-// wording: prompt-r4 TEXT.md §4, external task chat.
-const taskChatRefusalNotSavedText = "I couldn't save your message or the refusal above, so both may be missing after a reload. " +
-	"Copy them before reloading."
+// saved (SFH-R5-1). It names only the refusal: the person's message is never
+// saved on this path (refuseTaskChat), so it is not something that "could not
+// be saved" (#1993). The action is to copy what the person wrote, which a
+// reload loses (CA addendum 7 Dec 23:03Z item 2).
+const taskChatRefusalNotSavedText = "I couldn't save the refusal above, so it may be missing after a reload. " +
+	"Copy what you wrote before reloading."
 
 // taskChatRefusal is the outcome of classifying an existing session's frame
 // as a message into an external worker's Board task chat: the refusal to send

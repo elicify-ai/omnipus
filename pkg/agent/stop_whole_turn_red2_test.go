@@ -257,7 +257,10 @@ func TestStopWholeTurn_NoProviderCallOrToolAfterToolBoundaryStop(t *testing.T) {
 		},
 	})
 	al.RegisterTool(gate)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), gate.Name())
 	al.RegisterTool(count)
+	offerToolLevels(al.GetConfig(), count.Name())
 
 	provider.steps = []stopTurnScriptStep{
 		{
@@ -435,6 +438,7 @@ func TestStopWholeTurn_NoNarrationOrToolStartAfterClaim(t *testing.T) {
 		Policies: map[string]config.ToolPolicy{count.Name(): config.ToolPolicyAllow},
 	})
 	al.RegisterTool(count)
+	offerToolLevels(al.GetConfig(), count.Name())
 
 	resultCh := stopTurnRun(al, inst, store, sessionID)
 

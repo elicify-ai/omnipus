@@ -205,6 +205,12 @@ func (s *SeatbeltBackend) Apply(policy SandboxPolicy) error {
 		"bind_ports", len(policy.BindPortRules),
 		"connect_ports", len(policy.ConnectPortRules),
 	)
+	// ST-28: say which skill paths are app-level only on macOS.
+	slog.Warn(SeatbeltAppLevelOnlyMessage,
+		"backend", s.Name(),
+		"kernel_enforced", "commands started by bash",
+		"app_level_only", "file tools, skill helper runs",
+	)
 	return nil
 }
 

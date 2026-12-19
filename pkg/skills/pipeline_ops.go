@@ -50,7 +50,7 @@ func (p *pipeline) runEdit() (PublishOutcome, error) {
 	}
 	next := st.liveMap()
 	next[rel] = treeEntry{Path: rel, Type: entryTypeFile, Exec: exec, Size: int64(len(p.req.Content)), SHA256: sum, blob: blob}
-	if err := p.saveCheckState(st, st.slug, next); err != nil {
+	if err := p.saveCheckState(st, st.slug, next, editMetadataRule(rel, next)); err != nil {
 		return refusedOutcome(), withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	if err := writeLiveFile(filepath.Join(st.dir, filepath.FromSlash(rel)), p.req.Content, exec); err != nil {
@@ -81,7 +81,7 @@ func (p *pipeline) runCreate() (PublishOutcome, error) {
 		return refusedOutcome(), p.storageErrorText(st.slug, err, abortSuffix(attempt.abort()))
 	}
 	next := map[string]treeEntry{"SKILL.md": {Path: "SKILL.md", Type: entryTypeFile, Size: int64(len(p.req.Content)), SHA256: sum, blob: blob}}
-	if err := p.saveCheckState(st, st.slug, next); err != nil {
+	if err := p.saveCheckState(st, st.slug, next, authoredMetadata); err != nil {
 		return refusedOutcome(), withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	if err := os.MkdirAll(p.root, 0o755); err != nil {
@@ -174,9 +174,22 @@ func (p *pipeline) runDeleteFile() (PublishOutcome, error) {
 	return p.commitAndFinish(st, commitSpec{kind: manifestDeleteFile, entries: entries, paths: diffPaths(st.entries, entries)})
 }
 
+// editMetadataRule is the metadata rule of a write to rel: the strings-only
+// rule when the write is the instruction file (SKILL.md, or the file a
+// SKILL.md symlink resolves to), else the staged rule (addendum 7 Dec 2026
+// 08:09Z: a write to any other file never refuses a skill for metadata
+// install already accepted).
+func editMetadataRule(rel string, next map[string]treeEntry) metadataRule {
+	if rel == "SKILL.md" || rel == resolveInstructionInEntries(next).rel {
+		return authoredMetadata
+	}
+	return stagedMetadata
+}
+
 // instructionValidity is the delete_file resulting-instruction rule (§7.2):
 // the instruction file resolved within the would-be entries must exist and
-// pass the loader's own validation. "" when valid.
+// pass the loader's own validation. "" when valid. A delete writes no new
+// metadata, so the staged metadata rule applies (addendum 7 Dec 2026).
 func instructionValidity(slug string, entries map[string]treeEntry) string {
 	content, ref, err := instructionBytes(entries)
 	if err != nil {
@@ -188,7 +201,7 @@ func instructionValidity(slug string, entries map[string]treeEntry) string {
 	case instructionUnresolved:
 		return fmt.Sprintf("SKILL.md is a symlink to '%s', which is not a regular file of the skill", ref.target)
 	}
-	return validateInstruction(slug, content)
+	return validateInstructionFor(slug, content, stagedMetadata)
 }
 
 // checkParentsAreFolders refuses a removal whose parent components are not
@@ -484,7 +497,7 @@ func (p *pipeline) captureStaged(st *state, staged string) (*captureAttempt, []t
 			return nil, nil, p.refuseText(st, r, abortSuffix(attempt.abort()))
 		}
 	}
-	if err := p.saveCheckState(st, st.slug, res.entryMap()); err != nil {
+	if err := p.saveCheckState(st, st.slug, res.entryMap(), stagedMetadata); err != nil {
 		return nil, nil, withSuffix(err, abortSuffix(attempt.abort()))
 	}
 	return attempt, res.entries, nil
@@ -504,7 +517,11 @@ func (p *pipeline) stampStaged(st *state, staged string) error {
 		}
 		return writeGeneration(staged, gen)
 	}
-	return writeGeneration(staged, newGeneration())
+	gen := newGeneration()
+	if p.req.Kind == KindInstall && p.req.Generation != "" {
+		gen = p.req.Generation
+	}
+	return writeGeneration(staged, gen)
 }
 
 // withSuffix appends a cleanup suffix to a refusal's text.

@@ -10,6 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,7 +63,7 @@ func cq2RefusalSetup(t *testing.T, tc cq2RefusalCase) (*wu6Fixture, string, map[
 			inst := cfg.Channels["discord"]
 			inst.Enabled = true
 			cfg.Channels["discord"] = inst
-			return config.SaveConfig(f.f1277.configPath, cfg)
+			return cfgfile.Save(f.f1277.configPath, cfg)
 		}))
 		edgeCode := ""
 		if tc.name == "not_found" || tc.name == "unsupported_channel_kind" || tc.name == "lookup_unavailable" {

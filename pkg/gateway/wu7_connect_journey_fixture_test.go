@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,14 +67,24 @@ func newWU7LiveFixture(t *testing.T) *wu7LiveFixture {
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 
+	// The fresh save: the reload and the REST settings writers swap the live
+	// config pointer between this journey's transactions, so the sync must
+	// re-read the live view at every transaction boundary (see
+	// cfgfile.UpdateLockedFresh). The begin/end bracketing wraps the real
+	// MutateConfig; the save itself is built once, at fixture build time.
+	save, beginMutation, endMutation := cfgfile.UpdateLockedFresh(w.f1277.configPath, w.al.GetConfig)
 	w.al.WireSysagentDeps(&systools.Deps{
-		Home:         w.f1277.home,
-		ConfigPath:   w.f1277.configPath,
-		GetCfg:       w.al.GetConfig,
-		MutateConfig: w.al.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
+		Home:       w.f1277.home,
+		ConfigPath: w.f1277.configPath,
+		GetCfg:     w.al.GetConfig,
+		MutateConfig: func(fn func(*config.Config) error) error {
+			beginMutation()
+			defer endMutation()
+			return w.al.MutateConfig(fn)
+		},
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			f.saves.Add(1)
-			return config.SaveConfig(w.f1277.configPath, c)
+			return save(change, opts...)
 		},
 		LockConfigWrites: func() func() { return lockConfigWrites(w.svc) },
 		CredStore:        w.store,

@@ -141,10 +141,8 @@ func (a *restAPI) HandleLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		a.handleLibraryDownload(w, r, workspaceID)
 	case "inline-disposition":
-		if r.Method != http.MethodGet {
-			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
+		// The GET-only method check lives in the handler so this function
+		// does not grow a branch (gocyclo budget).
 		a.handleLibraryInlineDisposition(w, r, workspaceID)
 	case "files":
 		// Only the exact files/search sub-path reaches here (guarded above);
@@ -806,6 +804,10 @@ func (a *restAPI) handleLibraryDownload(w http.ResponseWriter, r *http.Request, 
 // perfectly plausible, entirely fictional classification — and the SPA would
 // mount a renderer for it before discovering the 404.
 func (a *restAPI) handleLibraryInlineDisposition(w http.ResponseWriter, r *http.Request, workspaceID string) {
+	if r.Method != http.MethodGet {
+		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	if !workspace.Exists(a.homePath, workspaceID) {
 		jsonErr(w, http.StatusNotFound, "workspace not found")
 		return

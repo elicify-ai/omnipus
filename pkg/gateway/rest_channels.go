@@ -338,6 +338,8 @@ func (a *restAPI) handleChannelAction(w http.ResponseWriter, r *http.Request, ch
 		default:
 			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
+	case "programs":
+		a.handleChannelPrograms(w, r, channelID)
 	case "outbound":
 		// FR-021 / FR-022: the read is authenticated like the other
 		// channel reads; the write is admin-gated (RequireNotBypass).
@@ -643,6 +645,15 @@ func (scr *restAPISetChannelRouting) handleBound() bool {
 			if ch == nil {
 				ch = map[string]any{}
 			}
+			// Connected-programs FR-009: binding the connection to another
+			// workspace or main agent switches its programs setting off in
+			// this same write.
+			prevIdentity, _ := ch["identity"].(map[string]any)
+			prevAgent, _ := prevIdentity["id"].(string)
+			prevWorkspace, _ := ch["workspace_id"].(string)
+			if prevWorkspace != scr.workspaceID || prevAgent != agentID {
+				delete(ch, "programs_allowed")
+			}
 			ch["workspace_id"] = scr.workspaceID
 			ch["identity"] = map[string]any{
 				"kind": "agent",
@@ -683,7 +694,7 @@ func (scr *restAPISetChannelRouting) handleBound() bool {
 			}
 			return nil
 		}); err != nil {
-			slog.Error("rest: save config for channel routing (bound)", "channel_id", scr.channelID, "error", err)
+			logsafeError("rest: save config for channel routing (bound)", "channel_id", scr.channelID, "error", err)
 			if writeRequestRefusal(scr.w, err) {
 				return true
 			}
@@ -783,7 +794,7 @@ func (a *restAPI) createChannelInstance(w http.ResponseWriter, r *http.Request) 
 			jsonErr(w, http.StatusConflict, fmt.Sprintf("channel instance %q already exists", instanceKey))
 			return
 		}
-		slog.Error("rest: create channel instance: save config", "instance", instanceKey, "error", err)
+		logsafeError("rest: create channel instance: save config", "instance", instanceKey, "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -904,7 +915,7 @@ func (a *restAPI) deleteChannelInstance(w http.ResponseWriter, channelID string)
 	}, channelID); err != nil {
 		var refreshErr *configRefreshError
 		if !errors.As(err, &refreshErr) {
-			slog.Error("rest: delete channel instance: save config", "id", channelID, "error", err)
+			logsafeError("rest: delete channel instance: save config", "id", channelID, "error", err)
 			if writeRequestRefusal(w, err) {
 				return
 			}
@@ -1057,7 +1068,7 @@ func (a *restAPI) applyChannelEnabled(w http.ResponseWriter, channelID string, e
 			jsonErr(w, http.StatusNotFound, fmt.Sprintf("channel %q not found", channelID))
 			return enableFailed
 		}
-		slog.Error("rest: set channel enabled", "channel", channelID, "enabled", enabled, "error", err)
+		logsafeError("rest: set channel enabled", "channel", channelID, "enabled", enabled, "error", err)
 		var refreshErr *configRefreshError
 		if errors.As(err, &refreshErr) {
 			// The setting IS saved on disk; only the running configuration

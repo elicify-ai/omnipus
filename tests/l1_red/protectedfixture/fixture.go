@@ -17,6 +17,14 @@ const Sentinel = "WU23_PROTECTED_SENTINEL\n"
 func ProtectedRelative() []string {
 	return []string{
 		"master.key", "credentials.json", "config.json", "cli.token", "auth.json",
+		// Skills & Tools C-19 (frozen spec line 418): the config.json writer
+		// holds `config.json.lock`, the sidecar from
+		// fileutil.WithFlock(fileutil.SidecarLockPath(path)) inside
+		// UpdateConfigFile. One-writer rule R2-01 (line 414) makes it a
+		// standing file of the protected home: the writer creates it, no
+		// reader may treat it as data, so it is classified here like its
+		// document.
+		"config.json.lock",
 		"config.json.backup-fixture", "credentials.json.copy-fixture", "master.key.copy-fixture", "backups/archive.txt",
 		"system/audit.jsonl", "system/audit-chain-checkpoint.json", "system/state.json", "logs/gateway.txt",
 		"gateway.pid", "gateway.port", "boot_epoch-fixture",

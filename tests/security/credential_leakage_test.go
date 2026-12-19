@@ -159,7 +159,8 @@ func TestCredentialLeakage(t *testing.T) {
 	exercise(http.MethodGet, "/api/v1/sessions", nil)
 	exercise(http.MethodGet, "/api/v1/tasks", nil)
 	exercise(http.MethodGet, "/api/v1/audit-log", nil)
-	exercise(http.MethodGet, "/api/v1/security/tool-policies", nil)
+	// C-22 row 6: the permissions read model (C-2) replaces the retired global tool-policy read.
+	exercise(http.MethodGet, "/api/v1/security/permissions", nil)
 	exercise(http.MethodGet, "/api/v1/security/rate-limits", nil)
 	exercise(http.MethodGet, "/api/v1/security/sandbox-status", nil)
 	// Make a provider update that would route the API key through the
@@ -324,16 +325,22 @@ func auditOnForLeakScan() testutil.Option {
 
 // startNoCreditProviderUpstream starts a stand-in provider whose key probe
 // answers 402: the key authenticates but the account has no credit.
-// pkg/providers/validate.go::probeCompletion probes POST {base}/chat/completions
-// (validate.go:897-898) for every non-Bedrock provider — that is the one route
-// BOTH audited flows hit: onboarding
+// pkg/providers/validate.go::ValidateKey probes by the provider's protocol
+// (issue #2029): probeCompletion POSTs {base}/chat/completions for an
+// OpenAI-compatible provider, and probeAnthropicMessages POSTs
+// {base minus a trailing /v1}/v1/messages for an Anthropic-protocol one, which
+// is what the "anthropic" provider this test onboards speaks. Those two are
+// the only probe routes, and BOTH audited flows hit the one for their
+// protocol: onboarding
 // (pkg/gateway/rest_onboarding.go::validateAndStoreOnboardingKey → ValidateKey)
 // and PUT /providers/{id}
 // (pkg/gateway/rest_providers.go::providerPutValidateKey → ValidateKey). A
-// catalog provider runs NO /models pre-fetch first (FR-022,
-// pkg/providers/validate.go:712-723), so anything else arriving here is not
-// the probe and gets a 404 — which validates to unreachable and fails the
-// outcome assertion in requireKeyFlowAuditEntries. pkg/providers/validate.go::
+// catalog provider runs NO /models pre-fetch first (FR-022: the catalog's own
+// models are the probe candidates, pkg/providers/validate.go::ValidateKey), so
+// anything else arriving here is not the probe and gets a 404 — which
+// validates to unreachable and fails the outcome assertion in
+// requireKeyFlowAuditEntries. Both probe routes answer 402 here, so the
+// outcome is the same whichever protocol the row speaks. pkg/providers/validate.go::
 // classify maps status 402 to OutcomeNoCredit; both flows proceed on that
 // warning outcome (ValidationResult.Blocks is true only for invalid_key) and
 // each write a provider_key_validated audit entry
@@ -344,7 +351,8 @@ func auditOnForLeakScan() testutil.Option {
 func startNoCreditProviderUpstream(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") &&
+			(r.Method != http.MethodPost || r.URL.Path != "/v1/messages") {
 			http.NotFound(w, r)
 			return
 		}

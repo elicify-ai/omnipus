@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,7 +82,7 @@ func newIssue1296Harness(t *testing.T, initial string, setup func(*config.Config
 			require.NoError(t, mutateErr)
 		}
 	}
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	ws := storedWorkspace{ID: issue1296Workspace, Name: "Policy workspace", Status: "active", CoreTeam: []string{"policy-sender", "policy-receiver"}}
 	require.NoError(t, writeWorkspaceFile(home, ws))
 	h := &issue1296Harness{home: home}

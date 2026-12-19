@@ -49,7 +49,10 @@ export type WsFrameType =
   | "device_pairing_request"
   | "whatsapp_pairing"
   | "whatsapp_pairing_subscribe"
-  | "notification"
+  | "notification_created"
+  | "notification_changed"
+  | "notification_deleted"
+  | "notification_cleared"
   | "browser_attach"
   | "browser_input"
   | "browser_control"
@@ -108,6 +111,7 @@ export interface HistoryEntryOrigin {
   position: string;
   entry_id?: string;
   turn_id?: string;
+  timestamp?: string;
 }
 
 export interface SessionHistoryState {
@@ -132,13 +136,14 @@ export interface RoomRef {
 }
 
 export interface WorkflowStart {
-  workflow: "W1" | "W18";
-  target_workspace_id: string;
+  workflow: "W1" | "W5" | "W18";
+  target_workspace_id?: string;
 }
 
 export interface SecretRecipientDisplay {
-  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+  kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
   lines: Array<string>;
+  program_id?: string;
 }
 
 export interface SecretRequestField {
@@ -177,6 +182,7 @@ export interface SessionStateSecretRequest {
   session_id: string;
   root_session_id?: string;
   state: "pending" | "submitted" | "cancelled" | "stopped" | "interrupted" | "refused";
+  program_generation?: number;
   continuation_unconfirmed?: boolean;
   acting_agent_id: string;
   acting_agent_name: string;
@@ -227,7 +233,7 @@ export interface MediaPreview {
   first_page: number;
   last_page: number;
   outcome: "complete" | "partial" | "unavailable";
-  unavailable_reason?: "renderer_missing" | "renderer_damaged" | "renderer_failed" | "storage_failed";
+  unavailable_reason?: "renderer_missing" | "renderer_damaged" | "renderer_failed" | "storage_failed" | "browser_missing" | "platform_unsupported";
 }
 
 export interface RoomEntry {
@@ -456,7 +462,7 @@ export interface DoneFrame {
 }
 
 export interface LLMError {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
   detail?: string;
@@ -469,7 +475,7 @@ export interface LLMError {
 }
 
 export interface LLMErrorReplay {
-  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "delegation_not_resumable" | "unknown";
+  code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
   provider_message?: boolean;
@@ -522,6 +528,14 @@ export interface HistoryResultPreview {
   _history_preview: true;
   original_size_bytes: number;
   preview: string;
+}
+
+export interface BashSessionResult {
+  sessionId: string;
+  status: string;
+  exitCode?: number;
+  output?: string;
+  startedAt?: number;
 }
 
 export interface DelegationFailure {
@@ -712,6 +726,7 @@ export interface ReplayErrorFrame {
   kind: "rate_limit" | "error";
   message: string;
   agent_id?: string;
+  seq?: number;
   payload?: {
     llm_error: LLMErrorReplay;
   };
@@ -850,6 +865,15 @@ export interface CommandSegmentInfo {
   prefix_available?: boolean;
 }
 
+export interface ToolApprovalSkill {
+  key: string;
+  name: string;
+  display_name: string;
+  revision: string;
+  unverified: boolean;
+  open_checks: Array<"permission" | "trust">;
+}
+
 export interface ToolApprovalRequiredFrame {
   root_session_id?: string;
   acting_agent_name?: string;
@@ -868,6 +892,9 @@ export interface ToolApprovalRequiredFrame {
   expires_in_ms: number;
   workspace_id?: string;
   segments?: Array<CommandSegmentInfo>;
+  offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
+  allow_durations: Array<"1h" | "3h" | "1d">;
+  skill?: ToolApprovalSkill;
 }
 
 export interface ToolApprovalResolvedFrame {
@@ -945,6 +972,9 @@ export interface SessionStatePendingApproval {
   agent_id: string;
   expires_in_ms: number;
   workspace_id?: string;
+  offered_actions: Array<"allow_once" | "allow_for" | "deny" | "cancel" | "approve_version" | "approve_version_allow_for">;
+  allow_durations: Array<"1h" | "3h" | "1d">;
+  skill?: ToolApprovalSkill;
 }
 
 export interface SessionStateActiveTurn {
@@ -1075,18 +1105,66 @@ export interface WhatsAppPairingSubscribeFrame {
   active: boolean;
 }
 
-export interface NotificationFrame {
-  type: "notification";
+export interface NotificationTarget {
+  screen: "chat" | "task" | "plan" | "agent" | "providers_settings" | "performance_settings" | "knowledge_base";
+  workspace_id?: string;
+  session_id?: string;
+  task_id?: string;
+  run_id?: string;
+  plan_id?: string;
+  agent_id?: string;
+  root_path?: string;
+  collection_id?: string;
+  provider_id?: string;
+}
+
+export interface Notification {
   id: string;
-  notification_type: "schedule_failed" | "knowledge_drift" | "goal_paused" | "stop_notice";
+  type: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+  category: "needs_you" | "tasks_plans" | "system_wide";
+  severity: "info" | "success" | "warning" | "error" | "needs_you";
   title: string;
   body?: string;
-  severity: "info" | "warning" | "error";
   read: boolean;
+  resolved_at_ms?: number;
   created_at_ms: number;
-  schedule_id?: string;
-  session_id?: string;
+  updated_at_ms?: number;
+  revision: number;
+  workspace_id?: string;
+  target: NotificationTarget;
+  provider_id?: string;
+  provider?: string;
+  affected_chat_count?: number;
+  causes?: Array<{
+    provider: string;
+    reason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+  }>;
+  causes_omitted?: number;
   agent_id?: string;
+}
+
+export interface NotificationCreatedFrame {
+  type: "notification_created";
+  notification: Notification;
+  popup: boolean;
+}
+
+export interface NotificationChangedFrame {
+  type: "notification_changed";
+  change: "updated" | "read" | "resolved";
+  notification: Notification;
+}
+
+export interface NotificationDeletedFrame {
+  type: "notification_deleted";
+  id: string;
+  revision: number;
+}
+
+export interface NotificationClearedFrame {
+  type: "notification_cleared";
+  cleared_ids: Array<string>;
+  revision: number;
 }
 
 export interface BrowserAttachFrame {
@@ -1659,7 +1737,10 @@ export type WsFrame =
   | DevicePairingRequestFrame
   | WhatsAppPairingFrame
   | WhatsAppPairingSubscribeFrame
-  | NotificationFrame
+  | NotificationCreatedFrame
+  | NotificationChangedFrame
+  | NotificationDeletedFrame
+  | NotificationClearedFrame
   | BrowserAttachFrame
   | BrowserInputFrame
   | BrowserControlFrame
@@ -1776,7 +1857,10 @@ export type ServerFrame =
   | SessionModeUpdatedFrame
   | DevicePairingRequestFrame
   | WhatsAppPairingFrame
-  | NotificationFrame
+  | NotificationCreatedFrame
+  | NotificationChangedFrame
+  | NotificationDeletedFrame
+  | NotificationClearedFrame
   | BrowserStatusFrame
   | BrowserTabsFrame
   | BrowserWebRTCAnswerFrame

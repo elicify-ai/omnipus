@@ -164,8 +164,16 @@ func TestConfigWatcherPoll_BrokenFileIsReportedOnceNotEveryTick(t *testing.T) {
 
 	var mu sync.Mutex
 	reports := 0
+	// The real self-write registry, as boot wires it (gateway_boot.go): the
+	// poller's load goes through the one writer now, and on this file the
+	// writer's C-2 skill-map self-heal commits a write even though the config
+	// then fails validation. With a nil registry that app-initiated write is
+	// re-offered as a second external edit on the next tick — a fixture
+	// divergence, not the #1743 loop this row guards. Production wiring
+	// registers the heal's bytes, so the once-only report holds.
 	_, stop := setupConfigWatcherPolling(configPath, home, false,
-		credentials.NewStore(filepath.Join(home, "credentials.json")), nil,
+		credentials.NewStore(filepath.Join(home, "credentials.json")),
+		&configSelfWriteRegistry{hashes: map[[32]byte]struct{}{}},
 		func(error) { mu.Lock(); reports++; mu.Unlock() }, nil)
 	t.Cleanup(stop)
 

@@ -38,6 +38,10 @@ const (
 	CodeProviderRequestRejected LLMErrorCode = "provider_request_rejected"
 	// CodeModelRouteUnavailable is a pre-request named-client refusal.
 	CodeModelRouteUnavailable LLMErrorCode = "model_route_unavailable"
+	// CodeModelListUnavailable ends a turn whose request holds a PDF while no
+	// catalogue document is loaded (issue #1968 FR-3): the PDF capability of
+	// the model cannot be checked, so no provider call is made.
+	CodeModelListUnavailable LLMErrorCode = "model_list_unavailable"
 )
 
 // #1857 (notifications spec §13.8): failure kinds the server knows a safe
@@ -322,11 +326,12 @@ const (
 	// a `locality: local` endpoint that reported no context window and no
 	// operator override exists, so the turn was refused before any provider
 	// call — never run on a guessed window. Attribution `config`: the copy
-	// names the exact field to set (Settings → Models → Model overrides →
+	// names the exact field to set (Settings → Limits → Model overrides →
 	// Context length) and must not invite a retry. Raised by runTurn's
 	// pre-turn gate (third, after needs_provider and model_unassigned) via
 	// ErrContextWindowUnknown. D8 is NOT adopted: nothing is ever learned
-	// from provider error text — contextOverflowSubstrings only classifies.
+	// from provider error text — the context-overflow vocabulary
+	// (common.IsContextOverflowMessage) only classifies.
 	CodeContextWindowUnknown LLMErrorCode = "context_window_unknown"
 
 	// CodeUnknown: unclassified — the residual/inconclusive verdict.
@@ -604,54 +609,37 @@ func isCapabilityAbsenceMessage(body string) bool {
 	return false
 }
 
-// contentPolicySubstrings mark a provider's content-moderation / safety
-// rejection. These phrases go to CodeContentPolicy — they typically CANNOT
-// be retried (the same content will be rejected again).
-var contentPolicySubstrings = []string{
-	"content policy",
-	"content_policy",
-	"safety",
-	"moderation",
-	"harmful",
-	"refused to",
-	"refusal",
-}
-
-// isContentPolicyMessage reports whether body carries any content-policy
-// substring.
+// isContentPolicyMessage reports whether body is a content-policy refusal,
+// in the vocabulary the routing classifier shares
+// (pkg/providers/common/content_policy.go): the structured code or type
+// first, then the provider's message — never a word that only names a tool
+// or parameter. A refusal cannot be retried: the same content is refused
+// again.
 func isContentPolicyMessage(body string) bool {
-	lower := strings.ToLower(body)
-	for _, s := range contentPolicySubstrings {
-		if strings.Contains(lower, s) {
-			return true
-		}
+	return common.IsContentPolicyRefusal(body)
+}
+
+// isContentPolicyRefusalError reports whether err is a recognised
+// content-policy refusal: as the router sees it
+// (providers.IsContentPolicyRefusal) or as the user's message reads it (the
+// most recent attempt's HTTP rejection classified CodeContentPolicy).
+func isContentPolicyRefusalError(err error) bool {
+	if err == nil {
+		return false
 	}
-	return false
+	if providers.IsContentPolicyRefusal(err) {
+		return true
+	}
+	pe := errorToProviderError(err)
+	return pe != nil && pe.Status > 0 && classifyByHTTPStatus(pe) == CodeContentPolicy
 }
 
-// contextOverflowSubstrings match "the conversation is too long for the
-// model" rejections. NOT HTTP 413 (413 is provider_rejected per ADR-051
-// Rev 3) — only substring matches here.
-var contextOverflowSubstrings = []string{
-	"context length exceeded",
-	"context window exceeded",
-	"context_length_exceeded",
-	"context_window_exceeded",
-	"maximum context length",
-	"too many tokens",
-	"prompt is too long",
-}
-
-// isContextOverflowMessage reports whether body carries any
-// context-overflow substring.
+// isContextOverflowMessage reports whether body names a "the conversation is
+// too long for the model" rejection, in the vocabulary the stream kind table
+// shares (pkg/providers/common/context_overflow.go). NOT HTTP 413 (413 is
+// provider_rejected per ADR-051 Rev 3) — only text matches here.
 func isContextOverflowMessage(body string) bool {
-	lower := strings.ToLower(body)
-	for _, s := range contextOverflowSubstrings {
-		if strings.Contains(lower, s) {
-			return true
-		}
-	}
-	return false
+	return common.IsContextOverflowMessage(body)
 }
 
 // rateLimitSubstrings cover rate-limit denials that do not carry an HTTP
@@ -746,6 +734,15 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 	status := pe.Status
 	body := pe.Body
 
+	// Recognised content-policy evidence wins over the status (review round
+	// 3): OpenRouter sends its guardrail block as HTTP 403, which the status
+	// alone would call an auth failure. The routing classifier makes the same
+	// call (providers.ClassifyError), so the refusal the user reads is the one
+	// the chain stopped on. 402 and 429 keep their own meaning.
+	if status >= 400 && common.IsContentPolicyRejection(status, body) {
+		return CodeContentPolicy
+	}
+
 	switch {
 	case status == 429:
 		// C-5 on the 429 path, BEFORE rate_limited: a structured
@@ -839,9 +836,6 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		}
 		if isCapabilityAbsenceMessage(body) {
 			return CodeMediaUnsupported
-		}
-		if isContentPolicyMessage(body) {
-			return CodeContentPolicy
 		}
 		if isContextOverflowMessage(body) {
 			return CodeContextTooLong
@@ -1021,6 +1015,10 @@ func TranslateTurnError(err error) LLMError {
 	if errors.As(err, &route) {
 		return translateModelRouteUnavailable(route)
 	}
+	var modelList *pdfModelListUnavailableError
+	if errors.As(err, &modelList) {
+		return modelList.llmError()
+	}
 	// Founder decision 2026-09-14: a streaming call aborted for total
 	// silence (common.ErrStreamStalled) is its own typed code, before any
 	// substring classifier can misread the sentinel's wording. Checked early
@@ -1071,6 +1069,8 @@ func TranslateTurnError(err error) LLMError {
 			code = CodeProviderRejected
 		case common.StreamErrorContentPolicy:
 			code = CodeContentPolicy
+		case common.StreamErrorContextOverflow:
+			code = CodeContextTooLong
 		case common.StreamErrorOther:
 			// #1857 R-4 (A4): a 200 stream that ended with an error code
 			// the kind table does not know is a dispatched provider
@@ -1678,6 +1678,13 @@ func providerErrorFromChain(err error) *ProviderError {
 	var route *providers.ModelRouteUnavailableError
 	if errors.As(err, &route) {
 		return &ProviderError{Provider: route.Provider, Model: route.Model, Err: route}
+	}
+	// Issue #1968 FR-3: the C1 refusal made no provider call, but it names
+	// the attempt it refused, so the wire facts and the provider_message
+	// flag carry its model (code-review finding M1).
+	var modelList *pdfModelListUnavailableError
+	if errors.As(err, &modelList) {
+		return &ProviderError{Provider: modelList.Provider, Model: modelList.Model, Err: modelList}
 	}
 	// Prefer the most-specific pe — it carries the Body bytes that the
 	// classifier substring-matches on. errors.As will walk the Unwrap

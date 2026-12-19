@@ -21,10 +21,6 @@
 #       omnipus_Linux_arm64.tar.gz
 #       omnipus_Darwin_arm64.tar.gz
 #       omnipus_Darwin_x86_64.tar.gz     (new: Intel Mac)
-#     Office component archives (lowercase os_arch; no Windows office —
-#       AD-12: Windows registers, it does not install):
-#       office_linux_amd64.tar.gz  office_linux_arm64.tar.gz
-#       office_darwin_arm64.tar.gz office_darwin_amd64.tar.gz
 #     PDF renderer archives (same four + the Windows release zip):
 #       pdfium_linux_amd64.tar.gz  pdfium_linux_arm64.tar.gz
 #       pdfium_darwin_arm64.tar.gz pdfium_darwin_amd64.tar.gz
@@ -131,15 +127,15 @@ build_complete_release() {
   make_chromium_archive omnipus_Darwin_x86_64.tar.gz mac-x64
 
   local files=(
-    office_linux_amd64.tar.gz
-    office_linux_arm64.tar.gz
-    office_darwin_arm64.tar.gz
-    office_darwin_amd64.tar.gz
     pdfium_linux_amd64.tar.gz
     pdfium_linux_arm64.tar.gz
     pdfium_darwin_arm64.tar.gz
     pdfium_darwin_amd64.tar.gz
     pdfium_windows_amd64.zip
+    documents_linux_amd64.tar.gz
+    documents_linux_arm64.tar.gz
+    documents_darwin_arm64.tar.gz
+    documents_darwin_amd64.tar.gz
   )
   local n=0
   for f in "${files[@]}"; do
@@ -148,7 +144,7 @@ build_complete_release() {
   done
 
   ( cd "$RELEASE" && : > checksums.txt \
-      && for f in omnipus_*.tar.gz office_*.tar.gz pdfium_*.tar.gz pdfium_*.zip; do
+      && for f in omnipus_*.tar.gz pdfium_*.tar.gz pdfium_*.zip documents_*.tar.gz; do
            sha256sum "$f" | awk '{print $1 "  " $2}' >> checksums.txt
          done )
 }
@@ -159,16 +155,6 @@ build_complete_release() {
   run "$CHECK_SH" "$RELEASE"
   echo "status=$status output=$output"
   [ "$status" -eq 0 ]
-}
-
-@test "check: a missing office component archive fails and is named" {
-  require_check
-  build_complete_release
-  rm "$RELEASE/office_darwin_amd64.tar.gz"
-  run "$CHECK_SH" "$RELEASE"
-  echo "status=$status output=$output"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"office_darwin_amd64.tar.gz"* ]]
 }
 
 @test "check: a missing pdfium release file fails and is named" {
@@ -194,12 +180,12 @@ build_complete_release() {
 @test "check: a checksums.txt entry missing for a present file fails" {
   require_check
   build_complete_release
-  awk '$2 != "office_linux_arm64.tar.gz"' "$RELEASE/checksums.txt" > "$RELEASE/checksums.txt.new" \
+  awk '$2 != "pdfium_linux_arm64.tar.gz"' "$RELEASE/checksums.txt" > "$RELEASE/checksums.txt.new" \
     && mv "$RELEASE/checksums.txt.new" "$RELEASE/checksums.txt"
   run "$CHECK_SH" "$RELEASE"
   echo "status=$status output=$output"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"office_linux_arm64.tar.gz"* ]]
+  [[ "$output" == *"pdfium_linux_arm64.tar.gz"* ]]
 }
 
 @test "check: a Chrome-carrying main archive without chromium/ fails and names the folder" {
@@ -215,4 +201,43 @@ build_complete_release() {
   echo "status=$status output=$output"
   [ "$status" -ne 0 ]
   [[ "$output" == *"chromium"* ]]
+}
+
+# P8 §7: one required download per supported native documents platform.
+p8_missing_documents_fails() {
+  local name="documents_$1.tar.gz"
+  require_check
+  build_complete_release
+  # Positive instrument: it is a complete release before this ONE omission.
+  run "$CHECK_SH" "$RELEASE"
+  echo "complete status=$status output=$output"
+  [ "$status" -eq 0 ]
+  rm "$RELEASE/$name"
+  run "$CHECK_SH" "$RELEASE"
+  echo "missing=$name status=$status output=$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$name"* ]]
+}
+
+@test "P8 T-PK-3 missing documents_linux_amd64 is named and fails" {
+  p8_missing_documents_fails linux_amd64
+}
+@test "P8 T-PK-3 missing documents_linux_arm64 is named and fails" {
+  p8_missing_documents_fails linux_arm64
+}
+@test "P8 T-PK-3 missing documents_darwin_arm64 is named and fails" {
+  p8_missing_documents_fails darwin_arm64
+}
+@test "P8 T-PK-3 missing documents_darwin_amd64 is named and fails" {
+  p8_missing_documents_fails darwin_amd64
+}
+@test "P8 T-PK-3 present documents archive needs a checksums entry" {
+  require_check
+  build_complete_release
+  awk '$2 != "documents_linux_arm64.tar.gz"' "$RELEASE/checksums.txt" > "$RELEASE/checksums.txt.new"
+  mv "$RELEASE/checksums.txt.new" "$RELEASE/checksums.txt"
+  run "$CHECK_SH" "$RELEASE"
+  echo "status=$status output=$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"documents_linux_arm64.tar.gz"* ]]
 }

@@ -51,7 +51,7 @@ all matches and their meanings.
   table cells, headers, and content controls. A text search of body paragraphs
   alone is not an adequate template-completion check.
 - A `.dotx` has a template content type that python-docx may reject. Omnipus
-  provides no converter: ask the person for a `.docx` copy (Save As in Word),
+  cannot convert it: ask the person for a `.docx` copy (Save As in Word),
   then inventory and preview that copy. Do not rename the extension and call it
   converted.
 - Do not assume macro-enabled `.docm`/`.dotm`, legacy `.doc`, protected files,

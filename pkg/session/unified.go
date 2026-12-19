@@ -94,7 +94,10 @@ type MetaPatch struct {
 	// ReasoningEffort patches the conversation effort override (/effort);
 	// an empty string clears it (effort-levels spec FR-039).
 	ReasoningEffort *string
-	TaskID          *string
+	// AutoApproveOff patches the kept per-chat Auto-approve OFF (#1604 Q2):
+	// &true stores OFF, &false removes the key. Only OFF is ever kept.
+	AutoApproveOff *bool
+	TaskID         *string
 	// Owner stamps the authenticated user who created the session.
 	// Only written when non-nil; empty string is a valid value (clears ownership).
 	Owner *string
@@ -151,6 +154,25 @@ type UnifiedMeta struct {
 	// Private aggregate provenance, never a generated/public wire property.
 	// Numeric counters and later activity cannot establish a lost baseline.
 	usageBaselineKnown bool
+}
+
+// OutsideReplyAddress is the one rule (#1931, FR-001) that says whether a
+// session's replies, wakes and reports can go outside the web app: only a
+// connector conversation (type channel) with a recorded chat id and a real
+// place has one. The kind comes from Type, never from the stored Channel, so
+// a legacy kind label (main, scheduled, ...) never makes an outside address.
+// Every other session answers in its own web chat ("webchat", session id).
+// Place, peer id and instance id are trimmed; whitespace-only counts as empty.
+func (m *UnifiedMeta) OutsideReplyAddress() (channel, chatID, instanceID string, ok bool) {
+	if m == nil || m.Type != SessionTypeChannel {
+		return "", "", "", false
+	}
+	channel = strings.TrimSpace(m.Channel)
+	chatID = strings.TrimSpace(m.PeerID)
+	if chatID == "" || channel == "" || channel == "webchat" {
+		return "", "", "", false
+	}
+	return channel, chatID, strings.TrimSpace(m.InstanceID), true
 }
 
 // Clone returns a deep, independent copy of m. Nil-safe (returns nil for a
@@ -413,6 +435,12 @@ func validateSessionID(id string) error {
 		return fmt.Errorf("unified_store: invalid session ID %q", id)
 	}
 	return nil
+}
+
+// oneLineLogText writes line breaks in a log value as the two-character
+// escapes \n and \r, so a value can never start a new log record.
+func oneLineLogText(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\n", `\n`), "\r", `\r`)
 }
 
 // NewUnifiedStore creates a UnifiedStore rooted at baseDir. It performs no
@@ -696,6 +724,15 @@ func newSessionMeta(sessionID string, sessionType UnifiedSessionType, channel, c
 // window in which a main exists without its workspace tag. Caller must hold
 // sessionID's shard.
 func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedMeta) (*UnifiedMeta, error) {
+	// Same rule as validateSessionID, written out here so the id is checked
+	// right where it becomes a directory and file path: nothing is created
+	// for an id that could leave baseDir, even if a future caller forgets to
+	// validate first.
+	if sessionID == "" || sessionID == "." || sessionID == ".context" ||
+		strings.Contains(sessionID, "/") || strings.Contains(sessionID, "\\") ||
+		strings.Contains(sessionID, "..") {
+		return nil, fmt.Errorf("unified_store: invalid session ID %q", sessionID)
+	}
 	sessionDir := filepath.Join(us.baseDir, sessionID)
 	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
 		return nil, fmt.Errorf("unified_store: create session dir: %w", err)
@@ -722,7 +759,8 @@ func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedM
 	transcriptPath := filepath.Join(sessionDir, "transcript.jsonl")
 	if _, statErr := os.Stat(transcriptPath); errors.Is(statErr, os.ErrNotExist) {
 		if wErr := fileutil.WriteFileAtomic(transcriptPath, []byte{}, 0o600); wErr != nil {
-			slog.Warn("unified_store: could not create empty transcript", "path", transcriptPath, "error", wErr)
+			slog.Warn("unified_store: could not create empty transcript",
+				"path", oneLineLogText(transcriptPath), "error", oneLineLogText(wErr.Error()))
 		}
 	}
 
@@ -735,7 +773,7 @@ func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedM
 // session_mode primitive for fired schedules (issue #264, FR-005). It is a thin
 // wrapper over NewSession that pins the type so callers don't have to remember it.
 func (us *UnifiedStore) NewScheduledSession(ownerAgentID string) (*UnifiedMeta, error) {
-	return us.NewSession(SessionTypeScheduled, "scheduled", ownerAgentID)
+	return us.NewSession(SessionTypeScheduled, "", ownerAgentID)
 }
 
 // GetOrCreateMainSession returns the one standing main session for a
@@ -809,7 +847,6 @@ func (us *UnifiedStore) createMainSessionLocked(sessionID, workspaceID, agentID,
 			AgentID:     agentID,
 			AgentIDs:    []string{agentID},
 			Status:      StatusActive,
-			Channel:     "main",
 			WorkspaceID: workspaceID,
 			Owner:       owner,
 			CreatedAt:   now,
@@ -846,7 +883,7 @@ func (us *UnifiedStore) createMainSessionLocked(sessionID, workspaceID, agentID,
 // type enum is narrower by design), so a REST client can never spoof a
 // hidden verifier session.
 func (us *UnifiedStore) NewVerifierSession(ownerAgentID string) (*UnifiedMeta, error) {
-	meta, err := us.NewSession(SessionTypeVerifier, "verifier", ownerAgentID)
+	meta, err := us.NewSession(SessionTypeVerifier, "", ownerAgentID)
 	if err != nil {
 		return nil, fmt.Errorf("session: new verifier session (owner=%s): %w", ownerAgentID, err)
 	}
@@ -883,7 +920,7 @@ func (us *UnifiedStore) GetOrCreateScheduledSession(id, ownerAgentID string) (*U
 		// this external-facing existence check.
 		return meta.Clone(), nil
 	}
-	return us.createSessionLocked(id, SessionTypeScheduled, "scheduled", ownerAgentID)
+	return us.createSessionLocked(id, SessionTypeScheduled, "", ownerAgentID)
 }
 
 // GetMeta returns the metadata for a session.

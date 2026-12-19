@@ -38,7 +38,7 @@ const b1PlanTTL = 30 * time.Minute
 // planAt runs BuildExportPlan for one agent and returns the plan.
 func planAt(t *testing.T, src *fakeSource, id string, now time.Time) *omnpkg.ExportPlan {
 	t.Helper()
-	plan, err := omnpkg.BuildExportPlan(src, omnpkg.Selection{AgentIDs: []string{id}}, now)
+	plan, err := omnpkg.BuildExportPlan(newFakeHost(t), src, omnpkg.Selection{AgentIDs: []string{id}}, now)
 	require.NoError(t, err, "the review must be produced for %s", id)
 	require.NotNil(t, plan)
 	return plan
@@ -61,17 +61,21 @@ func wantLeftOutRow(t *testing.T, rows []omnpkg.LeftOutItem, idx int, typ, reaso
 	}
 }
 
-// b1FixedLeftOut asserts the four rows every agent's review carries, in the
-// spec's order.
+// b1FixedLeftOut asserts the five rows every agent's review carries, in the
+// spec's order (CA rulings 43 (c), 44: the owned-type rows come from the kind
+// registry with the generic text; with no owned kind registered there is one
+// row per include option, knowledge included).
 func b1FixedLeftOut(t *testing.T, rows []omnpkg.LeftOutItem) {
 	t.Helper()
 	wantLeftOutRow(t, rows, 0, "agent_memory", "type_not_exportable",
-		"This agent's memory is not included in this version.", nil)
+		"Not included in this export: Memory.", nil)
 	wantLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Workspace files are not included.", nil)
-	wantLeftOutRow(t, rows, 3, "team", "not_carried",
+		"Not included in this export: Work files.", nil)
+	wantLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
+		"Not included in this export: Knowledge.", nil)
+	wantLeftOutRow(t, rows, 4, "team", "not_carried",
 		"Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines.", nil)
 }
 
@@ -166,7 +170,7 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		}
 		require.Equal(t, total, el.Bytes, "element bytes is the sum of its file sizes")
 
-		require.Len(t, plan.LeftOut, 4, "only the four fixed rows for an agent with no skills/connectors")
+		require.Len(t, plan.LeftOut, 5, "only the five fixed rows for an agent with no skills/connectors")
 		b1FixedLeftOut(t, plan.LeftOut)
 		require.Empty(t, plan.NeedsSecrets, "no secrets to enter again for D1-1")
 		b1FreeTextDisclosure(t, plan.Disclosures)
@@ -190,12 +194,12 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		require.Equal(t, []string{recordPath(testSourceID), soulPath(testSourceID)},
 			paths, "no AGENT.md when none is stored")
 
-		require.Len(t, plan.LeftOut, 6, "four fixed rows + skill + connector")
+		require.Len(t, plan.LeftOut, 7, "five fixed rows + skill + connector")
 		b1FixedLeftOut(t, plan.LeftOut)
-		wantLeftOutRow(t, plan.LeftOut, 4, "skill", "type_not_exportable",
+		wantLeftOutRow(t, plan.LeftOut, 5, "skill", "type_not_exportable",
 			"Skills are not included. The agent keeps their names; the other install uses a skill with the same name if it has one.",
 			[]string{"research", "Summarize"})
-		wantLeftOutRow(t, plan.LeftOut, 5, "connector", "not_restored",
+		wantLeftOutRow(t, plan.LeftOut, 6, "connector", "not_restored",
 			"Connector names travel inside the agent's settings, but no connector settings or secrets are included, and the assignments are not restored on import. Assign connectors again after import.",
 			[]string{"github"})
 		require.Empty(t, plan.NeedsSecrets, "connector names are not needs_secrets")
@@ -211,7 +215,7 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 			paths = append(paths, f.Path)
 		}
 		require.Equal(t, []string{recordPath(testSourceID2), soulPath(testSourceID2)}, paths)
-		require.Len(t, plan.LeftOut, 4, "only the fixed rows")
+		require.Len(t, plan.LeftOut, 5, "only the fixed rows")
 	})
 
 	t.Run("D1-4 external worker: no SOUL.md, runtime rows, executor secrets", func(t *testing.T) {
@@ -240,14 +244,14 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		// exactly three runtime rows — program path, env override values, and
 		// extra command-line arguments (CHECK F03: the count was 8 in the RED
 		// pack; the spec enumerates 4 + 3 = 7, so the count follows the spec).
-		require.Len(t, plan.LeftOut, 7, "four fixed rows + program path + env override values + extra CLI arguments")
+		require.Len(t, plan.LeftOut, 8, "five fixed rows + program path + env override values + extra CLI arguments")
 		b1FixedLeftOut(t, plan.LeftOut)
-		wantLeftOutRow(t, plan.LeftOut, 4, "agent_setting", "host_path",
+		wantLeftOutRow(t, plan.LeftOut, 5, "agent_setting", "host_path",
 			"The program path is not included. The other install uses its own setting for this tool.", nil)
-		wantLeftOutRow(t, plan.LeftOut, 5, "agent_setting", "secret_value",
+		wantLeftOutRow(t, plan.LeftOut, 6, "agent_setting", "secret_value",
 			"Environment override values are not included. Enter them again after import.",
 			[]string{"API_TOKEN", "REGION"})
-		wantLeftOutRow(t, plan.LeftOut, 6, "agent_setting", "secret_value",
+		wantLeftOutRow(t, plan.LeftOut, 7, "agent_setting", "secret_value",
 			"Extra command-line arguments are not included. Enter them again after import.", nil)
 
 		require.Len(t, plan.NeedsSecrets, 2, "both removed environment names are needs_secrets")
@@ -337,7 +341,7 @@ func TestPlanExport_RefusalsEqualExport(t *testing.T) {
 			exportErr := omnpkg.Export(testCtx(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, &exportBuf)
 			require.Error(t, exportErr, "the fixture must refuse at export (spec precondition)")
 
-			_, planErr := omnpkg.BuildExportPlan(src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, time.Now().UTC())
+			_, planErr := omnpkg.BuildExportPlan(newFakeHost(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, time.Now().UTC())
 			require.Error(t, planErr, "the review must refuse where the export refuses")
 			require.Equal(t, omnpkg.CodeOf(exportErr), omnpkg.CodeOf(planErr),
 				"the review and the export answer the same code for the same agent state")
@@ -369,17 +373,34 @@ func TestPlanExport_RefusalsEqualExport(t *testing.T) {
 // download file name.
 func TestPlanExport_SizeMatchesExport(t *testing.T) {
 	now := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
-	t.Run("D1-1 size within 256 bytes of the export", func(t *testing.T) {
+	t.Run("D1-1 the review's sizes match the exported bundle", func(t *testing.T) {
+		// B2 removed the bundle-wide size_bytes (B2A-02: no plan_digest, no
+		// size_bytes); the sized quantity of a review is per element — its
+		// bytes and per-file sizes. The landed intent (SC-003: the review's
+		// sizes describe the real bundle) is kept on those fields: every
+		// reviewed file is in the bundle at exactly the reviewed length, the
+		// bundle carries no other file, and an element's bytes is its files'
+		// sum.
 		src := newFakeSource()
 		src.withAgent(t, testSourceID, d1MainRecord(testSourceID, "Writer", nil), d1Soul2k, d1AgentMD50)
 		plan := planAt(t, src, testSourceID, now)
+		require.Len(t, plan.Elements, 1, "one element for the one agent")
+		el := plan.Elements[0]
+		var reviewed int64
+		for _, f := range el.Files {
+			reviewed += f.Size
+		}
+		require.Equal(t, el.Bytes, reviewed, "element bytes is its files' sizes")
 		var out bytes.Buffer
 		require.NoError(t, omnpkg.Export(testCtx(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, &out))
-		delta := plan.SizeBytes - int64(out.Len())
-		if delta < 0 {
-			delta = -delta
+		_, payload, err := omnpkg.ReadPackage(bytes.NewReader(out.Bytes()))
+		require.NoError(t, err)
+		require.Len(t, payload, len(el.Files), "the bundle carries exactly the reviewed files")
+		for _, f := range el.Files {
+			require.EqualValues(t, f.Size, len(payload[f.Path]), "the reviewed size of %s is the bundle's", f.Path)
 		}
-		require.LessOrEqual(t, delta, int64(256), "|plan size_bytes − exported length| ≤ 256 (SC-003)")
+		require.EqualValues(t, len(d1Soul2k), len(payload[soulPath(testSourceID)]),
+			"the fixture's SOUL bytes are what the review sized")
 	})
 
 	t.Run("D1-17 and D1-18 download names follow the export rule", func(t *testing.T) {

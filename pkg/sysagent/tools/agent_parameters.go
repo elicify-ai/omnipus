@@ -36,7 +36,7 @@ func toolPolicyChangesParameters() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"description":          "Sparse override patch on top of current (or custom-create default) policies. set maps tool→allow|ask|deny; remove lists override names. {} and [] are no-ops. Unknown tools and invalid policy values are rejected.",
+		"description":          "Sparse override patch on top of current (or custom-create default) policies. set maps tool→allow|ask|deny; remove lists override names. {} and [] are no-ops. Unknown tools and invalid policy values are rejected. Skill has no permission of its own: allow is accepted and not stored, ask or deny is refused; set permissions per skill with skill_policy_changes.",
 		"properties": map[string]any{
 			"set": map[string]any{
 				"type":                 "object",

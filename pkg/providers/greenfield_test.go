@@ -113,6 +113,38 @@ var rolesMarkerExemptSites = map[string]string{
 	"config/web_search_roles.go": "ADR-096 US-3: read and write the roles_migrated_at marker in the on-disk tools.web section",
 }
 
+// conversionExemption is one row of conversionExemptSites: the file's exact
+// sanctioned tokens (identifiers by name, string literals byte-for-byte as
+// the AST sees them, quotes included) and one reason line.
+type conversionExemption struct {
+	reason string
+	idents []string
+	lits   []string
+	// onceIdents are idents also listed in idents that the ruling sanctions at
+	// EXACTLY ONE occurrence in the site file; a second occurrence is
+	// machinery again (founder Q2 A 5 Dec: one exact call site).
+	onceIdents []string
+}
+
+// conversionExemptSites admits only the person-save helper identifiers in
+// config/retired_tool_loading_keys.go and exactly one StripRetiredToolLoadingKeys
+// occurrence in config/migration.go (CA edd74eb, founder Q2 A, GO4).
+// Round32 correctly removed config_file_write.go and every Info-literal
+// exemption; its one-file-only conclusion is superseded by that exact
+// migration site, not by a general load-time exemption. All other files,
+// names, literals and second migration occurrences remain machinery.
+var conversionExemptSites = map[string]conversionExemption{
+	"config/retired_tool_loading_keys.go": {
+		reason: "person's-save strip of retired tool-loading keys, CA ruling 2026-12-03 (retired config keys, A), founder Q39 A line 228, ADR-067 §8d",
+		idents: []string{"StripRetiredToolLoadingKeys", "removeRetiredToolLoadingLeaves"},
+	},
+	"config/migration.go": {
+		reason:     "the row 3 load-time drop's single sanctioned call site, CA ruling A addendum 5 Dec (retired config keys, coordination edd74eb): StripRetiredToolLoadingKeys(doc) drops the retired section from the in-memory config at load, config.json untouched",
+		idents:     []string{"StripRetiredToolLoadingKeys"},
+		onceIdents: []string{"StripRetiredToolLoadingKeys"},
+	},
+}
+
 // greenfieldRoots are the two package trees US-11.AC1 names, as paths relative
 // to pkg/providers (this test's own directory).
 var greenfieldRoots = []string{".", "../config"}
@@ -136,7 +168,10 @@ func TestGreenfield_NoAliasMachinery(t *testing.T) {
 			"custom row; anything else is ErrUnknownProvider with no hint (FR-011, FR-015). "+
 			"The only tokens kept are `aliases[]` and the `retired` status value, and only "+
 			"inside pkg/providers/catalog (A-3, FR-030), plus ADR-096's `roles_migrated_at` "+
-			"disk marker in exactly its two exempt pkg/config files.", h.pos, h.kind, h.text)
+			"disk marker in exactly its two exempt pkg/config files, plus the Skills & Tools "+
+			"C-19 conversion's exact tokens in its two exempt files (ADR-067 §8d, founder "+
+			"ST-Q4 B — conversionExemptSites here, the same rows in "+
+			"scripts/check-greenfield-providers.sh).", h.pos, h.kind, h.text)
 	}
 }
 
@@ -156,6 +191,7 @@ func collectGreenfieldHits(t *testing.T, roots []string) []greenfieldHit {
 			// that actually declares such a function-local type, and only for
 			// the bare identifier `Alias`.
 			jsonIdiom := declaresFuncLocalJSONAliasType(file)
+			onceSeen := map[string]int{}
 
 			ast.Inspect(file, func(n ast.Node) bool {
 				switch v := n.(type) {
@@ -167,6 +203,19 @@ func collectGreenfieldHits(t *testing.T, roots []string) []greenfieldHit {
 						return true
 					}
 					if v.Name == "Alias" && jsonIdiom {
+						return true
+					}
+					if conversionExemptIdent(root, rel, v.Name) {
+						if conversionExemptOnceIdent(root, rel, v.Name) {
+							onceSeen[v.Name]++
+							if onceSeen[v.Name] > 1 {
+								hits = append(hits, greenfieldHit{
+									pos:  rel + ":" + posLine(fset, v.Pos()),
+									kind: "identifier",
+									text: v.Name + " — once-only sanctioned token, second or later occurrence",
+								})
+							}
+						}
 						return true
 					}
 					hits = append(hits, greenfieldHit{
@@ -182,6 +231,9 @@ func collectGreenfieldHits(t *testing.T, roots []string) []greenfieldHit {
 						return true
 					}
 					if rolesMarkerExempt(root, rel, v.Value) {
+						return true
+					}
+					if conversionExemptLiteral(root, rel, v.Value) {
 						return true
 					}
 					hits = append(hits, greenfieldHit{
@@ -380,6 +432,304 @@ func TestGreenfield_RolesMarkerExemptSitesStayHonest(t *testing.T) {
 				"matches the roles marker any more — remove the row so the exemption stays "+
 				"exactly as wide as ADR-096 needs", site, why)
 		}
+	}
+}
+
+// conversionExemptIdent is the §8d identifier half: the file must be one of
+// conversionExemptSites (exact tree + exact path — a same-named file anywhere
+// else still trips the guard) and the name must be one of the row's exact
+// tokens. No token-family matching: a NEW retired-named identifier in the
+// same file is machinery.
+func conversionExemptIdent(root, rel, name string) bool {
+	row, ok := conversionExemptSites[greenfieldSiteKey(root, rel)]
+	if !ok {
+		return false
+	}
+	for _, tok := range row.idents {
+		if tok == name {
+			return true
+		}
+	}
+	return false
+}
+
+// conversionExemptOnceIdent reports whether name is declared exactly-once in
+// the site's row (founder Q2 A 5 Dec: ONE exact sanctioned call site). The
+// single occurrence stays absorbed by conversionExemptIdent; every occurrence
+// past the first is machinery again and is reported by collectGreenfieldHits.
+func conversionExemptOnceIdent(root, rel, name string) bool {
+	row, ok := conversionExemptSites[greenfieldSiteKey(root, rel)]
+	if !ok {
+		return false
+	}
+	for _, tok := range row.onceIdents {
+		if tok == name {
+			return true
+		}
+	}
+	return false
+}
+
+// conversionExemptLiteral is the §8d literal half: exact byte-for-byte match
+// of a listed literal in a listed file — never token-scoped, so a literal
+// that ADDS a banned word to the sanctioned sentence is still machinery.
+func conversionExemptLiteral(root, rel, lit string) bool {
+	row, ok := conversionExemptSites[greenfieldSiteKey(root, rel)]
+	if !ok {
+		return false
+	}
+	for _, tok := range row.lits {
+		if tok == lit {
+			return true
+		}
+	}
+	return false
+}
+
+// TestGreenfield_ConversionExemptSitesStayHonest keeps the §8d allow-list
+// from outliving its tokens — the same stale-row rule rolesMarkerExemptSites
+// is held to. The walk records every banned-token identifier and every listed
+// literal the exemption actually absorbs; a listed token that no longer
+// occurs in its file is a stale row and must fail, so no row outlives the
+// conversion step it sanctions.
+func TestGreenfield_ConversionExemptSitesStayHonest(t *testing.T) {
+	type tokenKey struct {
+		site  string
+		token string
+	}
+	found := map[tokenKey]bool{}
+
+	for _, root := range greenfieldRoots {
+		walkGreenfieldGoFiles(t, root, func(rel string, fset *token.FileSet, file *ast.File) {
+			site := greenfieldSiteKey(root, rel)
+			row, listed := conversionExemptSites[site]
+			if !listed {
+				return
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch v := n.(type) {
+				case *ast.Ident:
+					for _, tok := range row.idents {
+						if v.Name == tok {
+							found[tokenKey{site, tok}] = true
+						}
+					}
+				case *ast.BasicLit:
+					if v.Kind != token.STRING {
+						return true
+					}
+					for _, tok := range row.lits {
+						if v.Value == tok {
+							found[tokenKey{site, tok}] = true
+						}
+					}
+				}
+				return true
+			})
+		})
+	}
+
+	for site, row := range conversionExemptSites {
+		for _, tok := range row.idents {
+			if !found[tokenKey{site, tok}] {
+				t.Errorf("conversionExemptSites lists identifier %q in %s (%s) but it no longer "+
+					"occurs there — remove or narrow the row so the exemption stays exactly as "+
+					"wide as ADR-067 §8d needs", tok, site, row.reason)
+			}
+		}
+		for _, tok := range row.lits {
+			if !found[tokenKey{site, tok}] {
+				t.Errorf("conversionExemptSites lists literal %s in %s (%s) but it no longer "+
+					"occurs there — remove or narrow the row so the exemption stays exactly as "+
+					"wide as ADR-067 §8d needs", tok, site, row.reason)
+			}
+		}
+	}
+}
+
+// TestGreenfield_ConversionExemptionIsNarrow pins the exact helper-file
+// identifiers plus the single sanctioned migration.go call (CA edd74eb,
+// GO4), while retaining every negative tuple from both source tables.
+// No literal or shared-writer token is exempt; GO5 capitalized probes stay.
+func TestGreenfield_ConversionExemptionIsNarrow(t *testing.T) {
+	idents := []struct {
+		name  string
+		root  string
+		rel   string
+		ident string
+		want  bool
+	}{
+		{name: "sanctioned field in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "retiredRemoved", want: false},
+		{name: "sanctioned call in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "stripRetiredToolLoadingKeys", want: false},
+		{name: "the capitalised StripRetiredToolLoadingKeys in config/config_file_write.go is machinery — no row lists it there", root: "../config", rel: "config_file_write.go", ident: "StripRetiredToolLoadingKeys", want: false},
+		{name: "the capitalised StripRetiredToolLoadingKeys in config/channel_order.go is machinery — no row lists it there", root: "../config", rel: "channel_order.go", ident: "StripRetiredToolLoadingKeys", want: false},
+		{name: "sanctioned function in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "StripRetiredToolLoadingKeys", want: true},
+		{name: "sanctioned helper in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "removeRetiredToolLoadingLeaves", want: true},
+		{name: "a NEW retired-named identifier in the exempt file is machinery", root: "../config", rel: "config_file_write.go", ident: "providerRetiredShim", want: false},
+		{name: "a NEW retired-named identifier in the other exempt file is machinery", root: "../config", rel: "retired_tool_loading_keys.go", ident: "legacyToolLoader", want: false},
+		{name: "a listed identifier in another pkg/config file is machinery", root: "../config", rel: "providerstate.go", ident: "stripRetiredToolLoadingKeys", want: false},
+		{name: "a listed identifier in a same-named file in the providers tree is machinery", root: ".", rel: "config_file_write.go", ident: "retiredRemoved", want: false},
+		{name: "a listed identifier in a subdirectory of pkg/config is machinery", root: "../config", rel: "sub/config_file_write.go", ident: "retiredRemoved", want: false},
+		{name: "a token the list never named is machinery everywhere", root: "../config", rel: "retired_tool_loading_keys.go", ident: "retiredRemoved", want: false},
+		{name: "a listed identifier in another pkg/config file is machinery", root: "../config", rel: "providerstate.go", ident: "StripRetiredToolLoadingKeys", want: false},
+		{name: "a listed identifier in a same-named file in the providers tree is machinery", root: ".", rel: "retired_tool_loading_keys.go", ident: "removeRetiredToolLoadingLeaves", want: false},
+		{name: "a listed identifier in a subdirectory of pkg/config is machinery", root: "../config", rel: "sub/retired_tool_loading_keys.go", ident: "StripRetiredToolLoadingKeys", want: false},
+	}
+	for _, tc := range idents {
+		if got := conversionExemptIdent(tc.root, tc.rel, tc.ident); got != tc.want {
+			t.Errorf("%s: conversionExemptIdent(%q, %q, %q) = %v, want %v",
+				tc.name, tc.root, tc.rel, tc.ident, got, tc.want)
+		}
+	}
+
+	lits := []struct {
+		name string
+		root string
+		rel  string
+		lit  string
+		want bool
+	}{
+		{
+			name: "sanctioned Info literal in config/config_file_write.go",
+			root: "../config",
+			rel:  "config_file_write.go",
+			lit:  `"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools"`,
+			want: false,
+		},
+		{
+			name: "the sanctioned literal with one more banned word is machinery",
+			root: "../config",
+			rel:  "config_file_write.go",
+			lit:  `"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools (deprecated switch)"`,
+			want: false,
+		},
+		{
+			name: "a NEW retired literal in the exempt file is machinery",
+			root: "../config",
+			rel:  "config_file_write.go",
+			lit:  `"provider retired shim"`,
+			want: false,
+		},
+		{
+			name: "the sanctioned literal copied into a non-exempt pkg/config file is machinery",
+			root: "../config",
+			rel:  "providerstate.go",
+			lit:  `"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools"`,
+			want: false,
+		},
+		{
+			name: "the removed Info literal is machinery in the one exempt file too",
+			root: "../config",
+			rel:  "retired_tool_loading_keys.go",
+			lit:  `"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools"`,
+			want: false,
+		},
+		{
+			name: "a NEW retired literal in the exempt file is machinery",
+			root: "../config",
+			rel:  "retired_tool_loading_keys.go",
+			lit:  `"provider retired shim"`,
+			want: false,
+		},
+	}
+	for _, tc := range lits {
+		if got := conversionExemptLiteral(tc.root, tc.rel, tc.lit); got != tc.want {
+			t.Errorf("%s: conversionExemptLiteral(%q, %q, %s) = %v, want %v",
+				tc.name, tc.root, tc.rel, tc.lit, got, tc.want)
+		}
+	}
+}
+
+// TestGreenfield_ConversionExemptionEndToEnd proves the WALK consults the §8d
+// rows (not just the predicates above): a throwaway pkg/config tree carrying
+// exactly the sanctioned tokens scans clean, and one added banned token in
+// the same file turns it red.
+func TestGreenfield_ConversionExemptionEndToEnd(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package config
+
+func dropAtLoad(doc map[string]any) map[string]any {
+	if len(StripRetiredToolLoadingKeys(doc)) == 0 {
+		return doc
+	}
+	return doc
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := collectGreenfieldHits(t, []string{root}); len(hits) != 0 {
+		t.Fatalf("the sanctioned §8d tokens alone must scan clean end to end, got %d hits: %v", len(hits), hits)
+	}
+
+	cleanSrc := src
+	src += `
+var providerRetiredShim = true
+`
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hits := collectGreenfieldHits(t, []string{root})
+	if len(hits) != 1 || hits[0].text != "providerRetiredShim" {
+		t.Fatalf("one added banned token in an exempt file must still trip the guard end to end, got %d hits: %v", len(hits), hits)
+	}
+
+	src = cleanSrc + `
+func dropAtLoadAgain(doc map[string]any) map[string]any {
+	if len(StripRetiredToolLoadingKeys(doc)) == 0 {
+		return doc
+	}
+	return doc
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hits = collectGreenfieldHits(t, []string{root})
+	if len(hits) != 1 || !strings.HasPrefix(hits[0].text, "StripRetiredToolLoadingKeys") {
+		t.Fatalf("a SECOND call of the once-only sanctioned token must trip the guard even with identical line text — founder Q2 A allows exactly one occurrence, got %d hits: %v", len(hits), hits)
+	}
+}
+
+// Preserve the distinct original person-save-helper-file walk fixture alongside the once-capped migration fixture.
+func TestGreenfield_ConversionExemptionEndToEnd_RetiredHelperFile(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "config")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := `package config
+
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
+	var paths []string
+	removeRetiredToolLoadingLeaves(doc, &paths)
+	return paths
+}
+
+func removeRetiredToolLoadingLeaves(doc map[string]any, out *[]string) {
+	if doc == nil || out == nil {
+		return
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "retired_tool_loading_keys.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := collectGreenfieldHits(t, []string{root}); len(hits) != 0 {
+		t.Fatalf("the sanctioned §8d tokens alone must scan clean end to end, got %d hits: %v", len(hits), hits)
+	}
+
+	src += `
+var providerRetiredShim = true
+`
+	if err := os.WriteFile(filepath.Join(root, "retired_tool_loading_keys.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hits := collectGreenfieldHits(t, []string{root})
+	if len(hits) != 1 || hits[0].text != "providerRetiredShim" {
+		t.Fatalf("one added banned token in an exempt file must still trip the guard end to end, got %d hits: %v", len(hits), hits)
 	}
 }
 

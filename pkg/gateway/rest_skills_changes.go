@@ -139,6 +139,14 @@ func (a *restAPI) HandleSkillCopy(w http.ResponseWriter, r *http.Request) {
 		jsonErrCode(w, http.StatusBadRequest, fmt.Sprintf("'%s' is not a valid skill name: use letters, digits and single hyphens (at most 64 characters)", req.NewId), skills.ErrInvalidInput.Error())
 		return
 	}
+	requested := ""
+	if req.Category != nil {
+		requested = strings.TrimSpace(string(*req.Category))
+	}
+	if requested != "" && !skills.IsSkillCategory(requested) {
+		jsonErrCode(w, http.StatusBadRequest, skills.UnknownCategoryError(requested).Error()+". Nothing was copied.", skills.ErrInvalidInput.Error())
+		return
+	}
 	root := filepath.Join(a.homePath, "skills")
 	out, err := skills.ApplyChange(root, skills.ChangeRequest{
 		Kind: skills.KindCreate, Slug: source, To: to, Expect: skills.Expectation{Absent: true},
@@ -148,18 +156,49 @@ func (a *restAPI) HandleSkillCopy(w http.ResponseWriter, r *http.Request) {
 		writeSkillChangeFailure(w, to, out, err)
 		return
 	}
-	skill := gen.Skill{Id: to, Name: to, Version: "0.0.0", Status: gen.SkillStatusActive, Revision: out.Revision, HasLocalChanges: true}
+	category, categoryWarning := storeCopyCategory(root, source, to, requested)
+	skill := gen.Skill{Id: to, Name: to, Version: "0.0.0", Status: gen.SkillStatusActive, Revision: out.Revision, HasLocalChanges: true, Category: gen.SkillCategory(category)}
 	persistence := gen.SkillPersistenceStatus(out.PersistenceStatus)
 	activation := gen.SkillActivationStatus(out.ActivationStatus)
 	changed := nonNilFields(out.ChangedFields)
 	skill.PersistenceStatus, skill.ActivationStatus, skill.ChangedFields = &persistence, &activation, &changed
-	if msg := strings.TrimSpace(strings.Join(nonEmpty(out.Message, out.Warning), " ")); msg != "" {
+	if msg := strings.TrimSpace(strings.Join(nonEmpty(out.Message, out.Warning, categoryWarning), " ")); msg != "" {
 		skill.Message = &msg
 	}
 	if src, ok := skillSourceToWire("global"); ok {
 		skill.Source = &src
 	}
 	writeJSON(w, http.StatusCreated, skill)
+}
+
+// storeCopyCategory stores the category of a new copy (C-21, spec "Agent
+// tools keep up" table: POST /skills/{name}/copy gains category, default the
+// source's) in Omnipus's own records and returns it. The copy is already
+// committed, so a failed read or write is reported in the returned warning
+// (and logged) instead of undoing the copy; the copy then reads as
+// uncategorised, so its category can still be chosen once.
+func storeCopyCategory(root, source, to, requested string) (category, warning string) {
+	category = requested
+	if category == "" {
+		if skills.IsBuiltin(source) {
+			category = skills.FileCategory(filepath.Join(root, source))
+		} else {
+			stored, err := skills.SkillCategoryOf(root, source)
+			if err != nil {
+				logsafeWarn("rest: skill copied but the source's category could not be read", "source", source, "skill", to, "error", err)
+				return skills.CategoryUncategorised, "The category of '" + source + "' could not be read, so the copy is uncategorised: " + err.Error()
+			}
+			category = stored
+		}
+	}
+	if category == "" {
+		category = skills.CategoryUncategorised
+	}
+	if err := skills.WriteInstallRecord(root, to, skills.InstallRecord{Category: category}); err != nil {
+		logsafeWarn("rest: skill copied but its category was not saved", "skill", to, "category", category, "error", err)
+		return skills.CategoryUncategorised, "The category was not saved: " + err.Error()
+	}
+	return category, ""
 }
 
 // writeSkillChangeFailure renders a refused or failed change: a refusal with

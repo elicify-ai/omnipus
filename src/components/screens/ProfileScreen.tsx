@@ -1,4 +1,7 @@
 import { ProfileSection } from '@/components/settings/ProfileSection'
+import { Bell } from '@phosphor-icons/react'
+import { ChatSection } from '@/components/settings/ChatSection'
+import { NotificationsSection } from '@/components/settings/NotificationsSection'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 
 // ProfileScreen hosts the user's PERSONAL settings — identity, locale,
@@ -18,6 +21,29 @@ export function ProfileScreen() {
             </p>
           </div>
           <ProfileSection />
+          {/* Chat display moved here from the old Settings Chat tab (Settings redesign #1519, D-3 row 10). */}
+          <section id="chat-display" className="mt-[var(--space-6)] scroll-mt-[var(--space-4)]">
+            <ChatSection />
+          </section>
+          {/* Notifications preferences live here, below Chat display (#1604,
+              Chief Architect ruling 2026-12-02 17:02Z; #1519 FR-001 keeps
+              Settings at 12 sections). */}
+          <section
+            id="notifications"
+            aria-labelledby="profile-notifications-heading"
+            className="mt-[var(--space-6)] scroll-mt-[var(--space-4)] space-y-[var(--space-3)]"
+          >
+            <div className="flex items-center gap-[var(--space-2)]">
+              <Bell size={18} aria-hidden="true" className="text-[var(--color-secondary)]" />
+              <h2
+                id="profile-notifications-heading"
+                className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]"
+              >
+                Notifications
+              </h2>
+            </div>
+            <NotificationsSection />
+          </section>
         </div>
       </div>
     </div>

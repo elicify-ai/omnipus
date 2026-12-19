@@ -10,8 +10,16 @@ import {
   Globe,
   Question,
   SpinnerGap,
+  DotsThree,
 } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { IconButton } from '@/components/ui/icon-button'
 import { Badge } from '@/components/ui/badge'
 import { BrandIcon } from '@/components/ui/brand-icon'
 import { Card } from '@/components/ui/card'
@@ -26,6 +34,7 @@ import {
 import type { ProviderValidation, Provider, EntitlementResponse } from '@/lib/api/generated/openapi-types'
 import type { CatalogProvider, CatalogModel } from '@/lib/api/generated/openapi-types'
 import { catalogLogoSlug, catalogSubtitle } from '@/lib/catalogDisplay'
+import { usePrimaryVariant } from './SaveBar'
 
 // See ProvidersSection.tsx's file header for the FIX-N legend. `entry` is the
 // registry-fed CatalogProvider resolved for this configured row (ADR-068
@@ -153,7 +162,8 @@ function ModelLimitLine({ providerId, row }: { providerId: string; row: ModelLim
               tabIndex={0}
               href={modelOverrideHref(providerId, row.id)}
               data-testid={`model-limit-window-unknown-link-${providerId}-${row.id}`}
-              className="underline underline-offset-2"
+              data-inline-touch=""
+              className="relative underline underline-offset-2"
               style={{ color: 'var(--color-accent)' }}
             >
               {MODEL_OVERRIDE_LINK_TEXT}
@@ -364,6 +374,7 @@ export function ProviderRow({
   entitlement,
   entitlementError,
 }: ProviderRowProps) {
+  const primaryVariant = usePrimaryVariant()
   const [expanded, setExpanded] = useState(false)
   const connected = provider.status === 'connected'
   const signInCapable = isSignInCapable(provider, entry)
@@ -457,28 +468,37 @@ export function ProviderRow({
         </div>
 
         <div className="flex items-center gap-[var(--space-2)] shrink-0">
-          {onCheckEntitlement && (
-            <Button
-              variant="ghost"
-              type="button"
-              onClick={onCheckEntitlement}
-              actionState={checkingEntitlement ? 'pending' : 'idle'}
-              className="h-auto w-auto gap-[var(--space-1)] p-0 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-secondary)]"
-              data-testid={`check-entitlement-btn-${provider.id}`}
-            >
-              Check with my account
-            </Button>
-          )}
-          {onSetAsDefault && (
-            <Button
-              variant="ghost"
-              type="button"
-              onClick={onSetAsDefault}
-              className="h-auto w-auto p-0 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-secondary)]"
-              data-testid={`set-default-btn-${provider.id}`}
-            >
-              Set as default model…
-            </Button>
+          {/* D-9 ids 6/7 (U1-10): the two secondary row actions live in the
+              row's More actions menu; the main action stays inline. */}
+          {(onCheckEntitlement || onSetAsDefault) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  size="sm"
+                  aria-label={`More actions for ${title}`}
+                  data-testid={`provider-row-more-${provider.id}`}
+                  className="text-[var(--color-muted)] hover:text-[var(--color-secondary)] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)]"
+                >
+                  <DotsThree size={14} weight="bold" aria-hidden="true" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onCheckEntitlement && (
+                  <DropdownMenuItem
+                    onSelect={onCheckEntitlement}
+                    disabled={checkingEntitlement}
+                    data-testid={`check-entitlement-btn-${provider.id}`}
+                  >
+                    Check with my account
+                  </DropdownMenuItem>
+                )}
+                {onSetAsDefault && (
+                  <DropdownMenuItem onSelect={onSetAsDefault} data-testid={`set-default-btn-${provider.id}`}>
+                    Set as default model…
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {/* WU-24 (founder 2026-10-14): a sign-in row whose id the server no
               longer recognises (a removed provider left configured) keeps its
@@ -488,7 +508,7 @@ export function ProviderRow({
           {signInCapable && provider.status !== 'unknown-provider' ? (
             <Button
               size="sm"
-              variant={signInActionLabel(provider.status) === 'Manage' ? 'outline' : 'default'}
+              variant={signInActionLabel(provider.status) === 'Manage' ? 'outline' : primaryVariant}
               onClick={handleSignInAction}
               disabled={signingIn}
               className="h-7 px-[var(--space-2-5)] text-[length:var(--type-utility-xs-size)]"
@@ -502,6 +522,7 @@ export function ProviderRow({
             </Button>
           ) : !signInCapable ? (
             <Button
+              variant={primaryVariant}
               size="sm"
               onClick={onConfigure}
               className="h-7 px-[var(--space-2-5)] text-[length:var(--type-utility-xs-size)]"

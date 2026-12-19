@@ -1,0 +1,45 @@
+title: PackageImportRemovedAgent
+description: >
+  One row of removed_with_work in the 500 details of an undone multi-agent
+  import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had
+  already published and the undo removed, with the counts of the work made
+  with it in the meantime that went with it (the agent delete cascade's
+  counters). IDs, names and counts only; never chat content.
+type: object
+additionalProperties: false
+required:
+  - new_id
+  - name
+  - sessions_deleted
+  - sessions_kept_shared
+  - tasks_unassigned
+  - workspaces_updated
+  - delegation_lines_removed
+properties:
+  new_id:
+    type: string
+    description: The removed agent's ID on this install.
+  name:
+    type: string
+    description: The removed agent's name as it was imported.
+    example: Writer (imported)
+  sessions_deleted:
+    type: integer
+    minimum: 0
+    description: Chats of the agent that were deleted.
+  sessions_kept_shared:
+    type: integer
+    minimum: 0
+    description: Shared chats the agent took part in, kept for the other agents.
+  tasks_unassigned:
+    type: integer
+    minimum: 0
+    description: Tasks that were assigned to the agent and are now unassigned.
+  workspaces_updated:
+    type: integer
+    minimum: 0
+    description: Workspaces whose team list was updated.
+  delegation_lines_removed:
+    type: integer
+    minimum: 0
+    description: Delegation lines to or from the agent that were removed.

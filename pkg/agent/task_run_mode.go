@@ -167,6 +167,7 @@ func (te *TaskExecutor) launchMainTaskRun(ctx context.Context, t *task.Task, occ
 		Origin:            steer.Origin{Kind: steer.OriginKindTask, CallID: t.OriginCallID, TaskID: t.ID},
 		PlanID:            t.PlanID,
 		Initiator:         initiatedBy,
+		Provenance:        t.Provenance,
 	})
 	if err != nil {
 		return "", te.mapLaunchRefusal(t, mainID, "launch", err)
@@ -179,6 +180,7 @@ func (te *TaskExecutor) launchMainTaskRun(ctx context.Context, t *task.Task, occ
 	}
 	_ = te.activateTaskGoal(updated, launched.SessionID)
 	run := te.openRun(t.ID, occurrenceMs, kind, launched.SessionID, recipients...)
+	te.captureTaskOrigin(updated, launched.SessionID, kind, run)
 	if _, err := te.launcher.Dispatch(ctx, launched.SessionID, launched.Generation); err != nil {
 		te.closeRun(t.ID, run, task.StatusFailed, "dispatch refused: "+err.Error())
 		return "", te.mapLaunchRefusal(t, launched.SessionID, "dispatch", err)

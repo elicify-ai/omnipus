@@ -172,17 +172,29 @@ func TestEnvironmentSetup_RaisedCeilingLeavesStoredAsk(t *testing.T) {
 // not make the tool Admin-only.
 func TestEnvironmentSetup_ManifestTierAndAdministrativeClassification(t *testing.T) {
 	const name = "environment_setup"
-	if got := ToolManifestTier(name); got != ManifestLazy {
-		t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (deferred discovery tier)", name, got)
+	// Skills & Tools C-6 / Dataset D7 row 18: with no stored level a static tool
+	// starts at its fresh-install level. environment_setup is neither one of the
+	// 36 tools that start Full nor serve_web, so it starts Hidden: no definition
+	// in the request, no line in the "More tools" block, findable by ToolSearch.
+	var surface ToolSurface
+	if got := surface.LevelOf(name); got != config.VisibilityHidden {
+		t.Errorf("LevelOf(%q) = %q, want %q (D7 row 18: every static tool outside the 36 and serve_web starts Hidden)", name, got, config.VisibilityHidden)
 	}
-	if got := ToolManifestVisibility(name); got != ManifestSearchOnly {
-		t.Errorf("ToolManifestVisibility(%q) = %v, want ManifestSearchOnly (no preview line)", name, got)
+	if got := surface.TierOf(name); got != ManifestLazy {
+		t.Errorf("TierOf(%q) = %v, want ManifestLazy (deferred discovery tier)", name, got)
 	}
-	if IsFullManifestTool(name) {
-		t.Errorf("%q must not be a full-manifest (upfront) tool", name)
+	plan := surface.Plan(name, "Install packages into the shared environment.", false)
+	if plan.InRequest {
+		t.Errorf("%q must not be sent as a definition on every turn — the upfront surface stays unchanged", name)
 	}
-	if slices.Contains(FullManifestToolNames(), name) || slices.Contains(PreviewedLazyToolNames(), name) || slices.Contains(InfraManifestToolNames(), name) {
-		t.Errorf("%q must not join any upfront manifest set — the 37-tool upfront surface stays unchanged", name)
+	if plan.ManifestLine != "" {
+		t.Errorf("%q has a manifest line %q, want none (a Hidden tool is not listed)", name, plan.ManifestLine)
+	}
+	if !plan.Searchable {
+		t.Errorf("%q must stay findable through ToolSearch", name)
+	}
+	if slices.Contains(InfraManifestToolNames(), name) {
+		t.Errorf("%q must not join the infrastructure set — the upfront surface stays unchanged", name)
 	}
 	if !slices.Contains(AdministrativeToolNames(), name) {
 		t.Errorf("%q must be classified administrative (ADR-071 §3.2.1: shared-scope install alters install-wide state)", name)

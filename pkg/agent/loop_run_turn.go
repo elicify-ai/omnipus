@@ -249,9 +249,13 @@ func (rc *agentLoopRunTurnConductor) registerTurnContext() {
 	if rc.rx.rr.rq.ri.rf.rt.ts.origin == nil {
 		rc.rx.rr.rq.ri.rf.rt.ts.origin = tools.NewTurnOrigin()
 	}
-	rc.rx.rr.rq.ri.rf.rt.ts.opts.InputOrigin.recordInto(rc.rx.rr.rq.ri.rf.rt.al, rc.rx.rr.rq.ri.rf.rt.ts.origin)
-	for _, consumed := range rc.rx.rr.rq.ri.rf.rt.ts.opts.ConsumedInputOrigins {
-		consumed.recordInto(rc.rx.rr.rq.ri.rf.rt.al, rc.rx.rr.rq.ri.rf.rt.ts.origin)
+	rc.rx.rr.rq.ri.rf.rt.al.recordTurnInputs(&rc.rx.rr.rq.ri.rf.rt.ts.opts, rc.rx.rr.rq.ri.rf.rt.ts.origin)
+	// I-2: a lineage session's stored provenance is joined into every turn
+	// (wake, restart, a person's message into a task session); a root
+	// stores none, so only the inputs this turn consumed count.
+	if stored, lineage := rc.rx.rr.rq.ri.rf.rt.al.sessionLineageProvenance(
+		attendanceSessionID(&rc.rx.rr.rq.ri.rf.rt.ts.opts), rc.rx.rr.rq.ri.rf.rt.ts.opts.OriginKind); lineage {
+		rc.rx.rr.rq.ri.rf.rt.ts.origin.AddProvenance(stored)
 	}
 	rc.rx.rr.rq.ri.rf.rt.turnCtx = tools.WithTurnOrigin(rc.rx.rr.rq.ri.rf.rt.turnCtx, rc.rx.rr.rq.ri.rf.rt.ts.origin)
 	// Inject the session key so tools can address the session.
@@ -483,7 +487,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// request sees the compressed, annotated history. handleModelSwitch is a
 	// no-op when no switch is requested.
 	requested := strings.TrimSpace(
-		inboundMetadata(bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata}, "model_name"),
+		inboundMetadata(bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata, Provenance: bus.UnresolvedProvenance()}, "model_name"),
 	)
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
@@ -501,7 +505,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.TranscriptSessionID,
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey,
 				requested,
-				bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata},
+				bus.InboundMessage{Metadata: rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata, Provenance: bus.UnresolvedProvenance()},
 			)
 			if switchErr != nil && pairProvider != "" {
 				// D5 row 8: an explicit pair that does not resolve is refused
@@ -635,6 +639,13 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 		history = RecoverOrphanedToolCalls(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Sessions, rp.rc.rx.rr.rq.ri.rf.rt.ts.sessionKey, rp.rc.rx.rr.rq.ri.rf.rt.al.auditLogger)
 	}
 
+	// C-19: the first read of the workspace's project shelf stores the
+	// keys of its new skills (Ask) before anything decides on them.
+	rp.rc.rx.rr.rq.ri.rf.rt.al.storeNewProjectSkillKeys(rp.rc.rx.rr.rq.ri.rf.rt.ts)
+	// C-11 E4: the skills the person's /name forced go through their own
+	// decision (Deny, an open trust check) before the first model call.
+	rp.rc.rx.rr.rq.ri.rf.rt.al.settleSlashSkills(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts)
+
 	// Site-1: initial assembly (CRITICAL 2 — error handled inside assembleMessages).
 	rp.rc.rx.rr.rq.ri.messages = rp.rc.rx.rr.rq.ri.rf.rt.al.assembleMessages(
 		rp.rc.rx.rr.rq.ri.rf.rt.turnCtx,
@@ -654,10 +665,10 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// guidance instead of dying the turn (ADR-051 Rev 4 FR-020/020a/021).
 	turnProvider, turnModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
 	turnSink := rp.rc.rx.rr.rq.ri.rf.rt.turnOffloadSink(rp.rc.rx.rr.rq.ri.wsDir)
-	rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsWithOffload(
+	rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsForTurn(
 		rp.rc.rx.rr.rq.ri.messages, rp.rc.rx.rr.rq.ri.turnMediaStore, rp.rc.rx.rr.rq.ri.maxMediaSize, turnProvider, turnModel,
 		turnSink, rp.rc.rx.rr.rq.ri.turnCatalog, rp.rc.rx.rr.rq.ri.turnRefcounter,
-		rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID,
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(),
 	)
 	rp.rc.rx.rr.rq.ri.rf.rt.turnUploadMedia = turnSink.turnMedia
 
@@ -760,6 +771,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 
 // selectTurnProvider trims the initial context, persists the user message, and selects provider candidates.
 func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConductorFlow {
+	if flow, refused := rp.refuseOversizedFullSkills(); refused {
+		return flow
+	}
 	if !rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.NoHistory && !rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.budgetChecksExempt() {
 		// FR-028: the pre-turn check reads the one budget B — the same value
 		// windowTrim fits the suffix against — never the raw window — AND the
@@ -813,10 +827,10 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 			)
 			trimProvider, trimModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
 			trimSink := rp.rc.rx.rr.rq.ri.rf.rt.turnOffloadSink(rp.rc.rx.rr.rq.ri.wsDir)
-			rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsWithOffload(
+			rp.rc.rx.rr.rq.ri.messages = resolveMediaRefsForTurn(
 				rp.rc.rx.rr.rq.ri.messages, rp.rc.rx.rr.rq.ri.turnMediaStore, rp.rc.rx.rr.rq.ri.maxMediaSize, trimProvider, trimModel,
 				trimSink, rp.rc.rx.rr.rq.ri.turnCatalog, rp.rc.rx.rr.rq.ri.turnRefcounter,
-				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID,
+				rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID, rp.rc.rx.rr.rq.ri.rf.rt.turnChatPDFs(),
 			)
 			rp.rc.rx.rr.rq.ri.rf.rt.turnUploadMedia = trimSink.turnMedia
 		}
@@ -997,7 +1011,7 @@ func (rq *agentLoopRunTurnRequest) prepareToolSurface() agentLoopRunTurnRequestF
 		// narrowed request, including the compressed-mode ToolSearch
 		// force-through those helpers would otherwise apply.
 		rq.ri.rf.providerToolDefs = tools.ToolsToProviderDefs(rq.goalForce.narrowed)
-	case rq.ri.cfg.Tools.Manifest.Compressed:
+	case rq.ri.rf.rt.ts.manifestCompressed(rq.ri.cfg):
 		var err error
 		rq.ri.rf.providerToolDefs, err = rq.ri.rf.rt.al.buildCompressedToolDefs(rq.ri.rf.rt.ts, rq.policyFilteredTools)
 		if err != nil {
@@ -1105,7 +1119,7 @@ func (rq *agentLoopRunTurnRequest) prepareCallMessages() {
 		// run 1 made exactly that un-offered ToolSearch call on the narrowed
 		// request. The dispatch loop also refuses any call to a tool the
 		// request did not offer (toolNotOfferedRefusal, tool_offer_gate.go).
-		if rq.ri.cfg.Tools.Manifest.Compressed && !rq.goalForce.layer1 {
+		if rq.ri.rf.rt.ts.manifestCompressed(rq.ri.cfg) && !rq.goalForce.layer1 {
 			rq.ri.rf.callMessages = injectManifestNote(rq.ri.rf.callMessages, rq.ri.rf.rt.al.buildToolManifestNote(rq.ri.rf.rt.ts, rq.policyFilteredTools))
 		}
 	}
@@ -1376,11 +1390,11 @@ func (ri *agentLoopRunTurnIteration) beginIteration() agentLoopRunTurnIterationF
 
 	// Inject pending steering messages
 	if len(ri.pendingMessages) > 0 {
-		resolvedPending := resolveMediaRefsWithOffload(
+		resolvedPending := resolveMediaRefsForTurn(
 			ri.pendingMessages, ri.turnMediaStore, ri.maxMediaSize,
 			candidateProvider(ri.rf.rt.activeCandidates), ri.activeModel,
-			&offloadSink{workDir: ri.wsDir, ctx: ri.rf.rt.turnCtx}, ri.turnCatalog, ri.turnRefcounter,
-			ri.rf.rt.ts.opts.WorkspaceID,
+			&offloadSink{workDir: ri.wsDir}, ri.turnCatalog, ri.turnRefcounter,
+			ri.rf.rt.ts.opts.WorkspaceID, ri.rf.rt.turnChatPDFs(),
 		)
 		totalContentLen := 0
 		for i, pm := range ri.pendingMessages {
@@ -1448,29 +1462,34 @@ func (ri *agentLoopRunTurnIteration) beginIteration() agentLoopRunTurnIterationF
 	return agentLoopRunTurnIterationNext
 }
 
-// tryPDFTextFallback retries a rejected native PDF request after converting its media to text.
-func (rf *agentLoopRunTurnFallbacks) tryPDFTextFallback() bool {
-	if permanentModelFailure(rf.err) {
+// tryPDFTextFallback is the one PDF recovery of a loop turn (issue #1968
+// FR-16/FR-17). It fires only when the turn's PDF budget is unused and an
+// attempt of the failed round sent a native PDF and failed with its own
+// qualifying error. It spends the budget and calls the provider once more
+// with the unchanged messages: every attempt's presenter then shows each PDF
+// as text with P1/P2. fired reports whether the retry ran; the retry's
+// result replaces response/err.
+func (rf *agentLoopRunTurnFallbacks) tryPDFTextFallback() (fired bool) {
+	if rf.rt.ts.mediaRetryDone.Load() || permanentModelFailure(rf.err) {
 		return false
 	}
-	// A tool preview's PDF rides only on the request (B-10): the rejected
-	// request's record covers it; downgrading callMessages covers uploads.
-	toolPDF := rf.rt.ts.lastRequestCarriedPDF.Load()
-	if !downgradePDFMediaToText(rf.callMessages) && !toolPDF {
+	culprit, ok := rf.rt.qualifyingPDFAttempt()
+	if !ok {
 		return false
 	}
-	rf.rt.ts.pdfRejected.Store(true)
+	rf.rt.ts.mediaRetryDone.Store(true)
 	logger.WarnCF(
 		"agent",
-		"provider rejected request carrying a native PDF block — retrying with extracted text",
+		"provider rejected a request carrying a native PDF — retrying once with extracted text",
 		map[string]any{
 			"agent_id": rf.rt.ts.agent.ID,
-			"model":    rf.rt.llmModel,
-			"error":    rf.err.Error(),
+			"provider": culprit.provider,
+			"model":    culprit.model,
+			"error":    culprit.err.Error(),
 		},
 	)
 	rf.response, rf.err = rf.callLLM(rf.callMessages, rf.providerToolDefs)
-	return rf.err == nil
+	return true
 }
 
 // ModelSyntheticImageRejection is the transcript-stamp value the loop sets on
@@ -1507,6 +1526,12 @@ func (rf *agentLoopRunTurnFallbacks) synthesizeImageRejection(pe *ProviderError,
 		rejectionText = pe.Body
 	}
 	if !isImageRejectionMessage(rejectionText) || isPDFRejectionMessage(rejectionText) {
+		return false
+	}
+	// Review round 4 (cr R4-1): a recognised content-policy refusal that
+	// also names an image is a refusal, never the "I can't view images"
+	// guidance — the refusal decides the turn, as it decided the routing.
+	if isContentPolicyRefusalError(rejectionErr) {
 		return false
 	}
 
@@ -1568,6 +1593,13 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 	}
 	if cwErr := rt.ts.validateWindowControls(messagesForCall); cwErr != nil {
 		return nil, cwErr
+	}
+	// Issue #1968: the round's attempt records start empty (FR-16), and a
+	// request holding a PDF is refused before any provider call when no model
+	// list is loaded to decide whether a model reads PDFs (FR-3).
+	rt.pdfAttempts = nil
+	if refusal := rt.refuseUncheckablePDFs(messagesForCall); refusal != nil {
+		return nil, refusal
 	}
 	defer func() {
 		if err == nil {
@@ -1656,7 +1688,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 		// recheck per call (the inspection-media boundary test pins
 		// 2 candidates → 2 rechecks, not 4). Scope: THIS provider round
 		// only; every new round (new callProviderOnce) attaches fresh.
-		rt.providerCallAttachCache = make(map[string][]providers.Message)
+		rt.providerCallAttachCache = make(map[string]attemptStage)
 		chain := rt.al.fallback
 		if len(rt.activeCandidates) == 1 {
 			// F1: single-candidate root turns run on a throwaway tracker so a
@@ -1729,6 +1761,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 			// §7.4 fallback note: emit the provider_fallback frame and
 			// queue the once-per-(session, pair) transcript note (written
 			// at turn end, after the assistant answer — MIN-103).
+			rt.ts.logRecoveredRejections(fbResult)
 			rt.ts.queueProviderFallbackNote(fbResult.Model, fbResult.Attempts)
 		}
 		rt.noteProviderRecovered(fbResult.Retries) // #1280: "reconnected after N retries"

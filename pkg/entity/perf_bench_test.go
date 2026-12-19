@@ -26,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // TestMain silences the global logger's per-call INFO noise (config.SaveConfig
@@ -228,7 +229,7 @@ func BenchmarkConfigSave_WholeFile_Concurrent(b *testing.B) {
 							Skills:            []string{"web_search", "code_review", "file_write", "delegate"},
 							Color:             "#22C55E",
 						})
-						if err := config.SaveConfig(path, cfg); err != nil {
+						if err := cfgfile.Save(path, cfg); err != nil {
 							atomic.AddInt64(&failed, 1)
 						}
 					}(i, g)
@@ -238,7 +239,7 @@ func BenchmarkConfigSave_WholeFile_Concurrent(b *testing.B) {
 			b.StopTimer()
 
 			if got := atomic.LoadInt64(&failed); got > 0 {
-				b.Fatalf("BLOCKED: %d config.SaveConfig() calls failed under N=%d fan-out", got, n)
+				b.Fatalf("BLOCKED: %d cfgfile.Save() calls failed under N=%d fan-out", got, n)
 			}
 		})
 	}

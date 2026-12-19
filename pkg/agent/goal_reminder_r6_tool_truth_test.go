@@ -128,6 +128,12 @@ func TestGoalReminderToolInvocationTruth(t *testing.T) {
 			require.True(t, ok)
 			inst.Tools.RegisterReplacing(probe)
 			inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{probe.Name(): config.ToolPolicyAllow, "set_todos": config.ToolPolicyAllow, "goal_claim": config.ToolPolicyAllow}})
+			// Skills & Tools C-6 (D7 row 9): the subject is goal-reminder
+			// truth, not tool discovery — the catalog-external probe is
+			// offered on turn 1; set_todos/goal_claim keep their fresh-install
+			// Full levels (offerToolLevels stores the full surface on a
+			// config that stored none).
+			offerToolLevels(h.al.GetConfig(), probe.Name())
 			name := tc.tool
 			if name == "" {
 				name = probe.Name()

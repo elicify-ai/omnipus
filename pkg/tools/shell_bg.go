@@ -15,9 +15,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // --- background execution ----------------------------------------------------
@@ -66,6 +69,7 @@ func (t *ExecTool) runBackground(
 	timeoutSeconds int32,
 	lim sandbox.Limits,
 	execEnv []string,
+	set programs.ResolvedPrograms,
 	ownerSessionID string,
 	cb AsyncCallback,
 ) *ToolResult {
@@ -102,22 +106,35 @@ func (t *ExecTool) runBackground(
 		}
 	}
 
-	stdoutReader, err := cmd.StdoutPipe()
-	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to create stdout pipe: %v", err))
+	// The child writes into ONE in-process pipe whose read end feeds
+	// appendOutput: the session output is a single merged buffer, and giving
+	// os/exec the same writer for Stdout and Stderr makes the child share one
+	// descriptor, so its bytes arrive in exactly the order it wrote them.
+	// programs.Attach (I-1) wraps that writer in one masking writer (its
+	// same-stream rule), so a program token is masked before the bytes reach
+	// the session buffer, a draining read, JSON encoding or the cap. Two pipes
+	// with a masking writer each could splice the other stream into a line
+	// the masking writer was still holding (≤ 7 bytes), garbling the output.
+	// The write end is closed once cmd.Wait has drained the child's output.
+	outputReader, outputWriter := io.Pipe()
+	cmd.Stdout, cmd.Stderr = outputWriter, outputWriter
+	closePipes := func() {
+		_ = outputWriter.Close() // io.PipeWriter.Close always returns nil
 	}
-	stderrReader, err := cmd.StderrPipe()
-	if err != nil {
-		return ErrorResult(fmt.Sprintf("failed to create stderr pipe: %v", err))
+	if err := programs.Attach(cmd, set); err != nil {
+		closePipes()
+		return ErrorResult(fmt.Sprintf("failed to start command: %v", err))
 	}
 
 	session.outputBuffer = &bytes.Buffer{}
+	session.programMasked = len(set.Tokens) > 0
 
 	var startErr error
 	if t.godMode {
 		var startAbort *ToolResult
 		startAbort, startErr = startGodFloorChild(cmd, lim)
 		if startAbort != nil {
+			closePipes()
 			return startAbort
 		}
 	} else {
@@ -129,6 +146,7 @@ func (t *ExecTool) runBackground(
 		startErr = sandbox.StartLockedWithPolicy(cmd, lim.KernelPolicy)
 	}
 	if startErr != nil {
+		closePipes()
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", startErr))
 	}
 
@@ -153,9 +171,14 @@ func (t *ExecTool) runBackground(
 	}
 
 	var pipeWG sync.WaitGroup
-	pipeWG.Add(2)
-	go func() { defer pipeWG.Done(); pipeReadFn(stdoutReader) }()
-	go func() { defer pipeWG.Done(); pipeReadFn(stderrReader) }()
+	pipeWG.Add(1)
+	// testseam.BackgroundPipeReader returns the pipe unchanged outside the
+	// s1seams test build (#1960 S1, seam H45). The one merged pipe carries
+	// the seam's "stdout" label (stdout and stderr both flow through it).
+	go func() {
+		defer pipeWG.Done()
+		pipeReadFn(testseam.BackgroundPipeReader(sessionID, "stdout", outputReader))
+	}()
 
 	// naturalCompletionCh is closed by the completion goroutine below the
 	// instant it has recorded a terminal status for the session (whatever
@@ -224,8 +247,9 @@ func (t *ExecTool) runBackground(
 	// explicitly; a missed case previously let "canceled" fall through to a
 	// misleading generic-failure summary, see that function's doc comment).
 	go func() {
+		waitErr := cmd.Wait() // returns once the child's output is copied through
+		closePipes()
 		pipeWG.Wait()
-		waitErr := cmd.Wait()
 
 		session.mu.Lock()
 		if session.Status == StatusRunning {
@@ -248,7 +272,7 @@ func (t *ExecTool) runBackground(
 		// async notification has content to show — do NOT Reset() here: an
 		// explicit action=read call after completion must still be able to
 		// drain this same buffered output (Reset is session.Read()'s job).
-		outputSoFar := session.outputBuffer.String()
+		outputSoFar := session.completionOutputLocked()
 		session.mu.Unlock()
 
 		// Stop the timeout guard now that the session's real fate is settled
@@ -278,9 +302,10 @@ func (t *ExecTool) runBackground(
 		}
 	}()
 
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    string(StatusRunning),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -406,6 +431,7 @@ func (t *ExecTool) auditBackgroundSweepFailure(ctx context.Context, command, cwd
 // ("finished (exit code N)", IsError:true) instead of an intentional,
 // user-initiated cancellation.
 func backgroundCompletionResult(sessionID string, status SessionStatus, exitCode int, output string) *ToolResult {
+	output = programs.MaskTokens(output) // B1 (FR-020)
 	if output == "" {
 		output = "(no output)"
 	}
@@ -415,13 +441,25 @@ func backgroundCompletionResult(sessionID string, status SessionStatus, exitCode
 	case StatusTimeout:
 		summary = fmt.Sprintf("Background session %s timed out.\n\n%s", sessionID, output)
 	case StatusKilled:
+		// An intentional cancellation, not an error (DV-R4, hands-on U-04):
+		// IsError is what the transcript writer saves as status "error" and
+		// renders as the centred red notice, and every producer of this
+		// status is the agent's own explicit action=kill (executeKill here
+		// and EnvironmentSetupTool.executeKill). A crash or an outside kill
+		// never reaches this case — the child's own death lands in the
+		// natural-exit branch (StatusDone with a non-zero exit), and a
+		// RequestCancel cascade relabels StatusCanceled.
 		summary = fmt.Sprintf("Background session %s was killed.\n\n%s", sessionID, output)
+		isError = false
 	case StatusCanceled:
 		summary = fmt.Sprintf("Background session %s was canceled.\n\n%s", sessionID, output)
 		isError = false
 	case StatusDone:
 		summary = fmt.Sprintf("Background session %s finished (exit code %d).\n\n%s", sessionID, exitCode, output)
-		isError = false
+		// A natural exit is a success only with exit code 0. A non-zero exit
+		// is an error result, as in the foreground path, so a suppressed-
+		// feedback turn still persists its error notice (S-73).
+		isError = exitCode != 0
 	default:
 		// Unexpected status reaching this switch (e.g. StatusRunning, which
 		// should never be the FINAL status a completion goroutine observes) —
@@ -469,10 +507,11 @@ func (t *ExecTool) executePoll(ctx context.Context, args map[string]any) *ToolRe
 		return errResult
 	}
 
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    session.GetStatus(),
-		ExitCode:  session.GetExitCode(),
+		ExitCode:  nilInt(session.GetExitCode()),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -493,10 +532,11 @@ func (t *ExecTool) executeRead(ctx context.Context, args map[string]any) *ToolRe
 
 	output := session.Read()
 
-	resp := ExecResponse{
-		SessionID: sessionID,
-		Output:    output,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
+		Output:    nilString(output),
 		Status:    session.GetStatus(),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -546,10 +586,11 @@ func (t *ExecTool) executeKill(ctx context.Context, args map[string]any) *ToolRe
 
 func (t *ExecTool) sessionActionResult(sessionID string, session *ProcessSession) *ToolResult {
 	status := session.GetStatus()
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    status,
-		ExitCode:  session.GetExitCode(),
+		ExitCode:  nilInt(session.GetExitCode()),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -561,6 +602,25 @@ func (t *ExecTool) sessionActionResult(sessionID string, session *ProcessSession
 		ForUser: fmt.Sprintf("Session %s %s", sessionID, status),
 		IsError: marshalErr != nil,
 	}
+}
+
+// nilInt and nilString keep the historic omitempty bytes of the old
+// ExecResponse wire shape on generated.BashSessionResult (DECISION-fc.md D2):
+// exit code 0 (running, or a clean exit) and empty drained output stay absent
+// from the JSON, exactly as the previous struct's omitempty tags omitted them,
+// so existing decoders see the same keys as before plus startedAt.
+func nilInt(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+func nilString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // startGodFloorChild starts a GOD MODE background child under the floor
@@ -576,4 +636,17 @@ func startGodFloorChild(cmd *exec.Cmd, lim sandbox.Limits) (*ToolResult, error) 
 		}
 	}
 	return nil, sandbox.StartLockedWithPolicy(cmd, lim.KernelPolicy)
+}
+
+// maskProgramTokens is boundary B1 (connected-programs FR-020): the
+// always-on program-token pass over a bash or environment_setup result,
+// whatever the general filter switch says. B0 already masked the child's
+// output at the source; this is defence in depth.
+func maskProgramTokens(r *ToolResult) *ToolResult {
+	if r == nil {
+		return r
+	}
+	r.ForLLM = programs.MaskTokens(r.ForLLM)
+	r.ForUser = programs.MaskTokens(r.ForUser)
+	return r
 }

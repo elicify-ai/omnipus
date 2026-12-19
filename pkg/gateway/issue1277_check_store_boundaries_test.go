@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +52,7 @@ func newIssue1277SoleRefFixture(t *testing.T) *issue1277Fixture {
 		"wecom": {Type: "wecom", Enabled: true, BotID: "qa1277-bot", SecretRef: issue1277SoleRef,
 			WebSocketURL: "ws://127.0.0.1:1/qa1277"},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	return f
 }
 
@@ -116,7 +117,7 @@ func TestIssue1277_UnreferencedHealthyEntryWitnessAllowsReload(t *testing.T) {
 	api, svc, msgBus, provider := f.startRuntime(t, cfg, bundle)
 	issue1277TamperSingleEntry(t, f, issue1277SoleRef)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	candidate, err := config.LoadConfigWithStore(f.configPath, f.store)
 	require.NoError(t, err)
 	issue1277RequireSoleRefBoundary(t, f, candidate)
@@ -137,7 +138,7 @@ func TestIssue1277_UnreferencedHealthyEntryWitnessAllowsRefresh(t *testing.T) {
 	api := f.startAPI(t, cfg, bundle)
 	issue1277TamperSingleEntry(t, f, issue1277SoleRef)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	issue1277RequireSoleRefBoundary(t, f, f.cfg)
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath),
 		"CHECK F1: readable store plus one bad configured secret must still apply Settings refresh")
@@ -152,7 +153,7 @@ func TestIssue1277_SoleHealthyRefWithUnreferencedWitnessWorks(t *testing.T) {
 	require.NotContains(t, bundle, issue1277WitnessRef, "unreferenced plaintext must not be injected into the config bundle")
 	api, svc, msgBus, provider := f.startRuntime(t, cfg, bundle)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath))
 	require.Equal(t, "debug", api.agentLoop.GetConfig().Gateway.LogLevel)
 	candidate, err := config.LoadConfigWithStore(f.configPath, f.store)
@@ -172,12 +173,12 @@ func newIssue1277ProviderOnlyRefresh(t *testing.T) (*issue1277Fixture, *restAPI)
 	f.cfg.Tools.Skills.Marketplaces = nil
 	f.cfg.Tools.MCP.Enabled = false
 	f.cfg.Tools.MCP.Servers = nil
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	require.Empty(t, buildEnabledRefMap(cfg), "instrument: provider-only config must not accidentally reach an enabled channel/ref guard")
 	api := f.startAPI(t, cfg, bundle)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	return f, api
 }
 

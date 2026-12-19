@@ -6,70 +6,14 @@
 
 package agent
 
-import (
-	"testing"
-
-	"github.com/elicify-ai/omnipus/pkg/config"
-)
-
 func boolPtr(b bool) *bool { return &b }
 
-func TestServerIsDeferred(t *testing.T) {
-	tests := []struct {
-		name             string
-		discoveryEnabled bool
-		serverDeferred   *bool
-		want             bool
-	}{
-		// --- global false always wins: per-server deferred is ignored ---
-		{
-			name:             "global false: per-server deferred=true is ignored",
-			discoveryEnabled: false,
-			serverDeferred:   boolPtr(true),
-			want:             false,
-		},
-		{
-			name:             "global false: per-server deferred=false stays false",
-			discoveryEnabled: false,
-			serverDeferred:   boolPtr(false),
-			want:             false,
-		},
-		// --- global true: per-server override applies ---
-		{
-			name:             "global true: per-server deferred=false opts out",
-			discoveryEnabled: true,
-			serverDeferred:   boolPtr(false),
-			want:             false,
-		},
-		{
-			name:             "global true: per-server deferred=true stays true",
-			discoveryEnabled: true,
-			serverDeferred:   boolPtr(true),
-			want:             true,
-		},
-		// --- no per-server override: fall back to global ---
-		{
-			name:             "no per-server field, global discovery enabled",
-			discoveryEnabled: true,
-			serverDeferred:   nil,
-			want:             true,
-		},
-		{
-			name:             "no per-server field, global discovery disabled",
-			discoveryEnabled: false,
-			serverDeferred:   nil,
-			want:             false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			serverCfg := config.MCPServerConfig{Deferred: tt.serverDeferred}
-			got := serverIsDeferred(tt.discoveryEnabled, serverCfg)
-			if got != tt.want {
-				t.Errorf("serverIsDeferred(discoveryEnabled=%v, deferred=%v) = %v, want %v",
-					tt.discoveryEnabled, tt.serverDeferred, got, tt.want)
-			}
-		})
-	}
-}
+// TestServerIsDeferred is retired (Skills & Tools C-6, Dataset D7 rows 7 and 8).
+//
+// Its subject — MCPServerConfig.Deferred and the serverIsDeferred(discovery,
+// server) decision that combined it with the global discovery flag — is deleted:
+// the stored level of a server (hidden, name_only, name_and_description, full)
+// is the only control over how its tools are advertised. What the old rule
+// meant survives as the one-time conversion of an old config, which
+// pkg/config's conversion tests ask row by row (discovery on and deferred unset
+// or true: hidden; deferred false: not hidden; discovery off: not hidden).

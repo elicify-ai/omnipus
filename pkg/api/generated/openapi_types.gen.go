@@ -1106,6 +1106,69 @@ func (e AgentRole) Valid() bool {
 	}
 }
 
+// Defines values for AgentSkillEntryConfiguredPolicy.
+const (
+	AgentSkillEntryConfiguredPolicyAllow AgentSkillEntryConfiguredPolicy = "allow"
+	AgentSkillEntryConfiguredPolicyAsk   AgentSkillEntryConfiguredPolicy = "ask"
+	AgentSkillEntryConfiguredPolicyDeny  AgentSkillEntryConfiguredPolicy = "deny"
+)
+
+// Valid indicates whether the value is a known member of the AgentSkillEntryConfiguredPolicy enum.
+func (e AgentSkillEntryConfiguredPolicy) Valid() bool {
+	switch e {
+	case AgentSkillEntryConfiguredPolicyAllow:
+		return true
+	case AgentSkillEntryConfiguredPolicyAsk:
+		return true
+	case AgentSkillEntryConfiguredPolicyDeny:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentSkillPermissionEffective.
+const (
+	AgentSkillPermissionEffectiveAllow AgentSkillPermissionEffective = "allow"
+	AgentSkillPermissionEffectiveAsk   AgentSkillPermissionEffective = "ask"
+	AgentSkillPermissionEffectiveDeny  AgentSkillPermissionEffective = "deny"
+)
+
+// Valid indicates whether the value is a known member of the AgentSkillPermissionEffective enum.
+func (e AgentSkillPermissionEffective) Valid() bool {
+	switch e {
+	case AgentSkillPermissionEffectiveAllow:
+		return true
+	case AgentSkillPermissionEffectiveAsk:
+		return true
+	case AgentSkillPermissionEffectiveDeny:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentSkillPermissionOverride.
+const (
+	AgentSkillPermissionOverrideAllow AgentSkillPermissionOverride = "allow"
+	AgentSkillPermissionOverrideAsk   AgentSkillPermissionOverride = "ask"
+	AgentSkillPermissionOverrideDeny  AgentSkillPermissionOverride = "deny"
+)
+
+// Valid indicates whether the value is a known member of the AgentSkillPermissionOverride enum.
+func (e AgentSkillPermissionOverride) Valid() bool {
+	switch e {
+	case AgentSkillPermissionOverrideAllow:
+		return true
+	case AgentSkillPermissionOverrideAsk:
+		return true
+	case AgentSkillPermissionOverrideDeny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentToolEntryConfiguredPolicy.
 const (
 	AgentToolEntryConfiguredPolicyAllow AgentToolEntryConfiguredPolicy = "allow"
@@ -1532,6 +1595,27 @@ func (e AppStateIdentityMode) Valid() bool {
 	case AppStateIdentityModeLocal:
 		return true
 	case AppStateIdentityModePlatform:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ApprovalAllowDuration.
+const (
+	ApprovalAllowDurationN1d ApprovalAllowDuration = "1d"
+	ApprovalAllowDurationN1h ApprovalAllowDuration = "1h"
+	ApprovalAllowDurationN3h ApprovalAllowDuration = "3h"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalAllowDuration enum.
+func (e ApprovalAllowDuration) Valid() bool {
+	switch e {
+	case ApprovalAllowDurationN1d:
+		return true
+	case ApprovalAllowDurationN1h:
+		return true
+	case ApprovalAllowDurationN3h:
 		return true
 	default:
 		return false
@@ -4115,6 +4199,45 @@ func (e ExternalCliTool) Valid() bool {
 	}
 }
 
+// Defines values for FailureReason.
+const (
+	FailureReasonConnectionDropped  FailureReason = "connection_dropped"
+	FailureReasonConnectionRefused  FailureReason = "connection_refused"
+	FailureReasonDnsFailure         FailureReason = "dns_failure"
+	FailureReasonHttpStatus         FailureReason = "http_status"
+	FailureReasonInvalidResponse    FailureReason = "invalid_response"
+	FailureReasonNetworkUnreachable FailureReason = "network_unreachable"
+	FailureReasonTimedOut           FailureReason = "timed_out"
+	FailureReasonTlsFailure         FailureReason = "tls_failure"
+	FailureReasonUnknown            FailureReason = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the FailureReason enum.
+func (e FailureReason) Valid() bool {
+	switch e {
+	case FailureReasonConnectionDropped:
+		return true
+	case FailureReasonConnectionRefused:
+		return true
+	case FailureReasonDnsFailure:
+		return true
+	case FailureReasonHttpStatus:
+		return true
+	case FailureReasonInvalidResponse:
+		return true
+	case FailureReasonNetworkUnreachable:
+		return true
+	case FailureReasonTimedOut:
+		return true
+	case FailureReasonTlsFailure:
+		return true
+	case FailureReasonUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileSearchHitMatchKind.
 const (
 	FileSearchHitMatchKindContent FileSearchHitMatchKind = "content"
@@ -4217,27 +4340,6 @@ const (
 func (e GatewayRestartResponseStatus) Valid() bool {
 	switch e {
 	case GatewayRestartResponseStatusRestarting:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GlobalToolPoliciesPolicies.
-const (
-	GlobalToolPoliciesPoliciesAllow GlobalToolPoliciesPolicies = "allow"
-	GlobalToolPoliciesPoliciesAsk   GlobalToolPoliciesPolicies = "ask"
-	GlobalToolPoliciesPoliciesDeny  GlobalToolPoliciesPolicies = "deny"
-)
-
-// Valid indicates whether the value is a known member of the GlobalToolPoliciesPolicies enum.
-func (e GlobalToolPoliciesPolicies) Valid() bool {
-	switch e {
-	case GlobalToolPoliciesPoliciesAllow:
-		return true
-	case GlobalToolPoliciesPoliciesAsk:
-		return true
-	case GlobalToolPoliciesPoliciesDeny:
 		return true
 	default:
 		return false
@@ -7529,90 +7631,468 @@ func (e MessageParentQuestionKind) Valid() bool {
 	}
 }
 
-// Defines values for NotificationSeverity.
+// Defines values for ModelVisibility.
 const (
-	NotificationSeverityError   NotificationSeverity = "error"
-	NotificationSeverityInfo    NotificationSeverity = "info"
-	NotificationSeverityWarning NotificationSeverity = "warning"
+	ModelVisibilityFull               ModelVisibility = "full"
+	ModelVisibilityHidden             ModelVisibility = "hidden"
+	ModelVisibilityNameAndDescription ModelVisibility = "name_and_description"
+	ModelVisibilityNameOnly           ModelVisibility = "name_only"
 )
 
-// Valid indicates whether the value is a known member of the NotificationSeverity enum.
-func (e NotificationSeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the ModelVisibility enum.
+func (e ModelVisibility) Valid() bool {
 	switch e {
-	case NotificationSeverityError:
+	case ModelVisibilityFull:
 		return true
-	case NotificationSeverityInfo:
+	case ModelVisibilityHidden:
 		return true
-	case NotificationSeverityWarning:
+	case ModelVisibilityNameAndDescription:
+		return true
+	case ModelVisibilityNameOnly:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationType.
+// Defines values for NotificationKind.
 const (
-	NotificationTypeGoalPaused     NotificationType = "goal_paused"
-	NotificationTypeKnowledgeDrift NotificationType = "knowledge_drift"
-	NotificationTypeScheduleFailed NotificationType = "schedule_failed"
-	NotificationTypeStopNotice     NotificationType = "stop_notice"
+	NotificationKindApprovalRequested          NotificationKind = "approval_requested"
+	NotificationKindConcurrencyReduced         NotificationKind = "concurrency_reduced"
+	NotificationKindConnectionRestored         NotificationKind = "connection_restored"
+	NotificationKindGoalGivenUp                NotificationKind = "goal_given_up"
+	NotificationKindGoalPaused                 NotificationKind = "goal_paused"
+	NotificationKindGoalReached                NotificationKind = "goal_reached"
+	NotificationKindKnowledgeDrift             NotificationKind = "knowledge_drift"
+	NotificationKindProviderConnectionsFailing NotificationKind = "provider_connections_failing"
+	NotificationKindProviderError              NotificationKind = "provider_error"
+	NotificationKindProviderQuotaExhausted     NotificationKind = "provider_quota_exhausted"
+	NotificationKindProviderRateLimited        NotificationKind = "provider_rate_limited"
+	NotificationKindProviderUnreachable        NotificationKind = "provider_unreachable"
+	NotificationKindQuestionAsked              NotificationKind = "question_asked"
+	NotificationKindResourcesLow               NotificationKind = "resources_low"
+	NotificationKindScheduleFailed             NotificationKind = "schedule_failed"
+	NotificationKindScheduleFinished           NotificationKind = "schedule_finished"
+	NotificationKindStopNotice                 NotificationKind = "stop_notice"
+	NotificationKindTaskFailed                 NotificationKind = "task_failed"
+	NotificationKindTaskFinished               NotificationKind = "task_finished"
+	NotificationKindTaskStarted                NotificationKind = "task_started"
 )
 
-// Valid indicates whether the value is a known member of the NotificationType enum.
-func (e NotificationType) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationKind enum.
+func (e NotificationKind) Valid() bool {
 	switch e {
-	case NotificationTypeGoalPaused:
+	case NotificationKindApprovalRequested:
 		return true
-	case NotificationTypeKnowledgeDrift:
+	case NotificationKindConcurrencyReduced:
 		return true
-	case NotificationTypeScheduleFailed:
+	case NotificationKindConnectionRestored:
 		return true
-	case NotificationTypeStopNotice:
+	case NotificationKindGoalGivenUp:
+		return true
+	case NotificationKindGoalPaused:
+		return true
+	case NotificationKindGoalReached:
+		return true
+	case NotificationKindKnowledgeDrift:
+		return true
+	case NotificationKindProviderConnectionsFailing:
+		return true
+	case NotificationKindProviderError:
+		return true
+	case NotificationKindProviderQuotaExhausted:
+		return true
+	case NotificationKindProviderRateLimited:
+		return true
+	case NotificationKindProviderUnreachable:
+		return true
+	case NotificationKindQuestionAsked:
+		return true
+	case NotificationKindResourcesLow:
+		return true
+	case NotificationKindScheduleFailed:
+		return true
+	case NotificationKindScheduleFinished:
+		return true
+	case NotificationKindStopNotice:
+		return true
+	case NotificationKindTaskFailed:
+		return true
+	case NotificationKindTaskFinished:
+		return true
+	case NotificationKindTaskStarted:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationListNotificationsSeverity.
+// Defines values for NotificationPreferencesCatalogueCategory.
 const (
-	NotificationListNotificationsSeverityError   NotificationListNotificationsSeverity = "error"
-	NotificationListNotificationsSeverityInfo    NotificationListNotificationsSeverity = "info"
-	NotificationListNotificationsSeverityWarning NotificationListNotificationsSeverity = "warning"
+	NotificationPreferencesCatalogueCategoryNeedsYou   NotificationPreferencesCatalogueCategory = "needs_you"
+	NotificationPreferencesCatalogueCategorySystemWide NotificationPreferencesCatalogueCategory = "system_wide"
+	NotificationPreferencesCatalogueCategoryTasksPlans NotificationPreferencesCatalogueCategory = "tasks_plans"
 )
 
-// Valid indicates whether the value is a known member of the NotificationListNotificationsSeverity enum.
-func (e NotificationListNotificationsSeverity) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationPreferencesCatalogueCategory enum.
+func (e NotificationPreferencesCatalogueCategory) Valid() bool {
 	switch e {
-	case NotificationListNotificationsSeverityError:
+	case NotificationPreferencesCatalogueCategoryNeedsYou:
 		return true
-	case NotificationListNotificationsSeverityInfo:
+	case NotificationPreferencesCatalogueCategorySystemWide:
 		return true
-	case NotificationListNotificationsSeverityWarning:
+	case NotificationPreferencesCatalogueCategoryTasksPlans:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for NotificationListNotificationsType.
+// Defines values for NotificationPreferencesCatalogueKind.
 const (
-	NotificationListNotificationsTypeGoalPaused     NotificationListNotificationsType = "goal_paused"
-	NotificationListNotificationsTypeKnowledgeDrift NotificationListNotificationsType = "knowledge_drift"
-	NotificationListNotificationsTypeScheduleFailed NotificationListNotificationsType = "schedule_failed"
-	NotificationListNotificationsTypeStopNotice     NotificationListNotificationsType = "stop_notice"
+	NotificationPreferencesCatalogueKindApprovalRequested          NotificationPreferencesCatalogueKind = "approval_requested"
+	NotificationPreferencesCatalogueKindConcurrencyReduced         NotificationPreferencesCatalogueKind = "concurrency_reduced"
+	NotificationPreferencesCatalogueKindConnectionRestored         NotificationPreferencesCatalogueKind = "connection_restored"
+	NotificationPreferencesCatalogueKindGoalGivenUp                NotificationPreferencesCatalogueKind = "goal_given_up"
+	NotificationPreferencesCatalogueKindGoalPaused                 NotificationPreferencesCatalogueKind = "goal_paused"
+	NotificationPreferencesCatalogueKindGoalReached                NotificationPreferencesCatalogueKind = "goal_reached"
+	NotificationPreferencesCatalogueKindKnowledgeDrift             NotificationPreferencesCatalogueKind = "knowledge_drift"
+	NotificationPreferencesCatalogueKindProviderConnectionsFailing NotificationPreferencesCatalogueKind = "provider_connections_failing"
+	NotificationPreferencesCatalogueKindProviderError              NotificationPreferencesCatalogueKind = "provider_error"
+	NotificationPreferencesCatalogueKindProviderQuotaExhausted     NotificationPreferencesCatalogueKind = "provider_quota_exhausted"
+	NotificationPreferencesCatalogueKindProviderRateLimited        NotificationPreferencesCatalogueKind = "provider_rate_limited"
+	NotificationPreferencesCatalogueKindProviderUnreachable        NotificationPreferencesCatalogueKind = "provider_unreachable"
+	NotificationPreferencesCatalogueKindQuestionAsked              NotificationPreferencesCatalogueKind = "question_asked"
+	NotificationPreferencesCatalogueKindResourcesLow               NotificationPreferencesCatalogueKind = "resources_low"
+	NotificationPreferencesCatalogueKindScheduleFailed             NotificationPreferencesCatalogueKind = "schedule_failed"
+	NotificationPreferencesCatalogueKindScheduleFinished           NotificationPreferencesCatalogueKind = "schedule_finished"
+	NotificationPreferencesCatalogueKindStopNotice                 NotificationPreferencesCatalogueKind = "stop_notice"
+	NotificationPreferencesCatalogueKindTaskFailed                 NotificationPreferencesCatalogueKind = "task_failed"
+	NotificationPreferencesCatalogueKindTaskFinished               NotificationPreferencesCatalogueKind = "task_finished"
+	NotificationPreferencesCatalogueKindTaskStarted                NotificationPreferencesCatalogueKind = "task_started"
 )
 
-// Valid indicates whether the value is a known member of the NotificationListNotificationsType enum.
-func (e NotificationListNotificationsType) Valid() bool {
+// Valid indicates whether the value is a known member of the NotificationPreferencesCatalogueKind enum.
+func (e NotificationPreferencesCatalogueKind) Valid() bool {
 	switch e {
-	case NotificationListNotificationsTypeGoalPaused:
+	case NotificationPreferencesCatalogueKindApprovalRequested:
 		return true
-	case NotificationListNotificationsTypeKnowledgeDrift:
+	case NotificationPreferencesCatalogueKindConcurrencyReduced:
 		return true
-	case NotificationListNotificationsTypeScheduleFailed:
+	case NotificationPreferencesCatalogueKindConnectionRestored:
 		return true
-	case NotificationListNotificationsTypeStopNotice:
+	case NotificationPreferencesCatalogueKindGoalGivenUp:
+		return true
+	case NotificationPreferencesCatalogueKindGoalPaused:
+		return true
+	case NotificationPreferencesCatalogueKindGoalReached:
+		return true
+	case NotificationPreferencesCatalogueKindKnowledgeDrift:
+		return true
+	case NotificationPreferencesCatalogueKindProviderConnectionsFailing:
+		return true
+	case NotificationPreferencesCatalogueKindProviderError:
+		return true
+	case NotificationPreferencesCatalogueKindProviderQuotaExhausted:
+		return true
+	case NotificationPreferencesCatalogueKindProviderRateLimited:
+		return true
+	case NotificationPreferencesCatalogueKindProviderUnreachable:
+		return true
+	case NotificationPreferencesCatalogueKindQuestionAsked:
+		return true
+	case NotificationPreferencesCatalogueKindResourcesLow:
+		return true
+	case NotificationPreferencesCatalogueKindScheduleFailed:
+		return true
+	case NotificationPreferencesCatalogueKindScheduleFinished:
+		return true
+	case NotificationPreferencesCatalogueKindStopNotice:
+		return true
+	case NotificationPreferencesCatalogueKindTaskFailed:
+		return true
+	case NotificationPreferencesCatalogueKindTaskFinished:
+		return true
+	case NotificationPreferencesCatalogueKindTaskStarted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesLoadState.
+const (
+	NotificationPreferencesLoadStateDefaults   NotificationPreferencesLoadState = "defaults"
+	NotificationPreferencesLoadStateOk         NotificationPreferencesLoadState = "ok"
+	NotificationPreferencesLoadStateUnreadable NotificationPreferencesLoadState = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesLoadState enum.
+func (e NotificationPreferencesLoadState) Valid() bool {
+	switch e {
+	case NotificationPreferencesLoadStateDefaults:
+		return true
+	case NotificationPreferencesLoadStateOk:
+		return true
+	case NotificationPreferencesLoadStateUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesWorkspacesNotify.
+const (
+	NotificationPreferencesWorkspacesNotifyInherit NotificationPreferencesWorkspacesNotify = "inherit"
+	NotificationPreferencesWorkspacesNotifyOff     NotificationPreferencesWorkspacesNotify = "off"
+	NotificationPreferencesWorkspacesNotifyOn      NotificationPreferencesWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesWorkspacesNotify enum.
+func (e NotificationPreferencesWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesWorkspacesPopup.
+const (
+	NotificationPreferencesWorkspacesPopupInherit NotificationPreferencesWorkspacesPopup = "inherit"
+	NotificationPreferencesWorkspacesPopupOff     NotificationPreferencesWorkspacesPopup = "off"
+	NotificationPreferencesWorkspacesPopupOn      NotificationPreferencesWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesWorkspacesPopup enum.
+func (e NotificationPreferencesWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesWorkspacesPopupOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCode.
+const (
+	NotificationPreferencesConflictCodePreferencesChanged    NotificationPreferencesConflictCode = "preferences_changed"
+	NotificationPreferencesConflictCodePreferencesUnreadable NotificationPreferencesConflictCode = "preferences_unreadable"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCode enum.
+func (e NotificationPreferencesConflictCode) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCodePreferencesChanged:
+		return true
+	case NotificationPreferencesConflictCodePreferencesUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentCatalogueCategory.
+const (
+	NotificationPreferencesConflictCurrentCatalogueCategoryNeedsYou   NotificationPreferencesConflictCurrentCatalogueCategory = "needs_you"
+	NotificationPreferencesConflictCurrentCatalogueCategorySystemWide NotificationPreferencesConflictCurrentCatalogueCategory = "system_wide"
+	NotificationPreferencesConflictCurrentCatalogueCategoryTasksPlans NotificationPreferencesConflictCurrentCatalogueCategory = "tasks_plans"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentCatalogueCategory enum.
+func (e NotificationPreferencesConflictCurrentCatalogueCategory) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentCatalogueCategoryNeedsYou:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueCategorySystemWide:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueCategoryTasksPlans:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentCatalogueKind.
+const (
+	NotificationPreferencesConflictCurrentCatalogueKindApprovalRequested          NotificationPreferencesConflictCurrentCatalogueKind = "approval_requested"
+	NotificationPreferencesConflictCurrentCatalogueKindConcurrencyReduced         NotificationPreferencesConflictCurrentCatalogueKind = "concurrency_reduced"
+	NotificationPreferencesConflictCurrentCatalogueKindConnectionRestored         NotificationPreferencesConflictCurrentCatalogueKind = "connection_restored"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalGivenUp                NotificationPreferencesConflictCurrentCatalogueKind = "goal_given_up"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalPaused                 NotificationPreferencesConflictCurrentCatalogueKind = "goal_paused"
+	NotificationPreferencesConflictCurrentCatalogueKindGoalReached                NotificationPreferencesConflictCurrentCatalogueKind = "goal_reached"
+	NotificationPreferencesConflictCurrentCatalogueKindKnowledgeDrift             NotificationPreferencesConflictCurrentCatalogueKind = "knowledge_drift"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderConnectionsFailing NotificationPreferencesConflictCurrentCatalogueKind = "provider_connections_failing"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderError              NotificationPreferencesConflictCurrentCatalogueKind = "provider_error"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderQuotaExhausted     NotificationPreferencesConflictCurrentCatalogueKind = "provider_quota_exhausted"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderRateLimited        NotificationPreferencesConflictCurrentCatalogueKind = "provider_rate_limited"
+	NotificationPreferencesConflictCurrentCatalogueKindProviderUnreachable        NotificationPreferencesConflictCurrentCatalogueKind = "provider_unreachable"
+	NotificationPreferencesConflictCurrentCatalogueKindQuestionAsked              NotificationPreferencesConflictCurrentCatalogueKind = "question_asked"
+	NotificationPreferencesConflictCurrentCatalogueKindResourcesLow               NotificationPreferencesConflictCurrentCatalogueKind = "resources_low"
+	NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed             NotificationPreferencesConflictCurrentCatalogueKind = "schedule_failed"
+	NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished           NotificationPreferencesConflictCurrentCatalogueKind = "schedule_finished"
+	NotificationPreferencesConflictCurrentCatalogueKindStopNotice                 NotificationPreferencesConflictCurrentCatalogueKind = "stop_notice"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskFailed                 NotificationPreferencesConflictCurrentCatalogueKind = "task_failed"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskFinished               NotificationPreferencesConflictCurrentCatalogueKind = "task_finished"
+	NotificationPreferencesConflictCurrentCatalogueKindTaskStarted                NotificationPreferencesConflictCurrentCatalogueKind = "task_started"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentCatalogueKind enum.
+func (e NotificationPreferencesConflictCurrentCatalogueKind) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentCatalogueKindApprovalRequested:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindConcurrencyReduced:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindConnectionRestored:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalGivenUp:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalPaused:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindGoalReached:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindKnowledgeDrift:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderConnectionsFailing:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderError:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderQuotaExhausted:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderRateLimited:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindProviderUnreachable:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindQuestionAsked:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindResourcesLow:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindStopNotice:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskFailed:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskFinished:
+		return true
+	case NotificationPreferencesConflictCurrentCatalogueKindTaskStarted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentLoadState.
+const (
+	NotificationPreferencesConflictCurrentLoadStateDefaults   NotificationPreferencesConflictCurrentLoadState = "defaults"
+	NotificationPreferencesConflictCurrentLoadStateOk         NotificationPreferencesConflictCurrentLoadState = "ok"
+	NotificationPreferencesConflictCurrentLoadStateUnreadable NotificationPreferencesConflictCurrentLoadState = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentLoadState enum.
+func (e NotificationPreferencesConflictCurrentLoadState) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentLoadStateDefaults:
+		return true
+	case NotificationPreferencesConflictCurrentLoadStateOk:
+		return true
+	case NotificationPreferencesConflictCurrentLoadStateUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentWorkspacesNotify.
+const (
+	NotificationPreferencesConflictCurrentWorkspacesNotifyInherit NotificationPreferencesConflictCurrentWorkspacesNotify = "inherit"
+	NotificationPreferencesConflictCurrentWorkspacesNotifyOff     NotificationPreferencesConflictCurrentWorkspacesNotify = "off"
+	NotificationPreferencesConflictCurrentWorkspacesNotifyOn      NotificationPreferencesConflictCurrentWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentWorkspacesNotify enum.
+func (e NotificationPreferencesConflictCurrentWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesConflictCurrentWorkspacesPopup.
+const (
+	NotificationPreferencesConflictCurrentWorkspacesPopupInherit NotificationPreferencesConflictCurrentWorkspacesPopup = "inherit"
+	NotificationPreferencesConflictCurrentWorkspacesPopupOff     NotificationPreferencesConflictCurrentWorkspacesPopup = "off"
+	NotificationPreferencesConflictCurrentWorkspacesPopupOn      NotificationPreferencesConflictCurrentWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesConflictCurrentWorkspacesPopup enum.
+func (e NotificationPreferencesConflictCurrentWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesConflictCurrentWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesConflictCurrentWorkspacesPopupOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesUpdateWorkspacesNotify.
+const (
+	NotificationPreferencesUpdateWorkspacesNotifyInherit NotificationPreferencesUpdateWorkspacesNotify = "inherit"
+	NotificationPreferencesUpdateWorkspacesNotifyOff     NotificationPreferencesUpdateWorkspacesNotify = "off"
+	NotificationPreferencesUpdateWorkspacesNotifyOn      NotificationPreferencesUpdateWorkspacesNotify = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesUpdateWorkspacesNotify enum.
+func (e NotificationPreferencesUpdateWorkspacesNotify) Valid() bool {
+	switch e {
+	case NotificationPreferencesUpdateWorkspacesNotifyInherit:
+		return true
+	case NotificationPreferencesUpdateWorkspacesNotifyOff:
+		return true
+	case NotificationPreferencesUpdateWorkspacesNotifyOn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NotificationPreferencesUpdateWorkspacesPopup.
+const (
+	NotificationPreferencesUpdateWorkspacesPopupInherit NotificationPreferencesUpdateWorkspacesPopup = "inherit"
+	NotificationPreferencesUpdateWorkspacesPopupOff     NotificationPreferencesUpdateWorkspacesPopup = "off"
+	NotificationPreferencesUpdateWorkspacesPopupOn      NotificationPreferencesUpdateWorkspacesPopup = "on"
+)
+
+// Valid indicates whether the value is a known member of the NotificationPreferencesUpdateWorkspacesPopup enum.
+func (e NotificationPreferencesUpdateWorkspacesPopup) Valid() bool {
+	switch e {
+	case NotificationPreferencesUpdateWorkspacesPopupInherit:
+		return true
+	case NotificationPreferencesUpdateWorkspacesPopupOff:
+		return true
+	case NotificationPreferencesUpdateWorkspacesPopupOn:
 		return true
 	default:
 		return false
@@ -7733,6 +8213,72 @@ func (e OperationResultValidationOutcome) Valid() bool {
 	}
 }
 
+// Defines values for PackageCatalogItemsAgentKind.
+const (
+	PackageCatalogItemsAgentKindExternalWorker PackageCatalogItemsAgentKind = "external_worker"
+	PackageCatalogItemsAgentKindMain           PackageCatalogItemsAgentKind = "main"
+	PackageCatalogItemsAgentKindWorker         PackageCatalogItemsAgentKind = "worker"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogItemsAgentKind enum.
+func (e PackageCatalogItemsAgentKind) Valid() bool {
+	switch e {
+	case PackageCatalogItemsAgentKindExternalWorker:
+		return true
+	case PackageCatalogItemsAgentKindMain:
+		return true
+	case PackageCatalogItemsAgentKindWorker:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageCatalogScopesDefaultTypes.
+const (
+	PackageCatalogScopesDefaultTypesFiles     PackageCatalogScopesDefaultTypes = "files"
+	PackageCatalogScopesDefaultTypesKnowledge PackageCatalogScopesDefaultTypes = "knowledge"
+	PackageCatalogScopesDefaultTypesMemory    PackageCatalogScopesDefaultTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogScopesDefaultTypes enum.
+func (e PackageCatalogScopesDefaultTypes) Valid() bool {
+	switch e {
+	case PackageCatalogScopesDefaultTypesFiles:
+		return true
+	case PackageCatalogScopesDefaultTypesKnowledge:
+		return true
+	case PackageCatalogScopesDefaultTypesMemory:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageCatalogScopesScope.
+const (
+	PackageCatalogScopesScopeAgents     PackageCatalogScopesScope = "agents"
+	PackageCatalogScopesScopeEverything PackageCatalogScopesScope = "everything"
+	PackageCatalogScopesScopePick       PackageCatalogScopesScope = "pick"
+	PackageCatalogScopesScopeWorkspace  PackageCatalogScopesScope = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogScopesScope enum.
+func (e PackageCatalogScopesScope) Valid() bool {
+	switch e {
+	case PackageCatalogScopesScopeAgents:
+		return true
+	case PackageCatalogScopesScopeEverything:
+		return true
+	case PackageCatalogScopesScopePick:
+		return true
+	case PackageCatalogScopesScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageExportPlanElementsKind.
 const (
 	PackageExportPlanElementsKindExternalWorker PackageExportPlanElementsKind = "external_worker"
@@ -7756,13 +8302,22 @@ func (e PackageExportPlanElementsKind) Valid() bool {
 
 // Defines values for PackageExportPlanScope.
 const (
-	PackageExportPlanScopeAgents PackageExportPlanScope = "agents"
+	PackageExportPlanScopeAgents     PackageExportPlanScope = "agents"
+	PackageExportPlanScopeEverything PackageExportPlanScope = "everything"
+	PackageExportPlanScopePick       PackageExportPlanScope = "pick"
+	PackageExportPlanScopeWorkspace  PackageExportPlanScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageExportPlanScope enum.
 func (e PackageExportPlanScope) Valid() bool {
 	switch e {
 	case PackageExportPlanScopeAgents:
+		return true
+	case PackageExportPlanScopeEverything:
+		return true
+	case PackageExportPlanScopePick:
+		return true
+	case PackageExportPlanScopeWorkspace:
 		return true
 	default:
 		return false
@@ -7771,13 +8326,88 @@ func (e PackageExportPlanScope) Valid() bool {
 
 // Defines values for PackageExportPlanRequestScope.
 const (
-	PackageExportPlanRequestScopeAgents PackageExportPlanRequestScope = "agents"
+	PackageExportPlanRequestScopeAgents     PackageExportPlanRequestScope = "agents"
+	PackageExportPlanRequestScopeEverything PackageExportPlanRequestScope = "everything"
+	PackageExportPlanRequestScopePick       PackageExportPlanRequestScope = "pick"
+	PackageExportPlanRequestScopeWorkspace  PackageExportPlanRequestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageExportPlanRequestScope enum.
 func (e PackageExportPlanRequestScope) Valid() bool {
 	switch e {
 	case PackageExportPlanRequestScopeAgents:
+		return true
+	case PackageExportPlanRequestScopeEverything:
+		return true
+	case PackageExportPlanRequestScopePick:
+		return true
+	case PackageExportPlanRequestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportPlanRequestTypes.
+const (
+	PackageExportPlanRequestTypesFiles     PackageExportPlanRequestTypes = "files"
+	PackageExportPlanRequestTypesKnowledge PackageExportPlanRequestTypes = "knowledge"
+	PackageExportPlanRequestTypesMemory    PackageExportPlanRequestTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportPlanRequestTypes enum.
+func (e PackageExportPlanRequestTypes) Valid() bool {
+	switch e {
+	case PackageExportPlanRequestTypesFiles:
+		return true
+	case PackageExportPlanRequestTypesKnowledge:
+		return true
+	case PackageExportPlanRequestTypesMemory:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportRequestScope.
+const (
+	PackageExportRequestScopeAgents     PackageExportRequestScope = "agents"
+	PackageExportRequestScopeEverything PackageExportRequestScope = "everything"
+	PackageExportRequestScopePick       PackageExportRequestScope = "pick"
+	PackageExportRequestScopeWorkspace  PackageExportRequestScope = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportRequestScope enum.
+func (e PackageExportRequestScope) Valid() bool {
+	switch e {
+	case PackageExportRequestScopeAgents:
+		return true
+	case PackageExportRequestScopeEverything:
+		return true
+	case PackageExportRequestScopePick:
+		return true
+	case PackageExportRequestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportRequestTypes.
+const (
+	PackageExportRequestTypesFiles     PackageExportRequestTypes = "files"
+	PackageExportRequestTypesKnowledge PackageExportRequestTypes = "knowledge"
+	PackageExportRequestTypesMemory    PackageExportRequestTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportRequestTypes enum.
+func (e PackageExportRequestTypes) Valid() bool {
+	switch e {
+	case PackageExportRequestTypesFiles:
+		return true
+	case PackageExportRequestTypesKnowledge:
+		return true
+	case PackageExportRequestTypesMemory:
 		return true
 	default:
 		return false
@@ -7805,6 +8435,48 @@ func (e PackageImportApplyRequestMode) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportDecisionAction.
+const (
+	PackageImportDecisionActionAdd     PackageImportDecisionAction = "add"
+	PackageImportDecisionActionMerge   PackageImportDecisionAction = "merge"
+	PackageImportDecisionActionReplace PackageImportDecisionAction = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportDecisionAction enum.
+func (e PackageImportDecisionAction) Valid() bool {
+	switch e {
+	case PackageImportDecisionActionAdd:
+		return true
+	case PackageImportDecisionActionMerge:
+		return true
+	case PackageImportDecisionActionReplace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportPlanRequestMode.
+const (
+	PackageImportPlanRequestModeMerge   PackageImportPlanRequestMode = "merge"
+	PackageImportPlanRequestModeNew     PackageImportPlanRequestMode = "new"
+	PackageImportPlanRequestModeReplace PackageImportPlanRequestMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportPlanRequestMode enum.
+func (e PackageImportPlanRequestMode) Valid() bool {
+	switch e {
+	case PackageImportPlanRequestModeMerge:
+		return true
+	case PackageImportPlanRequestModeNew:
+		return true
+	case PackageImportPlanRequestModeReplace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageImportPreviewManifestFormat.
 const (
 	PackageImportPreviewManifestFormatOmnpkg PackageImportPreviewManifestFormat = "omnpkg"
@@ -7822,19 +8494,49 @@ func (e PackageImportPreviewManifestFormat) Valid() bool {
 
 // Defines values for PackageImportPreviewManifestScope.
 const (
-	PackageImportPreviewManifestScopeCustom    PackageImportPreviewManifestScope = "custom"
-	PackageImportPreviewManifestScopeSystem    PackageImportPreviewManifestScope = "system"
-	PackageImportPreviewManifestScopeWorkspace PackageImportPreviewManifestScope = "workspace"
+	PackageImportPreviewManifestScopeAgents     PackageImportPreviewManifestScope = "agents"
+	PackageImportPreviewManifestScopeCustom     PackageImportPreviewManifestScope = "custom"
+	PackageImportPreviewManifestScopeEverything PackageImportPreviewManifestScope = "everything"
+	PackageImportPreviewManifestScopePick       PackageImportPreviewManifestScope = "pick"
+	PackageImportPreviewManifestScopeSystem     PackageImportPreviewManifestScope = "system"
+	PackageImportPreviewManifestScopeWorkspace  PackageImportPreviewManifestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageImportPreviewManifestScope enum.
 func (e PackageImportPreviewManifestScope) Valid() bool {
 	switch e {
+	case PackageImportPreviewManifestScopeAgents:
+		return true
 	case PackageImportPreviewManifestScopeCustom:
+		return true
+	case PackageImportPreviewManifestScopeEverything:
+		return true
+	case PackageImportPreviewManifestScopePick:
 		return true
 	case PackageImportPreviewManifestScopeSystem:
 		return true
 	case PackageImportPreviewManifestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportPreviewMode.
+const (
+	PackageImportPreviewModeMerge   PackageImportPreviewMode = "merge"
+	PackageImportPreviewModeNew     PackageImportPreviewMode = "new"
+	PackageImportPreviewModeReplace PackageImportPreviewMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportPreviewMode enum.
+func (e PackageImportPreviewMode) Valid() bool {
+	switch e {
+	case PackageImportPreviewModeMerge:
+		return true
+	case PackageImportPreviewModeNew:
+		return true
+	case PackageImportPreviewModeReplace:
 		return true
 	default:
 		return false
@@ -7880,6 +8582,174 @@ func (e PackageImportResultMode) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportStateState.
+const (
+	PackageImportStateStateApplying     PackageImportStateState = "applying"
+	PackageImportStateStateCommitted    PackageImportStateState = "committed"
+	PackageImportStateStateExpired      PackageImportStateState = "expired"
+	PackageImportStateStatePartlyUndone PackageImportStateState = "partly_undone"
+	PackageImportStateStateStaging      PackageImportStateState = "staging"
+	PackageImportStateStateUndone       PackageImportStateState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportStateState enum.
+func (e PackageImportStateState) Valid() bool {
+	switch e {
+	case PackageImportStateStateApplying:
+		return true
+	case PackageImportStateStateCommitted:
+		return true
+	case PackageImportStateStateExpired:
+		return true
+	case PackageImportStateStatePartlyUndone:
+		return true
+	case PackageImportStateStateStaging:
+		return true
+	case PackageImportStateStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportSummaryState.
+const (
+	PackageImportSummaryStateApplying     PackageImportSummaryState = "applying"
+	PackageImportSummaryStateCommitted    PackageImportSummaryState = "committed"
+	PackageImportSummaryStateExpired      PackageImportSummaryState = "expired"
+	PackageImportSummaryStatePartlyUndone PackageImportSummaryState = "partly_undone"
+	PackageImportSummaryStateUndone       PackageImportSummaryState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportSummaryState enum.
+func (e PackageImportSummaryState) Valid() bool {
+	switch e {
+	case PackageImportSummaryStateApplying:
+		return true
+	case PackageImportSummaryStateCommitted:
+		return true
+	case PackageImportSummaryStateExpired:
+		return true
+	case PackageImportSummaryStatePartlyUndone:
+		return true
+	case PackageImportSummaryStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportUndoResultKeptItemsReason.
+const (
+	PackageImportUndoResultKeptItemsReasonChangedDuringUndo     PackageImportUndoResultKeptItemsReason = "changed_during_undo"
+	PackageImportUndoResultKeptItemsReasonChangedSinceImport    PackageImportUndoResultKeptItemsReason = "changed_since_import"
+	PackageImportUndoResultKeptItemsReasonFinalStateNotRecorded PackageImportUndoResultKeptItemsReason = "final_state_not_recorded"
+	PackageImportUndoResultKeptItemsReasonHoldsChangedItem      PackageImportUndoResultKeptItemsReason = "holds_changed_item"
+	PackageImportUndoResultKeptItemsReasonNoChangeCheck         PackageImportUndoResultKeptItemsReason = "no_change_check"
+	PackageImportUndoResultKeptItemsReasonRemovalInterrupted    PackageImportUndoResultKeptItemsReason = "removal_interrupted"
+	PackageImportUndoResultKeptItemsReasonTooManyParts          PackageImportUndoResultKeptItemsReason = "too_many_parts"
+	PackageImportUndoResultKeptItemsReasonUnverifiedItem        PackageImportUndoResultKeptItemsReason = "unverified_item"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportUndoResultKeptItemsReason enum.
+func (e PackageImportUndoResultKeptItemsReason) Valid() bool {
+	switch e {
+	case PackageImportUndoResultKeptItemsReasonChangedDuringUndo:
+		return true
+	case PackageImportUndoResultKeptItemsReasonChangedSinceImport:
+		return true
+	case PackageImportUndoResultKeptItemsReasonFinalStateNotRecorded:
+		return true
+	case PackageImportUndoResultKeptItemsReasonHoldsChangedItem:
+		return true
+	case PackageImportUndoResultKeptItemsReasonNoChangeCheck:
+		return true
+	case PackageImportUndoResultKeptItemsReasonRemovalInterrupted:
+		return true
+	case PackageImportUndoResultKeptItemsReasonTooManyParts:
+		return true
+	case PackageImportUndoResultKeptItemsReasonUnverifiedItem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowAction.
+const (
+	PackageItemRowActionAdd     PackageItemRowAction = "add"
+	PackageItemRowActionExport  PackageItemRowAction = "export"
+	PackageItemRowActionMerge   PackageItemRowAction = "merge"
+	PackageItemRowActionRemoved PackageItemRowAction = "removed"
+	PackageItemRowActionReplace PackageItemRowAction = "replace"
+	PackageItemRowActionRestore PackageItemRowAction = "restore"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowAction enum.
+func (e PackageItemRowAction) Valid() bool {
+	switch e {
+	case PackageItemRowActionAdd:
+		return true
+	case PackageItemRowActionExport:
+		return true
+	case PackageItemRowActionMerge:
+		return true
+	case PackageItemRowActionRemoved:
+		return true
+	case PackageItemRowActionReplace:
+		return true
+	case PackageItemRowActionRestore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowAgentKind.
+const (
+	PackageItemRowAgentKindExternalWorker PackageItemRowAgentKind = "external_worker"
+	PackageItemRowAgentKindMain           PackageItemRowAgentKind = "main"
+	PackageItemRowAgentKindWorker         PackageItemRowAgentKind = "worker"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowAgentKind enum.
+func (e PackageItemRowAgentKind) Valid() bool {
+	switch e {
+	case PackageItemRowAgentKindExternalWorker:
+		return true
+	case PackageItemRowAgentKindMain:
+		return true
+	case PackageItemRowAgentKindWorker:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowOpenTarget.
+const (
+	PackageItemRowOpenTargetAgent      PackageItemRowOpenTarget = "agent"
+	PackageItemRowOpenTargetMcpServers PackageItemRowOpenTarget = "mcp_servers"
+	PackageItemRowOpenTargetSkills     PackageItemRowOpenTarget = "skills"
+	PackageItemRowOpenTargetWorkspace  PackageItemRowOpenTarget = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowOpenTarget enum.
+func (e PackageItemRowOpenTarget) Valid() bool {
+	switch e {
+	case PackageItemRowOpenTargetAgent:
+		return true
+	case PackageItemRowOpenTargetMcpServers:
+		return true
+	case PackageItemRowOpenTargetSkills:
+		return true
+	case PackageItemRowOpenTargetWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageManifestFormat.
 const (
 	PackageManifestFormatOmnpkg PackageManifestFormat = "omnpkg"
@@ -7897,19 +8767,46 @@ func (e PackageManifestFormat) Valid() bool {
 
 // Defines values for PackageManifestScope.
 const (
-	PackageManifestScopeCustom    PackageManifestScope = "custom"
-	PackageManifestScopeSystem    PackageManifestScope = "system"
-	PackageManifestScopeWorkspace PackageManifestScope = "workspace"
+	PackageManifestScopeAgents     PackageManifestScope = "agents"
+	PackageManifestScopeCustom     PackageManifestScope = "custom"
+	PackageManifestScopeEverything PackageManifestScope = "everything"
+	PackageManifestScopePick       PackageManifestScope = "pick"
+	PackageManifestScopeSystem     PackageManifestScope = "system"
+	PackageManifestScopeWorkspace  PackageManifestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageManifestScope enum.
 func (e PackageManifestScope) Valid() bool {
 	switch e {
+	case PackageManifestScopeAgents:
+		return true
 	case PackageManifestScopeCustom:
+		return true
+	case PackageManifestScopeEverything:
+		return true
+	case PackageManifestScopePick:
 		return true
 	case PackageManifestScopeSystem:
 		return true
 	case PackageManifestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PendingRestartEntryReason.
+const (
+	PendingRestartEntryReasonApplyFailed     PendingRestartEntryReason = "apply_failed"
+	PendingRestartEntryReasonRestartRequired PendingRestartEntryReason = "restart_required"
+)
+
+// Valid indicates whether the value is a known member of the PendingRestartEntryReason enum.
+func (e PendingRestartEntryReason) Valid() bool {
+	switch e {
+	case PendingRestartEntryReasonApplyFailed:
+		return true
+	case PendingRestartEntryReasonRestartRequired:
 		return true
 	default:
 		return false
@@ -7924,7 +8821,6 @@ const (
 	PerformancePendingApplyChangedFieldsGoalStalledCheckinMinutes PerformancePendingApplyChangedFields = "goal_stalled_checkin_minutes"
 	PerformancePendingApplyChangedFieldsMaxParallelAgents         PerformancePendingApplyChangedFields = "max_parallel_agents"
 	PerformancePendingApplyChangedFieldsMaxToolIterations         PerformancePendingApplyChangedFields = "max_tool_iterations"
-	PerformancePendingApplyChangedFieldsToolsOnDemand             PerformancePendingApplyChangedFields = "tools_on_demand"
 )
 
 // Valid indicates whether the value is a known member of the PerformancePendingApplyChangedFields enum.
@@ -7941,8 +8837,6 @@ func (e PerformancePendingApplyChangedFields) Valid() bool {
 	case PerformancePendingApplyChangedFieldsMaxParallelAgents:
 		return true
 	case PerformancePendingApplyChangedFieldsMaxToolIterations:
-		return true
-	case PerformancePendingApplyChangedFieldsToolsOnDemand:
 		return true
 	default:
 		return false
@@ -7975,7 +8869,6 @@ const (
 	PerformanceReloadFailedDetailsChangedFieldsGoalStalledCheckinMinutes PerformanceReloadFailedDetailsChangedFields = "goal_stalled_checkin_minutes"
 	PerformanceReloadFailedDetailsChangedFieldsMaxParallelAgents         PerformanceReloadFailedDetailsChangedFields = "max_parallel_agents"
 	PerformanceReloadFailedDetailsChangedFieldsMaxToolIterations         PerformanceReloadFailedDetailsChangedFields = "max_tool_iterations"
-	PerformanceReloadFailedDetailsChangedFieldsToolsOnDemand             PerformanceReloadFailedDetailsChangedFields = "tools_on_demand"
 )
 
 // Valid indicates whether the value is a known member of the PerformanceReloadFailedDetailsChangedFields enum.
@@ -7992,8 +8885,6 @@ func (e PerformanceReloadFailedDetailsChangedFields) Valid() bool {
 	case PerformanceReloadFailedDetailsChangedFieldsMaxParallelAgents:
 		return true
 	case PerformanceReloadFailedDetailsChangedFieldsMaxToolIterations:
-		return true
-	case PerformanceReloadFailedDetailsChangedFieldsToolsOnDemand:
 		return true
 	default:
 		return false
@@ -9017,6 +9908,123 @@ func (e ProbeProviderResponseValidationOutcome) Valid() bool {
 	case ProbeProviderResponseValidationOutcomeUnreachable:
 		return true
 	case ProbeProviderResponseValidationOutcomeValid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramConnectionState.
+const (
+	ProgramConnectionStateCheckFailed     ProgramConnectionState = "check_failed"
+	ProgramConnectionStateChecking        ProgramConnectionState = "checking"
+	ProgramConnectionStateConnected       ProgramConnectionState = "connected"
+	ProgramConnectionStateNotConnected    ProgramConnectionState = "not_connected"
+	ProgramConnectionStateSavedNotChecked ProgramConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramConnectionState enum.
+func (e ProgramConnectionState) Valid() bool {
+	switch e {
+	case ProgramConnectionStateCheckFailed:
+		return true
+	case ProgramConnectionStateChecking:
+		return true
+	case ProgramConnectionStateConnected:
+		return true
+	case ProgramConnectionStateNotConnected:
+		return true
+	case ProgramConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramEntryConnectionState.
+const (
+	ProgramEntryConnectionStateCheckFailed     ProgramEntryConnectionState = "check_failed"
+	ProgramEntryConnectionStateChecking        ProgramEntryConnectionState = "checking"
+	ProgramEntryConnectionStateConnected       ProgramEntryConnectionState = "connected"
+	ProgramEntryConnectionStateNotConnected    ProgramEntryConnectionState = "not_connected"
+	ProgramEntryConnectionStateSavedNotChecked ProgramEntryConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramEntryConnectionState enum.
+func (e ProgramEntryConnectionState) Valid() bool {
+	switch e {
+	case ProgramEntryConnectionStateCheckFailed:
+		return true
+	case ProgramEntryConnectionStateChecking:
+		return true
+	case ProgramEntryConnectionStateConnected:
+		return true
+	case ProgramEntryConnectionStateNotConnected:
+		return true
+	case ProgramEntryConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramEntryKind.
+const (
+	ProgramEntryKindCustom ProgramEntryKind = "custom"
+	ProgramEntryKindPreset ProgramEntryKind = "preset"
+)
+
+// Valid indicates whether the value is a known member of the ProgramEntryKind enum.
+func (e ProgramEntryKind) Valid() bool {
+	switch e {
+	case ProgramEntryKindCustom:
+		return true
+	case ProgramEntryKindPreset:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramListEntriesConnectionState.
+const (
+	ProgramListEntriesConnectionStateCheckFailed     ProgramListEntriesConnectionState = "check_failed"
+	ProgramListEntriesConnectionStateChecking        ProgramListEntriesConnectionState = "checking"
+	ProgramListEntriesConnectionStateConnected       ProgramListEntriesConnectionState = "connected"
+	ProgramListEntriesConnectionStateNotConnected    ProgramListEntriesConnectionState = "not_connected"
+	ProgramListEntriesConnectionStateSavedNotChecked ProgramListEntriesConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramListEntriesConnectionState enum.
+func (e ProgramListEntriesConnectionState) Valid() bool {
+	switch e {
+	case ProgramListEntriesConnectionStateCheckFailed:
+		return true
+	case ProgramListEntriesConnectionStateChecking:
+		return true
+	case ProgramListEntriesConnectionStateConnected:
+		return true
+	case ProgramListEntriesConnectionStateNotConnected:
+		return true
+	case ProgramListEntriesConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramListEntriesKind.
+const (
+	ProgramListEntriesKindCustom ProgramListEntriesKind = "custom"
+	ProgramListEntriesKindPreset ProgramListEntriesKind = "preset"
+)
+
+// Valid indicates whether the value is a known member of the ProgramListEntriesKind enum.
+func (e ProgramListEntriesKind) Valid() bool {
+	switch e {
+	case ProgramListEntriesKindCustom:
+		return true
+	case ProgramListEntriesKindPreset:
 		return true
 	default:
 		return false
@@ -10604,6 +11612,7 @@ const (
 	SecretNameEntryKindChannelCredential SecretNameEntryKind = "channel_credential"
 	SecretNameEntryKindMailboxPassword   SecretNameEntryKind = "mailbox_password"
 	SecretNameEntryKindMcpEnv            SecretNameEntryKind = "mcp_env"
+	SecretNameEntryKindProgram           SecretNameEntryKind = "program"
 	SecretNameEntryKindProviderKey       SecretNameEntryKind = "provider_key"
 	SecretNameEntryKindUnbound           SecretNameEntryKind = "unbound"
 )
@@ -10618,6 +11627,8 @@ func (e SecretNameEntryKind) Valid() bool {
 	case SecretNameEntryKindMailboxPassword:
 		return true
 	case SecretNameEntryKindMcpEnv:
+		return true
+	case SecretNameEntryKindProgram:
 		return true
 	case SecretNameEntryKindProviderKey:
 		return true
@@ -10634,6 +11645,7 @@ const (
 	SecretNameEntryRecipientKindChannelCredential SecretNameEntryRecipientKind = "channel_credential"
 	SecretNameEntryRecipientKindMailboxPassword   SecretNameEntryRecipientKind = "mailbox_password"
 	SecretNameEntryRecipientKindMcpEnv            SecretNameEntryRecipientKind = "mcp_env"
+	SecretNameEntryRecipientKindProgram           SecretNameEntryRecipientKind = "program"
 	SecretNameEntryRecipientKindProviderKey       SecretNameEntryRecipientKind = "provider_key"
 	SecretNameEntryRecipientKindUnbound           SecretNameEntryRecipientKind = "unbound"
 )
@@ -10648,6 +11660,8 @@ func (e SecretNameEntryRecipientKind) Valid() bool {
 	case SecretNameEntryRecipientKindMailboxPassword:
 		return true
 	case SecretNameEntryRecipientKindMcpEnv:
+		return true
+	case SecretNameEntryRecipientKindProgram:
 		return true
 	case SecretNameEntryRecipientKindProviderKey:
 		return true
@@ -11768,6 +12782,57 @@ func (e SkillStatus) Valid() bool {
 	}
 }
 
+// Defines values for SkillCategory.
+const (
+	SkillCategoryBlockchain      SkillCategory = "blockchain"
+	SkillCategoryBusiness        SkillCategory = "business"
+	SkillCategoryContentMedia    SkillCategory = "content_media"
+	SkillCategoryDataAi          SkillCategory = "data_ai"
+	SkillCategoryDatabases       SkillCategory = "databases"
+	SkillCategoryDevelopment     SkillCategory = "development"
+	SkillCategoryDevops          SkillCategory = "devops"
+	SkillCategoryDocumentation   SkillCategory = "documentation"
+	SkillCategoryLifestyle       SkillCategory = "lifestyle"
+	SkillCategoryResearch        SkillCategory = "research"
+	SkillCategoryTestingSecurity SkillCategory = "testing_security"
+	SkillCategoryTools           SkillCategory = "tools"
+	SkillCategoryUncategorised   SkillCategory = "uncategorised"
+)
+
+// Valid indicates whether the value is a known member of the SkillCategory enum.
+func (e SkillCategory) Valid() bool {
+	switch e {
+	case SkillCategoryBlockchain:
+		return true
+	case SkillCategoryBusiness:
+		return true
+	case SkillCategoryContentMedia:
+		return true
+	case SkillCategoryDataAi:
+		return true
+	case SkillCategoryDatabases:
+		return true
+	case SkillCategoryDevelopment:
+		return true
+	case SkillCategoryDevops:
+		return true
+	case SkillCategoryDocumentation:
+		return true
+	case SkillCategoryLifestyle:
+		return true
+	case SkillCategoryResearch:
+		return true
+	case SkillCategoryTestingSecurity:
+		return true
+	case SkillCategoryTools:
+		return true
+	case SkillCategoryUncategorised:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SkillDetailNeedsStatus.
 const (
 	SkillDetailNeedsStatusMissing SkillDetailNeedsStatus = "missing"
@@ -11822,63 +12887,105 @@ func (e SkillDetailState) Valid() bool {
 	}
 }
 
-// Defines values for SkillTrustResponseLevel.
+// Defines values for SkillInstallReviewSuggestedCategory.
 const (
-	SkillTrustResponseLevelAllowAll        SkillTrustResponseLevel = "allow_all"
-	SkillTrustResponseLevelBlockUnverified SkillTrustResponseLevel = "block_unverified"
-	SkillTrustResponseLevelWarnUnverified  SkillTrustResponseLevel = "warn_unverified"
+	SkillInstallReviewSuggestedCategoryBlockchain      SkillInstallReviewSuggestedCategory = "blockchain"
+	SkillInstallReviewSuggestedCategoryBusiness        SkillInstallReviewSuggestedCategory = "business"
+	SkillInstallReviewSuggestedCategoryContentMedia    SkillInstallReviewSuggestedCategory = "content_media"
+	SkillInstallReviewSuggestedCategoryDataAi          SkillInstallReviewSuggestedCategory = "data_ai"
+	SkillInstallReviewSuggestedCategoryDatabases       SkillInstallReviewSuggestedCategory = "databases"
+	SkillInstallReviewSuggestedCategoryDevelopment     SkillInstallReviewSuggestedCategory = "development"
+	SkillInstallReviewSuggestedCategoryDevops          SkillInstallReviewSuggestedCategory = "devops"
+	SkillInstallReviewSuggestedCategoryDocumentation   SkillInstallReviewSuggestedCategory = "documentation"
+	SkillInstallReviewSuggestedCategoryLifestyle       SkillInstallReviewSuggestedCategory = "lifestyle"
+	SkillInstallReviewSuggestedCategoryResearch        SkillInstallReviewSuggestedCategory = "research"
+	SkillInstallReviewSuggestedCategoryTestingSecurity SkillInstallReviewSuggestedCategory = "testing_security"
+	SkillInstallReviewSuggestedCategoryTools           SkillInstallReviewSuggestedCategory = "tools"
+	SkillInstallReviewSuggestedCategoryUncategorised   SkillInstallReviewSuggestedCategory = "uncategorised"
 )
 
-// Valid indicates whether the value is a known member of the SkillTrustResponseLevel enum.
-func (e SkillTrustResponseLevel) Valid() bool {
+// Valid indicates whether the value is a known member of the SkillInstallReviewSuggestedCategory enum.
+func (e SkillInstallReviewSuggestedCategory) Valid() bool {
 	switch e {
-	case SkillTrustResponseLevelAllowAll:
+	case SkillInstallReviewSuggestedCategoryBlockchain:
 		return true
-	case SkillTrustResponseLevelBlockUnverified:
+	case SkillInstallReviewSuggestedCategoryBusiness:
 		return true
-	case SkillTrustResponseLevelWarnUnverified:
+	case SkillInstallReviewSuggestedCategoryContentMedia:
+		return true
+	case SkillInstallReviewSuggestedCategoryDataAi:
+		return true
+	case SkillInstallReviewSuggestedCategoryDatabases:
+		return true
+	case SkillInstallReviewSuggestedCategoryDevelopment:
+		return true
+	case SkillInstallReviewSuggestedCategoryDevops:
+		return true
+	case SkillInstallReviewSuggestedCategoryDocumentation:
+		return true
+	case SkillInstallReviewSuggestedCategoryLifestyle:
+		return true
+	case SkillInstallReviewSuggestedCategoryResearch:
+		return true
+	case SkillInstallReviewSuggestedCategoryTestingSecurity:
+		return true
+	case SkillInstallReviewSuggestedCategoryTools:
+		return true
+	case SkillInstallReviewSuggestedCategoryUncategorised:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for SkillTrustUpdateRequestLevel.
+// Defines values for SkillInstallReviewVerification.
 const (
-	SkillTrustUpdateRequestLevelAllowAll        SkillTrustUpdateRequestLevel = "allow_all"
-	SkillTrustUpdateRequestLevelBlockUnverified SkillTrustUpdateRequestLevel = "block_unverified"
-	SkillTrustUpdateRequestLevelWarnUnverified  SkillTrustUpdateRequestLevel = "warn_unverified"
+	SkillInstallReviewVerificationMatched        SkillInstallReviewVerification = "matched"
+	SkillInstallReviewVerificationMismatch       SkillInstallReviewVerification = "mismatch"
+	SkillInstallReviewVerificationNoRegistryHash SkillInstallReviewVerification = "no_registry_hash"
+	SkillInstallReviewVerificationUnavailable    SkillInstallReviewVerification = "unavailable"
 )
 
-// Valid indicates whether the value is a known member of the SkillTrustUpdateRequestLevel enum.
-func (e SkillTrustUpdateRequestLevel) Valid() bool {
+// Valid indicates whether the value is a known member of the SkillInstallReviewVerification enum.
+func (e SkillInstallReviewVerification) Valid() bool {
 	switch e {
-	case SkillTrustUpdateRequestLevelAllowAll:
+	case SkillInstallReviewVerificationMatched:
 		return true
-	case SkillTrustUpdateRequestLevelBlockUnverified:
+	case SkillInstallReviewVerificationMismatch:
 		return true
-	case SkillTrustUpdateRequestLevelWarnUnverified:
+	case SkillInstallReviewVerificationNoRegistryHash:
+		return true
+	case SkillInstallReviewVerificationUnavailable:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for SkillTrustUpdateResponseAppliedLevel.
+// Defines values for SkillInstallReviewStatusState.
 const (
-	SkillTrustUpdateResponseAppliedLevelAllowAll        SkillTrustUpdateResponseAppliedLevel = "allow_all"
-	SkillTrustUpdateResponseAppliedLevelBlockUnverified SkillTrustUpdateResponseAppliedLevel = "block_unverified"
-	SkillTrustUpdateResponseAppliedLevelWarnUnverified  SkillTrustUpdateResponseAppliedLevel = "warn_unverified"
+	SkillInstallReviewStatusStateCancelled  SkillInstallReviewStatusState = "cancelled"
+	SkillInstallReviewStatusStateExpired    SkillInstallReviewStatusState = "expired"
+	SkillInstallReviewStatusStateFailed     SkillInstallReviewStatusState = "failed"
+	SkillInstallReviewStatusStateInstalled  SkillInstallReviewStatusState = "installed"
+	SkillInstallReviewStatusStatePublishing SkillInstallReviewStatusState = "publishing"
+	SkillInstallReviewStatusStateStaged     SkillInstallReviewStatusState = "staged"
 )
 
-// Valid indicates whether the value is a known member of the SkillTrustUpdateResponseAppliedLevel enum.
-func (e SkillTrustUpdateResponseAppliedLevel) Valid() bool {
+// Valid indicates whether the value is a known member of the SkillInstallReviewStatusState enum.
+func (e SkillInstallReviewStatusState) Valid() bool {
 	switch e {
-	case SkillTrustUpdateResponseAppliedLevelAllowAll:
+	case SkillInstallReviewStatusStateCancelled:
 		return true
-	case SkillTrustUpdateResponseAppliedLevelBlockUnverified:
+	case SkillInstallReviewStatusStateExpired:
 		return true
-	case SkillTrustUpdateResponseAppliedLevelWarnUnverified:
+	case SkillInstallReviewStatusStateFailed:
+		return true
+	case SkillInstallReviewStatusStateInstalled:
+		return true
+	case SkillInstallReviewStatusStatePublishing:
+		return true
+	case SkillInstallReviewStatusStateStaged:
 		return true
 	default:
 		return false
@@ -13120,18 +14227,24 @@ func (e TodoStatus) Valid() bool {
 
 // Defines values for ToolApprovalActionRequestAction.
 const (
-	ToolApprovalActionRequestActionAllow     ToolApprovalActionRequestAction = "allow"
-	ToolApprovalActionRequestActionAllowOnce ToolApprovalActionRequestAction = "allow_once"
-	ToolApprovalActionRequestActionCancel    ToolApprovalActionRequestAction = "cancel"
-	ToolApprovalActionRequestActionDeny      ToolApprovalActionRequestAction = "deny"
+	ToolApprovalActionRequestActionAllowFor               ToolApprovalActionRequestAction = "allow_for"
+	ToolApprovalActionRequestActionAllowOnce              ToolApprovalActionRequestAction = "allow_once"
+	ToolApprovalActionRequestActionApproveVersion         ToolApprovalActionRequestAction = "approve_version"
+	ToolApprovalActionRequestActionApproveVersionAllowFor ToolApprovalActionRequestAction = "approve_version_allow_for"
+	ToolApprovalActionRequestActionCancel                 ToolApprovalActionRequestAction = "cancel"
+	ToolApprovalActionRequestActionDeny                   ToolApprovalActionRequestAction = "deny"
 )
 
 // Valid indicates whether the value is a known member of the ToolApprovalActionRequestAction enum.
 func (e ToolApprovalActionRequestAction) Valid() bool {
 	switch e {
-	case ToolApprovalActionRequestActionAllow:
+	case ToolApprovalActionRequestActionAllowFor:
 		return true
 	case ToolApprovalActionRequestActionAllowOnce:
+		return true
+	case ToolApprovalActionRequestActionApproveVersion:
+		return true
+	case ToolApprovalActionRequestActionApproveVersionAllowFor:
 		return true
 	case ToolApprovalActionRequestActionCancel:
 		return true
@@ -13162,18 +14275,24 @@ func (e ToolApprovalActionRequestScope) Valid() bool {
 
 // Defines values for ToolApprovalResponseAction.
 const (
-	ToolApprovalResponseActionAllow     ToolApprovalResponseAction = "allow"
-	ToolApprovalResponseActionAllowOnce ToolApprovalResponseAction = "allow_once"
-	ToolApprovalResponseActionCancel    ToolApprovalResponseAction = "cancel"
-	ToolApprovalResponseActionDeny      ToolApprovalResponseAction = "deny"
+	ToolApprovalResponseActionAllowFor               ToolApprovalResponseAction = "allow_for"
+	ToolApprovalResponseActionAllowOnce              ToolApprovalResponseAction = "allow_once"
+	ToolApprovalResponseActionApproveVersion         ToolApprovalResponseAction = "approve_version"
+	ToolApprovalResponseActionApproveVersionAllowFor ToolApprovalResponseAction = "approve_version_allow_for"
+	ToolApprovalResponseActionCancel                 ToolApprovalResponseAction = "cancel"
+	ToolApprovalResponseActionDeny                   ToolApprovalResponseAction = "deny"
 )
 
 // Valid indicates whether the value is a known member of the ToolApprovalResponseAction enum.
 func (e ToolApprovalResponseAction) Valid() bool {
 	switch e {
-	case ToolApprovalResponseActionAllow:
+	case ToolApprovalResponseActionAllowFor:
 		return true
 	case ToolApprovalResponseActionAllowOnce:
+		return true
+	case ToolApprovalResponseActionApproveVersion:
+		return true
+	case ToolApprovalResponseActionApproveVersionAllowFor:
 		return true
 	case ToolApprovalResponseActionCancel:
 		return true
@@ -14842,6 +15961,9 @@ type Agent struct {
 	// Figure Body of the agent mark. Product words, exact case. Default Omnipus, applied by the server when omitted on create or missing in stored config. Not the art-file keys. JSON null is not an identity value. On PUT, omission retains the stored value; an explicit null or any other invalid supplied value rejects the whole update with HTTP 400 before any write. Monogram draws the uppercased first letter or digit of the agent's display name as the mark, in the agent's colour; a first character that is not a letter or digit renders ?. The other values draw figure art.
 	Figure AgentFigure `json:"figure"`
 
+	// FullSkillsTokens Skills & Tools spec C-14 "Page warning" (ruling spec-gaps-1): what this agent's next turn would charge for Full skills, computed with the turn's own Full-skill selection and estimator over installed skills only (project skills depend on the chat's workspace and are left out). 0 when no Full skill would be injected; absent when it cannot be computed.
+	FullSkillsTokens *int `json:"full_skills_tokens,omitempty"`
+
 	// Id Unique agent identifier. UUID for user-created agents; well-known strings for core agents (e.g. "jim").
 	Id string `json:"id"`
 
@@ -14884,6 +16006,9 @@ type Agent struct {
 
 	// PersistenceStatus Whether all, some, or none of the requested resource components were saved.
 	PersistenceStatus *AgentPersistenceStatus `json:"persistence_status,omitempty"`
+
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs.
+	Programs *[]string `json:"programs,omitempty"`
 
 	// Provider Explicit routing key for the agent's primary model (O3 two-field model), mirroring fallback_models[].provider. Distinct from any "provider/" prefix embedded in `model`. When set, model resolution uses this provider directly and never infers one. Empty/absent for agents that predate the migration or whose model resolves via the default provider.
 	Provider *string `json:"provider,omitempty"`
@@ -14940,12 +16065,15 @@ type Agent struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"tools_cfg,omitempty"`
 
 	// Type Agent lifecycle classification. Built-in chat colleagues Mia, Jim, Ava and Admin use core; built-in Planner, Researcher and General Purpose use Subagent on the wire. Hidden Judge and Plan Supervisor use system and are excluded from chat/team/delegation selection. Custom creation accepts Main, Subagent and subagent_3p only. Runtime type is immutable after creation. Hidden instructions and supported model tuning remain editable, while hidden capabilities are fixed. Ordinary built-in capabilities are editable within the global policy ceiling. Use editable_fields for the exact rules.
 	Type AgentType `json:"type"`
 
-	// UpdatedAt ISO 8601 timestamp of the last successful PUT /agents/{id} update. Returned in list and detail responses.
+	// UpdatedAt ISO 8601 timestamp of the last successful update of the agent, including a skill-grant removal by an undo or skill delete. Returned in list and detail responses.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 
 	// Voice Per-agent persona voice identifier (e.g. a TTS voice name or voice model ID). Distinct from the global VoiceConfig engine settings (which hold the TTS/STT provider and API key). This field is schema-pinned but NOT yet active (TTS delivery, tracked #306 — no release scheduled). Absent when not configured. Main only.
@@ -15108,6 +16236,9 @@ type AgentCreateRequestMain struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"tools_cfg,omitempty"`
 
 	// Type Discriminator. Must be exactly "Main" for this variant.
@@ -15202,6 +16333,9 @@ type AgentCreateRequestSubagent struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"tools_cfg,omitempty"`
 
 	// Type Discriminator. Must be exactly "Subagent" for this variant.
@@ -15413,6 +16547,9 @@ type AgentDetail struct {
 	// ProgramWarning Same text as executor.program_warning: the exact text a run would be refused with right now. Absent when a run would start.
 	ProgramWarning *string `json:"program_warning,omitempty"`
 
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs.
+	Programs *[]string `json:"programs,omitempty"`
+
 	// Provider The stored primary provider key ("" when not pinned).
 	Provider *string `json:"provider,omitempty"`
 
@@ -15426,8 +16563,11 @@ type AgentDetail struct {
 	Role *AgentRole `json:"role,omitempty"`
 
 	// Runnable True when a run of this agent would start now (no program_warning applies).
-	Runnable *bool     `json:"runnable,omitempty"`
-	Skills   *[]string `json:"skills,omitempty"`
+	Runnable *bool `json:"runnable,omitempty"`
+
+	// SkillPermissions Skills & Tools spec C-9, C-21: per-skill effective permission and the agent's own stored override, for the skills this agent can use (its granted installed skills and the project skills of its mounts). Returned for get_agent fields ["skill_permissions"].
+	SkillPermissions *[]AgentSkillPermission `json:"skill_permissions,omitempty"`
+	Skills           *[]string               `json:"skills,omitempty"`
 
 	// Soul SOUL.md content. Absent for subagent_3p agents (third-party agents have no soul).
 	Soul *string `json:"soul,omitempty"`
@@ -15632,6 +16772,63 @@ type AgentSession struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// AgentSkillEntry One skill row of an agent's Tools tab (AgentToolsResponse.skills; Skills & Tools spec C-4): the skill's global permission, the agent's own override and the effective permission after strictest-wins, the trust floor for an unverified skill and God Mode. Listed for skills granted to the agent and for the project skills of the workspaces it is mounted on.
+type AgentSkillEntry struct {
+	// ConfiguredPolicy The agent's own stored override for this skill; null when it has none and follows the global value.
+	ConfiguredPolicy *AgentSkillEntryConfiguredPolicy `json:"configured_policy"`
+
+	// DisplayName Human-readable skill name.
+	DisplayName string `json:"display_name"`
+
+	// EffectivePolicy A policy value governing whether a tool call is allowed, requires approval, or is denied.
+	EffectivePolicy ToolPolicy `json:"effective_policy"`
+
+	// GlobalPolicy A policy value governing whether a tool call is allowed, requires approval, or is denied.
+	GlobalPolicy ToolPolicy `json:"global_policy"`
+
+	// Granted True when the skill is granted to the agent. Always false for a project skill, whose authority is the workspace mount.
+	Granted bool `json:"granted"`
+
+	// Key Permission key (C-23) — the lower-case skill id, or project:<workspace>/<slug>.
+	Key string `json:"key"`
+
+	// Name The skill's slug.
+	Name string `json:"name"`
+
+	// ProjectWorkspace The workspace id of a project skill; null for an installed skill.
+	ProjectWorkspace *string `json:"project_workspace"`
+
+	// Unverified True when the skill is unverified (C-5); project skills always are.
+	Unverified bool `json:"unverified"`
+}
+
+// AgentSkillEntryConfiguredPolicy The agent's own stored override for this skill; null when it has none and follows the global value.
+type AgentSkillEntryConfiguredPolicy string
+
+// AgentSkillPermission One skill's permission for an agent, as reported by get_agent (AgentDetail.skill_permissions; Skills & Tools spec C-9): the skill twin of AgentToolPermission.
+type AgentSkillPermission struct {
+	// Effective The permission that applies to this agent's loads of the skill (strictest wins, trust floor, God Mode).
+	Effective AgentSkillPermissionEffective `json:"effective"`
+
+	// Override The agent's own stored override for this skill; null when there is none.
+	Override *AgentSkillPermissionOverride `json:"override"`
+
+	// Skill The skill's permission key (C-23).
+	Skill string `json:"skill"`
+}
+
+// AgentSkillPermissionEffective The permission that applies to this agent's loads of the skill (strictest wins, trust floor, God Mode).
+type AgentSkillPermissionEffective string
+
+// AgentSkillPermissionOverride The agent's own stored override for this skill; null when there is none.
+type AgentSkillPermissionOverride string
+
+// AgentSkillsCfg An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+type AgentSkillsCfg struct {
+	// Policies Skill key to the agent's own permission. On PUT /agents/{id}/tools this is the complete set of the agent's skill overrides: a key not listed is removed, and {} clears every override. null for the map or a value is refused with 400 naming it.
+	Policies map[string]ToolPolicy `json:"policies"`
+}
+
 // AgentStats Aggregate runtime statistics for an agent. Absent on the Agent object when no sessions have been run.
 type AgentStats struct {
 	// LastActive RFC3339 timestamp of the last turn completed by this agent.
@@ -15747,6 +16944,9 @@ type AgentToolsCfg struct {
 		// Servers List of MCP server bindings.
 		Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 	} `json:"mcp,omitempty"`
+
+	// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+	Skills *AgentSkillsCfg `json:"skills,omitempty"`
 }
 
 // AgentToolsMcpServerBinding A single MCP server binding in an agent's tool configuration: which server is assigned and which of its tools are exposed. Shared by AgentToolsCfg (config.mcp.servers) and AgentToolsUpdateRequest (mcp.servers).
@@ -15780,6 +16980,9 @@ type AgentToolsResponse struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"config"`
 	ErrorStage    *string  `json:"error_stage,omitempty"`
 	Message       *string  `json:"message,omitempty"`
@@ -15790,6 +16993,9 @@ type AgentToolsResponse struct {
 
 	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 	Revision string `json:"revision"`
+
+	// SkillEntries Skills & Tools spec C-4, C-23 (renamed from skills by the Chief Architect ruling of 2026-12-02, so the read-only rows never share a name with the AgentSkillsCfg object in config.skills and in the PUT body). One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none.
+	SkillEntries []AgentSkillEntry `json:"skill_entries"`
 
 	// Tools Per-tool effective policy entries.
 	Tools []struct {
@@ -15855,6 +17061,9 @@ type AgentToolsUpdateRequest struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"config,omitempty"`
 
 	// Mcp MCP server bindings for this agent.
@@ -15868,6 +17077,9 @@ type AgentToolsUpdateRequest struct {
 
 	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 	Revision string `json:"revision"`
+
+	// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+	Skills *AgentSkillsCfg `json:"skills,omitempty"`
 }
 
 // AgentToolsUpdateRequestBuiltinMode Legacy format, retained for one release of transitional compatibility. Ignored outright when a complete policies map is also present (policies always wins). Sent ALONE (no policies), mode does not successfully "build" a working policy on its own any more: under the mandatory coverage-validation model (no default_policy fallback), "explicit" converts visible[] into agent-level "allow" entries for just those names — it does not synthesize a deny-all baseline for every other static builtin tool — and "inherit" produces no per-tool entries at all. Both leave most static builtin tools without an explicit policy entry, so the request is rejected with 400 (a coverage-gap error) unless the global sandbox.tool_policies floor happens to cover every remaining tool. Callers must send a complete policies map to reliably succeed.
@@ -15938,6 +17150,9 @@ type AgentUpdateRequest struct {
 	// Name New display name. Rejected on locked agents. At most 100 characters, the same limit as Agent.name (#1075).
 	Name *string `json:"name,omitempty"`
 
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). The full list replaces the stored one. Accepted only from a signed-in person's browser session; any other caller is refused 403 before any change.
+	Programs *[]string `json:"programs,omitempty"`
+
 	// Provider New explicit routing key for the primary model (O3 two-field model). When set, resolution uses it directly and never infers a provider. Allowed on all agents. Send an empty string to clear it (fall back to default-provider resolution).
 	Provider *string `json:"provider,omitempty"`
 
@@ -15975,6 +17190,9 @@ type AgentUpdateRequest struct {
 			// Servers List of MCP server bindings.
 			Servers *[]AgentToolsMcpServerBinding `json:"servers,omitempty"`
 		} `json:"mcp,omitempty"`
+
+		// Skills An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+		Skills *AgentSkillsCfg `json:"skills,omitempty"`
 	} `json:"tools_cfg,omitempty"`
 
 	// Voice Per-agent persona voice identifier. Schema-pinned; not yet active (TTS, tracked #306). Send null to clear. Main only.
@@ -16092,6 +17310,9 @@ type AppStatePatchRequest struct {
 	OnboardingComplete *bool `json:"onboarding_complete,omitempty"`
 }
 
+// ApprovalAllowDuration How long a timed allowance from an approval card lasts (Skills & Tools spec C-26, founder R2-Q1): 1h, 3h or 1d (24 hours), measured on the server from the moment it is recorded. A timed allowance belongs to the agent named on the card, covers all its sessions and the helpers it starts for itself, lives in memory only and also ends at a gateway restart or when the permission it answers changes.
+type ApprovalAllowDuration string
+
 // Attachment File attachment associated with a transcript entry.
 type Attachment struct {
 	// MimeType MIME type of the attachment.
@@ -16131,11 +17352,14 @@ type AuditEntry struct {
 	// The dot is REQUIRED here and must not be removed (issue #667). Over 50 dot-separated names are declared in pkg/audit (audit.go, events.go) and emitted from production handlers, and more are registered as bare literals in pkg/audit.IsValidEventName for back-compat with audit files written before the project→workspace and milestone→task renames. Audit logs are append-only history that cannot be rewritten — the HMAC chain (pkg/audit/hmac.go) is computed over each entry's canonical JSON INCLUDING this field, so renaming events on disk would invalidate every chain link. A pattern that rejects dots therefore does not "validate" anything; it makes AuditLogResponse's `entries` array fail as a whole (src/lib/api.ts::request throws ApiSchemaError on the response, it does not drop single rows), blanking Settings → Security → Audit Log on any real install. Regression guard: pkg/audit/event_name_contract_test.go checks every declared event name against this very pattern, read from this file.
 	Event string `json:"event"`
 
-	// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-	NewValue *map[string]interface{} `json:"new_value,omitempty"`
+	// Fields Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent.
+	Fields *map[string]interface{} `json:"fields,omitempty"`
 
-	// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-	OldValue *map[string]interface{} `json:"old_value,omitempty"`
+	// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+	NewValue interface{} `json:"new_value,omitempty"`
+
+	// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+	OldValue interface{} `json:"old_value,omitempty"`
 
 	// Parameters Tool call parameters or other event-specific key-value pairs.
 	Parameters *map[string]interface{} `json:"parameters,omitempty"`
@@ -16191,11 +17415,14 @@ type AuditLogResponse struct {
 		// The dot is REQUIRED here and must not be removed (issue #667). Over 50 dot-separated names are declared in pkg/audit (audit.go, events.go) and emitted from production handlers, and more are registered as bare literals in pkg/audit.IsValidEventName for back-compat with audit files written before the project→workspace and milestone→task renames. Audit logs are append-only history that cannot be rewritten — the HMAC chain (pkg/audit/hmac.go) is computed over each entry's canonical JSON INCLUDING this field, so renaming events on disk would invalidate every chain link. A pattern that rejects dots therefore does not "validate" anything; it makes AuditLogResponse's `entries` array fail as a whole (src/lib/api.ts::request throws ApiSchemaError on the response, it does not drop single rows), blanking Settings → Security → Audit Log on any real install. Regression guard: pkg/audit/event_name_contract_test.go checks every declared event name against this very pattern, read from this file.
 		Event string `json:"event"`
 
-		// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-		NewValue *map[string]interface{} `json:"new_value,omitempty"`
+		// Fields Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent.
+		Fields *map[string]interface{} `json:"fields,omitempty"`
 
-		// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-		OldValue *map[string]interface{} `json:"old_value,omitempty"`
+		// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+		NewValue interface{} `json:"new_value,omitempty"`
+
+		// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+		OldValue interface{} `json:"old_value,omitempty"`
 
 		// Parameters Tool call parameters or other event-specific key-value pairs.
 		Parameters *map[string]interface{} `json:"parameters,omitempty"`
@@ -16336,7 +17563,7 @@ type CatalogModel struct {
 	// WindowSource Which rung of the ADR-066 D2 resolution ladder produced an effective context window. Owned by ADR-066; $ref'd by Agent.context_window_source, DefaultModel.window_source and CatalogModel.window_source — never an inline enum anywhere else (cross-spec X-06). "operator" = a per-agent, per-(provider, model) or global operator override (ContextSettings); "live" = the provider's own limits endpoint (cached 24 h); "catalog" = the registry-fed providers catalog (ADR-067); "floor" = the conservative cloud floor applied when nothing else knew the window (WARN logged). There is no "learned" value (ADR-066 D8 was not adopted).
 	WindowSource *CatalogModelWindowSource `json:"window_source,omitempty"`
 
-	// WindowUnknown ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Models → Model overrides. Never a Provider.status value.
+	// WindowUnknown ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Limits → Model overrides. Never a Provider.status value.
 	WindowUnknown *bool `json:"window_unknown,omitempty"`
 }
 
@@ -16830,6 +18057,14 @@ type ChannelOutboundWriteResponse struct {
 // ChannelOutboundWriteResponseOutboundPolicy reply_only = "Only answer" (the default; the agent never starts a conversation). agent_may_start = "Answer and also start messages", but only to the listed targets; an empty list allows nothing.
 type ChannelOutboundWriteResponseOutboundPolicy string
 
+// ChannelProgramsSetting Whether agents may use connected programs for work that came from this channel connection (spec FR-009; default off). Written only by PUT /channels/{id}/programs; rebinding the channel turns it off.
+type ChannelProgramsSetting struct {
+	Allowed bool `json:"allowed"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
+}
+
 // ChannelRejectedSenders Senders a running connection ignored because they are not on its allowed list (channels spec FR-060, FR-061). Kept on the adapter instance; a rebuilt adapter starts empty.
 type ChannelRejectedSenders struct {
 	// Count How many messages were ignored since the adapter started.
@@ -17023,6 +18258,33 @@ type CliValidateResponse struct {
 // CliValidateResponseReason Classification of the validation result. "ok": binary runs and reports a version, believed authenticated. "missing-binary": cli_path is empty or whitespace-only; nothing is started. A non-empty cli_path that is missing, not a regular file, or not executable is refused by the program-file check as "path-not-allowed" instead and is never started. "handshake-failed": the checked program could not be started, or ran but did not return a valid version-shaped response within the timeout. "unauthenticated": the binary runs and reports a version, but the local credential check found no usable credentials. "unknown-cli": the `cli` value is not one of the supported executors; no subprocess is spawned. "path-not-allowed": the shared program-file check refused cli_path (not absolute, missing, not a regular file, not executable for the gateway user on Linux/macOS, inside or linked through the Omnipus home, an agent home, a workspace, a mount, an extra folder the sandbox lets agents write or the per-user temporary folder (unless it is the shared /tmp), or the list of those folders could not be read in full); nothing is spawned. Ownership and writability of the program are the operator's responsibility and are not checked. Maps runner.ReasonOK (empty string) to "ok".
 type CliValidateResponseReason string
 
+// ConfigView The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+type ConfigView struct {
+	// Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+	Gateway              *ConfigView_Gateway    `json:"gateway,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigView_Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigView_Gateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigViewGateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigViewGateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
 // ConfigurationActivationStatus Whether the saved configuration is active. A saved but inactive configuration is not completed work.
 type ConfigurationActivationStatus string
 
@@ -17086,7 +18348,7 @@ type ContextModelOverride struct {
 	Provider string `json:"provider"`
 }
 
-// ContextSettings Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Models. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+// ContextSettings Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Limits. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
 type ContextSettings struct {
 	// BuiltinFailureCap Per-result cap (chars) for a failed, denied or skipped tool result — builtin or MCP (D4 "builtin-failure" surface). Default 10,000; ceiling 150,000.
 	BuiltinFailureCap int `json:"builtin_failure_cap"`
@@ -17106,7 +18368,7 @@ type ContextSettings struct {
 	// ModelOverrides Per-(provider, model) context-window overrides (D2 rung 2). Empty array when none.
 	ModelOverrides []ContextModelOverride `json:"model_overrides"`
 
-	// ToolResultShareFraction Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Models displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
+	// ToolResultShareFraction Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Limits displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
 	ToolResultShareFraction float64 `json:"tool_result_share_fraction"`
 }
 
@@ -17273,7 +18535,7 @@ type DefaultModel struct {
 	// WindowSource Which rung of the ADR-066 D2 resolution ladder produced an effective context window. Owned by ADR-066; $ref'd by Agent.context_window_source, DefaultModel.window_source and CatalogModel.window_source — never an inline enum anywhere else (cross-spec X-06). "operator" = a per-agent, per-(provider, model) or global operator override (ContextSettings); "live" = the provider's own limits endpoint (cached 24 h); "catalog" = the registry-fed providers catalog (ADR-067); "floor" = the conservative cloud floor applied when nothing else knew the window (WARN logged). There is no "learned" value (ADR-066 D8 was not adopted).
 	WindowSource *DefaultModelWindowSource `json:"window_source,omitempty"`
 
-	// WindowUnknown True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Models → Model overrides instead of a number.
+	// WindowUnknown True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Limits → Model overrides instead of a number.
 	WindowUnknown *bool `json:"window_unknown,omitempty"`
 }
 
@@ -18467,10 +19729,10 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet).
 	Code *string `json:"code,omitempty"`
 
-	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log.
+	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
 	Details *map[string]interface{} `json:"details,omitempty"`
 
 	// Error Human-readable error message.
@@ -18677,6 +19939,11 @@ type ExecutorSmokeTestResponse struct {
 
 // ExternalCliTool The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
 type ExternalCliTool string
+
+// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+//
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+type FailureReason string
 
 // FallbackModel One entry in an agent's fallback model chain. Carries its own provider so the fallback can route through a different provider than the primary (FR-007 / Phase 1B).
 // Wire format: `{ "model": "<model-slug>", "provider": "<provider-key>", "reasoning_effort": "<effort>" }` (reasoning_effort optional).
@@ -18924,15 +20191,6 @@ type GatewayStatus struct {
 	// Version Gateway binary version string (e.g. "0.1.0" or the git short-sha for dev builds).
 	Version *string `json:"version,omitempty"`
 }
-
-// GlobalToolPolicies Global tool policy configuration returned by GET /api/v1/security/tool-policies and accepted by PUT /api/v1/security/tool-policies.
-type GlobalToolPolicies struct {
-	// Policies Complete per-tool policy map. Every static builtin tool name (the full catalog: general + browser + system.*-legacy-named sysagent tools) MUST be present as an explicit, literal key with an "allow"/"ask"/"deny" value — this is not a sparse override set with a fallback default. There is no default_policy field; coverage is enforced by hard validation at boot and at every write, never a silent runtime default. Never null — always the full map.
-	Policies map[string]GlobalToolPoliciesPolicies `json:"policies"`
-}
-
-// GlobalToolPoliciesPolicies defines model for GlobalToolPolicies.Policies.
-type GlobalToolPoliciesPolicies string
 
 // Goal The unified goal / criteria record (ADR-086 D1 — a goal is its own stored entity, addressed by its own id, and is NOT represented as fields on a session or a task; ADR-053 §Contract Surface, S1 — "one criteria model, two authors"). A chat `/goal` and a standalone Task's criteria are judged against the SAME `AcceptanceCriterion` model (REUSED, never duplicated — a second goal store is a DoD-11 blocking finding). Authored two ways: `chat_compiled` (agent-compiled from user intent via the SMART goal compiler, US-3) or `task_explicit` (explicit at task creation). TYPE-ONLY on the wire (D-E, 2026-09-11, OQ-2 ANSWERED): registered in `components.schemas` and referenced by NO path — there is no `GET`/`PATCH /api/v1/goals/{id}` and no `GoalUpdateRequest.yaml`, in this delivery or as a follow-up. The SPA reaches goal state through `GoalStatusFrame` (WS) and through the task shapes' `dod`/`criteria`. RESHAPED from the pre-existing four-field stub (`binding_kind [session|task|plan]`/`binding_id`/`attempts_max`/`judge_rounds_max`/ `state [active|done|failed|cleared]`) by this delivery — see the joint ADR-084/ADR-085/ADR-086 delivery plan's C-05, R-14, R-31, OQ-1.
 type Goal struct {
@@ -21715,6 +22973,9 @@ type McpServer struct {
 	// Id Unique MCP server identifier.
 	Id string `json:"id"`
 
+	// MissingSecrets Names (never values) of the secrets this server needs that are not set on this install, for example after an import. The Skills screen shows "Needs a key" when the list is not empty.
+	MissingSecrets *[]string `json:"missing_secrets,omitempty"`
+
 	// Name Human-readable server name.
 	Name string `json:"name"`
 
@@ -21912,7 +23173,7 @@ type MediaLibraryEntrySource string
 // MediaLibraryEntryStatus Server-computed presentation state; never persisted as real entry state (it is derived at read time from the library's internal corruption registry). "stranded" marks an entry whose manifest record still exists but whose raw bytes are unreachable at their normal on-disk location after a prior compound rollback failure — the file is NOT usable and the UI should not offer open/attach/download for it. Only GET .../media (list) annotates a stranded entry this way; the single-entry read/attach/delete endpoints refuse a stranded entry outright (500, "media entry is in an inconsistent state") rather than returning it with this field set, so "stranded" is never observed from those responses — this field is "available" everywhere except a stranded row in the list.
 type MediaLibraryEntryStatus string
 
-// MemorySettings Global memory and recap/retention settings. Backed by agents.defaults.* and storage.retention fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields.
+// MemorySettings Global memory and recap settings. Backed by agents.defaults.* fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. Retention moved out: chat-history and memory day counts and the Keep-forever switch live only in RetentionSettings (GET/PUT /settings/retention); a body carrying session_days or memory_retros_days is refused with 400.
 type MemorySettings struct {
 	// AutoRecapEnabled Whether automatic session recap (context compaction summary) is enabled globally. Maps to agents.defaults.auto_recap_enabled. Seeded ON on a fresh install; existing configs keep their stored value.
 	AutoRecapEnabled *bool `json:"auto_recap_enabled,omitempty"`
@@ -21928,9 +23189,6 @@ type MemorySettings struct {
 
 	// IdleTimeoutMinutes Minutes of inactivity after which a session is considered idle and a recap is triggered. Maps to agents.defaults.idle_timeout_minutes.
 	IdleTimeoutMinutes *int `json:"idle_timeout_minutes,omitempty"`
-
-	// MemoryRetrosDays Number of days to retain memory retrospective files. Defaults longer than session retention (180 vs 90) so reflections outlive their transcripts. Maps to storage.retention.memory_retros_days.
-	MemoryRetrosDays *int `json:"memory_retros_days,omitempty"`
 
 	// RecapCharsPerToken Characters counted as one token when sizing recap input. Default 4. A stored value outside the range is clamped on use. Maps to agents.defaults.recap_chars_per_token.
 	RecapCharsPerToken *int `json:"recap_chars_per_token,omitempty"`
@@ -21970,9 +23228,6 @@ type MemorySettings struct {
 
 	// RecapTimeoutSeconds Overall time limit for one recap, across every model tried and every retry. Default 60. A stored value outside the range is clamped on use. Maps to agents.defaults.recap_timeout_seconds.
 	RecapTimeoutSeconds *int `json:"recap_timeout_seconds,omitempty"`
-
-	// SessionDays Number of days to retain session JSONL files before the retention sweep removes them. Maps to storage.retention.session_days.
-	SessionDays *int `json:"session_days,omitempty"`
 }
 
 // Message The public CHAT PROJECTION of one entry of a session's single append-only archive, served by GET /sessions/{id}/messages and mapped to the Message interface in src/lib/api.ts. This is a projection of the canonical disk archive (session.TranscriptEntry on the Go side), never the raw private persistence record: the archive's private model payload (model_message), its body-free same-session consumption reference (type=model_ref / model_ref), its trusted source/return-route provenance, and its partition/encoded-byte/entry-id marks are disk-only and MUST NOT appear here (session-core C-ARCHIVE / U2; FR-004/FR-005). The one display-only exception (F15) is participant / reply_to_participant (ChatParticipant): a name, a kind and a source label, never an id or a route. Entries that belong to the model view only (view_membership="model") are excluded from this projection entirely.
@@ -22276,7 +23531,7 @@ type Message struct {
 		// SpanId Unique identifier for this span. Opaque on the wire. The server builds it with pkg/agent.SubagentSpanID from the parent spawn ToolCall.ID (parent_call_id) and the child's generation. Generation 1, and any generation below 2, is "span_" plus that id. Generation N of 2 or above is that same string plus "_g" plus N, so a follow-up does not reuse generation 1's id. This frame has no generation field. Replay recovers N from the transcript entry id ("<call id>:g<N>:start" or ":end").
 		SpanId string `json:"span_id"`
 
-		// TaskLabel Human-readable label for the subagent task, extracted from the spawn call's "label" or "task" parameter (truncated to 60 chars by the server; schema allows up to 100 to accommodate edge cases).
+		// TaskLabel Human-readable label for the subagent task. Every resolved label meets this cap of 100, counted as UTF-16 code units (the way browsers measure string length) and therefore at most 100 characters; a cut never splits a character or a surrogate pair. On the first span, an explicit spawn-call "label" is clamped to the cap; if that label is empty, the "task" text is shortened to 60 characters and then clamped the same way. A later follow-up span uses the child session's title (that label, or the task text when there was no label), shortened to 60 characters and clamped the same way, or the word "follow-up" when the title is empty. A legacy spawn with neither label nor task uses the recorded tool name, not invented task text. A label already stored longer than this cap is shortened to the cap when the frame is read, so that one record does not fail the whole history page.
 		TaskLabel string                   `json:"task_label"`
 		Type      MessageSubagentStartType `json:"type"`
 	} `json:"subagent_start,omitempty"`
@@ -22741,91 +23996,176 @@ type ModelTokens struct {
 	Total int `json:"total"`
 }
 
-// Notification A user-facing notification (#264) surfaced in the header notification center. Raised on scheduled-run failures, knowledge-base drift repair (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source where noted (e.g. one item per schedule, updated).
-type Notification struct {
-	// AgentId The agent the notification concerns.
-	AgentId *string `json:"agent_id,omitempty"`
+// ModelVisibility What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
+type ModelVisibility string
 
-	// Body Optional detail (e.g. the failure reason).
-	Body        *string `json:"body,omitempty"`
-	CreatedAtMs int64   `json:"created_at_ms"`
-	Id          string  `json:"id"`
-
-	// Read Per-user read state.
-	Read bool `json:"read"`
-
-	// ScheduleId Click-through target when the notification concerns a schedule.
-	ScheduleId *string `json:"schedule_id,omitempty"`
-
-	// SessionId Click-through target when the notification concerns a run's session.
-	SessionId *string              `json:"session_id,omitempty"`
-	Severity  NotificationSeverity `json:"severity"`
-	Title     string               `json:"title"`
-
-	// Type The event class. Extensible; consumers must tolerate unknown values.
-	//
-	// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-	// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-	Type NotificationType `json:"type"`
-
-	// UpdatedAtMs Set when a coalesced notification is updated (e.g. repeated schedule failure).
-	UpdatedAtMs *int64 `json:"updated_at_ms,omitempty"`
-}
-
-// NotificationSeverity defines model for Notification.Severity.
-type NotificationSeverity string
-
-// NotificationType The event class. Extensible; consumers must tolerate unknown values.
+// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
-// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-type NotificationType string
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationKind string
 
-// NotificationList The authenticated user's notifications plus the unread count (#264).
+// NotificationList A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
 type NotificationList struct {
-	// Notifications Newest first.
-	Notifications []struct {
-		// AgentId The agent the notification concerns.
-		AgentId *string `json:"agent_id,omitempty"`
+	// Items Newest first.
+	Items []Notification `json:"items"`
 
-		// Body Optional detail (e.g. the failure reason).
-		Body        *string `json:"body,omitempty"`
-		CreatedAtMs int64   `json:"created_at_ms"`
-		Id          string  `json:"id"`
+	// Revision The store revision when the snapshot was read.
+	Revision int64 `json:"revision"`
 
-		// Read Per-user read state.
-		Read bool `json:"read"`
-
-		// ScheduleId Click-through target when the notification concerns a schedule.
-		ScheduleId *string `json:"schedule_id,omitempty"`
-
-		// SessionId Click-through target when the notification concerns a run's session.
-		SessionId *string                               `json:"session_id,omitempty"`
-		Severity  NotificationListNotificationsSeverity `json:"severity"`
-		Title     string                                `json:"title"`
-
-		// Type The event class. Extensible; consumers must tolerate unknown values.
-		//
-		// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-		// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-		Type NotificationListNotificationsType `json:"type"`
-
-		// UpdatedAtMs Set when a coalesced notification is updated (e.g. repeated schedule failure).
-		UpdatedAtMs *int64 `json:"updated_at_ms,omitempty"`
-	} `json:"notifications"`
-
-	// UnreadCount Number of unread notifications for the badge.
+	// UnreadCount Number of items with `read` false (a resolved item is read).
 	UnreadCount int `json:"unread_count"`
 }
 
-// NotificationListNotificationsSeverity defines model for NotificationList.Notifications.Severity.
-type NotificationListNotificationsSeverity string
+// NotificationPreferences The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+type NotificationPreferences struct {
+	// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
+	Catalogue []struct {
+		Category      NotificationPreferencesCatalogueCategory `json:"category"`
+		DefaultNotify bool                                     `json:"default_notify"`
+		DefaultPopup  bool                                     `json:"default_popup"`
 
-// NotificationListNotificationsType The event class. Extensible; consumers must tolerate unknown values.
+		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+		//
+		// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+		Kind NotificationPreferencesCatalogueKind `json:"kind"`
+
+		// NotifyLocked True for the three Needs-you kinds (D69, D67).
+		NotifyLocked bool `json:"notify_locked"`
+
+		// PopupLocked True for the three Needs-you kinds (D69, D67).
+		PopupLocked bool `json:"popup_locked"`
+
+		// WorkspaceOverridable False for System-wide kinds (global only, R-PREF-2).
+		WorkspaceOverridable bool `json:"workspace_overridable"`
+	} `json:"catalogue"`
+
+	// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
+	Global map[string]struct {
+		Notify bool `json:"notify"`
+		Popup  bool `json:"popup"`
+	} `json:"global"`
+	LoadState NotificationPreferencesLoadState `json:"load_state"`
+
+	// Revision +1 per accepted update; the `base_revision` the next update must send.
+	Revision int64 `json:"revision"`
+
+	// Workspaces Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`.
+	Workspaces map[string]map[string]struct {
+		Notify NotificationPreferencesWorkspacesNotify `json:"notify"`
+		Popup  NotificationPreferencesWorkspacesPopup  `json:"popup"`
+	} `json:"workspaces"`
+}
+
+// NotificationPreferencesCatalogueCategory defines model for NotificationPreferences.Catalogue.Category.
+type NotificationPreferencesCatalogueCategory string
+
+// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
-// "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-// "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-type NotificationListNotificationsType string
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationPreferencesCatalogueKind string
+
+// NotificationPreferencesLoadState defines model for NotificationPreferences.LoadState.
+type NotificationPreferencesLoadState string
+
+// NotificationPreferencesWorkspacesNotify defines model for NotificationPreferences.Workspaces.Notify.
+type NotificationPreferencesWorkspacesNotify string
+
+// NotificationPreferencesWorkspacesPopup defines model for NotificationPreferences.Workspaces.Popup.
+type NotificationPreferencesWorkspacesPopup string
+
+// NotificationPreferencesConflict Typed 409 body for a refused notification-preferences update (notifications spec §7.3, §9.2). `preferences_changed`: the request's `base_revision` is not the stored revision (another tab saved first); `current` carries the current preferences and nothing was written. `preferences_unreadable`: the stored file could not be read and the request did not set `replace_unreadable: true`; nothing was written. Shares the `error` and `code` fields of the standard ErrorResponse envelope, so a generic error handler still works on it unchanged.
+type NotificationPreferencesConflict struct {
+	Code NotificationPreferencesConflictCode `json:"code"`
+
+	// Current The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+	Current *struct {
+		// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
+		Catalogue []struct {
+			Category      NotificationPreferencesConflictCurrentCatalogueCategory `json:"category"`
+			DefaultNotify bool                                                    `json:"default_notify"`
+			DefaultPopup  bool                                                    `json:"default_popup"`
+
+			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+			//
+			// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+			Kind NotificationPreferencesConflictCurrentCatalogueKind `json:"kind"`
+
+			// NotifyLocked True for the three Needs-you kinds (D69, D67).
+			NotifyLocked bool `json:"notify_locked"`
+
+			// PopupLocked True for the three Needs-you kinds (D69, D67).
+			PopupLocked bool `json:"popup_locked"`
+
+			// WorkspaceOverridable False for System-wide kinds (global only, R-PREF-2).
+			WorkspaceOverridable bool `json:"workspace_overridable"`
+		} `json:"catalogue"`
+
+		// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
+		Global map[string]struct {
+			Notify bool `json:"notify"`
+			Popup  bool `json:"popup"`
+		} `json:"global"`
+		LoadState NotificationPreferencesConflictCurrentLoadState `json:"load_state"`
+
+		// Revision +1 per accepted update; the `base_revision` the next update must send.
+		Revision int64 `json:"revision"`
+
+		// Workspaces Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`.
+		Workspaces map[string]map[string]struct {
+			Notify NotificationPreferencesConflictCurrentWorkspacesNotify `json:"notify"`
+			Popup  NotificationPreferencesConflictCurrentWorkspacesPopup  `json:"popup"`
+		} `json:"workspaces"`
+	} `json:"current,omitempty"`
+
+	// Error Human-readable message, safe to display.
+	Error string `json:"error"`
+}
+
+// NotificationPreferencesConflictCode defines model for NotificationPreferencesConflict.Code.
+type NotificationPreferencesConflictCode string
+
+// NotificationPreferencesConflictCurrentCatalogueCategory defines model for NotificationPreferencesConflict.Current.Catalogue.Category.
+type NotificationPreferencesConflictCurrentCatalogueCategory string
+
+// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+//
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+type NotificationPreferencesConflictCurrentCatalogueKind string
+
+// NotificationPreferencesConflictCurrentLoadState defines model for NotificationPreferencesConflict.Current.LoadState.
+type NotificationPreferencesConflictCurrentLoadState string
+
+// NotificationPreferencesConflictCurrentWorkspacesNotify defines model for NotificationPreferencesConflict.Current.Workspaces.Notify.
+type NotificationPreferencesConflictCurrentWorkspacesNotify string
+
+// NotificationPreferencesConflictCurrentWorkspacesPopup defines model for NotificationPreferencesConflict.Current.Workspaces.Popup.
+type NotificationPreferencesConflictCurrentWorkspacesPopup string
+
+// NotificationPreferencesUpdate Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+type NotificationPreferencesUpdate struct {
+	BaseRevision int64 `json:"base_revision"`
+
+	// Global Map of NotificationKind → the switches to change.
+	Global *map[string]struct {
+		Notify *bool `json:"notify,omitempty"`
+		Popup  *bool `json:"popup,omitempty"`
+	} `json:"global,omitempty"`
+
+	// ReplaceUnreadable Must be true to save over a preferences file that could not be read (`load_state: unreadable`); otherwise 409 `preferences_unreadable`.
+	ReplaceUnreadable *bool `json:"replace_unreadable,omitempty"`
+
+	// Workspaces Map of workspace id → map of NotificationKind → the field overrides to change.
+	Workspaces *map[string]map[string]struct {
+		Notify *NotificationPreferencesUpdateWorkspacesNotify `json:"notify,omitempty"`
+		Popup  *NotificationPreferencesUpdateWorkspacesPopup  `json:"popup,omitempty"`
+	} `json:"workspaces,omitempty"`
+}
+
+// NotificationPreferencesUpdateWorkspacesNotify defines model for NotificationPreferencesUpdate.Workspaces.Notify.
+type NotificationPreferencesUpdateWorkspacesNotify string
+
+// NotificationPreferencesUpdateWorkspacesPopup defines model for NotificationPreferencesUpdate.Workspaces.Popup.
+type NotificationPreferencesUpdateWorkspacesPopup string
 
 // OnboardingCompleteRequest Body for POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: in local mode (open-source edition) the route runs BEFORE any session exists and mints the instance's first account — `admin` is REQUIRED, upstream's behaviour restored. In platform mode (hosted/desktop) the caller is ALREADY signed in (ADR-0008 rulings 1 and 2: the omnipus.ai account is the login) — `admin` is REFUSED (400) because no local credential is ever minted on that edition. `provider` is discriminated by `auth_method`: `api_key` requires `api_key`; `sign_in` forbids it (ADR-068 MAJ-014). `preferences` is optional in both modes.
 type OnboardingCompleteRequest struct {
@@ -22961,21 +24301,150 @@ type OperationResult struct {
 // OperationResultValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type OperationResultValidationOutcome string
 
-// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+// PackageCatalog Response of GET /api/v1/packages/catalog (epic #1094 landing 1, base S15): what this install can export. scopes and kinds list every planned choice, including ones not built yet (available false with a plain reason; founder Q93). items lists the exportable items here (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason). options are the "Include" choices for owned parts. Names and plain text only; never a secret, a path or a value.
+type PackageCatalog struct {
+	// Items The items of this install that can be chosen, in display order.
+	Items []struct {
+		// AgentKind Agent items only.
+		AgentKind *PackageCatalogItemsAgentKind `json:"agent_kind,omitempty"`
+
+		// Bytes Size in bytes, when cheap to know.
+		Bytes *int64 `json:"bytes,omitempty"`
+
+		// ExcludeEffect Plain text saying what happens on the other install when this item is left out.
+		ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
+		// Exportable Whether the item can be exported now.
+		Exportable bool `json:"exportable"`
+
+		// Id The item's ID on this install.
+		Id string `json:"id"`
+
+		// Kind Element type.
+		Kind string `json:"kind"`
+
+		// Name Display name.
+		Name string `json:"name"`
+
+		// Owner Ref of the owning item, for owned parts (owned items are never offered as roots).
+		Owner *string `json:"owner,omitempty"`
+
+		// Reason Plain-English reason when exportable is false.
+		Reason *string `json:"reason,omitempty"`
+
+		// Ref "<kind>:<id>" with this install's ID.
+		Ref string `json:"ref"`
+
+		// Requires Refs of the items this item uses (optional dependencies).
+		Requires []string `json:"requires"`
+	} `json:"items"`
+
+	// Kinds Every planned top-level kind in display order, including unbuilt ones.
+	Kinds []struct {
+		// Available Whether this build exports the kind.
+		Available bool `json:"available"`
+
+		// IncludeOption For an owned kind, the options[].type that controls it (for example work_files is controlled by files); absent for root kinds. The page maps a kind to its option only through this.
+		IncludeOption *string `json:"include_option,omitempty"`
+
+		// Kind Element type (open string).
+		Kind string `json:"kind"`
+
+		// LabelMany Plural label.
+		LabelMany string `json:"label_many"`
+
+		// LabelOne Singular label.
+		LabelOne string `json:"label_one"`
+
+		// RootEligible Whether items of this kind can be chosen on their own (a kind that is not owned by another).
+		RootEligible *bool `json:"root_eligible,omitempty"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"kinds"`
+
+	// Options The "Include" choices (owned parts).
+	Options []struct {
+		// Available Whether the option can be chosen in this build.
+		Available bool `json:"available"`
+
+		// DefaultOn Whether the option is ticked by default.
+		DefaultOn *bool `json:"default_on,omitempty"`
+
+		// Description Plain-English explanation of what the option adds.
+		Description string `json:"description"`
+
+		// Label Display label.
+		Label string `json:"label"`
+
+		// OwnerKinds Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen.
+		OwnerKinds []string `json:"owner_kinds"`
+
+		// Type The value sent in the request's types list (open string: memory, knowledge, files; chat_history is listed but never available in this version).
+		Type string `json:"type"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"options"`
+
+	// Scopes The export scopes in display order.
+	Scopes []struct {
+		// Available Whether the scope can be chosen in this build.
+		Available bool `json:"available"`
+
+		// DefaultTypes The Include options this scope ticks by default (for everything: memory, knowledge and files, founder Q130); the server's constant is the source, the page never hard-codes them.
+		DefaultTypes *[]PackageCatalogScopesDefaultTypes `json:"default_types,omitempty"`
+
+		// Label Display label.
+		Label string `json:"label"`
+
+		// Scope The scope value to send in the export request.
+		Scope PackageCatalogScopesScope `json:"scope"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"scopes"`
+}
+
+// PackageCatalogItemsAgentKind Agent items only.
+type PackageCatalogItemsAgentKind string
+
+// PackageCatalogScopesDefaultTypes defines model for PackageCatalog.Scopes.DefaultTypes.
+type PackageCatalogScopesDefaultTypes string
+
+// PackageCatalogScopesScope The scope value to send in the export request.
+type PackageCatalogScopesScope string
+
+// PackageElementRef One item named in an export request (epic #1094 landing 1, base S11): a root of the selection (roots) or an item left out on purpose (exclude). type is the element type (agent, skill, connector, workspace, ...; the catalog lists the types this install can export) and id is the item's ID on this install. Request side only.
+type PackageElementRef struct {
+	// Id The item's ID on this install (agent ID, skill slug, MCP server name, workspace ID).
+	Id string `json:"id"`
+
+	// Type Element type, lower case (for example agent, skill, connector, workspace).
+	Type string `json:"type"`
+}
+
+// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2; landing 1 allows up to 500 agents (founder Q125). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
 type PackageExportPlan struct {
 	// CreatedAt When the review was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Disclosures Notices the person must see before downloading. B1 always carries exactly one, free_text_copied.
+	// Disclosures Notices the person must see before downloading. Always free_text_copied; kinds add memory_copied and connector_address_check.
 	Disclosures []struct {
 		// Code Disclosure code.
 		Code string `json:"code"`
 
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
 		// Message Plain-English text of the disclosure.
 		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
 	} `json:"disclosures"`
 
-	// Elements The reviewed elements (exactly one agent in B1).
+	// Elements The reviewed agents only (unchanged since slice B2), one per agent, ordered by name with letter case ignored, then source ID. Every kind, agents included, is in items.
 	Elements []struct {
 		// Bytes Sum of the element's file sizes in bytes.
 		Bytes int64 `json:"bytes"`
@@ -23002,14 +24471,23 @@ type PackageExportPlan struct {
 		Type string `json:"type"`
 	} `json:"elements"`
 
+	// EntryCount Number of entries the bundle would hold.
+	EntryCount *int `json:"entry_count,omitempty"`
+
 	// ExpiresAt created_at plus 30 minutes; the review is readable while now is before it.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FileName The download file name the export will use (same rule as the export's Content-Disposition).
+	// FileName The download file name the export will use (same rule as the export's Content-Disposition): for exactly one top-level item of any kind its safe name plus .omnpkg; for several agents and nothing else omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items), with the review's UTC date.
 	FileName string `json:"file_name"`
 
-	// LeftOut What does not travel, and why, in a fixed order. type and reason are open strings because later slices add values. B1 types: skill, connector, agent_memory, session, work_files, team, agent_setting. B1 reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
+	// Items Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref.
 	LeftOut []struct {
+		// ExcludeEffect For an excluded_by_user row, plain text saying what happens on the other install without the item.
+		ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
 		// Items Names concerned (skill names, connector IDs, environment variable names). Never values.
 		Items *[]string `json:"items,omitempty"`
 
@@ -23019,13 +24497,19 @@ type PackageExportPlan struct {
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
 
+		// Ref Ref ("<kind>:<id>", this install's ID) of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
+
+		// SourceId The agent the row is about (its source ID); absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
 		// Type What is left out.
 		Type string `json:"type"`
 	} `json:"left_out"`
 
-	// NeedsSecrets Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only).
+	// NeedsSecrets Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
 	NeedsSecrets []struct {
-		// Kind Kind of secret.
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23033,6 +24517,9 @@ type PackageExportPlan struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Ref ("<kind>:<id>") of the item that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
 	// PlanId Handle for reading this review back (UUID v4).
@@ -23041,8 +24528,8 @@ type PackageExportPlan struct {
 	// Scope Echo of the request's scope.
 	Scope PackageExportPlanScope `json:"scope"`
 
-	// SizeBytes Byte length of the bundle as it would be built at review time.
-	SizeBytes int64 `json:"size_bytes"`
+	// SizeEstimateBytes Estimated bundle size in bytes before compression.
+	SizeEstimateBytes *int64 `json:"size_estimate_bytes,omitempty"`
 }
 
 // PackageExportPlanElementsKind Agent kind.
@@ -23051,43 +24538,135 @@ type PackageExportPlanElementsKind string
 // PackageExportPlanScope Echo of the request's scope.
 type PackageExportPlanScope string
 
-// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any other count is refused by the server with 400 export_selection_invalid (not by this schema), so later slices can add several agents and other scopes without breaking this shape.
+// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2, landing 1 base S5). One selection shape for every entry point (Everything, one workspace, Quick Export, Backup, a hand-picked list). Scope "agents": 1 to 500 distinct agent_ids, no roots. Scope "pick": agent_ids (0 to 500) plus roots of any exportable kind, 1 to 500 in total. Scope "workspace": the same rules as "pick" (a label, so the manifest and the audit say "one workspace"; the page sends one workspace root). Scope "everything": no agent_ids and no roots; every exportable item. Chosen items pull in the items they use; exclude always wins; types turns on owned parts (memory, knowledge, files) of the chosen owners. Refusals are 400 export_selection_invalid with details.reason (no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill), checked by the server, not by this schema.
 type PackageExportPlanRequest struct {
-	// AgentIds IDs of the agents to review (exactly one in B1).
+	// AgentIds IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; must be empty for everything.
 	AgentIds []string `json:"agent_ids"`
 
-	// Scope What to review. B1 knows only "agents".
+	// Exclude Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68).
+	Exclude *[]PackageElementRef `json:"exclude,omitempty"`
+
+	// Roots Further chosen items of any exportable kind (pick and workspace only).
+	Roots *[]PackageElementRef `json:"roots,omitempty"`
+
+	// Scope What to review (see the schema description).
 	Scope PackageExportPlanRequestScope `json:"scope"`
+
+	// Types Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none.
+	Types *[]PackageExportPlanRequestTypes `json:"types,omitempty"`
 }
 
-// PackageExportPlanRequestScope What to review. B1 knows only "agents".
+// PackageExportPlanRequestScope What to review (see the schema description).
 type PackageExportPlanRequestScope string
 
-// PackageExportRequest Request body of POST /api/v1/packages/export. S1 accepts exactly one agent ID; any other count is refused with 400 export_selection_invalid.
+// PackageExportPlanRequestTypes defines model for PackageExportPlanRequest.Types.
+type PackageExportPlanRequestTypes string
+
+// PackageExportRequest Request body of POST /api/v1/packages/export. The same selection shape and refusals as PackageExportPlanRequest (epic #1094 landing 1, base S5); scope absent means "agents" (1 to 500 distinct agent IDs; founder Q125). Refusals are 400 export_selection_invalid with details.reason.
 type PackageExportRequest struct {
-	// AgentIds IDs of the agents to export (exactly one in S1).
+	// AgentIds IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; may be empty for pick with other roots, workspace or everything.
 	AgentIds []string `json:"agent_ids"`
+
+	// Exclude Items left out on purpose; always wins over a dependency.
+	Exclude *[]PackageElementRef `json:"exclude,omitempty"`
+
+	// PlanId The review this export follows (the page always sends it). When the resolved selection no longer has the reviewed shape the export is refused with 409 plan_stale.
+	PlanId *openapi_types.UUID `json:"plan_id,omitempty"`
+
+	// Roots Further chosen items of any exportable kind (pick and workspace only).
+	Roots *[]PackageElementRef `json:"roots,omitempty"`
+
+	// Scope What to export; absent means agents.
+	Scope *PackageExportRequestScope `json:"scope,omitempty"`
+
+	// Types Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none.
+	Types *[]PackageExportRequestTypes `json:"types,omitempty"`
 }
 
-// PackageImportApplyRequest Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default; S1 accepts only "new" (replace and merge are refused with 422 import_mode_not_available).
+// PackageExportRequestScope What to export; absent means agents.
+type PackageExportRequestScope string
+
+// PackageExportRequestTypes defines model for PackageExportRequest.Types.
+type PackageExportRequestTypes string
+
+// PackageImportApplyRequest Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default. Until Replace and Merge are built (epic #1094 B8) only "new" is accepted (replace and merge are refused with 422 import_mode_not_available). For replace and merge the server requires plan_digest (the preview's) and takes the person's per-item choices from decisions.
 type PackageImportApplyRequest struct {
-	// Mode How to import; S1 supports new (add as new items) only.
+	// Decisions Per-item choices for replace and merge.
+	Decisions *[]PackageImportDecision `json:"decisions,omitempty"`
+
+	// Mode How to import.
 	Mode PackageImportApplyRequestMode `json:"mode"`
 
-	// WorkspaceId Workspace the imported agent joins. Absent: the default workspace (409 default_workspace_missing when there is none).
+	// PlanDigest The preview's plan_digest. Required by the server for replace and merge (400 plan_digest_required when absent); checked when sent with new. 409 plan_digest_mismatch when the plan changed (the staged upload stays usable).
+	PlanDigest *string `json:"plan_digest,omitempty"`
+
+	// WorkspaceId Workspace that the imported agents join when no bundled workspace takes them in. Absent: the default workspace (409 default_workspace_missing when there is none).
 	WorkspaceId *string `json:"workspace_id,omitempty"`
 }
 
-// PackageImportApplyRequestMode How to import; S1 supports new (add as new items) only.
+// PackageImportApplyRequestMode How to import.
 type PackageImportApplyRequestMode string
+
+// PackageImportDecision The person's choice for one bundle item in a Replace or Merge import (epic #1094 landing 1, B8; founder rule of 22 Nov: Replace and Merge are chosen per item). ref is the bundle ref of the item ("<type>:<source_id>"); target_id names the existing item on this install that replace or merge acts on, when the preview offered several (target_choices).
+type PackageImportDecision struct {
+	// Action What to do with the item (add means add as new; there is no skip).
+	Action PackageImportDecisionAction `json:"action"`
+
+	// Ref Bundle ref of the item, "<type>:<source_id>".
+	Ref string `json:"ref"`
+
+	// TargetId ID of the existing item on this install that replace or merge acts on.
+	TargetId *string `json:"target_id,omitempty"`
+}
+
+// PackageImportDecisionAction What to do with the item (add means add as new; there is no skip).
+type PackageImportDecisionAction string
+
+// PackageImportList Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+type PackageImportList struct {
+	Imports []PackageImportSummary `json:"imports"`
+}
+
+// PackageImportPlanRequest Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
+type PackageImportPlanRequest struct {
+	// Decisions Per-item choices (bundle ref, action, target).
+	Decisions *[]PackageImportDecision `json:"decisions,omitempty"`
+
+	// Mode The import mode to plan.
+	Mode PackageImportPlanRequestMode `json:"mode"`
+}
+
+// PackageImportPlanRequestMode The import mode to plan.
+type PackageImportPlanRequestMode string
 
 // PackageImportPreview Response of POST /api/v1/packages/import (201). The upload was checked in full and kept in a staging folder until expires_at (30 minutes after it became ready). Everything in the preview is provisional: apply re-runs the checks on the current state and lists each difference as the warning changed_since_preview (FR-021, FR-042).
 type PackageImportPreview struct {
+	// Disclosures Notices about what the bundle carries (same item shape as the export review's disclosures).
+	Disclosures *[]struct {
+		// Code Disclosure code (free_text_copied, memory_copied, connector_address_check).
+		Code string `json:"code"`
+
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English text of the disclosure.
+		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
+	} `json:"disclosures,omitempty"`
+
 	// ExpiresAt When the staged upload expires (ready time + 30 minutes).
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+	// Items Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
+	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 	Manifest PackageImportPreview_Manifest `json:"manifest"`
+
+	// Mode Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+	Mode *PackageImportPreviewMode `json:"mode,omitempty"`
 
 	// NeedsSecrets Secrets an external worker needs entered again after the import (environment variable names, never values).
 	NeedsSecrets []struct {
@@ -23099,12 +24678,27 @@ type PackageImportPreview struct {
 
 		// UsedBy Source ID of the element that uses it.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Bundle ref of the item that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
+
+	// NeedsTargetWorkspace Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build.
+	NeedsTargetWorkspace *bool `json:"needs_target_workspace,omitempty"`
+
+	// PlanDigest Digest of exactly this preview's plan (sha256 over the canonical package_sha256, mode and rows sorted by ref: ref, action, target_id, target_revision, proposed_name). Always written by this build; sent back on the apply (required for replace and merge).
+	PlanDigest *string `json:"plan_digest,omitempty"`
 
 	// SkippedElements Elements that would not be imported (unknown element types, from S1b).
 	SkippedElements []struct {
 		// Name The element's name in the package.
 		Name *string `json:"name,omitempty"`
+
+		// Reason Why it is skipped (type_not_supported).
+		Reason *string `json:"reason,omitempty"`
+
+		// Ref Format 3. The element's bundle ref.
+		Ref *string `json:"ref,omitempty"`
 
 		// SourceId The element's ID in the package.
 		SourceId string `json:"source_id"`
@@ -23129,9 +24723,12 @@ type PackageImportPreview struct {
 
 		// Message Plain-language explanation.
 		Message string `json:"message"`
+
+		// Ref Bundle ref of the item the warning is about, when it is about one.
+		Ref *string `json:"ref,omitempty"`
 	} `json:"warnings"`
 
-	// WillAdd The elements New mode would add, with their proposed (provisional) names.
+	// WillAdd Agents only (unchanged since slice B2): the agents New mode would add (manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. Every kind, agents included, is in items.
 	WillAdd []struct {
 		// ProposedName The name the element would get now (a suffix is added on a name clash).
 		ProposedName string `json:"proposed_name"`
@@ -23152,11 +24749,26 @@ type PackageImportPreview struct {
 
 // PackageImportPreview_Manifest_Elements_Item defines model for PackageImportPreview.Manifest.Elements.Item.
 type PackageImportPreview_Manifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
+	// Executable Format 3. Package paths of this element's files that are written executable (mode 0755).
+	Executable *[]string `json:"executable,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
+
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	Owner *string `json:"owner,omitempty"`
+
+	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
+	Ref *string `json:"ref,omitempty"`
+
+	// Requires Format 3. Refs of the elements of this bundle that this element uses.
+	Requires *[]string `json:"requires,omitempty"`
 
 	// Schema Version of the element's record format; agent records are 1.
 	Schema int `json:"schema"`
@@ -23164,7 +24776,7 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 	// SourceId The element's ID on the install it was exported from.
 	SourceId string `json:"source_id"`
 
-	// Type Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+	// Type Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
 	Type                 string                 `json:"type"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
@@ -23172,18 +24784,37 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 // PackageImportPreviewManifestFormat Always "omnpkg".
 type PackageImportPreviewManifestFormat string
 
-// PackageImportPreviewManifestScope What the package was made from; S1 writes custom.
+// PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageImportPreviewManifestScope string
 
-// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportPreview_Manifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+type PackageImportPreview_Manifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Exclude Format 3. The items left out on purpose as refs.
+	Exclude *[]string `json:"exclude,omitempty"`
+
+	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
+	Roots *[]string `json:"roots,omitempty"`
+
+	// Scope The selection scope (agents, pick, workspace or everything).
+	Scope *string `json:"scope,omitempty"`
+
+	// Types Format 3. The owned parts turned on (memory, knowledge, files).
+	Types                *[]string              `json:"types,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 type PackageImportPreview_Manifest struct {
-	// Counts Number of elements per element type.
+	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
 
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID).
 	Elements []PackageImportPreview_Manifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23198,15 +24829,36 @@ type PackageImportPreview_Manifest struct {
 	// Format Always "omnpkg".
 	Format PackageImportPreviewManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
 
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// Ref Format 3. Ref of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
+
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
-		// Kind Kind of secret (S1b writes executor_env).
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23214,14 +24866,47 @@ type PackageImportPreview_Manifest struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Format 3. Ref of the element that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageImportPreviewManifestScope `json:"scope"`
+
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+	Selection *PackageImportPreview_Manifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
 	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportPreviewMode Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+type PackageImportPreviewMode string
+
+// PackageImportRemovedAgent One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
+type PackageImportRemovedAgent struct {
+	// DelegationLinesRemoved Delegation lines to or from the agent that were removed.
+	DelegationLinesRemoved int `json:"delegation_lines_removed"`
+
+	// Name The removed agent's name as it was imported.
+	Name string `json:"name"`
+
+	// NewId The removed agent's ID on this install.
+	NewId string `json:"new_id"`
+
+	// SessionsDeleted Chats of the agent that were deleted.
+	SessionsDeleted int `json:"sessions_deleted"`
+
+	// SessionsKeptShared Shared chats the agent took part in, kept for the other agents.
+	SessionsKeptShared int `json:"sessions_kept_shared"`
+
+	// TasksUnassigned Tasks that were assigned to the agent and are now unassigned.
+	TasksUnassigned int `json:"tasks_unassigned"`
+
+	// WorkspacesUpdated Workspaces whose team list was updated.
+	WorkspacesUpdated int `json:"workspaces_updated"`
 }
 
 // PackageImportResult Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
@@ -23232,7 +24917,7 @@ type PackageImportResult struct {
 	// ActivationMessage Plain-language guidance when activation is pending.
 	ActivationMessage *string `json:"activation_message,omitempty"`
 
-	// Created The elements the import created.
+	// Created Agents only (unchanged since slice B2): one row per added agent in manifest order. Every kind, agents included, is in items.
 	Created []struct {
 		// Name The final name, including any clash suffix.
 		Name string `json:"name"`
@@ -23250,6 +24935,24 @@ type PackageImportResult struct {
 		WorkspaceId string `json:"workspace_id"`
 	} `json:"created"`
 
+	// Disclosures Notices about what the bundle carries (same item shape as the export review's disclosures).
+	Disclosures *[]struct {
+		// Code Disclosure code (free_text_copied, memory_copied, connector_address_check).
+		Code string `json:"code"`
+
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English text of the disclosure.
+		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
+	} `json:"disclosures,omitempty"`
+
+	// Items Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
 	// Mode The mode that was applied (new in S1).
 	Mode PackageImportResultMode `json:"mode"`
 
@@ -23265,7 +24968,10 @@ type PackageImportResult struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending and audit_failed.
+	// UndoUntil Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+
+	// Warnings Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan.
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -23287,15 +24993,250 @@ type PackageImportResultActivation string
 // PackageImportResultMode The mode that was applied (new in S1).
 type PackageImportResultMode string
 
-// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportState Response of GET /api/v1/packages/import/{staging_id} (epic #1094 landing 1, I33): the state of one import, read from its journal, so a reload or a lost answer can show the result and whether "Undo this import" is still offered. Reading it never sends or repeats an apply.
+type PackageImportState struct {
+	// Result Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
+	Result *PackageImportResult `json:"result,omitempty"`
+
+	// State staging: uploaded, not applied. applying: an apply or undo is running, or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
+	State PackageImportStateState `json:"state"`
+
+	// UndoUntil Until when "Undo this import" is offered (committed imports only).
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+}
+
+// PackageImportStateState staging: uploaded, not applied. applying: an apply or undo is running, or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
+type PackageImportStateState string
+
+// PackageImportSummary One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+type PackageImportSummary struct {
+	// Counts How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out.
+	Counts map[string]int `json:"counts"`
+
+	// Id The import's staging_id, as used by the other import routes.
+	Id string `json:"id"`
+
+	// ImportedAt When the import was committed.
+	ImportedAt time.Time `json:"imported_at"`
+
+	// State Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
+	State PackageImportSummaryState `json:"state"`
+
+	// UndoUntil Until when "Undo this import" is offered (7 days after imported_at).
+	UndoUntil time.Time `json:"undo_until"`
+}
+
+// PackageImportSummaryState Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
+type PackageImportSummaryState string
+
+// PackageImportUndoResult Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
+type PackageImportUndoResult struct {
+	// KeptItems Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V).
+	KeptItems []struct {
+		// Holds holds_changed_item only. Bundle ref of the kept item this item holds.
+		Holds *string `json:"holds,omitempty"`
+
+		// Kind Element type of the item.
+		Kind string `json:"kind"`
+
+		// Name The item's name on this install.
+		Name string `json:"name"`
+
+		// Reason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
+		Reason PackageImportUndoResultKeptItemsReason `json:"reason"`
+
+		// Ref Bundle ref of the item ("<type>:<source_id>").
+		Ref string `json:"ref"`
+
+		// TargetId The item's ID on this install.
+		TargetId *string `json:"target_id,omitempty"`
+	} `json:"kept_items"`
+
+	// LeftoverCount CA ruling 80. The full number of leftovers (leftovers lists at most 50; the screen shows "and N more"). Set whenever leftovers is set.
+	LeftoverCount *int `json:"leftover_count,omitempty"`
+
+	// Leftovers Optional (CA ruling 78). Things the undo kept on purpose, in the same string format as PackageImportUndoneDetails.leftovers: unverified_addition:<ref>/<path> (a file the import may have added whose ownership could not be proven; <path> is relative to the item's folder with "/" separators, never a host path; an owned part is named under its owner's ref with its local folder in front of the path, for example unverified_addition:workspace:<id>/work/u1.md, CA ruling 123) and unverified_item:<ref> (an item the import may have changed but cannot prove it did). A ref never contains "/", so the entry splits at the first "/" after the code prefix (CA ruling 80). Names, never content. At most 50 entries (CA ruling 80); leftover_count gives the full number.
+	Leftovers *[]string `json:"leftovers,omitempty"`
+
+	// RemovedItems Every item the undo removed or put back, newest first (action removed or restore).
+	RemovedItems []PackageItemRow `json:"removed_items"`
+
+	// StagingId The staged upload the import was applied from (the import's ID).
+	StagingId string `json:"staging_id"`
+
+	// Warnings Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. reload_failed (CA ruling 229): the undo removed no agent but changed stored agents (put back, or a skill grant removed), and the gateway reload after it failed or was not confirmed; the message asks to restart Omnipus to see the final state. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them.
+	Warnings *[]struct {
+		// Code Machine-readable warning code.
+		Code string `json:"code"`
+
+		// ElementSourceId Source ID of the element the warning is about, when it is about one.
+		ElementSourceId *string `json:"element_source_id,omitempty"`
+
+		// Items The items concerned.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-language explanation.
+		Message string `json:"message"`
+	} `json:"warnings,omitempty"`
+}
+
+// PackageImportUndoResultKeptItemsReason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
+type PackageImportUndoResultKeptItemsReason string
+
+// PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means the undo finished; its leftovers can only name unverified_addition and unverified_item entries, which are kept on purpose (CA ruling 78). import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+type PackageImportUndoneDetails struct {
+	// AgentId The new ID of the agent the failure is about, when it is about one.
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// Deferred import_rollback_incomplete only (named limit L-R). true when the journal could not be written when the undo had to start: no undo step ran yet, and Omnipus undoes the import the next time it starts. Text for the person: "The import did not finish. Omnipus will undo it the next time it starts."
+	Deferred *bool `json:"deferred,omitempty"`
+
+	// FailedRef import_rolled_back: the bundle ref of the item whose step failed. import_rollback_incomplete: the bundle ref of the item whose undo failed (with failed_step naming its kind).
+	FailedRef *string `json:"failed_ref,omitempty"`
+
+	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
+	FailedStep *string `json:"failed_step,omitempty"`
+
+	// LeftoverCount CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set.
+	LeftoverCount *int `json:"leftover_count,omitempty"`
+
+	// Leftovers What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. A part owned by another element (work files, knowledge, memory) is named under its owner's ref, with the part's local folder in front of the path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md, unverified_addition:agent:<id>/memory/<file>. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number.
+	Leftovers *[]string `json:"leftovers,omitempty"`
+
+	// Reason Why the import was undone (step_failed, changed_since_preview, target_changed).
+	Reason *string `json:"reason,omitempty"`
+
+	// RemovedItems Every item the undo removed or put back, newest first (action removed or restore).
+	RemovedItems *[]PackageItemRow `json:"removed_items,omitempty"`
+
+	// RemovedWithWork The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet.
+	RemovedWithWork *[]PackageImportRemovedAgent `json:"removed_with_work,omitempty"`
+
+	// StagingId The staged upload the import was applied from.
+	StagingId            string                 `json:"staging_id"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageItemRow One item line of the export review, the import preview, the import result and the undone details (epic #1094 landing 1, base S10: one generic row for every kind of item). The server writes every text: the screen groups rows by kind in arrival order under kind_label, nests a row with an owner under its owner, and shows name, the action word, the size and the details lines. A new kind of item therefore needs no screen change. Names, counts, sizes and plain text only; never a secret value or a host path. Documented counts keys: agent_memory notes, retrospectives; workspace members, builtin_members, delegation_lines, heartbeats_off; work_files files; knowledge notes.
+type PackageItemRow struct {
+	// Action export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+	Action PackageItemRowAction `json:"action"`
+
+	// AddressCheck Review and result. The MCP server address-check disclosure applies to this item.
+	AddressCheck *bool `json:"address_check,omitempty"`
+
+	// AgentKind Agent rows only.
+	AgentKind *PackageItemRowAgentKind `json:"agent_kind,omitempty"`
+
+	// Bytes Review and preview. Size of the item's files in bytes.
+	Bytes *int64 `json:"bytes,omitempty"`
+
+	// Counts Numbers per part (see the schema description for the keys); the screen shows details instead.
+	Counts *map[string]int `json:"counts,omitempty"`
+
+	// Details Plain-English lines written by the server. Never a value.
+	Details *[]string `json:"details,omitempty"`
+
+	// ExcludeEffect Review and catalog. Plain, true text written by the item's kind saying what happens on the other install when this item is left out.
+	ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
+	// FileCount Review and preview. Number of files of the item.
+	FileCount *int `json:"file_count,omitempty"`
+
+	// Files Review only. The item's files in bundle order; omitted above 200 files (file_count is then set).
+	Files *[]struct {
+		// Path Path of the file inside the bundle.
+		Path string `json:"path"`
+
+		// Size Size in bytes.
+		Size int64 `json:"size"`
+	} `json:"files,omitempty"`
+
+	// FinalName Result only. The name the item got.
+	FinalName *string `json:"final_name,omitempty"`
+
+	// Kind Element type, the same values as the manifest's element type (agent, skill, connector, agent_memory, workspace, work_files, knowledge). Open string: later versions add kinds.
+	Kind string `json:"kind"`
+
+	// KindLabel Plural group heading, written by the server (for example "Skills", "MCP servers").
+	KindLabel string `json:"kind_label"`
+
+	// Name Display name.
+	Name string `json:"name"`
+
+	// NewId Result only. The item's ID on this install.
+	NewId *string `json:"new_id,omitempty"`
+
+	// OpenTarget Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
+	OpenTarget *PackageItemRowOpenTarget `json:"open_target,omitempty"`
+
+	// OverwriteCount Import side, CA ruling 66. The full number of files this step writes over (overwrites lists at most 50; the screen shows "and N more"). Set whenever overwrites is set.
+	OverwriteCount *int `json:"overwrite_count,omitempty"`
+
+	// Overwrites Import side, CA ruling 66 (founder #2091 Q3 B). The files this step writes over, at most 50, sorted: on a preview row the files the import will overwrite, on a result row the files it did overwrite, on an Undo row the files Undo writes back from the saved copy. Paths are relative to the item's folder with "/" separators and no "..", never a host path and never file content. Files changed after the import and kept are listed with the kept items, not here. Covered by plan_digest. overwrite_count gives the full number.
+	Overwrites *[]string `json:"overwrites,omitempty"`
+
+	// Owner Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
+	Owner *string `json:"owner,omitempty"`
+
+	// ProposedName Preview only. The provisional name the item would get now.
+	ProposedName *string `json:"proposed_name,omitempty"`
+
+	// Ref "<kind>:<id>", split at the first colon. On the export side (catalog, review, left-out rows) the id is this install's ID; on the import side (preview, result, undone details) it is the bundle source_id.
+	Ref string `json:"ref"`
+
+	// Renamed Preview and result. Whether the name differs from the bundle's name.
+	Renamed *bool `json:"renamed,omitempty"`
+
+	// RequiredBy Review only. Refs of the chosen rows that pulled this item in.
+	RequiredBy *[]string `json:"required_by,omitempty"`
+
+	// Requires Review and preview. Refs of the items this item needs.
+	Requires *[]string `json:"requires,omitempty"`
+
+	// SecretNames Names of secrets to enter again after import. Names only.
+	SecretNames *[]string `json:"secret_names,omitempty"`
+
+	// SourceId The id part of ref. For an owned kind whose local ID is unique only inside its owner (work files, knowledge) it is owner-qualified, "<owner id>/<local id>".
+	SourceId string `json:"source_id"`
+
+	// TargetChoices Preview only. Several existing items match; the person picks one (sent back as a decision's target_id).
+	TargetChoices *[]struct {
+		// Id ID of the existing item.
+		Id string `json:"id"`
+
+		// Name Name of the existing item.
+		Name string `json:"name"`
+	} `json:"target_choices,omitempty"`
+
+	// TargetId Preview and result. ID of the existing item Replace or Merge acts on.
+	TargetId *string `json:"target_id,omitempty"`
+
+	// TargetName Preview and result. Name of the existing item Replace or Merge acts on.
+	TargetName *string `json:"target_name,omitempty"`
+
+	// WorkspaceId Result only. The workspace an agent joined.
+	WorkspaceId *string `json:"workspace_id,omitempty"`
+}
+
+// PackageItemRowAction export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+type PackageItemRowAction string
+
+// PackageItemRowAgentKind Agent rows only.
+type PackageItemRowAgentKind string
+
+// PackageItemRowOpenTarget Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
+type PackageItemRowOpenTarget string
+
+// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 type PackageManifest struct {
-	// Counts Number of elements per element type.
+	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
 
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID).
 	Elements []PackageManifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23310,15 +25251,36 @@ type PackageManifest struct {
 	// Format Always "omnpkg".
 	Format PackageManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
 
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// Ref Format 3. Ref of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
+
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
-		// Kind Kind of secret (S1b writes executor_env).
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23326,10 +25288,16 @@ type PackageManifest struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Format 3. Ref of the element that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageManifestScope `json:"scope"`
+
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+	Selection *PackageManifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
@@ -23338,11 +25306,26 @@ type PackageManifest struct {
 
 // PackageManifest_Elements_Item defines model for PackageManifest.elements.Item.
 type PackageManifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
+	// Executable Format 3. Package paths of this element's files that are written executable (mode 0755).
+	Executable *[]string `json:"executable,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
+
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	Owner *string `json:"owner,omitempty"`
+
+	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
+	Ref *string `json:"ref,omitempty"`
+
+	// Requires Format 3. Refs of the elements of this bundle that this element uses.
+	Requires *[]string `json:"requires,omitempty"`
 
 	// Schema Version of the element's record format; agent records are 1.
 	Schema int `json:"schema"`
@@ -23350,7 +25333,7 @@ type PackageManifest_Elements_Item struct {
 	// SourceId The element's ID on the install it was exported from.
 	SourceId string `json:"source_id"`
 
-	// Type Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+	// Type Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
 	Type                 string                 `json:"type"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
@@ -23358,20 +25341,45 @@ type PackageManifest_Elements_Item struct {
 // PackageManifestFormat Always "omnpkg".
 type PackageManifestFormat string
 
-// PackageManifestScope What the package was made from; S1 writes custom.
+// PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageManifestScope string
 
-// PendingRestartEntry A single config key that has been written to disk but not yet applied — the running value diverges from the persisted value. Returned in the array from GET /api/v1/config/pending-restart.
+// PackageManifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
+type PackageManifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Exclude Format 3. The items left out on purpose as refs.
+	Exclude *[]string `json:"exclude,omitempty"`
+
+	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
+	Roots *[]string `json:"roots,omitempty"`
+
+	// Scope The selection scope (agents, pick, workspace or everything).
+	Scope *string `json:"scope,omitempty"`
+
+	// Types Format 3. The owned parts turned on (memory, knowledge, files).
+	Types                *[]string              `json:"types,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PendingRestartEntry A single config key that has been written to disk but not yet in force — either a restart-gated key whose saved value differs from the running value (reason "restart_required"), or a hot-reloaded key whose last save did not apply since boot (reason "apply_failed"). Returned in the array from GET /api/v1/config/pending-restart.
 type PendingRestartEntry struct {
-	// AppliedValue Value currently applied to the running process (boot-time snapshot).
+	// AppliedValue Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
 	AppliedValue interface{} `json:"applied_value"`
 
-	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Only RestartGatedKeys appear here — hot-reload keys never appear.
+	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
 	Key string `json:"key"`
 
-	// PersistedValue Value currently on disk (what will be applied after restart).
+	// PersistedValue Value currently on disk (what will be applied after restart). Read from config.json at request time.
 	PersistedValue interface{} `json:"persisted_value"`
+
+	// Reason restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+	Reason PendingRestartEntryReason `json:"reason"`
 }
+
+// PendingRestartEntryReason restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+type PendingRestartEntryReason string
 
 // PerformancePendingApply Server-side "saved but not applied yet" state of the Performance settings (issue #904). Set when a PUT /performance ends in a performance_reload_failed answer (its writes are committed on disk but not in force). It survives page reloads and new sessions — it lives in the gateway, not in the client — and is cleared only when a later refresh of the running configuration AND an agent registry reload both succeed: a later successful PUT /performance (which always reloads the agents while this state is set), or a successful manual or automatic configuration reload. A gateway restart applies everything on disk, so a restarted gateway never reports it.
 type PerformancePendingApply struct {
@@ -23455,9 +25463,6 @@ type PerformanceSettings struct {
 
 	// PendingApply Server-side "saved but not applied yet" state of the Performance settings (issue #904). Set when a PUT /performance ends in a performance_reload_failed answer (its writes are committed on disk but not in force). It survives page reloads and new sessions — it lives in the gateway, not in the client — and is cleared only when a later refresh of the running configuration AND an agent registry reload both succeed: a later successful PUT /performance (which always reloads the agents while this state is set), or a successful manual or automatic configuration reload. A gateway restart applies everything on disk, so a restarted gateway never reports it.
 	PendingApply *PerformancePendingApply `json:"pending_apply,omitempty"`
-
-	// ToolsOnDemand Tool-loading mode. true (default) — agents load tools on demand to keep each message small (the compressed tool manifest); a load step is required before a non-core tool is callable. false — every allowed tool is sent on every message with no loading step (more tokens per message). Maps to tools.manifest.compressed. Always present in responses.
-	ToolsOnDemand *bool `json:"tools_on_demand,omitempty"`
 }
 
 // PerformanceSettingsUpdate Request body for PUT /api/v1/performance. Partial update — only supplied fields are modified.
@@ -23482,9 +25487,42 @@ type PerformanceSettingsUpdate struct {
 
 	// MaxToolIterations New global tool-iteration limit (issue #904). Omitted = unchanged (partial update). When the new value is below some agents' own values, confirmed_lowering must list exactly those agents (see below), or the PUT is refused with 409.
 	MaxToolIterations *int `json:"max_tool_iterations,omitempty"`
+}
 
-	// ToolsOnDemand New tool-loading mode. true = load tools on demand (fewer tokens per message); false = all allowed tools sent every message (no loading step). Maps to tools.manifest.compressed. Omitted = unchanged (partial update).
-	ToolsOnDemand *bool `json:"tools_on_demand,omitempty"`
+// PermissionSettings Response of GET and PATCH /api/v1/security/permissions (Skills & Tools spec C-2): the complete stored global permissions and levels for every tool and skill, and the skill trust choice. These are the operator-only global ceilings; per-agent values can only be stricter. Every PATCH response returns the whole stored state so the page can replace its view with it.
+type PermissionSettings struct {
+	// Policies Global permission of every tool (sandbox.tool_policies): static tool names and mcp_<server>_* wildcards, complete for the static catalog.
+	Policies map[string]ToolPolicy `json:"policies"`
+
+	// SkillPolicies Global permission of every installed and project skill (sandbox.skill_policies). Keys are lower-case skill ids, or project:<workspace>/<slug> for a project-folder skill (C-23).
+	SkillPolicies map[string]ToolPolicy `json:"skill_policies"`
+
+	// SkillTrust A policy value governing whether a tool call is allowed, requires approval, or is denied.
+	SkillTrust ToolPolicy `json:"skill_trust"`
+
+	// SkillVisibility Global level of every installed and project skill (sandbox.skill_visibility), keyed like skill_policies.
+	SkillVisibility map[string]ModelVisibility `json:"skill_visibility"`
+
+	// Visibility Global level of every tool (sandbox.tool_visibility): static tool names and mcp_<server>_* keys; an exact tool key overrides its server key.
+	Visibility map[string]ModelVisibility `json:"visibility"`
+}
+
+// PermissionSettingsPatch Request body of PATCH /api/v1/security/permissions (Skills & Tools spec C-2). Every member is optional and every map names only the keys to change; a key not named is never written, so two tabs changing different keys both keep their change. A request that names no key is refused with 400 "Nothing to change."; keys sent with their stored values give 200 with nothing written and no audit entry. null for a member or a value is refused with 400 naming the key; there is no delete through PATCH. The whole request is validated before anything is written.
+type PermissionSettingsPatch struct {
+	// Policies Tool permissions to change (static tool names or mcp_<server>_* keys).
+	Policies *map[string]ToolPolicy `json:"policies,omitempty"`
+
+	// SkillPolicies Skill permissions to change; keys follow the known-skill-key rule (C-23).
+	SkillPolicies *map[string]ToolPolicy `json:"skill_policies,omitempty"`
+
+	// SkillTrust A policy value governing whether a tool call is allowed, requires approval, or is denied.
+	SkillTrust *ToolPolicy `json:"skill_trust,omitempty"`
+
+	// SkillVisibility Skill levels to change.
+	SkillVisibility *map[string]ModelVisibility `json:"skill_visibility,omitempty"`
+
+	// Visibility Tool levels to change. A locked tool accepts only its locked level.
+	Visibility *map[string]ModelVisibility `json:"visibility,omitempty"`
 }
 
 // Plan A first-class Plan entity (ADR-049 D1/FR-1) that groups an executable task DAG under a goal, Definition of Done, owner agent, and state machine. Tasks join a plan via `Task.plan_id` (same-workspace FK, validated); membership and `progress` are computed read-time by scanning member tasks — never stored on the Plan record (mirrors the removed Milestone's `computeMilestoneCounts`). Persisted at `~/.omnipus/plans/<id>.json` (`pkg/plan`, atomic write + per-plan striped lock). Replaces Milestones (see the Milestone removal diffs) as the container for grouped, judged, goal-driven work.
@@ -24442,6 +26480,201 @@ type ProbeProviderResponse struct {
 // ProbeProviderResponseValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type ProbeProviderResponseValidationOutcome string
 
+// ProgramConnection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+type ProgramConnection struct {
+	// AccountLabel Present only when `state` is `connected` and the check produced a label.
+	AccountLabel *string    `json:"account_label,omitempty"`
+	CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+	// Generation Increments on every publication and on disconnect.
+	Generation int64 `json:"generation"`
+
+	// Message Value-free reason text for the current state.
+	Message *string                `json:"message,omitempty"`
+	State   ProgramConnectionState `json:"state"`
+}
+
+// ProgramConnectionState defines model for ProgramConnection.State.
+type ProgramConnectionState string
+
+// ProgramCredentialRequest Save a program token (PUT /programs/{id}/credential, spec FR-003, FR-043). The value is 8 to 16,384 bytes after trimming surrounding whitespace; inner line breaks and NUL are refused. A stale `expected_generation` answers 409.
+type ProgramCredentialRequest struct {
+	ExpectedGeneration *int64 `json:"expected_generation,omitempty"`
+	Value              string `json:"value"`
+}
+
+// ProgramCustomRequest Create (POST /programs) or edit (PUT /programs/{id}) of a custom entry (spec FR-019, dataset D-2). A create requires display_name, program_words and token_variables; an edit requires `revision` and changes only the fields it carries.
+type ProgramCustomRequest struct {
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+	Git *struct {
+		Host     string  `json:"host"`
+		Username *string `json:"username,omitempty"`
+	} `json:"git,omitempty"`
+
+	// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+	IdentityCheck *struct {
+		Args *[]string `json:"args,omitempty"`
+
+		// MaxOutputBytes Fixed at 4096; any other value is refused.
+		MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+		// ProgramWord One of the entry's program words.
+		ProgramWord string `json:"program_word"`
+
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+	} `json:"identity_check,omitempty"`
+	NetworkSites   *[]string `json:"network_sites,omitempty"`
+	ProgramWords   *[]string `json:"program_words,omitempty"`
+	Revision       *int64    `json:"revision,omitempty"`
+	TokenVariables *[]string `json:"token_variables,omitempty"`
+}
+
+// ProgramEntry One connected-program entry, preset or custom (spec cli-credentials S1, FR-001, FR-002). Value-free. Presets are read-only.
+type ProgramEntry struct {
+	// Connection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+	Connection struct {
+		// AccountLabel Present only when `state` is `connected` and the check produced a label.
+		AccountLabel *string    `json:"account_label,omitempty"`
+		CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+		// Generation Increments on every publication and on disconnect.
+		Generation int64 `json:"generation"`
+
+		// Message Value-free reason text for the current state.
+		Message *string                     `json:"message,omitempty"`
+		State   ProgramEntryConnectionState `json:"state"`
+	} `json:"connection"`
+	DisplayName string `json:"display_name"`
+
+	// EnabledAgentIds Ids of the agents this entry is switched on for.
+	EnabledAgentIds []string `json:"enabled_agent_ids"`
+
+	// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+	Git *struct {
+		Host     string  `json:"host"`
+		Username *string `json:"username,omitempty"`
+	} `json:"git,omitempty"`
+	Id string `json:"id"`
+
+	// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+	IdentityCheck *struct {
+		Args *[]string `json:"args,omitempty"`
+
+		// MaxOutputBytes Fixed at 4096; any other value is refused.
+		MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+		// ProgramWord One of the entry's program words.
+		ProgramWord string `json:"program_word"`
+
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+	} `json:"identity_check,omitempty"`
+	Kind         ProgramEntryKind `json:"kind"`
+	NetworkSites []string         `json:"network_sites"`
+	ProgramWords []string         `json:"program_words"`
+
+	// Revision Entry revision for optimistic concurrency of custom-entry edits.
+	Revision       int64    `json:"revision"`
+	TokenVariables []string `json:"token_variables"`
+}
+
+// ProgramEntryConnectionState defines model for ProgramEntry.Connection.State.
+type ProgramEntryConnectionState string
+
+// ProgramEntryKind defines model for ProgramEntry.Kind.
+type ProgramEntryKind string
+
+// ProgramGit Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+type ProgramGit struct {
+	Host     string  `json:"host"`
+	Username *string `json:"username,omitempty"`
+}
+
+// ProgramIdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+type ProgramIdentityCheck struct {
+	Args *[]string `json:"args,omitempty"`
+
+	// MaxOutputBytes Fixed at 4096; any other value is refused.
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+	// ProgramWord One of the entry's program words.
+	ProgramWord string `json:"program_word"`
+
+	// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+}
+
+// ProgramList The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+type ProgramList struct {
+	Entries []struct {
+		// Connection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+		Connection struct {
+			// AccountLabel Present only when `state` is `connected` and the check produced a label.
+			AccountLabel *string    `json:"account_label,omitempty"`
+			CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+			// Generation Increments on every publication and on disconnect.
+			Generation int64 `json:"generation"`
+
+			// Message Value-free reason text for the current state.
+			Message *string                           `json:"message,omitempty"`
+			State   ProgramListEntriesConnectionState `json:"state"`
+		} `json:"connection"`
+		DisplayName string `json:"display_name"`
+
+		// EnabledAgentIds Ids of the agents this entry is switched on for.
+		EnabledAgentIds []string `json:"enabled_agent_ids"`
+
+		// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+		Git *struct {
+			Host     string  `json:"host"`
+			Username *string `json:"username,omitempty"`
+		} `json:"git,omitempty"`
+		Id string `json:"id"`
+
+		// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+		IdentityCheck *struct {
+			Args *[]string `json:"args,omitempty"`
+
+			// MaxOutputBytes Fixed at 4096; any other value is refused.
+			MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+			// ProgramWord One of the entry's program words.
+			ProgramWord string `json:"program_word"`
+
+			// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+			TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+		} `json:"identity_check,omitempty"`
+		Kind         ProgramListEntriesKind `json:"kind"`
+		NetworkSites []string               `json:"network_sites"`
+		ProgramWords []string               `json:"program_words"`
+
+		// Revision Entry revision for optimistic concurrency of custom-entry edits.
+		Revision       int64    `json:"revision"`
+		TokenVariables []string `json:"token_variables"`
+	} `json:"entries"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision       string `json:"revision"`
+	WebChatAllowed bool   `json:"web_chat_allowed"`
+}
+
+// ProgramListEntriesConnectionState defines model for ProgramList.Entries.Connection.State.
+type ProgramListEntriesConnectionState string
+
+// ProgramListEntriesKind defines model for ProgramList.Entries.Kind.
+type ProgramListEntriesKind string
+
+// ProgramSettingsUpdate The web-chat program setting (spec FR-009; also governs independent work).
+type ProgramSettingsUpdate struct {
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision       string `json:"revision"`
+	WebChatAllowed bool   `json:"web_chat_allowed"`
+}
+
 // PromptGuardResponse Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
 type PromptGuardResponse struct {
 	// Level Current prompt injection detection strictness level.
@@ -25354,13 +27587,27 @@ type RelationWriteResponse struct {
 	Warnings []string `json:"warnings"`
 }
 
-// RetentionConfig Session log retention configuration returned by GET /api/v1/security/retention.
-type RetentionConfig struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever.
-	Disabled *bool `json:"disabled,omitempty"`
+// RetentionSettings How long chat history and memory are kept (Settings → Data & retention), as stored. Day counts are returned as stored, even outside the ranges that RetentionSettingsUpdate enforces, so the screen can show and repair them. 0 or a negative stored value means "use the default" (the existing config_retention.go accessors) and is returned as the effective default.
+type RetentionSettings struct {
+	// KeepEverythingForever True when config.json sets storage.retention.disabled, an older, config-file-only switch that stops BOTH sweeps.
+	KeepEverythingForever bool `json:"keep_everything_forever"`
 
-	// SessionDays Number of days to retain session logs. 0 means use the system default (90 days). Only present when a custom retention period is set.
-	SessionDays *int `json:"session_days,omitempty"`
+	// MemoryRetrosDays Days the agents' retrospectives (reflections on past chats) are kept. Default 180. storage.retention.memory_retros_days.
+	MemoryRetrosDays int `json:"memory_retros_days"`
+
+	// MemoryRetrosForever Keep memory forever; the nightly sweep deletes no retrospective. Default false. storage.retention.memory_retros_forever (new key).
+	MemoryRetrosForever bool `json:"memory_retros_forever"`
+
+	// SessionDays Days chat transcripts are kept. Default 90. storage.retention.session_days.
+	SessionDays int `json:"session_days"`
+}
+
+// RetentionSettingsUpdate Partial update of the retention settings. At least one field.
+type RetentionSettingsUpdate struct {
+	// MemoryRetrosDays Validated whenever sent, also while memory_retros_forever is true.
+	MemoryRetrosDays    *int  `json:"memory_retros_days,omitempty"`
+	MemoryRetrosForever *bool `json:"memory_retros_forever,omitempty"`
+	SessionDays         *int  `json:"session_days,omitempty"`
 }
 
 // RetentionSweepResult Result of a POST /api/v1/security/retention/sweep on-demand sweep operation.
@@ -25370,30 +27617,6 @@ type RetentionSweepResult struct {
 
 	// SkippedReason Present when the sweep was skipped without removing anything. Currently only "disabled" (retention is configured as disabled).
 	SkippedReason *string `json:"skipped_reason,omitempty"`
-}
-
-// RetentionUpdateRequest Request body for PUT /api/v1/security/retention. Partial update — any subset of the two retention fields. Strict type validation rejects JSON strings for session_days, floats with fractional parts for session_days, and non-boolean values for disabled. An empty body {} is accepted as a no-op.
-type RetentionUpdateRequest struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever. Strings ("true"/"false") and numbers are rejected with 400.
-	Disabled *bool `json:"disabled,omitempty"`
-
-	// SessionDays Number of days to retain session logs. 0 means use the system default (90 days). Floats and strings are rejected with 400.
-	SessionDays *int `json:"session_days,omitempty"`
-}
-
-// RetentionUpdateResponse Response from PUT /api/v1/security/retention. Returns save status and the currently active retention settings.
-type RetentionUpdateResponse struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever.
-	Disabled bool `json:"disabled"`
-
-	// RequiresRestart Always false — retention config is hot-reloaded.
-	RequiresRestart bool `json:"requires_restart"`
-
-	// Saved True when the configuration was successfully persisted to disk.
-	Saved bool `json:"saved"`
-
-	// SessionDays Number of days to retain session logs. 0 = system default (90 days).
-	SessionDays int `json:"session_days"`
 }
 
 // RevisionEntry A single owner-loop plan correction record (ADR-053 §Contract Surface — "Revision entry"). Committed transactionally with the tail members + edges it introduces via the write-ahead intent-log (INV-6/N-8) — the intent record, the tail members, their edges, and the plan-record patch land all-or-nothing. This is the single canonical shape for a revision record; `SessionMessageRevisionEntry` (the SessionMessage transport variant, `kind: revision_entry`) nests this same schema under a `revision` key rather than duplicating its fields — see that file's description for why the two `generation` concepts cannot be flattened into one object.
@@ -26109,6 +28332,9 @@ type SecretNameEntry struct {
 
 		// Lines Display lines, in order. Never null, never empty.
 		Lines []string `json:"lines"`
+
+		// ProgramId Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051).
+		ProgramId *string `json:"program_id,omitempty"`
 	} `json:"recipient"`
 
 	// Reference Reference name of this version.
@@ -26134,6 +28360,9 @@ type SecretOptionsUpdateRequest struct {
 
 // SecretRequestState Value-free state of one secret request (spec omnipus-system-agent K5; FR-079). Returned by GET /api/v1/secret-requests/{id}, by a successful submit, and as the body of a 409 (request not pending) so the client learns the true current state. Also returned with HTTP 503 when the submission is committed but post-commit metadata or continuation dispatch is not confirmed; state is submitted and reference_names are the committed names. Boot or chat attach retries an undelivered continuation. A repeated submit returns 409 with that same submitted state, never another write. Absence is never read as success.
 type SecretRequestState struct {
+	// ProgramGeneration Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+	ProgramGeneration *int64 `json:"program_generation,omitempty"`
+
 	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`.
 	ReferenceNames *[]string               `json:"reference_names,omitempty"`
 	RequestId      string                  `json:"request_id"`
@@ -26174,7 +28403,7 @@ type Session struct {
 	// BackgroundCommandCount How many background shell commands this session itself owns right now. Omitted when the process table is not available (unknown, not zero). Zero means the table was checked and this session owns none. Not a roll-up of child sessions.
 	BackgroundCommandCount *int `json:"background_command_count,omitempty"`
 
-	// Channel Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+	// Channel Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
 	Channel string `json:"channel"`
 
 	// ChildCount Computed field (ADR-057 FR-091/FR-097/FR-104): count of this session's DIRECT children, resolved from the in-memory parent index in O(1) per row. Populated on GET /api/v1/sessions (both the default roots-only listing and flat=true) and on GET /api/v1/sessions?parent_session_id=... listings; zero for a session with no children. Not necessarily present on GET /api/v1/sessions/{id} single-session detail.
@@ -26406,7 +28635,7 @@ type SessionDetail struct {
 		// BackgroundCommandCount How many background shell commands this session itself owns right now. Omitted when the process table is not available (unknown, not zero). Zero means the table was checked and this session owns none. Not a roll-up of child sessions.
 		BackgroundCommandCount *int `json:"background_command_count,omitempty"`
 
-		// Channel Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+		// Channel Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
 		Channel string `json:"channel"`
 
 		// ChildCount Computed field (ADR-057 FR-091/FR-097/FR-104): count of this session's DIRECT children, resolved from the in-memory parent index in O(1) per row. Populated on GET /api/v1/sessions (both the default roots-only listing and flat=true) and on GET /api/v1/sessions?parent_session_id=... listings; zero for a session with no children. Not necessarily present on GET /api/v1/sessions/{id} single-session detail.
@@ -27363,12 +29592,18 @@ type Skill struct {
 	ArgumentHint *string `json:"argument_hint,omitempty"`
 
 	// Author Skill author or publisher name.
-	Author        *string   `json:"author,omitempty"`
-	ChangedFields *[]string `json:"changed_fields,omitempty"`
+	Author *string `json:"author,omitempty"`
+
+	// Category The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+	Category      SkillCategory `json:"category"`
+	ChangedFields *[]string     `json:"changed_fields,omitempty"`
 
 	// Description Short description of what the skill does.
 	Description *string `json:"description,omitempty"`
 	ErrorStage  *string `json:"error_stage,omitempty"`
+
+	// FullTokens Skills & Tools spec C-14 "Page warning" (ruling spec-gaps-1): the estimate a chat turn charges for this skill's Full block ("### Skill: <id>" and its body), made with the turn's estimator. Served for every installed skill whatever its level. Absent when the skill file cannot be read (load_error is then set).
+	FullTokens *int `json:"full_tokens,omitempty"`
 
 	// HasLocalChanges true when any of: (a) the newest version's kind is not install or install_replace (a restore of an install version counts as a change); (b) the live folder's current content revision differs from the newest version's revision (an outside change not yet recorded) — evaluated at read time, never by writing history; (c) history is missing or unreadable. Always false for built-ins.
 	HasLocalChanges bool `json:"has_local_changes"`
@@ -27378,7 +29613,10 @@ type Skill struct {
 
 	// LastInvoked ADR-072 D3.1: ISO 8601 timestamp of the most recent time this skill was requested by name through the Skill tool's load path (pkg/audit.Logger ::LastInvokedForSkill — both "loaded" and "denied" load outcomes count, a search match does not). Null when the skill has never been invoked by name, or its invocation history could not be determined.
 	LastInvoked *time.Time `json:"last_invoked,omitempty"`
-	Message     *string    `json:"message,omitempty"`
+
+	// LoadError Skills & Tools spec FR-063 (S-80, #1570): why this skill cannot be loaded, in plain words, when its files could not be read. Present only then, with status "error"; the rest of the list is unaffected. While it is set, revision is a placeholder that matches no stored state, so a write naming it is refused as stale.
+	LoadError *string `json:"load_error,omitempty"`
+	Message   *string `json:"message,omitempty"`
 
 	// Name Human-readable skill name.
 	Name string `json:"name"`
@@ -27395,7 +29633,10 @@ type Skill struct {
 	// Status "active" when the skill is loaded and its tools are available to agents. "disabled" when the skill has been installed but deactivated. "inactive" when the skill is installed but not currently activated. "error" when the skill failed to load (malformed SKILL.md, missing dependency, etc.).
 	Status SkillStatus `json:"status"`
 
-	// Verified True when the skill has been verified by the Omnipus team. Unverified skills require explicit trust grant before use.
+	// TrustApproved Skills & Tools spec C-24: true when the current revision has a stored trust approval. Server-derived; ignored if a client sends it.
+	TrustApproved bool `json:"trust_approved"`
+
+	// Verified Skills & Tools spec C-5: true for a built-in skill, or for a skill whose install was checked against a registry hash AND whose folder has no local changes since; false otherwise. Unverified skills follow the skill trust setting (allow / ask / deny, C-3).
 	Verified bool `json:"verified"`
 
 	// Version Version string as declared by the skill's SKILL.md or its source registry. Often semver ("1.2.3") but NOT required to be — community/ClawHub skills use arbitrary version strings ("1.0", "v2", a date, etc.). Defaults to "0.0.0" when the skill declares no version. Treated as an opaque display label.
@@ -27414,8 +29655,20 @@ type SkillSource string
 // SkillStatus "active" when the skill is loaded and its tools are available to agents. "disabled" when the skill has been installed but deactivated. "inactive" when the skill is installed but not currently activated. "error" when the skill failed to load (malformed SKILL.md, missing dependency, etc.).
 type SkillStatus string
 
+// SkillCategory The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+type SkillCategory string
+
+// SkillCategoryUpdateRequest Request body of PUT /api/v1/skills/{name}/category (Skills & Tools spec C-21): choose the category of a skill stored as uncategorised. Allowed once; a skill whose category is already set is refused with 409 "The category is set at install and cannot be changed."
+type SkillCategoryUpdateRequest struct {
+	// Category The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+	Category SkillCategory `json:"category"`
+}
+
 // SkillCopyRequest Request body for POST /api/v1/skills/{name}/copy: the name of the new user-owned copy. The copy starts ungranted.
 type SkillCopyRequest struct {
+	// Category The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+	Category *SkillCategory `json:"category,omitempty"`
+
 	// NewId Slug of the new skill (letters, digits and single hyphens).
 	NewId string `json:"new_id"`
 }
@@ -27485,10 +29738,19 @@ type SkillDetailShelf string
 // SkillDetailState defines model for SkillDetail.State.
 type SkillDetailState string
 
-// SkillInstallRequest Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version applies only to marketplace slug installs.
+// SkillInstallRequest Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version and owner_handle apply only to marketplace slug installs.
 type SkillInstallRequest struct {
+	// Category The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+	Category *SkillCategory `json:"category,omitempty"`
+
+	// OwnerHandle Publisher of the catalog skill, copied from the owner_handle of the SkillSearchResult the person picked (same field, same values; no pattern of its own). Allowed only with slug; sent with upload_id → 400. The screen sends it whenever the picked row shows a publisher. The server downloads exactly that publisher's skill and never picks a publisher or retries on its own. The review stores it: POST /skills/install with review_id must name the same publisher (absent on both, or equal), else 409 "The skill changed after review. Review it again." Without owner_handle, a name that several publishers use is refused with 409 SKILL_PUBLISHER_AMBIGUOUS.
+	OwnerHandle *string `json:"owner_handle,omitempty"`
+
 	// ReplaceLocalChanges Required true to replace an installed skill whose has_local_changes is true. Absent means false.
 	ReplaceLocalChanges *bool `json:"replace_local_changes,omitempty"`
+
+	// ReviewId Skills & Tools spec C-13. The review (from POST /skills/install/review) to publish. With review_id the server publishes exactly the staged folder of that review, never a fresh download; slug or upload_id must still name the same source the review staged. Current revision differs from the reviewed one, or the source differs → 409 "The skill changed after review. Review it again."; expired → 410 "This review expired. Open the skill again to review it." Idempotent per review: while publishing → 202 with SkillInstallReviewStatus; after installed → 200 with the same result and no second publish; after failed, expired or cancelled → the same terminal answer again. Refused (400) by POST /skills/install/review itself. Required for an unverified skill while skill trust is ask (without it → 409, C-3).
+	ReviewId *string `json:"review_id,omitempty"`
 
 	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 	Revision *string `json:"revision,omitempty"`
@@ -27509,6 +29771,69 @@ type SkillInstallRequest0 = interface{}
 
 // SkillInstallRequest1 defines model for .
 type SkillInstallRequest1 = interface{}
+
+// SkillInstallReview Response of POST /api/v1/skills/install/review (Skills & Tools spec C-13): the skill has been downloaded and unpacked into staging, not published. The person reviews this exact revision; POST /skills/install with this review_id publishes exactly the staged folder. A review lives 15 minutes. A checksum mismatch never produces a review (422).
+type SkillInstallReview struct {
+	// ExpiresAt When the staged review expires and is removed.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// HasLocalChangesToReplace True when the installed skill this would replace has local changes (installing needs replace_local_changes).
+	HasLocalChangesToReplace bool `json:"has_local_changes_to_replace"`
+
+	// Name Slug of the staged skill.
+	Name string `json:"name"`
+
+	// ReplacesExisting True when a skill with this name is already installed and would be replaced.
+	ReplacesExisting bool `json:"replaces_existing"`
+
+	// ReviewId Opaque id of this review; it is also the id of the install operation (GET /skills/install/review/{review_id}).
+	ReviewId string `json:"review_id"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
+
+	// SuggestedCategory The file's metadata.category when it is a valid SkillCategory (same values); null otherwise.
+	SuggestedCategory *SkillInstallReviewSuggestedCategory `json:"suggested_category"`
+
+	// Verification Result of the registry hash check: matched = the archive matched the registry's hash; no_registry_hash = the registry publishes none; unavailable = the registry did not answer the lookup. mismatch is part of the vocabulary but a mismatching archive is refused at review time with 422, so a returned review never carries it.
+	Verification SkillInstallReviewVerification `json:"verification"`
+
+	// Verified True only when verification is matched. An unverified skill follows the trust choice.
+	Verified bool `json:"verified"`
+
+	// Version Version of the staged skill as declared by its source (an opaque display label).
+	Version string `json:"version"`
+}
+
+// SkillInstallReviewSuggestedCategory The file's metadata.category when it is a valid SkillCategory (same values); null otherwise.
+type SkillInstallReviewSuggestedCategory string
+
+// SkillInstallReviewVerification Result of the registry hash check: matched = the archive matched the registry's hash; no_registry_hash = the registry publishes none; unavailable = the registry did not answer the lookup. mismatch is part of the vocabulary but a mismatching archive is refused at review time with 422, so a returned review never carries it.
+type SkillInstallReviewVerification string
+
+// SkillInstallReviewStatus Response of GET /api/v1/skills/install/review/{review_id} (Skills & Tools spec C-13): what really happened to one review's install operation. The screen reads it after a lost Install answer instead of guessing from the skills list. A review reaches a terminal state (installed, failed, expired, cancelled) exactly once and the record is kept 15 minutes after that, then removed (404).
+type SkillInstallReviewStatus struct {
+	// InstalledRevision The content revision that was published; set only when state is installed, null otherwise.
+	InstalledRevision *string `json:"installed_revision"`
+
+	// Reason Plain-language reason, present only when state is failed.
+	Reason *string `json:"reason,omitempty"`
+
+	// ReplacedRevision The content revision of the skill this install replaced; null when nothing was replaced or not yet installed.
+	ReplacedRevision *string `json:"replaced_revision"`
+
+	// ReviewId The review (and install operation) id.
+	ReviewId string `json:"review_id"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
+
+	// State staged = reviewed, Install not pressed; publishing = Install in progress; installed = published; failed = refused or broken (see reason); expired = the review timed out; cancelled = discarded with DELETE.
+	State SkillInstallReviewStatusState `json:"state"`
+}
+
+// SkillInstallReviewStatusState staged = reviewed, Install not pressed; publishing = Install in progress; installed = published; failed = refused or broken (see reason); expired = the review timed out; cancelled = discarded with DELETE.
+type SkillInstallReviewStatusState string
 
 // SkillMarketplaceStatus Reports whether any skill marketplace registry is enabled, returned by GET /api/v1/skills/marketplace. The SPA gates its skill-browse UI on this: when enabled is false, search/install-by-slug are unavailable (the endpoints return 409) and the UI offers only "install from file". A registry is the ClawHub marketplace or a configured GitHub registry.
 type SkillMarketplaceStatus struct {
@@ -27549,41 +29874,26 @@ type SkillSearchResult struct {
 	Version *string `json:"version,omitempty"`
 }
 
-// SkillTrustResponse Skill trust level returned by GET /api/v1/security/skill-trust.
-type SkillTrustResponse struct {
-	// Level Current skill trust level. Controls how unverified community skills are handled.
-	Level SkillTrustResponseLevel `json:"level"`
+// SkillTrustApproval A stored trust approval of one revision of an unverified skill (Skills & Tools spec C-24), returned by POST /api/v1/skills/{name}/trust-approval. Every field is server-derived. Stored in the protected system area ($OMNIPUS_HOME/system/skill-trust-approvals.json), one record per skill and revision; a changed revision needs a new approval.
+type SkillTrustApproval struct {
+	// ApprovedAt When the approval was stored.
+	ApprovedAt time.Time `json:"approved_at"`
+
+	// ApprovedBy The signed-in person who approved it.
+	ApprovedBy string `json:"approved_by"`
+
+	// Key The skill's permission key (C-23).
+	Key string `json:"key"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
 }
 
-// SkillTrustResponseLevel Current skill trust level. Controls how unverified community skills are handled.
-type SkillTrustResponseLevel string
-
-// SkillTrustUpdateRequest Request body for PUT /api/v1/security/skill-trust. Updates the skill trust level; controls how unverified community skills are handled.
-type SkillTrustUpdateRequest struct {
-	// Level New skill trust level.
-	Level SkillTrustUpdateRequestLevel `json:"level"`
+// SkillTrustApprovalRequest Request body of POST /api/v1/skills/{name}/trust-approval (Skills & Tools spec C-24): a person approves the current version of an unverified skill from More actions → "Approve this version". The revision is the one the screen showed; a different current revision is refused with 409. A person's action only: no agent tool reaches this endpoint.
+type SkillTrustApprovalRequest struct {
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
 }
-
-// SkillTrustUpdateRequestLevel New skill trust level.
-type SkillTrustUpdateRequestLevel string
-
-// SkillTrustUpdateResponse Response from PUT /api/v1/security/skill-trust. Returns save status and the now-active skill trust level.
-type SkillTrustUpdateResponse struct {
-	// AppliedLevel The skill trust level now active.
-	AppliedLevel SkillTrustUpdateResponseAppliedLevel `json:"applied_level"`
-
-	// RequiresRestart Always false — skill trust is hot-reloaded.
-	RequiresRestart bool `json:"requires_restart"`
-
-	// Saved True when the configuration was successfully persisted to disk.
-	Saved bool `json:"saved"`
-
-	// Warning Present when allow_all is selected — warns that hash verification is disabled.
-	Warning *string `json:"warning,omitempty"`
-}
-
-// SkillTrustUpdateResponseAppliedLevel The skill trust level now active.
-type SkillTrustUpdateResponseAppliedLevel string
 
 // SlashCommand A single slash command available on a given surface, as returned by GET /api/v1/commands. The web chat palette renders these. Aliases and deprecated command names are NOT returned as separate entries.
 type SlashCommand struct {
@@ -28947,47 +31257,71 @@ type TokenUsageSummary struct {
 	UnpricedTokens *int `json:"unpriced_tokens,omitempty"`
 }
 
-// ToolApprovalActionRequest Request body for POST /api/v1/tool-approvals/{approval_id}. Resolves a pending tool call approval (ADR-092 D4). Renamed from the 4-value approve|deny|cancel|always set: "approve" -> "allow_once", "always" -> "allow" (greenfield, no upgrade path). `deny` and `cancel` remain distinct non-approval resolution actions.
+// ToolApprovalActionRequest Request body for POST /api/v1/tool-approvals/{approval_id}. Resolves a pending tool call approval (ADR-092 D4; Skills & Tools spec C-24, C-26). The server accepts only an action listed in the card's offered_actions (ToolApprovalRequiredFrame / SessionStatePendingApproval); any other action gets 409 "This choice is not available for this request." and nothing is stored. The body carries only the action, duration and the bash scope; the client never sends a skill key or revision (they come from the pending approval).
 type ToolApprovalActionRequest struct {
-	// Action Action to take on this approval. deny       — reject this single invocation. allow_once — allow this single invocation only, no grant recorded. allow      — allow this invocation AND record a session-scoped grant per `scope` below so future matching calls in the same session auto-approve without re-prompting. Refused with 400 for an always-ask tool (today exactly set_channel_outbound): its approvals are never remembered, so only allow_once, deny and cancel apply (channels spec FR-038). cancel    — dismiss this approval without approving the invocation. It remains a distinct wire value from deny.
+	// Action Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
 	Action ToolApprovalActionRequestAction `json:"action"`
 
-	// Scope Grant scope (ADR-092 D4/FR-024). Present only when action is "allow"; ignored otherwise. "exact" (default when omitted) — command text + cwd, unchanged from the pre-ADR-092 "always" grant. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
-	// Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — approving one of those records the path-widening or network-widening grant the frame described, not an exact/prefix command grant; `scope` is ignored for those approvals.
-	// When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact grant for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix grant it did not offer (see CommandSegmentInfo.prefix_available).
+	// Duration How long a timed allowance from an approval card lasts (Skills & Tools spec C-26, founder R2-Q1): 1h, 3h or 1d (24 hours), measured on the server from the moment it is recorded. A timed allowance belongs to the agent named on the card, covers all its sessions and the helpers it starts for itself, lives in memory only and also ends at a gateway restart or when the permission it answers changes.
+	Duration *ApprovalAllowDuration `json:"duration,omitempty"`
+
+	// Scope Allowance scope for a bash card (ADR-092 D4/FR-024; C-26). Present only when action is "allow_for"; ignored otherwise. "exact" (default when omitted) — command text + cwd. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
+	// Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — a time choice on one of those records the path-widening or network-widening allowance the frame described, not an exact/prefix command allowance; `scope` is ignored for those approvals.
+	// When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact allowance for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix allowance it did not offer (see CommandSegmentInfo.prefix_available).
 	Scope *ToolApprovalActionRequestScope `json:"scope,omitempty"`
 }
 
-// ToolApprovalActionRequestAction Action to take on this approval. deny       — reject this single invocation. allow_once — allow this single invocation only, no grant recorded. allow      — allow this invocation AND record a session-scoped grant per `scope` below so future matching calls in the same session auto-approve without re-prompting. Refused with 400 for an always-ask tool (today exactly set_channel_outbound): its approvals are never remembered, so only allow_once, deny and cancel apply (channels spec FR-038). cancel    — dismiss this approval without approving the invocation. It remains a distinct wire value from deny.
+// ToolApprovalActionRequestAction Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
 type ToolApprovalActionRequestAction string
 
-// ToolApprovalActionRequestScope Grant scope (ADR-092 D4/FR-024). Present only when action is "allow"; ignored otherwise. "exact" (default when omitted) — command text + cwd, unchanged from the pre-ADR-092 "always" grant. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
-// Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — approving one of those records the path-widening or network-widening grant the frame described, not an exact/prefix command grant; `scope` is ignored for those approvals.
-// When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact grant for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix grant it did not offer (see CommandSegmentInfo.prefix_available).
+// ToolApprovalActionRequestScope Allowance scope for a bash card (ADR-092 D4/FR-024; C-26). Present only when action is "allow_for"; ignored otherwise. "exact" (default when omitted) — command text + cwd. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
+// Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — a time choice on one of those records the path-widening or network-widening allowance the frame described, not an exact/prefix command allowance; `scope` is ignored for those approvals.
+// When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact allowance for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix allowance it did not offer (see CommandSegmentInfo.prefix_available).
 type ToolApprovalActionRequestScope string
 
-// ToolApprovalResponse Response from POST /api/v1/tool-approvals/{approval_id}. Confirms that the approval action was processed.
+// ToolApprovalApplied What an approval answer actually stored (Skills & Tools spec C-24); never what was asked. Always present in ToolApprovalResponse for a skill approval. A false member with not_applied_reason means a partial result: for example the trust approval was stored and the call released, but the timed allowance was not recorded.
+type ToolApprovalApplied struct {
+	// CallReleased True when the waiting call was released to run.
+	CallReleased bool `json:"call_released"`
+
+	// TimedAllowance True when a timed allowance was recorded (see ToolApprovalResponse.expires_at).
+	TimedAllowance bool `json:"timed_allowance"`
+
+	// TrustApproved True when a trust approval of the card's skill revision was stored.
+	TrustApproved bool `json:"trust_approved"`
+}
+
+// ToolApprovalResponse Response from POST /api/v1/tool-approvals/{approval_id}. Confirms that the approval action was processed and reports what was actually stored (Skills & Tools spec C-24, C-26), never what was asked.
 type ToolApprovalResponse struct {
-	// Action The action that was applied. Echoes the request action (ADR-092 D4), including "allow" (approve-and-remember, renamed from "always").
+	// Action The action that was applied. Echoes the request action (ADR-092 D4; C-24, C-26).
 	Action ToolApprovalResponseAction `json:"action"`
+
+	// Applied What an approval answer actually stored (Skills & Tools spec C-24); never what was asked. Always present in ToolApprovalResponse for a skill approval. A false member with not_applied_reason means a partial result: for example the trust approval was stored and the call released, but the timed allowance was not recorded.
+	Applied *ToolApprovalApplied `json:"applied,omitempty"`
 
 	// ApprovalId The approval ID that was resolved.
 	ApprovalId string `json:"approval_id"`
 
-	// GrantRecorded Present only when action is "allow". True when the grant was stored — a session command grant (scope: exact/prefix), or the pre-flight escalation's own path-widening/network-widening grant when this approval resolved a D7/D8 escalation instead of an ordinary tool-approval-required frame. False means this call was approved once, but the next identical call (or the next command needing the same widening) will ask again — the grant did not stick (missing session, agent, or tool identity on the approval).
+	// ExpiresAt Wall-clock end of the timed allowance recorded by this answer (server-derived; the server measures the length on its monotonic clock). Present only when a timed allowance was recorded. When a running allowance for the same subject already ends later, this is that later end (an answer never shortens an allowance).
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// GrantRecorded Present only when action is "allow_for" or "approve_version_allow_for". True when the timed allowance was stored for the agent named on the card: a whole-tool, command or command-family allowance, or the pre-flight escalation's own path-widening/network-widening allowance when this approval resolved a D7/D8 escalation (C-26). False means this call was approved once, but the next matching call will ask again; the allowance did not stick (see not_applied_reason).
 	GrantRecorded *bool `json:"grant_recorded,omitempty"`
 
-	// Scope The scope actually RECORDED (ADR-092 D4/FR-024), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow" and the grant was recorded (grant_recorded true); omitted otherwise.
+	// NotAppliedReason Plain-language reason for a partial result, present only when a step of the answer was not stored, e.g. "Approved for this request only. The time limit was not saved: <reason>."
+	NotAppliedReason *string `json:"not_applied_reason,omitempty"`
+
+	// Scope The scope of the timed allowance actually RECORDED for a bash card (ADR-092 D4/FR-024; C-26), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow_for" or "approve_version_allow_for" and the allowance was recorded (grant_recorded true); omitted otherwise.
 	Scope *ToolApprovalResponseScope `json:"scope,omitempty"`
 
 	// Status Result status. Always "ok" when the action was accepted.
 	Status ToolApprovalResponseStatus `json:"status"`
 }
 
-// ToolApprovalResponseAction The action that was applied. Echoes the request action (ADR-092 D4), including "allow" (approve-and-remember, renamed from "always").
+// ToolApprovalResponseAction The action that was applied. Echoes the request action (ADR-092 D4; C-24, C-26).
 type ToolApprovalResponseAction string
 
-// ToolApprovalResponseScope The scope actually RECORDED (ADR-092 D4/FR-024), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow" and the grant was recorded (grant_recorded true); omitted otherwise.
+// ToolApprovalResponseScope The scope of the timed allowance actually RECORDED for a bash card (ADR-092 D4/FR-024; C-26), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow_for" or "approve_version_allow_for" and the allowance was recorded (grant_recorded true); omitted otherwise.
 type ToolApprovalResponseScope string
 
 // ToolApprovalResponseStatus Result status. Always "ok" when the action was accepted.
@@ -29057,6 +31391,9 @@ type ToolRegistryEntry struct {
 	// Name Canonical tool name (e.g. "workspace_shell", "browser_navigate").
 	Name string `json:"name"`
 
+	// PermissionFixed C-6: true for ToolSearch and Skill; they have no Allow / Ask / Deny of their own (stored global value allow, not editable) and every Set all skips them.
+	PermissionFixed bool `json:"permission_fixed"`
+
 	// Scope Tool visibility scope.
 	Scope ToolRegistryEntryScope `json:"scope"`
 
@@ -29065,6 +31402,12 @@ type ToolRegistryEntry struct {
 
 	// Source Origin of the tool registration. "builtin" = compiled-in Go tool; "mcp" = MCP server tool.
 	Source ToolRegistryEntrySource `json:"source"`
+
+	// Visibility What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
+	Visibility ModelVisibility `json:"visibility"`
+
+	// VisibilityLocked C-6: true for ToolSearch, Skill, AskUserQuestion, goal_claim and set_goal; their level is fixed at full and cannot be changed.
+	VisibilityLocked bool `json:"visibility_locked"`
 }
 
 // ToolRegistryEntryAutoApprove ADR-092 D9: this tool's verdict when Auto-approve is active and the tool's effective policy is "ask". "runs" = always runs with no prompt. "runs_if_args" = runs only when this call's arguments meet the tool's own condition (e.g. a file path resolves inside the workspace or a mount); otherwise it asks. "asks" = always asks under Auto, and is auto-denied in an unattended run. For source="builtin" this is read from the static classifier table (tools.AutoApproveClassOf); "bash" is excluded (its own per-command mechanism, D3/D7/D8) and never appears with this field set. For source="mcp" this reflects the server's tool annotations: "runs" when the server marks the tool read-only or explicitly not destructive, "asks" otherwise (including tools with no annotations at all).
@@ -30662,6 +33005,9 @@ type ListCommandsParams struct {
 // ListCommandsParamsSurface defines parameters for ListCommands.
 type ListCommandsParamsSurface string
 
+// UpdateConfigJSONBody defines parameters for UpdateConfig.
+type UpdateConfigJSONBody map[string]interface{}
+
 // RotateCredentials200JSONResponseBodyStatus defines parameters for RotateCredentials.
 type RotateCredentials200JSONResponseBodyStatus string
 
@@ -31107,8 +33453,14 @@ type EnableChannelJSONRequestBody = ChannelEnableRequest
 // SetChannelOutboundJSONRequestBody defines body for SetChannelOutbound for application/json ContentType.
 type SetChannelOutboundJSONRequestBody = ChannelOutboundUpdateRequest
 
+// SetChannelProgramsJSONRequestBody defines body for SetChannelPrograms for application/json ContentType.
+type SetChannelProgramsJSONRequestBody = ChannelProgramsSetting
+
 // SetChannelRoutingJSONRequestBody defines body for SetChannelRouting for application/json ContentType.
 type SetChannelRoutingJSONRequestBody = ChannelRoutingUpdateRequest
+
+// UpdateConfigJSONRequestBody defines body for UpdateConfig for application/json ContentType.
+type UpdateConfigJSONRequestBody UpdateConfigJSONBody
 
 // SetCredentialJSONRequestBody defines body for SetCredential for application/json ContentType.
 type SetCredentialJSONRequestBody = CredentialSetRequest
@@ -31182,6 +33534,9 @@ type AddMcpServerJSONRequestBody = McpServerCreate
 // PatchMcpServerJSONRequestBody defines body for PatchMcpServer for application/json ContentType.
 type PatchMcpServerJSONRequestBody = McpServerUpdate
 
+// UpdateNotificationPreferencesJSONRequestBody defines body for UpdateNotificationPreferences for application/json ContentType.
+type UpdateNotificationPreferencesJSONRequestBody = NotificationPreferencesUpdate
+
 // CompleteOnboardingJSONRequestBody defines body for CompleteOnboarding for application/json ContentType.
 type CompleteOnboardingJSONRequestBody = OnboardingCompleteRequest
 
@@ -31197,11 +33552,26 @@ type CreatePackageExportPlanJSONRequestBody = PackageExportPlanRequest
 // ApplyPackageImportJSONRequestBody defines body for ApplyPackageImport for application/json ContentType.
 type ApplyPackageImportJSONRequestBody = PackageImportApplyRequest
 
+// ReplanPackageImportJSONRequestBody defines body for ReplanPackageImport for application/json ContentType.
+type ReplanPackageImportJSONRequestBody = PackageImportPlanRequest
+
 // UpdatePerformanceSettingsJSONRequestBody defines body for UpdatePerformanceSettings for application/json ContentType.
 type UpdatePerformanceSettingsJSONRequestBody = PerformanceSettingsUpdate
 
 // UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
 type UpdatePlanJSONRequestBody = PlanUpdateRequest
+
+// CreateProgramJSONRequestBody defines body for CreateProgram for application/json ContentType.
+type CreateProgramJSONRequestBody = ProgramCustomRequest
+
+// UpdateProgramSettingsJSONRequestBody defines body for UpdateProgramSettings for application/json ContentType.
+type UpdateProgramSettingsJSONRequestBody = ProgramSettingsUpdate
+
+// UpdateProgramJSONRequestBody defines body for UpdateProgram for application/json ContentType.
+type UpdateProgramJSONRequestBody = ProgramCustomRequest
+
+// SaveProgramCredentialJSONRequestBody defines body for SaveProgramCredential for application/json ContentType.
+type SaveProgramCredentialJSONRequestBody = ProgramCredentialRequest
 
 // UpdateDefaultModelJSONRequestBody defines body for UpdateDefaultModel for application/json ContentType.
 type UpdateDefaultModelJSONRequestBody = DefaultModelUpdateRequest
@@ -31236,26 +33606,20 @@ type UpdateSecretOptionsJSONRequestBody = SecretOptionsUpdateRequest
 // UpdateAuditLogToggleJSONRequestBody defines body for UpdateAuditLogToggle for application/json ContentType.
 type UpdateAuditLogToggleJSONRequestBody = AuditLogToggleRequest
 
+// PatchPermissionSettingsJSONRequestBody defines body for PatchPermissionSettings for application/json ContentType.
+type PatchPermissionSettingsJSONRequestBody = PermissionSettingsPatch
+
 // UpdatePromptGuardJSONRequestBody defines body for UpdatePromptGuard for application/json ContentType.
 type UpdatePromptGuardJSONRequestBody = PromptGuardUpdateRequest
 
 // UpdateRateLimitsJSONRequestBody defines body for UpdateRateLimits for application/json ContentType.
 type UpdateRateLimitsJSONRequestBody = RateLimitsUpdateRequest
 
-// UpdateRetentionJSONRequestBody defines body for UpdateRetention for application/json ContentType.
-type UpdateRetentionJSONRequestBody = RetentionConfig
-
 // UpdateSandboxConfigJSONRequestBody defines body for UpdateSandboxConfig for application/json ContentType.
 type UpdateSandboxConfigJSONRequestBody = SandboxConfigUpdate
 
 // UpdateSessionScopeJSONRequestBody defines body for UpdateSessionScope for application/json ContentType.
 type UpdateSessionScopeJSONRequestBody = SessionScopeRequest
-
-// UpdateSkillTrustJSONRequestBody defines body for UpdateSkillTrust for application/json ContentType.
-type UpdateSkillTrustJSONRequestBody = SkillTrustUpdateRequest
-
-// UpdateGlobalToolPoliciesJSONRequestBody defines body for UpdateGlobalToolPolicies for application/json ContentType.
-type UpdateGlobalToolPoliciesJSONRequestBody = GlobalToolPolicies
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = SessionCreateRequest
@@ -31269,14 +33633,26 @@ type UpdateContextSettingsJSONRequestBody = ContextSettingsUpdate
 // UpdateMemorySettingsJSONRequestBody defines body for UpdateMemorySettings for application/json ContentType.
 type UpdateMemorySettingsJSONRequestBody = MemorySettings
 
+// UpdateRetentionSettingsJSONRequestBody defines body for UpdateRetentionSettings for application/json ContentType.
+type UpdateRetentionSettingsJSONRequestBody = RetentionSettingsUpdate
+
 // UpdateThirdPartyAgentSettingsJSONRequestBody defines body for UpdateThirdPartyAgentSettings for application/json ContentType.
 type UpdateThirdPartyAgentSettingsJSONRequestBody = ThirdPartyAgentSettings
 
 // InstallSkillJSONRequestBody defines body for InstallSkill for application/json ContentType.
 type InstallSkillJSONRequestBody = SkillInstallRequest
 
+// ReviewSkillInstallJSONRequestBody defines body for ReviewSkillInstall for application/json ContentType.
+type ReviewSkillInstallJSONRequestBody = SkillInstallRequest
+
+// SetSkillCategoryJSONRequestBody defines body for SetSkillCategory for application/json ContentType.
+type SetSkillCategoryJSONRequestBody = SkillCategoryUpdateRequest
+
 // CopySkillJSONRequestBody defines body for CopySkill for application/json ContentType.
 type CopySkillJSONRequestBody = SkillCopyRequest
+
+// ApproveSkillVersionJSONRequestBody defines body for ApproveSkillVersion for application/json ContentType.
+type ApproveSkillVersionJSONRequestBody = SkillTrustApprovalRequest
 
 // PatchAppStateJSONRequestBody defines body for PatchAppState for application/json ContentType.
 type PatchAppStateJSONRequestBody = AppStatePatchRequest
@@ -31712,6 +34088,240 @@ func (a ChannelConfigureResponse) MarshalJSON() ([]byte, error) {
 	return json.Marshal(object)
 }
 
+// Getter for additional properties for ConfigView. Returns the specified
+// element and whether it was found
+func (a ConfigView) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView
+func (a *ConfigView) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a *ConfigView) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["gateway"]; found {
+		err = json.Unmarshal(raw, &a.Gateway)
+		if err != nil {
+			return fmt.Errorf("error reading 'gateway': %w", err)
+		}
+		delete(object, "gateway")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a ConfigView) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Gateway != nil {
+		object["gateway"], err = json.Marshal(a.Gateway)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'gateway': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigView_Gateway. Returns the specified
+// element and whether it was found
+func (a ConfigView_Gateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView_Gateway
+func (a *ConfigView_Gateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a *ConfigView_Gateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a ConfigView_Gateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigViewGateway. Returns the specified
+// element and whether it was found
+func (a ConfigViewGateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigViewGateway
+func (a *ConfigViewGateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a *ConfigViewGateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a ConfigViewGateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
 // Getter for additional properties for McpToolsListResponse_Item. Returns the specified
 // element and whether it was found
 func (a McpToolsListResponse_Item) Get(fieldName string) (value interface{}, found bool) {
@@ -31859,6 +34469,22 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 		return err
 	}
 
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
+	}
+
+	if raw, found := object["executable"]; found {
+		err = json.Unmarshal(raw, &a.Executable)
+		if err != nil {
+			return fmt.Errorf("error reading 'executable': %w", err)
+		}
+		delete(object, "executable")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -31873,6 +34499,30 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 			return fmt.Errorf("error reading 'name': %w", err)
 		}
 		delete(object, "name")
+	}
+
+	if raw, found := object["owner"]; found {
+		err = json.Unmarshal(raw, &a.Owner)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner': %w", err)
+		}
+		delete(object, "owner")
+	}
+
+	if raw, found := object["ref"]; found {
+		err = json.Unmarshal(raw, &a.Ref)
+		if err != nil {
+			return fmt.Errorf("error reading 'ref': %w", err)
+		}
+		delete(object, "ref")
+	}
+
+	if raw, found := object["requires"]; found {
+		err = json.Unmarshal(raw, &a.Requires)
+		if err != nil {
+			return fmt.Errorf("error reading 'requires': %w", err)
+		}
+		delete(object, "requires")
 	}
 
 	if raw, found := object["schema"]; found {
@@ -31918,6 +34568,20 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
+	if a.Executable != nil {
+		object["executable"], err = json.Marshal(a.Executable)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'executable': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -31928,6 +34592,27 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	object["name"], err = json.Marshal(a.Name)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'name': %w", err)
+	}
+
+	if a.Owner != nil {
+		object["owner"], err = json.Marshal(a.Owner)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner': %w", err)
+		}
+	}
+
+	if a.Ref != nil {
+		object["ref"], err = json.Marshal(a.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'ref': %w", err)
+		}
+	}
+
+	if a.Requires != nil {
+		object["requires"], err = json.Marshal(a.Requires)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'requires': %w", err)
+		}
 	}
 
 	object["schema"], err = json.Marshal(a.Schema)
@@ -31943,6 +34628,134 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportPreview_Manifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageImportPreview_Manifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportPreview_Manifest_Selection
+func (a *PackageImportPreview_Manifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a *PackageImportPreview_Manifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["exclude"]; found {
+		err = json.Unmarshal(raw, &a.Exclude)
+		if err != nil {
+			return fmt.Errorf("error reading 'exclude': %w", err)
+		}
+		delete(object, "exclude")
+	}
+
+	if raw, found := object["roots"]; found {
+		err = json.Unmarshal(raw, &a.Roots)
+		if err != nil {
+			return fmt.Errorf("error reading 'roots': %w", err)
+		}
+		delete(object, "roots")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if raw, found := object["types"]; found {
+		err = json.Unmarshal(raw, &a.Types)
+		if err != nil {
+			return fmt.Errorf("error reading 'types': %w", err)
+		}
+		delete(object, "types")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a PackageImportPreview_Manifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Exclude != nil {
+		object["exclude"], err = json.Marshal(a.Exclude)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'exclude': %w", err)
+		}
+	}
+
+	if a.Roots != nil {
+		object["roots"], err = json.Marshal(a.Roots)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'roots': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
+	}
+
+	if a.Types != nil {
+		object["types"], err = json.Marshal(a.Types)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'types': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -32035,6 +34848,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -32049,6 +34870,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -32119,6 +34948,13 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -32131,9 +34967,217 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
 	}
 
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
+	}
+
 	object["source_build"], err = json.Marshal(a.SourceBuild)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'source_build': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportUndoneDetails. Returns the specified
+// element and whether it was found
+func (a PackageImportUndoneDetails) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportUndoneDetails
+func (a *PackageImportUndoneDetails) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_id"]; found {
+		err = json.Unmarshal(raw, &a.AgentId)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_id': %w", err)
+		}
+		delete(object, "agent_id")
+	}
+
+	if raw, found := object["deferred"]; found {
+		err = json.Unmarshal(raw, &a.Deferred)
+		if err != nil {
+			return fmt.Errorf("error reading 'deferred': %w", err)
+		}
+		delete(object, "deferred")
+	}
+
+	if raw, found := object["failed_ref"]; found {
+		err = json.Unmarshal(raw, &a.FailedRef)
+		if err != nil {
+			return fmt.Errorf("error reading 'failed_ref': %w", err)
+		}
+		delete(object, "failed_ref")
+	}
+
+	if raw, found := object["failed_step"]; found {
+		err = json.Unmarshal(raw, &a.FailedStep)
+		if err != nil {
+			return fmt.Errorf("error reading 'failed_step': %w", err)
+		}
+		delete(object, "failed_step")
+	}
+
+	if raw, found := object["leftover_count"]; found {
+		err = json.Unmarshal(raw, &a.LeftoverCount)
+		if err != nil {
+			return fmt.Errorf("error reading 'leftover_count': %w", err)
+		}
+		delete(object, "leftover_count")
+	}
+
+	if raw, found := object["leftovers"]; found {
+		err = json.Unmarshal(raw, &a.Leftovers)
+		if err != nil {
+			return fmt.Errorf("error reading 'leftovers': %w", err)
+		}
+		delete(object, "leftovers")
+	}
+
+	if raw, found := object["reason"]; found {
+		err = json.Unmarshal(raw, &a.Reason)
+		if err != nil {
+			return fmt.Errorf("error reading 'reason': %w", err)
+		}
+		delete(object, "reason")
+	}
+
+	if raw, found := object["removed_items"]; found {
+		err = json.Unmarshal(raw, &a.RemovedItems)
+		if err != nil {
+			return fmt.Errorf("error reading 'removed_items': %w", err)
+		}
+		delete(object, "removed_items")
+	}
+
+	if raw, found := object["removed_with_work"]; found {
+		err = json.Unmarshal(raw, &a.RemovedWithWork)
+		if err != nil {
+			return fmt.Errorf("error reading 'removed_with_work': %w", err)
+		}
+		delete(object, "removed_with_work")
+	}
+
+	if raw, found := object["staging_id"]; found {
+		err = json.Unmarshal(raw, &a.StagingId)
+		if err != nil {
+			return fmt.Errorf("error reading 'staging_id': %w", err)
+		}
+		delete(object, "staging_id")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentId != nil {
+		object["agent_id"], err = json.Marshal(a.AgentId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_id': %w", err)
+		}
+	}
+
+	if a.Deferred != nil {
+		object["deferred"], err = json.Marshal(a.Deferred)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'deferred': %w", err)
+		}
+	}
+
+	if a.FailedRef != nil {
+		object["failed_ref"], err = json.Marshal(a.FailedRef)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'failed_ref': %w", err)
+		}
+	}
+
+	if a.FailedStep != nil {
+		object["failed_step"], err = json.Marshal(a.FailedStep)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'failed_step': %w", err)
+		}
+	}
+
+	if a.LeftoverCount != nil {
+		object["leftover_count"], err = json.Marshal(a.LeftoverCount)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'leftover_count': %w", err)
+		}
+	}
+
+	if a.Leftovers != nil {
+		object["leftovers"], err = json.Marshal(a.Leftovers)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'leftovers': %w", err)
+		}
+	}
+
+	if a.Reason != nil {
+		object["reason"], err = json.Marshal(a.Reason)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'reason': %w", err)
+		}
+	}
+
+	if a.RemovedItems != nil {
+		object["removed_items"], err = json.Marshal(a.RemovedItems)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'removed_items': %w", err)
+		}
+	}
+
+	if a.RemovedWithWork != nil {
+		object["removed_with_work"], err = json.Marshal(a.RemovedWithWork)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'removed_with_work': %w", err)
+		}
+	}
+
+	object["staging_id"], err = json.Marshal(a.StagingId)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'staging_id': %w", err)
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -32226,6 +35270,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -32240,6 +35292,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -32310,6 +35370,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -32320,6 +35387,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 	object["scope"], err = json.Marshal(a.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+	}
+
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
 	}
 
 	object["source_build"], err = json.Marshal(a.SourceBuild)
@@ -32361,6 +35435,22 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
+	}
+
+	if raw, found := object["executable"]; found {
+		err = json.Unmarshal(raw, &a.Executable)
+		if err != nil {
+			return fmt.Errorf("error reading 'executable': %w", err)
+		}
+		delete(object, "executable")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -32375,6 +35465,30 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'name': %w", err)
 		}
 		delete(object, "name")
+	}
+
+	if raw, found := object["owner"]; found {
+		err = json.Unmarshal(raw, &a.Owner)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner': %w", err)
+		}
+		delete(object, "owner")
+	}
+
+	if raw, found := object["ref"]; found {
+		err = json.Unmarshal(raw, &a.Ref)
+		if err != nil {
+			return fmt.Errorf("error reading 'ref': %w", err)
+		}
+		delete(object, "ref")
+	}
+
+	if raw, found := object["requires"]; found {
+		err = json.Unmarshal(raw, &a.Requires)
+		if err != nil {
+			return fmt.Errorf("error reading 'requires': %w", err)
+		}
+		delete(object, "requires")
 	}
 
 	if raw, found := object["schema"]; found {
@@ -32420,6 +35534,20 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
+	if a.Executable != nil {
+		object["executable"], err = json.Marshal(a.Executable)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'executable': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -32430,6 +35558,27 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	object["name"], err = json.Marshal(a.Name)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'name': %w", err)
+	}
+
+	if a.Owner != nil {
+		object["owner"], err = json.Marshal(a.Owner)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner': %w", err)
+		}
+	}
+
+	if a.Ref != nil {
+		object["ref"], err = json.Marshal(a.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'ref': %w", err)
+		}
+	}
+
+	if a.Requires != nil {
+		object["requires"], err = json.Marshal(a.Requires)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'requires': %w", err)
+		}
 	}
 
 	object["schema"], err = json.Marshal(a.Schema)
@@ -32445,6 +35594,134 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageManifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageManifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageManifest_Selection
+func (a *PackageManifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a *PackageManifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["exclude"]; found {
+		err = json.Unmarshal(raw, &a.Exclude)
+		if err != nil {
+			return fmt.Errorf("error reading 'exclude': %w", err)
+		}
+		delete(object, "exclude")
+	}
+
+	if raw, found := object["roots"]; found {
+		err = json.Unmarshal(raw, &a.Roots)
+		if err != nil {
+			return fmt.Errorf("error reading 'roots': %w", err)
+		}
+		delete(object, "roots")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if raw, found := object["types"]; found {
+		err = json.Unmarshal(raw, &a.Types)
+		if err != nil {
+			return fmt.Errorf("error reading 'types': %w", err)
+		}
+		delete(object, "types")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a PackageManifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Exclude != nil {
+		object["exclude"], err = json.Marshal(a.Exclude)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'exclude': %w", err)
+		}
+	}
+
+	if a.Roots != nil {
+		object["roots"], err = json.Marshal(a.Roots)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'roots': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
+	}
+
+	if a.Types != nil {
+		object["types"], err = json.Marshal(a.Types)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'types': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -34307,10 +37584,31 @@ func (t SkillInstallRequest) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if t.Category != nil {
+		object["category"], err = json.Marshal(t.Category)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'category': %w", err)
+		}
+	}
+
+	if t.OwnerHandle != nil {
+		object["owner_handle"], err = json.Marshal(t.OwnerHandle)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner_handle': %w", err)
+		}
+	}
+
 	if t.ReplaceLocalChanges != nil {
 		object["replace_local_changes"], err = json.Marshal(t.ReplaceLocalChanges)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'replace_local_changes': %w", err)
+		}
+	}
+
+	if t.ReviewId != nil {
+		object["review_id"], err = json.Marshal(t.ReviewId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'review_id': %w", err)
 		}
 	}
 
@@ -34356,10 +37654,31 @@ func (t *SkillInstallRequest) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if raw, found := object["category"]; found {
+		err = json.Unmarshal(raw, &t.Category)
+		if err != nil {
+			return fmt.Errorf("error reading 'category': %w", err)
+		}
+	}
+
+	if raw, found := object["owner_handle"]; found {
+		err = json.Unmarshal(raw, &t.OwnerHandle)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner_handle': %w", err)
+		}
+	}
+
 	if raw, found := object["replace_local_changes"]; found {
 		err = json.Unmarshal(raw, &t.ReplaceLocalChanges)
 		if err != nil {
 			return fmt.Errorf("error reading 'replace_local_changes': %w", err)
+		}
+	}
+
+	if raw, found := object["review_id"]; found {
+		err = json.Unmarshal(raw, &t.ReviewId)
+		if err != nil {
+			return fmt.Errorf("error reading 'review_id': %w", err)
 		}
 	}
 

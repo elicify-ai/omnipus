@@ -100,6 +100,9 @@ func newTimeoutRegressionHarness(t *testing.T, provider *testutil.ScenarioProvid
 
 	stub := &timeoutRegressionRunTaskStub{}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6, D7 row 9: run_task starts Hidden on a fresh install,
+	// while these rows' subject is the denial timeout/budget, not discovery.
+	offerToolLevels(al.GetConfig(), toolName)
 	for _, id := range al.GetRegistry().ListAgentIDs() {
 		if inst, ok := al.GetRegistry().GetAgent(id); ok {
 			inst.StoreToolPolicy(&tools.ToolPolicyCfg{

@@ -21,7 +21,7 @@ import (
 // This is the real on-disk unreadable-configuration case, distinct from the
 // service callback returning nil. A candidate outside home is writable by an
 // operator allowance; corrupt settings must not make that authority disappear.
-func TestOfficeRegistration_UnreadableConfigurationRefuses(t *testing.T) {
+func TestRendererRegistration_UnreadableConfigurationRefuses(t *testing.T) {
 	home, work, candidate := t.TempDir(), t.TempDir(), officepreview.OwnRoot(t)
 	t.Setenv("OMNIPUS_HOME", home)
 	configPath := filepath.Join(home, "config.json")

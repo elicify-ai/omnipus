@@ -99,6 +99,36 @@ func TurnPolicyBaseInstalled() bool { return turnPolicyBase.Load() != nil }
 // child more reach than the turn was entitled to, which is the precise failure
 // this whole wiring exists to remove.
 func KernelPolicyForTurn(authored fspolicy.FSPolicy, extraAllowRoots ...fspolicy.AllowRoot) (*SandboxPolicy, error) {
+	return kernelPolicyForTurn(authored, nil, extraAllowRoots)
+}
+
+// TurnNetwork is the per-call network half of a bash turn's kernel policy:
+// the facts only the spawning bash tool knows for THIS call, which the
+// boot-registered base cannot carry. Each field lands on the
+// TurnPolicyInput field of the same meaning (NetworkAutoDeny,
+// NetworkGranted, EgressProxyPort) — see those fields' doc comments.
+type TurnNetwork struct {
+	// AutoDeny is true for an Auto-mode call (ADR-092 D8/FR-042).
+	AutoDeny bool
+	// Granted is the call's D8 network grant; meaningful only with AutoDeny.
+	Granted bool
+	// EgressProxyPort is the running egress proxy's actual listener port,
+	// 0 when the tool has no proxy (#1044).
+	EgressProxyPort uint16
+}
+
+// KernelPolicyForTurnWithNetwork is KernelPolicyForTurn for a spawn site that
+// owns per-call network facts — the bash tool, which knows its permission
+// mode, its D8 grant and its egress proxy's listener. network REPLACES the
+// base's network fields for this one derivation, so the result still comes
+// from the single construction site, DeriveKernelPolicy, rather than from a
+// post-processing step that could drift from it. Same nil/error contract as
+// KernelPolicyForTurn.
+func KernelPolicyForTurnWithNetwork(authored fspolicy.FSPolicy, network TurnNetwork, extraAllowRoots ...fspolicy.AllowRoot) (*SandboxPolicy, error) {
+	return kernelPolicyForTurn(authored, &network, extraAllowRoots)
+}
+
+func kernelPolicyForTurn(authored fspolicy.FSPolicy, network *TurnNetwork, extraAllowRoots []fspolicy.AllowRoot) (*SandboxPolicy, error) {
 	base := turnPolicyBase.Load()
 	if base == nil {
 		return nil, nil
@@ -111,6 +141,11 @@ func KernelPolicyForTurn(authored fspolicy.FSPolicy, extraAllowRoots ...fspolicy
 	in := *base
 	if len(extraAllowRoots) > 0 {
 		in.AllowRoots = append(append([]fspolicy.AllowRoot(nil), base.AllowRoots...), extraAllowRoots...)
+	}
+	if network != nil {
+		in.NetworkAutoDeny = network.AutoDeny
+		in.NetworkGranted = network.Granted
+		in.EgressProxyPort = network.EgressProxyPort
 	}
 	policy := DeriveKernelPolicy(authored, in)
 	return &policy, nil

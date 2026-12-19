@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,7 +56,7 @@ func t02BootFixture(t *testing.T, stage func(*issue1277Fixture)) *wu6Fixture {
 	base := newIssue1277Fixture(t)
 	base.cfg.Gateway.DevModeBypass = true
 	stage(base)
-	require.NoError(t, config.SaveConfig(base.configPath, base.cfg))
+	require.NoError(t, cfgfile.Save(base.configPath, base.cfg))
 	cfg, bundle, _ := base.boot(t)
 	api, svc, msgBus, provider := base.startRuntime(t, cfg, bundle)
 	mux := http.NewServeMux()

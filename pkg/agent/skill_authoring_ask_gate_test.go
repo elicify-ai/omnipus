@@ -38,6 +38,8 @@ func TestRunTurn_EditSkillAskPolicy_ApproverConsulted(t *testing.T) {
 
 			// Register the real supported action tool, not a synthetic stub.
 			al.RegisterTool(systools.NewSkillEditTool(&systools.Deps{}))
+			// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+			offerToolLevels(al.GetConfig(), "edit_skill")
 			setAskPolicyForAllAgents(t, al, "edit_skill", config.ToolPolicyAsk)
 
 			approver := &countingDenyApprover{reason: "user"}

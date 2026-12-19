@@ -11,9 +11,7 @@ import {
   PromptGuardResponse as PromptGuardResponseSchema,
   SandboxConfig as SandboxConfigSchema,
   SandboxStatus as SandboxStatusSchema,
-  SkillTrustResponse as SkillTrustResponseSchema,
   // Newly promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateResponse as SkillTrustUpdateResponseSchema,
   PromptGuardUpdateResponse as PromptGuardUpdateResponseSchema,
   // O4 gateway self-restart (contract-first #8):
   GatewayRestartResponse as GatewayRestartResponseSchema,
@@ -30,12 +28,9 @@ import type {
   SandboxStatus,
   AuditLogResponse,
   ExecProxyStatus,
-  SkillTrustResponse,
   PromptGuardResponse,
   PendingRestartEntry,
   // Newly promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateRequest,
-  SkillTrustUpdateResponse,
   PromptGuardUpdateRequest,
   PromptGuardUpdateResponse,
   // O4 gateway self-restart (contract-first #8):
@@ -118,6 +113,12 @@ export type AuditDecision = 'allow' | 'deny' | 'error'
 // genuine envelope drift still fails loudly.
 const AuditLogEnvelopeShapeSchema = z.object({ entries: z.array(z.unknown()) }).passthrough()
 
+/** The audit log as the viewer shows it: the validated response plus how many records could not be read. */
+export type AuditLogView = AuditLogResponse & { // not-wire-format: SPA-side count of records dropped by per-entry validation
+  /** Records the gateway sent that failed AuditEntry validation and are not in `entries`. */
+  unreadableCount: number
+}
+
 /**
  * GET /api/v1/audit-log — with PER-ENTRY validation.
  *
@@ -141,9 +142,11 @@ const AuditLogEnvelopeShapeSchema = z.object({ entries: z.array(z.unknown()) }).
  * audit record is evidence: a synthesised row would need an invented
  * timestamp to satisfy the schema, and a fabricated timestamp interleaved
  * into an append-only chronological log is worse than an absent row. The
- * drop is surfaced through the counter/telemetry channel instead.
+ * drop is surfaced through the counter/telemetry channel, and the number of
+ * dropped records is returned as `unreadableCount` so the viewer can say how
+ * many records it could not show (U1-2: never a silently shorter log).
  */
-export async function fetchAuditLog(): Promise<AuditLogResponse> {
+export async function fetchAuditLog(): Promise<AuditLogView> {
   const endpoint = 'GET /api/v1/audit-log'
   // A non-object body, or `entries` that is not an array at all, is genuine
   // contract drift and still throws ApiSchemaError from request().
@@ -191,7 +194,7 @@ export async function fetchAuditLog(): Promise<AuditLogResponse> {
     )
     throw schemaErr
   }
-  return parsed.data
+  return { ...parsed.data, unreadableCount: dropped }
 }
 
 // ── Security Admin Endpoints ──────────────────────────────────────────────────
@@ -199,8 +202,6 @@ export async function fetchAuditLog(): Promise<AuditLogResponse> {
 // Enums and typed helpers for the security and admin endpoints.
 // These are separate from the pre-existing /security/* helpers above — they use
 // the canonical request/response shapes and are wired to the admin UI panels.
-
-export type SkillTrustLevel = 'block_unverified' | 'warn_unverified' | 'allow_all'
 
 export type PromptInjectionLevel = 'low' | 'medium' | 'high'
 
@@ -265,23 +266,8 @@ export function setGodMode(enabled: boolean, reAuthToken?: string): Promise<GodM
   }, GodModeUpdateResponseSchema)
 }
 
-// Skill trust — controls how unverified community skills are handled.
-// SkillTrustResponse is re-exported from generated openapi-types above.
-// SkillTrustUpdateRequest — re-exported from generated openapi-types (contract-first #8).
-// See contracts/components/schemas/SkillTrustUpdateRequest.yaml.
-// SkillTrustUpdateResponse — re-exported from generated openapi-types (contract-first #8).
-// See contracts/components/schemas/SkillTrustUpdateResponse.yaml.
-
-export function fetchSkillTrust(): Promise<SkillTrustResponse> {
-  return request<SkillTrustResponse>('/security/skill-trust', undefined, SkillTrustResponseSchema)
-}
-
-export function updateSkillTrust(level: SkillTrustLevel): Promise<SkillTrustUpdateResponse> {
-  return request<SkillTrustUpdateResponse>('/security/skill-trust', {
-    method: 'PUT',
-    body: JSON.stringify({ level } satisfies SkillTrustUpdateRequest),
-  }, SkillTrustUpdateResponseSchema)
-}
+// Skill trust is skill_trust in GET/PATCH /security/permissions
+// (permissions.ts); /security/skill-trust is retired (C-22 row 6).
 
 // Prompt guard — uses `level` field, aligns with PromptInjectionLevel.
 // PromptGuardResponse is re-exported from generated openapi-types above.

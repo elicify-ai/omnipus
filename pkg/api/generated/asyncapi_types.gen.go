@@ -115,6 +115,19 @@ type AuthFrame struct {
 	Type  string `json:"type"`
 }
 
+// BashSessionResult — Tool-result payload of the bash tool's background-session actions: the run_in_background dispatch, poll, read and kill. It is the tool's ForLLM verbatim, carried bare in a tool_call_result frame's `result` and, after a reload, as the `text` of the saved { text } envelope on ToolCall.result. The SPA reads it in src/hooks/useRunningActivity.ts. It has no discriminator key, so it is deliberately NOT a $ref member of ToolCallResultFrame.result's oneOf: it matches the object catch-all, and a $ref would make it match two branches and break the oneOf.
+type BashSessionResult struct {
+	// Absent while running and on a clean exit 0 (historic omitempty behaviour).
+	ExitCode *int `json:"exitCode,omitempty"`
+	// Drained output (read action only); absent when empty.
+	Output    *string `json:"output,omitempty"`
+	SessionId string  `json:"sessionId"`
+	// When the background command started, Unix seconds (ProcessSession.StartTime). Optional: results saved before this field existed have none.
+	StartedAt *int64 `json:"startedAt,omitempty"`
+	// pkg/tools/session.go SessionStatus: running | done | timeout | killed | canceled. Kept as an open string, not an enum, because the SPA maps an unrecognised status to a visible failure instead of dropping the row (useRunningActivity.ts::mapBashSessionStatus default branch).
+	Status string `json:"status"`
+}
+
 // BrowserAttachFrame — Client → server. Binds this browser-live WebSocket connection to a workspace's browser and starts watching it for control-lock and tab-strip bookkeeping (video is carried exclusively by WebRTC — see BrowserWebRTCStateFrame, ADR-061). Per ADR-075 a browser belongs to a WORKSPACE, not to an agent: one workspace, one Chrome, one profile directory, one cookie jar, shared by every agent on that workspace's team. session_id RESOLVES the browsing context — the gateway reads the named chat session's own workspace_id from the session meta, server-side, and attaches to that workspace's browser. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key. When the session names no workspace the gateway falls back to the agent's own workspace membership, and REFUSES rather than tie-breaking when that is ambiguous (ADR-075 FR-033).
 type BrowserAttachFrame struct {
 	AgentId string `json:"agent_id"`
@@ -793,6 +806,8 @@ type HistoryEntryOrigin struct {
 	EntryId *string `json:"entry_id,omitempty"`
 	// Same-session occurrence fingerprint; canonical unpadded base64url SHA-256.
 	Position string `json:"position"`
+	// Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
+	Timestamp *string `json:"timestamp,omitempty"`
 	// Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d).
 	TurnId *string `json:"turn_id,omitempty"`
 }
@@ -1004,7 +1019,7 @@ type MediaPreview struct {
 	SourceName string `json:"source_name"`
 	// First 12 lowercase hex characters of the source SHA-256 at preview time.
 	SourceVersion string `json:"source_version"`
-	// Present iff outcome is "unavailable".
+	// Present iff outcome is "unavailable". browser_missing: no usable built-in Chrome on this machine for Office page pictures (text only). platform_unsupported: Office page pictures are not drawn on this operating system in this version (Windows, #2054 Windows C); the model received text only (no Retry).
 	UnavailableReason *string `json:"unavailable_reason,omitempty"`
 }
 
@@ -1046,20 +1061,79 @@ type MessageStatusFrame struct {
 	Type      string `json:"type"`
 }
 
-// NotificationFrame — Server → client. A notification raised for the recipient user (e.g. a scheduled run failed). Delivered only to that user's connections; the SPA adds it to the header notification center (#264).
-type NotificationFrame struct {
-	AgentId     *string `json:"agent_id,omitempty"`
-	Body        *string `json:"body,omitempty"`
-	CreatedAtMs int64   `json:"created_at_ms"`
-	Id          string  `json:"id"`
-	// The event class. Mirrors Notification.type in openapi.yaml. "knowledge_drift" (ADR-067 FR-038a) means the drift check found a knowledge base's search index out of step with the folder on disk and the index is being rebuilt; it is never emitted for a healthy check. "stop_notice" is an operational Stop outcome (already-approved request, partial cleanup, or Stop did not complete). It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-	NotificationType string  `json:"notification_type"`
-	Read             bool    `json:"read"`
-	ScheduleId       *string `json:"schedule_id,omitempty"`
-	SessionId        *string `json:"session_id,omitempty"`
-	Severity         string  `json:"severity"`
-	Title            string  `json:"title"`
-	Type             string  `json:"type"`
+// Notification — One entry in the user's notification centre (notifications spec §7.1), carried in full by notification_created and notification_changed. Canonical copy — keep in sync by hand with contracts/components/schemas/Notification.yaml. `type` carries the values of contracts/components/schemas/NotificationKind.yaml inline and `causes[].reason` those of FailureReason.yaml — keep those in sync by hand too.
+type Notification struct {
+	AffectedChatCount *int    `json:"affected_chat_count,omitempty"`
+	AgentId           *string `json:"agent_id,omitempty"`
+	Body              *string `json:"body,omitempty"`
+	Category          string  `json:"category"`
+	// Only for provider_connections_failing — the observed causes, earliest incident first, then provider id.
+	Causes []struct {
+		Provider string `json:"provider"`
+		Reason   string `json:"reason"`
+	} `json:"causes,omitempty"`
+	// Only for provider_connections_failing — further failing providers not listed in causes.
+	CausesOmitted *int  `json:"causes_omitted,omitempty"`
+	CreatedAtMs   int64 `json:"created_at_ms"`
+	// Minted by the router before any branch (FR-005).
+	Id           string  `json:"id"`
+	Provider     *string `json:"provider,omitempty"`
+	ProviderId   *string `json:"provider_id,omitempty"`
+	Read         bool    `json:"read"`
+	ResolvedAtMs *int64  `json:"resolved_at_ms,omitempty"`
+	// The recipient store's revision at this item's last change — the one ordering counter (§8.4); a tab applies an upsert only when it is newer than what it holds.
+	Revision int64              `json:"revision"`
+	Severity string             `json:"severity"`
+	Target   NotificationTarget `json:"target"`
+	Title    string             `json:"title"`
+	// NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+	Type        string  `json:"type"`
+	UpdatedAtMs *int64  `json:"updated_at_ms,omitempty"`
+	WorkspaceId *string `json:"workspace_id,omitempty"`
+}
+
+// NotificationChangedFrame — Server → client. A change to an existing notification-centre entry (notifications spec §7.2). It has no `popup` field, so a change can never raise a pop-up. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationChangedFrame struct {
+	Change       string       `json:"change"`
+	Notification Notification `json:"notification"`
+	Type         string       `json:"type"`
+}
+
+// NotificationClearedFrame — Server → client. Several notification-centre entries were removed at once (Clear all, or a sweep; notifications spec §7.2). One frame per operation, carrying all of its ids and the store revision right after the removal. Idempotent: removing an absent id is a no-op. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationClearedFrame struct {
+	ClearedIds []string `json:"cleared_ids"`
+	Revision   int64    `json:"revision"`
+	Type       string   `json:"type"`
+}
+
+// NotificationCreatedFrame — Server → client. A new notification-centre entry (notifications spec §7.2). `popup` is the server's verdict from the recipient's preferences; the browser never re-derives it. Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationCreatedFrame struct {
+	Notification Notification `json:"notification"`
+	Popup        bool         `json:"popup"`
+	Type         string       `json:"type"`
+}
+
+// NotificationDeletedFrame — Server → client. One notification-centre entry was removed (user delete or a sweep of one item; notifications spec §7.2). Carries the store revision right after the removal; a tab removes its item only when this is newer than the revision it holds (§8.4.3). Delivered only to the recipient user's connections; not session-sequenced.
+type NotificationDeletedFrame struct {
+	Id       string `json:"id"`
+	Revision int64  `json:"revision"`
+	Type     string `json:"type"`
+}
+
+// NotificationTarget — Where a notification leads when opened (notifications spec §7.6). Every entry has a usable screen; the anyOf makes a missing required id per screen a contract violation. Canonical copy — keep in sync by hand with contracts/components/schemas/NotificationTarget.yaml.
+type NotificationTarget struct {
+	AgentId *string `json:"agent_id,omitempty"`
+	// Opaque collection id, as KnowledgeBaseInfo.collection_id.
+	CollectionId *string `json:"collection_id,omitempty"`
+	PlanId       *string `json:"plan_id,omitempty"`
+	ProviderId   *string `json:"provider_id,omitempty"`
+	// Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path.
+	RootPath    *string `json:"root_path,omitempty"`
+	RunId       *string `json:"run_id,omitempty"`
+	Screen      string  `json:"screen"`
+	SessionId   *string `json:"session_id,omitempty"`
+	TaskId      *string `json:"task_id,omitempty"`
+	WorkspaceId *string `json:"workspace_id,omitempty"`
 }
 
 // OpenInLibraryFrame — Server → client, live only (chat-links spec, "Replay guarantee" and "Tool-to-hub seam"). Sent after a successful show_to_user call to every connection bound to the chat session at that moment, asking the tab to open the workspace Library at a file. Delivered unsequenced: never numbered, journaled, persisted or replayed, so it has no seq property and a reload or reconnect never receives it. Each tab decides once, on arrival, whether to open the Library or to show an "Open in Library" notice instead. Keep in sync by hand with contracts/components/schemas/OpenInLibraryFrame.yaml.
@@ -1220,6 +1294,8 @@ type ReplayErrorFrame struct {
 	// Human-readable error description (the same text previously written to TranscriptEntry.Content). Kept verbatim for backward compat with the existing replay_message rendering path.
 	Message string              `json:"message"`
 	Payload *ReplayErrorPayload `json:"payload,omitempty"`
+	// Hub-assigned per-session sequence number. Present on live publication and its incremental catch-up copies; absent on unsequenced transcript/snapshot projections. Only frames carrying seq advance the session cursor.
+	Seq *int64 `json:"seq,omitempty"`
 	// Session being replayed.
 	SessionId string `json:"session_id"`
 	// ISO-8601 timestamp of the original error event.
@@ -1405,6 +1481,8 @@ type SecretRecipientDisplay struct {
 	Kind string `json:"kind"`
 	// Display lines, in order. Never null, never empty.
 	Lines []string `json:"lines"`
+	// Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051).
+	ProgramId *string `json:"program_id,omitempty"`
 }
 
 // SecretRequestField — One field of a secret card (spec omnipus-system-agent K1; FR-061). The card holds 1–8 fields; the user types one value per field, sent only in the authenticated REST submit (SecretSubmitRequest.values, keyed by `key`). Mirrored inline in contracts/asyncapi.yaml (components.schemas.SecretRequestField) — keep both copies in sync by hand.
@@ -1558,7 +1636,7 @@ type SessionHistoryState struct {
 	Status string  `json:"status"`
 }
 
-// SessionModeUpdateFrame — Client → server. Set or clear this session's ADR-092 per-chat Auto-approve modifier — new, session-keyed state (pkg/agent/sessionmode.go), structurally like ApprovalGrantStore, never written into config.json and never a chat_id key on any policy map (Hard Constraint #6). Auto is NOT a tool-policy value — it only has meaning for a tool currently resolved to "ask", and applies to every such tool, not only bash (see SandboxConfig.auto_approve for the full behavioural description). THE ONE EXCEPTION TO TIGHTEN-ONLY in this contract: unlike the global default (SandboxConfig.auto_approve), this frame may LOOSEN — turn Auto ON for this one chat even when the global default has it off — because a human is present in this session to accept that risk. It may also tighten (turn Auto off). Turning Auto on for a chat is deliberately a human-only action: the agent-facing `set_config` tool must never be able to send this frame or reach an equivalent effect (enforced server-side; this frame's shape — a session-scoped WS write, not a config.json path — structurally keeps it outside `set_config`'s reach in the first place). Inherits to a delegated subagent session exactly as approval grants do (ApprovalGrantStore.InheritFrom); clears with the session on restart.
+// SessionModeUpdateFrame — Client → server. Set or clear this session's ADR-092 per-chat Auto-approve modifier — new, session-keyed state (pkg/agent/sessionmode.go), structurally like ApprovalGrantStore, never written into config.json and never a chat_id key on any policy map (Hard Constraint #6). Auto is NOT a tool-policy value — it only has meaning for a tool currently resolved to "ask", and applies to every such tool, not only bash (see SandboxConfig.auto_approve for the full behavioural description). THE ONE EXCEPTION TO TIGHTEN-ONLY in this contract: unlike the global default (SandboxConfig.auto_approve), this frame may LOOSEN — turn Auto ON for this one chat even when the global default has it off — because a human is present in this session to accept that risk. It may also tighten (turn Auto off). Turning Auto on for a chat is deliberately a human-only action: the agent-facing `set_config` tool must never be able to send this frame or reach an equivalent effect (enforced server-side; this frame's shape — a session-scoped WS write, not a config.json path — structurally keeps it outside `set_config`'s reach in the first place). Inherits to a delegated subagent session exactly as approval grants do (ApprovalGrantStore.InheritFrom); OFF is kept across a restart; ON is not.
 type SessionModeUpdateFrame struct {
 	// true — turn Auto-approve ON for this chat (may loosen past the global default). false — turn Auto-approve OFF for this chat (tightens, same as every other scope). null — clear this session's modifier; the chat reverts to whatever the global default currently resolves to, and will track future changes to that default rather than staying pinned.
 	AutoApprove bool   `json:"auto_approve"`
@@ -1657,10 +1735,14 @@ type SessionStatePendingApproval struct {
 	// L1-AMENDMENTS-20261013 §1.3 (#1263; spec K7). Display name of the agent that made the call, named in the card header.
 	ActingAgentName *string `json:"acting_agent_name,omitempty"`
 	AgentId         string  `json:"agent_id"`
-	ApprovalId      string  `json:"approval_id"`
+	// C-26. The time choices (ApprovalAllowDuration) for allow_for / approve_version_allow_for: [1h, 3h, 1d] whenever one of those actions is offered, empty otherwise. Server-computed.
+	AllowDurations []string `json:"allow_durations"`
+	ApprovalId     string   `json:"approval_id"`
 	// Same value as ToolApprovalRequiredFrame.args — an object, never null. The snapshot reaches exactly the connections the live frame reaches (same audience rule).
 	Args        map[string]any `json:"args"`
 	ExpiresInMs int            `json:"expires_in_ms"`
+	// Skills & Tools spec C-24, C-26. The answers this card offers, computed by the server when it raises the card; the server accepts only these (any other action gets 409). cancel is listed whenever the card shows Cancel; it stores nothing.
+	OfferedActions []string `json:"offered_actions"`
 	// Spec K7, §6.18. Server-derived turn origin, e.g. "while answering <person> on <connection>", "for group <name>", "asked by <Agent>". Omitted for a plain web turn.
 	OriginLabel *string `json:"origin_label,omitempty"`
 	// Spec K7, FR-251. Present on a room's pre-admission approval card (request id = delivery id).
@@ -1670,6 +1752,8 @@ type SessionStatePendingApproval struct {
 	// Same value and rules as ToolApprovalRequiredFrame.segments.
 	Segments  []CommandSegmentInfo `json:"segments,omitempty"`
 	SessionId string               `json:"session_id"`
+	// C-9. The skill this card is about; present when the call loads a skill or installs one (install_skill, with the staged revision).
+	Skill *ToolApprovalSkill `json:"skill,omitempty"`
 	// L1-AMENDMENTS-20261013 §1.3 (#1263). Same value as ToolApprovalRequiredFrame.tool_call_id, so a reloaded card is complete and approvable.
 	ToolCallId string `json:"tool_call_id"`
 	ToolName   string `json:"tool_name"`
@@ -1692,8 +1776,10 @@ type SessionStateSecretRequest struct {
 		AgentId     string `json:"agent_id"`
 		WorkspaceId string `json:"workspace_id"`
 	} `json:"owner,omitempty"`
-	Purpose   string                 `json:"purpose"`
-	Recipient SecretRecipientDisplay `json:"recipient"`
+	// Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+	ProgramGeneration *int64                 `json:"program_generation,omitempty"`
+	Purpose           string                 `json:"purpose"`
+	Recipient         SecretRecipientDisplay `json:"recipient"`
 	// Reference names the submitted values were stored under. Present only when state is `submitted`.
 	ReferenceNames []string `json:"reference_names,omitempty"`
 	RequestId      string   `json:"request_id"`
@@ -1840,10 +1926,14 @@ type ToolApprovalRequiredFrame struct {
 	// L1-AMENDMENTS-20261013 §1.3 (#1263; spec K7). Display name of the agent that made the call, named in the card header.
 	ActingAgentName *string `json:"acting_agent_name,omitempty"`
 	AgentId         string  `json:"agent_id"`
-	ApprovalId      string  `json:"approval_id"`
+	// C-26. The time choices (ApprovalAllowDuration) for allow_for / approve_version_allow_for: [1h, 3h, 1d] whenever one of those actions is offered, empty otherwise. Server-computed.
+	AllowDurations []string `json:"allow_durations"`
+	ApprovalId     string   `json:"approval_id"`
 	// Tool invocation arguments. Always object, never null. Required + object type so the Phase 4 contract test catches any nil regression.
 	Args        map[string]any `json:"args"`
 	ExpiresInMs int            `json:"expires_in_ms"`
+	// Skills & Tools spec C-24, C-26. The answers this card offers, computed by the server when it raises the card; the server accepts only these (any other action gets 409). cancel is listed whenever the card shows Cancel; it stores nothing.
+	OfferedActions []string `json:"offered_actions"`
 	// Spec K7, §6.18. Server-derived turn origin, e.g. "while answering <person> on <connection>", "for group <name>", "asked by <Agent>". Omitted for a plain web turn.
 	OriginLabel *string `json:"origin_label,omitempty"`
 	// Spec K7, FR-251. Present on a room's pre-admission approval card (request id = delivery id).
@@ -1851,17 +1941,19 @@ type ToolApprovalRequiredFrame struct {
 	// L1-AMENDMENTS-20261013 §1.3 (#1263). Server-derived root of the acting session's chain (ParentSessionID walk, 16 hops, cycle guard). Identifies the related root chat without prescribing the approval's UI placement. Omitted when equal to session_id.
 	RootSessionId *string `json:"root_session_id,omitempty"`
 	// ADR-092 D3/D4 per-segment breakdown of a bash approval. Present on every tool_approval_required whose tool_name is "bash" and whose args carry a non-empty command string, built with the bash tool's own segment splitter and program resolution. A single, unchained command still has exactly one entry so the SPA has one rendering path. Absent for every other tool. Offer the "prefix" scope only when a segment's prefix_available is true.
-	Segments   []CommandSegmentInfo `json:"segments,omitempty"`
-	SessionId  string               `json:"session_id"`
-	ToolCallId string               `json:"tool_call_id"`
-	ToolName   string               `json:"tool_name"`
-	TurnId     string               `json:"turn_id"`
-	Type       string               `json:"type"`
+	Segments  []CommandSegmentInfo `json:"segments,omitempty"`
+	SessionId string               `json:"session_id"`
+	// C-9. The skill this card is about; present when the call loads a skill or installs one (install_skill, with the staged revision).
+	Skill      *ToolApprovalSkill `json:"skill,omitempty"`
+	ToolCallId string             `json:"tool_call_id"`
+	ToolName   string             `json:"tool_name"`
+	TurnId     string             `json:"turn_id"`
+	Type       string             `json:"type"`
 	// Workspace attribution for the requesting session, resolved server-side from session metadata or its delegating parent when a delegated child has none. Omitted when the session belongs to no workspace.
 	WorkspaceId *string `json:"workspace_id,omitempty"`
 }
 
-// ToolApprovalResolvedFrame — Server → client. Emitted once, to every connected client, when a pending tool approval leaves the pending state for ANY reason (a decision from any tab, timeout, Stop/cancel, agent deletion, batch short-circuit, shutdown). The SPA drops the matching queue entry and remembers the id so a late snapshot cannot resurrect it. THIS is the GENERATING copy; components/schemas/ToolApprovalResolvedFrame.yaml exists for the Constraint #8 process and the inboundschemas sync — keep both in sync by hand.
+// ToolApprovalResolvedFrame — Server → client. Emitted once, to every connected client, when a pending tool approval leaves the pending state for ANY reason (a decision from any tab (approve once, allow for a time, deny, cancel), timeout, Stop/cancel, agent deletion, batch short-circuit, shutdown). The SPA drops the matching queue entry and remembers the id so a late snapshot cannot resurrect it. THIS is the GENERATING copy; components/schemas/ToolApprovalResolvedFrame.yaml exists for the Constraint #8 process and the inboundschemas sync — keep both in sync by hand.
 type ToolApprovalResolvedFrame struct {
 	ApprovalId string `json:"approval_id"`
 	// L1-AMENDMENTS-20261013 §1.3 (#1263). Server-derived root of the acting session's chain (ParentSessionID walk, 16 hops, cycle guard): lets the root chat's card clear without a lookup. Omitted when equal to session_id.
@@ -1869,6 +1961,22 @@ type ToolApprovalResolvedFrame struct {
 	SessionId     *string `json:"session_id,omitempty"`
 	State         string  `json:"state"`
 	Type          string  `json:"type"`
+}
+
+// ToolApprovalSkill — The skill an approval card is about (Skills & Tools spec C-9), on tool_approval_required and on a pending approval in session state. Every value is server-derived from the pending approval. Mirrored by contracts/components/schemas/ToolApprovalSkill.yaml (inboundschemas sync) — keep both copies in sync by hand.
+type ToolApprovalSkill struct {
+	// Human-readable skill name shown on the card.
+	DisplayName string `json:"display_name"`
+	// The skill's permission key (C-23).
+	Key string `json:"key"`
+	// The skill's slug.
+	Name string `json:"name"`
+	// Which checks this card answers (C-12); both open gives one combined card.
+	OpenChecks []string `json:"open_checks"`
+	// The content revision this card is bound to (for install_skill, the staged revision).
+	Revision string `json:"revision"`
+	// True when the skill is unverified; the card names it so.
+	Unverified bool `json:"unverified"`
 }
 
 // ToolArgumentRefusal — ADR-066 D4 / spec FR-016 (T066-01 schema, T066-04 producer): structured tool-result payload returned INSTEAD of executing a tool call whose serialised arguments exceed the builtin success cap (ContextSettings.builtin_success_cap, 64,000 chars by default). The tool does not run, the turn is not fatal, and the model sees the refusal — naming the tool, the size it sent and the cap — so it can retry smaller. ADR-060 family member: inline schema with a const `error` discriminator, one exported *Code constant in pkg/tools/result.go, a single producer routed through marshalWithinBudget, and an entry in scripts/check-no-handwritten-wire-types.sh's KNOWN_STRUCTURED_FAILURE_DISCRIMINATORS register. toolResult-channel (ADR-060 D2): the refusal IS the tool's result, so it passes the D4 choke point like any other result (US-5.AC3) and flows through ToolCallResultFrame.result live and ToolCall.Error on replay — hence its entry in ToolCallResultFrame.result's oneOf below and in pkg/gateway/tool_result_store.go's allow-list (derived from pkg/tools.AllStructuredFailureCodes()). The SPA detector is stream B5's.
@@ -2034,9 +2142,9 @@ type WhatsAppPairingSubscribeFrame struct {
 
 // WorkflowStart — Optional target data on a MessageFrame that starts an Omnipus workflow from a screen (spec omnipus-system-agent K8; FR-012). Target data only — it names which workflow and which workspace the user picked; it is never an instruction and grants nothing. The server treats it as data for the Omnipus turn (landing 1, WU-10). Mirrored inline in contracts/asyncapi.yaml (components.schemas.WorkflowStart) — keep both copies in sync by hand.
 type WorkflowStart struct {
-	// The workspace the workflow targets.
-	TargetWorkspaceId string `json:"target_workspace_id"`
-	// W1 — create an agent in a workspace; W18 — set up a whole team.
+	// The workspace the workflow targets. Required for W1 and W18 (the server refuses a W1 or W18 start without it with 400); optional for W5 (C-8).
+	TargetWorkspaceId *string `json:"target_workspace_id,omitempty"`
+	// W1 — create an agent in a workspace; W5 — write a skill (Skills & Tools spec C-8); W18 — set up a whole team.
 	Workflow string `json:"workflow"`
 }
 
@@ -2087,7 +2195,10 @@ const (
 	WsFrameTypeDevicePairingRequest     WsFrameType = "device_pairing_request"
 	WsFrameTypeWhatsappPairing          WsFrameType = "whatsapp_pairing"
 	WsFrameTypeWhatsappPairingSubscribe WsFrameType = "whatsapp_pairing_subscribe"
-	WsFrameTypeNotification             WsFrameType = "notification"
+	WsFrameTypeNotificationCreated      WsFrameType = "notification_created"
+	WsFrameTypeNotificationChanged      WsFrameType = "notification_changed"
+	WsFrameTypeNotificationDeleted      WsFrameType = "notification_deleted"
+	WsFrameTypeNotificationCleared      WsFrameType = "notification_cleared"
 	WsFrameTypeBrowserAttach            WsFrameType = "browser_attach"
 	WsFrameTypeBrowserInput             WsFrameType = "browser_input"
 	WsFrameTypeBrowserControl           WsFrameType = "browser_control"

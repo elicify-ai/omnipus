@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -159,7 +160,7 @@ func Test6cUAT_ChiefC2_RealAgentWriteRunningRecordUsesRedactedArguments(t *testi
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	t.Cleanup(al.Close)
 	release, publishing := make(chan struct{}), make(chan string, 1)
-	deps := &systools.Deps{Home: home, ConfigPath: filepath.Join(home, "config.json"), GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(filepath.Join(home, "config.json"), c) }}
+	deps := &systools.Deps{Home: home, ConfigPath: filepath.Join(home, "config.json"), GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, UpdateConfigLocked: cfgfile.UpdateLocked(filepath.Join(home, "config.json"), al.GetConfig)}
 	deps.UpsertAgentFastFunc = func(id string) error {
 		publishing <- id
 		<-release

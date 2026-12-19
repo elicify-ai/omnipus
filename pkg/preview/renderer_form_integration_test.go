@@ -54,7 +54,7 @@ func TestPreviewRenderer_FilledFormValueIsVisibleAgainstEmptyField(t *testing.T)
 	require.True(t, bytes.Contains(filled, []byte("/Rect [20 40 120 80]")))
 	require.True(t, bytes.Contains(empty, []byte("/Rect [20 40 120 80]")))
 
-	svc := officepreview.Service(t, false, true)
+	svc := officepreview.Service(t, true)
 	adm, err := svc.Admit(context.Background(), false)
 	require.NoError(t, err)
 	defer adm.Release()

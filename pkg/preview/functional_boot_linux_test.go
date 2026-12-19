@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -43,7 +44,7 @@ func TestPreviewOffice_T114_ConfinedGatewayBootAccountLookup(t *testing.T) {
 	// The test helper's executable folder is an operator exec-path input,
 	// not an added system-file grant. Otherwise the probe cannot even start.
 	policy := sandbox.DefaultPolicyForModel(sandbox.FilesystemModelConfined, home, nil, []string{filepath.Dir(self)}, nil, nil)
-	require.NoError(t, backend.Apply(policy))
+	require.NoError(t, applyBootPolicyOnRetiredThread(backend, policy))
 	require.True(t, backend.EnforcingChildren(), "T-114/O3: no unconfined acceptance")
 	hooks := spawnHooks{start: func(cmd *exec.Cmd) (func(), error) {
 		return sandbox.StartLockedWithPolicyHeld(cmd, &policy)
@@ -83,7 +84,7 @@ func TestPreviewOffice_Q1B_ConfinedBootFontReadAndList(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
 	policy := sandbox.DefaultPolicyForModel(sandbox.FilesystemModelConfined, home, nil, []string{filepath.Dir(self)}, nil, nil)
-	require.NoError(t, backend.Apply(policy))
+	require.NoError(t, applyBootPolicyOnRetiredThread(backend, policy))
 	require.True(t, backend.EnforcingChildren(), "Q1 B: no unconfined acceptance")
 	hooks := spawnHooks{start: func(cmd *exec.Cmd) (func(), error) {
 		return sandbox.StartLockedWithPolicyHeld(cmd, &policy)
@@ -124,4 +125,22 @@ func q1bBootFontFile(t *testing.T) string {
 	walk("/usr/share/fonts")
 	require.NotEmpty(t, found, "BLOCKED: /usr/share/fonts has no regular font file — required by founder Q1 B")
 	return found
+}
+
+// applyBootPolicyOnRetiredThread applies the boot policy on a locked OS
+// thread that the runtime retires when this goroutine exits (no
+// UnlockOSThread), so no thread the test goroutine later runs on carries the
+// Landlock domain. Landlock restricts only the calling thread; a plain
+// backend.Apply returns its restricted thread to Go's pool, and the test's
+// own t.Cleanup (RemoveAll of the owned folder, whose parent the boot policy
+// does not grant) then fails whenever the scheduler happens to run it there.
+// The probes stay confined by the same policy: StartLockedWithPolicyHeld
+// re-applies it on its own locked thread before every spawn.
+func applyBootPolicyOnRetiredThread(backend *sandbox.LinuxBackend, policy sandbox.SandboxPolicy) error {
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread() // never unlocked: the restricted thread dies with this goroutine
+		done <- backend.Apply(policy)
+	}()
+	return <-done
 }

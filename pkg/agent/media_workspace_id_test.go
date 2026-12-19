@@ -84,6 +84,8 @@ func TestProcessMessage_MediaToolDelivery_StampsWorkspaceID(t *testing.T) {
 		store: store,
 		path:  imagePath,
 	})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "handled_media_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "expected default agent")
 	// No-default-policy model (CLAUDE.md hard constraint 6): handled_media_tool
@@ -150,6 +152,7 @@ func TestProcessMessage_MediaToolDelivery_UnboundChannel_EmptyWorkspaceID(t *tes
 		store: store,
 		path:  imagePath,
 	})
+	offerToolLevels(al.GetConfig(), "handled_media_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "expected default agent")
 	defaultAgent.StoreToolPolicy(&tools.ToolPolicyCfg{

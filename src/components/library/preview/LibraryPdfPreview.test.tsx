@@ -25,6 +25,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { LibraryVersionedResult } from '@/lib/api'
 import type { PreviewHeaderSlotProvider as PreviewHeaderSlotProviderType } from './previewHeaderSlot'
 
 // Rebound fresh in beforeEach, from the SAME `vi.resetModules()` generation
@@ -43,6 +44,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     putLibraryContentBinary: vi.fn(),
+    // Passthrough spy: delegates to the real function so every test keeps its
+    // exact behaviour while the tests can count calls and stall one fetch.
+    downloadLibraryFileVersioned: vi.fn(
+      (workspaceId: string, path: string, signal?: AbortSignal) =>
+        actual.downloadLibraryFileVersioned(workspaceId, path, signal),
+    ),
   }
 })
 
@@ -339,6 +346,11 @@ beforeEach(async () => {
   const api = await import('@/lib/api')
   mockedPutBinary = vi.mocked(api.putLibraryContentBinary)
   mockedPutBinary.mockReset()
+
+  // The passthrough spy is created once per file and `vi.resetModules()` does not
+  // re-run the factory, so its call history would carry earlier tests' calls.
+  // `mockClear` wipes ONLY the call log; `mockReset` would strip the passthrough.
+  vi.mocked(api.downloadLibraryFileVersioned).mockClear()
   // ADR-083 EMB-007 — putLibraryContentBinary now returns the wrapped
   // {data, version} shape; `version` here is deliberately DIFFERENT from the
   // load's own "v1:initial" (binaryResponse's default ETag) so a test can
@@ -613,9 +625,14 @@ describe('LibraryPdfPreview — where the bytes come from', () => {
     await renderPreview()
     // MUTATION THIS DIES ON: drop the `if (!res.ok)` check in fetchPdfBytes.
     // PDF.js would then be handed the error page's bytes and fail with an
-    // opaque parser message, or with nothing at all.
+    // opaque parser message, or with nothing at all — no alert ever renders.
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('403')
+    // Spec §4 item 1a: this card shows the server's sentence WITHOUT the
+    // status number. A 403 read maps to the permission sentence (api-error
+    // line for status 403), and the number itself must not appear on the
+    // card — including the heading and button, which never carry it.
+    expect(alert.textContent).toContain("You don't have permission to perform this action.")
+    expect(alert.textContent).not.toContain('403')
   })
 })
 
@@ -1401,5 +1418,110 @@ describe('LibrarySignaturePad — D-43 the dialog is wide enough for its own can
     const dialog = await screen.findByTestId('library-pdf-signature-dialog')
     expect(dialog.className).toContain('sm:max-w-xl')
     expect(dialog.className).not.toContain('sm:max-w-md')
+  })
+})
+
+// ===========================================================================
+// Stage 3 of #2054 — the PDF viewer has one source. The Office files open in
+// their own in-browser viewers (OfficePreview), so the old second source and
+// its route, error card and 150 s clock are gone with their tests (delete rows
+// 52-56 of stage3-delete-rows-matched-20261205.md). What stays below is the
+// plain-PDF half of those old tests: the /download fetch and the 120 s clock.
+// ===========================================================================
+
+const PDF_ENTRY_FOR_SOURCE: LibraryEntry = {
+  name: 'report.pdf',
+  path: 'reports/report.pdf',
+  is_dir: false,
+  is_hidden: false,
+  size: 4096,
+  modified_at: '2026-08-22T10:15:00Z',
+  is_text_editable: false,
+}
+
+/** Renders the component with the same module-generation discipline the
+ *  shared harness uses. Returns the api module so a test can configure its
+ *  passthrough spies BEFORE asserting. */
+async function renderPdfSourcePreview() {
+  const mod = await import('./LibraryPdfPreview')
+  const api = await import('@/lib/api')
+  const rendered = render(
+    <HeaderSlotHarness>
+      <mod.LibraryPdfPreview workspaceId="ws-1" entry={PDF_ENTRY_FOR_SOURCE} />
+    </HeaderSlotHarness>,
+  )
+  return { api, ...rendered }
+}
+
+describe('LibraryPdfPreview — where the bytes come from (regression half of spec T-15, FR-017)', () => {
+  it('fetches the versioned /download route', async () => {
+    await renderPdfSourcePreview()
+    await documentOptions()
+
+    const libraryFetches = fetchLog.filter((l) => l.url.includes('/api/v1/library/'))
+    expect(libraryFetches, 'the pdf kind keeps its versioned /download fetch').not.toHaveLength(0)
+    expect(libraryFetches.some((l) => l.url.includes('/download')), 'the viewer fetches /download (FR-017)').toBe(true)
+  })
+})
+
+describe('LibraryPdfPreview — the download clock (shipped 120 s deadline)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A byte-fetch stand-in for one stalled load: never settles on its own and
+   *  records whether the caller's abort fired. */
+  function stalledFetch<T>(signal?: AbortSignal): { promise: Promise<T>; aborts: () => boolean } {
+    let aborted = false
+    const promise = new Promise<T>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        aborted = true
+        reject(new DOMException('The operation was aborted.', 'AbortError'))
+      })
+    })
+    return { promise, aborts: () => aborted }
+  }
+
+  /** Drains the mount, pool, assets and import chain until the byte fetch is
+   *  genuinely in flight, without advancing the fake clock past 0. */
+  async function drainToInFlightFetch(mockCalls: unknown[]): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(
+      mockCalls,
+      'instrument: the byte fetch must be in flight before any clock is advanced',
+    ).toHaveLength(1)
+  }
+
+  it('a download still times out at exactly 120 s (regression guard on the shipped clock)', async () => {
+    vi.useFakeTimers()
+    const { api } = await renderPdfSourcePreview()
+    let stalledDownload: { promise: Promise<LibraryVersionedResult<ArrayBuffer>>; aborts: () => boolean } | undefined
+    vi.mocked(api.downloadLibraryFileVersioned).mockImplementationOnce((_ws, _path, signal) => {
+      stalledDownload = stalledFetch<LibraryVersionedResult<ArrayBuffer>>(signal)
+      return stalledDownload.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.downloadLibraryFileVersioned).mock.calls)
+    if (!stalledDownload) throw new Error('instrument: the download fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(119_999)
+    })
+    expect(stalledDownload.aborts(), 'one millisecond inside the boundary, the download must still be waiting').toBe(false)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(
+      stalledDownload.aborts(),
+      'a normal PDF download aborts at exactly PDF_DOWNLOAD_TIMEOUT_MS (120 s)',
+    ).toBe(true)
+    expect(
+      screen.getByTestId('library-pdf-error'),
+      'the download timeout card names the 120 s clock that fired (SILENT-FAILURES-pdf-pool finding 3, unchanged)',
+    ).toHaveTextContent('120 seconds')
+    const mod = await import('./LibraryPdfPreview')
+    expect(mod.PDF_DOWNLOAD_TIMEOUT_MS).toBe(120_000)
   })
 })

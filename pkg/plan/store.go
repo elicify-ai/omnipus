@@ -46,6 +46,13 @@ type Store struct {
 	// planDecisionMu-held critical section. Nil is a valid no-op (default;
 	// tests and any Store constructed via New() before boot wiring).
 	OnChange func(*Plan)
+
+	// OnStateChange, when non-nil, is invoked after a successful Update write
+	// that changed the plan's State, with the State and StartedAt the plan had
+	// on disk before the write (notifications spec §8.1: started on the first
+	// running, finished on done, failed on failed). Same best-effort contract
+	// as OnChange: it runs synchronously on the writer's goroutine.
+	OnStateChange func(p *Plan, prevState State, prevStartedAt string)
 }
 
 // New creates a Store rooted at dir using the process-wide PlanFileLock.
@@ -316,6 +323,14 @@ type Patch struct {
 	SupervisionAttempts         *int
 	SupervisionCorrectionRounds *int
 	SupervisionSessionID        *string
+
+	// Provenance, when non-nil, joins these origins into Plan.Provenance in
+	// the same write (I-2, FR-041): set by an agent path that changes the
+	// plan's instructions, with the writer turn's origins. It never replaces
+	// or shrinks; an empty list (an unresolved writer) makes the plan
+	// unresolved. Nil (a person's edit, a state or counter change) joins
+	// nothing.
+	Provenance *[]string
 }
 
 // Update applies patch to the plan identified by id and persists the result.
@@ -338,6 +353,8 @@ type storeUpdateLocked struct {
 	patch              Patch
 	p                  *Plan
 	onDiskFailedReason FailedReason
+	prevState          State
+	prevStartedAt      string
 }
 
 // updateLocked is the body of Update; the caller must hold the per-plan lock.
@@ -374,6 +391,9 @@ func (su *storeUpdateLocked) applyPlainTextAndLinkFields() {
 	if su.patch.InitiatedBy != nil {
 		su.p.InitiatedBy = *su.patch.InitiatedBy
 	}
+	if su.patch.Provenance != nil {
+		su.p.Provenance = task.JoinOrigins(su.p.Provenance, *su.patch.Provenance)
+	}
 }
 
 // loadAndApplyFields loads the plan, captures persisted restart state, then validates and applies every non-lifecycle patch field.
@@ -395,6 +415,8 @@ func (su *storeUpdateLocked) loadAndApplyFields() (*Plan, bool, error) {
 	// reason in the same patch. The restart guard below is validated against
 	// this captured pre-patch value, never the patch-mutated one.
 	su.onDiskFailedReason = su.p.FailedReason
+	su.prevState = su.p.State
+	su.prevStartedAt = su.p.StartedAt
 
 	if su.patch.Title != nil {
 		// Trim before validating (S2 UAT finding B sibling — see plan.go's
@@ -683,6 +705,9 @@ func (su *storeUpdateLocked) persist() (*Plan, error) {
 	}
 	if su.s.OnChange != nil {
 		su.s.OnChange(su.p)
+	}
+	if su.s.OnStateChange != nil && su.p.State != su.prevState {
+		su.s.OnStateChange(su.p, su.prevState, su.prevStartedAt)
 	}
 	return su.p, nil
 }

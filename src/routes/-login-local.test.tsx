@@ -13,7 +13,7 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { queryClient } from '@/lib/queryClient'
+import { ApiError } from '@/lib/api-error'
 
 // --- Router mock ---
 const mockNavigate = vi.fn()
@@ -49,15 +49,22 @@ vi.mock('framer-motion', () => {
 })
 
 // --- API mock ---
+// #1604 S1-R7-2 re-aim (founder 2026-12-03, simpler sign-in design): the
+// local login screen delegates to the same signIn (sign-out first, one
+// sign-in per tab, reload after) and asks the startup identity check like
+// the platform screen (V4-2 — both login screens ask).
 const mockLogin = vi.fn()
+const mockLogout = vi.fn()
 const mockFetchAppState = vi.fn()
+const mockValidateToken = vi.fn()
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
     login: (...args: unknown[]) => mockLogin(...args),
+    logout: (...args: unknown[]) => mockLogout(...args),
     fetchAppState: () => mockFetchAppState(),
-    validateToken: vi.fn().mockResolvedValue({ valid: true }),
+    validateToken: (...args: unknown[]) => mockValidateToken(...args),
     isApiError: actual.isApiError,
   }
 })
@@ -70,13 +77,35 @@ vi.mock('./authValidation', () => ({
   checkTokenValidity: vi.fn().mockResolvedValue('ok'),
 }))
 
-// --- auth store mock ---
-vi.mock('@/store/auth', () => ({
-  useAuthStore: (selector: (s: { setUsername: ReturnType<typeof vi.fn> }) => unknown) =>
-    selector({ setUsername: vi.fn() }),
-  // Spec 4.4.3: bound-send registers onSignOut at load. Assertions unchanged.
-  onSignOut: () => () => {},
-}))
+// The REAL auth store: the design's sign-out-first and the startup identity
+// record are store effects the suite must observe, not stub away.
+
+const reloadMock = vi.fn()
+
+function stubReload(): void {
+  Object.defineProperty(window, 'location', {
+    value: { href: 'http://localhost/#/login', origin: 'http://localhost', reload: reloadMock, replaceState: vi.fn() },
+    writable: true,
+  })
+  vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+}
+stubReload()
+
+/** A promise the test controls — gates the identity check so a test can hold the screen mid-check. */
+function createDeferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+// Defaults that survive vi.clearAllMocks: a fresh browser's startup check
+// answers "nobody signed in" (a plain 401); the sign-out succeeds.
+mockValidateToken.mockRejectedValue(new ApiError(401))
+mockLogout.mockResolvedValue(undefined)
 
 // Load the login component once for all tests (avoids repeated transform cost).
 let LoginComponent: React.ComponentType | null = null
@@ -88,6 +117,42 @@ beforeAll(async () => {
 function renderLogin() {
   if (!LoginComponent) throw new Error('LoginComponent not loaded')
   return render(<LoginComponent />)
+}
+
+/**
+ * Fill the credentials and submit — only AFTER the V4-2 startup identity
+ * check has answered (the screen keeps Sign in disabled until it does, so a
+ * click sent earlier would silently no-op).
+ */
+async function fillAndSubmit(password = 'secret'): Promise<void> {
+  fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
+  // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
+  fireEvent.change(document.getElementById('login-password')!, { target: { value: password } })
+  await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
+  fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+}
+
+/**
+ * Re-materialize the local-screen module graph per completed sign-in — see
+ * -login.test.tsx freshLogin: the design replaces the module at the reload,
+ * which is what clears the one-sign-in-per-tab guard; a test that completes
+ * a sign-in must continue in a fresh graph. Returns the fresh query client
+ * the fresh graph uses, for cache assertions.
+ */
+async function freshLocal(): Promise<{
+  queryClient: typeof import('@/lib/queryClient')['queryClient']
+  ApiError: typeof import('@/lib/api-error')['ApiError']
+}> {
+  vi.resetModules()
+  const mod = await import('./-login-local')
+  LoginComponent = mod.LoginLocal
+  const { queryClient } = await import('@/lib/queryClient')
+  // Re-seed the defaults the fresh graph classifies with instanceof (see
+  // -login.test.tsx freshLogin).
+  const { ApiError } = await import('@/lib/api-error')
+  mockValidateToken.mockRejectedValue(new ApiError(401))
+  mockLogout.mockResolvedValue(undefined)
+  return { queryClient, ApiError }
 }
 
 // ---------------------------------------------------------------------------
@@ -121,41 +186,51 @@ describe('#25 — login screen has no re-onboard button', () => {
 })
 
 // ---------------------------------------------------------------------------
-// #26 — Post-login redirect to /onboarding is retained
+// #26 — RE-AIMED (#1604 S1-R7-2, the founder's simpler sign-in design):
+// the local screen delegates to the same signIn — sign-out first, then the
+// page reloads; the login response decides nothing and the screen never
+// navigates. Oracle: design points 1 and 3 (the onboarding landing is the
+// reloaded page's guard's business).
 // ---------------------------------------------------------------------------
-describe('#26 — not-onboarded admin is redirected to /onboarding after login', () => {
+describe('#26 re-aimed — the local sign-in signs out first, then reloads; no navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
     mockFetchAppState.mockResolvedValue({ onboarding_complete: false })
   })
 
-  it('navigates to /onboarding when onboarding_complete is false', async () => {
+  it('signs out on the server first, then reloads — the login response decides nothing', async () => {
+    await freshLocal()
+    const order: string[] = []
+    mockLogout.mockImplementation(() => {
+      order.push('logout')
+      return Promise.resolve()
+    })
+    mockLogin.mockImplementation(() => {
+      order.push('login')
+      return Promise.resolve({ token: 'tok-1', role: 'admin', username: 'admin' })
+    })
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
     await waitFor(() => {
-      expect(mockFetchAppState).toHaveBeenCalledOnce()
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/onboarding' })
+      expect(reloadMock, 'BLOCKED: the simpler design not implemented — the local sign-in did not end in the reload').toHaveBeenCalled()
     })
+    expect(order, 'the sign-out-before-sign-in order (design point 1)').toEqual(['logout', 'login'])
+    expect(mockNavigate, 'the login response decides nothing — no navigation (V3-1)').not.toHaveBeenCalled()
+    expect(mockFetchAppState, 'the login screen no longer asks /state').not.toHaveBeenCalled()
   })
 
-  it('navigates to / (home) when onboarding_complete is true', async () => {
+  it('reloads (the onboarding-complete detail belongs to the reloaded page, not this screen)', async () => {
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    await freshLocal()
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 })
 
@@ -175,39 +250,38 @@ describe('Bugfix: successful login invalidates the commands cache (slash palette
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
   })
 
-  it('calls queryClient.invalidateQueries({ queryKey: ["commands"] }) after a successful login', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('RE-AIMED (simpler design): a successful sign-in clears the whole query cache (sign-out first) and ends in the reload', async () => {
+    const { queryClient: freshClient } = await freshLocal()
+    const clearSpy = vi.spyOn(freshClient, 'clear')
+    const order: string[] = []
+    mockLogout.mockImplementation(() => {
+      order.push('logout')
+      return Promise.resolve()
+    })
+    mockLogin.mockImplementation(() => {
+      order.push('login')
+      return Promise.resolve({ token: 'tok-1', role: 'admin', username: 'admin' })
+    })
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
-
-    expect(invalidateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['commands'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(order, 'BLOCKED: the cache clear must happen in the sign-out BEFORE the login request').toEqual(['logout', 'login'])
+    expect(clearSpy).toHaveBeenCalled()
   })
 
-  it('does NOT invalidate the commands cache when login fails (invalid credentials)', async () => {
-    mockLogin.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }))
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('RE-AIMED (simpler design): a refused sign-in (401) still cleared the cache and keeps its reason for the reloaded screen', async () => {
+    const { ApiError, queryClient: freshClient } = await freshLocal()
+    mockLogin.mockRejectedValue(new ApiError(401))
+    const clearSpy = vi.spyOn(freshClient, 'clear')
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'wrong' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit('wrong')
 
-    await waitFor(() => {
-      expect(screen.getByTestId('login-error')).toBeInTheDocument()
-    })
-
-    expect(invalidateSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['commands'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(clearSpy, 'the sign-out (and its cache clear) happens whatever the login outcome').toHaveBeenCalled()
+    expect(sessionStorage.getItem('omnipus_signin_outcome')).toBe('Incorrect username or password.')
   })
 })
 
@@ -227,43 +301,30 @@ describe('Bugfix: successful login invalidates the workspaces cache (landing-rac
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
   })
 
-  it('calls queryClient.invalidateQueries({ queryKey: ["workspaces"] }) after a successful login', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('RE-AIMED (simpler design): no stale workspaces entry rides through a sign-in — the sign-out clears the cache and the page reloads', async () => {
+    const { queryClient: freshClient } = await freshLocal()
+    // A stale entry from the previous session, as the landing race needed one.
+    freshClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
-
-    // Bare 'workspaces' prefix (not the specific {status:'active'} variant) —
-    // matches workspacesQueryKeys.list()'s shape for ANY params, same pattern
-    // Sidebar.tsx's own createWorkspaceMut.onSuccess uses, so the archived
-    // list is covered too.
-    expect(invalidateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['workspaces'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(
+      freshClient.getQueryData(['workspaces']),
+      'BLOCKED: the stale workspaces entry survived the sign-in',
+    ).toBeUndefined()
   })
 
-  it('does NOT invalidate the workspaces cache when login fails (invalid credentials)', async () => {
-    mockLogin.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }))
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('RE-AIMED (simpler design): a refused sign-in keeps its reason for the reloaded login screen', async () => {
+    const { ApiError } = await freshLocal()
+    mockLogin.mockRejectedValue(new ApiError(401))
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'wrong' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit('wrong')
 
-    await waitFor(() => {
-      expect(screen.getByTestId('login-error')).toBeInTheDocument()
-    })
-
-    expect(invalidateSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['workspaces'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(sessionStorage.getItem('omnipus_signin_outcome')).toBe('Incorrect username or password.')
   })
 })
 
@@ -274,6 +335,42 @@ describe('Bugfix: successful login invalidates the workspaces cache (landing-rac
 // (b) if onboarding is incomplete, throws a redirect object.  We test the
 // seam by calling the beforeLoad function directly with fetchAppState mocked.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// #1604 S1-R7-2, V4-2 (founder 2026-12-04): BOTH login screens ask
+// GET /auth/validate on every load; a sign-in cannot start before the check
+// answers. This pins the local (core-edition) screen; the platform screen's
+// pins live in src/lib/signIn.v4gaps.test.tsx.
+// ---------------------------------------------------------------------------
+describe('V4-2 — the local login screen asks who is signed in before a sign-in can start', () => {
+  it('asks on load, Sign in is disabled while the check is unanswered, and enables once it answers', async () => {
+    // freshLocal FIRST: the hold-then-reject fixture must be built from the
+    // fresh graph's own ApiError class (isApiError is instanceof-based), or
+    // the check lands on 'failed' instead of 'done'.
+    const { ApiError: FreshApiError } = await freshLocal()
+    const gate = createDeferred<void>()
+    vi.clearAllMocks()
+    mockValidateToken.mockImplementationOnce(() => gate.promise.then(() => Promise.reject(new FreshApiError(401))))
+    mockLogout.mockResolvedValue(undefined)
+
+    renderLogin()
+    expect(mockValidateToken, 'V4-2: the check is asked on load, before any interaction').toHaveBeenCalledTimes(1)
+
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
+    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+
+    await waitFor(() => {
+      expect(mockLogout, 'BLOCKED: V4-2 not implemented — the sign-out started while the identity check was still unanswered').not.toHaveBeenCalled()
+    })
+    expect(mockLogin, 'no login while the check is pending').not.toHaveBeenCalled()
+
+    gate.resolve()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in/i }), 'the check answered (nobody signed in, plain 401) — sign-in is possible again').not.toBeDisabled()
+    })
+  })
+})
+
 describe('#27 — _app beforeLoad redirects to /onboarding before auth check', () => {
   it('throws a redirect to /onboarding when onboarding_complete is false', async () => {
     // Mock fetchAppState at the module level before importing _app.

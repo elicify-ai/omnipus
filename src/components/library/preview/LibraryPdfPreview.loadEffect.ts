@@ -17,6 +17,12 @@ import { useEffect } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist'
 import type { AutoSaveStatus } from '@/hooks/useAutoSave'
+// The guard is the barrel's re-export of api-error.ts's isApiError, not a
+// second import of that file. The byte fetch throws the class instance the
+// barrel owns. Under LibraryPdfPreview.test.tsx's vi.resetModules() a direct
+// api-error.ts import is a different copy, instanceof misses a real ApiError,
+// and the card would keep the "403: " envelope. api-error.ts itself is untouched.
+import { isApiError } from '@/lib/api'
 import { pdfWorkerPool } from './pdfWorkerPool'
 import type { PdfWorkerLease } from './pdfWorkerPool'
 import type { LibraryPreviewVariant } from './libraryPreviewVariant'
@@ -141,6 +147,20 @@ function createPdfLoadRun(): PdfLoadRun {
  *  `if (cancelled) return`. */
 class PdfLoadCancelled extends Error {}
 
+/** Text the Library PDF card shows for one load failure.
+ *
+ * Spec §4 item 1a drops the status number from api-error.ts's legacy
+ * `${status}: ${userMessage}` envelope, and from nothing else. That choice
+ * has to happen here, while the thrown value is still an object: `failLoad`
+ * stores only a string, and a later regex cannot tell `ApiError` from a PDF
+ * parser diagnostic that merely starts with "404: ". The card renders this
+ * string as stored and must not strip again. api-error.ts itself is unchanged. */
+function libraryPdfCardErrorText(err: unknown): string {
+  if (isApiError(err)) return err.userMessage
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+
 interface PdfLoadControls {
   failLoad: (err: unknown) => void
   endWorkerThreadThenReleaseLease: () => void
@@ -214,7 +234,7 @@ function createPdfLoadControls(
     clearFirstPageWatchdog()
     endWorkerThreadThenReleaseLease()
     if (!run.cancelled) {
-      setters.setError(err instanceof Error ? err.message : String(err))
+      setters.setError(libraryPdfCardErrorText(err))
       setters.setStatus('error')
       if (savingRef.current) {
         // `doc.saveDocument()` round-trips through the worker. If that
@@ -306,11 +326,9 @@ async function acquirePdfBytes(run: PdfLoadRun, params: PdfLoadParams): Promise<
     return read.bytes
   } catch (err) {
     if (downloadTimedOut) {
-      throw new Error(
-        `This PDF did not finish downloading within ${Math.round(downloadTimeoutMs() / 1000)} seconds. ` +
-          `That is the network connection, not the PDF parser — check the connection and try again.`,
-        { cause: err },
-      )
+      const seconds = Math.round(downloadTimeoutMs() / 1000)
+      const message = `This PDF did not finish downloading within ${seconds} seconds. That is the network connection, not the PDF parser — check the connection and try again.`
+      throw new Error(message, { cause: err })
     }
     throw err
   } finally {
@@ -802,8 +820,8 @@ export function usePdfLoadEffect(params: UsePdfLoadEffectParams): void {
       // already did (a worker crash or any other in-flight failure).
       controls.endWorkerThreadThenReleaseLease()
     }
-    // workspaceId/entryPath/reloadNonce/pageFragment/variant are this load's
-    // real identity. containerRef/refs/setters/entryName are stable across
+    // workspaceId/entryPath/reloadNonce/pageFragment/variant are this
+    // load's real identity. containerRef/refs/setters/entryName are stable across
     // renders (refs and setState setters never change identity; entryName
     // tracks entryPath 1:1 for a given Library entry).
   }, [workspaceId, entryPath, reloadNonce, pageFragment, variant])

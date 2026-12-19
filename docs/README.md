@@ -27,7 +27,7 @@ Day-to-day pages.
 | [Goals](goals.md) | Judge decides completion |
 | [Chat loops](loops.md) | Recurring chat instructions, status and run limits |
 | [Agents](agents.md) | The built-in roster and your own agents |
-| [Export & Import](export-import.md) | Move one of your agents to another install |
+| [Export & Import](export-import.md) | Move one or more of your agents to another install |
 | [Knowledge base](knowledge.md) | Notes, records, saved views |
 | [Library](library.md) | Files and shared folders |
 | [Mail](mail.md) | Inbox, Sent, Drafts, composing, and mailbox errors |
@@ -37,6 +37,7 @@ Day-to-day pages.
 | [Live browser](browser.md) | Watch or drive a browser |
 | [Previews](previews.md) | Sites agents build |
 | [Security](security.md) | Permissions, sandbox, credentials, audit |
+| [Notifications](notifications.md) | The notification centre, pop-ups and what notifies you |
 | [Settings](settings.md) | Providers, limits, profile, usage |
 | [Custom endpoint](custom-endpoint.md) | Connect Azure OpenAI or another unlisted provider |
 | [Troubleshooting](troubleshooting.md) | Problems by symptom |

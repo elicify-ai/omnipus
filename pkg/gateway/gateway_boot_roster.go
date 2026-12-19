@@ -3,7 +3,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,7 +27,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/entity"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -398,33 +396,31 @@ func persistSeededToolPolicyUpdates(configPath string, markers []string) error {
 // when the on-disk list already equals markers (byte-level no-op on a
 // settled install).
 func persistConfigMarkerList(configPath, key string, markers []string) error {
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
+	if _, err := os.Stat(configPath); err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return fmt.Errorf("parse config: %w", unmarshalErr)
-	}
-	// Skip the write entirely when the on-disk value already matches.
-	if existing, ok := m[key].([]any); ok && len(existing) == len(markers) {
-		same := true
-		for i := range markers {
-			if s, isStr := existing[i].(string); !isStr || s != markers[i] {
-				same = false
-				break
+	// Through the one config.json writer (Skills & Tools C-19); it writes
+	// nothing when the document is unchanged.
+	if _, err := config.UpdateConfigFile(configPath, func(m map[string]any) error {
+		if existing, ok := m[key].([]any); ok && len(existing) == len(markers) {
+			same := true
+			for i := range markers {
+				if s, isStr := existing[i].(string); !isStr || s != markers[i] {
+					same = false
+					break
+				}
+			}
+			if same {
+				return nil
 			}
 		}
-		if same {
-			return nil
+		list := make([]any, len(markers))
+		for i, v := range markers {
+			list[i] = v
 		}
-	}
-	m[key] = markers
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return fmt.Errorf("serialize config: %w", err)
-	}
-	if err := fileutil.WriteFileAtomic(configPath, out, 0o600); err != nil {
+		m[key] = list
+		return nil
+	}); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
 	return nil

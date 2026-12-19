@@ -18,20 +18,21 @@
 //     server's deny (shown as expired here).
 //   - The composer stays unlocked.
 //
-// Actions — wire values from ADR-092 D4:
-//   Approve Once → {action:"allow_once"}; Always Allow → {action:"allow", scope}
-//   (bash: exact or the server-suggested prefix); Deny → {action:"deny"};
-//   Cancel → {action:"cancel"}.
+// Actions — the server's offered_actions (Skills & Tools C-24/C-26):
+//   Approve Once → {action:"allow_once"}; Allow for 1 hour / 3 hours / 1 day →
+//   {action:"allow_for", duration, scope?} (bash: exact or the server-suggested
+//   prefix; never on a shell pre-flight card, P8 §5.3); skill cards add approve_version and approve_version_allow_for;
+//   Deny → {action:"deny"}; Cancel → {action:"cancel"}.
 //
 // Error handling: 401 → forced logout; 403 → admin-only toast; 404/410 → the
-// approval is no longer pending (markResolved; allow/allow_once also warns
-// that it was not applied).
+// approval is no longer pending (markResolved; an approval also warns that it
+// was not applied).
 //
 // Reload: the session_state snapshot carries the full request (bundle B3), so
 // a restored entry is as complete and approvable as a live one.
 
-import { useEffect, useState, useCallback, useMemo } from 'react'
-import { ArrowSquareOut, CheckCircle, XCircle, ProhibitInset, Shield, Lock, WarningCircle } from '@phosphor-icons/react'
+import { useEffect, useState, useMemo } from 'react'
+import { ArrowSquareOut, XCircle, ProhibitInset, Shield, WarningCircle } from '@phosphor-icons/react'
 import { useRouter } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -50,6 +51,17 @@ import { queryClient } from '@/lib/queryClient'
 import { TOOL_APPROVAL_PREVIEWS } from './approvalPreviews/registry'
 import type { ToolApprovalPreviewContext } from './approvalPreviews/types'
 import { highlightBinaryInText } from './approvalPreviews/BashApprovalPreview'
+import {
+  ApprovalChoices,
+  timedChoiceResult,
+  shellPreflightTimedResult,
+  refusedAnswerMessage,
+  refusedOnCardLine,
+  versionApprovedResult,
+  type ApprovalAction,
+  type ApprovalChoice,
+  type ApprovalDuration,
+} from './ApprovalCard'
 
 function useCountdown(expiresAt: number): { remainingMs: number; progressPct: number; totalMs: number } {
   const [remainingMs, setRemainingMs] = useState(() => Math.max(0, expiresAt - Date.now()))
@@ -93,10 +105,16 @@ function useCountdown(expiresAt: number): { remainingMs: number; progressPct: nu
 // D8 network) carries the reason in its own args, not in a separate wire
 // field — pkg/tools/shell_permission_mode.go's requestPreflightApproval
 // sets args.adr092_kind ("fs_preflight" | "fs_preflight_blind" |
-// "network_preflight") and args.note (a human-readable sentence already
-// built server-side). Without this, the card looked exactly like an
-// ordinary "ask"-policy bash approval, with no hint that Auto had already
-// tried and failed to clear the call itself.
+// "network_preflight" | "blind_preflight") and args.note (a human-readable
+// sentence already built server-side). Without this, the card looked exactly
+// like an ordinary "ask"-policy bash approval, with no hint that Auto had
+// already tried and failed to clear the call itself.
+//
+// "blind_preflight" (P8 design §5) is the ONE card for a command whose files
+// and network addresses Omnipus could not read: its note (the visible
+// addresses and the port reach) is shown inside the "What approving does"
+// block, not in the banner. "fs_preflight_blind" is the file-only card used
+// when a running network allowance already covers the network part.
 //
 // The D3 "rule_ask" kind is a DIFFERENT thing — an ordinary operator
 // command-rule ask, not an Auto escalation (nothing tried and failed to
@@ -109,16 +127,24 @@ function useCountdown(expiresAt: number): { remainingMs: number; progressPct: nu
 // through the same banner with its own, non-escalation headline below.
 const ESCALATION_HEADLINES: Record<string, string> = {
   fs_preflight: 'This command wants to reach outside the workspace.',
-  fs_preflight_blind: "This command's filesystem reach could not be classified from its text alone.",
+  fs_preflight_blind: 'Omnipus could not read which files this command uses.',
   network_preflight: 'This command wants network access.',
+  blind_preflight: 'Omnipus could not read which files or network addresses this command uses.',
   rule_ask: 'An operator command rule requires approval for this command.',
 }
 
-function describeEscalation(args: Record<string, unknown>): { headline: string; detail: string } | null {
+// P8 design §5.3: for these shell pre-flight kinds the gateway records a
+// time choice as a path or network allowance and ignores `scope`
+// (pkg/gateway/approval_offers.go::shellPreflightKinds), so the card offers
+// no exact-command/prefix choice and the answer carries no `scope`.
+const SHELL_PREFLIGHT_KINDS: ReadonlySet<string> = new Set(['fs_preflight', 'network_preflight', 'blind_preflight'])
+
+function describeEscalation(args: Record<string, unknown>): { kind: string; headline: string; detail: string } | null {
   const kind = args.adr092_kind
   const note = args.note
   if (typeof kind !== 'string' || typeof note !== 'string' || note.length === 0) return null
   return {
+    kind,
     headline: ESCALATION_HEADLINES[kind] ?? 'This command needs more access than the sandbox currently grants.',
     detail: note,
   }
@@ -152,6 +178,16 @@ interface ToolApprovalCardProps {
   actingAgentName?: string
   /** K7 / §6.18: server-derived turn origin, shown for a non-web origin. */
   originLabel?: string
+  /** C-24/C-26: the server-computed choices of this card. */
+  offeredActions: readonly ApprovalAction[]
+  allowDurations: readonly ApprovalDuration[]
+  /** C-9: an unverified skill install under Ask has one install choice. */
+  skillUnverifiedInstall?: boolean
+  /** C-9: the skill this card loads or installs, for the result line. */
+  skillName?: string
+  /** C-12 rows 3, 4, 6 (ST-10): the skill's shown name and whether it is unverified. */
+  skillDisplayName?: string
+  skillUnverified?: boolean
 }
 
 function ToolApprovalCard({
@@ -165,6 +201,12 @@ function ToolApprovalCard({
   segments,
   actingAgentName,
   originLabel,
+  offeredActions,
+  allowDurations,
+  skillUnverifiedInstall,
+  skillName,
+  skillDisplayName,
+  skillUnverified,
 }: ToolApprovalCardProps) {
   const dequeue = useToolApprovalStore((s) => s.dequeue)
   const markResolved = useToolApprovalStore((s) => s.markResolved)
@@ -172,6 +214,9 @@ function ToolApprovalCard({
   const router = useRouter({ warn: false })
   const viewedSessionId = useSessionStore((s) => s.activeSessionId)
   const [submitting, setSubmitting] = useState(false)
+  // F1 (#2051): the reason the server refused the last answer. The card stays
+  // and shows it; a refused answer never removes the card.
+  const [refusedLine, setRefusedLine] = useState<string | undefined>(undefined)
   const { remainingMs, progressPct } = useCountdown(expiresAt)
 
   const hasExpired = remainingMs <= 0
@@ -185,6 +230,11 @@ function ToolApprovalCard({
   // shell command too, and is the safer default (narrowest grant), so it is
   // selected on open regardless of whether a prefix suggestion exists.
   const isShellCommand = toolName === 'bash' && typeof args.command === 'string' && args.command.length > 0
+  // P8 §5.3: a shell pre-flight card's time choice is never a command grant;
+  // the shell records its path or network allowance when the command runs.
+  const isShellPreflight =
+    isShellCommand && typeof args.adr092_kind === 'string' && SHELL_PREFLIGHT_KINDS.has(args.adr092_kind)
+  const scopeChoiceApplies = isShellCommand && !isShellPreflight
   const [scope, setScope] = useState<NonNullable<ToolApprovalActionRequest['scope']>>('exact')
 
   // A prefix grant needs a server-suggested prefix to offer (FR-026's
@@ -216,123 +266,95 @@ function ToolApprovalCard({
     if (!prefixScopeAvailable && scope === 'prefix') setScope('exact')
   }, [prefixScopeAvailable, scope])
 
-  const handleAction = useCallback(
-    // Action union sourced from submitToolApproval's own signature (which in
-    // turn is the generated ToolApprovalActionRequest['action']) rather than
-    // a hand-rolled literal, per Constraint #8.
-    //
-    // dismissFirst: take the card off THIS tab before the request goes out.
-    // Cancel and Close/Escape/overlay pass it — they must dismiss locally
-    // whatever the server answers. If the server still holds the approval
-    // open, the next session_state snapshot restores it (the agent is still
-    // waiting), so nothing is lost by dismissing early.
-    async (action: Parameters<typeof submitToolApproval>[1], opts?: { dismissFirst?: boolean }) => {
-      if (submitting) return
-      setSubmitting(true)
-      if (opts?.dismissFirst) dequeue(approvalId)
-      try {
-        // ADR-092 D4/FR-024: scope is only meaningful (and only sent) when
-        // this action IS the grant-recording "allow" AND the approval is a
-        // shell command — every other action/tool combination calls
-        // submitToolApproval with its two-argument signature (no `scope` at
-        // all, not even an explicit `undefined` third argument) so the wire
-        // body has no `scope` key, matching the contract's own "ignored
-        // otherwise" note without relying on the server to ignore a stray
-        // value.
-        const resp =
-          action === 'allow' && isShellCommand
-            ? await submitToolApproval(approvalId, action, scope)
-            : await submitToolApproval(approvalId, action)
-        if (action === 'allow') {
-          if (resp.grant_recorded !== true) {
+  // Every answer, Cancel included, keeps the card until the server accepts
+  // it (F1, #2051): a refused Cancel used to remove the card while the agent
+  // kept waiting, and the card came back only after a reload.
+  const handleAction = async (choice: ApprovalChoice) => {
+    if (submitting) return
+    setSubmitting(true)
+    setRefusedLine(undefined)
+    const { action, duration } = choice
+    const timed = action === 'allow_for' || action === 'approve_version_allow_for'
+    try {
+      // ADR-092 D4/FR-024: a bash card's time limit keeps its narrow scope
+      // (exact command or the server-suggested prefix). Every other body,
+      // shell pre-flight cards included (P8 §5.3), carries only the action
+      // and, for a timed choice, its duration.
+      const resp = await submitToolApproval(approvalId, action, {
+        ...(timed && duration ? { duration } : {}),
+        ...(timed && scopeChoiceApplies ? { scope } : {}),
+      })
+      if (timed) {
+        // C-24/C-26: report what the server stored, never what was asked.
+        addToast(
+          (isShellPreflight ? shellPreflightTimedResult(resp, resolvedAgentName) : undefined) ??
+            timedChoiceResult(resp, resolvedAgentName),
+        )
+      } else {
+        // C-24: a stored version approval says so; Approve Once never does.
+        const approved = versionApprovedResult(resp, skillName)
+        if (approved) addToast(approved)
+      }
+      // The server resolved it: remember that, rather than only hiding it.
+      markResolved(approvalId)
+    } catch (err) {
+      if (isApiError(err)) {
+        if (err.status === 401) {
+          // D9 fix: this POST bypasses React Query entirely (raw await), so
+          // queryClient.ts's global 401 subscriber never saw it. Route through
+          // the same forced-logout path every other 401 uses.
+          addToast({
+            message: 'Session expired — please log in again to approve tool calls.',
+            variant: 'error',
+          })
+          forceLogout()
+        } else if (err.status === 403) {
+          addToast({
+            message: 'You must be an admin to approve this tool.',
+            variant: 'error',
+          })
+        } else if (err.status === 404 || err.status === 410) {
+          // No longer pending on the server (410 = resolved within the
+          // registry's retention window; 404 = purged or never existed).
+          // Nothing is left to decide, so the card goes and stays gone.
+          markResolved(approvalId)
+          if (action !== 'deny' && action !== 'cancel') {
+            // Deny/cancel stay silent; an approval that did not land deserves a word.
             addToast({
-              message: 'This call is allowed, but Always Allow did not stick. The next identical call will ask again.',
+              message: 'This request was already closed before your approval arrived, so your approval was not applied.',
               variant: 'warning',
-            })
-          } else if (resp.scope) {
-            // ADR-092 D4/FR-024: resp.scope is the scope the server actually
-            // RECORDED, not a passthrough of the local `scope` selection —
-            // show that, not the client's own request, so a server-side
-            // downgrade (e.g. no prefix suggestion survived a race) is never
-            // silently different from what the operator is told stuck.
-            addToast({
-              message:
-                resp.scope === 'prefix'
-                  ? 'Always allowed — every command starting with that prefix is now allowed for this session.'
-                  : 'Always allowed — this exact command is now allowed for this session.',
-              variant: 'success',
-            })
-          }
-        }
-        // The server resolved it: remember that, rather than only hiding it.
-        markResolved(approvalId)
-      } catch (err) {
-        if (isApiError(err)) {
-          if (err.status === 401) {
-            // D9 fix: this POST bypasses React Query entirely (raw await), so
-            // queryClient.ts's global 401 subscriber never saw it — the rest
-            // of the app (Sidebar's "logged in as X", every other open
-            // screen) kept looking logged-in while this modal alone knew the
-            // session was dead. Route through the same forced-logout path
-            // every other 401 uses instead of a toast-only dead end.
-            addToast({
-              message: 'Session expired — please log in again to approve tool calls.',
-              variant: 'error',
-            })
-            forceLogout()
-          } else if (err.status === 403) {
-            addToast({
-              message: 'You must be an admin to approve this tool.',
-              variant: 'error',
-            })
-          } else if (err.status === 404 || err.status === 410) {
-            // No longer pending on the server. 410 = resolved within the
-            // registry's terminal-retention window; 404 = resolved longer
-            // ago than that (the entry was purged) or never existed. Nothing
-            // is left to decide, so the card must go and stay gone — before
-            // this, a 404 only toasted and left a dialog whose every button
-            // (Close included) re-sent a request that could only 404 again.
-            markResolved(approvalId)
-            if (action === 'allow_once' || action === 'allow') {
-              // Deny/cancel stay silent (what the user asked for holds or no
-              // longer matters). An approval that did not land deserves a word.
-              addToast({
-                message: 'This request was already closed before your approval arrived, so your approval was not applied.',
-                variant: 'warning',
-              })
-            }
-          } else {
-            addToast({
-              message: `Failed to submit approval: ${err.userMessage}`,
-              variant: 'error',
             })
           }
         } else {
-          const message = err instanceof Error ? err.message : String(err)
+          const reason = refusedAnswerMessage(err.status, err.body) ?? `Failed to submit approval: ${err.userMessage}`
+          setRefusedLine(refusedOnCardLine(reason))
           addToast({
-            message: `Failed to submit approval: ${message}`,
+            message: reason,
             variant: 'error',
           })
         }
-      } finally {
-        setSubmitting(false)
+      } else {
+        const message = err instanceof Error ? err.message : String(err)
+        setRefusedLine(refusedOnCardLine(`Failed to submit approval: ${message}`))
+        addToast({
+          message: `Failed to submit approval: ${message}`,
+          variant: 'error',
+        })
       }
-    },
-    [approvalId, dequeue, markResolved, addToast, submitting, isShellCommand, scope],
-  )
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const titleId = `tool-approval-title-${approvalId}`
   const descId = `tool-approval-desc-${approvalId}`
 
-  const mountPath =
-    typeof args.host_path === 'string' ? args.host_path.trim()
-    : typeof args.path === 'string' ? args.path.trim()
-    : ''
-  // Always Allow remembers the exact arguments. A request_mount with no
-  // folder path has nothing safe to remember — hide the button. An always-ask
-  // tool's approval is never remembered (channels FR-038): no Always Allow.
+  // C-24/C-26: the card offers exactly the server's choices. An always-ask
+  // tool answers one request (channels FR-038); exact-action tools
+  // (request_mount among them) never get a time choice.
   const alwaysAsk = isAlwaysAskTool(toolName)
-  const hideAlwaysAllow = alwaysAsk || (toolName === 'request_mount' && !mountPath)
+  const offered = offeredActions
+  const timeChoicesOffered = offered.includes('allow_for') || offered.includes('approve_version_allow_for')
 
   // ── Per-tool readable-summary registry (Deliverables 1-3) ─────────────────
   // Agent display name (D-87): a permission prompt is exactly where the human
@@ -366,7 +388,14 @@ function ToolApprovalCard({
   const replaceEntry = previewEntry?.mode === 'replace' ? previewEntry : undefined
   // The card shows only the entry's redacted copy (summary and raw dump alike).
   const shownArgs = previewEntry?.redactArgs ? previewEntry.redactArgs(args) : args
-  const argsJson = JSON.stringify(shownArgs, null, 2)
+  const escalation = replaceEntry ? null : describeEscalation(args)
+  // P8 §5.3: the combined card shows its note verbatim under "What approving
+  // does", so the raw dump leaves that one key out rather than repeat it.
+  const blindPreflight = escalation?.kind === 'blind_preflight'
+  const dumpedArgs = blindPreflight
+    ? Object.fromEntries(Object.entries(shownArgs).filter(([key]) => key !== 'note'))
+    : shownArgs
+  const argsJson = JSON.stringify(dumpedArgs, null, 2)
   const previewCtx: ToolApprovalPreviewContext = {
     toolName,
     args: shownArgs,
@@ -377,10 +406,11 @@ function ToolApprovalCard({
   const dialogTitleText = replaceEntry
     ? (replaceEntry.title?.(previewCtx) ?? 'Tool Approval Required')
     : 'Tool Approval Required'
-  const escalation = replaceEntry ? null : describeEscalation(args)
   const primaryLabel = replaceEntry?.primaryLabel ?? 'Approve Once'
   const secondaryLabel = replaceEntry?.secondaryLabel ?? 'Deny'
-  const showCancelButton = replaceEntry ? (replaceEntry.showCancel ?? true) : true
+  // C-24 (F1, #2051): Cancel is one of the server's offered actions like any
+  // other; the card shows it only when the server offers it.
+  const showCancelButton = offered.includes('cancel') && (replaceEntry?.showCancel ?? true)
 
   return (
     // Inline, not a dialog (amendment R6): no focus trap, no focus on
@@ -460,6 +490,22 @@ function ToolApprovalCard({
           </div>
         )}
 
+        {/* C-12 rows 3, 4, 6 (ST-10): a skill card names the skill and, when
+            it is unverified, says so in words. */}
+        {skillDisplayName && (
+          <div data-testid="tool-approval-skill" className="px-[var(--space-3)] pt-[var(--space-3)]">
+            <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mb-[var(--space-1)]">Skill</p>
+            <p className="font-mono text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] font-semibold">
+              {skillDisplayName}
+            </p>
+            {skillUnverified && (
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]">
+                This skill is unverified.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Tool info — a 'replace'-mode readable summary
             (e.g. request_mount), or the generic Tool line + optional
             'additive' preview (e.g. bash) + raw Arguments JSON fallback. */}
@@ -477,10 +523,39 @@ function ToolApprovalCard({
                   <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-warning)]">
                     {escalation.headline}
                   </p>
-                  <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
-                    {escalation.detail}
-                  </p>
+                  {!blindPreflight && (
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
+                      {escalation.detail}
+                    </p>
+                  )}
                 </div>
+              </div>
+            )}
+
+            {/* P8 §5.3 (founder Q3): one card, honest about what approving
+                does — files for this run only, the server's address/reach
+                note, and what a time choice remembers. Shown above the
+                buttons, not only in the raw arguments. */}
+            {escalation && blindPreflight && (
+              <div
+                data-testid="blind-preflight-effects"
+                className="space-y-[var(--space-1)] rounded-lg bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
+              >
+                <p className="font-semibold">What approving does</p>
+                <p>
+                  <span className="font-semibold">Files:</span> This run only. No file access is added; the
+                  sandbox and protected-file rules still apply.
+                </p>
+                <p>
+                  <span className="font-semibold">Network:</span> {escalation.detail}
+                </p>
+                {!hasExpired && timeChoicesOffered && (
+                  <p>
+                    <span className="font-semibold">Allow for</span> remembers only network access, for{' '}
+                    {resolvedAgentName}, in all its chats, until it ends. Commands Omnipus cannot read still
+                    ask each time.
+                  </p>
+                )}
               </div>
             )}
 
@@ -584,17 +659,17 @@ function ToolApprovalCard({
           )}
         </div>
 
-        {/* ADR-092 D4/FR-024: grant scope choice — only for a shell command
-            with an Always Allow button on offer. "exact" (command text + cwd)
-            is always available and is the default; "prefix" ({binary,
-            arg_prefix}, ignores cwd, token-boundary matched) only appears
-            once the server has actually suggested one (prefixScopeAvailable)
-            — never a client-guessed prefix. Applies to every currently
-            unmatched segment shown above (one choice, not one per segment). */}
-        {!hasExpired && !hideAlwaysAllow && isShellCommand && (
+        {/* ADR-092 D4/FR-024: what a bash card's time limit covers — only
+            for a shell command with time choices on offer. "exact" (command
+            text + cwd) is always available and is the default; "prefix"
+            ({binary, arg_prefix}) appears only once the server has suggested
+            one — never a client-guessed prefix. One choice covers every
+            unmatched segment shown above. A shell pre-flight card (file,
+            network or combined) offers no such choice (P8 §5.3). */}
+        {!hasExpired && timeChoicesOffered && scopeChoiceApplies && (
           <div className="px-[var(--space-3)] pb-[var(--space-2-5)]">
             <RadioGroup
-              aria-label="Grant scope for Always Allow"
+              aria-label="What a time limit covers"
               value={scope}
               onValueChange={(next) => setScope(next as NonNullable<ToolApprovalActionRequest['scope']>)}
               orientation="vertical"
@@ -618,56 +693,36 @@ function ToolApprovalCard({
         )}
         </div>
 
-        {/* Action buttons.
-            Approve/Deny carry equal visual weight as the primary decision.
-            Always Allow is a de-emphasized (ghost) secondary action — it
-            approves this call AND records a session-scoped grant, mirroring
-            the retired ExecApprovalBlock's "Always Allow" ghost button (same
-            Lock icon + muted styling) — see the ADR-036 note atop this file.
+        {/* Action buttons: exactly the server's offered choices (C-24).
             Cancel stays last and right-aligned (ml-auto) as the least common
-            action. flex-wrap keeps all four usable at phone widths (<768px)
-            without any button clipping. */}
+            action. flex-wrap keeps every choice usable at phone widths. */}
+        {!hasExpired && refusedLine && (
+          <p
+            role="alert"
+            data-testid="tool-approval-refused"
+            className="shrink-0 px-[var(--space-3)] py-[var(--space-2)] border-t border-[var(--color-border)] text-[length:var(--type-caption-size)] text-[var(--color-error)]"
+          >
+            {refusedLine}
+          </p>
+        )}
         {!hasExpired && (
           <div className="flex shrink-0 flex-wrap gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-3)] border-t border-[var(--color-border)] bg-[var(--color-surface-2)]">
             <>
-                <Button
-                  size="sm"
-                  variant="default"
-                  onClick={() => handleAction('allow_once')}
+                <ApprovalChoices
+                  offered={offered}
+                  durations={allowDurations}
+                  agentName={resolvedAgentName}
+                  onceLabel={primaryLabel}
+                  denyLabel={secondaryLabel}
+                  installApproval={skillUnverifiedInstall}
                   disabled={submitting}
-                  className="h-8 text-[length:var(--type-utility-xs-size)] flex-1 sm:flex-none"
-                >
-                  <CheckCircle size={14} weight="bold" aria-hidden="true" />
-                  {primaryLabel}
-                </Button>
-                <Button
-                    size="sm"
-                  variant="outline"
-                  onClick={() => handleAction('deny')}
-                  disabled={submitting}
-                  className="h-8 text-[length:var(--type-utility-xs-size)] flex-1 sm:flex-none"
-                >
-                  <XCircle size={14} weight="bold" aria-hidden="true" />
-                  {secondaryLabel}
-                </Button>
-                {!hideAlwaysAllow && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-testid="always-allow-toggle"
-                  onClick={() => handleAction('allow')}
-                  disabled={submitting}
-                  className="h-8 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] flex-1 sm:flex-none"
-                >
-                  <Lock size={14} aria-hidden="true" />
-                  Always Allow
-                </Button>
-                )}
+                  onChoose={(choice) => void handleAction(choice)}
+                />
                 {showCancelButton && (
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => handleAction('cancel', { dismissFirst: true })}
+                    onClick={() => void handleAction({ action: 'cancel' })}
                     disabled={submitting}
                     className="h-8 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] ml-auto"
                   >
@@ -726,6 +781,12 @@ export function ToolApprovalPanel({ roomId }: { roomId?: string } = {}) {
       segments={first.segments}
       actingAgentName={first.actingAgentName}
       originLabel={first.originLabel}
+      offeredActions={first.offeredActions}
+      allowDurations={first.allowDurations}
+      skillUnverifiedInstall={first.toolName === 'install_skill' && first.skill?.unverified === true}
+      skillName={first.skill?.name}
+      skillDisplayName={first.skill ? first.skill.display_name || first.skill.name : undefined}
+      skillUnverified={first.skill?.unverified === true}
     />
   )
 }

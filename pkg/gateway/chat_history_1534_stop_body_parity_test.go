@@ -440,10 +440,10 @@ func stopWholeTurnReplayAssistants(t *testing.T, raws [][]byte) []generated.Repl
 // streamer (delivered live as a new bubble) and is saved.
 func TestStopWholeTurnE2E_ToolBoundaryStopEndsTurnAtShownBody(t *testing.T) {
 	home, cfg := historyD16Config(t)
-	// The default config's compressed tool manifest sends only manifest-tier
-	// tools; these fixtures are custom test tools, so the plain defs path
-	// must be used for them to be offered at all.
-	cfg.Tools.Manifest.Compressed = false
+	// A tool a test registers outside the static catalog has no stored level
+	// and resolves Hidden; these fixtures are custom test tools, so each is
+	// stored Full to be offered at all.
+	everyToolFull(cfg, "stop_gate_e2e", "stop_count_e2e")
 	provider := &stopWholeTurnE2EProvider{}
 	gate := newStopWholeTurnGateTool("stop_gate_e2e")
 	count := &stopWholeTurnCountTool{name: "stop_count_e2e"}
@@ -565,8 +565,8 @@ func derefString(s *string) string {
 // not break.
 func TestStopWholeTurnE2E_Control_NoStopRunsQueuedWorkAndNextRound(t *testing.T) {
 	home, cfg := historyD16Config(t)
-	// Same manifest reasoning as the stopped row above.
-	cfg.Tools.Manifest.Compressed = false
+	// Same stored-level reasoning as the stopped row above.
+	everyToolFull(cfg, "stop_gate_ctl", "stop_count_ctl")
 	provider := &stopWholeTurnE2EProvider{}
 	gate := newStopWholeTurnGateTool("stop_gate_ctl")
 	count := &stopWholeTurnCountTool{name: "stop_count_ctl"}
@@ -852,7 +852,7 @@ func TestStopSecondWriterE2E_LateToolCallsNeverSavedOrReplayed(t *testing.T) {
 		nextAnswer = "NEXT-ANSWER-AFTER-STOP"
 	)
 	home, cfg := historyD16Config(t)
-	cfg.Tools.Manifest.Compressed = false // offer the registered fixture, not a compressed builtin-only manifest
+	everyToolFull(cfg, "stop_second_writer_e2e") // store the registered fixture Full so it is offered
 	tool := &stopWholeTurnCountTool{name: "stop_second_writer_e2e"}
 	provider := &stopWholeTurnE2EProvider{steps: []stopWholeTurnStep{
 		{

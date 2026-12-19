@@ -81,14 +81,16 @@ test(
     await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
     // Switch to the Gateway tab. GatewaySection is the relevant panel.
-    const gatewayTab = page.locator('button[role="tab"]', { hasText: 'Gateway' })
+    const gatewayTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true })
     await expect(gatewayTab).toBeVisible({ timeout: 15_000 })
     await gatewayTab.click()
 
     // Wait for the Gateway tab panel to become active and fully rendered.
     // Log Level is always present in GatewaySection — use it as the readiness signal.
-    const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+    await expect(gatewayTab).toHaveAttribute('aria-current', 'page')
+    const activePanel = page.locator('#settings-content')
     await expect(activePanel).toBeVisible({ timeout: 10_000 })
+    await expect(activePanel.getByRole('heading', { name: 'Gateway', exact: true, level: 2 })).toBeVisible()
     await expect(
       activePanel.getByText(/log level/i).or(activePanel.getByText(/port/i)).first(),
     ).toBeVisible({ timeout: 10_000 })
@@ -132,13 +134,15 @@ test(
     await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
     // Switch to the Gateway tab.
-    const gatewayTab = page.locator('button[role="tab"]', { hasText: 'Gateway' })
+    const gatewayTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true })
     await expect(gatewayTab).toBeVisible({ timeout: 15_000 })
     await gatewayTab.click()
 
     // Wait for the Gateway tab panel to become active and fully rendered.
-    const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+    await expect(gatewayTab).toHaveAttribute('aria-current', 'page')
+    const activePanel = page.locator('#settings-content')
     await expect(activePanel).toBeVisible({ timeout: 10_000 })
+    await expect(activePanel.getByRole('heading', { name: 'Gateway', exact: true, level: 2 })).toBeVisible()
     await expect(
       activePanel.getByText(/log level/i).or(activePanel.getByText(/port/i)).first(),
     ).toBeVisible({ timeout: 10_000 })
@@ -179,12 +183,14 @@ test(
     await page.goto(`${BASE_URL}/#/settings`)
     await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
-    const gatewayTab = page.locator('button[role="tab"]', { hasText: 'Gateway' })
+    const gatewayTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true })
     await expect(gatewayTab).toBeVisible({ timeout: 15_000 })
     await gatewayTab.click()
 
-    const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+    await expect(gatewayTab).toHaveAttribute('aria-current', 'page')
+    const activePanel = page.locator('#settings-content')
     await expect(activePanel).toBeVisible({ timeout: 10_000 })
+    await expect(activePanel.getByRole('heading', { name: 'Gateway', exact: true, level: 2 })).toBeVisible()
 
     // ── Positive assertion: the Gateway section has real content.
     // At least one of these labels must be present — confirms the panel rendered

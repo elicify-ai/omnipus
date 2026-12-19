@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/constants"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -42,6 +43,18 @@ type agentLoopRunTurnToolsExecute struct {
 	// composition step; it rides the tool's context as the backstop marker
 	// (tools.WithSkillWriteApproval). Reset for every call.
 	skillWriteKey string
+	// skillTrustOpen marks a Skill load whose trust check is open (C-12):
+	// only a person's trust approval settles it, never Auto-approve or a
+	// standing allowance. Reset for every call.
+	skillTrustOpen bool
+	// skillCard is the skill a Skill load or install_skill card names
+	// (C-9) with its answer-time re-check (C-24); nil otherwise. Reset for
+	// every call.
+	skillCard *skillCard
+	// preparedArgs are the request arguments of an install_skill call
+	// staged before its trust card (C-12 row 8), so the card does not
+	// stage it twice. Reset for every call.
+	preparedArgs map[string]any
 	// shellModePin is the ADR-092 bash mode resolveAskPolicy settled on for
 	// this call; guardAndDispatch pins it on the tool's context so the bash
 	// tool enforces the same decision. Empty for every non-bash call.
@@ -86,6 +99,10 @@ type asyncToolCallbackGate struct {
 	ready   bool
 	pending *tools.ToolResult
 	handle  func(*tools.ToolResult)
+	// loop, when set, admits a completion that arrives after the turn as an
+	// active request, so Close drains its transcript and bus writes before the
+	// stores are torn down, and refuses one that arrives after intake closed.
+	loop *AgentLoop
 }
 
 func (g *asyncToolCallbackGate) callback(result *tools.ToolResult) {
@@ -96,6 +113,17 @@ func (g *asyncToolCallbackGate) callback(result *tools.ToolResult) {
 		return
 	}
 	g.mu.Unlock()
+	// The background tool's own goroutine runs this, outside any turn: without
+	// the admission a completion (for example a killed background job) kept
+	// writing the session transcript after Close returned.
+	if g.loop != nil {
+		if !g.loop.beginActiveRequest() {
+			logger.WarnCF("agent", "Async tool completion dropped: the agent loop is shutting down",
+				map[string]any{"is_error": result != nil && result.IsError})
+			return
+		}
+		defer g.loop.endActiveRequest()
+	}
 	g.handle(result)
 }
 
@@ -406,7 +434,7 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 	// denies at filter time is left to the exec-time deny path below
 	// (see toolNotOfferedRefusal).
 	if refusal, notOffered := ex.rx.rr.rq.ri.rf.rt.al.toolNotOfferedRefusal(
-		ex.rx.rr.rq.ri.rf.rt.ts, ex.rx.rr.rq.offeredTools, tc.Name, ex.toolName, ex.rx.rr.rq.filterTimePolicyMap, ex.rx.rr.rq.goalForce, ex.rx.rr.rq.ri.cfg.Tools.Manifest.Compressed,
+		ex.rx.rr.rq.ri.rf.rt.ts, ex.rx.rr.rq.offeredTools, tc.Name, ex.toolName, ex.rx.rr.rq.filterTimePolicyMap, ex.rx.rr.rq.goalForce, ex.rx.rr.rq.ri.rf.rt.ts.manifestCompressed(ex.rx.rr.rq.ri.cfg),
 	); notOffered {
 		logger.WarnCF("agent", "Tool call refused: the tool was not offered in this request",
 			map[string]any{
@@ -754,6 +782,11 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			}
 		}
 	}
+	if ex.toctouPolicy != "deny" {
+		if refusal := ex.composeSkillLoadPolicy(); refusal != "" {
+			return ex.denySkillLoad(tc, refusal)
+		}
+	}
 	if ex.toctouPolicy == "deny" {
 		if canonical, retired := tools.RetiredToolCanonical(ex.toolName); retired {
 			return ex.refuseRetiredToolName(tc, canonical)
@@ -828,6 +861,11 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	ex.ruleAskSettled = false
 	ex.preApprovalRefusal = nil
 	ex.approvalPin = nil
+	ex.preparedArgs = nil
+	if ex.toolName == "install_skill" {
+		ex.skillCard = nil
+	}
+	ex.stageInstallOnAllow(tc)
 	if ex.toctouPolicy != "ask" {
 		return agentLoopRunTurnToolsExecuteNext
 	}
@@ -845,6 +883,12 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// §3.4), so it must NOT write a pending placeholder — that would render
 	// an "awaiting approval" card for a call nobody was asked about.
 	ex.autoPin = ex.autoApproveFor()
+	if ex.skillTrustOpen {
+		if ex.autoPin.Run {
+			ex.skillCard.settlePermission() // Auto settles only the permission check (C-12)
+		}
+		ex.autoPin = tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "an unapproved skill version needs a person's trust approval"}
+	}
 	rules := bashCommandRuleVerdict(rt.ts, ex.toolName, ex.toolArgs)
 	ruleSettled := rules.settlesPrompt()
 	// §5.7 fix: the standing-grant lookup MUST fingerprint against the same
@@ -869,7 +913,7 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	approved := ex.shellModePin == tools.ShellModeAuto ||
 		ex.autoPin.Run ||
 		ruleSettled ||
-		rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, grantLookupArgs)
+		(!ex.skillTrustOpen && rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, grantLookupArgs))
 	if rules.fullyAllowedSettlesPrompt() {
 		// Review finding #8(c) (LOW): a prompt an operator D3 ALLOW rule
 		// fully settled left no audit trail before this fix —
@@ -934,7 +978,7 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// unconditionally, ahead of any grant consultation at all, so a call a
 	// grant already settles could still flash an "awaiting approval" card
 	// for a human nobody was actually about to ask.
-	if rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, requestArgs) {
+	if !ex.skillTrustOpen && rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, requestArgs) {
 		if ex.toolName == "bash" {
 			rt.al.emitShellClassicAskDecisionAudit(rt.ts, ex.toolArgs, decisionKind, true, "")
 		}
@@ -959,7 +1003,7 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		rt.turnCtx, rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -970,7 +1014,33 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 		ex.ruleAskSettled = ruleAsk
 		return agentLoopRunTurnToolsExecuteNext
 	}
+	ex.discardApprovalPin()
 	return ex.denyAskedCall(tc, denialReason)
+}
+
+// discardApprovalPin lets the tool drop what it prepared for a card that
+// was denied, timed out or refused (install_skill removes its staged copy,
+// C-12 rows 6 and 8). A failure is logged; the call is denied either way.
+func (ex *agentLoopRunTurnToolsExecute) discardApprovalPin() {
+	pin := ex.approvalPin
+	ex.approvalPin = nil
+	if pin == nil {
+		return
+	}
+	rt := ex.rx.rr.rq.ri.rf.rt
+	if rt.ts.agent == nil || rt.ts.agent.Tools == nil {
+		return
+	}
+	tool, ok := rt.ts.agent.Tools.Get(ex.toolName)
+	if !ok {
+		return
+	}
+	if d, ok := tool.(tools.ApprovalPinDiscarder); ok {
+		if err := d.DiscardApprovalPin(pin); err != nil {
+			logger.WarnCF("agent", "approval: prepared state of a denied call was not discarded",
+				map[string]any{"tool": ex.toolName, "agent_id": rt.ts.agentID, "error": err.Error()})
+		}
+	}
 }
 
 // autoDenyHeadlessAsk refuses an ask-policy call in a headless run that no
@@ -995,6 +1065,14 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 	}
 	cls, _ := ClassifyDenial(denialReason)
 	denyMsg := denialPayloadJSON(ex.toolName, denialReason, cls)
+	transcriptReason := denialReason
+	if ex.toolName == "Skill" {
+		// C-12: an unattended Skill load that needs a person reads the
+		// plain sentence, as its result and in the transcript.
+		transcriptReason, denyMsg = skillLoadUnattendedResult()
+	}
+	// A call staged before its card drops what it staged (C-12 row 8).
+	ex.discardApprovalPin()
 	// Build optional extra Details for the deny.attempted entry so
 	// both correlated records carry the schedule identity (O-3 / F-13
 	// / issue #342). scheduledJobContextFrom is a no-op read — safe to
@@ -1033,7 +1111,7 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 	// the audit log. settleAskToolCallTranscript appends when it
 	// finds no placeholder, which is exactly this case.
 	settleAskToolCallTranscript(
-		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, denialReason)
+		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, transcriptReason)
 	// ADR-066 D4: denied results enter through the choke point on the
 	// builtin-failure surface (FR-009); it persists the line itself.
 	if err := ex.admitAndCheckpoint(toolResultAdmission{
@@ -1193,6 +1271,7 @@ func (ex *agentLoopRunTurnToolsExecute) prepareDispatch(tc providers.ToolCall) a
 		handle: func(result *tools.ToolResult) {
 			ex.handleAsyncResult(result, asyncToolName, asyncToolCallID, toolIteration)
 		},
+		loop: ex.rx.rr.rq.ri.rf.rt.al,
 	}
 	ex.asyncCallbackGate = gate
 	ex.asyncCallback = func(_ context.Context, result *tools.ToolResult) {
@@ -1304,20 +1383,59 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 			if allowSuppressedErrorFeedback {
 				outboundSessionID = ts.transcriptSessionID
 			}
-			outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer outCancel()
-			if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
-				Channel:   ts.channel,
-				ChatID:    ts.chatID,
-				SessionID: outboundSessionID,
-				Content:   userContent,
-			}); pubErr != nil {
-				logger.WarnCF("agent", "Async tool ForUser content failed to publish",
-					map[string]any{
-						"tool":    toolName,
-						"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
-						"error":   pubErr.Error(),
-					})
+			persisted := userContent
+			if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
+				persisted = cfg.FilterSensitiveData(persisted)
+			}
+			// CHECK R2-3 (fix round 2): both markers are webchat-only — a
+			// non-webchat completion is a plain ordinary outbound message, not
+			// merely one whose markers another channel happens to ignore.
+			webchatFeedback := ts.channel == "webchat"
+			publishOutbound := func(liveNotice, fallback bool) {
+				outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer outCancel()
+				if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
+					Channel:                 ts.channel,
+					ChatID:                  ts.chatID,
+					SessionID:               outboundSessionID,
+					Content:                 userContent,
+					AsyncFeedbackLiveNotice: liveNotice && webchatFeedback,
+					AsyncFeedbackFallback:   fallback && webchatFeedback,
+				}); pubErr != nil {
+					logger.WarnCF("agent", "Async tool ForUser content failed to publish",
+						map[string]any{
+							"tool":    toolName,
+							"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
+							"error":   pubErr.Error(),
+						})
+				}
+			}
+			// P6 fix round 1 (B2/B3): persist FIRST, then choose the delivery
+			// shape from the outcome — see emitAsyncFeedbackChatNotice (#823
+			// BE-DESIGN.md §4.3: a snapshot taken after the frame always finds
+			// the row it carried).
+			entry, persistErr := persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError)
+			switch {
+			case persistErr != nil:
+				// B3 (fix round 1): the row was NOT saved, so nothing may claim
+				// it live; the ordinary outbound text is the completion's only
+				// delivery and webchat must show it even past a stale streamed
+				// flag. The persistence failure itself is the ONE diagnostic,
+				// logged at ERROR severity with session/call context and the
+				// actual cause by persistAsyncToolFeedback.
+				publishOutbound(false, true)
+			case entry.ID != "":
+				// F-b (#2059 follow-up) + B1/B2: push the saved entry live
+				// (replay_error for status "error", replay_message otherwise),
+				// then publish the ordinary outbound flagged so webchat consumes
+				// the stale streamed flag WITHOUT delivering the same text
+				// again; other channels deliver it unchanged.
+				emitAsyncFeedbackChatNotice(ex.rx.rr.rq.ri.rf.rt.al, ts, entry)
+				publishOutbound(true, false)
+			default:
+				// Degenerate skip (nothing to persist into): today's ordinary
+				// outbound, no live row, no suppression.
+				publishOutbound(false, false)
 			}
 		}
 	}
@@ -1355,8 +1473,10 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 		TranscriptSessionID: ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID,
 		SourceKind:          toolName,
 		Content:             content,
-		finishedToolName:    toolName,
-		finishedToolCallID:  session.ToolCallID(toolCallID),
+		// I-2: the background callback carries the turn that started it.
+		Provenance:         ex.rx.rr.rq.ri.rf.rt.ts.origin.Provenance(),
+		finishedToolName:   toolName,
+		finishedToolCallID: session.ToolCallID(toolCallID),
 	}); notifyErr != nil {
 		// Notify owns the safe per-attempt diagnostic and final saved/live/origin
 		// warning. A second raw-cause log here would duplicate that reporting and
@@ -1746,12 +1866,14 @@ func toolResultUserContent(toolName, channel string, suppress bool, result *tool
 	if result == nil || result.Silent || result.ForUser == "" {
 		return ""
 	}
+	// B2 (FR-020): the always-on program-token pass, whatever the general
+	// filter switch says.
 	if !suppress {
-		return result.ForUser
+		return programs.MaskTokens(result.ForUser)
 	}
 	channelType, _ := config.ParseInstanceKey(channel)
 	if result.IsError && isMessagingChannel(channelType) {
-		return attributedToolErrorNotice(toolName, result.ForUser)
+		return attributedToolErrorNotice(toolName, programs.MaskTokens(result.ForUser))
 	}
 	return ""
 }
@@ -1764,7 +1886,7 @@ func asyncToolResultUserContent(toolName, channel string, suppress bool, result 
 		return content
 	}
 	if suppress && channel == "webchat" && result != nil && !result.Silent && result.IsError && result.ForUser != "" {
-		return attributedToolErrorNotice(toolName, result.ForUser)
+		return attributedToolErrorNotice(toolName, programs.MaskTokens(result.ForUser))
 	}
 	return ""
 }
@@ -1783,7 +1905,7 @@ func persistAsyncToolErrorNotice(ts *turnState, toolCallID, content string) {
 		Type:      session.EntryTypeSystem,
 		Role:      "system",
 		AgentID:   ts.resolveActiveAgentID(),
-		Content:   content,
+		Content:   programs.MaskTokens(content), // B3 (FR-020)
 		Timestamp: now,
 		Status:    "error",
 		TurnID:    ts.turnID,
@@ -1942,6 +2064,12 @@ func (ex *agentLoopRunTurnToolsExecute) recordToolResult(tc providers.ToolCall) 
 			ex.rx.rr.rq.ri.rf.rt.inspectionImages = make(map[string][]tools.InspectionImage)
 		}
 		ex.rx.rr.rq.ri.rf.rt.inspectionImages[ex.toolCallID] = ex.toolResult.InspectionImages
+	}
+	if len(ex.toolResult.InspectionPDFs) > 0 {
+		if ex.rx.rr.rq.ri.rf.rt.inspectionPDFs == nil {
+			ex.rx.rr.rq.ri.rf.rt.inspectionPDFs = make(map[string][]tools.InspectionPDF)
+		}
+		ex.rx.rr.rq.ri.rf.rt.inspectionPDFs[ex.toolCallID] = ex.toolResult.InspectionPDFs
 	}
 	if ex.toolResult.DocumentPreview != nil {
 		ex.rx.rr.rq.ri.rf.rt.documentPreviews.add(ex.toolCallID, ex.toolResult.DocumentPreview)

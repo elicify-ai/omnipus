@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/accordion'
 import { DeleteAgentControl } from './DeleteAgentControl'
 import { classifyMutationFailure } from '@/lib/mutationOutcome'
+import { AgentProgramsSection } from './AgentProgramsSection'
 import { AgentPrivateSecrets } from './AgentPrivateSecrets'
 import { AGENT_PRIVATE_SECRETS_ENABLED } from '@/lib/featureSwitches'
 import { ToolsAndPermissions } from './ToolsAndPermissions'
@@ -203,6 +204,12 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
   )
   const isFieldEditable = (field: string) => editableFields.has(field)
   const reviewedAgentRef = useRef(agent)
+  // S-15 F2: the agent the form was last hydrated from. formData reads the
+  // stored effort and the agent type from here, not from the live query:
+  // on Close the query result turns undefined while the form state stays,
+  // and a formData built from it then differed from the saved snapshot
+  // with no edit, raising a false "Your last change was not saved".
+  const [hydratedAgent, setHydratedAgent] = useState(agent)
 
   const { data: providers = [], isError: providersError } = useQuery({
     queryKey: ['providers'],
@@ -371,6 +378,21 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
   // the hook instead of forking this block.
   const { onOpenAutoFocus: handleOpenAutoFocus } = useFocusRestore(isOpen)
 
+  // ST-07 (#2051, spec S-127): a "Change the global setting" link opens
+  // Skills & Tools with its row in view and focused. The open sheet is modal
+  // and keeps focus inside itself, so it closes (saving pending edits first,
+  // like any close) when the app moves to Skills & Tools.
+  const closeSheetRef = useRef<() => void>(() => {})
+  closeSheetRef.current = handleCloseAgentSheet
+  useEffect(() => {
+    if (!isOpen) return
+    const onHashChange = () => {
+      if (window.location.hash.startsWith('#/skills')) closeSheetRef.current()
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [isOpen])
+
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [model, setModel] = useState('')
@@ -505,6 +527,11 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
     conflictRef.current = false
     hbDirtyRef.current = false
     lastIncorporatedUpdatedAtRef.current = undefined
+    // F2 (#2051): drop the previous agent's tool config. GET /agents/{id}
+    // carries no tools_cfg, so the hydration below never replaces it, and the
+    // old agent's saved config (with its skill overrides) would otherwise stay
+    // here for the next agent's sheet.
+    setToolsCfg({ builtin: { policies: {} } })
     // D3 fix: re-arm the hydration-readiness gate for the new agent — see
     // `formHydrated`'s own doc comment above for why this reset is required.
     setFormHydrated(false)
@@ -642,6 +669,7 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
     // US-E6: hydrate agent skills from the API response (default none).
     setAgentSkills(agent.skills ?? [])
     reviewedAgentRef.current = agent
+    setHydratedAgent(agent)
     hasHydrated.current = true
     // D3 fix: flip the reactive readiness flag as the LAST line of this
     // effect, after every setState call above — React batches all of these
@@ -737,7 +765,7 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
     // Spec-4 FR-4.1: subagent_3p agents run inside an external CLI, so many
     // Omnipus-native fields are irrelevant or explicitly rejected by the
     // backend. Build a restricted payload for that tier.
-    const isSubagent3p = agent?.type === 'subagent_3p'
+    const isSubagent3p = hydratedAgent?.type === 'subagent_3p'
     const identity = { name, description, color: selectedColor, figure: selectedFigure, role: selectedRole }
     if (isSubagent3p) {
       // #904 D14 supersedes agent-types-field-matrix.md Decisions #1: the
@@ -779,7 +807,7 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
           }
         : {}),
       // FR-029: sent only when it differs from the stored value ("" clears it).
-      reasoning_effort: reasoningEffort !== (agent?.reasoning_effort ?? '') ? reasoningEffort : undefined,
+      reasoning_effort: reasoningEffort !== (hydratedAgent?.reasoning_effort ?? '') ? reasoningEffort : undefined,
       model_params: { temperature, max_tokens: maxTokens },
       soul,
       // ADR-052 FR-039: "Allowed on all agents" per AgentUpdateRequest.yaml —
@@ -840,7 +868,7 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
       executor,
     }
   }, [
-    agent?.type, agent?.reasoning_effort, reasoningEffort, name, description, model, primaryProvider, selectedColor, selectedFigure, selectedRole, fallbackModels,
+    hydratedAgent?.type, hydratedAgent?.reasoning_effort, reasoningEffort, name, description, model, primaryProvider, selectedColor, selectedFigure, selectedRole, fallbackModels,
     temperature, maxTokens, soul, memoryEnabled, voice,
     maxToolIterationsEdit, contextWindowOverride,
     agentSkills, executor,
@@ -1574,6 +1602,22 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
               onMove={(m, direction) => { markDirty(); moveFallback(m, direction) }}
               onSetProvider={(m, p) => { markDirty(); setFallbackProvider(m, p) }}
               onSetEffort={setFallbackEffort}
+            />
+          )}
+
+          {/* Programs — spec cli-credentials FR-007 / US-2: which connected
+              programs this agent's commands may use. Its own person-only
+              write; the autosave above never sends programs. Hidden for
+              subagent_3p: an external runner has no Omnipus commands. */}
+          {!isExternalAgent && agent && (
+            <AgentProgramsSection
+              agent={agent}
+              agentName={agent.name}
+              onSaved={(resp) => {
+                reviewedAgentRef.current = resp
+                queryClient.setQueryData(['agent', agentId], resp)
+                if (resp.updated_at) lastIncorporatedUpdatedAtRef.current = resp.updated_at
+              }}
             />
           )}
 

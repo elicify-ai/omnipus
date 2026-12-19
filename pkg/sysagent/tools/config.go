@@ -98,7 +98,7 @@ func NewConfigSetTool(d *Deps) *ConfigSetTool   { return &ConfigSetTool{deps: d}
 func (t *ConfigSetTool) Name() string           { return "set_config" }
 func (t *ConfigSetTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *ConfigSetTool) Description() string {
-	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port', 'sandbox.tool_policies'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. Writable sections are limited to: gateway., agents., sandbox., channels., tools., providers, workspace_path — everything else is refused. Within those, several security-critical subtrees are refused too, even though their prefix is writable: the whole sandbox.* namespace, gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id — each refusal names where the setting actually belongs. Credential/API-key-shaped values (api_key, secret, token, password in the name) are always refused here — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
+	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. It changes ordinary existing settings under gateway., agents., channels., tools. and providers — everything else is refused, including the whole sandbox.* namespace and the reserved workspace_path. Within those sections, several security-critical subtrees are refused too: gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id. Refusals explain why the key cannot be changed through this tool. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest (and its tools.manifest.compressed and tools.manifest.preview_all_lazy) and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Keys containing api_key, secret, token or password are normally refused — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The non-secret recap settings agents.defaults.recap_max_output_tokens, agents.defaults.recap_input_tokens and agents.defaults.recap_chars_per_token are exceptions. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
 }
 
 func (t *ConfigSetTool) Parameters() map[string]any {
@@ -131,10 +131,9 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 
 	// Capture prevValue before mutation (under the same lock as the mutation),
 	// and observe what the config actually holds afterwards. Everything happens
-	// inside the one WithConfig closure so the "did it land" answer is read from
-	// the same config the write mutated, under the same lock — and so a failed
-	// check rides WithConfig's own rollback (deps.go: fn error restores the
-	// pre-mutation snapshot and never calls SaveConfigLocked).
+	// inside the one set_config operation (setConfigOperation, under the
+	// config.json lock) so the "did it land" answer is read from the same
+	// typed copy the write mutated — and so a failed check writes nothing.
 	//
 	// validateConfigKey (the deny/allow-list gate) runs INSIDE this closure now,
 	// not before it. It used to be a lock-free pre-check, which was fine while
@@ -145,19 +144,35 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	// window the lock exists to close: an instance created between the two
 	// reads could flip the deny-list verdict. Both checks now read the SAME
 	// locked cfg.
-	var denyErr, schemaErr, setErr, landErr, inputErr error
+	var denyErr, schemaErr, setErr, landErr, inputErr, envErr error
 	var prevValue, storedValue any
 	var normalised []string
-	err := t.deps.withGenericConfigWrite(key, value, func(cfg *config.Config) error {
+	// Skills & Tools C-19 named operation: today's checks and dotSet run on
+	// a typed copy of the document read inside the config.json lock; only
+	// the key's subtree is written back, rebuilt member by member.
+	typedSet := func(cfg *config.Config) error {
 		// Validate that the key refers to a known, non-security-critical
 		// config path to prevent arbitrary injection and privilege escalation.
 		// #904 D15/D21: the global tool-iteration limit and its env-import
 		// marker are Settings → Performance only. Key-level refusal first,
 		// in any case spelling, so the caller is told where the setting
 		// lives; the section-write case is caught after dotSet below.
+		// Skills & Tools C-22: the retired tool-loading keys are refused
+		// first, with the one text that says what replaced them.
+		if err := validateRetiredConfigKey(cfg, key); err != nil {
+			denyErr = err
+			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
 		if err := validatePerformanceOnlyConfigKey(cfg, key); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
+		// S-01: a gateway section write that changes the log level while
+		// OMNIPUS_LOG_LEVEL is set is refused naming the variable, ahead
+		// of the section deny list, which would refuse it without the why.
+		if err := checkLogLevelSectionValue(key, value, cfg.Gateway.LogLevel); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
 		}
 		if err := validateConfigKey(cfg, key); err != nil {
 			denyErr = err
@@ -186,6 +201,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("INVALID_INPUT: %w", inputErr)
 		}
 		prevValue, _ = dotGet(cfg, key)
+		logLevelBefore := cfg.Gateway.LogLevel
 		if err := dotSet(cfg, key, value); err != nil {
 			setErr = err
 			return fmt.Errorf("SET_FAILED: %w", err)
@@ -198,6 +214,12 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
 		}
+		// S-01: OMNIPUS_LOG_LEVEL outranks the saved log level; refuse and
+		// roll back rather than report a save that never takes effect.
+		if err := checkLogLevelWritable(key, logLevelBefore, cfg); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
+		}
 		// Truth gate, after the mutation. The schema walk above is a static
 		// check against the config TYPE; this one reads the live config back and
 		// is what catches a drop no type walk can predict — a custom
@@ -207,10 +229,21 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("WRITE_NOT_APPLIED: %w", landErr)
 		}
 		return nil
+	}
+	err := t.deps.withGenericConfigWrite(key, value, func(m map[string]any) error {
+		return setConfigOperation(m, key, typedSet)
 	})
+	var unshown *config.UnshownFieldsError
+	if errors.As(err, &unshown) {
+		return tools.ErrorResult(errorJSON("NOT_SAVED", unshown.Error(), ""))
+	}
 	if denyErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_KEY", denyErr.Error(),
 			"Use get_config to inspect available config keys"))
+	}
+	if envErr != nil {
+		return tools.ErrorResult(errorJSON("SET_BY_ENVIRONMENT", envErr.Error(),
+			"Nothing was changed. Tell the user the log level is set by OMNIPUS_LOG_LEVEL"))
 	}
 	if inputErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", inputErr.Error(),
@@ -626,6 +659,23 @@ var blockedConfigKeys = []blockedConfigKey{
 			"agent must be able to see which targets a channel may start messages to (list_channels " +
 			"shows the same list), as with the ownership record above. The write stays blocked",
 	},
+	{
+		Key: "channels.*.programs_allowed",
+		Reason: "it decides whether turns from this connection may use connected programs and their " +
+			"tokens (connected-programs FR-009) — only a signed-in person changes it, in Connectors " +
+			"or with PUT /api/v1/channels/{id}/programs; an agent switching it on would hand program " +
+			"tokens to messages from that connection",
+		ReadOKReason: "the switch is enforcement configuration, not credential material — an agent " +
+			"refused a program token must be able to see why. The write stays blocked",
+	},
+	{
+		Key: "programs",
+		Reason: "it holds the connected programs (custom entries and the web-chat switch) whose " +
+			"tokens reach agents' commands — only a signed-in person changes it, in Settings → " +
+			"Programs; an agent rewriting an entry could redirect a token to a program of its choice",
+		ReadOKReason: "the entries carry no token — tokens live in the credential store — so reading " +
+			"them is diagnosis, not access. The write stays blocked",
+	},
 
 	// ---- security: the trust anchor, and one reserved sibling ----
 	//
@@ -901,23 +951,64 @@ const performanceOnlyConfigReason = "the global tool-iteration limit (max tool c
 // default_agent_id, …) unwritable. A section write is instead checked by
 // value, after the merge (checkPerformanceOnlyConfigUnchanged). Reads stay
 // open — the limit is not secret.
-var performanceOnlyConfigKeys = []string{
-	string(config.AgentsDefaultsMaxToolIterations),
-	string(config.AgentsDefaultsMaxToolIterationsEnvImported),
+var performanceOnlyConfigKeys = []struct {
+	key    string
+	reason string
+}{
+	{string(config.AgentsDefaultsMaxToolIterations), performanceOnlyConfigReason},
+	{string(config.AgentsDefaultsMaxToolIterationsEnvImported), performanceOnlyConfigReason},
 }
 
-// validatePerformanceOnlyConfigKey refuses a key at or under a
-// performance-only key, in any case spelling.
-func validatePerformanceOnlyConfigKey(cfg *config.Config, key string) error {
-	for _, k := range performanceOnlyConfigKeys {
-		if configKeyCovers(cfg, key, k) {
-			return fmt.Errorf("config key %q is not writable via this tool: %s", key, performanceOnlyConfigReason)
+// retiredToolLoadingText is the C-22 refusal of the tool-loading keys the
+// levels replaced (ST-Q4 B).
+const retiredToolLoadingText = "This setting was replaced by levels in Skills & Tools."
+
+// retiredToolLoadingKeys are refused by set_config at or under the key
+// (C-22): the old tool-loading switches are no longer read after the
+// one-time conversion.
+var retiredToolLoadingKeys = []string{
+	"tools.manifest.compressed",
+	"tools.manifest.preview_all_lazy",
+	"tools.mcp.servers." + configWildcardSegment + ".deferred",
+}
+
+// validateRetiredConfigKey refuses a key at or under a retired
+// tool-loading key, in any case spelling.
+func validateRetiredConfigKey(cfg *config.Config, key string) error {
+	for _, retired := range retiredToolLoadingKeys {
+		if configKeyCovers(cfg, key, retired) {
+			return fmt.Errorf("config key %q is not writable via this tool: %s", key, retiredToolLoadingText)
 		}
 	}
 	return nil
 }
 
-// performanceOnlyConfig is the value of the performance-only fields.
+// manifestConfigKey is the parent of the retired tool-loading switches
+// (Skills & Tools C-6, C-22): the levels replaced them, so a write at
+// tools.manifest is refused by its name with retiredToolLoadingText.
+const manifestConfigKey = "tools.manifest"
+
+// validatePerformanceOnlyConfigKey refuses a key at or under a
+// performance-only key, in any case spelling. A write AT tools.manifest, the
+// parent of the retired tools.manifest.compressed, is refused too, whatever
+// the value carries, with retiredToolLoadingText (C-22); a write at the tools
+// section is checked by value after the merge
+// (checkPerformanceOnlyConfigUnchanged).
+func validatePerformanceOnlyConfigKey(cfg *config.Config, key string) error {
+	for _, k := range performanceOnlyConfigKeys {
+		if configKeyCovers(cfg, key, k.key) {
+			return fmt.Errorf("config key %q is not writable via this tool: %s", key, k.reason)
+		}
+	}
+	if configKeyCovers(cfg, key, manifestConfigKey) && configKeyCovers(cfg, manifestConfigKey, key) {
+		return fmt.Errorf("config key %q is not writable via this tool: %s", key, retiredToolLoadingText)
+	}
+	return nil
+}
+
+// performanceOnlyConfig is the value of the performance-only fields. The
+// retired tool-loading keys are refused by name only (C-22): no struct field
+// holds them, so nothing compares their values.
 type performanceOnlyConfig struct {
 	maxToolIterations int
 	envImported       bool
@@ -933,7 +1024,8 @@ func snapshotPerformanceOnlyConfig(cfg *config.Config) performanceOnlyConfig {
 // checkPerformanceOnlyConfigUnchanged refuses a write that changed a
 // performance-only field through an ancestor key.
 func checkPerformanceOnlyConfigUnchanged(key string, before performanceOnlyConfig, cfg *config.Config) error {
-	if snapshotPerformanceOnlyConfig(cfg) == before {
+	after := snapshotPerformanceOnlyConfig(cfg)
+	if after.maxToolIterations == before.maxToolIterations && after.envImported == before.envImported {
 		return nil
 	}
 	return fmt.Errorf("config key %q is not writable via this tool with this value: it would change %s — %s; "+
@@ -1184,6 +1276,13 @@ func isRestartRequired(key string) bool {
 		if strings.HasPrefix(key, prefix) || key == strings.TrimSuffix(prefix, ".") {
 			return true
 		}
+	}
+	// #1519 FR-036: the shell network proxy is read when the agent loop is
+	// built, so it is restart-gated too — including a write at its parent
+	// object (tools.exec), which carries it.
+	const execProxyKey = "tools.exec.enable_proxy"
+	if strings.HasPrefix(key, execProxyKey) || strings.HasPrefix(execProxyKey, key+".") {
+		return true
 	}
 	return false
 }

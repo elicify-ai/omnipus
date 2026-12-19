@@ -83,16 +83,12 @@ test(
     await page.goto(`${BASE_URL}/#/settings`)
     await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
-    // Wait for the Settings screen to render its tab list before asserting
-    // banner absence. The Providers tab is the defaultValue in SettingsScreen
-    // (defaultValue="providers"), so the tab list is the reliable readiness signal.
-    const tabList = page.locator('[role="tablist"]').first()
-    await expect(tabList).toBeVisible({ timeout: 15_000 })
-
-    // Wait for at least one tab to be visible — confirms the SPA has fully
-    // bootstrapped the Settings screen and React Query hooks have fired.
-    const firstTab = tabList.locator('[role="tab"]').first()
-    await expect(firstTab).toBeVisible({ timeout: 10_000 })
+    // FR-001: the grouped section navigation and its selected Providers
+    // content must render before any negative banner assertion is meaningful.
+    const sections = page.getByRole('navigation', { name: 'Settings sections' })
+    await expect(sections).toBeVisible({ timeout: 15_000 })
+    await expect(sections.getByRole('link', { name: 'Providers', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#settings-content').getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible({ timeout: 10_000 })
 
     // ── Core assertion: the restart banner must NOT be attached to the DOM.
     // RestartBanner.tsx returns null when entries.length === 0, so the element
@@ -124,13 +120,14 @@ test(
     // (GatewayPort, sandbox mode, preview listener host/port are in
     // RestartGatedKeys per spec US-3/AC3). After a fresh onboard none of those
     // keys have changed, so the banner must stay hidden on this tab too.
-    const gatewayTab = page.locator('button[role="tab"]', { hasText: 'Gateway' })
+    const gatewayTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true })
     await expect(gatewayTab).toBeVisible({ timeout: 15_000 })
     await gatewayTab.click()
 
-    // Wait for the Gateway tab panel to become the active panel.
-    const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+    await expect(gatewayTab).toHaveAttribute('aria-current', 'page')
+    const activePanel = page.locator('#settings-content')
     await expect(activePanel).toBeVisible({ timeout: 10_000 })
+    await expect(activePanel.getByRole('heading', { name: 'Gateway', exact: true, level: 2 })).toBeVisible()
 
     // ── Core assertion: banner absent on the Gateway tab.
     await expect(page.getByTestId('restart-banner')).not.toBeAttached()

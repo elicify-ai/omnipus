@@ -513,7 +513,8 @@ export function TeamGraphView({
       {/* Graph toolbar: the one gesture cue and the delegation save status.
           The Team title and the Add agent control live in WorkspaceTeamTab. */}
       <div className="flex items-center gap-[var(--space-2-5)] border-b border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-3)] py-[var(--space-1)]">
-        <p className="min-w-0 flex-1 truncate text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        {/* #2061: the hint wraps onto a second line in a narrow panel instead of being cut. */}
+        <p className="min-w-0 flex-1 whitespace-normal break-words text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
           Drag the gold dot to delegate · click an edge to tune modes &amp; depth
         </p>
         {renderSaveStatus({ status: saveStatus, error: saveError ?? undefined, lastSavedAt })}

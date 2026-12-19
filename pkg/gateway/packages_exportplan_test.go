@@ -194,17 +194,20 @@ func wantPlanLeftOutRow(t *testing.T, rows []any, idx int, typ, reason, message 
 	}
 }
 
-// b1WantFixedLeftOut asserts the four rows every agent's review carries, in
-// the spec's order (left_out rules table, "always" rows).
+// b1WantFixedLeftOut asserts the five rows every agent's review carries, in
+// the spec's order (left_out rules table, "always" rows; CA rulings 43 (c),
+// 44: owned-type rows from the kind registry, generic text, knowledge row).
 func b1WantFixedLeftOut(t *testing.T, rows []any) {
 	t.Helper()
 	wantPlanLeftOutRow(t, rows, 0, "agent_memory", "type_not_exportable",
-		"This agent's memory is not included in this version.", nil)
+		"Not included in this export: Memory.", nil)
 	wantPlanLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantPlanLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Workspace files are not included.", nil)
-	wantPlanLeftOutRow(t, rows, 3, "team", "not_carried",
+		"Not included in this export: Work files.", nil)
+	wantPlanLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
+		"Not included in this export: Knowledge.", nil)
+	wantPlanLeftOutRow(t, rows, 4, "team", "not_carried",
 		"Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines.", nil)
 }
 
@@ -475,7 +478,7 @@ func TestExportPlanHandler_CreateAndRead(t *testing.T) {
 
 	rows, ok := m["left_out"].([]any)
 	require.True(t, ok, "left_out is a list")
-	require.Len(t, rows, 4, "D1-1 has no skills or connectors: only the four fixed rows")
+	require.Len(t, rows, 5, "D1-1 has no skills or connectors: only the five fixed rows")
 	b1WantFixedLeftOut(t, rows)
 
 	secrets, ok := m["needs_secrets"].([]any)
@@ -486,9 +489,9 @@ func TestExportPlanHandler_CreateAndRead(t *testing.T) {
 	require.True(t, ok, "disclosures is a list")
 	b1WantFreeTextDisclosure(t, disclosures)
 
-	sizeBytes, ok := m["size_bytes"].(float64)
-	require.True(t, ok, "size_bytes is numeric")
-	require.Greater(t, sizeBytes, float64(0), "size_bytes is the bundle size estimate")
+	// B2A-02 removed the bundle-wide size_bytes from the review; the sized
+	// quantity is per element (bytes and per-file sizes).
+	require.NotContains(t, m, "size_bytes", "B2A-02: the review carries no size_bytes")
 	fileName, ok := m["file_name"].(string)
 	require.True(t, ok, "file_name is a string")
 	require.True(t, strings.HasSuffix(fileName, ".omnpkg"), "file_name ends in .omnpkg; got %q", fileName)
@@ -527,26 +530,54 @@ func TestExportPlanHandler_CreateAndRead(t *testing.T) {
 // TestExportPlanHandler_RequestValidation — spec order 7: the exact
 // 400/404/405/413/422 validation table.
 func TestExportPlanHandler_RequestValidation(t *testing.T) {
-	t.Run("agent_ids [] and [A,B] are 400 export_selection_invalid", func(t *testing.T) {
+	t.Run("agent_ids [] is 400 export_selection_invalid; [A,B] names the unknown agent", func(t *testing.T) {
 		api := packageAPI(t)
-		for _, body := range []string{
-			`{"scope":"agents","agent_ids":[]}`,
-			`{"scope":"agents","agent_ids":["a","b"]}`,
-		} {
-			got := callPackagePlanCreate(t, api, body)
-			requirePackageStatus(t, got, http.StatusBadRequest, "export_selection_invalid")
-		}
+		// B2A-03 keeps 0 IDs a 400 export_selection_invalid. Two DISTINCT ids
+		// are a legal selection size now (1 to 50), so ["a","b"] passes the
+		// selection rule and fails at the first lookup: 404 agent_not_found
+		// carrying details.agent_id (B2A-03's agent-specific refusal).
+		got := callPackagePlanCreate(t, api, `{"scope":"agents","agent_ids":[]}`)
+		requirePackageStatus(t, got, http.StatusBadRequest, "export_selection_invalid")
+		got = callPackagePlanCreate(t, api, `{"scope":"agents","agent_ids":["a","b"]}`)
+		er := requirePackageStatus(t, got, http.StatusNotFound, "agent_not_found")
+		require.Equal(t, "a", packageDetail(er, "agent_id"), "B2A-03: the refusal names the unknown agent")
 	})
 
-	t.Run("unknown scope, unknown property and non-JSON are 400", func(t *testing.T) {
-		api := packageAPI(t)
-		for _, body := range []string{
-			`{"scope":"everything","agent_ids":["` + specSourceID + `"]}`,
-			`{"scope":"agents","agent_ids":["` + specSourceID + `"],"roots":[]}`,
-			`not json at all`,
-		} {
-			got := callPackagePlanCreate(t, api, body)
-			require.Equal(t, http.StatusBadRequest, got.Code, "body=%q must be 400", got.Body)
+	t.Run("review scopes accept everything and roots; invalid requests remain 400", func(t *testing.T) {
+		t.Run("unknown scope names field scope without selection refusal code", func(t *testing.T) {
+			api := packageAPI(t)
+			b1SeedMainWriter(t, api, specSourceID, "Writer")
+			// CA ruling 129: unknown scope is a field shape error, not a selection refusal.
+			er := requirePackageStatus(t, callPackagePlanCreate(t, api, `{"scope":"not_a_scope","agent_ids":["`+specSourceID+`"]}`), http.StatusBadRequest, "")
+			require.Equal(t, "scope", packageErrField(er), "unknown scope names the exact invalid field")
+			require.NotEqual(t, "export_selection_invalid", packageErrCode(er), "shape errors must not carry the selection refusal code")
+		})
+		t.Run("unknown property and non-JSON remain 400", func(t *testing.T) {
+			api := packageAPI(t)
+			for _, body := range []string{
+				`{"scope":"agents","agent_ids":["` + specSourceID + `"],"not_a_member":true}`,
+				`not json at all`,
+			} {
+				got := callPackagePlanCreate(t, api, body)
+				require.Equal(t, http.StatusBadRequest, got.Code, "body=%q must be 400", got.Body)
+			}
+		})
+		for _, scope := range []string{"everything", "roots"} {
+			t.Run(scope+" returns create/read review shape", func(t *testing.T) {
+				api := reviewFixture(t, false)
+				body := `{"scope":"everything","types":[]}` // Memory remains outside this test pack.
+				want := []string{"agent:" + reviewAlphaID, "agent:" + reviewZuluID, "skill:" + reviewSkill, "connector:" + reviewServer}
+				agents := 2
+				if scope == "roots" {
+					body = `{"scope":"pick","roots":[{"type":"skill","id":"review-notes"}],"types":[]}`
+					want, agents = []string{"skill:" + reviewSkill}, 0
+				}
+				p, raw := reviewCreate(t, api, body)
+				require.Equal(t, want, reviewRefs(p), "accepted scope resolves all expected review rows")
+				require.Len(t, p.Elements, agents, "elements contains agents only")
+				reviewSizeSum(t, p)
+				reviewReadback(t, api, p, raw)
+			})
 		}
 	})
 
@@ -1181,12 +1212,14 @@ func TestExportPlanHandler_BenchmarkFixtureWithin5s(t *testing.T) {
 	api := packageAPI(t)
 	// The settings carrier: a ~1 MiB description makes the agent's settings
 	// record about 1 MiB (the spec's benchmark fixture is three 1 MiB
-	// carriers, not two).
+	// carriers, not two). B2A-04 refuses an agent.json over 1 MiB, so the
+	// carrier sits just under the cap: the description leaves room for the
+	// record's other fields.
 	seedListedAgent(t, api, config.AgentConfig{
 		ID:          specSourceID,
 		Name:        "Writer",
 		Type:        "custom",
-		Description: string(d1Body(1 << 20)),
+		Description: string(d1Body(1<<20 - 2048)),
 		Model:       &config.AgentModelConfig{Primary: "m-1", Provider: "openrouter"},
 	})
 	home := filepath.Join(api.homePath, "agents", specSourceID)
@@ -1213,8 +1246,8 @@ func TestExportPlanHandler_BenchmarkFixtureWithin5s(t *testing.T) {
 		if strings.HasSuffix(path, "agent.json") {
 			size, ok := entry["size"].(float64)
 			require.True(t, ok, "the reviewed settings record carries a numeric size")
-			require.GreaterOrEqual(t, size, float64(1<<20),
-				"the reviewed settings record carries the ~1 MiB fixture")
+			require.GreaterOrEqual(t, size, float64(1<<20-4096),
+				"the reviewed settings record carries the ~1 MiB fixture (under B2A-04's cap)")
 			settingsSeen = true
 		}
 	}

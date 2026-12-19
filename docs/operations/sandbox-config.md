@@ -1,10 +1,10 @@
 # Sandbox configuration
 
-The Omnipus process sandbox is configured from the SPA at **Settings → Security → Process Sandbox** (the panel shows the active backend, mode toggle, allowed-paths editor, and SSRF policy preset in one place). For headless deployments and reverse-proxy hosts where the SPA is not the primary surface, the same fields are editable directly in `~/.omnipus/config.json` under the `sandbox` key. The CLI flag `--sandbox` is a runtime-only override that does not persist.
+The Omnipus process sandbox is configured from the SPA at **Settings → Sandbox & network** (the section shows the active backend, sandbox mode, filesystem model, shell workspace limit, allowed folders and internal network addresses, saved together with **Save changes** after one password prompt). For headless deployments and reverse-proxy hosts where the SPA is not the primary surface, the same fields are editable directly in `~/.omnipus/config.json` under the `sandbox` key. The CLI flag `--sandbox` is a runtime-only override that does not persist.
 
 Note: prior to [ADR-035](../internal/architecture/ADR-035-remove-per-agent-sandbox-profile.md), this section also documented a `default_profile` field (a global fallback for a per-agent `sandbox_profile` setting). Both the per-agent field and its global fallback were removed — new agents no longer have a configurable sandbox profile, so there is nothing left for a default to apply to.
 
-The gateway applies sandbox config exactly once, at boot. There is no hot-reload — changes to `sandbox.mode`, `sandbox.allowed_paths`, `sandbox.ssrf.*`, or any other field in this section take effect only after a gateway restart. This is documented invariant FR-J-015 (`pkg/gateway/sandbox_apply.go:32`); the SPA surfaces a "Restart required" banner whenever the saved-on-disk value diverges from the running process (`src/components/settings/SandboxSection.tsx:1015-1034`).
+Settings compares each draft with the saved sandbox configuration. A successful sandbox-settings write saves the partial update and attempts to refresh configuration in the running process; this does not mean every operating-system protection was rebuilt. Follow the **Needs restart** badges, the Save outcome and the saved-changes restart banner for the settings you changed. **Sandbox mode**, **Filesystem model**, **Shell workspace limit** and **Allowed folders** carry restart badges; **Internal network addresses** does not. You can use the in-app restart offer when a gateway restart is needed.
 
 ## Config file shape
 
@@ -26,8 +26,12 @@ The gateway applies sandbox config exactly once, at boot. There is no hot-reload
     "egress_allow_cidrs": [],
     "egress_allow_list": [
       "registry.npmjs.org",
+      "*.npmjs.org",
+      "*.npmjs.com",
       "github.com",
-      "raw.githubusercontent.com"
+      "raw.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "nodejs.org"
     ],
     "max_concurrent_dev_servers": 4,
     "max_concurrent_builds": 2,
@@ -49,13 +53,13 @@ Field reference (defaults applied by the boot validator when the field is omitte
 | `ssrf.enabled` | `false` | Activates SSRF protection on gateway-controlled HTTP clients. When on, a provider address is checked on every save, with or without an API key, and a refused address now returns the plain-words 422 texts listed in [Providers and models](../providers-and-models.md). A local provider (Ollama, vLLM, LM Studio, or a custom row on a loopback or private host) is not refused on a local install. |
 | `ssrf.allow_internal` | `[]` | Exact IPs, CIDRs, or hostnames exempted from SSRF blocking (`pkg/security/ssrf.go:65-72`). On the hosted edition only the operator sets this list: it is not editable in Settings, and a `PUT` to the sandbox-config endpoint that changes it returns 403 ("The list of allowed internal addresses is set by the hosting service and cannot be changed here."). Provider address checks are always on there, even with `ssrf.enabled` off. |
 | `egress_allow_cidrs` | `[]` | Extra CIDRs added to the SSRFChecker allow-list (`pkg/config/sandbox.go:286-314`). |
-| `egress_allow_list` | `["registry.npmjs.org", "github.com", "raw.githubusercontent.com"]` | Host allow-list for the egress proxy used by Tier 2/Tier 3 children. |
+| `egress_allow_list` | the seven hosts `registry.npmjs.org`, `*.npmjs.org`, `*.npmjs.com`, `github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `nodejs.org` (applied when the list is empty) | Hosts that requests sent through Omnipus's local egress proxy may reach. The programs pointed at that proxy are `bash` commands (foreground and background), `environment_setup` runs and the development servers `serve_web` starts. Being on this list does not skip tool permissions or a shell approval card: with Auto-approve on, a command that names `https://github.com` can still ask for network access. God Mode leaves the proxy out for `bash` and `environment_setup`; `serve_web` development servers keep it. Python package hosts such as `pypi.org` and `files.pythonhosted.org` are **not** on the default list, because the installer ships the document libraries agents need with its document Python; the proxy refuses a download from them, for example an `environment_setup` run's `pip install`, unless you add both hosts here. A leading `*.` matches one or more labels (`*.npmjs.org` matches `a.npmjs.org` and `a.b.npmjs.org`). |
 | `max_concurrent_dev_servers` | `4` | Tier 3 `web_serve` dev-mode cap across all agents (`pkg/config/sandbox.go:233`). |
 | `max_concurrent_builds` | `2` | Tier 2 `build_static` cap (`pkg/config/sandbox.go:237`). |
 | `dev_server_port_range` | `[18000, 18999]` | Inclusive port range for Tier 3 (`web_serve` dev-mode) dev servers only. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) has no port-exposure capability — that capability was dropped, not ported, when `workspace_shell_bg` was merged (ADR-036 §3.1). Also feeds the Landlock bind/connect allow-list on ABI v4+. |
-| `browser_evaluate_enabled` | `true` (seeded) | Installation-wide switch for `browser_evaluate` (arbitrary in-page JavaScript). **Seeded `true` on a fresh install**; which agents may call the tool is a separate question answered by each agent's tool policy (Jim holds the only agent-level grant on a fresh install). Setting it to `false` is an operator opt-out: the tool stays registered and visible to the model, but refuses at execution with a message naming this setting. **The only way to turn it off is to hand-edit `config.json` and restart** — neither Settings → Security nor the sandbox-config API can express this key. Note what the JavaScript runs against: a browser holding your live logins. |
+| `browser_evaluate_enabled` | `true` (seeded) | Installation-wide switch for `browser_evaluate` (arbitrary in-page JavaScript). **Seeded `true` on a fresh install**; which agents may call the tool is a separate question answered by each agent's tool policy (Jim holds the only agent-level grant on a fresh install). Setting it to `false` is an operator opt-out: the tool stays registered and visible to the model, but refuses at execution with a message naming this setting. **The only way to turn it off is to hand-edit `config.json` and restart** — neither Settings → Sandbox & network nor the sandbox-config API can express this key. Note what the JavaScript runs against: a browser holding your live logins. |
 
-Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) is registered for every agent regardless of sandbox mode and is governed exclusively by each agent's explicit tool-policy entry (CLAUDE.md hard constraint 6) — set the `bash` policy to `deny` or `ask` per agent to restrict it, there is no global gate to flip.
+Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (ADR-036 unified the retired `exec`/`workspace_shell`/`workspace_shell_bg` tools into it) is registered for every agent regardless of sandbox mode. Who may run it follows the two policy layers: the installation-wide ceiling in `sandbox.tool_policies` is the default for every agent (on a fresh install `bash` is `ask` there), and an agent's own entry can only make it stricter, never looser. To lock `bash` down, set `deny` (or `ask`) globally in `sandbox.tool_policies`, or on one agent. Auto-approve (`sandbox.auto_approve`) is a separate switch, not a policy value: it acts only on a call whose policy resolves to `ask`, and it never turns a `deny` into a run.
 
 ## Modes
 
@@ -163,6 +167,4 @@ Graceful degradation is **not** a failure. Omnipus boots to completion with appl
 
 ## Restart-required UX
 
-The SPA Sandbox section (`src/components/settings/SandboxSection.tsx`) compares each editable field to the running value reported by `/api/v1/security/sandbox-status` and renders a "Restart required" pill next to any field that diverges. The mode toggle, allowed-paths editor, and SSRF preset all participate.
-
-Saving writes to disk via the existing config-update endpoint but does **not** trigger any in-process reload — the operator must run `systemctl restart omnipus` (or the equivalent for their deployment) for the new policy to take effect.
+See the start of this page: Settings shows **Needs restart** badges on **Sandbox mode**, **Filesystem model**, **Shell workspace limit** and **Allowed folders**, and offers a restart after saving them. **Internal network addresses** carries no restart badge.

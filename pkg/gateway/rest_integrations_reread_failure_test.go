@@ -100,7 +100,15 @@ func configRereadFailureFixture(t *testing.T, firstJSON string) (*restAPI, func(
 }
 
 func TestIntegrationProviderUpdate_ConfigRereadFailureIsVisible(t *testing.T) {
-	const loadError = "failed to detect config version: unexpected end of JSON input"
+	// The load now goes through the one writer (spec line 417), so a broken
+	// config.json fails the writer's own decode — "config: parse config.json:
+	// unexpected end of JSON input" — and the fallback read joins the same
+	// sentence again (a doubled wrapper text; reported as a production note).
+	// The spec pins that the failure is visible and names the file's parse
+	// failure, not a wrapper sentence, so every assertion below matches the
+	// injected parse error and the config.json naming instead of any exact
+	// full text (the old pre-C-19 wording is gone).
+	const injectedParseError = "unexpected end of JSON input"
 	// R3 needs usable defaults, not merely named providers. Dummy credentials
 	// live only at the process edge; config.json holds references, never keys.
 	t.Setenv("BRAVE_API_KEY", "fixture-brave-key")
@@ -133,7 +141,8 @@ func TestIntegrationProviderUpdate_ConfigRereadFailureIsVisible(t *testing.T) {
 		require.Equal(t, "brave", state.rawDefault, "the first read must receive the valid default role")
 		require.NotContains(t, state.web, "fallback_provider", "the fixture must reach the absent-fallback branch")
 		_, err := config.LoadConfig(api.configPath())
-		require.EqualError(t, err, loadError, "only the second read must fail with the injected JSON parse error")
+		require.ErrorContains(t, err, injectedParseError, "only the second read must fail with the injected JSON parse error")
+		require.ErrorContains(t, err, "config.json", "the load error names the file it failed to parse (one writer, spec line 417)")
 	})
 
 	t.Run("earlier_identical_read_rejects_with_visible_configuration_error", func(t *testing.T) {
@@ -165,7 +174,8 @@ func TestIntegrationProviderUpdate_ConfigRereadFailureIsVisible(t *testing.T) {
 		var probe map[string]any
 		require.NoError(t, json.Unmarshal(logs.Bytes(), &probe))
 		require.Equal(t, "ERROR", probe["level"])
-		require.Equal(t, loadError, probe["error"])
+		require.Contains(t, probe["error"], injectedParseError, "the production logging control reports the injected parse failure")
+		require.Contains(t, probe["error"], "config.json", "the logged load error names the file")
 		require.Equal(t, probeAPI.configPath(), probe["path"])
 		logs.Reset()
 
@@ -198,9 +208,11 @@ func TestIntegrationProviderUpdate_ConfigRereadFailureIsVisible(t *testing.T) {
 					loggedErrors = append(loggedErrors, reason)
 				}
 			}
-			assert.Equal(t, []string{loadError}, loggedErrors,
-				"#1103: the DuckDuckGo fallback config re-read failed, but the save was not rejected and its error was not logged; rejected=%t status=%d body=%q captured logs: %s",
+			require.Len(t, loggedErrors, 1,
+				"#1103: the DuckDuckGo fallback config re-read failed, but the save was not rejected and exactly its error must be logged; rejected=%t status=%d body=%q captured logs: %s",
 				rejected, w.Code, w.Body.String(), captured)
+			assert.Contains(t, loggedErrors[0], injectedParseError, "#1103: the logged error is the injected config parse failure")
+			assert.Contains(t, loggedErrors[0], "config.json", "the logged load error names the file")
 		}
 	})
 }

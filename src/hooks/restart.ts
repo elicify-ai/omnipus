@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type QueryObserverResult, type RefetchOptions } from '@tanstack/react-query'
 import { fetchPendingRestart, type PendingRestartEntry } from '@/lib/api'
 
 export const PENDING_RESTART_QUERY_KEY = ['pending-restart'] as const
@@ -10,7 +10,7 @@ export function usePendingRestart(): {
   isLoading: boolean
   isError: boolean
   error: unknown
-  refetch: () => Promise<unknown>
+  refetch: (options?: RefetchOptions) => Promise<QueryObserverResult<PendingRestartEntry[]>>
 } {
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: PENDING_RESTART_QUERY_KEY,

@@ -33,7 +33,7 @@ func TestRestoreSkillDiscoveryDefaults_DefaultRoundTrip(t *testing.T) {
 	p := filepath.Join(dir, "config.json")
 
 	def := DefaultConfig()
-	if err := SaveConfig(p, def); err != nil {
+	if err := saveConfigForTest(p, def); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 	cfg, err := LoadConfig(p)

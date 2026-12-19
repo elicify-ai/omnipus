@@ -19,6 +19,7 @@
 
 import type { ToolCall } from '@/lib/api'
 import type { DelegationEvent, DelegationEventKind } from '@/lib/delegationEvents.types'
+import { savedResultText } from './savedToolResult'
 
 /** Child lifecycle values the store reduces from `subagent_state`. */
 export type DelegationLifecycleState =
@@ -183,7 +184,7 @@ function cancelLanded(result: unknown): boolean {
 
 function runLaunchState(call: ToolCall | undefined): 'queued' | 'immediate' | 'unknown' {
   if (!call || call.status !== 'success') return 'unknown'
-  const state = parseLeadingJson(call.result)?.state
+  const state = parseLeadingJson(savedResultText(call.result))?.state
   if (state === 'queued') return 'queued'
   if (typeof state === 'string') return 'immediate'
   return 'unknown'
@@ -191,7 +192,7 @@ function runLaunchState(call: ToolCall | undefined): 'queued' | 'immediate' | 'u
 
 function runSessionId(call: ToolCall | undefined): string | undefined {
   if (!call) return undefined
-  return jsonString(parseLeadingJson(call.result), 'session_id')
+  return jsonString(parseLeadingJson(savedResultText(call.result)), 'session_id')
 }
 
 /** Lifecycle states that prove the child actually left the queue and ran (D10). */
@@ -257,14 +258,15 @@ function callError(call: ToolCall): string | undefined {
 }
 
 function refusalReason(call: ToolCall): string | undefined {
-  const json = parseLeadingJson(call.result)
+  const result = savedResultText(call.result)
+  const json = parseLeadingJson(result)
   const code = json?.error
   if (code === 'delegation_denied' || code === 'skill_not_found' || code === 'skill_not_granted') {
     // A denial payload with neither reason nor message still has the frame's
     // error string (pkg/gateway/websocket_forward_hub.go::hubToolExecEnd).
     return jsonString(json, 'reason') ?? jsonString(json, 'message') ?? callError(call)
   }
-  if (typeof call.result === 'string' && call.result.trim() !== '') return call.result.trim()
+  if (typeof result === 'string' && result.trim() !== '') return result.trim()
   return callError(call)
 }
 
@@ -411,7 +413,8 @@ function bashFromText(text: string): { sessionId: string; status: string; exitCo
   return { sessionId, status, exitCode: finiteExit(exitCode) }
 }
 
-function parseBash(result: unknown): { sessionId: string; status: string; exitCode?: number } | null {
+function parseBash(saved: unknown): { sessionId: string; status: string; exitCode?: number } | null {
+  const result = savedResultText(saved)
   const json = parseLeadingJson(result)
   const sessionId = jsonString(json, 'sessionId')
   const status = jsonString(json, 'status')

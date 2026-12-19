@@ -402,14 +402,43 @@ async function createTaskWithDue(
 }
 
 /**
- * Delete a task by ID (best-effort cleanup).
+ * Delete a task by ID (cleanup with retries).
+ *
+ * NOT silently best-effort: a swallowed DELETE failure would leak the task
+ * into this file's shared workspace and turn every LATER test's empty-state
+ * precondition (`calendar-empty-note` visible) into a spurious failure that
+ * points at the wrong test. Cleanup therefore retries once, treats 404 as
+ * already-deleted success, and on persistent failure makes the leak VISIBLE
+ * (annotation on the current test + the failing response attached to the
+ * report) instead of throwing from a finally block — a cleanup throw would
+ * mask an original in-test failure and make triage harder.
  */
 async function deleteTask(taskId: string): Promise<void> {
   const ctx = await newAdminApiContext();
   try {
-    await ctx.delete(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
-  } catch {
-    // best-effort
+    let lastFailure = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      try {
+        const res = await ctx.delete(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
+        if (res.ok() || res.status() === 404) return;
+        lastFailure = `DELETE /tasks/${taskId} answered ${res.status()}: ${(await res.text()).slice(0, 300)}`;
+      } catch (err) {
+        lastFailure = `DELETE /tasks/${taskId} threw: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+    test.info().annotations.push({
+      type: 'cleanup-failure',
+      description:
+        `deleteTask failed after 2 attempts — task ${taskId} LEAKS into later tests' ` +
+        `empty-state preconditions in this file's shared workspace: ${lastFailure}`,
+    });
+    test.info().attach('deleteTask-failure.txt', {
+      body: lastFailure,
+      contentType: 'text/plain',
+    });
   } finally {
     await ctx.dispose();
   }
@@ -663,3 +692,527 @@ test(
     }
   },
 );
+
+// ── Visual-audit regression checks (#2066 F73 / #2068 F79) ────────────────────
+//
+// Unit tests run in jsdom and cannot measure layout. These real-browser checks
+// pin the two Mac visual-audit findings:
+//   F73 — the empty "nothing scheduled" note is a normal-flow block ABOVE the
+//         grid (never an overlay on it), and the grid reclaims the note's
+//         space when a task appears without a window resize (FullCalendar must
+//         re-measure — FullCalendarView's showEmptyHint → updateSize effect).
+//   F79 — the "all-day" label and the hour labels share one computed font size.
+//
+// ORACLES are derived from the audit brief and the documented fix contracts,
+// NOT from running the code:
+//   - Header uniformity: all seven day headers must share one layout (all one
+//     line, or all weekday-over-date) with no header taller than the others.
+//     The theme's own contract (fullcalendar-theme.css: "min-content breaks at
+//     every space, so EVERY label stacks the same way"; one line only inside
+//     the 5.5em container query) makes BOTH modes legal — uniformity is the
+//     requirement. Line counts come from Range line-box rects, not CSS math.
+//   - Font parity: #2068's fix contract ("Hour labels and the 'all-day' label
+//     share one rule") — exact equality of the computed font-size strings.
+//   - Note above the grid: F73's fix contract ("A normal-flow block ABOVE the
+//     grid, never an overlay on it" — the old overlay hid "1:00 PM" at 768px
+//     and cut "10:00 AM" to "10:0" at 375px).
+//   - Grid inside the panel: F73's overflow failure mode ("the grid keeps its
+//     old height and runs past the bottom of the panel by the note's height").
+//   - Reclaim (round-2 corrected mechanism): the measurable element is the
+//     slots table — with expandRows, FullCalendar renders it with an inline
+//     `height: minHeight` where minHeight is the scroll grid's OWN measured
+//     clientHeight (@fullcalendar/timegrid internal.js TimeColsSlats render),
+//     while the scroller around it is CSS-driven (.fc-scroller-liquid
+//     { height: 100% }). FullCalendar's scroll grid DOES re-measure whenever
+//     its own React tree updates (SimpleScrollGrid.componentDidUpdate →
+//     handleSizing), e.g. when events arrive — it is NOT true that only
+//     updateSize can re-measure. The audited F73 bug is the note (a SIBLING
+//     of the <FullCalendar> element in fc-sovereign-wrapper) mounting or
+//     unmounting WITHOUT such an update reaching the scroll grid, so the
+//     table keeps the height measured before the DOM around it changed;
+//     FullCalendarView's showEmptyHint → updateSize effect is the fix that
+//     forces the re-measure. The reclaim is only OBSERVABLE when the grid
+//     has SURPLUS height (the 24h grid is 48 slot rows × 2rem = 1536px plus
+//     col headers and the all-day row), so the transition checks run at a
+//     tall viewport (1900px) where the rows are stretched, and assert in
+//     BOTH states that the slots table fills its scroller (within 1px), and
+//     across the transition that the table GROWS by the note's height. At
+//     overflow heights both states scroll and the re-measure is visually a
+//     no-op — a short viewport would make check (5) unmeasurable.
+//
+// Mid-test task visibility (no resize, no remount, no reload): the app's own
+// focus-refetch. TanStack focusManager listens for 'visibilitychange' on
+// window (@tanstack/query-core focusManager.ts) and refetches ACTIVE queries
+// that are STALE (shouldFetchOn → isStale → staleTime). The tasks query goes
+// stale after 30s (CalendarScreen.tsx staleTime: 30_000), so the test waits
+// 31s and dispatches window.dispatchEvent(new Event('visibilitychange')) —
+// the same signal a user returning to the window produces. The note then
+// disappears through the LIVE showEmptyHint effect, the exact code path the
+// F73 fix added.
+
+/** The three window widths of the Mac visual audit (#2066 F73 / #2068 F79). */
+const AUDIT_WIDTHS = [375, 768, 1280] as const;
+
+/**
+ * Window height per audited width for the empty-state layout checks. The
+ * brief pins the widths; these are realistic heights per device class
+ * (phone / tablet portrait / laptop).
+ */
+const AUDIT_VIEWPORT_HEIGHTS: Record<(typeof AUDIT_WIDTHS)[number], number> = {
+  375: 667,
+  768: 1024,
+  1280: 800,
+};
+
+/**
+ * Tall viewport for the empty→non-empty transition checks. The 24h timegrid
+ * renders 48 slot rows × 2rem = 1536px (theme rule `.fc-timegrid-slot`), plus
+ * col headers and the all-day row (~1620px total): below that container height
+ * the grid overflows and scrolls, and the reclaim is not measurable (see the
+ * oracle note above). 1900px leaves ~250px of stretch surplus.
+ */
+const RECLAIM_VIEWPORT_HEIGHT = 1900;
+
+/** Which calendar surface an audit check runs on. */
+type AuditSurface = 'full' | 'docked';
+
+/** URL of the calendar on one surface. Full view: the workspace Calendar tab. Docked: the Calendar side panel over Chat (wave 3, SP-40). */
+function surfaceUrl(surface: AuditSurface): string {
+  return surface === 'full'
+    ? `/#/workspaces/${workspaceId}/calendar`
+    : `/#/workspaces/${workspaceId}/chat?panel=calendar`;
+}
+
+/**
+ * Open the calendar on one surface at one window size, with NOTHING scheduled.
+ *
+ * Always lands on a FRESH document (goto + reload): the SPA's tasks-query cache
+ * is in-memory, and a hash-only navigation can arrive at a same-document state
+ * whose cached list still shows a task a previous test deleted. The
+ * empty-state precondition must come from the server, not from the cache.
+ *
+ * FullCalendar docks on Week by default (SP-39) on BOTH surfaces — the docked
+ * panel renders the same CalendarScreen as the workspace tab (panel-shell
+ * registry.tsx wires CalendarPanel → CalendarScreen).
+ *
+ * Returns the surface root: the docked panel's complementary landmark, or the
+ * page body for the full workspace tab.
+ */
+async function openEmptyCalendar(
+  page: import('@playwright/test').Page,
+  surface: AuditSurface,
+  width: (typeof AUDIT_WIDTHS)[number],
+  height: number,
+): Promise<import('@playwright/test').Locator> {
+  await page.setViewportSize({ width, height });
+  await page.goto(surfaceUrl(surface));
+  await page.reload();
+
+  const surfaceRoot =
+    surface === 'docked'
+      ? page.getByRole('complementary', { name: 'Calendar', exact: true })
+      : page.locator('body');
+
+  // Same transient-failure contract as navigateToCalendar: a "Failed to load
+  // workspace" banner under CI load is transient — reload and retry instead of
+  // timing out on a missing grid.
+  const weekView = surfaceRoot.locator('.fc-timeGridWeek-view');
+  const loadError = page.getByText('Failed to load workspace');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await Promise.race([
+      expect(weekView).toBeVisible({ timeout: 15_000 }).catch(() => {}),
+      expect(loadError).toBeVisible({ timeout: 15_000 }).catch(() => {}),
+    ]);
+    if (await weekView.isVisible()) break;
+    await page.reload();
+    await page.waitForTimeout(1_500);
+  }
+  await expect(weekView).toBeVisible({ timeout: 30_000 });
+
+  // Measure after fonts have settled, as the visual-audit harness did
+  // (document.fonts.ready + a short settle) — not mid font swap.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(300);
+  return surfaceRoot;
+}
+
+// ── Measurement plumbing (single evaluate, structured result) ────────────────
+
+interface AuditRect {
+  x: number;
+  y: number;
+  right: number;
+  bottom: number;
+}
+
+interface CalendarAudit {
+  headers: {
+    count: number;
+    heights: number[];
+    /** Visual line count per header cushion (Range line-box rects — CSS-independent). */
+    lines: number[];
+    /**
+     * Labels whose rendered text extends past their own column cell by more
+     * than 1px. Scrollgrid cells have NO overflow:hidden (verified: the only
+     * overflow:hidden rules in FC's injected CSS are on .fc-scroller-harness
+     * and h-event chips), so a too-wide label is not clipped — it visibly
+     * overflows into the neighbouring column. The measurement therefore
+     * compares the text's line boxes against the cell box (1px sub-pixel
+     * tolerance) instead of scrollWidth, which on a shrink-to-fit inline-block
+     * cushion never reports the overflow.
+     */
+    overflowingCells: string[];
+  };
+  allDay: {
+    text: string;
+    fontSize: string | null;
+  };
+  hourLabels: {
+    count: number;
+    fontSize: string | null;
+    boxes: Array<AuditRect & { text: string }>;
+  };
+  note: AuditRect | null;
+  fc: AuditRect | null;
+  panel: AuditRect | null;
+  scroller: (AuditRect & { clientHeight: number; slotsTableHeight: number }) | null;
+}
+
+/**
+ * Measure the rendered Week grid for the audit checks. One synchronous
+ * evaluate so a React re-render between reads cannot mix two layout states.
+ *
+ * Hour labels are filtered to those visible inside their scroller's vertical
+ * band — the same filter the visual-audit harness used (labels scrolled out of
+ * view cannot overlap anything the user sees).
+ */
+async function measureCalendar(page: import('@playwright/test').Page): Promise<CalendarAudit> {
+  return page.evaluate<CalendarAudit>(() => {
+    const round = (n: number) => Math.round(n * 100) / 100;
+    const boxOf = (el: Element): AuditRect => {
+      const r = el.getBoundingClientRect();
+      return { x: round(r.x), y: round(r.y), right: round(r.right), bottom: round(r.bottom) };
+    };
+
+    const cushions = Array.from(
+      document.querySelectorAll<HTMLElement>('.fc .fc-col-header-cell-cushion'),
+    );
+    const lineRectsOf = (el: HTMLElement): DOMRect[] => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+    };
+    const lineCount = (el: HTMLElement): number =>
+      new Set(lineRectsOf(el).map((r) => Math.round(r.top))).size;
+    // Labels whose text extends past their own column cell (the <th>) by more
+    // than 1px. There is no overflow:hidden on scrollgrid cells, so this is
+    // VISIBLE overflow into the neighbouring column, not clipping — and it is
+    // invisible to the cushion's own scrollWidth (a shrink-to-fit inline-block
+    // grows with its content).
+    const overflowingCells: string[] = [];
+    for (const c of cushions) {
+      const th = c.closest('th');
+      if (!th) continue;
+      const tb = th.getBoundingClientRect();
+      for (const r of lineRectsOf(c)) {
+        const pastRight = r.right - tb.right;
+        const pastLeft = tb.left - r.left;
+        if (pastRight > 1 || pastLeft > 1) {
+          overflowingCells.push(
+            `${(c.textContent ?? '').trim()} extends ${round(Math.max(pastRight, pastLeft))}px past its cell`,
+          );
+          break;
+        }
+      }
+    }
+
+    const visibleInScroller = (el: HTMLElement): boolean => {
+      const s = el.closest('.fc-scroller');
+      if (!s) return false;
+      const b = el.getBoundingClientRect();
+      const sb = s.getBoundingClientRect();
+      return b.bottom > sb.top && b.top < sb.bottom;
+    };
+    const labelEls = Array.from(
+      document.querySelectorAll<HTMLElement>('.fc .fc-timegrid-slot-label-cushion'),
+    ).filter(visibleInScroller);
+
+    const allDayEl = document.querySelector<HTMLElement>('.fc .fc-timegrid-axis-cushion');
+    const noteEl = document.querySelector<HTMLElement>('[data-testid="calendar-empty-note"]');
+    const fcEl = document.querySelector<HTMLElement>('.fc');
+    const panelEl = document.querySelector<HTMLElement>('[data-testid="calendar-grid"]');
+    const scrollerEl = labelEls.length > 0 ? labelEls[0].closest('.fc-scroller') : null;
+
+    return {
+      headers: {
+        count: cushions.length,
+        heights: cushions.map((c) => round(c.getBoundingClientRect().height)),
+        lines: cushions.map(lineCount),
+        overflowingCells,
+      },
+      allDay: {
+        text: (allDayEl?.textContent ?? '').trim(),
+        fontSize: allDayEl ? getComputedStyle(allDayEl).fontSize : null,
+      },
+      hourLabels: {
+        count: labelEls.length,
+        fontSize: labelEls.length > 0 ? getComputedStyle(labelEls[0]).fontSize : null,
+        boxes: labelEls.map((el) => ({ text: (el.textContent ?? '').trim(), ...boxOf(el) })),
+      },
+      note: noteEl ? boxOf(noteEl) : null,
+      fc: fcEl ? boxOf(fcEl) : null,
+      panel: panelEl ? boxOf(panelEl) : null,
+      scroller:
+        scrollerEl !== null
+          ? {
+              ...boxOf(scrollerEl),
+              clientHeight: scrollerEl.clientHeight,
+              // The slots table inside THIS scroller — the element whose
+              // inline height FullCalendar computes (expandRows →
+              // `height: minHeight`, minHeight = its own measured clientHeight,
+              // @fullcalendar/timegrid internal.js TimeColsSlats render).
+              slotsTableHeight: (() => {
+                const table = scrollerEl.querySelector<HTMLElement>('.fc-timegrid-slots table');
+                return table ? round(table.getBoundingClientRect().height) : 0;
+              })(),
+            }
+          : null,
+    };
+  });
+}
+
+/** Rectangle intersection test (shared edge = no overlap). */
+function rectsOverlap(a: AuditRect, b: AuditRect): boolean {
+  return !(a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y);
+}
+
+// ── (l) Empty-state layout contract — full view and docked panel ─────────────
+
+for (const surface of ['full', 'docked'] as const) {
+  const surfaceLabel = surface === 'full' ? 'full view' : 'docked panel';
+  const letter = surface === 'full' ? 'l' : 'm';
+
+  for (const width of AUDIT_WIDTHS) {
+    test(
+      `(${letter}) visual audit #2066/#2068 ${surfaceLabel} @ ${width}px: uniform day headers, ` +
+        'matching all-day/hour font sizes, note above the grid, grid inside the panel',
+      async ({ page }) => {
+        // Traces to: #2066 F73 / #2068 F79 (Mac visual audit) — checks 1–4 on
+        // the empty Week view at one audited width on one surface.
+        const surfaceRoot = await openEmptyCalendar(
+          page,
+          surface,
+          width,
+          AUDIT_VIEWPORT_HEIGHTS[width],
+        );
+
+        // Precondition: the empty note is rendered (nothing scheduled) — it is
+        // the subject of checks 3 and 4's geometry.
+        const note = surfaceRoot.locator('[data-testid="calendar-empty-note"]');
+        await expect(note).toBeVisible({ timeout: 10_000 });
+
+        const m = await measureCalendar(page);
+
+        // (1) All seven day headers share ONE layout; no header taller than
+        // the others. Both uniform modes are legal per the theme contract.
+        expect(m.headers.count, 'the Week grid renders exactly seven day headers').toBe(7);
+        const tallest = Math.max(...m.headers.heights);
+        const shortest = Math.min(...m.headers.heights);
+        expect(
+          tallest - shortest,
+          `day-header heights [${m.headers.heights.join(', ')}] — no header taller than ` +
+            'the others (1px sub-pixel rounding allowed)',
+        ).toBeLessThanOrEqual(1);
+        expect(
+          new Set(m.headers.lines).size,
+          `day-header line counts [${m.headers.lines.join(', ')}] — all seven share one ` +
+            'layout (all one line, or all weekday-over-date)',
+        ).toBe(1);
+        expect(
+          m.headers.lines.every((n) => n >= 1),
+          `line counts must be measurable on every header (got [${m.headers.lines.join(', ')}])`,
+        ).toBe(true);
+        expect(
+          m.headers.overflowingCells,
+          `day-header text extending past its own column cell (1px tolerance): ` +
+            `[${m.headers.overflowingCells.join(', ')}]`,
+        ).toEqual([]);
+
+        // (2) The "all-day" label and an hour label have the SAME computed
+        // font size — exact equality (#2068 F79).
+        expect(
+          m.allDay.text,
+          'selector guard: the timegrid axis cushion must carry the all-day text',
+        ).toMatch(/all-day/i);
+        expect(
+          m.hourLabels.count,
+          'the Week grid must render hour labels inside the scroller',
+        ).toBeGreaterThan(0);
+        expect(
+          m.allDay.fontSize,
+          `all-day label font size ${m.allDay.fontSize} must equal the hour-label font size ` +
+            `${m.hourLabels.fontSize} (computed values, exact)`,
+        ).toBe(m.hourLabels.fontSize);
+
+        // (3) The empty note sits ABOVE the grid and intersects no hour label
+        // visible inside the scroller (#2066 F73).
+        expect(m.note, 'the empty note must be rendered').not.toBeNull();
+        expect(m.fc, 'the calendar grid must be rendered').not.toBeNull();
+        expect(
+          m.note!.bottom,
+          `note bottom ${m.note!.bottom} must sit at or above the grid top ${m.fc!.y}`,
+        ).toBeLessThanOrEqual(m.fc!.y + 1);
+        const overlappingLabels = m.hourLabels.boxes
+          .filter((l) => rectsOverlap(l, m.note!))
+          .map((l) => `${l.text} @ (${l.x},${l.y})`);
+        expect(
+          overlappingLabels,
+          `hour labels visible in the scroller intersecting the note: ` +
+            `[${overlappingLabels.join(', ')}]`,
+        ).toEqual([]);
+
+        // (4) The grid stays inside its panel (F73's overflow failure mode).
+        expect(m.panel, 'the calendar panel container must be rendered').not.toBeNull();
+        expect(
+          m.fc!.bottom,
+          `grid bottom ${m.fc!.bottom} must not run past the panel bottom ${m.panel!.bottom}`,
+        ).toBeLessThanOrEqual(m.panel!.bottom + 1);
+        expect(
+          m.fc!.y,
+          `grid top ${m.fc!.y} must not start above the panel top ${m.panel!.y}`,
+        ).toBeGreaterThanOrEqual(m.panel!.y - 1);
+      },
+    );
+  }
+}
+
+// ── (n) Empty → non-empty WITHOUT a window resize — the F73 reclaim ──────────
+
+for (const surface of ['full', 'docked'] as const) {
+  const surfaceLabel = surface === 'full' ? 'full view' : 'docked panel';
+  const letter = surface === 'full' ? 'n' : 'o';
+
+  for (const width of AUDIT_WIDTHS) {
+    test(
+      `(${letter}) visual audit #2066 F73 ${surfaceLabel} @ ${width}px: a task created via the ` +
+        'API removes the note and the grid reclaims its space — no window resize',
+      async ({ page }) => {
+        // Traces to: #2066 F73 — the updateSize contract: when the empty note
+        // disappears on a LIVE grid (no resize, no remount, no reload),
+        // FullCalendar must re-measure so the grid reclaims the note's space
+        // instead of leaving a gap (or, in the reverse direction, running past
+        // the panel bottom).
+        test.setTimeout(150_000);
+
+        const surfaceRoot = await openEmptyCalendar(
+          page,
+          surface,
+          width,
+          RECLAIM_VIEWPORT_HEIGHT,
+        );
+
+        // Empty precondition (from the server — openEmptyCalendar forces a
+        // fresh document), then capture the BEFORE geometry.
+        const note = surfaceRoot.locator('[data-testid="calendar-empty-note"]');
+        await expect(note).toBeVisible({ timeout: 10_000 });
+        const before = await measureCalendar(page);
+        expect(
+          before.scroller,
+          'the timegrid scroller must be measurable in the empty state',
+        ).not.toBeNull();
+        // BEFORE state (note shown): the grid must already fill its
+        // note-squeezed container. This is the half of the audited bug the
+        // note-APPEARS direction would break — the grid keeping the taller
+        // height it measured before the note existed. Without this, a stale
+        // height on the BEFORE side would only show up as an inflated "growth".
+        expect(
+          Math.abs(before.scroller!.slotsTableHeight - before.scroller!.clientHeight),
+          `BEFORE the transition the slots table must fill its scroller: table ` +
+            `${before.scroller!.slotsTableHeight}px vs scroller clientHeight ` +
+            `${before.scroller!.clientHeight}px (1px tolerance)`,
+        ).toBeLessThanOrEqual(1);
+
+        // Create the task through the API mid-test (the spec's existing REST
+        // helpers) — due Wednesday of the current week so the chip lands in
+        // the rendered Week view.
+        const title = `E2E visual audit ${surface} ${width}px`;
+        const dueDate = dayOfCurrentWeek(2);
+        let taskId: string;
+        try {
+          const task = await createTaskWithDue(workspaceId, title, dueDate);
+          taskId = task.id;
+        } catch (err) {
+          // Tasks endpoint not available — RED by policy, not a skip (same
+          // contract as tests (j)/(k) above).
+          throw new Error(
+            `BLOCKED: createTaskWithDue failed — tasks endpoint unavailable: ${err}. ` +
+              'The reclaim assertions are meaningless without a seeded task, and an ' +
+              'unavailable tasks endpoint is an implementation or environment gap the ' +
+              'skip policy requires to fail, not skip green.',
+            { cause: err },
+          );
+        }
+
+        try {
+          // The tasks query goes stale 30s after its fetch (staleTime: 30_000,
+          // CalendarScreen.tsx). Wait out the staleness window, then fire the
+          // app's OWN focus-refetch signal. No viewport change happens from
+          // here on — the note must disappear through the live showEmptyHint
+          // effect, which is exactly the code path that must call updateSize.
+          await page.waitForTimeout(31_000);
+          await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+
+          // Non-empty: the task's chip must arrive in the grid…
+          await expect(
+            surfaceRoot.locator('.fc-event', { hasText: title }).first(),
+          ).toBeVisible({ timeout: 20_000 });
+          // …and the note must go away.
+          await expect(note).toBeHidden({ timeout: 15_000 });
+
+          const after = await measureCalendar(page);
+          expect(
+            after.note,
+            'the empty note must be gone from the DOM (unmounted, not merely invisible)',
+          ).toBeNull();
+          expect(after.headers.count, 'the Week grid must still render seven day headers').toBe(
+            7,
+          );
+          expect(
+            after.scroller,
+            'the timegrid scroller must still be measurable with tasks present',
+          ).not.toBeNull();
+
+          // The grid reclaims the space (F73): the slots table — the element
+          // whose height FullCalendar computes — must GROW by the note's
+          // height…
+          expect(
+            after.scroller!.slotsTableHeight,
+            `the slots table must grow when the note leaves (the reclaim): ` +
+              `before=${before.scroller!.slotsTableHeight}px ` +
+              `after=${after.scroller!.slotsTableHeight}px`,
+          ).toBeGreaterThan(before.scroller!.slotsTableHeight + 1);
+          // …and must exactly fill the scroller in the new state (within 1px):
+          // a stale height would leave a gap where the note was, and this is
+          // the assertion that fails if the updateSize effect is removed.
+          // (No scrollHeight comparison: scrollHeight is defined as at least
+          // clientHeight, so a "scrollHeight fills clientHeight" assertion can
+          // never fail and proves nothing.)
+          expect(
+            Math.abs(after.scroller!.slotsTableHeight - after.scroller!.clientHeight),
+            `AFTER the transition the slots table must fill its scroller: table ` +
+              `${after.scroller!.slotsTableHeight}px vs scroller clientHeight ` +
+              `${after.scroller!.clientHeight}px (1px tolerance)`,
+          ).toBeLessThanOrEqual(1);
+          // …and the grid stays inside the panel.
+          expect(
+            after.fc!.bottom,
+            `grid bottom ${after.fc!.bottom} must not run past the panel bottom ` +
+              `${after.panel!.bottom} after the transition`,
+          ).toBeLessThanOrEqual(after.panel!.bottom + 1);
+        } finally {
+          await deleteTask(taskId);
+        }
+      },
+    );
+  }
+}

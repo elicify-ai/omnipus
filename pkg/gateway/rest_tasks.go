@@ -21,10 +21,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -221,7 +223,7 @@ func (a *restAPI) syncTaskGoalRecord(
 		}
 		return gs.Create(g)
 	}
-	_, err = gs.Update(existing.GoalID, func(g *goal.Goal) error {
+	_, err = gs.Update(existing.GoalID, goal.Write{Mutate: func(g *goal.Goal) error {
 		if criteriaProvided {
 			if sErr := g.SetCriteria(criteria, now); sErr != nil {
 				return sErr
@@ -233,7 +235,7 @@ func (a *restAPI) syncTaskGoalRecord(
 			}
 		}
 		return nil
-	})
+	}})
 	return err
 }
 
@@ -921,6 +923,9 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
+	// FR-041 / S-77: a task a person creates on the Board is work with no
+	// starting message: its origin is independent.
+	t.Provenance = []string{string(bus.OriginIndependent)}
 	if err := a.taskStore.Create(t); err != nil {
 		if isTaskValidationErr(err) {
 			jsonTaskValidationErr(w, err)
@@ -1444,7 +1449,9 @@ func (tp *taskPatch) applyUpdate() bool {
 	// holds the task's coordination lock across the task write and the paired
 	// goal's synchronisation (criteria/dod here, then the prompt), so REST and
 	// update_task writers of one task are strictly ordered.
-	req := tools.TaskWriteRequest{Patch: tp.patch, Prior: true}
+	// A person's UI write leaves the task's stored provenance unchanged
+	// (R3-C1): it carries none.
+	req := tools.TaskWriteRequest{Patch: tp.patch, Prior: true, Provenance: bus.UnresolvedProvenance()}
 	if tp.detachResetsStatus {
 		// The detach above optimistically added `status: inbox`. A terminal or
 		// `blocked` member legitimately refuses that (done is frozen; blocked
@@ -2095,13 +2102,18 @@ func (a *restAPI) reconcileOrphanBlockedByEdges() {
 
 // --- Tasks ---
 
-// validateEntityID rejects IDs that contain path separators, "..", or null bytes
-// to prevent path traversal attacks.
+// validateEntityID rejects IDs that contain path separators, "..", or any
+// control character (unicode.IsControl: C0 including NUL, DEL and C1). The
+// path rules stop path traversal; the control-character rule means no id
+// that passes here can carry a line break or tab into a file name, a log
+// record or a reply (Chief Architect ruling 2026-12-03 R8 V1-V7). Every
+// create path that lets a person or an agent choose an id that later comes
+// through here refuses the same characters.
 func validateEntityID(id string) error {
 	if id == "" {
 		return fmt.Errorf("id must not be empty")
 	}
-	if strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") || strings.ContainsRune(id, 0) {
+	if strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		return fmt.Errorf("invalid id")
 	}
 	return nil

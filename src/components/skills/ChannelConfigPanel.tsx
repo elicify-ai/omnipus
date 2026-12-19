@@ -26,12 +26,14 @@ import {
   fetchWorkspace,
   isWorker,
   isApiError,
+  programsQueryKeys,
 } from '@/lib/api'
 import { getChannelFields, splitIdListText, type ChannelField } from '@/lib/channel-fields'
 import { AdvancedDisclosure } from '@/components/shared/AdvancedDisclosure'
 import { useUiStore } from '@/store/ui'
 import { WHATSAPP_CHANNEL_ID } from './whatsappChannelId'
 import { WhatsAppNativeNotice } from './WhatsAppNativeNotice'
+import { ChannelProgramsSection } from './ChannelProgramsSection'
 import { ChannelOutboundSection } from '@/components/connectors/ChannelOutboundSection'
 import { getWhatsAppEnableErrorMessage } from '@/lib/whatsappEnableError'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
@@ -498,8 +500,9 @@ export function ChannelConfigPanel({
     enabled: open && !isWebchat,
   })
 
-  const [selectedAgentId, setSelectedAgentId] = useState<string>('__none__')
-  // workspace selector state — empty string = no workspace chosen
+  // Picker state — empty string = nothing chosen. Empty (not a sentinel with
+  // no list entry) is what lets each closed picker draw its hint (#2058).
+  const [selectedAgentId, setSelectedAgentId] = useState<string>('')
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>('')
 
   useEffect(() => {
@@ -508,7 +511,7 @@ export function ChannelConfigPanel({
     // EMPTY ids. Hydrate the pickers as "nothing chosen"; never seed them with
     // an invented destination.
     setSelectedWorkspaceId(routing.bound ? routing.workspace_id : '')
-    setSelectedAgentId(routing.bound ? routing.default_agent_id : '__none__')
+    setSelectedAgentId(routing.bound ? routing.default_agent_id : '')
   }, [routing])
 
   // workspace list — always loaded when panel is open (non-webchat)
@@ -551,6 +554,9 @@ export function ChannelConfigPanel({
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['channel-routing', channelId] })
+      // Rebinding turns the channel's program switch off in the same write
+      // (spec cli-credentials FR-009): read it again.
+      queryClient.invalidateQueries({ queryKey: programsQueryKeys.channel(channelId) })
       addToast({ message: 'Routing saved', variant: 'success' })
     },
     onError: (err: unknown) => {
@@ -577,7 +583,7 @@ export function ChannelConfigPanel({
   useEffect(() => {
     if (!open) {
       setSelectedWorkspaceId('')
-      setSelectedAgentId('__none__')
+      setSelectedAgentId('')
       setFieldErrors({})
       setFormValues({})
       setHasStoredSecret({})
@@ -1120,12 +1126,11 @@ export function ChannelConfigPanel({
                       </Label>
                       <div data-testid="routing-workspace-select">
                         <SmartSelect
-                          value={selectedWorkspaceId || '__none__'}
+                          value={selectedWorkspaceId}
                           onValueChange={(v) => {
-                            const next = v === '__none__' ? '' : v
-                            setSelectedWorkspaceId(next)
+                            setSelectedWorkspaceId(v)
                             // Changing workspace clears the agent selection (member set changed)
-                            setSelectedAgentId('__none__')
+                            setSelectedAgentId('')
                             // Never persists here: the routing PUT requires the
                             // nonblank (workspace, agent) pair (K14) — wait until
                             // the agent is chosen too.
@@ -1190,11 +1195,13 @@ export function ChannelConfigPanel({
                               // Persist only when BOTH picks are named (MAJ-001):
                               // the wire pair is required and nonblank (K14), so a
                               // half-made choice never goes out.
-                              if (isBoundFlow && v !== '__none__' && v !== '') {
+                              if (isBoundFlow && v !== '') {
                                 doSaveRoutingDebounced(v, selectedWorkspaceId)
                               }
                             }}
-                            placeholder="Select an agent from this workspace"
+                            // #2058: a disabled picker says why, as the Add
+                            // channel dialog does (ConnectorsScreen).
+                            placeholder={isBoundFlow ? 'Select an agent from this workspace' : 'Pick a workspace first'}
                             items={filteredAgents.map((a) => ({ value: a.id, label: a.name }))}
                           />
                         </div>
@@ -1202,7 +1209,7 @@ export function ChannelConfigPanel({
 
                       {/* FR-004 / US-3 AC-1: hint when workspace chosen but no agent selected.
                           Not shown during a workspace load error (separate error state handles that). */}
-                      {isBoundFlow && !workspaceLoadError && (selectedAgentId === '__none__' || selectedAgentId === '') && !(coreTeam !== null && coreTeam.length === 0) && (
+                      {isBoundFlow && !workspaceLoadError && selectedAgentId === '' && !(coreTeam !== null && coreTeam.length === 0) && (
                         <p
                           data-testid="routing-agent-required-hint"
                           className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]"
@@ -1218,6 +1225,19 @@ export function ChannelConfigPanel({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Programs — spec cli-credentials FR-009 / S-148: the channel's
+                program switch, beside the binding it applies to. Hidden for
+                webchat, whose setting lives in Settings → Programs. */}
+            {!isWebchat && (
+              <ChannelProgramsSection
+                channelId={channelId}
+                open={open}
+                routing={routingError ? undefined : routing}
+                workspaces={workspaces}
+                agents={agents}
+              />
             )}
 
             {/* Actions */}

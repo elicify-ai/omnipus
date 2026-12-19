@@ -59,7 +59,7 @@ When a wait runs out, cleanup continues and the log shows a warning such as `Clo
 
 ## A connection shows a credential error (degraded)
 
-A connector, provider, mailbox, MCP server, or assistant-connector whose stored secret is missing, was deleted, or can no longer be read is shown as degraded — the row's or card's error names the exact credential reference to fix, for example `secret reference MY_BOT_TOKEN is missing from the credential store`. Missing credential references are handled as integration-specific errors. An individual authentication failure is handled the same way when another stored entry decrypts. Every integration using that reference can be affected. Other credential failures—including malformed entry encodings—can stop startup or reject reloads and settings refreshes even if another entry decrypts. More than one integration can depend on the same credential reference. A whole-vault failure is different, as described below. The reason shows where the integration lives: a chat-channel or mailbox row on the **Connectors** screen shows it under its status badge, a provider's row under **Settings → Providers** shows it as the row's error line, and an MCP server's card under **Skills & Tools → MCP Servers** shows it under the status badge. **Doctor** (Settings → Security, Security health) flags degraded chat channels only; for providers, mailboxes and MCP servers, read the reason on their own row or card.
+A connector, provider, mailbox, MCP server, or assistant-connector whose stored secret is missing, was deleted, or can no longer be read is shown as degraded — the row's or card's error names the exact credential reference to fix, for example `secret reference MY_BOT_TOKEN is missing from the credential store`. Missing credential references are handled as integration-specific errors. An individual authentication failure is handled the same way when another stored entry decrypts. Every integration using that reference can be affected. Other credential failures—including malformed entry encodings—can stop startup or reject reloads and settings refreshes even if another entry decrypts. More than one integration can depend on the same credential reference. A whole-vault failure is different, as described below. The reason shows where the integration lives: a chat-channel or mailbox row on the **Connectors** screen shows it under its status badge, a provider's row under **Settings → Providers** shows it as the row's error line, and an MCP server's card under **Skills & Tools → MCP Servers** shows it under the status badge. **Doctor** (Settings → Protection, Security health) flags degraded chat channels only; for providers, mailboxes and MCP servers, read the reason on their own row or card.
 
 To fix it, re-enter the credential where the row points you — **Connectors** for a chat channel or mailbox, **Settings → Providers** for a model key, the Credential Vault for a raw entry — and save. The connection recovers on the next settings save or restart.
 
@@ -137,7 +137,7 @@ Finish onboarding to fix it. Open `http://localhost:5000` — on a fresh install
 
 ## A chat turn stops before a finished answer
 
-If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Settings → Chat → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
+If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
 
 When you stop a turn, the stopped-turn notice appears after the partial reply, and a reopened or reloaded conversation shows the same order, with the reply and its tool cards together in one bubble. Conversations saved before this was fixed (#1775) keep their old saved order: the notice sits before the partial reply and the reply can show split in two. That is cosmetic. Nothing is lost, and new stops are saved in the corrected order. If the reload happens in the moment before the notice is saved (a slow disk or a stalled provider can delay it by about 2 seconds), the notice is shown once: the saved copy is matched to the one already on screen. If you press Stop before the assistant has written anything, you now see the stopped-turn notice straight away, the same as after a reload, instead of an empty "(interrupted)" bubble with no notice.
 
@@ -149,8 +149,9 @@ A provider can also report an error after it has already started streaming a rep
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
-| The request itself was rejected (400, 422) | The provider-rejected message | No |
-| Moderation or content policy | The content-policy message | No |
+| The request itself was rejected (400, 422) | The provider-rejected message, when no Fallback model could answer instead | No — the next Fallback model is tried instead |
+| The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
+| Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
@@ -226,12 +227,13 @@ After a gateway upgrade, reload every browser tab that stayed open across it; th
 
 If the last attempt also fails, the turn ends with the cause in plain words — for example "We couldn't reach the model provider" — and your message stays in the chat, so you can retry or switch models.
 
-What is not retried:
+Failures outside this connection-retry plan:
 
 | Failure | What happens |
 |---|---|
-| A wrong or missing key, or no credit (401, 402, 403) | The error appears at once; every retry would fail the same way |
-| The request itself is rejected (unknown model, conversation too long) | The error appears at once |
+| A wrong or missing key, or no credit (401, 402, 403), without recognised content-policy evidence | The same model is not retried by this connection-retry plan. The next eligible configured fallback is tried; if none can answer, the failure is shown |
+| The provider says the model was not found or is not offered | The next eligible configured fallback is tried. If no model can answer, the chat shows the applicable final error. When that error is that the model was not found, the notice asks you to choose a model offered by the provider in the agent's settings |
+| The conversation is too long for the model | Omnipus tries shortening the conversation rather than switching models. If it cannot shorten it further, or the context-retry limit is reached, the request fails |
 | The provider is slow or silent rather than unreachable | Handled by the per-request time limit and the 5-minute silence limit instead, because each such attempt can already take minutes |
 | Part of the reply was already shown when the failure happened | Not retried, so you never see half an answer followed by a second copy |
 
@@ -247,7 +249,7 @@ Before the reply starts, the waiting notice shows an end time for **this attempt
 
 ## The model ended its answer without sending anything
 
-On a connection that uses the OpenAI-compatible streaming format, the provider can close a streamed answer without sending any text, any tool call or any signal that the answer is finished. Omnipus does not treat that as a valid empty reply. It follows the same rule as a call that never answered: when the agent has a fallback model, the fallback is tried; otherwise the call is tried again, 3 attempts in total, with a retry line in between that names the model, for example "model-a sent an empty reply. Retrying automatically in 0:02 (attempt 2 of 3)." If every attempt ends empty, the turn ends with the error `provider_empty_reply`: "The model provider ended its answer without sending anything." Retry. If it keeps happening, turn on **Settings → Chat → Verbose chat** before retrying again, then inspect any **Technical details** shown with the new failure. Turning it on after a failure or reopening the chat does not recover details that were not kept.
+On a connection that uses the OpenAI-compatible streaming format, the provider can close a streamed answer without sending any text, any tool call or any signal that the answer is finished. Omnipus does not treat that as a valid empty reply. It follows the same rule as a call that never answered: when the agent has a fallback model, the fallback is tried; otherwise the call is tried again, 3 attempts in total, with a retry line in between that names the model, for example "model-a sent an empty reply. Retrying automatically in 0:02 (attempt 2 of 3)." If every attempt ends empty, the turn ends with the error `provider_empty_reply`: "The model provider ended its answer without sending anything." Retry. If it keeps happening, turn on **Profile → Chat display → Verbose chat** before retrying again, then inspect any **Technical details** shown with the new failure. Turning it on after a failure or reopening the chat does not recover details that were not kept.
 
 ## The provider rejects your model requests
 
@@ -258,7 +260,7 @@ For an HTTP 400 rejection, the failure notice distinguishes a wrong model from a
 | Notice | Meaning and next step |
 |---|---|
 | `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 
@@ -289,11 +291,11 @@ If the final streamed reply cannot be saved, the live chat shows **"Sorry, I cou
 
 A failed write does not prove that the reply or its error notice was saved. The current connection's retained event history can carry the notice, and active-turn handling attempts to record it, but failing storage can prevent that record too. After a reload or restart, inspect the saved history and gateway log rather than assuming the notice must return. Fix disk space, permissions or the path problem before retrying. Work already done outside the conversation is not undone.
 
-The **context-window compression/retry notice** described above — not a failed-save notice — is shown or hidden by **Settings → Chat → Verbose chat**. Live chat, reopened history and conversation replay use that same display setting.
+The **context-window compression/retry notice** described above — not a failed-save notice — is shown or hidden by **Profile → Chat display → Verbose chat**. Live chat, reopened history and conversation replay use that same display setting.
 
 ### "This endpoint did not report a context length for this model"
 
-A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. Set the context length explicitly at **Settings → Models → Model overrides → Context length**, then retry.
+A local or self-hosted model's endpoint did not report how much it can read at once, and no operator override exists. Omnipus refuses to run on a guessed window rather than risk silent overflow. Set the context length explicitly at **Settings → Limits → Model overrides**, then retry.
 
 ### 404 "No endpoints found that support tool use"
 
@@ -329,7 +331,7 @@ The `model` value reaches the provider exactly as written; on OpenRouter, IDs ca
 }
 ```
 
-`api_key_ref` names an entry in the encrypted credential store. Set it without touching files with `omnipus credentials set openrouter_api_key sk-or-v1-...`, or use **Settings → Security → Credential Vault** in the web app.
+`api_key_ref` names an entry in the encrypted credential store. Set it without touching files with `omnipus credentials set openrouter_api_key sk-or-v1-...`, or use **Settings → Keys & secrets** in the web app.
 
 ## Saving a search integration fails with "could not read the current configuration"
 
@@ -376,7 +378,7 @@ During that format conversion, the gateway refuses to start and leaves the crede
 | "N of M entries failed authentication" and names them | The named entries could not be authenticated | Back up `credentials.json`, remove the named entries, restart, then enter their values again |
 | "already migrated it once" | A version-1 file is present alongside the completed-conversion marker | Remove `credentials.json.migrated` only if you deliberately restored a trusted version-1 backup. Otherwise treat the file as potentially tampered with and investigate it |
 
-To remove an entry by hand: stop the gateway, back up `credentials.json`, open it in a text editor, and delete the named entry (its name and its `nonce` and `ciphertext` lines) from the `credentials` section. Restart the gateway, then enter the value again in **Settings**, **Security**, **Credential Vault**, or with `omnipus credentials set <name> <value>`.
+To remove an entry by hand: stop the gateway, back up `credentials.json`, open it in a text editor, and delete the named entry (its name and its `nonce` and `ciphertext` lines) from the `credentials` section. Restart the gateway, then enter the value again in **Settings**, **Keys & secrets**, or with `omnipus credentials set <name> <value>`.
 
 ### Restoring a credential backup
 
@@ -390,7 +392,7 @@ Normal entry reads never fall back to a different encryption format after an aut
 
 ## The page shows "Something went wrong loading this page"
 
-A page, panel, or the onboarding wizard could not load or render — for example when a tab still references JavaScript files from an earlier deployment. This is not a sign-in failure and not a reason to restart setup. Press **Reload page** to fetch the current files and try again. If the message keeps returning, open your browser's developer console and copy the error when reporting the problem. Look for `[router] route load/render failed:` or `[app] Uncaught render error:`.
+A page, panel, or the onboarding wizard could not load or render — for example when a tab still references JavaScript files from an earlier deployment. This is not a sign-in failure and not a reason to restart setup. Press **Reload page** to fetch the current files and try again. If the message keeps returning, open your browser's developer console and copy the error when reporting the problem. Look for `[router] route load/render failed:` or `[app] Uncaught render error:`. If your browser reports that you are offline, a failed start-up state request shows as a warning (`[app] Failed to fetch app state:`) instead of an error; while you are online it stays an error.
 
 ## An agent is missing and a notice says its data is invalid
 
@@ -446,9 +448,17 @@ The operator must correct the storage layout; **Retry** does not remove or repla
 
 Other session reads and writes that hit a storage failure answer in the same way — "This session could not be read / renamed / deleted / created because session storage failed. Check disk space and permissions, then retry. Details are in the server log." — with the cause only in the log.
 
-A sent file that is no longer on record is not a storage failure. The chat opens normally, and the gateway log gets a warning, `replay: skipped file card, media ref unknown to the store`, with the session and the file's reference. When preparing a saved-history page or snapshot, another error while reading a file's record still fails that history read with the message above.
+**When the history itself cannot be loaded.** Chat answers **"This conversation's history could not be loaded."** when the session's history state is unavailable because the history index is missing, inconsistent, or too far behind, or because the page could not be prepared (`projection_error`). The sentence alone does not mean a disk-space failure — but it does not rule one out either: a failed read of a saved file's record, other than the file being gone, is also `projection_error`, so disk space and permissions can still be the cause; the registry warning below names that case. A failure classified as storage still uses the session-storage sentence above. Index cases, including a damaged index and a chat too large to rebuild, are in [Opening a saved chat](using-omnipus-ui.md#opening-a-saved-chat).
 
-One such error has its own log line. When a sent file's record cannot be checked at startup for a reason other than the file being gone, such as a permission or disk error on its folder, the gateway log gets a warning, `registry: registered file could not be inspected; its ref fails until a restart after the cause is fixed`, with the reference, the path and the cause, followed by `media: failed to load persisted registry`. A saved-history page containing that file then fails with the storage-failure message above; the other file records still load. Fix the permission or disk problem, then restart the gateway so the file can be fetched again by anything that still holds its address. This does not bring the file card back.
+Chat receives the sentence through the session's history state. WebSocket attach does not write `rest: history projection failure`. A snapshot history-page attempt writes an info-level `history_page` summary with `carrier=ws_attach` and no underlying cause: `outcome=projection_error` for a projection failure, or `outcome=index_unavailable` for a missing, inconsistent or too-far-behind index. A journal-only attach performs no page preparation and writes no such summary; it can still report unavailable history.
+
+The error-level line `rest: history projection failure` is written when a REST history read (`GET /api/v1/sessions/{id}/messages`, or one history entry) fails with `projection_error`. Its `class` value is a fixed classification, not dependency error text, paths or record contents. A prepared historical frame that fails its format check names the frame type, for example `class="subagent_start frame failed its format check"`. An unrecognized projection failure uses `class="unclassified projection failure"`. Check the history-state reason and the matching summary outcome before choosing the recovery steps.
+
+A chat whose saved delegation label is longer than the 100-character cap opens again. Omnipus shortens that label when it reads the frame; it does not rewrite the saved record.
+
+A sent file that is no longer on record is not a storage failure. The chat opens normally, and the gateway log gets a warning, `replay: skipped file card, media ref unknown to the store`, with the session and the file's reference. When preparing a saved-history page or snapshot, another error while reading a file's record still fails that history read with **"This conversation's history could not be loaded."**
+
+One such error has its own log line. When a sent file's record cannot be checked at startup for a reason other than the file being gone, such as a permission or disk error on its folder, the gateway log gets a warning, `registry: registered file could not be inspected; its ref fails until a restart after the cause is fixed`, with the reference, the path and the cause, followed by `media: failed to load persisted registry`. A saved-history page containing that file then fails with **"This conversation's history could not be loaded."**; the other file records still load. Fix the permission or disk problem, then restart the gateway so the file can be fetched again by anything that still holds its address. This does not bring the file card back.
 
 ## Two more errors with short fixes
 
@@ -482,6 +492,21 @@ Things to watch:
 - A resized image may be visibly smaller than the capture; the model sees the resized version.
 - Very tall full-page captures are the usual cause of size limits: a 2560-pixel-wide capture of a very long page can need more patches than a model allows even though its file size is modest.
 - When a tool's image cannot be made to fit even after resizing, the tool result carries the exact marker `[attachment unavailable: <filename> (image too large to fit the model's size limits, even after resizing)]` — for example `[attachment unavailable: browser-screenshot.png (image too large to fit the model's size limits, even after resizing)]` — instead of the image. The surrounding tool text is preserved. An older image in the conversation that cannot be made to fit is replaced, for that request only, by `[attachment unavailable: image (too large to fit the model's size limits, even after resizing)]`. An older image whose data is corrupt or truncated (so it cannot even be decoded) and that is also over the size limit is replaced by `[attachment unavailable: image (data unreadable: corrupt or truncated, and over the model's size limits)]` — sending it would only earn a media-too-large rejection on every later iteration, and the marker says the real cause.
+
+## A document's text is incomplete or marked truncated
+
+Omnipus turns Word, PowerPoint and Excel files, and gzip-compressed files, into plain text when you attach them in chat or an agent opens them with `read_file`. Text files attached in chat are converted the same way. (An agent reading an ordinary text file with `read_file` gets the file itself, in pages of bytes, and continues with the `offset` the result names; the limits below do not apply to that.) The text the model sees can be shorter than the file. When text was left out because of a reading limit or a damaged part of the file, a notice at the end of the extracted text says so. `read_file` returns long extracted text in pages, so the notice is on the last page: read on with the offset the result's header names to reach it.
+
+| Notice at the end of the text | Meaning and next step |
+|---|---|
+| `…[truncated]` | The extracted text reached the reading limit of 100,000 characters, and the rest of the file was left out. The notices Omnipus adds are not counted in that limit. Text that exactly fills the limit is complete and is not marked. For a text file, only its first 400,001 bytes are converted (a few bytes fewer when that point falls inside a character, so no character is split); when those bytes hold fewer than 100,000 characters, for example because most of them are control characters, which are removed, the rest of the file is still left out, and the text is marked. Split the file, or give the agent the part it needs. |
+| `[truncated: archive exceeds 25 MiB decompression budget]` | While a Word, PowerPoint or Excel file was being read, the data unpacked from it reached 25 MiB, and the rest of the file was not read. For Word, the text read up to that point is kept. For PowerPoint and Excel, the slides or sheets read completely before that point are kept; the slide or sheet being read when the limit was reached is left out. A file whose own index already declares more than 25 MiB of unpacked data is not read at all: it fails with `OOXML archive exceeds 26214400 byte decompression limit`. |
+| `[truncated: gzip stream exceeds 25 MiB cap]` | A gzip-compressed file unpacks to more than 25 MiB, and only the first 25 MiB were read. For compressed text, the 100,000-character limit above also applies to that part. For a compressed tar archive, the listing shows the entries found in that part. If that part cannot be read, for example because it is not valid UTF-8 text, the file fails instead, with a reason that ends in `gzip stream exceeds 25 MiB cap`. |
+| `[incomplete: 2 sheet(s) could not be read and are missing; first: xl/worksheets/sheet2.xml: …]` (or `slide(s)` for a presentation) | Some sheets or slides are damaged and could not be opened or read; their text is missing. The other sheets or slides are returned, within the limits above. The count, the name and the error in the example are placeholders: the notice gives how many failed and names the first one with its error (each shortened, when needed, to at most 200 bytes followed by `…`), not a list of all of them. It counts only the sheets or slides reached: when a limit above stops the reading first, later ones are not checked. Do not treat the text as the whole workbook or presentation: repair the file or save it again from Excel or PowerPoint, then read it again. |
+
+When no text was kept from any sheet or slide, at least one could not be read and the 25 MiB limit was not reached, nothing is returned as text. `read_file` fails with `binary file detected: could not extract document text (<reason>)`, and a chat attachment shows `content could not be extracted: <reason>`, where the reason is for example `xlsx: no sheet could be read (3 sheet(s) could not be read; first: …)` or `pptx: no slide could be read (…)`. That differs from `xlsx: no text content found` (or `pptx:`, `docx:`), which means everything was read and none of it holds text. When the 25 MiB decompression limit is reached before any text was kept, the reason is `xlsx: archive exceeds 25 MiB decompression budget before any sheet text could be read` (`pptx:` and `slide` for a presentation, `docx: archive exceeds 25 MiB decompression budget before any text could be read` for Word), followed by any damaged sheets or slides found before that. Sheets or slides left unread because of that limit are not counted among the damaged ones. An Excel file whose table of shared text cannot be read fails with a reason starting `xlsx: shared strings:`.
+
+These limits protect Omnipus from hostile files. Reading the same file again extracts it again from the start under the same limits; no read reaches text beyond a `…[truncated]` or 25 MiB cut. Within the text that was extracted, `read_file` pages by characters: continue with the offset its header names. PDFs follow their own rules: see [PDFs sent to the model as documents](operations/security-considerations.md#pdfs-sent-to-the-model-as-documents). A PDF reported as `could not be read locally (parser busy, try again later)` or `could not be read locally (timed out)` was not judged damaged. Busy means Omnipus reads only a few PDFs at a time and others were still being read; timed out means reading this file took longer than allowed, either because the computer was busy or because the file is unusually costly to read. This holds for every form of the message, including a file over the media size setting, where the error names the reason and says to read the file again later. Read the file again later; if it keeps timing out, the file itself is the likely cause.
 
 ## Limits and things to watch
 

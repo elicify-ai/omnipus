@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,6 +32,7 @@ type wu4bFixture struct {
 	cfg                                            *config.Config
 	configHeld, loopHeld                           bool
 	saves, reloads, reconciles, listings, sequence int
+	attempts                                       int
 	events                                         []string
 }
 
@@ -56,13 +58,23 @@ func newWU4BFixture(t *testing.T) *wu4bFixture {
 		defer func() { f.loopHeld = false; f.events = append(f.events, "loop-unlock") }()
 		return mutate(fn)
 	}
-	save := d.SaveConfigLocked
-	d.SaveConfigLocked = func(c *config.Config) error {
+	save := d.UpdateConfigLocked
+	d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 		require.True(t, f.configHeld)
 		require.True(t, f.loopHeld)
-		f.saves++
-		f.events = append(f.events, "save")
-		return save(c)
+		// Spec line 429: the named-operation checks run INSIDE change, on the
+		// view the writer decoded, so a refusal or a no-op still enters the one
+		// writer exactly once and nothing is committed. What "no config save on
+		// refusal/no-op" means is therefore the commit point (spec line 439,
+		// W-01), not the call: only a committed replace counts.
+		f.events = append(f.events, "save-call")
+		f.attempts++
+		res, err := save(change, opts...)
+		if res.Committed {
+			f.saves++
+			f.events = append(f.events, "save")
+		}
+		return res, err
 	}
 	d.ReloadFunc = func() error { f.unlocked(t); f.reloads++; return nil }
 	d.ReconcileMCP = func(context.Context) error { f.unlocked(t); f.reconciles++; return nil }
@@ -84,7 +96,7 @@ func (f *wu4bFixture) unlocked(t *testing.T) {
 
 func (f *wu4bFixture) persist(t *testing.T) {
 	t.Helper()
-	require.NoError(t, config.SaveConfig(f.d.ConfigPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.d.ConfigPath, f.cfg))
 }
 
 // Literal recipients in the mismatch matrices are independent of the tool's

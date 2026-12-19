@@ -10,6 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +61,7 @@ func TestU7_LoadNoTypeAllowFromSelfHealsAndSavesArray(t *testing.T) {
 			assert.Equal(t, len(tc.want) == 0, channel.IsAllowedSender(outsider),
 				"empty Allow From means allow all; a nonempty list must reject this unlisted sender")
 
-			require.NoError(t, config.SaveConfig(path, loaded), "instrument: save through the public persistence path")
+			require.NoError(t, cfgfile.Save(path, loaded), "instrument: save through the public persistence path")
 			saved, err := os.ReadFile(path)
 			require.NoError(t, err)
 			var root map[string]json.RawMessage

@@ -335,6 +335,17 @@ export default defineConfig({
     // than on the known, understood large chunks above.
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      // Two pages. `office-render.html` is the Office preview render host
+      // (#2054): a static page loaded by src= into the Library's sandboxed
+      // frame, which receives the file bytes by postMessage and draws them
+      // with docx-preview / pptx-renderer. It shares nothing with the app
+      // shell at runtime; it is a second entry only so it is built, hashed
+      // and embedded with the SPA. The app key stays `index`: it names the
+      // entry chunk (assets/index-<hash>.js), which e2e specs read from the shell.
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'office-render': fileURLToPath(new URL('./office-render.html', import.meta.url)),
+      },
       // Suppress INEFFECTIVE_DYNAMIC_IMPORT: store/ui, store/auth and
       // store/chat are dynamically imported in a few low-level files
       // (lib/queryClient, lib/authLogout, chat/mermaid-renderer) specifically

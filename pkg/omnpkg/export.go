@@ -13,18 +13,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
-
-// Selection names what to export (S1 accepts exactly one agent, FR-010).
-type Selection struct {
-	AgentIDs []string
-}
 
 // ExportSource is the store edge the gateway fills (ADR D1): the engine never
 // reads the data folder around the stores. An error the source returns as a
@@ -40,7 +38,7 @@ type ExportSource interface {
 
 // exportRemovedFields are the top-level record fields Field mapping removes at
 // export (home path, timestamps, lock flag, skill grants).
-var exportRemovedFields = []string{"workspace", "created_at", "updated_at", "locked", "skill_grants"}
+var exportRemovedFields = []string{"workspace", "created_at", "updated_at", "locked", "skill_grants", "programs"}
 
 // exportRemovedSubagentFields are the retired/unused subagents fields (ADR A3).
 var exportRemovedSubagentFields = []string{"allow_agents", "model"}
@@ -54,39 +52,219 @@ var executorRuntimeFields = []string{"cli_path", "cli_args", "env_overrides"}
 // worker's removed environment override (FR-014).
 const NeedsSecretKindExecutorEnv = "executor_env"
 
-// Export packs the selected agent into w (manifest first, FR-001/FR-002,
-// Field mapping Export column, FR-018 bounded source reads). Nothing is
-// written to w unless the whole package was built.
+// NeedsSecretKindProgram is the needs_secrets kind of a connected program
+// switched on for the exported agent (connected programs FR-022). Name is
+// the program entry id. Neither the token nor the switch travels: the
+// shared login is entered on the target under Settings -> Programs.
+const NeedsSecretKindProgram = "program"
+
+// Export packs the selected agents into w as one format 3 bundle (manifest
+// first, then each agent's files in name order; B2A-05, B2A-06, Field mapping
+// Export column, FR-018 bounded source reads). Every agent is captured and
+// every refusal answered before the first byte is written to w.
 func Export(ctx context.Context, src ExportSource, sel Selection, w io.Writer) error {
-	if len(sel.AgentIDs) != 1 {
-		return newErr(CodeExportSelectionInvalid, "reason", "exactly one agent must be selected")
-	}
-	id := sel.AgentIDs[0]
-	if src.IsCoreAgent(id) {
-		return newErr(CodeCoreAgentNotExportable, "agent_id", id)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	agent, err := collectAgentFiles(src, id)
+	agents, err := collectBundle(ctx, src, sel)
 	if err != nil {
 		return err
 	}
-	secrets := make([]NeedsSecret, 0, len(agent.envNames))
-	for _, n := range agent.envNames {
-		secrets = append(secrets, NeedsSecret{Name: n, UsedBy: id, Kind: NeedsSecretKindExecutorEnv})
-	}
-	pkg, err := buildPackage(id, agent.name, agent.files, secrets, time.Now().UTC().Truncate(time.Second))
+	leftOut, err := bundleLeftOut(agents, effectiveTypes(sel, ScopeAgents))
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := w.Write(pkg); err != nil {
-		return fmt.Errorf("omnpkg: write package: %w", err)
+	ids := make([]string, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.id)
+	}
+	return writeBundle(w, bundleHeader{
+		scope:     ScopeAgents,
+		selection: &ManifestSelection{Scope: ScopeAgents, AgentIDs: ids},
+		leftOut:   leftOut,
+		needs:     bundleNeedsSecrets(agents),
+		createdAt: time.Now().UTC().Truncate(time.Second),
+	}, agentBundleElements(agents))
+}
+
+// bundleAgent is one captured agent with its source ID.
+type bundleAgent struct {
+	id string
+	*exportedAgent
+}
+
+// checkSelection refuses no ID, more than MaxBundleAgents IDs and the same ID
+// twice with export_selection_invalid (B2A-03).
+func checkSelection(sel Selection) error {
+	switch n := len(sel.AgentIDs); {
+	case n == 0:
+		return newErr(CodeExportSelectionInvalid, "reason", "select at least one agent")
+	case n > MaxBundleAgents:
+		return newErr(CodeExportSelectionInvalid, "reason", "select at most 50 agents", "count", strconv.Itoa(n))
+	}
+	seen := make(map[string]bool, len(sel.AgentIDs))
+	for _, id := range sel.AgentIDs {
+		if seen[id] {
+			return newErr(CodeExportSelectionInvalid, "reason", "the same agent is selected twice", "agent_id", id)
+		}
+		seen[id] = true
 	}
 	return nil
+}
+
+// collectBundle checks the selection, captures every selected agent in
+// selection order (the first refusal wins and names its agent in
+// details.agent_id, B2A-03) and returns them in bundle order: name with letter
+// case ignored, then source ID (B2A-05).
+func collectBundle(ctx context.Context, src ExportSource, sel Selection) ([]bundleAgent, error) {
+	if err := checkSelection(sel); err != nil {
+		return nil, err
+	}
+	return collectAgents(ctx, src, sel.AgentIDs)
+}
+
+// collectAgents captures the agents ids in that order (a core agent is
+// refused with core_agent_not_exportable at its place) and returns them in
+// bundle order: name, then ID.
+func collectAgents(ctx context.Context, src ExportSource, ids []string) ([]bundleAgent, error) {
+	agents := make([]bundleAgent, 0, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if src.IsCoreAgent(id) {
+			return nil, newErr(CodeCoreAgentNotExportable, "agent_id", id)
+		}
+		agent, err := collectAgentFiles(src, id)
+		if err != nil {
+			return nil, withAgentID(err, id)
+		}
+		agents = append(agents, bundleAgent{id: id, exportedAgent: agent})
+	}
+	slices.SortStableFunc(agents, func(a, b bundleAgent) int {
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return agents, nil
+}
+
+// AgentLocker is implemented by an ExportSource that can hold one agent's
+// entity lock while the export reads its files (agentstore.Store.
+// CaptureForExport; large files LJ-05, DLJ-3): read runs under the lock, and
+// no store write to that agent happens meanwhile. A source without it is
+// read without a lock (tests, the landed Export).
+type AgentLocker interface {
+	CaptureAgent(id string, read func() error) error
+}
+
+// capturedAgent is one agent of an ExportToFile run: its element with files
+// captured through the run's sink (memory under the budget, else the private
+// store), its own left_out rows and its needs_secrets. No file bytes or
+// stored record are kept here.
+type capturedAgent struct {
+	id, name string
+	kind     string // the review's agent kind (main, worker, external_worker)
+	element  BundleElement
+	leftOut  []LeftOutItem
+	needs    []NeedsSecret
+}
+
+// captureAgents captures the agents ids for ExportToFile (DLJ-3): each under
+// its own entity lock when src is an AgentLocker, with the landed reads and
+// refusals (collectAgentFiles), then every file through CaptureBytes so the
+// run holds at most the sink's memory budget whatever the agent count. The
+// result is in bundle order: name with letter case ignored, then ID.
+func captureAgents(ctx context.Context, h Host, src ExportSource, ids []string) ([]capturedAgent, error) {
+	locker, _ := src.(AgentLocker)
+	out := make([]capturedAgent, 0, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if src.IsCoreAgent(id) {
+			return nil, newErr(CodeCoreAgentNotExportable, "agent_id", id)
+		}
+		var ca capturedAgent
+		read := func() error {
+			a, err := collectAgentFiles(src, id)
+			if err != nil {
+				return withAgentID(err, id)
+			}
+			ca, err = captureAgent(h, id, a)
+			return err
+		}
+		var err error
+		if locker != nil {
+			err = locker.CaptureAgent(id, read)
+		} else {
+			err = read()
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ca)
+	}
+	slices.SortStableFunc(out, func(a, b capturedAgent) int {
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return out, nil
+}
+
+// captureAgent turns one read agent into its captured form; the bytes a
+// holds are dropped with it.
+func captureAgent(h Host, id string, a *exportedAgent) (capturedAgent, error) {
+	own, err := planLeftOut(a)
+	if err != nil {
+		return capturedAgent{}, fmt.Errorf("omnpkg: agent %s: %w", id, err)
+	}
+	for i := range own {
+		own[i].SourceID = id
+	}
+	files := make([]BundleFile, 0, len(a.files))
+	for _, f := range a.files {
+		bf, err := CaptureBytes(h, f.path, f.body, 0o644)
+		if err != nil {
+			return capturedAgent{}, err
+		}
+		files = append(files, bf)
+	}
+	return capturedAgent{
+		id: id, name: a.name, kind: a.kind, leftOut: own, needs: a.needsSecrets(id),
+		element: BundleElement{
+			Element: ManifestElement{Type: ElementTypeAgent, Schema: AgentSchemaVersion, SourceID: id, Name: a.name},
+			Files:   files,
+		},
+	}, nil
+}
+
+// withAgentID adds details.agent_id to a coded refusal about one agent that
+// does not name it yet (B2A-03); other errors pass through unchanged.
+func withAgentID(err error, id string) error {
+	var pe *PackageError
+	if !errors.As(err, &pe) {
+		return err
+	}
+	if pe.Detail == nil {
+		pe.Detail = map[string]string{}
+	}
+	if _, ok := pe.Detail["agent_id"]; !ok {
+		pe.Detail["agent_id"] = id
+	}
+	return err
+}
+
+// bundleNeedsSecrets lists every agent's needs_secrets rows in bundle order.
+func bundleNeedsSecrets(agents []bundleAgent) []NeedsSecret {
+	out := make([]NeedsSecret, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, a.needsSecrets(a.id)...)
+	}
+	return out
 }
 
 // packagedFile is one payload entry in package order.
@@ -100,11 +278,29 @@ type exportedAgent struct {
 	files    []packagedFile
 	name     string
 	envNames []string // removed executor environment-override names (FR-014)
+	programs []string // switched-on connected programs, declared not carried (FR-022)
 	// stored is the record as the store returned it, before cleaning. Only
 	// the export review reads it, to say which removed settings were present
 	// (names only; B1 left_out rules). It never enters the package.
 	stored []byte
 	kind   string // the review's agent kind (main, worker, external_worker)
+}
+
+// needsSecrets lists what the target must supply, in package order: the
+// removed executor environment-override names (FR-014), then the switched-on
+// connected programs (#1960 FR-022). Export and the export review share it, so
+// the review shows exactly the package's needs_secrets.
+func (a *exportedAgent) needsSecrets(id string) []NeedsSecret {
+	// Non-nil even when empty (the package writes needs_secrets as []);
+	// append grows it for the programs.
+	secrets := make([]NeedsSecret, 0, len(a.envNames))
+	for _, n := range a.envNames {
+		secrets = append(secrets, NeedsSecret{Name: n, UsedBy: id, Kind: NeedsSecretKindExecutorEnv})
+	}
+	for _, p := range a.programs {
+		secrets = append(secrets, NeedsSecret{Name: p, UsedBy: id, Kind: NeedsSecretKindProgram})
+	}
+	return secrets
 }
 
 // collectAgentFiles reads and cleans the record and captures SOUL.md and
@@ -115,6 +311,10 @@ func collectAgentFiles(src ExportSource, id string) (*exportedAgent, error) {
 	raw, err := src.AgentRecord(id)
 	if err != nil {
 		return nil, sourceErr("read agent record", err)
+	}
+	// The stored record is bounded like every other agent file (B2A-04).
+	if len(raw) > MaxAgentFileBytes {
+		return nil, newErr(CodeAgentFileUnreadable, "file", AgentRecordName, "check", CheckTooLarge, "agent_id", id)
 	}
 	v, err := parseRecordView(raw)
 	if err != nil {
@@ -165,7 +365,8 @@ func collectAgentFiles(src ExportSource, id string) (*exportedAgent, error) {
 	case ac.IsWorker():
 		kind = PlanKindWorker
 	}
-	return &exportedAgent{files: files, name: v.Name, envNames: envNames, stored: raw, kind: kind}, nil
+	return &exportedAgent{files: files, name: v.Name, envNames: envNames, programs: exportedPrograms(v.Programs),
+		stored: raw, kind: kind}, nil
 }
 
 // sourceErr passes a coded source error through and wraps any other.
@@ -301,62 +502,183 @@ func cleanExecutorForExport(raw json.RawMessage) (json.RawMessage, []string, err
 	return cleaned, names, nil
 }
 
-// buildPackage writes manifest.json first, then the payload files in order,
-// as a tar compressed with a zstd window of at most MaxDecoderWindow (FR-008).
-// Hashes and sizes come from the same captured bytes that are packaged.
-func buildPackage(id, name string, files []packagedFile, secrets []NeedsSecret, createdAt time.Time) ([]byte, error) {
-	m := Manifest{
-		Format:        FormatName,
-		FormatVersion: FormatVersion,
-		Scope:         ScopeCustom,
-		Elements: []ManifestElement{{
-			Type:     ElementTypeAgent,
-			Schema:   AgentSchemaVersion,
-			SourceID: id,
-			Name:     name,
-		}},
-		Counts:       map[string]int{ElementTypeAgent: 1},
-		Files:        make(map[string]FileInfo, len(files)),
-		SourceBuild:  config.GetVersion(),
-		CreatedAt:    createdAt,
-		NeedsSecrets: secrets,
+// bundleHeader is the part of a manifest the writer does not derive from the
+// elements: what was selected, what was left out and what the target must
+// supply.
+type bundleHeader struct {
+	scope     string
+	selection *ManifestSelection
+	leftOut   []LeftOutItem
+	needs     []NeedsSecret
+	createdAt time.Time
+}
+
+// agentBundleElements turns the captured agents into bundle elements, files
+// in capture order, each read from its captured bytes.
+func agentBundleElements(agents []bundleAgent) []BundleElement {
+	out := make([]BundleElement, 0, len(agents))
+	for _, a := range agents {
+		files := make([]BundleFile, 0, len(a.files))
+		for _, f := range a.files {
+			body := f.body
+			sum := sha256.Sum256(body)
+			files = append(files, BundleFile{
+				Path: f.path, Mode: 0o644, Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:]),
+				Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil },
+			})
+		}
+		out = append(out, BundleElement{
+			Element: ManifestElement{Type: ElementTypeAgent, Schema: AgentSchemaVersion, SourceID: a.id, Name: a.name},
+			Files:   files,
+		})
 	}
-	for _, f := range files {
-		sum := sha256.Sum256(f.body)
-		m.Files[f.path] = FileInfo{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(f.body))}
-		m.Elements[0].Files = append(m.Elements[0].Files, f.path)
+	return out
+}
+
+// bundleManifest builds the format 3 manifest of elements, in the given
+// order (base BASE-01, S2): every element carries its ref "<type>:<source_id>"
+// and a requires list (empty when it uses nothing); its files, byte total
+// and executable paths come from its BundleFiles, whose size and hash are
+// the captured ones. The manifest must pass the reader's ref rules, so the
+// writer never writes a bundle the reader refuses.
+func bundleManifest(h bundleHeader, elements []BundleElement) (*Manifest, error) {
+	needs := h.needs
+	if needs == nil {
+		needs = []NeedsSecret{}
+	}
+	m := &Manifest{
+		Format:        FormatName,
+		FormatVersion: FormatVersionItems,
+		Scope:         h.scope,
+		Elements:      make([]ManifestElement, 0, len(elements)),
+		Counts:        map[string]int{},
+		Files:         map[string]FileInfo{},
+		SourceBuild:   config.GetVersion(),
+		CreatedAt:     h.createdAt,
+		NeedsSecrets:  needs,
+		LeftOut:       h.leftOut,
+		Selection:     h.selection,
+	}
+	for _, be := range elements {
+		el := be.Element
+		ref := elementRef(el)
+		if el.Ref != "" && el.Ref != ref {
+			return nil, fmt.Errorf("omnpkg: element %s carries ref %q", ref, el.Ref)
+		}
+		el.Ref = ref
+		if el.Requires == nil {
+			el.Requires = []string{}
+		}
+		el.Files = make([]string, 0, len(be.Files))
+		el.Bytes = 0
+		el.Executable = nil
+		for _, f := range be.Files {
+			if _, dup := m.Files[f.Path]; dup {
+				return nil, fmt.Errorf("omnpkg: %s is written twice", f.Path)
+			}
+			m.Files[f.Path] = FileInfo{SHA256: f.SHA256, Size: f.Size}
+			el.Files = append(el.Files, f.Path)
+			el.Bytes += f.Size
+			if f.Mode&0o111 != 0 {
+				el.Executable = append(el.Executable, f.Path)
+			}
+		}
+		m.Counts[el.Type]++
+		m.Elements = append(m.Elements, el)
+	}
+	if err := checkManifestRefs(m); err != nil {
+		return nil, fmt.Errorf("omnpkg: the bundle would not read back: %w", err)
+	}
+	return m, nil
+}
+
+// writeBundle writes manifest.json first, then each element's files in
+// bundle order, as a tar compressed with a zstd window of at most
+// MaxDecoderWindow (FR-008), streaming into w. Each file is read through its
+// Open and must give exactly its captured size and hash; any difference
+// stops the write (export_write_failed), so the manifest never lists bytes
+// the bundle does not carry.
+func writeBundle(w io.Writer, h bundleHeader, elements []BundleElement) error {
+	m, err := bundleManifest(h, elements)
+	if err != nil {
+		return err
 	}
 	manifest, err := json.Marshal(m)
 	if err != nil {
-		return nil, fmt.Errorf("omnpkg: encode manifest: %w", err)
+		return fmt.Errorf("omnpkg: encode manifest: %w", err)
 	}
-	var out bytes.Buffer
-	zw, err := zstd.NewWriter(&out, zstd.WithWindowSize(MaxDecoderWindow), zstd.WithEncoderConcurrency(1))
+	zw, err := zstd.NewWriter(w, zstd.WithWindowSize(MaxDecoderWindow), zstd.WithEncoderConcurrency(1))
 	if err != nil {
-		return nil, fmt.Errorf("omnpkg: open zstd encoder: %w", err)
+		return fmt.Errorf("omnpkg: open zstd encoder: %w", err)
 	}
 	tw := tar.NewWriter(zw)
-	entries := append([]packagedFile{{path: ManifestEntry, body: manifest}}, files...)
-	for _, e := range entries {
-		hdr := &tar.Header{
-			Name:     e.path,
-			Typeflag: tar.TypeReg,
-			Mode:     0o644,
-			Size:     int64(len(e.body)),
-			ModTime:  createdAt,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return nil, fmt.Errorf("omnpkg: write tar header %s: %w", e.path, err)
-		}
-		if _, err := tw.Write(e.body); err != nil {
-			return nil, fmt.Errorf("omnpkg: write tar entry %s: %w", e.path, err)
+	manifestFile := BundleFile{Path: ManifestEntry, Mode: 0o644, Size: int64(len(manifest)),
+		Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(manifest)), nil }}
+	if err := writeBundleEntry(tw, manifestFile, h.createdAt, false); err != nil {
+		return errors.Join(err, zw.Close())
+	}
+	for _, be := range elements {
+		for _, f := range be.Files {
+			if err := writeBundleEntry(tw, f, h.createdAt, true); err != nil {
+				return errors.Join(err, zw.Close())
+			}
 		}
 	}
 	if err := tw.Close(); err != nil {
-		return nil, fmt.Errorf("omnpkg: close tar: %w", err)
+		return errors.Join(fmt.Errorf("omnpkg: close tar: %w", err), zw.Close())
 	}
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("omnpkg: close zstd: %w", err)
+		return fmt.Errorf("omnpkg: close zstd: %w", err)
 	}
-	return out.Bytes(), nil
+	return nil
+}
+
+// writeBundleEntry writes one tar entry from f.Open: mode 0755 when f is
+// executable, else 0644. When checkHash is set the bytes must hash to
+// f.SHA256; the size must always be exactly f.Size.
+func writeBundleEntry(tw *tar.Writer, f BundleFile, modTime time.Time, checkHash bool) error {
+	mode := int64(0o644)
+	if f.Mode&0o111 != 0 {
+		mode = 0o755
+	}
+	hdr := &tar.Header{Name: f.Path, Typeflag: tar.TypeReg, Mode: mode, Size: f.Size, ModTime: modTime}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return fmt.Errorf("omnpkg: write tar header %s: %w", f.Path, err)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return fmt.Errorf("%w: omnpkg: open %s: %w", newErr(codeExportWriteFailed), f.Path, err)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tw, hash), io.LimitReader(rc, f.Size))
+	if err == nil && n == f.Size {
+		var one [1]byte
+		if extra, _ := io.ReadFull(rc, one[:]); extra > 0 {
+			err = fmt.Errorf("%s is longer than its captured size %d", f.Path, f.Size)
+		}
+	}
+	if cerr := rc.Close(); err == nil {
+		err = cerr
+	}
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: omnpkg: write %s: %w", newErr(codeExportWriteFailed), f.Path, err)
+	case n != f.Size:
+		return fmt.Errorf("%w: omnpkg: %s gave %d bytes, captured %d", newErr(codeExportWriteFailed), f.Path, n, f.Size)
+	case checkHash && hex.EncodeToString(hash.Sum(nil)) != f.SHA256:
+		return fmt.Errorf("%w: omnpkg: %s no longer matches its captured hash", newErr(codeExportWriteFailed), f.Path)
+	}
+	return nil
+}
+
+// exportedPrograms returns the agent's switched-on program ids, in stored
+// order without blanks or repeats, for needs_secrets (FR-022).
+func exportedPrograms(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

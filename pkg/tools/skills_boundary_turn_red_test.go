@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -53,7 +54,7 @@ func skillsTurnFixture(t *testing.T, editor bool) (context.Context, string, stri
 	require.NoError(t, json.Unmarshal(raw, &a)) // config snapshot and durable fixture describe the same binding
 	cfg := config.DefaultConfig()
 	cfg.Agents.List = []config.AgentConfig{a}
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	ctx := WithTranscriptSessionID(WithAgentID(context.Background(), a.ID), "skills-boundary-session")
 	return ctx, home, agentHome
 }

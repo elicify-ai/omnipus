@@ -111,6 +111,8 @@ func b3RealProducer(t *testing.T, name string, count int, success bool) {
 	al, mb, _ := newAsyncChildPublicationTestLoop(t, provider, false)
 	p := &b3AsyncTool{al: al, name: name}
 	al.RegisterTool(p)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), p.Name())
 	setAskPolicyForAllAgents(t, al, name, config.ToolPolicyAllow)
 	path := b3CaptureNative(t)
 	t.Cleanup(func() {

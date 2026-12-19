@@ -16,10 +16,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// mcpishTool stands in for an MCP-server tool: lazy tier (its name is not in
-// fullManifestToolNames), with a realistically-sized schema and description.
-// Real MCP tools are registered through ToolRegistry.Register exactly like
-// these (pkg/agent/loop_mcp.go), which is why they land in ToProviderDefs.
+// mcpishTool stands in for an MCP-server tool: a name outside the static
+// catalog (so no fresh-install level makes it Full), with a realistically-sized
+// schema and description. Real MCP tools are registered through
+// ToolRegistry.Register exactly like these (pkg/agent/loop_mcp.go), which is
+// why they land in ToProviderDefs.
 type mcpishTool struct {
 	tools.BaseTool
 	n string
@@ -48,31 +49,49 @@ func (m *mcpishTool) Execute(_ context.Context, _ map[string]any) *tools.ToolRes
 	return &tools.ToolResult{ForLLM: "ok"}
 }
 
-// newBudgetTestLoop builds a minimal AgentLoop with the compressed manifest ON
-// (the shipped default) so sentToolSurfaceTokens takes its real path.
-func newBudgetTestLoop(t *testing.T, compressed bool) *AgentLoop {
+// newBudgetTestLoop builds a minimal AgentLoop holding a config whose stored
+// tool levels are the given map, so sentToolSurfaceTokens takes its real path.
+// A nil map stores nothing: the fresh-install starting levels apply (Dataset
+// D7 row 18), under which a name outside the catalog is Hidden.
+func newBudgetTestLoop(t *testing.T, levels map[string]string) *AgentLoop {
 	t.Helper()
 	cfg := &config.Config{}
-	cfg.Tools.Manifest.Compressed = compressed
+	cfg.Sandbox.ToolVisibility = levels
 	al := &AgentLoop{loadedTools: make(map[string]map[string]bool)}
 	al.cfg = cfg
 	return al
 }
 
+func lazyToolName(i int) string { return fmt.Sprintf("mcp_remote_query_%03d", i) }
+
 func registerLazyTools(reg *tools.ToolRegistry, n int) {
 	for i := range n {
-		reg.Register(&mcpishTool{n: fmt.Sprintf("mcp_remote_query_%03d", i)})
+		reg.Register(&mcpishTool{n: lazyToolName(i)})
 	}
 }
 
+// levelsForLazyTools stores the given level for each of the first n tools
+// registerLazyTools registers.
+func levelsForLazyTools(n int, level string) map[string]string {
+	levels := make(map[string]string, n)
+	for i := range n {
+		levels[lazyToolName(i)] = level
+	}
+	return levels
+}
+
 // TestSentToolSurface_LazyToolsAreNotChargedAsFullSchemas is the operator's
-// case: connect ~15 MCP servers (200 lazy tools) and the history budget must
-// stay usable. Before the fix each lazy tool was charged a full JSON schema
-// even though none of them is sent — the over-count exceeded the whole context
-// window and drove the history budget negative, so the trimmer bottomed out on
-// its FR-003 floor and kept only the last user message, on every turn.
+// case: connect ~15 MCP servers (200 tools that are not sent) and the history
+// budget must stay usable. Before the fix each such tool was charged a full JSON
+// schema even though none of them is sent — the over-count exceeded the whole
+// context window and drove the history budget negative, so the trimmer bottomed
+// out on its FR-003 floor and kept only the last user message, on every turn.
+//
+// Under the stored levels a tool that is Hidden costs nothing at all: it has no
+// definition and no line in the "More tools" block (S-38, C-1, Dataset D2 row 5).
+// The fresh-install levels make every MCP server Hidden (Dataset D7 row 18).
 func TestSentToolSurface_LazyToolsAreNotChargedAsFullSchemas(t *testing.T) {
-	al := newBudgetTestLoop(t, true)
+	al := newBudgetTestLoop(t, nil)
 
 	reg := tools.NewToolRegistry()
 	registerLazyTools(reg, 200)
@@ -85,25 +104,51 @@ func TestSentToolSurface_LazyToolsAreNotChargedAsFullSchemas(t *testing.T) {
 
 	require.Positive(t, naive, "sanity: the naive count must be non-zero")
 	require.Less(t, got, naive/2,
-		"200 lazy tools are NOT sent — they cost one manifest line each, not a full schema. "+
+		"200 Hidden tools are NOT sent — they cost no more than a manifest line each, not a full schema. "+
 			"charged=%d naive(full-schema-for-all)=%d", got, naive)
+	require.Zero(t, got,
+		"a Hidden tool has no definition and no line in the More tools block (S-38, C-1), so "+
+			"200 of them add nothing to the request; charged=%d", got)
 
 	// The property that actually matters: history still has room.
 	const maxTokens = 4096
 	budget := agent.ContextWindow - maxTokens - (agent.ContextWindow+19)/20 - got
 	require.Positive(t, budget,
-		"the history budget must stay positive with 200 lazy tools connected; "+
+		"the history budget must stay positive with 200 Hidden tools connected; "+
 			"tool surface charged %d of a %d window", got, agent.ContextWindow)
 	require.Greater(t, budget, 50000,
 		"with 200 unsent tools the agent should still retain a usable window, got budget=%d", budget)
 }
 
+// TestSentToolSurface_ListedToolsCostALineNotASchema pins the middle level the
+// old two-state test could not express: a tool stored name_only is NOT sent as a
+// definition, but its name is a line in the "More tools" block, so it costs
+// something (a Hidden one costs nothing) and still far less than a full schema.
+func TestSentToolSurface_ListedToolsCostALineNotASchema(t *testing.T) {
+	const n = 200
+	reg := tools.NewToolRegistry()
+	registerLazyTools(reg, n)
+	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
+
+	hidden := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityHidden)).
+		sentToolSurfaceTokens(agent, "", "sess-listed")
+	listed := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityNameOnly)).
+		sentToolSurfaceTokens(agent, "", "sess-listed")
+	naive := estimateToolDefsTokens(reg.ToProviderDefs())
+
+	require.Zero(t, hidden, "control: 200 Hidden tools cost nothing")
+	require.Positive(t, listed,
+		"200 name_only tools are listed in the More tools block, one line each, so they cost something")
+	require.Less(t, listed, naive/2,
+		"a listed tool is not sent as a schema: charged=%d naive(full-schema-for-all)=%d", listed, naive)
+}
+
 // TestSentToolSurface_LoadedLazyToolIsChargedFully pins the other direction:
-// once a lazy tool is actually loaded for the session it IS sent, so it must be
-// charged its real schema cost. Fixing the over-count must not become an
-// under-count.
+// once a tool that is not Full is actually loaded for the session it IS sent, so
+// it must be charged its real schema cost. Fixing the over-count must not become
+// an under-count.
 func TestSentToolSurface_LoadedLazyToolIsChargedFully(t *testing.T) {
-	al := newBudgetTestLoop(t, true)
+	al := newBudgetTestLoop(t, nil)
 
 	reg := tools.NewToolRegistry()
 	registerLazyTools(reg, 20)
@@ -115,7 +160,7 @@ func TestSentToolSurface_LoadedLazyToolIsChargedFully(t *testing.T) {
 	// the real writer (markToolsLoaded) and the same composite bucket format
 	// sentToolSurfaceTokens now reads (manifestBucketKey(agentID,
 	// transcriptID, sessionKey)), not a hand-poked raw-sessionKey map entry.
-	al.markToolsLoaded(manifestBucketKey(agent.ID, "", "sess-load"), []string{"mcp_remote_query_000"})
+	al.markToolsLoaded(manifestBucketKey(agent.ID, "", "sess-load"), []string{lazyToolName(0)})
 
 	after := al.sentToolSurfaceTokens(agent, "", "sess-load")
 
@@ -124,19 +169,22 @@ func TestSentToolSurface_LoadedLazyToolIsChargedFully(t *testing.T) {
 			"before=%d after=%d", before, after)
 }
 
-// TestSentToolSurface_UncompressedChargesEverything: when the compressed
-// manifest is off, every tool really is sent, so the whole registry is the
-// correct answer. The fix must not quietly under-charge that configuration.
-func TestSentToolSurface_UncompressedChargesEverything(t *testing.T) {
-	al := newBudgetTestLoop(t, false)
+// TestSentToolSurface_EveryToolFullChargesEverything: when every tool is stored
+// Full (the shape an install whose old "Load tools on demand" switch was off
+// converts to, Dataset D7 row 9) every tool really is sent, so the whole
+// registry is the correct answer. The fix must not quietly under-charge that
+// configuration.
+func TestSentToolSurface_EveryToolFullChargesEverything(t *testing.T) {
+	const n = 30
+	al := newBudgetTestLoop(t, levelsForLazyTools(n, config.VisibilityFull))
 
 	reg := tools.NewToolRegistry()
-	registerLazyTools(reg, 30)
+	registerLazyTools(reg, n)
 	agent := &AgentInstance{ID: "budget-agent", Tools: reg, ContextWindow: 128000}
 
 	got := al.sentToolSurfaceTokens(agent, "", "sess-2")
 	want := estimateToolDefsTokens(reg.ToProviderDefs())
 
 	require.Equal(t, want, got,
-		"with the compressed manifest OFF every tool is sent, so the full-registry count is correct")
+		"with every tool Full every tool is sent, so the full-registry count is correct")
 }

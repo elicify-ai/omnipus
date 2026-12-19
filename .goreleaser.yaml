@@ -7,15 +7,16 @@
 # Not released: windows/amd64 (#113; Windows gets the PDF renderer zip for
 # registration), linux/{riscv64,loong64,arm,mipsle}.
 #
-# Office preview components (office-preview spec §10): the LibreOffice and
-# PDF renderer folders are built per platform by
-# .github/workflows/office-components.yml BEFORE GoReleaser runs, and arrive
-# in build/components/ (scripts/office-pack/unpack-linux.sh lays out the Linux
-# folders). They ship as separate release downloads listed in checksums.txt,
-# inside the deb/rpm packages, and inside the Docker image. Every component
-# path below is a literal file or folder name, never a wildcard that could
-# silently match nothing; scripts/office-pack/check-release-contents.sh lists
-# what the produced files really contain and fails on anything missing.
+# PDF renderer component (office-preview spec §10) and the document runtime
+# (P8 design §7): the renderer and documents folders are built per platform
+# by .github/workflows/office-components.yml BEFORE GoReleaser runs, and
+# arrive in build/components/ (scripts/office-pack/unpack-linux.sh lays out
+# the Linux folders). They ship as separate release downloads listed in
+# checksums.txt, inside the deb/rpm packages, and inside the Docker image.
+# Every component path below is a literal file or folder name, never a
+# wildcard that could silently match nothing;
+# scripts/release/check-release-contents.sh lists what the produced files
+# really contain and fails on anything missing.
 #
 # Module path is github.com/elicify-ai/omnipus (go.mod), matching the repo's
 # actual GitHub org — LDFLAGS below target that path.
@@ -114,13 +115,21 @@ dockers_v2:
     dockerfile: docker/Dockerfile.goreleaser
     extra_files:
       - docker/entrypoint.sh
-      # LibreOffice's host libraries (the list install.sh and the deb/rpm
-      # dependencies below share; scripts/check-office-host-libs-sync.sh).
-      - scripts/office-pack/libreoffice-host-libs.env
-      # Office preview components per image platform (Dockerfile.goreleaser
-      # copies build/components/<os>_<arch>/{office,pdfium}).
+      # The System Library list: Chrome's host libraries and fonts (the list
+      # install.sh and the deb/rpm dependencies below share;
+      # scripts/check-chrome-host-libs-sync.sh).
+      - scripts/office-pack/chrome-host-libs.env
+      # The PDF renderer component and the document runtime per image
+      # platform (Dockerfile.goreleaser copies
+      # build/components/<os>_<arch>/{pdfium,documents}).
       - build/components/linux_amd64
       - build/components/linux_arm64
+      # The release's own Chrome-for-Testing, staged once per platform by
+      # the cft-bundle.sh build hook above (Dockerfile.goreleaser copies
+      # build/chromium/<os>_<arch>/chromium; linux_arm64 is an empty folder).
+      # One Chrome per release, no second download (founder, 5 Dec 2026).
+      - build/chromium/linux_amd64
+      - build/chromium/linux_arm64
     ids:
       - omnipus
     images:
@@ -191,65 +200,88 @@ nfpms:
       - src: build/chromium/linux_{{ .Arch }}/chromium/
         dst: /usr/share/omnipus/chromium
         type: tree
-      # Office preview components (spec §10): /usr/share/omnipus/{office,pdfium}
-      # is the resolver's <exe>/../share/omnipus/<slot> for /usr/bin/omnipus.
-      - src: build/components/linux_{{ .Arch }}/office/
-        dst: /usr/share/omnipus/office
-        type: tree
+      # The PDF renderer component (spec §10): /usr/share/omnipus/pdfium is
+      # the resolver's <exe>/../share/omnipus/<slot> for /usr/bin/omnipus.
       - src: build/components/linux_{{ .Arch }}/pdfium/
         dst: /usr/share/omnipus/pdfium
         type: tree
-    # The system libraries LibreOffice links against (the set pr.yml's
-    # "Office preview real programs" job installs). The renderer needs none.
+      # Document runtime (P8 design §7): /usr/share/omnipus/documents.
+      - src: build/components/linux_{{ .Arch }}/documents/
+        dst: /usr/share/omnipus/documents
+        type: tree
+    # The System Library list (scripts/office-pack/chrome-host-libs.env):
+    # the libraries Chrome-for-Testing links against, plus fonts (founder,
+    # 5 Dec 2026). The renderer needs none.
     overrides:
       deb:
         dependencies:
-          - libx11-6
-          - libx11-xcb1
-          - libxext6
-          - libxinerama1
+          - libasound2t64 | libasound2
+          - libatk1.0-0t64 | libatk1.0-0
+          - libatk-bridge2.0-0t64 | libatk-bridge2.0-0
+          - libatspi2.0-0t64 | libatspi2.0-0
           - libcairo2
           - libcups2t64 | libcups2
           - libdbus-1-3
-          - libfontconfig1
-          - libfreetype6
+          - libexpat1
+          - libgbm1
           - libglib2.0-0t64 | libglib2.0-0
-          - libnss3
           - libnspr4
+          - libnss3
+          - libpango-1.0-0
+          - libudev1
+          - libx11-6
+          - libxcb1
+          - libxcomposite1
+          - libxdamage1
+          - libxext6
+          - libxfixes3
+          - libxkbcommon0
+          - libxrandr2
         recommends:
           - fonts-liberation
       rpm:
         dependencies:
-          - libX11
-          - libX11-xcb
-          - libXext
-          - libXinerama
+          - alsa-lib
+          - atk
+          - at-spi2-atk
+          - at-spi2-core
           - cairo
           - cups-libs
           - dbus-libs
-          - fontconfig
-          - freetype
+          - expat
+          - mesa-libgbm
           - glib2
-          - nss
           - nspr
+          - nss
+          - pango
+          - systemd-libs
+          - libX11
+          - libxcb
+          - libXcomposite
+          - libXdamage
+          - libXext
+          - libXfixes
+          - libxkbcommon
+          - libXrandr
         recommends:
           - liberation-fonts
 
 # install.sh reads checksums.txt (GoReleaser's default name carries the
-# version, which the installer cannot know). The Office preview component
-# files are not GoReleaser artifacts, so each one is listed by name.
+# version, which the installer cannot know). The PDF renderer component
+# and document runtime files are not GoReleaser artifacts, so each one is
+# listed by name.
 checksum:
   name_template: checksums.txt
   extra_files:
-    - glob: ./build/components/release/office_linux_amd64.tar.gz
-    - glob: ./build/components/release/office_linux_arm64.tar.gz
-    - glob: ./build/components/release/office_darwin_arm64.tar.gz
-    - glob: ./build/components/release/office_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_linux_amd64.tar.gz
     - glob: ./build/components/release/pdfium_linux_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
 
 changelog:
   sort: asc
@@ -260,17 +292,18 @@ changelog:
 
 release:
   disable: '{{ isEnvSet "NIGHTLY_BUILD" }}'
-  # The Office preview components, as separate downloads (spec §10).
+  # The PDF renderer component (spec §10) and the document runtime (P8),
+  # as separate downloads.
   extra_files:
-    - glob: ./build/components/release/office_linux_amd64.tar.gz
-    - glob: ./build/components/release/office_linux_arm64.tar.gz
-    - glob: ./build/components/release/office_darwin_arm64.tar.gz
-    - glob: ./build/components/release/office_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_linux_amd64.tar.gz
     - glob: ./build/components/release/pdfium_linux_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_arm64.tar.gz
     - glob: ./build/components/release/pdfium_darwin_amd64.tar.gz
     - glob: ./build/components/release/pdfium_windows_amd64.zip
+    - glob: ./build/components/release/documents_linux_amd64.tar.gz
+    - glob: ./build/components/release/documents_linux_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_arm64.tar.gz
+    - glob: ./build/components/release/documents_darwin_amd64.tar.gz
   footer: >-
 
     ---

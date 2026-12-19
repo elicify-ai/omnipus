@@ -367,6 +367,26 @@ export function isPlantedCookieClearedError(err: unknown): err is ApiError {
 }
 
 /**
+ * The machine code the request layer (src/lib/api/http.ts) puts on a transport
+ * failure the PAGE ITSELF caused: the page was unloading/reloading while the
+ * fetch was in flight (a cancelled `pagehide`-era fetch rejects like any other
+ * failed fetch), or the caller aborted it. #1604 follow-up: a sign-in reload
+ * cancels the in-flight app-state fetch, which used to surface as the plain
+ * status-0 "network unavailable" error and was logged by the route guard as a
+ * false failure — the e2e console gate counted it (terminal-outcome.spec.ts).
+ *
+ * A cancel is still a thrown ApiError (never swallowed); only the
+ * classification is added, so callers that need to tell "the page went away"
+ * from "the network is down" branch on this code instead of guessing.
+ */
+export const REQUEST_CANCELLED_CODE = 'request_cancelled'
+
+/** True for a transport failure the page itself cancelled (see REQUEST_CANCELLED_CODE). */
+export function isRequestCancelledError(err: unknown): err is ApiError {
+  return isApiError(err) && err.code === REQUEST_CANCELLED_CODE
+}
+
+/**
  * getErrorMessage extracts a human-displayable string from a caught error (or
  * a TanStack Query/`useMutation` `.error` field) for use in a toast, inline
  * form error, or `SaveStatus` message.

@@ -27,7 +27,12 @@ func TestWU19_OfficePreviewPinScope(t *testing.T) {
 			require.Empty(t, p.officePreviewClosedEnvironment(), "an unrelated declaration must not invalidate the Office boundary")
 			if name == "pkg/app/app.go" {
 				count, findings := p.scan()
-				require.Equal(t, 29, count, "the unrelated-function control retains the inventoried spawn sites")
+				// 29 Office-reviewed sites + 1 for S1 (#1960): the account check in
+				// pkg/programs/check.go. TestWU19_SpawnSiteInventory reviews that site
+				// against the closed-environment rules; this control only has to show
+				// an unrelated declaration leaves the inventory unchanged, so the
+				// literal moves together with each reviewed spawn site.
+				require.Equal(t, 30, count, "the unrelated-function control retains the inventoried spawn sites")
 				require.Empty(t, findings, "M10b control: the shared spawn inventory must stay green")
 			}
 		})
@@ -41,8 +46,8 @@ func TestWU19_OfficePreviewPinScope(t *testing.T) {
 		{"main_entry", "cmd/omnipus/main.go", "app.Main()", "app.Main(); app.Main()", "main"},
 		{"seatbelt_wrapper", "pkg/sandbox/backend_darwin_seatbelt.go", "cmd.Path = seatbeltExecPath", `cmd.Path = seatbeltExecPath; cmd.Env = append(cmd.Env, "W3_EXTRA=x")`, "SeatbeltBackend.wrapUnderSandboxExec"},
 		// R4-PIN (security-lead condition, founder Q10 A): the renderer start
-		// hook is on the closed-environment spawn path exactly like its
-		// converter twin — changing its initializer must produce
+		// hook is on the closed-environment spawn path (the converter twin was
+		// removed in #2054 stage 3) — changing its initializer must produce
 		// declaration-specific drift naming testHookRendererStart.
 		{"renderer_start_hook", "pkg/preview/confine.go", "var testHookRendererStart func(converterStart)", "var testHookRendererStart func(converterStart) = func(converterStart) {}", "testHookRendererStart"},
 	} {

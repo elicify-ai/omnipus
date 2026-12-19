@@ -475,3 +475,28 @@ func testHarnessAgentIDs(cfg *config.Config) []string {
 	}
 	return ids
 }
+
+// coverFixedSkillRow gives a harness config the one global-ceiling entry the
+// real boot gives every install: `Skill: allow`, the shipped default
+// (pkg/config/defaults.go) that config.ReconcileToolPolicyCeiling adds on every
+// load. Skills & Tools #1963, C-21: no seed and no writer stores a per-agent
+// `Skill` value any more, so a harness that bypasses the boot (mustAgentLoop
+// builds the loop directly) can no longer rely on a seeded per-agent map to
+// cover the Skill tool; config.ValidateToolPolicyCoverage counts a tool covered
+// only by a global entry or the agent's own entry, and createAgent refuses
+// ("tool policy coverage incomplete") when either is missing for any agent in
+// the live config. An existing ceiling entry is never overwritten.
+//
+// Test-fixture completeness only: it adds no behaviour under test, and it does
+// not touch any per-agent record.
+func coverFixedSkillRow(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	if cfg.Sandbox.ToolPolicies == nil {
+		cfg.Sandbox.ToolPolicies = map[string]string{}
+	}
+	if _, present := cfg.Sandbox.ToolPolicies["Skill"]; !present {
+		cfg.Sandbox.ToolPolicies["Skill"] = string(config.ToolPolicyAllow)
+	}
+}

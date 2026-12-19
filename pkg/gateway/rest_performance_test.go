@@ -104,102 +104,25 @@ func TestGetPerformance_ExplicitConfig_ReportsConfigured(t *testing.T) {
 	}
 }
 
-// TestGetPerformance_ToolsOnDemand_AlwaysPresent verifies that GET /api/v1/performance
-// always includes the tools_on_demand field and that it reflects
-// cfg.Tools.Manifest.Compressed correctly. The test harness writes a config with
-// tools.manifest.compressed=true so the assertion can exercise the true branch.
-func TestGetPerformance_ToolsOnDemand_AlwaysPresent(t *testing.T) {
-	api := newTestRestAPIWithHome(t)
-	// Overwrite the on-disk config with compressed=true so the in-memory config
-	// is reloaded with that value before the GET.
-	cfgJSON := []byte(`{"version":1,"agents":{"defaults":{}},"providers":[],"tools":{"manifest":{"compressed":true}}}`)
-	require.NoError(t, os.WriteFile(api.homePath+"/config.json", cfgJSON, 0o600))
-	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
-
-	r := httptest.NewRequest(http.MethodGet, "/api/v1/performance", nil)
-	w := httptest.NewRecorder()
-	api.HandlePerformance(w, r)
-
-	require.Equal(t, http.StatusOK, w.Code, "GET must return 200; body=%s", w.Body.String())
-	var resp gen.PerformanceSettings
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.NotNil(t, resp.ToolsOnDemand, "tools_on_demand must always be present in GET response")
-	assert.True(t, *resp.ToolsOnDemand,
-		"tools_on_demand must be true when cfg.Tools.Manifest.Compressed=true")
-}
-
-// TestPutPerformance_ToolsOnDemand_False_ThenGet verifies that:
-//  1. PUT tools_on_demand=false persists and is reflected in the response.
-//  2. A subsequent GET returns tools_on_demand=false.
-//  3. cfg.Tools.Manifest.Compressed is false after the write.
-func TestPutPerformance_ToolsOnDemand_False_ThenGet(t *testing.T) {
-	api := newTestRestAPIWithHome(t)
-
-	// PUT: disable tools-on-demand (set Compressed=false).
-	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
-		strings.NewReader(`{"tools_on_demand":false}`))
-	putReq.Header.Set("Content-Type", "application/json")
-	putReq = withReAuthAdmin(t, api, putReq)
-	putW := httptest.NewRecorder()
-	api.HandlePerformance(putW, putReq)
-	require.Equal(t, http.StatusOK, putW.Code, "PUT must return 200; body=%s", putW.Body.String())
-
-	var putResp gen.PerformanceSettings
-	require.NoError(t, json.Unmarshal(putW.Body.Bytes(), &putResp))
-	require.NotNil(t, putResp.ToolsOnDemand, "tools_on_demand must be in PUT response")
-	assert.False(t, *putResp.ToolsOnDemand, "PUT response must reflect the written value (false)")
-
-	// GET: confirm the persisted value is returned.
-	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/performance", nil)
-	getW := httptest.NewRecorder()
-	api.HandlePerformance(getW, getReq)
-	require.Equal(t, http.StatusOK, getW.Code, "GET must return 200; body=%s", getW.Body.String())
-
-	var getResp gen.PerformanceSettings
-	require.NoError(t, json.Unmarshal(getW.Body.Bytes(), &getResp))
-	require.NotNil(t, getResp.ToolsOnDemand, "tools_on_demand must be in GET response")
-	assert.False(t, *getResp.ToolsOnDemand,
-		"GET must return tools_on_demand=false after PUT persisted false")
-
-	// Verify in-memory config is updated.
-	liveCfg := api.agentLoop.GetConfig()
-	assert.False(t, liveCfg.Tools.Manifest.Compressed,
-		"cfg.Tools.Manifest.Compressed must be false after PUT")
-}
-
-// TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged
-// verifies that a PUT with only tools_on_demand does not clobber max_parallel_agents.
-func TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged(t *testing.T) {
-	api := newTestRestAPIWithHome(t)
-
-	// First set max_parallel_agents to a known value.
-	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
-		strings.NewReader(`{"max_parallel_agents":6}`))
-	req1.Header.Set("Content-Type", "application/json")
-	req1 = withReAuthAdmin(t, api, req1)
-	w1 := httptest.NewRecorder()
-	api.HandlePerformance(w1, req1)
-	require.Equal(t, http.StatusOK, w1.Code, "first PUT must return 200; body=%s", w1.Body.String())
-
-	// Then update only tools_on_demand without providing max_parallel_agents.
-	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
-		strings.NewReader(`{"tools_on_demand":false}`))
-	req2.Header.Set("Content-Type", "application/json")
-	req2 = withReAuthAdmin(t, api, req2)
-	w2 := httptest.NewRecorder()
-	api.HandlePerformance(w2, req2)
-	require.Equal(t, http.StatusOK, w2.Code, "second PUT must return 200; body=%s", w2.Body.String())
-
-	var resp2 gen.PerformanceSettings
-	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
-	require.NotNil(t, resp2.ToolsOnDemand, "tools_on_demand must be in PUT response")
-	assert.False(t, *resp2.ToolsOnDemand, "tools_on_demand must be false after second PUT")
-
-	// max_parallel_agents must still be 6 (not clobbered).
-	liveCfg := api.agentLoop.GetConfig()
-	assert.Equal(t, 6, liveCfg.Performance.MaxParallelAgents,
-		"max_parallel_agents must be unchanged after a tools_on_demand-only PUT")
-}
+// RETIRED with the "Load tools on demand" switch (skills-tools-redesign-spec.md,
+// C-22 row 2: `tools_on_demand` leaves PerformanceSettings and
+// PerformanceSettingsUpdate, and `rest_performance.go` "stops reading, writing and
+// reporting it"; C-22 row 4: `TestSettingsAgentWriteParity` loses the same row;
+// ST-Q4 B). Three cases here tested only that removed surface, so they are deleted
+// rather than rewritten — each names where its invariant now lives:
+//
+//   - TestGetPerformance_ToolsOnDemand_AlwaysPresent (GET always carried the field
+//     and mirrored cfg.Tools.Manifest.Compressed): the spec now says the opposite,
+//     pinned by TestGetPerformance_DoesNotReportToolsOnDemand in
+//     performance_tools_on_demand_red_test.go.
+//   - TestPutPerformance_ToolsOnDemand_False_ThenGet (PUT wrote the field and the
+//     GET echoed it): a request still carrying it now gets the schema's 400, pinned
+//     by TestPerformancePut_RejectsToolsOnDemand in the same file.
+//   - TestPutPerformance_PartialUpdate_ToolsOnDemandOnly_LeavesParallelAgentsUnchanged
+//     (a tools_on_demand-only PUT left max_parallel_agents alone): such a PUT is now
+//     a 400. The invariant it protected — a PUT of one field leaves
+//     max_parallel_agents alone — is still pinned below by
+//     TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchanged.
 
 // TestGetPerformance_GoalMaxRounds_DefaultTwenty is GOAL-FR-024/FR-045's
 // backend-half regression: a fresh install with nothing configured must
@@ -262,14 +185,16 @@ func TestPutPerformance_GoalMaxRounds_PersistsThenGet(t *testing.T) {
 }
 
 // TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchanged
-// mirrors the existing tools_on_demand/max_parallel_agents partial-update
-// tests below: a PUT touching only goal_max_rounds must not clobber the
-// other two fields, and vice versa.
+// pins that a PUT touching only goal_max_rounds does not clobber
+// max_parallel_agents. (Its first PUT used to set tools_on_demand as well and its
+// last assertion pinned that switch; both left with the switch — C-22 row 2. The
+// retired-keys invariant lives in
+// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys.)
 func TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchanged(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
 
 	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
-		strings.NewReader(`{"max_parallel_agents":6,"tools_on_demand":false}`))
+		strings.NewReader(`{"max_parallel_agents":6}`))
 	req1.Header.Set("Content-Type", "application/json")
 	req1 = withReAuthAdmin(t, api, req1)
 	w1 := httptest.NewRecorder()
@@ -292,40 +217,124 @@ func TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchang
 	liveCfg := api.agentLoop.GetConfig()
 	assert.Equal(t, 6, liveCfg.Performance.MaxParallelAgents,
 		"max_parallel_agents must be unchanged after a goal_max_rounds-only PUT")
-	assert.False(t, liveCfg.Tools.Manifest.Compressed,
-		"tools_on_demand must be unchanged after a goal_max_rounds-only PUT")
 }
 
-// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesToolsOnDemandUnchanged
-// verifies that a PUT with only max_parallel_agents does not clobber tools_on_demand.
-func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesToolsOnDemandUnchanged(t *testing.T) {
+// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys
+// replaces ..._LeavesStoredManifestKeyInPlace (bae047208). The old test pinned
+// that `tools.manifest.compressed` stays in config.json after a Limits PUT,
+// citing "stored values stay in place, ignored" (spec C-6 / D7 wording that no
+// longer exists — a grep for "stay in place" finds nothing). Spec lines 206
+// and 209 now say the opposite: the retired tool-loading keys are old-shape
+// values the C-19 conversion "removes ... in the same write that stores the
+// levels" (line 206), and "The old keys are removed from `config.json` in the
+// same write" (line 209; Dataset D7 row 17, C-19 step B at line 471). The
+// conversion's named sites are every config load and the start of every other
+// config.json write (line 471), so this test follows the seed through both:
+// the load that opens the test (refreshConfigAndRewireServices) converts the
+// file first, and the Limits PUT must not re-serve the keys afterwards.
+//
+// The test's real promise is unchanged and kept: a partial update touches only
+// max_parallel_agents — the new value lands in the file and every other stored
+// setting survives it — while the retired keys are gone after the write.
+func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
+	cfgJSON := []byte(`{"version":1,` +
+		`"agents":{"defaults":{"max_tool_iterations":150}},` +
+		`"providers":[],` +
+		`"tools":{"manifest":{"compressed":false,"preview_all_lazy":true},` +
+		`"mcp":{"servers":{"fs":{"deferred":true}}}}}`)
+	require.NoError(t, os.WriteFile(api.configPath(), cfgJSON, 0o600))
+	// Instrument proof: the detector sees the seeded keys in the bytes on
+	// disk, so the absence assertions below could not pass vacuously.
+	retiredInFile(t, api, true, "the seeded file before any load")
 
-	// First set tools_on_demand=false.
-	req1 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
-		strings.NewReader(`{"tools_on_demand":false}`))
-	req1.Header.Set("Content-Type", "application/json")
-	req1 = withReAuthAdmin(t, api, req1)
-	w1 := httptest.NewRecorder()
-	api.HandlePerformance(w1, req1)
-	require.Equal(t, http.StatusOK, w1.Code, "first PUT must return 200; body=%s", w1.Body.String())
+	// The load is the conversion's first named site (spec line 471: "in every
+	// config load before the file is decoded"): opening the test on the
+	// old-shape seed converts the file before any PUT runs, so the retired
+	// keys are already gone by the time the PUT executes.
+	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
 
-	// Then update only max_parallel_agents without providing tools_on_demand.
-	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
 		strings.NewReader(`{"max_parallel_agents":8}`))
-	req2.Header.Set("Content-Type", "application/json")
-	req2 = withReAuthAdmin(t, api, req2)
-	w2 := httptest.NewRecorder()
-	api.HandlePerformance(w2, req2)
-	require.Equal(t, http.StatusOK, w2.Code, "second PUT must return 200; body=%s", w2.Body.String())
+	req.Header.Set("Content-Type", "application/json")
+	req = withReAuthAdmin(t, api, req)
+	w := httptest.NewRecorder()
+	api.HandlePerformance(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "PUT must return 200; body=%s", w.Body.String())
 
-	var resp2 gen.PerformanceSettings
-	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
-	require.NotNil(t, resp2.MaxParallelAgents, "max_parallel_agents must be in PUT response")
-	assert.EqualValues(t, 8, *resp2.MaxParallelAgents, "max_parallel_agents must be 8 after second PUT")
+	var resp gen.PerformanceSettings
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.MaxParallelAgents, "max_parallel_agents must be in PUT response")
+	assert.EqualValues(t, 8, *resp.MaxParallelAgents, "max_parallel_agents must be 8 after the PUT")
 
-	// tools_on_demand must still be false (not clobbered back to default).
-	liveCfg := api.agentLoop.GetConfig()
-	assert.False(t, liveCfg.Tools.Manifest.Compressed,
-		"cfg.Tools.Manifest.Compressed must remain false after a max_parallel_agents-only PUT")
+	// The partial update landed in the file, and ONLY its key changed: the
+	// unrelated stored setting survives untouched, and the retired keys are
+	// still gone — the write stores the Limits value and carries no retired
+	// key with it (spec lines 206 and 209; the removed wording this test
+	// once cited pinned the opposite).
+	data, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	var saved map[string]any
+	require.NoError(t, json.Unmarshal(data, &saved), "written config.json must decode: %s", data)
+	performance, _ := saved["performance"].(map[string]any)
+	require.NotNil(t, performance, "the Limits PUT must store the performance section: %s", data)
+	assert.EqualValues(t, 8, performance["max_parallel_agents"],
+		"the PUT must land max_parallel_agents in config.json; saved: %s", data)
+	defaults, _ := saved["agents"].(map[string]any)["defaults"].(map[string]any)
+	require.NotNil(t, defaults, "the PUT must keep the agents section: %s", data)
+	assert.EqualValues(t, 150, defaults["max_tool_iterations"],
+		"a max_parallel_agents-only PUT must leave an unrelated stored setting in place; saved: %s", data)
+	retiredInFile(t, api, false, "the retired keys after the Limits PUT")
+}
+
+// retiredInFile asserts whether the seeded retired tool-loading leaves
+// (tools.manifest.compressed, tools.manifest.preview_all_lazy, any server's
+// deferred) are present in the stored config.json, under any case variant of
+// the TOP-LEVEL tools section (the leaf spellings are matched as seeded; the
+// fully case-insensitive walk lives in pkg/config's round-26 RED test).
+// want=true (the seed, pre-conversion) fails when the keys are already gone;
+// want=false fails naming the survivors.
+func retiredInFile(t *testing.T, api *restAPI, want bool, when string) {
+	t.Helper()
+	data, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc), "config.json must decode as one JSON object: %s", data)
+	var survivors []string
+	for topKey, v := range doc {
+		if !strings.EqualFold(topKey, "tools") {
+			continue
+		}
+		section, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		if manifest, ok := section["manifest"].(map[string]any); ok {
+			for _, k := range []string{"compressed", "preview_all_lazy"} {
+				if _, present := manifest[k]; present {
+					survivors = append(survivors, topKey+".manifest."+k)
+				}
+			}
+		}
+		if mcp, ok := section["mcp"].(map[string]any); ok {
+			if servers, ok := mcp["servers"].(map[string]any); ok {
+				for id, sv := range servers {
+					server, ok := sv.(map[string]any)
+					if !ok {
+						continue
+					}
+					if _, present := server["deferred"]; present {
+						survivors = append(survivors, topKey+".mcp.servers."+id+".deferred")
+					}
+				}
+			}
+		}
+	}
+	if want {
+		require.NotEmpty(t, survivors,
+			"fixture expectation, %s: the seed must hold retired keys so the conversion's absence would be visible; found none in: %s", when, data)
+		return
+	}
+	require.Empty(t, survivors,
+		"%s: the retired tool-loading keys must be gone from config.json (spec lines 206 and 209: removed in the same write that stores the levels; Dataset D7 row 17; C-19 step B at line 471); still present: %v", when, survivors)
 }

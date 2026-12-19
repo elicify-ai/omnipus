@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -130,7 +131,7 @@ func TestIssue1277_RESTProviderHealthySecretIsConnectedWithoutError(t *testing.T
 		Provider: "qa1277-wire-bad", Model: "health-probe", Models: []string{"health-probe"}, Custom: true,
 		Protocol: "openai-compatible", APIBase: f.cfg.Providers[0].APIBase, APIKeyRef: issue1277WireBadProvRef,
 	})
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api := f.startAPI(t, cfg, bundle)
 	rows := issue1277WireProviderRows(t, api)

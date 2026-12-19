@@ -15,6 +15,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +33,7 @@ func wu3Deps(t *testing.T) (*systools.Deps, *config.Config) {
 	cfg.Providers = []*config.ModelConfig{}
 	cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{}
 	path := filepath.Join(home, "config.json")
-	require.NoError(t, config.SaveConfig(path, cfg))
+	require.NoError(t, cfgfile.Save(path, cfg))
 	store := credentials.NewStore(filepath.Join(home, "credentials.json"))
 	require.NoError(t, credentials.Unlock(store))
 	var mu sync.Mutex
@@ -44,7 +45,7 @@ func wu3Deps(t *testing.T) (*systools.Deps, *config.Config) {
 			defer mu.Unlock()
 			return fn(cfg)
 		},
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(path, c) },
+		UpdateConfigLocked: cfgfile.UpdateLocked(path, func() *config.Config { return cfg }),
 	}
 	d.SkillWriter = skills.NewSkillWriter(filepath.Join(home, "skills"))
 	d.SkillsLoader = skills.NewSkillsLoader(home, filepath.Join(home, "skills"), "")

@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button'
 interface Props {
   children: ReactNode
   fallback?: ReactNode
+  /** Called once per caught error, after the console log, e.g. to report it with context. */
+  onError?: (error: Error, info: React.ErrorInfo) => void
 }
 
 interface State {
@@ -20,6 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[ErrorBoundary] Caught error:', error, info)
+    this.props.onError?.(error, info)
   }
 
   render() {

@@ -101,9 +101,64 @@ func loadConfig(data []byte) (*Config, error) {
 	// SaveConfig to write "model_list" back out permanently duplicated
 	// alongside the renamed "providers" key on every load+save round-trip.
 	detectUnknownConfigFields(compatData, cfg)
+	if err := dropToolLoadingKeysFromUnknownFields(cfg); err != nil {
+		return nil, err
+	}
 	warnRemovedModelFallbacks(compatData)
 
 	return cfg, nil
+}
+
+// dropToolLoadingKeysFromUnknownFields removes the tool-loading keys Skills &
+// Tools replaced (tools.manifest.compressed, tools.manifest.preview_all_lazy,
+// tools.mcp.servers.<id>.deferred) from a case variant of the tools section
+// ("Tools", "TOOLS", ...) that detectUnknownConfigFields kept in
+// cfg.UnknownFields, so the running config and GET /config never carry them.
+// The lower-case section needs nothing: those fields left Config.Tools.
+//
+// It changes only the in-memory config: config.json is not written and no
+// line is logged (Chief Architect ruling 2026-12-03 A and its 5 Dec addenda,
+// founder Q39 A: no start removes the keys from the file; spec line 206: no
+// load warning).
+func dropToolLoadingKeysFromUnknownFields(cfg *Config) error {
+	doc := make(map[string]any)
+	for key, raw := range cfg.UnknownFields {
+		if !strings.EqualFold(key, "tools") {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return fmt.Errorf("config: decode top-level key %q: %w", key, err)
+		}
+		if section, ok := v.(map[string]any); ok {
+			doc[key] = section
+		}
+	}
+	if len(doc) == 0 {
+		return nil
+	}
+	sections := make([]string, 0, len(doc))
+	for key := range doc {
+		sections = append(sections, key)
+	}
+	if len(StripRetiredToolLoadingKeys(doc)) == 0 {
+		return nil
+	}
+	for _, key := range sections {
+		section, kept := doc[key]
+		if !kept {
+			delete(cfg.UnknownFields, key)
+			continue
+		}
+		out, err := json.Marshal(section)
+		if err != nil {
+			return fmt.Errorf("config: re-encode top-level key %q: %w", key, err)
+		}
+		cfg.UnknownFields[key] = out
+	}
+	return nil
 }
 
 // detectUnknownConfigFields finds JSON keys not declared on the Config struct,

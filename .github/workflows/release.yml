@@ -5,7 +5,7 @@ name: Create Tag and Release
 # and pushes the Docker image to ghcr.io/elicify-ai/omnipus.
 #
 # Platform matrix is governed by .goreleaser.yaml (4 binaries: linux/amd64,
-# linux/arm64, darwin/arm64, darwin/amd64). The Office preview components are
+# linux/arm64, darwin/arm64, darwin/amd64). The PDF renderer component is
 # built first by office-components.yml and published as separate downloads,
 # inside the deb/rpm packages and inside the Docker image.
 

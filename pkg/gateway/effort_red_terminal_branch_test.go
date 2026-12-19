@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,7 +30,7 @@ func TestT_GW_S70_TerminalTextUsesRealWebCommandBranch(t *testing.T) {
 	cfg := effortProductionConfig(t, peer.URL, peer.URL)
 	f := newEffortProductionTurn(t, cfg)
 	path := filepath.Join(config.OmnipusHomeDir(), "config.json")
-	require.NoError(t, config.SaveConfig(path, cfg))
+	require.NoError(t, cfgfile.Save(path, cfg))
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

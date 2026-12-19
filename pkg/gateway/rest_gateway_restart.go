@@ -21,7 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"syscall"
 	"time"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -61,6 +60,15 @@ func (a *restAPI) HandleGatewayRestart(w http.ResponseWriter, r *http.Request) {
 		// death. Surfacing it here returns a 500 (restart not attempted) instead.
 		// Only the actual syscall.Exec (which cannot return on success) runs after
 		// the ack.
+		// S-14: the restart runs on the thread parked at boot; without it
+		// there is nothing safe to run, so refuse before the ack.
+		if !restartThreadReady() {
+			slog.Error("gateway: self-restart refused: the restart thread was not started at boot; restart not attempted",
+				"restart_id", restartID)
+			jsonErr(w, http.StatusInternalServerError,
+				"the gateway cannot restart itself; gateway not restarted")
+			return
+		}
 		exe, err := os.Executable()
 		if err != nil {
 			slog.Error("gateway: self-restart could not resolve executable path; restart not attempted",
@@ -101,26 +109,24 @@ func (a *restAPI) HandleGatewayRestart(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-// reExecProcess re-execs the current process image at the pre-resolved exe path,
-// preserving the original argv and environment (the supervisor-friendly path is
-// the same binary with the same flags). syscall.Exec replaces the process image
+// reExecProcess restarts the gateway: the parked restart thread re-execs the
+// running image with the original argv and the current environment
+// (restart_exec_thread.go, S-14). syscall.Exec replaces the process image
 // in-place, so open listeners are closed by the kernel and the new image binds
 // them fresh on boot — there is no orphaned half-shutdown process.
 //
-// The executable path is resolved and validated by the handler BEFORE the 202
-// ack (see HandleGatewayRestart), so this function only runs once a valid path
-// is in hand. syscall.Exec returns only on failure; in that case we log the
-// cause clearly and exit non-zero so a supervisor (if any) restarts us. With no
-// supervisor this is still strictly better than a pre-ack failure: the client
-// was already told the gateway is restarting.
+// exe is the pathname os.Executable reported when the restart was accepted.
+// It is only named in the logs: it is never executed, because on Linux the
+// restart runs the image this process was started from, not whatever now
+// sits at that pathname (security review of round S, finding 1).
+//
+// The exec returns only on failure. Then the cause is logged at Error and the
+// process exits non-zero (S-14: never a silent return), so a supervisor, if
+// any, starts it again.
 func reExecProcess(exe string) {
-	argv := os.Args
-	env := os.Environ()
-	slog.Warn("gateway: re-execing process", "executable", exe, "argv", argv)
-	if err := syscall.Exec(exe, argv, env); err != nil {
-		// Exec only returns on failure. Surface the cause clearly; exit non-zero
-		// so a supervisor restarts us.
-		slog.Error("gateway: syscall.Exec failed; exiting for supervisor",
+	slog.Warn("gateway: re-execing process", "executable", exe, "argv", os.Args)
+	if err := restartThisImage(); err != nil {
+		slog.Error("gateway: restart failed: the process could not be re-executed; exiting",
 			"executable", exe, "error", err)
 		os.Exit(1)
 	}

@@ -2,6 +2,7 @@
 name: add-connector
 description: Use when the user wants to connect an MCP server (connector) for agents (W10).
 metadata:
+  category: tools
   display_name: Add Connector (W10)
 ---
 # Add a connector (MCP) (W10)

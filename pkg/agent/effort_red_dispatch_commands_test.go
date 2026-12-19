@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,11 +29,11 @@ func TestT_Tools_S65_DeniedEffortWriteCannotChangeBytes(t *testing.T) {
 	cfg.Sandbox.AuditLog = true
 	al, _, _ := newContainmentLoop(t, cfg, scenario)
 	path := filepath.Join(home, "config.json")
-	require.NoError(t, config.SaveConfig(path, cfg))
+	require.NoError(t, cfgfile.Save(path, cfg))
 	entity := filepath.Join(home, "entities", "agents", "target.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(entity), 0700))
 	require.NoError(t, os.WriteFile(entity, []byte(`{"id":"target","name":"Target","type":"custom","reasoning_effort":"low"}`), 0600))
-	deps := &systools.Deps{Home: home, ConfigPath: path, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(path, c) }}
+	deps := &systools.Deps{Home: home, ConfigPath: path, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, UpdateConfigLocked: cfgfile.UpdateLocked(path, al.GetConfig)}
 	ag, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
 	require.True(t, ok)
 	actual := systools.NewAgentUpdateTool(deps)

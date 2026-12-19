@@ -1022,8 +1022,17 @@ func (rp *resolvePath) validateInputs() error {
 // protectedPathDenial classifies an already resolved protected path. The
 // predicate remains the authority; this helper only preserves the Skill redirect.
 func (rp *resolvePath) protectedPathDenial(realAbs string) error {
+	if gate, gated := fspolicy.ProjectSkillReadGate(realAbs, rp.policy); gated {
+		return &projectSkillGateError{gate: gate}
+	}
 	if !fspolicy.IsCarveOut(realAbs, rp.policy) {
 		return nil
+	}
+	// V-6: a refused installed skill folder names the setting that refuses
+	// it. The predicate above already refused the path; the gate only words
+	// the refusal.
+	if gate, gated := fspolicy.InstalledSkillGateFor(realAbs, rp.policy); gated {
+		return &installedSkillGateError{gate: gate}
 	}
 	return ErrCarveOut
 }
@@ -1041,6 +1050,9 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 	}
 
 	if denial := rp.protectedPathDenial(realAbs); denial != nil {
+		return nil, denial
+	}
+	if denial := programFolderWriteDenial(rp.op, realAbs); denial != nil {
 		return nil, denial
 	}
 
@@ -1486,6 +1498,38 @@ func newMountRootHandle(mountRoot, rawPath, realAbs string, policy fspolicy.FSPo
 	return &PathHandle{root: root, rel: rel, abs: realAbs, policy: policy}, nil
 }
 
+// turnMountRoots returns the realpath'd host roots of the operator-approved
+// mounts of the workspace this turn is rooted in, or nil when it has none.
+// ResolveTurnFSPolicy (write grants) and ExecTool.resolveCWD (bash cwd, ADR-063
+// addendum 2026-11-24) both use it, so the two never disagree about which
+// workspace's mounts apply: the turn-carried workspace_id when set, else the
+// workspace the work dir was re-rooted into (see ResolveTurnFSPolicy).
+func turnMountRoots(ctx context.Context, home string) []string {
+	return mountRootsOf(home, turnMountWorkspaceID(ctx, home))
+}
+
+// turnMountWorkspaceID is the workspace whose mounts apply to this turn: the
+// turn-carried workspace_id when set, else the workspace the work dir was
+// re-rooted into. Empty when there is none. The project-skill gates (Skills &
+// Tools C-25) read the same id, so they cover exactly the mounts above.
+func turnMountWorkspaceID(ctx context.Context, home string) string {
+	workspaceID := ToolWorkspaceID(ctx)
+	if workspaceID == "" {
+		if wsID, found := workspace.FindForAgentPreferring(home, ToolAgentID(ctx), workspaceID); found {
+			workspaceID = wsID
+		}
+	}
+	return workspaceID
+}
+
+// mountRootsOf returns the mount roots of workspaceID, or nil for none.
+func mountRootsOf(home, workspaceID string) []string {
+	if workspaceID == "" {
+		return nil
+	}
+	return workspace.AllowedMountRoots(home, workspaceID)
+}
+
 // ResolveTurnFSPolicy resolves the single, authoritative FSPolicy for a turn
 // (FR-036), using the exact parameter shape every generic path-taking tool's
 // Execute method previously assembled by hand (MEDIUM #7, ADR-046 P1
@@ -1570,15 +1614,8 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 	// set — FindForAgentPreferring is consulted only on the empty path — and
 	// it does not set tools.WithWorkspaceID or otherwise touch memory-room
 	// routing; it only decides which workspace's mounts apply here.
-	mountWorkspaceID := workspaceID
-	if mountWorkspaceID == "" {
-		if wsID, found := workspace.FindForAgentPreferring(home, ToolAgentID(ctx), workspaceID); found {
-			mountWorkspaceID = wsID
-		}
-	}
-	if mountWorkspaceID != "" {
-		policy.AllowedRoots = workspace.AllowedMountRoots(home, mountWorkspaceID)
-	}
+	mountWorkspaceID := turnMountWorkspaceID(ctx, home)
+	policy.AllowedRoots = mountRootsOf(home, mountWorkspaceID)
 	if coreagent.HasCrossWorkspaceSetupAuthority(ToolAgentID(ctx)) {
 		var setupErr error
 		if policy, setupErr = withSetupAuthority(policy, home); setupErr != nil {
@@ -1611,6 +1648,10 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 		auth := resolveTurnSkillAuthority(policy.HomeGuard.Home, ToolAgentID(ctx))
 		policy.HomeGuard.SkillFolders = auth.folders
 		policy.HomeGuard.SkillsReadAll = auth.readAll
+		policy.HomeGuard.InstalledSkillGates = auth.gates
+		// C-25: project skill folders under the reachable mounts.
+		policy.HomeGuard.ProjectSkillGates = projectSkillGates(policy.HomeGuard.Home, ToolAgentID(ctx), mountWorkspaceID, policy.AllowedRoots)
+		warnAppLevelOnlyGates(ToolTurnID(ctx), policy.HomeGuard.ProjectSkillGates)
 	}
 
 	if len(grantOverlay) > 0 && len(grantOverlay[0]) > 0 {

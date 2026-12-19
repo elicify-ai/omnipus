@@ -50,7 +50,7 @@ To start a saved task later, press **Run** on its card (a play symbol), drag it 
 
 ### Task runs never ask for approval
 
-A task run never stops to ask you for approval, however you started it (changed 2026-10-13). Tool calls that Auto-approve, an operator `command_rules` rule or an "Always Allow" grant cover run as usual. Any other call that would need approval is refused at once: the task's conversation shows "Not run: needs approval, and task and plan runs never ask.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
+A task run never stops to ask you for approval, however you started it (changed 2026-10-13). Tool calls that Auto-approve, an operator `command_rules` rule or a running time allowance for that agent cover run as usual. Any other call that would need approval is refused at once: the task's conversation shows "Not run: needs approval, and task and plan runs never ask.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
 
 ### If the task conversation cannot be created
 
@@ -175,6 +175,10 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 - Press **Start Task** while it is idle, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation.
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
+
+## Notifications about tasks and plans
+
+A failed task or plan notifies you and pops up by default. A task or plan that starts or finishes does not, unless you switch it on in **Profile → Notifications**. Your own changes on the Board never notify you. Opening a task notification opens this panel with that task. See [notifications](notifications.md).
 
 ## Limits and things to watch
 

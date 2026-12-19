@@ -95,6 +95,10 @@ func testIterationLimitSystemNotice(t *testing.T, streaming bool) {
 	al := mustAgentLoop(t, cfg, msgBus, modelProvider)
 	tool := &ceilingNoticeTool{}
 	al.RegisterTool(tool)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — this family's subject
+	// is the iteration-ceiling notice, not discovery.
+	offerToolLevels(al.GetConfig(), "ceiling_notice_tool")
 	handler := newWSHandler(msgBus, al, "")
 	handler.webchatCh = newWebchatChannel(handler)
 	t.Cleanup(handler.Wait)

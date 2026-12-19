@@ -7,13 +7,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// TestGetDiscoveryRule_GatedOnManifestCompressed covers finding 1 (GH #657):
+// TestGetDiscoveryRule_GatedOnToolDiscoveryFlag covers finding 1 (GH #657):
 // getDiscoveryRule() used to be gated on the unrelated MCP-discovery config
 // (which defaults OFF) instead of the tool-manifest system (which defaults
 // ON), so a default install rendered no tool-discovery guidance at all. This
-// proves the rule is now gated on WithToolDiscovery's single active flag —
-// the same flag instance.go wires from cfg.Tools.Manifest.Compressed.
-func TestGetDiscoveryRule_GatedOnManifestCompressed(t *testing.T) {
+// proves the rule is gated on WithToolDiscovery's single active flag and on
+// nothing else. (The flag used to be wired from the "Load tools on demand"
+// switch; that switch is deleted — the stored levels are the only control, so
+// instance.go turns the flag on for every agent. This test pins the builder's
+// behaviour, never that wiring.)
+func TestGetDiscoveryRule_GatedOnToolDiscoveryFlag(t *testing.T) {
 	t.Run("inactive: no rule rendered", func(t *testing.T) {
 		cb := NewContextBuilder(t.TempDir()).WithToolDiscovery(false)
 		if got := cb.getDiscoveryRule(); got != "" {
@@ -59,11 +62,10 @@ func TestGetDiscoveryRule_NamesLiveInfraTool(t *testing.T) {
 	}
 }
 
-// TestWithToolDiscovery_WiredFromManifestCompressed proves the exact wiring
-// contract instance.go relies on: WithToolDiscovery(cfg.Tools.Manifest.Compressed)
-// — passing the manifest flag straight through, with no MCP-discovery
-// dependency of any kind.
-func TestWithToolDiscovery_WiredFromManifestCompressed(t *testing.T) {
+// TestWithToolDiscovery_TogglesTheRuleAndNothingElse proves the builder's
+// contract: the rule is absent until WithToolDiscovery(true) and absent again
+// after WithToolDiscovery(false), with no MCP-discovery dependency of any kind.
+func TestWithToolDiscovery_TogglesTheRuleAndNothingElse(t *testing.T) {
 	cb := NewContextBuilder(t.TempDir())
 
 	// Default-constructed builder: no discovery rule (matches

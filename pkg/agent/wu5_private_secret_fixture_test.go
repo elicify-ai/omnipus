@@ -257,6 +257,17 @@ func newWU5FixtureOpts(t *testing.T, provisionDocRuntime bool) *wu5Fixture {
 		"environment_setup": "allow",
 		"list_secrets":      "allow",
 	}
+	// Skills & Tools C-6, D7 row 18: request_secret, environment_setup and
+	// list_secrets start Hidden on a fresh install, and the WU-5 subject is
+	// injection scoping, not tool discovery. The fixture stores the
+	// fresh-install levels with these three raised to Full — bash keeps its
+	// Full start, every other tool keeps its fresh-install level, and the
+	// offer gate lets the tools under test through.
+	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{
+		"request_secret":    config.VisibilityFull,
+		"environment_setup": config.VisibilityFull,
+		"list_secrets":      config.VisibilityFull,
+	})
 	provider := newWU5ScriptedProvider()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	t.Cleanup(al.Close)

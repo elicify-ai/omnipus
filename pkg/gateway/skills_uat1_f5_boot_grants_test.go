@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,7 +83,7 @@ func TestFreshHomeTwoBoots_SeededAgentsAreBoundToBuiltinStamps(t *testing.T) {
 	// The home is set before DefaultConfig is built: the TestMain home-leak
 	// guard fails a test that resolves the default home outside its own.
 	t.Setenv(config.EnvHome, home)
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), config.DefaultConfig()))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), config.DefaultConfig()))
 
 	rc1 := f5Boot(t, home)
 	n1 := f5AssertBound(t, home, rc1.cfg, "first boot")

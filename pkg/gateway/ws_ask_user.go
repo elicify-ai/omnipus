@@ -186,6 +186,7 @@ func (s *askUserCardSink) EmitCard(set *askuser.PendingSet) {
 	// shows the room "waiting for you" (FR-169). A question that carries a
 	// group reference flips only its own request (#1449 FR-053).
 	s.h.roomCardFor(set.TranscriptSessionID, set.RoomRef, "ask:"+set.CardID, set.Status == askuser.StatusPending)
+	s.h.notifyQuestionCard(set)
 }
 
 // askUserResumeDispatcher publishes the §0.2 resume message as a
@@ -235,6 +236,10 @@ func (d *askUserResumeDispatcher) DispatchResume(set *askuser.PendingSet, resume
 			CanonicalID: "webchat_user",
 		},
 		GatewayUserID: set.Owner,
+		// The resume keeps the asking turn's provenance stored on the set;
+		// missing or empty is unresolved (fail closed, I-2). The session's
+		// stored lineage, if any, is still joined at turn start.
+		Provenance: agent.StoredProvenance(set.ProvenanceOrigins),
 	}
 	if set.AgentID != "" {
 		msg.Metadata = map[string]string{"agent_id": set.AgentID}

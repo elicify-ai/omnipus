@@ -787,7 +787,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve a pending tool approval (FR-011, FR-082)
-         * @description Approve, deny, or cancel a pending tool call approval. For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038, T-10 row 15) the action allow (approve and record a grant) is refused with 400 "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow" and nothing is recorded; only allow_once, deny and cancel are accepted, and no approval of such a tool is ever remembered. Every other tool is unchanged.
+         * @description Answer a pending tool call approval (Skills & Tools spec C-24, C-26): approve once, allow for a time (1h, 3h or 1d; a timed allowance for the agent named on the card, in memory only), deny, cancel, or, on a skill card, approve this version (with or without a time). The server accepts only an action listed in the card's offered_actions. Effects run in order: (1) trust approval, (2) timed allowance, (3) release of the waiting call; the response reports what was stored (applied, expires_at). For an always-ask tool (today exactly set_channel_outbound; channels spec FR-038) allow_for is refused with 400 (today's text) before the offered-actions rule and nothing is recorded; no approval of such a tool is ever remembered. An exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config) never offers allow_for; answering allow_for gets 409 and nothing is stored.
          */
         post: operations["postToolApproval"];
         delete?: never;
@@ -796,7 +796,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/security/tool-policies": {
+    "/security/permissions": {
         parameters: {
             query?: never;
             header?: never;
@@ -804,20 +804,20 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get global tool policies
-         * @description Returns the current global tool policy configuration from sandbox.tool_policies and sandbox.default_tool_policy.
+         * Get global tool and skill permissions, levels and skill trust
+         * @description Skills & Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
          */
-        get: operations["getGlobalToolPolicies"];
-        /**
-         * Update global tool policies
-         * @description Persists new global tool policies to config.json under the sandbox key and waits until the running-agent reload has finished. Changes are audit-logged (SEC-15). HTTP 200 means the policies were saved and the reload completed and was confirmed, so running agents are enforcing the saved policies. A reload that fails, or that does not confirm, does not roll the save back and is not HTTP 200: the response is 503 with ErrorResponse. This operation is not the dev_mode_bypass guard.
-         */
-        put: operations["updateGlobalToolPolicies"];
+        get: operations["getPermissionSettings"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change named permission, level or trust keys
+         * @description Skills & Tools spec C-2. Changes only the keys the request names, under the config write lock: read stored config, change the named keys, write atomically, reload agents. A key the request does not name is never written. The whole request is validated before anything is written; one bad key → 400 naming the first bad key, nothing saved. A request whose values equal the stored values is valid: 200, nothing written, no audit entry, running agents reloaded again (this is how "Retry applying" works, C-16). One audit entry per changed key. A changed tool or skill permission ends that tool's or skill's running timed allowances for every agent (C-26 point 7).
+         */
+        patch: operations["patchPermissionSettings"];
         trace?: never;
     };
     "/security/exec-proxy-status": {
@@ -833,30 +833,6 @@ export interface paths {
          */
         get: operations["getExecProxyStatus"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/security/skill-trust": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get skill trust level
-         * @description Returns the current skill trust level from sandbox.skill_trust. Default is "warn_unverified" when not set.
-         */
-        get: operations["getSkillTrust"];
-        /**
-         * Update skill trust level
-         * @description Persists the new skill trust level to config.sandbox.skill_trust. Only the three canonical values are accepted (case-sensitive). Changes are audit-logged.
-         */
-        put: operations["updateSkillTrust"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1000,30 +976,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/security/retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get session retention configuration
-         * @description Returns session_days and disabled flag from storage.retention.
-         */
-        get: operations["getRetention"];
-        /**
-         * Update session retention configuration
-         * @description Partial update — any subset of session_days and disabled. session_days must be a non-negative integer (floats and strings rejected). disabled must be a JSON boolean (string "true"/"false" rejected). Empty body is accepted as a no-op. Hot-reloaded (requires_restart: false).
-         */
-        put: operations["updateRetention"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/security/retention/sweep": {
         parameters: {
             query?: never;
@@ -1102,10 +1054,34 @@ export interface paths {
          */
         get: operations["getMemorySettings"];
         /**
-         * Update global memory and recap/retention settings
-         * @description Writes the global memory/recap and retention settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys.
+         * Update global memory and recap settings
+         * @description Writes the global memory/recap settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys. Retention is NOT writable here: a body carrying session_days or memory_retros_days is refused with 400 naming the field, nothing in the body is applied — including its other fields — and this holds whatever gateway.validate_inbound is (Settings redesign #1519, FR-045). Retention is changed only through PUT /settings/retention.
          */
         put: operations["updateMemorySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the retention settings (Settings → Data & retention)
+         * @description Returns RetentionSettings: how long chat history and memory are kept, as stored. The read shape has no range so a hand-edited out-of-range value can be shown and repaired; 0 or a negative stored day count is returned as its effective default (90 / 180). keep_everything_forever mirrors the legacy config-file-only storage.retention.disabled. Writable by any authenticated user (withAuth + RequireNotBypass, the /settings/memory posture; no password).
+         */
+        get: operations["getRetentionSettings"];
+        /**
+         * Update the retention settings
+         * @description The only write path for retention (Settings redesign #1519, C-3). Takes RetentionSettingsUpdate, applies the sent fields to the stored values read inside the config write lock, writes once, and answers 200 with RetentionSettings. Ranges are enforced in the handler whatever gateway.validate_inbound is (review MAJ-004): session_days 1–365, memory_retros_days 1–730 (validated whenever sent, also while memory_retros_forever is true), memory_retros_forever a boolean; a body carrying keep_everything_forever or any unknown field, an empty body, and a wrong type each answer 400 naming the field and its range. Every other writer that would change the effective retention values — the generic PUT /config included — is refused by effect (FR-044). If config.json was written but the running settings could not be refreshed afterwards, the answer is 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the changed storage.retention.* keys, which are also listed as apply_failed in GET /config/pending-restart (C-6 outcome table): saved, not in use; the retention sweeps keep the running values until a later refresh or a restart. A failure before config.json was written answers 500 without that code.
+         */
+        put: operations["updateRetentionSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1122,12 +1098,12 @@ export interface paths {
         };
         /**
          * Get the global context-budget settings (ADR-066 D9)
-         * @description Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 < f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Models; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+         * @description Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 < f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Limits; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
          */
         get: operations["getContextSettings"];
         /**
          * Update the global context-budget settings (ADR-066 D9)
-         * @description Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap > 150,000 or < 1; tool_result_share_fraction must be a finite JSON number with 0 < f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values > 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or < 1; model_overrides[].context_window < 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth).
+         * @description Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap > 150,000 or < 1; tool_result_share_fraction must be a finite JSON number with 0 < f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values > 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or < 1; model_overrides[].context_window < 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth). The sent fields are applied to the stored values read INSIDE the config write lock (Settings redesign #1519, FR-021): two writes changing different fields both survive in either order; on the same field the later write wins; a list value is one field. When config.json was written but the live refresh or reload failed afterwards, the answer is 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the changed context.<field> paths — saved, not in use — and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (#995, FR-102). A failure before config.json was written answers 500 without that code.
          */
         put: operations["updateContextSettings"];
         post?: never;
@@ -1151,7 +1127,7 @@ export interface paths {
         get: operations["getThirdPartyAgentSettings"];
         /**
          * Replace the Settings -> Third-party agents section
-         * @description Replaces the whole section in one call (a CLI key absent from `clis` is saved as {path: "", preset_args: ""}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.<cli>.path or clis.<cli>.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it.
+         * @description Replaces the whole section in one call (a CLI key absent from `clis` is saved as {path: "", preset_args: ""}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.<cli>.path or clis.<cli>.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it. That answer carries details.keys naming the changed clis.<cli> dotted keys, and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (Settings redesign #1519, FR-102).
          */
         put: operations["updateThirdPartyAgentSettings"];
         post?: never;
@@ -1293,6 +1269,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/{id}/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Signed-in person's browser session only. Absent setting reads `allowed: false`.
+         */
+        get: operations["getChannelPrograms"];
+        /**
+         * Set the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). The only writer of `programs_allowed`; set_config and the generic config writer refuse it. Signed-in person's browser session only; a stale revision answers 409.
+         */
+        put: operations["setChannelPrograms"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected-program entries
+         * @description Spec cli-credentials FR-002 (S1). Presets and custom entries with their value-free connection state. Signed-in person's browser session only.
+         */
+        get: operations["listPrograms"];
+        put?: never;
+        /**
+         * Create a custom program entry
+         * @description Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom entries. Signed-in person's browser session only.
+         */
+        post: operations["createProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the web-chat connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 = A). Signed-in person's browser session only.
+         */
+        put: operations["updateProgramSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a custom program entry
+         * @description Spec cli-credentials FR-019, FR-042 (S1). Requires `revision`; a stale revision or a git-host conflict for an agent the entry is on for answers 409. Presets answer 422.
+         */
+        put: operations["updateProgram"];
+        post?: never;
+        /**
+         * Delete a custom program entry
+         * @description Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for an agent (the message names the agent); presets answer 422.
+         */
+        delete: operations["deleteProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a program token and start its account check
+         * @description Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the entry in `checking` with the new generation. A body over 65,536 bytes answers 413; a failed save keeps the previous token (500).
+         */
+        put: operations["saveProgramCredential"];
+        post?: never;
+        /**
+         * Disconnect a program (remove the local token)
+         * @description Spec cli-credentials FR-023 (S1). Increments the generation; agent switches stay on.
+         */
+        delete: operations["disconnectProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the account check again
+         * @description Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check; the generation is unchanged.
+         */
+        post: operations["recheckProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/{id}/test": {
         parameters: {
             query?: never;
@@ -1405,6 +1529,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the generic configuration map
+         * @description Returns the full configuration (config.Config serialized; secrets redacted as "[redacted]" placeholders). Read by Settings → Gateway and the SPA's config round-trip.
+         */
+        get: operations["getConfig"];
+        /**
+         * Update the generic configuration (deep merge, one level)
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         */
+        put: operations["updateConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/gateway/rotate-token": {
         parameters: {
             query?: never;
@@ -1433,8 +1581,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get pending restart-gated config changes
-         * @description Returns an array of config keys whose persisted (disk) value differs from the boot-time applied value. Only RestartGatedKeys are checked; hot-reload keys never appear here. An empty array means no restart is needed.
+         * Get pending restart-gated and apply-failed config changes
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -1565,7 +1713,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a credential
-         * @description Removes a credential by key. Returns 404 if not found.
+         * @description Removes a credential by key. Returns 404 if not found. No X-Reauth-Token and no password (Settings redesign #1519, B7 / FR-056; ADR-022 corrected at landing): the existing sign-in, admin and bypass guards and the audit entry stay. Setting (POST /credentials) and rotating (POST /credentials/rotate) still require the reauth token.
          */
         delete: operations["deleteCredential"];
         options?: never;
@@ -1603,8 +1751,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Export one custom agent as an .omnpkg package
-         * @description Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+         * Export a selection (up to 500 agents) as one .omnpkg package
+         * @description Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over the bundle size limit (details.limit_bytes) is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review's plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
          */
         post: operations["exportPackage"];
         delete?: never;
@@ -1623,8 +1771,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Review what a bundle of one agent would contain (export review)
-         * @description Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+         * Review what a bundle (up to 500 agents) would contain (export review)
+         * @description Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
          */
         post: operations["createPackageExportPlan"];
         delete?: never;
@@ -1653,6 +1801,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/export/plan/{plan_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the bundle of an export review as a plain link
+         * @description Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["downloadPackageExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/import": {
         parameters: {
             query?: never;
@@ -1664,9 +1832,29 @@ export interface paths {
         put?: never;
         /**
          * Upload an .omnpkg package and get a provisional preview
-         * @description Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+         * @description Copies the whole body (at most the upload limit) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
          */
         post: operations["uploadPackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the imports that can still be undone
+         * @description Lists the imports still inside the 7 days "Undo this import" is offered (founder Q139), newest first, read from their journals (CA ruling 3 Dec 2026, wireframe Q2), so the Import page can find a finished import and offer Undo from a new tab or another browser. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["listPackageImports"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1680,7 +1868,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the state of one import
+         * @description Returns the state of one import from its journal (I33), so a reload or a lost answer can show the result and whether "Undo this import" is still offered (undo_until, 7 days after the import, founder Q139). Never sends or repeats an apply. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["getPackageImport"];
         put?: never;
         post?: never;
         /**
@@ -1704,9 +1896,69 @@ export interface paths {
         put?: never;
         /**
          * Apply a staged package import
-         * @description Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+         * @description Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
          */
         post: operations["applyPackageImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/import/{staging_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a whole committed import
+         * @description Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. No password is asked (founder, 4 Dec 2026). Each Undo outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7 days after the import (founder Q139); after that the import is unknown here (404).
+         */
+        post: operations["undoPackageImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what this install can export
+         * @description Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["getPackageCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/import/{staging_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a staged import again in a mode with the person's choices (Replace or Merge)
+         * @description Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item's action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        post: operations["replanPackageImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2062,10 +2314,57 @@ export interface paths {
         put?: never;
         /**
          * Install a skill from the ClawHub registry
-         * @description Installs a skill by its slug from the ClawHub registry. The slug is the identifier returned in a SkillSearchResult. An optional version pins the installed version; when omitted the latest version is installed.
+         * @description Installs a skill by its slug from the ClawHub registry. The slug is the identifier returned in a SkillSearchResult. An optional version pins the installed version; when omitted the latest version is installed. Skills & Tools spec C-3, C-13: with review_id the server publishes exactly the staged folder of that review, idempotently per review. An unverified skill needs a review while skill trust is ask (409 without one) and is refused (403) while trust is deny; trust is re-checked at publish.
          */
         post: operations["installSkill"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/install/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stage a skill for review before installing it
+         * @description Skills & Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400. Before answering 200 the review runs the same checks Install runs on the staged folder (path rules, a valid SKILL.md, sizes, secret check), so Install is never offered for a package it would refuse.
+         */
+        post: operations["reviewSkillInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/install/review/{review_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The review id from POST /skills/install/review. */
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read what happened to a review and its install
+         * @description Skills & Tools spec C-13. The review id is also the install operation's id. The screen reads this after a lost Install answer. A terminal state is kept 15 minutes, then the record is removed.
+         */
+        get: operations["getSkillInstallReviewStatus"];
+        put?: never;
+        post?: never;
+        /**
+         * Discard a staged review
+         * @description Skills & Tools spec C-13. Discards the staged folder ("Nothing was installed." is then true). Unknown or expired id → 404.
+         */
+        delete: operations["discardSkillInstallReview"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2085,6 +2384,46 @@ export interface paths {
          * @description Creates a new user-owned skill from the named skill; the copy's frontmatter name is rewritten to new_id. The copy starts ungranted.
          */
         post: operations["copySkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/category": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the category of an uncategorised skill (once)
+         * @description Skills & Tools spec C-21. Allowed only while the stored category is uncategorised; after that no edit exists.
+         */
+        put: operations["setSkillCategory"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/trust-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve the current version of an unverified skill
+         * @description Skills & Tools spec C-24. More actions → "Approve this version". A person's action only: no agent tool reaches this endpoint. Stores a trust approval of the revision the screen showed, in the protected system area; audited as skill.trust_approved.
+         */
+        post: operations["approveSkillVersion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2493,7 +2832,7 @@ export interface paths {
         };
         /**
          * List MCP servers
-         * @description Returns all configured MCP servers and their connection status.
+         * @description Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).
          */
         get: operations["listMcpServers"];
         put?: never;
@@ -2752,11 +3091,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the authenticated user's notifications */
+        /**
+         * List the authenticated user's notifications
+         * @description A snapshot of the caller's notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
+         */
         get: operations["listNotifications"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear all of the user's notifications
+         * @description Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one `notification_cleared` frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when the file could not be written: nothing is removed and nothing is pushed.
+         */
+        delete: operations["clearNotifications"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2771,9 +3117,34 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark all of the user's notifications read */
+        /**
+         * Mark all of the user's notifications read
+         * @description Each change is pushed to every connection of the caller (FR-007). 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markAllNotificationsRead"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one notification
+         * @description Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as `notification_deleted` (notifications spec §7.2, §7.3).
+         */
+        delete: operations["deleteNotification"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2790,12 +3161,39 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark one notification read */
+        /**
+         * Mark one notification read
+         * @description The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markNotificationRead"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the user's notification preferences
+         * @description The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+         */
+        get: operations["getNotificationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the user's notification preferences
+         * @description Field-level partial update guarded by `base_revision` (notifications spec §9.2). Any 400 rejects the whole update.
+         */
+        patch: operations["updateNotificationPreferences"];
         trace?: never;
     };
     "/workspaces": {
@@ -4338,7 +4736,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet).
              * @example csrf_missing
              */
             code?: string;
@@ -4347,7 +4745,7 @@ export interface components {
              * @example provider
              */
             field?: string;
-            /** @description Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. */
+            /** @description Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart. */
             details?: {
                 [key: string]: unknown;
             };
@@ -4844,7 +5242,7 @@ export interface components {
              */
             task_id?: string;
             /**
-             * @description Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+             * @description Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
              * @example webchat
              */
             channel: string;
@@ -8904,6 +9302,8 @@ export interface components {
         AgentColor: "#6E8BA8" | "#7A8C9E" | "#4F8A80" | "#5E6973" | "#7B7290" | "#B76E79" | "#A97142" | "#9C8A5B" | "#CDBA96" | "#8E9196";
         /** @description An agent configuration object as returned by GET /agents and GET /agents/{id}. Maps to the generated Agent wire type (pkg/api/generated/openapi_types.gen.go and src/lib/api/generated/openapi-types.ts). The generated type is the single source of truth. Core (locked) agents suppress soul in list responses and forbid identity mutations via PUT. */
         Agent: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             persistence_status?: components["schemas"]["ConfigurationPersistenceStatus"];
             activation_status?: components["schemas"]["ConfigurationActivationStatus"];
@@ -9019,7 +9419,7 @@ export interface components {
             readonly stale_skill_grants?: string[];
             /**
              * Format: date-time
-             * @description ISO 8601 timestamp of the last successful PUT /agents/{id} update. Returned in list and detail responses.
+             * @description ISO 8601 timestamp of the last successful update of the agent, including a skill-grant removal by an undo or skill delete. Returned in list and detail responses.
              * @example 2026-06-19T12:34:56Z
              */
             updated_at?: string;
@@ -9045,6 +9445,11 @@ export interface components {
              * @example 1048576
              */
             context_window_effective?: number;
+            /**
+             * @description Skills & Tools spec C-14 "Page warning" (ruling spec-gaps-1): what this agent's next turn would charge for Full skills, computed with the turn's own Full-skill selection and estimator over installed skills only (project skills depend on the chat's workspace and are left out). 0 when no Full skill would be injected; absent when it cannot be computed.
+             * @example 3000
+             */
+            readonly full_skills_tokens?: number;
             context_window_source?: components["schemas"]["ContextWindowSource"];
             /**
              * @description Read-only (ADR-066 D2): true when an operator override exceeded the model's capability and was clamped down to it (a WARN names the agent). Optional — absent until the resolver lands.
@@ -9128,6 +9533,8 @@ export interface components {
                 /** @description List of MCP server bindings. */
                 servers?: components["schemas"]["AgentToolsMcpServerBinding"][];
             };
+            /** @description Per-agent skill permissions (Skills & Tools spec C-4): sparse overrides only. Every writer that does not name skills keeps the stored skills.policies (C-21). */
+            skills?: components["schemas"]["AgentSkillsCfg"];
         };
         /**
          * AgentToolsMcpServerBinding
@@ -9176,6 +9583,8 @@ export interface components {
                 /** @description List of MCP server bindings. */
                 servers?: components["schemas"]["AgentToolsMcpServerBinding"][];
             };
+            /** @description Skills & Tools spec C-4. Omitted: the agent skill overrides stay unchanged. skills.policies {}: clear every skill override. Otherwise skills.policies is the complete set of skill overrides (a key not listed is removed). A skills-only request is {revision, override_names: [], skills: {policies: ...}} with no builtin. override_names naming a tool the request does not supply gets 400 "override_names names tools that are not in this request.". Keys follow C-23 for an agent; null for skills, policies or a value gets 400 naming it. */
+            skills?: components["schemas"]["AgentSkillsCfg"];
         };
         /** @description Body for POST /agents. Creates a new agent; a UUID is assigned by the server and the agent starts in "draft" status (no SOUL.md written yet). Discriminated by `type` — each agent type carries EXACTLY the fields the agent-types field matrix allows it; a field sent on the wrong variant is a schema violation (400), never silently persisted. `type` is REQUIRED on every variant (the historical omit-type→Main default is retired). */
         AgentCreateRequest: components["schemas"]["AgentCreateRequestMain"] | components["schemas"]["AgentCreateRequestSubagent"] | components["schemas"]["AgentCreateRequestSubagent3p"];
@@ -9396,6 +9805,8 @@ export interface components {
         };
         /** @description Partial agent update. Revision and at least one changed field are required. Ordinary built-in identity and soul are fixed; tool policies, connector assignments and skills are editable. Hidden Judge/Supervisor instructions are editable while their identity and capabilities remain fixed. Runtime applicability is validated before any mutation. Protected same-value echoes are still rejected. For figure, role, and color, only omission means unchanged. Explicit null and invalid supplied values are rejected with HTTP 400, and no sibling field, timestamp, or revision is changed. */
         AgentUpdateRequest: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). The full list replaces the stored one. Accepted only from a signed-in person's browser session; any other caller is refused 403 before any change. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             /** @description Omission preserves assignments; an explicit empty list removes all assignments. Null is rejected. */
             mcp_servers?: components["schemas"]["AgentMCPBinding"][];
@@ -9619,6 +10030,8 @@ export interface components {
          * @description Result of the get_agent tool: the agent's stored definition plus its effective model chain. Stored fields stay as stored; model_chain is the resolved view (primary first, then each fallback). Only id and revision are always present: the get_agent `fields` tool parameter filters the result, and the size bound may cut long fields. absent_fields and truncated_fields are result metadata, never selectable through `fields`. A new-agent preview (get_agent with new_agent_type) returns AgentPreview instead. Effort (effort-levels spec FR-071): reasoning_effort is the primary's stored effort, each fallback_models entry carries its own, and each model_chain entry lists effort_options.
          */
         AgentDetail: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             /** @example 550e8400-e29b-41d4-a716-446655440000 */
             id: string;
             /** @example Researcher */
@@ -9657,6 +10070,8 @@ export interface components {
             stale_skill_grants?: string[];
             /** @description Per-tool effective policy and the agent's own stored override. */
             tool_permissions?: components["schemas"]["AgentToolPermission"][];
+            /** @description Skills & Tools spec C-9, C-21: per-skill effective permission and the agent's own stored override, for the skills this agent can use (its granted installed skills and the project skills of its mounts). Returned for get_agent fields ["skill_permissions"]. */
+            skill_permissions?: components["schemas"]["AgentSkillPermission"][];
             /** @description The agent's raw stored per-agent policy map, exactly as stored: MCP wildcards and stale keys included. */
             stored_overrides?: {
                 [key: string]: "allow" | "ask" | "deny";
@@ -10018,6 +10433,18 @@ export interface components {
              * @enum {string}
              */
             auto_approve?: "runs" | "runs_if_args" | "asks";
+            /** @description Skills & Tools spec C-1, C-6: the tool's global level (what the model sees about it). For an MCP tool, its exact key when stored, else its server key mcp_<server>_*. */
+            visibility: components["schemas"]["ModelVisibility"];
+            /**
+             * @description C-6: true for ToolSearch, Skill, AskUserQuestion, goal_claim and set_goal; their level is fixed at full and cannot be changed.
+             * @example false
+             */
+            visibility_locked: boolean;
+            /**
+             * @description C-6: true for ToolSearch and Skill; they have no Allow / Ask / Deny of their own (stored global value allow, not editable) and every Set all skips them.
+             * @example false
+             */
+            permission_fixed: boolean;
         };
         /**
          * AgentToolEntry
@@ -10056,20 +10483,366 @@ export interface components {
          */
         ToolPolicy: "allow" | "ask" | "deny";
         /**
-         * GlobalToolPolicies
-         * @description Global tool policy configuration returned by GET /api/v1/security/tool-policies and accepted by PUT /api/v1/security/tool-policies.
+         * ModelVisibility
+         * @description What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
+         * @example name_and_description
+         * @enum {string}
          */
-        GlobalToolPolicies: {
+        ModelVisibility: "hidden" | "name_only" | "name_and_description" | "full";
+        /**
+         * SkillCategory
+         * @description The group a skill is shown in on Skills & Tools (Skills & Tools spec C-5). Set at install (from the request, else the file's metadata.category when it is one of these values, else uncategorised); an uncategorised skill can have its category chosen once. Stored in Omnipus's own data, never written into the skill folder.
+         * @example research
+         * @enum {string}
+         */
+        SkillCategory: "tools" | "business" | "development" | "testing_security" | "data_ai" | "devops" | "documentation" | "content_media" | "research" | "lifestyle" | "databases" | "blockchain" | "uncategorised";
+        /**
+         * PermissionSettings
+         * @description Response of GET and PATCH /api/v1/security/permissions (Skills & Tools spec C-2): the complete stored global permissions and levels for every tool and skill, and the skill trust choice. These are the operator-only global ceilings; per-agent values can only be stricter. Every PATCH response returns the whole stored state so the page can replace its view with it.
+         */
+        PermissionSettings: {
             /**
-             * @description Complete per-tool policy map. Every static builtin tool name (the full catalog: general + browser + system.*-legacy-named sysagent tools) MUST be present as an explicit, literal key with an "allow"/"ask"/"deny" value — this is not a sparse override set with a fallback default. There is no default_policy field; coverage is enforced by hard validation at boot and at every write, never a silent runtime default. Never null — always the full map.
+             * @description Global permission of every tool (sandbox.tool_policies): static tool names and mcp_<server>_* wildcards, complete for the static catalog.
              * @example {
              *       "bash": "ask",
-             *       "browser_evaluate": "deny"
+             *       "send_email": "ask",
+             *       "read_file": "allow",
+             *       "mcp_github_*": "ask"
              *     }
              */
             policies: {
-                [key: string]: "allow" | "ask" | "deny";
+                [key: string]: components["schemas"]["ToolPolicy"];
             };
+            /**
+             * @description Global permission of every installed and project skill (sandbox.skill_policies). Keys are lower-case skill ids, or project:<workspace>/<slug> for a project-folder skill (C-23).
+             * @example {
+             *       "deep-research": "ask",
+             *       "plan": "allow",
+             *       "project:w1/notes": "ask"
+             *     }
+             */
+            skill_policies: {
+                [key: string]: components["schemas"]["ToolPolicy"];
+            };
+            /**
+             * @description Global level of every tool (sandbox.tool_visibility): static tool names and mcp_<server>_* keys; an exact tool key overrides its server key.
+             * @example {
+             *       "bash": "full",
+             *       "serve_web": "name_and_description",
+             *       "mcp_github_*": "hidden"
+             *     }
+             */
+            visibility: {
+                [key: string]: components["schemas"]["ModelVisibility"];
+            };
+            /**
+             * @description Global level of every installed and project skill (sandbox.skill_visibility), keyed like skill_policies.
+             * @example {
+             *       "deep-research": "name_and_description"
+             *     }
+             */
+            skill_visibility: {
+                [key: string]: components["schemas"]["ModelVisibility"];
+            };
+            /** @description What happens with unverified skills (sandbox.skill_trust): allow = install and load follow the skill's own permission; ask = a person approves each new version; deny = unverified skills are refused. */
+            skill_trust: components["schemas"]["ToolPolicy"];
+        };
+        /**
+         * PermissionSettingsPatch
+         * @description Request body of PATCH /api/v1/security/permissions (Skills & Tools spec C-2). Every member is optional and every map names only the keys to change; a key not named is never written, so two tabs changing different keys both keep their change. A request that names no key is refused with 400 "Nothing to change."; keys sent with their stored values give 200 with nothing written and no audit entry. null for a member or a value is refused with 400 naming the key; there is no delete through PATCH. The whole request is validated before anything is written.
+         * @example {
+         *       "policies": {
+         *         "send_email": "deny"
+         *       }
+         *     }
+         */
+        PermissionSettingsPatch: {
+            /**
+             * @description Tool permissions to change (static tool names or mcp_<server>_* keys).
+             * @example {
+             *       "send_email": "deny"
+             *     }
+             */
+            policies?: {
+                [key: string]: components["schemas"]["ToolPolicy"];
+            };
+            /**
+             * @description Skill permissions to change; keys follow the known-skill-key rule (C-23).
+             * @example {
+             *       "deep-research": "ask"
+             *     }
+             */
+            skill_policies?: {
+                [key: string]: components["schemas"]["ToolPolicy"];
+            };
+            /**
+             * @description Tool levels to change. A locked tool accepts only its locked level.
+             * @example {
+             *       "serve_web": "hidden"
+             *     }
+             */
+            visibility?: {
+                [key: string]: components["schemas"]["ModelVisibility"];
+            };
+            /**
+             * @description Skill levels to change.
+             * @example {
+             *       "deep-research": "full"
+             *     }
+             */
+            skill_visibility?: {
+                [key: string]: components["schemas"]["ModelVisibility"];
+            };
+            /** @description The new trust choice for unverified skills (allow, ask or deny). */
+            skill_trust?: components["schemas"]["ToolPolicy"];
+        };
+        /**
+         * AgentSkillsCfg
+         * @description An agent's own skill permissions (Skills & Tools spec C-4): sparse overrides that can only make a skill stricter than its global permission (strictest wins at run time). A key not listed follows the global value. Keys follow the known-skill-key rule (C-23): an installed skill id, or project:<workspace>/<slug> for a project skill of a workspace the agent is mounted on.
+         */
+        AgentSkillsCfg: {
+            /**
+             * @description Skill key to the agent's own permission. On PUT /agents/{id}/tools this is the complete set of the agent's skill overrides: a key not listed is removed, and {} clears every override. null for the map or a value is refused with 400 naming it.
+             * @example {
+             *       "deep-research": "deny",
+             *       "project:w1/notes": "ask"
+             *     }
+             */
+            policies: {
+                [key: string]: components["schemas"]["ToolPolicy"];
+            };
+        };
+        /**
+         * AgentSkillEntry
+         * @description One skill row of an agent's Tools tab (AgentToolsResponse.skills; Skills & Tools spec C-4): the skill's global permission, the agent's own override and the effective permission after strictest-wins, the trust floor for an unverified skill and God Mode. Listed for skills granted to the agent and for the project skills of the workspaces it is mounted on.
+         */
+        AgentSkillEntry: {
+            /**
+             * @description Permission key (C-23) — the lower-case skill id, or project:<workspace>/<slug>.
+             * @example deep-research
+             */
+            key: string;
+            /**
+             * @description The skill's slug.
+             * @example deep-research
+             */
+            name: string;
+            /**
+             * @description Human-readable skill name.
+             * @example Deep Research
+             */
+            display_name: string;
+            /**
+             * @description True when the skill is granted to the agent. Always false for a project skill, whose authority is the workspace mount.
+             * @example true
+             */
+            granted: boolean;
+            /**
+             * @description The workspace id of a project skill; null for an installed skill.
+             * @example null
+             */
+            project_workspace: string | null;
+            /**
+             * @description The agent's own stored override for this skill; null when it has none and follows the global value.
+             * @example null
+             * @enum {string|null}
+             */
+            configured_policy: "allow" | "ask" | "deny" | null;
+            /** @description The skill's global permission (PermissionSettings.skill_policies). */
+            global_policy: components["schemas"]["ToolPolicy"];
+            /** @description What applies to this agent's loads: the strictest of the global value and the override, then the trust floor for an unverified skill, with God Mode lifting only a global ask. */
+            effective_policy: components["schemas"]["ToolPolicy"];
+            /**
+             * @description True when the skill is unverified (C-5); project skills always are.
+             * @example false
+             */
+            unverified: boolean;
+        };
+        /**
+         * AgentSkillPermission
+         * @description One skill's permission for an agent, as reported by get_agent (AgentDetail.skill_permissions; Skills & Tools spec C-9): the skill twin of AgentToolPermission.
+         */
+        AgentSkillPermission: {
+            /**
+             * @description The skill's permission key (C-23).
+             * @example deep-research
+             */
+            skill: string;
+            /**
+             * @description The permission that applies to this agent's loads of the skill (strictest wins, trust floor, God Mode).
+             * @example ask
+             * @enum {string}
+             */
+            effective: "allow" | "ask" | "deny";
+            /**
+             * @description The agent's own stored override for this skill; null when there is none.
+             * @example null
+             * @enum {string|null}
+             */
+            override: "allow" | "ask" | "deny" | null;
+        };
+        /**
+         * SkillInstallReview
+         * @description Response of POST /api/v1/skills/install/review (Skills & Tools spec C-13): the skill has been downloaded and unpacked into staging, not published. The person reviews this exact revision; POST /skills/install with this review_id publishes exactly the staged folder. A review lives 15 minutes. A checksum mismatch never produces a review (422).
+         */
+        SkillInstallReview: {
+            /**
+             * @description Opaque id of this review; it is also the id of the install operation (GET /skills/install/review/{review_id}).
+             * @example rev_7f3a9c
+             */
+            review_id: string;
+            /**
+             * @description Slug of the staged skill.
+             * @example weather
+             */
+            name: string;
+            /**
+             * @description Version of the staged skill as declared by its source (an opaque display label).
+             * @example 1.2.0
+             */
+            version: string;
+            /** @description Content revision of the staged folder (the same revision function as Skill.revision). */
+            revision: components["schemas"]["ConfigurationRevision"];
+            /**
+             * @description Result of the registry hash check: matched = the archive matched the registry's hash; no_registry_hash = the registry publishes none; unavailable = the registry did not answer the lookup. mismatch is part of the vocabulary but a mismatching archive is refused at review time with 422, so a returned review never carries it.
+             * @example matched
+             * @enum {string}
+             */
+            verification: "matched" | "no_registry_hash" | "mismatch" | "unavailable";
+            /**
+             * @description True only when verification is matched. An unverified skill follows the trust choice.
+             * @example true
+             */
+            verified: boolean;
+            /**
+             * @description The file's metadata.category when it is a valid SkillCategory (same values); null otherwise.
+             * @example research
+             * @enum {string|null}
+             */
+            suggested_category: "tools" | "business" | "development" | "testing_security" | "data_ai" | "devops" | "documentation" | "content_media" | "research" | "lifestyle" | "databases" | "blockchain" | "uncategorised" | null;
+            /**
+             * @description True when a skill with this name is already installed and would be replaced.
+             * @example false
+             */
+            replaces_existing: boolean;
+            /**
+             * @description True when the installed skill this would replace has local changes (installing needs replace_local_changes).
+             * @example false
+             */
+            has_local_changes_to_replace: boolean;
+            /**
+             * Format: date-time
+             * @description When the staged review expires and is removed.
+             * @example 2026-11-22T10:15:00Z
+             */
+            expires_at: string;
+        };
+        /**
+         * SkillInstallReviewStatus
+         * @description Response of GET /api/v1/skills/install/review/{review_id} (Skills & Tools spec C-13): what really happened to one review's install operation. The screen reads it after a lost Install answer instead of guessing from the skills list. A review reaches a terminal state (installed, failed, expired, cancelled) exactly once and the record is kept 15 minutes after that, then removed (404).
+         */
+        SkillInstallReviewStatus: {
+            /**
+             * @description The review (and install operation) id.
+             * @example rev_7f3a9c
+             */
+            review_id: string;
+            /**
+             * @description staged = reviewed, Install not pressed; publishing = Install in progress; installed = published; failed = refused or broken (see reason); expired = the review timed out; cancelled = discarded with DELETE.
+             * @example installed
+             * @enum {string}
+             */
+            state: "staged" | "publishing" | "installed" | "failed" | "expired" | "cancelled";
+            /** @description The reviewed content revision. */
+            revision: components["schemas"]["ConfigurationRevision"];
+            /**
+             * @description The content revision that was published; set only when state is installed, null otherwise.
+             * @example null
+             */
+            installed_revision: string | null;
+            /**
+             * @description The content revision of the skill this install replaced; null when nothing was replaced or not yet installed.
+             * @example null
+             */
+            replaced_revision: string | null;
+            /**
+             * @description Plain-language reason, present only when state is failed.
+             * @example The skill changed after review. Review it again.
+             */
+            reason?: string;
+        };
+        /**
+         * SkillTrustApprovalRequest
+         * @description Request body of POST /api/v1/skills/{name}/trust-approval (Skills & Tools spec C-24): a person approves the current version of an unverified skill from More actions → "Approve this version". The revision is the one the screen showed; a different current revision is refused with 409. A person's action only: no agent tool reaches this endpoint.
+         * @example {
+         *       "revision": "3f5c0b1e9a7d4c2b8e6f0a1d3c5b7e9f2a4c6e8b0d1f3a5c7e9b2d4f6a8c0e1b"
+         *     }
+         */
+        SkillTrustApprovalRequest: {
+            /** @description The skill's content revision as the screen showed it (Skill.revision). */
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * SkillTrustApproval
+         * @description A stored trust approval of one revision of an unverified skill (Skills & Tools spec C-24), returned by POST /api/v1/skills/{name}/trust-approval. Every field is server-derived. Stored in the protected system area ($OMNIPUS_HOME/system/skill-trust-approvals.json), one record per skill and revision; a changed revision needs a new approval.
+         */
+        SkillTrustApproval: {
+            /**
+             * @description The skill's permission key (C-23).
+             * @example notes-helper
+             */
+            key: string;
+            /** @description The approved content revision. */
+            revision: components["schemas"]["ConfigurationRevision"];
+            /**
+             * @description The signed-in person who approved it.
+             * @example daniel
+             */
+            approved_by: string;
+            /**
+             * Format: date-time
+             * @description When the approval was stored.
+             * @example 2026-11-22T09:30:00Z
+             */
+            approved_at: string;
+        };
+        /**
+         * SkillCategoryUpdateRequest
+         * @description Request body of PUT /api/v1/skills/{name}/category (Skills & Tools spec C-21): choose the category of a skill stored as uncategorised. Allowed once; a skill whose category is already set is refused with 409 "The category is set at install and cannot be changed."
+         * @example {
+         *       "category": "research"
+         *     }
+         */
+        SkillCategoryUpdateRequest: {
+            category: components["schemas"]["SkillCategory"];
+        };
+        /**
+         * ApprovalAllowDuration
+         * @description How long a timed allowance from an approval card lasts (Skills & Tools spec C-26, founder R2-Q1): 1h, 3h or 1d (24 hours), measured on the server from the moment it is recorded. A timed allowance belongs to the agent named on the card, covers all its sessions and the helpers it starts for itself, lives in memory only and also ends at a gateway restart or when the permission it answers changes.
+         * @example 1h
+         * @enum {string}
+         */
+        ApprovalAllowDuration: "1h" | "3h" | "1d";
+        /**
+         * ToolApprovalApplied
+         * @description What an approval answer actually stored (Skills & Tools spec C-24); never what was asked. Always present in ToolApprovalResponse for a skill approval. A false member with not_applied_reason means a partial result: for example the trust approval was stored and the call released, but the timed allowance was not recorded.
+         */
+        ToolApprovalApplied: {
+            /**
+             * @description True when the waiting call was released to run.
+             * @example true
+             */
+            call_released: boolean;
+            /**
+             * @description True when a timed allowance was recorded (see ToolApprovalResponse.expires_at).
+             * @example false
+             */
+            timed_allowance: boolean;
+            /**
+             * @description True when a trust approval of the card's skill revision was stored.
+             * @example true
+             */
+            trust_approved: boolean;
         };
         /**
          * ChannelId
@@ -10162,20 +10935,28 @@ export interface components {
             rejected_senders?: components["schemas"]["ChannelRejectedSenders"];
         };
         /**
-         * RetentionConfig
-         * @description Session log retention configuration returned by GET /api/v1/security/retention.
+         * RetentionSettings
+         * @description How long chat history and memory are kept (Settings → Data & retention), as stored. Day counts are returned as stored, even outside the ranges that RetentionSettingsUpdate enforces, so the screen can show and repair them. 0 or a negative stored value means "use the default" (the existing config_retention.go accessors) and is returned as the effective default.
          */
-        RetentionConfig: {
-            /**
-             * @description Number of days to retain session logs. 0 means use the system default (90 days). Only present when a custom retention period is set.
-             * @example 30
-             */
+        RetentionSettings: {
+            /** @description Days chat transcripts are kept. Default 90. storage.retention.session_days. */
+            session_days: number;
+            /** @description Days the agents' retrospectives (reflections on past chats) are kept. Default 180. storage.retention.memory_retros_days. */
+            memory_retros_days: number;
+            /** @description Keep memory forever; the nightly sweep deletes no retrospective. Default false. storage.retention.memory_retros_forever (new key). */
+            memory_retros_forever: boolean;
+            /** @description True when config.json sets storage.retention.disabled, an older, config-file-only switch that stops BOTH sweeps. */
+            keep_everything_forever: boolean;
+        };
+        /**
+         * RetentionSettingsUpdate
+         * @description Partial update of the retention settings. At least one field.
+         */
+        RetentionSettingsUpdate: {
             session_days?: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever.
-             * @example false
-             */
-            disabled?: boolean;
+            /** @description Validated whenever sent, also while memory_retros_forever is true. */
+            memory_retros_days?: number;
+            memory_retros_forever?: boolean;
         };
         /**
          * RetentionSweepResult
@@ -10276,6 +11057,33 @@ export interface components {
             requires_restart?: boolean;
             /** @description Present in PUT responses. Always true on success. */
             saved?: boolean;
+        };
+        /**
+         * ConfigView
+         * @description The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+         */
+        ConfigView: {
+            gateway?: components["schemas"]["ConfigViewGateway"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ConfigViewGateway
+         * @description The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+         */
+        ConfigViewGateway: {
+            /**
+             * @description The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+             * @example info
+             */
+            log_level?: string;
+            /**
+             * @description True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+             * @example false
+             */
+            readonly log_level_env_override?: boolean;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * SandboxStatus
@@ -10424,6 +11232,10 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             };
+            /** @description Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent. */
+            fields?: {
+                [key: string]: unknown;
+            };
             /**
              * @description Authenticated username that performed the change. Present on security_setting_change records (see pkg/audit.SecurityChangeRecord); may be absent for other event types.
              * @example admin
@@ -10434,14 +11246,16 @@ export interface components {
              * @example gateway.god_mode
              */
             resource?: string;
-            /** @description The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. */
-            old_value?: {
-                [key: string]: unknown;
-            };
-            /** @description The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. */
-            new_value?: {
-                [key: string]: unknown;
-            };
+            /**
+             * @description The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+             * @example permissive
+             */
+            old_value?: unknown;
+            /**
+             * @description The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+             * @example strict
+             */
+            new_value?: unknown;
         };
         /**
          * AuditLogResponse
@@ -10518,18 +11332,6 @@ export interface components {
             address?: string;
         };
         /**
-         * SkillTrustResponse
-         * @description Skill trust level returned by GET /api/v1/security/skill-trust.
-         */
-        SkillTrustResponse: {
-            /**
-             * @description Current skill trust level. Controls how unverified community skills are handled.
-             * @example warn_unverified
-             * @enum {string}
-             */
-            level: "block_unverified" | "warn_unverified" | "allow_all";
-        };
-        /**
          * PromptGuardResponse
          * @description Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
          */
@@ -10548,24 +11350,29 @@ export interface components {
         };
         /**
          * PendingRestartEntry
-         * @description A single config key that has been written to disk but not yet applied — the running value diverges from the persisted value. Returned in the array from GET /api/v1/config/pending-restart.
+         * @description A single config key that has been written to disk but not yet in force — either a restart-gated key whose saved value differs from the running value (reason "restart_required"), or a hot-reloaded key whose last save did not apply since boot (reason "apply_failed"). Returned in the array from GET /api/v1/config/pending-restart.
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Only RestartGatedKeys appear here — hot-reload keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
             /**
-             * @description Value currently on disk (what will be applied after restart).
+             * @description Value currently on disk (what will be applied after restart). Read from config.json at request time.
              * @example enforce
              */
             persisted_value: unknown;
             /**
-             * @description Value currently applied to the running process (boot-time snapshot).
+             * @description Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
              * @example permissive
              */
             applied_value: unknown;
+            /**
+             * @description restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+             * @enum {string}
+             */
+            reason: "restart_required" | "apply_failed";
         };
         /**
          * GatewayRestartResponse
@@ -10814,11 +11621,6 @@ export interface components {
              */
             max_parallel_agents_configured?: boolean;
             /**
-             * @description Tool-loading mode. true (default) — agents load tools on demand to keep each message small (the compressed tool manifest); a load step is required before a non-core tool is callable. false — every allowed tool is sent on every message with no loading step (more tokens per message). Maps to tools.manifest.compressed. Always present in responses.
-             * @example true
-             */
-            tools_on_demand?: boolean;
-            /**
              * @description GOAL-FR-024/FR-045, MV-1, D-D/D-E (2026-09-11, operator-ratified) — the SINGLE, GLOBAL adjudication-round ceiling for EVERY goal, task and chat identically. Default 20. THERE IS NO PER-GOAL OVERRIDE anywhere in this delivery — GOAL-FR-046 ("a human-editable budget control for a goal's per-goal override") and GOAL-US-8 ("an operator can give a goal more room") are RETIRED in full. This is the ONE control: `Goal.max_rounds` on every goal record resolves from this value alone (`pkg/config/planning.go::EffectiveGoalMaxRounds`, unmodified signature — NQ-2). It bounds the tries a goal gets in chat and within one run of a task alike; it does NOT bound how many fresh runs a task gets (`Task.effective_max_attempts`, a separate limit — founder decision 2026-09-14, issue #710). A goal keeps the value in force when it started. Lives under Settings → Performance (`src/components/settings/PerformanceSection.tsx`, GOAL-FR-045) — no new settings tab. Always present in responses.
              * @example 20
              */
@@ -10864,11 +11666,6 @@ export interface components {
              * @example 6
              */
             max_parallel_agents?: number;
-            /**
-             * @description New tool-loading mode. true = load tools on demand (fewer tokens per message); false = all allowed tools sent every message (no loading step). Maps to tools.manifest.compressed. Omitted = unchanged (partial update).
-             * @example true
-             */
-            tools_on_demand?: boolean;
             /**
              * @description New value for the SINGLE, GLOBAL goal-adjudication-round ceiling (GOAL-FR-024/FR-045, D-D/D-E) — governs task goals and chat goals identically; there is no per-goal override anywhere (GOAL-FR-046/ US-8 retired). Rejected below 1. Omitted = unchanged (partial update).
              * @example 20
@@ -10998,7 +11795,7 @@ export interface components {
              *       "max_tool_iterations"
              *     ]
              */
-            changed_fields: ("max_parallel_agents" | "tools_on_demand" | "goal_max_rounds" | "goal_reminder_quiet_seconds" | "goal_stalled_checkin_enabled" | "goal_stalled_checkin_minutes" | "max_tool_iterations")[];
+            changed_fields: ("max_parallel_agents" | "goal_max_rounds" | "goal_reminder_quiet_seconds" | "goal_stalled_checkin_enabled" | "goal_stalled_checkin_minutes" | "max_tool_iterations")[];
             /** @description The agents whose own tool-iteration limit this request lowered (spec D11); empty when none. GET /performance does not carry them, so this is the only place the summary survives. */
             lowered_agents: components["schemas"]["MaxToolIterationAgentChange"][];
         };
@@ -11036,7 +11833,7 @@ export interface components {
              *       "max_tool_iterations"
              *     ]
              */
-            changed_fields: ("max_parallel_agents" | "tools_on_demand" | "goal_max_rounds" | "goal_reminder_quiet_seconds" | "goal_stalled_checkin_enabled" | "goal_stalled_checkin_minutes" | "max_tool_iterations")[];
+            changed_fields: ("max_parallel_agents" | "goal_max_rounds" | "goal_reminder_quiet_seconds" | "goal_stalled_checkin_enabled" | "goal_stalled_checkin_minutes" | "max_tool_iterations")[];
         };
         /** @description A single LLM provider entry as returned by GET /providers and PUT /providers/{id}. Describes the provider's connection status, the resolved model list, and any non-fatal warnings encountered when fetching the upstream model catalogue. */
         Provider: {
@@ -11209,7 +12006,7 @@ export interface components {
             context_window?: number;
             window_source?: components["schemas"]["ContextWindowSource"];
             /**
-             * @description True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Models → Model overrides instead of a number.
+             * @description True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Limits → Model overrides instead of a number.
              * @example false
              */
             window_unknown?: boolean;
@@ -11480,7 +12277,7 @@ export interface components {
             inference_profiles?: ("us" | "eu" | "apac" | "jp" | "au" | "global")[];
             window_source?: components["schemas"]["ContextWindowSource"];
             /**
-             * @description ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Models → Model overrides. Never a Provider.status value.
+             * @description ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Limits → Model overrides. Never a Provider.status value.
              * @example false
              */
             window_unknown?: boolean;
@@ -11599,7 +12396,7 @@ export interface components {
         };
         /**
          * ContextSettings
-         * @description Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Models. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+         * @description Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Limits. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
          */
         ContextSettings: {
             /**
@@ -11619,7 +12416,7 @@ export interface components {
             builtin_failure_cap: number;
             /**
              * Format: double
-             * @description Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Models displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
+             * @description Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Limits displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
              * @example 0.5
              */
             tool_result_share_fraction: number;
@@ -11859,7 +12656,20 @@ export interface components {
         Skill: {
             /** @description true when any of: (a) the newest version's kind is not install or install_replace (a restore of an install version counts as a change); (b) the live folder's current content revision differs from the newest version's revision (an outside change not yet recorded) — evaluated at read time, never by writing history; (c) history is missing or unreadable. Always false for built-ins. */
             has_local_changes: boolean;
+            /** @description Content revision of the installed folder (pkg/skills/capture.go ContentRevision). Server-derived; ignored if a client sends it (C-5). */
             revision: components["schemas"]["ConfigurationRevision"];
+            /** @description Skills & Tools spec C-5. Set at install (or from the skill's own metadata.category for a built-in skill), stored in Omnipus's own data, never in the skill file. A skill stored as uncategorised can have it chosen once (PUT /skills/{name}/category, C-21). */
+            category: components["schemas"]["SkillCategory"];
+            /**
+             * @description Skills & Tools spec C-24: true when the current revision has a stored trust approval. Server-derived; ignored if a client sends it.
+             * @example false
+             */
+            trust_approved: boolean;
+            /**
+             * @description Skills & Tools spec FR-063 (S-80, #1570): why this skill cannot be loaded, in plain words, when its files could not be read. Present only then, with status "error"; the rest of the list is unaffected. While it is set, revision is a placeholder that matches no stored state, so a write naming it is refused as stale.
+             * @example a file in the skill folder is not readable (permission denied)
+             */
+            load_error?: string;
             persistence_status?: components["schemas"]["ConfigurationPersistenceStatus"];
             activation_status?: components["schemas"]["ConfigurationActivationStatus"];
             changed_fields?: string[];
@@ -11897,7 +12707,12 @@ export interface components {
              */
             source?: "builtin" | "global" | "workspace";
             /**
-             * @description True when the skill has been verified by the Omnipus team. Unverified skills require explicit trust grant before use.
+             * @description Skills & Tools spec C-14 "Page warning" (ruling spec-gaps-1): the estimate a chat turn charges for this skill's Full block ("### Skill: <id>" and its body), made with the turn's estimator. Served for every installed skill whatever its level. Absent when the skill file cannot be read (load_error is then set).
+             * @example 3240
+             */
+            readonly full_tokens?: number;
+            /**
+             * @description Skills & Tools spec C-5: true for a built-in skill, or for a skill whose install was checked against a registry hash AND whose folder has no local changes since; false otherwise. Unverified skills follow the skill trust setting (allow / ask / deny, C-3).
              * @example true
              */
             verified: boolean;
@@ -12429,6 +13244,8 @@ export interface components {
              *     ]
              */
             header_names?: string[];
+            /** @description Names (never values) of the secrets this server needs that are not set on this install, for example after an import. The Skills screen shows "Needs a key" when the list is not empty. */
+            missing_secrets?: string[];
         };
         /**
          * McpServerCreate
@@ -12884,45 +13701,6 @@ export interface components {
             applied_enabled: boolean;
         };
         /**
-         * SkillTrustUpdateRequest
-         * @description Request body for PUT /api/v1/security/skill-trust. Updates the skill trust level; controls how unverified community skills are handled.
-         */
-        SkillTrustUpdateRequest: {
-            /**
-             * @description New skill trust level.
-             * @example block_unverified
-             * @enum {string}
-             */
-            level: "block_unverified" | "warn_unverified" | "allow_all";
-        };
-        /**
-         * SkillTrustUpdateResponse
-         * @description Response from PUT /api/v1/security/skill-trust. Returns save status and the now-active skill trust level.
-         */
-        SkillTrustUpdateResponse: {
-            /**
-             * @description True when the configuration was successfully persisted to disk.
-             * @example true
-             */
-            saved: boolean;
-            /**
-             * @description Always false — skill trust is hot-reloaded.
-             * @example false
-             */
-            requires_restart: boolean;
-            /**
-             * @description The skill trust level now active.
-             * @example warn_unverified
-             * @enum {string}
-             */
-            applied_level: "block_unverified" | "warn_unverified" | "allow_all";
-            /**
-             * @description Present when allow_all is selected — warns that hash verification is disabled.
-             * @example skill_trust=allow_all disables hash verification — configure a trusted skills registry instead
-             */
-            warning?: string;
-        };
-        /**
          * PromptGuardUpdateRequest
          * @description Request body for PUT /api/v1/security/prompt-guard. Updates the prompt injection detection strictness level.
          */
@@ -13061,32 +13839,6 @@ export interface components {
             warning?: string;
         };
         /**
-         * RetentionUpdateResponse
-         * @description Response from PUT /api/v1/security/retention. Returns save status and the currently active retention settings.
-         */
-        RetentionUpdateResponse: {
-            /**
-             * @description True when the configuration was successfully persisted to disk.
-             * @example true
-             */
-            saved: boolean;
-            /**
-             * @description Always false — retention config is hot-reloaded.
-             * @example false
-             */
-            requires_restart: boolean;
-            /**
-             * @description Number of days to retain session logs. 0 = system default (90 days).
-             * @example 30
-             */
-            session_days: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever.
-             * @example false
-             */
-            disabled: boolean;
-        };
-        /**
          * AgentToolsResponse
          * @description Response from GET /api/v1/agents/{id}/tools and PUT /api/v1/agents/{id}/tools. Returns the agent's tool policy configuration plus the effective per-tool policy list.
          */
@@ -13101,6 +13853,8 @@ export interface components {
             config: components["schemas"]["AgentToolsCfg"];
             /** @description Per-tool effective policy entries. */
             tools: components["schemas"]["AgentToolEntry"][];
+            /** @description Skills & Tools spec C-4, C-23 (renamed from skills by the Chief Architect ruling of 2026-12-02, so the read-only rows never share a name with the AgentSkillsCfg object in config.skills and in the PUT body). One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none. */
+            skill_entries: components["schemas"]["AgentSkillEntry"][];
             /**
              * @description Agent classification. Built-in roster (Mia / Jim / Ava / Admin) returns "core" with locked=true; legacy operator-supplied "system" entries remain for backward compatibility. User-created chat colleagues are "Main", native workers are "Subagent", and external-CLI workers are "subagent_3p" (distinguished from Subagent by executor.kind=external-cli). Informs the UI whether policy editing is allowed.
              * @example Main
@@ -13408,6 +14162,117 @@ export interface components {
              * @example true
              */
             bound: boolean;
+        };
+        /**
+         * ChannelProgramsSetting
+         * @description Whether agents may use connected programs for work that came from this channel connection (spec FR-009; default off). Written only by PUT /channels/{id}/programs; rebinding the channel turns it off.
+         */
+        ChannelProgramsSetting: {
+            allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramConnection
+         * @description The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+         */
+        ProgramConnection: {
+            /** @enum {string} */
+            state: "not_connected" | "checking" | "connected" | "saved_not_checked" | "check_failed";
+            /**
+             * Format: int64
+             * @description Increments on every publication and on disconnect.
+             */
+            generation: number;
+            /** @description Present only when `state` is `connected` and the check produced a label. */
+            account_label?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** @description Value-free reason text for the current state. */
+            message?: string;
+        };
+        /**
+         * ProgramCredentialRequest
+         * @description Save a program token (PUT /programs/{id}/credential, spec FR-003, FR-043). The value is 8 to 16,384 bytes after trimming surrounding whitespace; inner line breaks and NUL are refused. A stale `expected_generation` answers 409.
+         */
+        ProgramCredentialRequest: {
+            value: string;
+            /** Format: int64 */
+            expected_generation?: number;
+        };
+        /**
+         * ProgramCustomRequest
+         * @description Create (POST /programs) or edit (PUT /programs/{id}) of a custom entry (spec FR-019, dataset D-2). A create requires display_name, program_words and token_variables; an edit requires `revision` and changes only the fields it carries.
+         */
+        ProgramCustomRequest: {
+            display_name?: string;
+            program_words?: string[];
+            token_variables?: string[];
+            network_sites?: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            /** Format: int64 */
+            revision?: number;
+        };
+        /**
+         * ProgramEntry
+         * @description One connected-program entry, preset or custom (spec cli-credentials S1, FR-001, FR-002). Value-free. Presets are read-only.
+         */
+        ProgramEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "preset" | "custom";
+            display_name: string;
+            program_words: string[];
+            token_variables: string[];
+            network_sites: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            connection: components["schemas"]["ProgramConnection"];
+            /** @description Ids of the agents this entry is switched on for. */
+            enabled_agent_ids: string[];
+            /**
+             * Format: int64
+             * @description Entry revision for optimistic concurrency of custom-entry edits.
+             */
+            revision: number;
+        };
+        /**
+         * ProgramGit
+         * @description Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+         */
+        ProgramGit: {
+            host: string;
+            username?: string;
+        };
+        /**
+         * ProgramIdentityCheck
+         * @description The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+         */
+        ProgramIdentityCheck: {
+            /** @description One of the entry's program words. */
+            program_word: string;
+            args?: string[];
+            /** @description Defaults to 20; an omitted value or 0 is saved as 20. */
+            timeout_seconds?: number;
+            /** @description Fixed at 4096; any other value is refused. */
+            max_output_bytes?: number;
+        };
+        /**
+         * ProgramList
+         * @description The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+         */
+        ProgramList: {
+            entries: components["schemas"]["ProgramEntry"][];
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramSettingsUpdate
+         * @description The web-chat program setting (spec FR-009; also governs independent work).
+         */
+        ProgramSettingsUpdate: {
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
         };
         /**
          * ChannelRoutingUpdateRequest
@@ -14465,7 +15330,7 @@ export interface components {
         };
         /**
          * PackageManifest
-         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
          */
         PackageManifest: {
             /**
@@ -14475,20 +15340,20 @@ export interface components {
              */
             format: "omnpkg";
             /**
-             * @description Package format version; S1 writes 1.
-             * @example 1
+             * @description Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+             * @example 3
              */
             format_version: number;
             /**
-             * @description What the package was made from; S1 writes custom.
-             * @example custom
+             * @description What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
+             * @example agents
              * @enum {string}
              */
-            scope: "workspace" | "system" | "custom";
-            /** @description The elements in the package (S1 exports exactly one agent). */
+            scope: "workspace" | "system" | "custom" | "agents" | "pick" | "everything";
+            /** @description The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID). */
             elements: ({
                 /**
-                 * @description Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+                 * @description Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
                  * @example agent
                  */
                 type: string;
@@ -14514,11 +15379,28 @@ export interface components {
                  *     ]
                  */
                 files: string[];
+                /**
+                 * Format: int64
+                 * @description Sum of the sizes of the element's files in bytes (format 2).
+                 * @example 2048
+                 */
+                bytes?: number;
+                /**
+                 * @description Format 3. "<type>:<source_id>", unique in the bundle.
+                 * @example agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
+                 */
+                ref?: string;
+                /** @description Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. */
+                owner?: string;
+                /** @description Format 3. Refs of the elements of this bundle that this element uses. */
+                requires?: string[];
+                /** @description Format 3. Package paths of this element's files that are written executable (mode 0755). */
+                executable?: string[];
             } & {
                 [key: string]: unknown;
             })[];
             /**
-             * @description Number of elements per element type.
+             * @description Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
              * @example {
              *       "agent": 1
              *     }
@@ -14564,49 +15446,113 @@ export interface components {
                 /** @description Source ID of the element that uses the secret. */
                 used_by: string;
                 /**
-                 * @description Kind of secret (S1b writes executor_env).
+                 * @description Kind of secret (executor_env, program, connector_env, connector_header).
                  * @example executor_env
                  */
                 kind: string;
+                /** @description Format 3. Ref of the element that uses the secret. */
+                used_by_ref?: string;
             }[];
+            /** @description Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values. */
+            left_out?: {
+                /**
+                 * @description What is left out.
+                 * @example agent_memory
+                 */
+                type: string;
+                /**
+                 * @description Why it is left out.
+                 * @example type_not_exportable
+                 */
+                reason: string;
+                /** @description Plain-English explanation. Never contains a value. */
+                message: string;
+                /** @description Names concerned. Never values. */
+                items?: string[];
+                /** @description The agent the row is about; absent on bundle-wide rows. */
+                source_id?: string;
+                /** @description Format 3. Ref of the item the row is about; absent on bundle-wide rows. */
+                ref?: string;
+            }[];
+            /** @description Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it. */
+            selection?: {
+                /**
+                 * @description The selection scope (agents, pick, workspace or everything).
+                 * @example agents
+                 */
+                scope?: string;
+                /** @description The selected agents' source IDs. */
+                agent_ids?: string[];
+                /** @description Format 3. The chosen roots as "<type>:<id>" refs. */
+                roots?: string[];
+                /** @description Format 3. The items left out on purpose as refs. */
+                exclude?: string[];
+                /** @description Format 3. The owned parts turned on (memory, knowledge, files). */
+                types?: string[];
+            } & {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
         /**
          * PackageExportRequest
-         * @description Request body of POST /api/v1/packages/export. S1 accepts exactly one agent ID; any other count is refused with 400 export_selection_invalid.
+         * @description Request body of POST /api/v1/packages/export. The same selection shape and refusals as PackageExportPlanRequest (epic #1094 landing 1, base S5); scope absent means "agents" (1 to 500 distinct agent IDs; founder Q125). Refusals are 400 export_selection_invalid with details.reason.
          */
         PackageExportRequest: {
             /**
-             * @description IDs of the agents to export (exactly one in S1).
-             * @example [
-             *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
-             *     ]
-             */
-            agent_ids: string[];
-        };
-        /**
-         * PackageExportPlanRequest
-         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any other count is refused by the server with 400 export_selection_invalid (not by this schema), so later slices can add several agents and other scopes without breaking this shape.
-         */
-        PackageExportPlanRequest: {
-            /**
-             * @description What to review. B1 knows only "agents".
+             * @description What to export; absent means agents.
              * @example agents
              * @enum {string}
              */
-            scope: "agents";
+            scope?: "agents" | "pick" | "workspace" | "everything";
             /**
-             * @description IDs of the agents to review (exactly one in B1).
+             * @description IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; may be empty for pick with other roots, workspace or everything.
              * @example [
              *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
              *     ]
              */
             agent_ids: string[];
+            /**
+             * Format: uuid
+             * @description The review this export follows (the page always sends it). When the resolved selection no longer has the reviewed shape the export is refused with 409 plan_stale.
+             */
+            plan_id?: string;
+            /** @description Further chosen items of any exportable kind (pick and workspace only). */
+            roots?: components["schemas"]["PackageElementRef"][];
+            /** @description Items left out on purpose; always wins over a dependency. */
+            exclude?: components["schemas"]["PackageElementRef"][];
+            /** @description Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none. */
+            types?: ("memory" | "knowledge" | "files")[];
+        };
+        /**
+         * PackageExportPlanRequest
+         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2, landing 1 base S5). One selection shape for every entry point (Everything, one workspace, Quick Export, Backup, a hand-picked list). Scope "agents": 1 to 500 distinct agent_ids, no roots. Scope "pick": agent_ids (0 to 500) plus roots of any exportable kind, 1 to 500 in total. Scope "workspace": the same rules as "pick" (a label, so the manifest and the audit say "one workspace"; the page sends one workspace root). Scope "everything": no agent_ids and no roots; every exportable item. Chosen items pull in the items they use; exclude always wins; types turns on owned parts (memory, knowledge, files) of the chosen owners. Refusals are 400 export_selection_invalid with details.reason (no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill), checked by the server, not by this schema.
+         */
+        PackageExportPlanRequest: {
+            /**
+             * @description What to review (see the schema description).
+             * @example agents
+             * @enum {string}
+             */
+            scope: "agents" | "pick" | "workspace" | "everything";
+            /**
+             * @description IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; must be empty for everything.
+             * @example [
+             *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
+             *     ]
+             */
+            agent_ids: string[];
+            /** @description Further chosen items of any exportable kind (pick and workspace only). */
+            roots?: components["schemas"]["PackageElementRef"][];
+            /** @description Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68). */
+            exclude?: components["schemas"]["PackageElementRef"][];
+            /** @description Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none. */
+            types?: ("memory" | "knowledge" | "files")[];
         };
         /**
          * PackageExportPlan
-         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2; landing 1 allows up to 500 agents (founder Q125). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
          */
         PackageExportPlan: {
             /**
@@ -14629,8 +15575,8 @@ export interface components {
              * @example agents
              * @enum {string}
              */
-            scope: "agents";
-            /** @description The reviewed elements (exactly one agent in B1). */
+            scope: "agents" | "pick" | "workspace" | "everything";
+            /** @description The reviewed agents only (unchanged since slice B2), one per agent, ordered by name with letter case ignored, then source ID. Every kind, agents included, is in items. */
             elements: {
                 /**
                  * @description Element type (agent in B1).
@@ -14670,7 +15616,7 @@ export interface components {
                  */
                 bytes: number;
             }[];
-            /** @description What does not travel, and why, in a fixed order. type and reason are open strings because later slices add values. B1 types: skill, connector, agent_memory, session, work_files, team, agent_setting. B1 reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored. */
+            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref. */
             left_out: {
                 /**
                  * @description What is left out.
@@ -14686,8 +15632,14 @@ export interface components {
                 message: string;
                 /** @description Names concerned (skill names, connector IDs, environment variable names). Never values. */
                 items?: string[];
+                /** @description The agent the row is about (its source ID); absent on bundle-wide rows. */
+                source_id?: string;
+                /** @description Ref ("<kind>:<id>", this install's ID) of the item the row is about; absent on bundle-wide rows. */
+                ref?: string;
+                /** @description For an excluded_by_user row, plain text saying what happens on the other install without the item. */
+                exclude_effect?: string;
             }[];
-            /** @description Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only). */
+            /** @description Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only). */
             needs_secrets: {
                 /**
                  * @description Secret name, for example an environment variable name.
@@ -14697,12 +15649,14 @@ export interface components {
                 /** @description Source ID of the element that uses the secret. */
                 used_by: string;
                 /**
-                 * @description Kind of secret.
+                 * @description Kind of secret (executor_env, program, connector_env, connector_header).
                  * @example executor_env
                  */
                 kind: string;
+                /** @description Ref ("<kind>:<id>") of the item that uses the secret. */
+                used_by_ref?: string;
             }[];
-            /** @description Notices the person must see before downloading. B1 always carries exactly one, free_text_copied. */
+            /** @description Notices the person must see before downloading. Always free_text_copied; kinds add memory_copied and connector_address_check. */
             disclosures: {
                 /**
                  * @description Disclosure code.
@@ -14711,17 +15665,25 @@ export interface components {
                 code: string;
                 /** @description Plain-English text of the disclosure. */
                 message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
             }[];
             /**
-             * Format: int64
-             * @description Byte length of the bundle as it would be built at review time.
-             */
-            size_bytes: number;
-            /**
-             * @description The download file name the export will use (same rule as the export's Content-Disposition).
+             * @description The download file name the export will use (same rule as the export's Content-Disposition): for exactly one top-level item of any kind its safe name plus .omnpkg; for several agents and nothing else omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items), with the review's UTC date.
              * @example Writer.omnpkg
              */
             file_name: string;
+            /** @description Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /**
+             * Format: int64
+             * @description Estimated bundle size in bytes before compression.
+             */
+            size_estimate_bytes?: number;
+            /** @description Number of entries the bundle would hold. */
+            entry_count?: number;
         };
         /**
          * PackageImportPreview
@@ -14740,7 +15702,7 @@ export interface components {
              */
             expires_at: string;
             manifest: components["schemas"]["PackageManifest"];
-            /** @description The elements New mode would add, with their proposed (provisional) names. */
+            /** @description Agents only (unchanged since slice B2): the agents New mode would add (manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. Every kind, agents included, is in items. */
             will_add: {
                 /**
                  * @description Element type (agent in S1).
@@ -14773,6 +15735,10 @@ export interface components {
                 source_id: string;
                 /** @description The element's name in the package. */
                 name?: string;
+                /** @description Format 3. The element's bundle ref. */
+                ref?: string;
+                /** @description Why it is skipped (type_not_supported). */
+                reason?: string;
             }[];
             /** @description Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, tool_policy_tightened, provider_not_configured, field_not_carried, unfinished_import_found). */
             warnings: {
@@ -14783,6 +15749,8 @@ export interface components {
                 code: string;
                 /** @description Source ID of the element the warning is about, when it is about one. */
                 element_source_id?: string;
+                /** @description Bundle ref of the item the warning is about, when it is about one. */
+                ref?: string;
                 /** @description Plain-language explanation. */
                 message: string;
                 /** @description The items concerned (skill names, tool names, connector IDs). */
@@ -14796,24 +15764,52 @@ export interface components {
                 used_by: string;
                 /** @description Kind of secret. */
                 kind: string;
+                /** @description Bundle ref of the item that uses the secret. */
+                used_by_ref?: string;
             }[];
+            /** @description Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /** @description Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build. */
+            needs_target_workspace?: boolean;
+            /** @description Notices about what the bundle carries (same item shape as the export review's disclosures). */
+            disclosures?: {
+                /** @description Disclosure code (free_text_copied, memory_copied, connector_address_check). */
+                code: string;
+                /** @description Plain-English text of the disclosure. */
+                message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
+            }[];
+            /**
+             * @description Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+             * @enum {string}
+             */
+            mode?: "new" | "replace" | "merge";
+            /** @description Digest of exactly this preview's plan (sha256 over the canonical package_sha256, mode and rows sorted by ref: ref, action, target_id, target_revision, proposed_name). Always written by this build; sent back on the apply (required for replace and merge). */
+            plan_digest?: string;
         };
         /**
          * PackageImportApplyRequest
-         * @description Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default; S1 accepts only "new" (replace and merge are refused with 422 import_mode_not_available).
+         * @description Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default. Until Replace and Merge are built (epic #1094 B8) only "new" is accepted (replace and merge are refused with 422 import_mode_not_available). For replace and merge the server requires plan_digest (the preview's) and takes the person's per-item choices from decisions.
          */
         PackageImportApplyRequest: {
             /**
-             * @description How to import; S1 supports new (add as new items) only.
+             * @description How to import.
              * @example new
              * @enum {string}
              */
             mode: "replace" | "merge" | "new";
             /**
-             * @description Workspace the imported agent joins. Absent: the default workspace (409 default_workspace_missing when there is none).
+             * @description Workspace that the imported agents join when no bundled workspace takes them in. Absent: the default workspace (409 default_workspace_missing when there is none).
              * @example ws-1
              */
             workspace_id?: string;
+            /** @description The preview's plan_digest. Required by the server for replace and merge (400 plan_digest_required when absent); checked when sent with new. 409 plan_digest_mismatch when the plan changed (the staged upload stays usable). */
+            plan_digest?: string;
+            /** @description Per-item choices for replace and merge. */
+            decisions?: components["schemas"]["PackageImportDecision"][];
         };
         /**
          * PackageImportResult
@@ -14826,7 +15822,7 @@ export interface components {
              * @enum {string}
              */
             mode: "replace" | "merge" | "new";
-            /** @description The elements the import created. */
+            /** @description Agents only (unchanged since slice B2): one row per added agent in manifest order. Every kind, agents included, is in items. */
             created: {
                 /**
                  * @description Element type (agent in S1).
@@ -14845,7 +15841,7 @@ export interface components {
                 /** @description The workspace the agent joined. */
                 workspace_id: string;
             }[];
-            /** @description Items the import changed or left out, including changed_since_preview, main_chat_pending and audit_failed. */
+            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -14876,6 +15872,472 @@ export interface components {
             activation: "active" | "pending";
             /** @description Plain-language guidance when activation is pending. */
             activation_message?: string;
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
+             */
+            undo_until?: string;
+            /** @description Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /** @description Notices about what the bundle carries (same item shape as the export review's disclosures). */
+            disclosures?: {
+                /** @description Disclosure code (free_text_copied, memory_copied, connector_address_check). */
+                code: string;
+                /** @description Plain-English text of the disclosure. */
+                message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
+            }[];
+        };
+        /**
+         * PackageImportRemovedAgent
+         * @description One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
+         */
+        PackageImportRemovedAgent: {
+            /** @description The removed agent's ID on this install. */
+            new_id: string;
+            /**
+             * @description The removed agent's name as it was imported.
+             * @example Writer (imported)
+             */
+            name: string;
+            /** @description Chats of the agent that were deleted. */
+            sessions_deleted: number;
+            /** @description Shared chats the agent took part in, kept for the other agents. */
+            sessions_kept_shared: number;
+            /** @description Tasks that were assigned to the agent and are now unassigned. */
+            tasks_unassigned: number;
+            /** @description Workspaces whose team list was updated. */
+            workspaces_updated: number;
+            /** @description Delegation lines to or from the agent that were removed. */
+            delegation_lines_removed: number;
+        };
+        /**
+         * PackageImportUndoneDetails
+         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means the undo finished; its leftovers can only name unverified_addition and unverified_item entries, which are kept on purpose (CA ruling 78). import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+         */
+        PackageImportUndoneDetails: {
+            /** @description The staged upload the import was applied from. */
+            staging_id: string;
+            /** @description The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet. */
+            removed_with_work?: components["schemas"]["PackageImportRemovedAgent"][];
+            /** @description What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. A part owned by another element (work files, knowledge, memory) is named under its owner's ref, with the part's local folder in front of the path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md, unverified_addition:agent:<id>/memory/<file>. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number. */
+            leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set. */
+            leftover_count?: number;
+            /**
+             * @description import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
+             * @example C1
+             */
+            failed_step?: string;
+            /** @description The new ID of the agent the failure is about, when it is about one. */
+            agent_id?: string;
+            /** @description Every item the undo removed or put back, newest first (action removed or restore). */
+            removed_items?: components["schemas"]["PackageItemRow"][];
+            /** @description import_rolled_back: the bundle ref of the item whose step failed. import_rollback_incomplete: the bundle ref of the item whose undo failed (with failed_step naming its kind). */
+            failed_ref?: string;
+            /** @description Why the import was undone (step_failed, changed_since_preview, target_changed). */
+            reason?: string;
+            /** @description import_rollback_incomplete only (named limit L-R). true when the journal could not be written when the undo had to start: no undo step ran yet, and Omnipus undoes the import the next time it starts. Text for the person: "The import did not finish. Omnipus will undo it the next time it starts." */
+            deferred?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * PackageElementRef
+         * @description One item named in an export request (epic #1094 landing 1, base S11): a root of the selection (roots) or an item left out on purpose (exclude). type is the element type (agent, skill, connector, workspace, ...; the catalog lists the types this install can export) and id is the item's ID on this install. Request side only.
+         */
+        PackageElementRef: {
+            /**
+             * @description Element type, lower case (for example agent, skill, connector, workspace).
+             * @example skill
+             */
+            type: string;
+            /**
+             * @description The item's ID on this install (agent ID, skill slug, MCP server name, workspace ID).
+             * @example notes
+             */
+            id: string;
+        };
+        /**
+         * PackageItemRow
+         * @description One item line of the export review, the import preview, the import result and the undone details (epic #1094 landing 1, base S10: one generic row for every kind of item). The server writes every text: the screen groups rows by kind in arrival order under kind_label, nests a row with an owner under its owner, and shows name, the action word, the size and the details lines. A new kind of item therefore needs no screen change. Names, counts, sizes and plain text only; never a secret value or a host path. Documented counts keys: agent_memory notes, retrospectives; workspace members, builtin_members, delegation_lines, heartbeats_off; work_files files; knowledge notes.
+         */
+        PackageItemRow: {
+            /**
+             * @description "<kind>:<id>", split at the first colon. On the export side (catalog, review, left-out rows) the id is this install's ID; on the import side (preview, result, undone details) it is the bundle source_id.
+             * @example skill:notes
+             */
+            ref: string;
+            /**
+             * @description Element type, the same values as the manifest's element type (agent, skill, connector, agent_memory, workspace, work_files, knowledge). Open string: later versions add kinds.
+             * @example skill
+             */
+            kind: string;
+            /**
+             * @description Plural group heading, written by the server (for example "Skills", "MCP servers").
+             * @example Skills
+             */
+            kind_label: string;
+            /**
+             * @description The id part of ref. For an owned kind whose local ID is unique only inside its owner (work files, knowledge) it is owner-qualified, "<owner id>/<local id>".
+             * @example notes
+             */
+            source_id: string;
+            /**
+             * @description Display name.
+             * @example notes
+             */
+            name: string;
+            /**
+             * @description export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+             * @example add
+             * @enum {string}
+             */
+            action: "export" | "add" | "replace" | "merge" | "removed" | "restore";
+            /**
+             * @description Agent rows only.
+             * @example main
+             * @enum {string}
+             */
+            agent_kind?: "main" | "worker" | "external_worker";
+            /**
+             * @description Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
+             * @example agent:5f0c1a2b
+             */
+            owner?: string;
+            /**
+             * @description Preview only. The provisional name the item would get now.
+             * @example notes-imported
+             */
+            proposed_name?: string;
+            /**
+             * @description Result only. The name the item got.
+             * @example notes-imported
+             */
+            final_name?: string;
+            /** @description Preview and result. Whether the name differs from the bundle's name. */
+            renamed?: boolean;
+            /** @description Result only. The item's ID on this install. */
+            new_id?: string;
+            /** @description Result only. The workspace an agent joined. */
+            workspace_id?: string;
+            /** @description Preview and result. ID of the existing item Replace or Merge acts on. */
+            target_id?: string;
+            /** @description Preview and result. Name of the existing item Replace or Merge acts on. */
+            target_name?: string;
+            /** @description Preview only. Several existing items match; the person picks one (sent back as a decision's target_id). */
+            target_choices?: {
+                /** @description ID of the existing item. */
+                id: string;
+                /** @description Name of the existing item. */
+                name: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Review and preview. Size of the item's files in bytes.
+             */
+            bytes?: number;
+            /** @description Review only. The item's files in bundle order; omitted above 200 files (file_count is then set). */
+            files?: {
+                /** @description Path of the file inside the bundle. */
+                path: string;
+                /**
+                 * Format: int64
+                 * @description Size in bytes.
+                 */
+                size: number;
+            }[];
+            /** @description Review and preview. Number of files of the item. */
+            file_count?: number;
+            /** @description Import side, CA ruling 66 (founder #2091 Q3 B). The files this step writes over, at most 50, sorted: on a preview row the files the import will overwrite, on a result row the files it did overwrite, on an Undo row the files Undo writes back from the saved copy. Paths are relative to the item's folder with "/" separators and no "..", never a host path and never file content. Files changed after the import and kept are listed with the kept items, not here. Covered by plan_digest. overwrite_count gives the full number. */
+            overwrites?: string[];
+            /** @description Import side, CA ruling 66. The full number of files this step writes over (overwrites lists at most 50; the screen shows "and N more"). Set whenever overwrites is set. */
+            overwrite_count?: number;
+            /**
+             * @description Numbers per part (see the schema description for the keys); the screen shows details instead.
+             * @example {
+             *       "notes": 3,
+             *       "retrospectives": 1
+             *     }
+             */
+            counts?: {
+                [key: string]: number;
+            };
+            /** @description Plain-English lines written by the server. Never a value. */
+            details?: string[];
+            /** @description Review only. Refs of the chosen rows that pulled this item in. */
+            required_by?: string[];
+            /** @description Review and preview. Refs of the items this item needs. */
+            requires?: string[];
+            /** @description Names of secrets to enter again after import. Names only. */
+            secret_names?: string[];
+            /** @description Review and result. The MCP server address-check disclosure applies to this item. */
+            address_check?: boolean;
+            /**
+             * @description Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
+             * @example skills
+             * @enum {string}
+             */
+            open_target?: "agent" | "workspace" | "skills" | "mcp_servers";
+            /** @description Review and catalog. Plain, true text written by the item's kind saying what happens on the other install when this item is left out. */
+            exclude_effect?: string;
+        };
+        /**
+         * PackageCatalog
+         * @description Response of GET /api/v1/packages/catalog (epic #1094 landing 1, base S15): what this install can export. scopes and kinds list every planned choice, including ones not built yet (available false with a plain reason; founder Q93). items lists the exportable items here (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason). options are the "Include" choices for owned parts. Names and plain text only; never a secret, a path or a value.
+         */
+        PackageCatalog: {
+            /** @description The export scopes in display order. */
+            scopes: {
+                /**
+                 * @description The scope value to send in the export request.
+                 * @example everything
+                 * @enum {string}
+                 */
+                scope: "agents" | "pick" | "workspace" | "everything";
+                /**
+                 * @description Display label.
+                 * @example Everything
+                 */
+                label: string;
+                /** @description Whether the scope can be chosen in this build. */
+                available: boolean;
+                /** @description Plain-English reason when available is false. */
+                unavailable_reason?: string;
+                /** @description The Include options this scope ticks by default (for everything: memory, knowledge and files, founder Q130); the server's constant is the source, the page never hard-codes them. */
+                default_types?: ("memory" | "knowledge" | "files")[];
+            }[];
+            /** @description Every planned top-level kind in display order, including unbuilt ones. */
+            kinds: {
+                /**
+                 * @description Element type (open string).
+                 * @example skill
+                 */
+                kind: string;
+                /**
+                 * @description Singular label.
+                 * @example skill
+                 */
+                label_one: string;
+                /**
+                 * @description Plural label.
+                 * @example Skills
+                 */
+                label_many: string;
+                /** @description Whether this build exports the kind. */
+                available: boolean;
+                /** @description Plain-English reason when available is false. */
+                unavailable_reason?: string;
+                /** @description Whether items of this kind can be chosen on their own (a kind that is not owned by another). */
+                root_eligible?: boolean;
+                /** @description For an owned kind, the options[].type that controls it (for example work_files is controlled by files); absent for root kinds. The page maps a kind to its option only through this. */
+                include_option?: string;
+            }[];
+            /** @description The items of this install that can be chosen, in display order. */
+            items: {
+                /**
+                 * @description "<kind>:<id>" with this install's ID.
+                 * @example skill:notes
+                 */
+                ref: string;
+                /**
+                 * @description Element type.
+                 * @example skill
+                 */
+                kind: string;
+                /**
+                 * @description The item's ID on this install.
+                 * @example notes
+                 */
+                id: string;
+                /**
+                 * @description Display name.
+                 * @example notes
+                 */
+                name: string;
+                /** @description Whether the item can be exported now. */
+                exportable: boolean;
+                /** @description Plain-English reason when exportable is false. */
+                reason?: string;
+                /**
+                 * @description Agent items only.
+                 * @enum {string}
+                 */
+                agent_kind?: "main" | "worker" | "external_worker";
+                /** @description Refs of the items this item uses (optional dependencies). */
+                requires: string[];
+                /** @description Ref of the owning item, for owned parts (owned items are never offered as roots). */
+                owner?: string;
+                /** @description Plain text saying what happens on the other install when this item is left out. */
+                exclude_effect?: string;
+                /**
+                 * Format: int64
+                 * @description Size in bytes, when cheap to know.
+                 */
+                bytes?: number;
+            }[];
+            /** @description The "Include" choices (owned parts). */
+            options: {
+                /**
+                 * @description The value sent in the request's types list (open string: memory, knowledge, files; chat_history is listed but never available in this version).
+                 * @example memory
+                 */
+                type: string;
+                /**
+                 * @description Display label.
+                 * @example Memory
+                 */
+                label: string;
+                /** @description Plain-English explanation of what the option adds. */
+                description: string;
+                /** @description Whether the option can be chosen in this build. */
+                available: boolean;
+                /**
+                 * @description Plain-English reason when available is false.
+                 * @example Chat history comes in a later version.
+                 */
+                unavailable_reason?: string;
+                /** @description Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen. */
+                owner_kinds: string[];
+                /** @description Whether the option is ticked by default. */
+                default_on?: boolean;
+            }[];
+        };
+        /**
+         * PackageImportDecision
+         * @description The person's choice for one bundle item in a Replace or Merge import (epic #1094 landing 1, B8; founder rule of 22 Nov: Replace and Merge are chosen per item). ref is the bundle ref of the item ("<type>:<source_id>"); target_id names the existing item on this install that replace or merge acts on, when the preview offered several (target_choices).
+         */
+        PackageImportDecision: {
+            /**
+             * @description Bundle ref of the item, "<type>:<source_id>".
+             * @example skill:notes
+             */
+            ref: string;
+            /**
+             * @description What to do with the item (add means add as new; there is no skip).
+             * @example replace
+             * @enum {string}
+             */
+            action: "add" | "replace" | "merge";
+            /**
+             * @description ID of the existing item on this install that replace or merge acts on.
+             * @example notes
+             */
+            target_id?: string;
+        };
+        /**
+         * PackageImportPlanRequest
+         * @description Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
+         */
+        PackageImportPlanRequest: {
+            /**
+             * @description The import mode to plan.
+             * @example replace
+             * @enum {string}
+             */
+            mode: "new" | "replace" | "merge";
+            /** @description Per-item choices (bundle ref, action, target). */
+            decisions?: components["schemas"]["PackageImportDecision"][];
+        };
+        /**
+         * PackageImportUndoResult
+         * @description Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
+         */
+        PackageImportUndoResult: {
+            /** @description The staged upload the import was applied from (the import's ID). */
+            staging_id: string;
+            /** @description Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. reload_failed (CA ruling 229): the undo removed no agent but changed stored agents (put back, or a skill grant removed), and the gateway reload after it failed or was not confirmed; the message asks to restart Omnipus to see the final state. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them. */
+            warnings?: {
+                /**
+                 * @description Machine-readable warning code.
+                 * @example audit_off
+                 */
+                code: string;
+                /** @description Source ID of the element the warning is about, when it is about one. */
+                element_source_id?: string;
+                /** @description Plain-language explanation. */
+                message: string;
+                /** @description The items concerned. */
+                items?: string[];
+            }[];
+            /** @description Every item the undo removed or put back, newest first (action removed or restore). */
+            removed_items: components["schemas"]["PackageItemRow"][];
+            /** @description Optional (CA ruling 78). Things the undo kept on purpose, in the same string format as PackageImportUndoneDetails.leftovers: unverified_addition:<ref>/<path> (a file the import may have added whose ownership could not be proven; <path> is relative to the item's folder with "/" separators, never a host path; an owned part is named under its owner's ref with its local folder in front of the path, for example unverified_addition:workspace:<id>/work/u1.md, CA ruling 123) and unverified_item:<ref> (an item the import may have changed but cannot prove it did). A ref never contains "/", so the entry splits at the first "/" after the code prefix (CA ruling 80). Names, never content. At most 50 entries (CA ruling 80); leftover_count gives the full number. */
+            leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers (leftovers lists at most 50; the screen shows "and N more"). Set whenever leftovers is set. */
+            leftover_count?: number;
+            /** @description Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V). */
+            kept_items: {
+                /** @description Bundle ref of the item ("<type>:<source_id>"). */
+                ref: string;
+                /** @description Element type of the item. */
+                kind: string;
+                /** @description The item's name on this install. */
+                name: string;
+                /** @description The item's ID on this install. */
+                target_id?: string;
+                /** @description holds_changed_item only. Bundle ref of the kept item this item holds. */
+                holds?: string;
+                /**
+                 * @description Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
+                 * @enum {string}
+                 */
+                reason: "changed_since_import" | "changed_during_undo" | "holds_changed_item" | "final_state_not_recorded" | "removal_interrupted" | "too_many_parts" | "no_change_check" | "unverified_item";
+            }[];
+        };
+        /**
+         * PackageImportState
+         * @description Response of GET /api/v1/packages/import/{staging_id} (epic #1094 landing 1, I33): the state of one import, read from its journal, so a reload or a lost answer can show the result and whether "Undo this import" is still offered. Reading it never sends or repeats an apply.
+         */
+        PackageImportState: {
+            /**
+             * @description staging: uploaded, not applied. applying: an apply or undo is running, or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
+             * @enum {string}
+             */
+            state: "staging" | "applying" | "committed" | "undone" | "partly_undone" | "expired";
+            result?: components["schemas"]["PackageImportResult"];
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered (committed imports only).
+             */
+            undo_until?: string;
+        };
+        /**
+         * PackageImportSummary
+         * @description One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+         */
+        PackageImportSummary: {
+            /** @description The import's staging_id, as used by the other import routes. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When the import was committed.
+             */
+            imported_at: string;
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered (7 days after imported_at).
+             */
+            undo_until: string;
+            /**
+             * @description Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
+             * @enum {string}
+             */
+            state: "applying" | "committed" | "undone" | "partly_undone" | "expired";
+            /** @description How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out. */
+            counts: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PackageImportList
+         * @description Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+         */
+        PackageImportList: {
+            imports: components["schemas"]["PackageImportSummary"][];
         };
         /**
          * OnboardingStatusResponse
@@ -14907,7 +16369,7 @@ export interface components {
         };
         /**
          * ToolApprovalResponse
-         * @description Response from POST /api/v1/tool-approvals/{approval_id}. Confirms that the approval action was processed.
+         * @description Response from POST /api/v1/tool-approvals/{approval_id}. Confirms that the approval action was processed and reports what was actually stored (Skills & Tools spec C-24, C-26), never what was asked.
          */
         ToolApprovalResponse: {
             /**
@@ -14916,13 +16378,13 @@ export interface components {
              */
             approval_id: string;
             /**
-             * @description The action that was applied. Echoes the request action (ADR-092 D4), including "allow" (approve-and-remember, renamed from "always").
+             * @description The action that was applied. Echoes the request action (ADR-092 D4; C-24, C-26).
              * @example allow_once
              * @enum {string}
              */
-            action: "deny" | "allow_once" | "allow" | "cancel";
+            action: "deny" | "allow_once" | "allow_for" | "cancel" | "approve_version" | "approve_version_allow_for";
             /**
-             * @description The scope actually RECORDED (ADR-092 D4/FR-024), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow" and the grant was recorded (grant_recorded true); omitted otherwise.
+             * @description The scope of the timed allowance actually RECORDED for a bash card (ADR-092 D4/FR-024; C-26), which is not always the requested one: a "prefix" request is recorded as "exact" whenever no safe prefix exists (chained command, bare program, wrapper, unresolvable program, Windows, or any tool other than bash). The SPA must show this value, not its own request. Present only when action is "allow_for" or "approve_version_allow_for" and the allowance was recorded (grant_recorded true); omitted otherwise.
              * @example exact
              * @enum {string}
              */
@@ -14933,8 +16395,24 @@ export interface components {
              * @enum {string}
              */
             status: "ok";
-            /** @description Present only when action is "allow". True when the grant was stored — a session command grant (scope: exact/prefix), or the pre-flight escalation's own path-widening/network-widening grant when this approval resolved a D7/D8 escalation instead of an ordinary tool-approval-required frame. False means this call was approved once, but the next identical call (or the next command needing the same widening) will ask again — the grant did not stick (missing session, agent, or tool identity on the approval). */
+            /**
+             * @description Present only when action is "allow_for" or "approve_version_allow_for". True when the timed allowance was stored for the agent named on the card: a whole-tool, command or command-family allowance, or the pre-flight escalation's own path-widening/network-widening allowance when this approval resolved a D7/D8 escalation (C-26). False means this call was approved once, but the next matching call will ask again; the allowance did not stick (see not_applied_reason).
+             * @example true
+             */
             grant_recorded?: boolean;
+            /**
+             * Format: date-time
+             * @description Wall-clock end of the timed allowance recorded by this answer (server-derived; the server measures the length on its monotonic clock). Present only when a timed allowance was recorded. When a running allowance for the same subject already ends later, this is that later end (an answer never shortens an allowance).
+             * @example 2026-11-22T10:30:00Z
+             */
+            expires_at?: string;
+            /** @description What this answer stored (C-24). Always present for a skill approval (the card carried a `skill` object); optional otherwise. */
+            applied?: components["schemas"]["ToolApprovalApplied"];
+            /**
+             * @description Plain-language reason for a partial result, present only when a step of the answer was not stored, e.g. "Approved for this request only. The time limit was not saved: <reason>."
+             * @example Approved for this request only. The time limit was not saved: the agent no longer exists.
+             */
+            not_applied_reason?: string;
         };
         /**
          * UploadFilesResponse
@@ -15640,7 +17118,7 @@ export interface components {
         };
         /**
          * SkillInstallRequest
-         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version applies only to marketplace slug installs.
+         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version and owner_handle apply only to marketplace slug installs.
          */
         SkillInstallRequest: {
             /** @description Required true to replace an installed skill whose has_local_changes is true. Absent means false. */
@@ -15651,6 +17129,11 @@ export interface components {
              * @example web-search
              */
             slug?: string;
+            /**
+             * @description Publisher of the catalog skill, copied from the owner_handle of the SkillSearchResult the person picked (same field, same values; no pattern of its own). Allowed only with slug; sent with upload_id → 400. The screen sends it whenever the picked row shows a publisher. The server downloads exactly that publisher's skill and never picks a publisher or retries on its own. The review stores it: POST /skills/install with review_id must name the same publisher (absent on both, or equal), else 409 "The skill changed after review. Review it again." Without owner_handle, a name that several publishers use is refused with 409 SKILL_PUBLISHER_AMBIGUOUS.
+             * @example octofleet
+             */
+            owner_handle?: string;
             /** @description Opaque media ref returned in UploadedFile.ref for a caller-authorized uploaded .md SKILL.md file or bounded .zip skill package. Filesystem paths and UploadedFile.path values are not accepted. */
             upload_id?: string;
             /**
@@ -15658,6 +17141,13 @@ export interface components {
              * @example 1.4.0
              */
             version?: string;
+            /** @description Skills & Tools spec C-5. The category stored with the installed skill. Absent: the skill file's metadata.category when it is one of the values, else uncategorised. Never written into the skill file. Ignored by POST /skills/install/review (the review returns suggested_category instead). */
+            category?: components["schemas"]["SkillCategory"];
+            /**
+             * @description Skills & Tools spec C-13. The review (from POST /skills/install/review) to publish. With review_id the server publishes exactly the staged folder of that review, never a fresh download; slug or upload_id must still name the same source the review staged. Current revision differs from the reviewed one, or the source differs → 409 "The skill changed after review. Review it again."; expired → 410 "This review expired. Open the skill again to review it." Idempotent per review: while publishing → 202 with SkillInstallReviewStatus; after installed → 200 with the same result and no second publish; after failed, expired or cancelled → the same terminal answer again. Refused (400) by POST /skills/install/review itself. Required for an unverified skill while skill trust is ask (without it → 409, C-3).
+             * @example rev_7f3a9c
+             */
+            review_id?: string;
         } & (unknown | unknown);
         /**
          * SkillCopyRequest
@@ -15669,6 +17159,8 @@ export interface components {
              * @example plan-copy
              */
             new_id: string;
+            /** @description Skills & Tools spec C-21. Category of the new copy. Absent: the source skill's category. */
+            category?: components["schemas"]["SkillCategory"];
         };
         /**
          * SkillDetail
@@ -15800,19 +17292,21 @@ export interface components {
         };
         /**
          * ToolApprovalActionRequest
-         * @description Request body for POST /api/v1/tool-approvals/{approval_id}. Resolves a pending tool call approval (ADR-092 D4). Renamed from the 4-value approve|deny|cancel|always set: "approve" -> "allow_once", "always" -> "allow" (greenfield, no upgrade path). `deny` and `cancel` remain distinct non-approval resolution actions.
+         * @description Request body for POST /api/v1/tool-approvals/{approval_id}. Resolves a pending tool call approval (ADR-092 D4; Skills & Tools spec C-24, C-26). The server accepts only an action listed in the card's offered_actions (ToolApprovalRequiredFrame / SessionStatePendingApproval); any other action gets 409 "This choice is not available for this request." and nothing is stored. The body carries only the action, duration and the bash scope; the client never sends a skill key or revision (they come from the pending approval).
          */
         ToolApprovalActionRequest: {
             /**
-             * @description Action to take on this approval. deny       — reject this single invocation. allow_once — allow this single invocation only, no grant recorded. allow      — allow this invocation AND record a session-scoped grant per `scope` below so future matching calls in the same session auto-approve without re-prompting. Refused with 400 for an always-ask tool (today exactly set_channel_outbound): its approvals are never remembered, so only allow_once, deny and cancel apply (channels spec FR-038). cancel    — dismiss this approval without approving the invocation. It remains a distinct wire value from deny.
+             * @description Action to take on this approval. deny — reject this single invocation. allow_once — allow this single invocation only; nothing is recorded. allow_for — allow this invocation AND record a timed allowance for the agent named on the card, for `duration` (C-26). On an ordinary tool card it covers the whole tool; on a bash card the exact command or command family per `scope`; on a pre-flight card the path or addresses the card named; on a skill permission card the skill's permission part. Never offered for an always-ask tool (today exactly set_channel_outbound; answered with 400, checked first) or for an exact-action tool (environment_setup, request_mount, send_email, browser_evaluate, set_config; answered with 409). cancel — dismiss this approval without approving the invocation; distinct from deny, stores nothing. approve_version — store a trust approval of the card's skill revision and release this load (skill trust card). approve_version_allow_for — store the trust approval and a timed allowance of the skill's permission part for `duration`, then release the load (skill combined card). The former value "allow" is refused with 400 "This choice is no longer offered. Choose Approve Once or a time limit."
              * @example allow_once
              * @enum {string}
              */
-            action: "deny" | "allow_once" | "allow" | "cancel";
+            action: "deny" | "allow_once" | "allow_for" | "cancel" | "approve_version" | "approve_version_allow_for";
+            /** @description Length of the timed allowance (C-26). Required when action is allow_for or approve_version_allow_for (missing or another value → 400 "Choose 1 hour, 3 hours or 1 day."); refused for every other action (400 "A time limit applies only to Allow for."). */
+            duration?: components["schemas"]["ApprovalAllowDuration"];
             /**
-             * @description Grant scope (ADR-092 D4/FR-024). Present only when action is "allow"; ignored otherwise. "exact" (default when omitted) — command text + cwd, unchanged from the pre-ADR-092 "always" grant. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
-             *     Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — approving one of those records the path-widening or network-widening grant the frame described, not an exact/prefix command grant; `scope` is ignored for those approvals.
-             *     When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact grant for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix grant it did not offer (see CommandSegmentInfo.prefix_available).
+             * @description Allowance scope for a bash card (ADR-092 D4/FR-024; C-26). Present only when action is "allow_for"; ignored otherwise. "exact" (default when omitted) — command text + cwd. "prefix" — a new {binary, arg_prefix} grant, ignores cwd, token-boundary matched (e.g. "npm run test" does not match "npm run testfoo"). run_in_background is a separate match dimension for both scopes and is not carried here — it is read from the pending approval's own recorded tool-call args.
+             *     Not meaningful for a D7 (filesystem) or D8 (network) pre-flight escalation shown via the same dialog — a time choice on one of those records the path-widening or network-widening allowance the frame described, not an exact/prefix command allowance; `scope` is ignored for those approvals.
+             *     When the pending approval covers a chained command (more than one entry in ToolApprovalRequiredFrame.segments), "prefix" is not available: the server records an exact allowance for the whole chain and reports scope "exact" in ToolApprovalResponse. The server never records a prefix allowance it did not offer (see CommandSegmentInfo.prefix_available).
              * @example exact
              * @enum {string}
              */
@@ -16039,22 +17533,6 @@ export interface components {
             detail?: string;
         };
         /**
-         * RetentionUpdateRequest
-         * @description Request body for PUT /api/v1/security/retention. Partial update — any subset of the two retention fields. Strict type validation rejects JSON strings for session_days, floats with fractional parts for session_days, and non-boolean values for disabled. An empty body {} is accepted as a no-op.
-         */
-        RetentionUpdateRequest: {
-            /**
-             * @description Number of days to retain session logs. 0 means use the system default (90 days). Floats and strings are rejected with 400.
-             * @example 30
-             */
-            session_days?: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever. Strings ("true"/"false") and numbers are rejected with 400.
-             * @example false
-             */
-            disabled?: boolean;
-        };
-        /**
          * McpToolsListResponse
          * @description Response from GET /api/v1/tools/mcp. Returns all configured MCP servers with their status for the agent tool picker UI.
          */
@@ -16269,49 +17747,122 @@ export interface components {
             error?: string;
         };
         /**
-         * Notification
-         * @description A user-facing notification (#264) surfaced in the header notification center. Raised on scheduled-run failures, knowledge-base drift repair (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source where noted (e.g. one item per schedule, updated).
-         */
-        Notification: {
-            id: string;
-            /**
-             * @description The event class. Extensible; consumers must tolerate unknown values.
-             *
-             *     "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-             *     "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-             * @enum {string}
-             */
-            type: "schedule_failed" | "knowledge_drift" | "goal_paused" | "stop_notice";
-            title: string;
-            /** @description Optional detail (e.g. the failure reason). */
-            body?: string;
-            /** @enum {string} */
-            severity: "info" | "warning" | "error";
-            /** @description Per-user read state. */
-            read: boolean;
-            /** Format: int64 */
-            created_at_ms: number;
-            /**
-             * Format: int64
-             * @description Set when a coalesced notification is updated (e.g. repeated schedule failure).
-             */
-            updated_at_ms?: number;
-            /** @description Click-through target when the notification concerns a schedule. */
-            schedule_id?: string;
-            /** @description Click-through target when the notification concerns a run's session. */
-            session_id?: string;
-            /** @description The agent the notification concerns. */
-            agent_id?: string;
-        };
-        /**
          * NotificationList
-         * @description The authenticated user's notifications plus the unread count (#264).
+         * @description A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
          */
         NotificationList: {
             /** @description Newest first. */
-            notifications: components["schemas"]["Notification"][];
-            /** @description Number of unread notifications for the badge. */
+            items: components["schemas"]["Notification"][];
+            /** @description Number of items with `read` false (a resolved item is read). */
             unread_count: number;
+            /**
+             * Format: int64
+             * @description The store revision when the snapshot was read.
+             */
+            revision: number;
+        };
+        /**
+         * NotificationKind
+         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+        /**
+         * FailureReason
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+        /**
+         * NotificationPreferences
+         * @description The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+         */
+        NotificationPreferences: {
+            /**
+             * Format: int64
+             * @description +1 per accepted update; the `base_revision` the next update must send.
+             */
+            revision: number;
+            /** @enum {string} */
+            load_state: "ok" | "defaults" | "unreadable";
+            /** @description Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds. */
+            catalogue: {
+                kind: components["schemas"]["NotificationKind"];
+                /** @enum {string} */
+                category: "needs_you" | "tasks_plans" | "system_wide";
+                /** @description False for System-wide kinds (global only, R-PREF-2). */
+                workspace_overridable: boolean;
+                default_notify: boolean;
+                default_popup: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                notify_locked: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                popup_locked: boolean;
+            }[];
+            /** @description Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on. */
+            global: {
+                [key: string]: {
+                    notify: boolean;
+                    popup: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`. */
+            workspaces: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesUpdate
+         * @description Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+         */
+        NotificationPreferencesUpdate: {
+            /** Format: int64 */
+            base_revision: number;
+            /**
+             * @description Must be true to save over a preferences file that could not be read (`load_state: unreadable`); otherwise 409 `preferences_unreadable`.
+             * @default false
+             */
+            replace_unreadable: boolean;
+            /** @description Map of NotificationKind → the switches to change. */
+            global?: {
+                [key: string]: {
+                    notify?: boolean;
+                    popup?: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → the field overrides to change. */
+            workspaces?: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify?: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup?: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesConflict
+         * @description Typed 409 body for a refused notification-preferences update (notifications spec §7.3, §9.2). `preferences_changed`: the request's `base_revision` is not the stored revision (another tab saved first); `current` carries the current preferences and nothing was written. `preferences_unreadable`: the stored file could not be read and the request did not set `replace_unreadable: true`; nothing was written. Shares the `error` and `code` fields of the standard ErrorResponse envelope, so a generic error handler still works on it unchanged.
+         */
+        NotificationPreferencesConflict: {
+            /** @description Human-readable message, safe to display. */
+            error: string;
+            /** @enum {string} */
+            code: "preferences_changed" | "preferences_unreadable";
+            current?: components["schemas"]["NotificationPreferences"];
         };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
@@ -16452,7 +18003,7 @@ export interface components {
              */
             body?: string;
         };
-        /** @description Global memory and recap/retention settings. Backed by agents.defaults.* and storage.retention fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. */
+        /** @description Global memory and recap settings. Backed by agents.defaults.* fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. Retention moved out: chat-history and memory day counts and the Keep-forever switch live only in RetentionSettings (GET/PUT /settings/retention); a body carrying session_days or memory_retros_days is refused with 400. */
         MemorySettings: {
             /**
              * @description Whether automatic session recap (context compaction summary) is enabled globally. Maps to agents.defaults.auto_recap_enabled. Seeded ON on a fresh install; existing configs keep their stored value.
@@ -16538,16 +18089,6 @@ export interface components {
              * @example 1
              */
             bootstrap_recap_min_spacing_seconds?: number;
-            /**
-             * @description Number of days to retain session JSONL files before the retention sweep removes them. Maps to storage.retention.session_days.
-             * @example 90
-             */
-            session_days?: number;
-            /**
-             * @description Number of days to retain memory retrospective files. Defaults longer than session retention (180 vs 90) so reflections outlive their transcripts. Maps to storage.retention.memory_retros_days.
-             * @example 180
-             */
-            memory_retros_days?: number;
         };
         /** @description Request body for POST /workspaces */
         WorkspaceCreateRequest: {
@@ -19316,6 +20857,11 @@ export interface components {
             reference_names?: string[];
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+             */
+            program_generation?: number;
         };
         /**
          * SecretNameEntry
@@ -19328,7 +20874,7 @@ export interface components {
              * @description Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** Format: int64 */
             version: number;
             recipient: components["schemas"]["SecretRecipientDisplay"];
@@ -19591,6 +21137,11 @@ export interface components {
             entry_id?: string;
             /** @description Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d). */
             turn_id?: string;
+            /**
+             * Format: date-time
+             * @description Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
+             */
+            timestamp?: string;
         };
         /**
          * SubagentStartFrame
@@ -19606,7 +21157,7 @@ export interface components {
             span_id: string;
             /** @description The originating delegate or create_task tool-call id. For delegate-origin children, this is the delegate tool-call id. For create_task-origin children (task sessions), this is the create_task tool-call id (the span key for I-4). This is the span identifier used for both fronts. */
             parent_call_id: string;
-            /** @description Human-readable label for the subagent task, extracted from the spawn call's "label" or "task" parameter (truncated to 60 chars by the server; schema allows up to 100 to accommodate edge cases). */
+            /** @description Human-readable label for the subagent task. Every resolved label meets this cap of 100, counted as UTF-16 code units (the way browsers measure string length) and therefore at most 100 characters; a cut never splits a character or a surrogate pair. On the first span, an explicit spawn-call "label" is clamped to the cap; if that label is empty, the "task" text is shortened to 60 characters and then clamped the same way. A later follow-up span uses the child session's title (that label, or the task text when there was no label), shortened to 60 characters and clamped the same way, or the word "follow-up" when the title is empty. A legacy spawn with neither label nor task uses the recorded tool name, not invented task text. A label already stored longer than this cap is shortened to the cap when the frame is read, so that one record does not fail the whole history page. */
             task_label: string;
             /** @description Agent running the sub-turn. */
             agent_id?: string;
@@ -19972,6 +21523,89 @@ export interface components {
          * @enum {string}
          */
         ExternalCli: "claude-code" | "codex" | "opencode";
+        /**
+         * NotificationTarget
+         * @description Where a notification leads when opened (notifications spec §7.6, R-NC-6). Every entry has a usable screen; there is no `none`. Each screen names the ids it needs: `chat` needs `session_id`; `task` needs `workspace_id` and `task_id` (plus `run_id` and `session_id` when a run exists); `plan` needs `workspace_id` and `plan_id`; `agent` needs `agent_id`; `providers_settings` takes an optional `provider_id`; `performance_settings` needs nothing; `knowledge_base` needs `workspace_id`, `root_path` and `collection_id`. That per-screen rule is encoded as an `anyOf` in the AsyncAPI copy only: the OpenAPI 3.0 type generators mis-type `properties` beside `anyOf`, and every runtime validator of this shape (the frames, and the REST list through the shared Notification validator) reads the AsyncAPI copy. Navigation never trusts a carried id: the destination loads its object through the normal authenticated REST call and shows the "no longer exists" text on 404.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.NotificationTarget (the generators read that copy) — keep both copies in sync by hand (the copies differ only by that anyOf).
+         */
+        NotificationTarget: {
+            /** @enum {string} */
+            screen: "chat" | "task" | "plan" | "agent" | "providers_settings" | "performance_settings" | "knowledge_base";
+            workspace_id?: string;
+            session_id?: string;
+            task_id?: string;
+            run_id?: string;
+            plan_id?: string;
+            agent_id?: string;
+            /** @description Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path. */
+            root_path?: string;
+            /** @description Opaque collection id, as KnowledgeBaseInfo.collection_id. */
+            collection_id?: string;
+            provider_id?: string;
+        };
+        /**
+         * Notification
+         * @description One entry in the user's notification centre (notifications spec §7.1). Strict: unknown fields are rejected. Greenfield — `schedule_id` and `session_id` moved into `target` and are not top-level fields any more.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.Notification (the notification frames and the generators read that copy) — keep both copies in sync by hand.
+         */
+        Notification: {
+            /** @description Minted by the router before any branch (FR-005). */
+            id: string;
+            type: components["schemas"]["NotificationKind"];
+            /**
+             * @description The centre filter group (R-NC-2).
+             * @enum {string}
+             */
+            category: "needs_you" | "tasks_plans" | "system_wide";
+            /**
+             * @description Drives the pop-up behaviour (R-PU-1); needs_you is sticky.
+             * @enum {string}
+             */
+            severity: "info" | "success" | "warning" | "error" | "needs_you";
+            /** @description Neutral, voice-ruled title (§13.6). */
+            title: string;
+            /** @description Optional neutral detail, masked (§15.1). */
+            body?: string;
+            /** @description Per-user read state. A resolved item is read. */
+            read: boolean;
+            /**
+             * Format: int64
+             * @description Set when the item was handled anywhere or its condition cleared (R-NC-3).
+             */
+            resolved_at_ms?: number;
+            /** Format: int64 */
+            created_at_ms: number;
+            /**
+             * Format: int64
+             * @description Set when a coalesced notification is updated.
+             */
+            updated_at_ms?: number;
+            /**
+             * Format: int64
+             * @description The recipient store's revision at this item's last change — the one ordering counter (§8.4; founder N2 = A dropped the volatile mode). A tab applies an upsert only when this is newer than what it holds.
+             */
+            revision: number;
+            /** @description The workspace the event belongs to (per-workspace preferences and navigation). */
+            workspace_id?: string;
+            target: components["schemas"]["NotificationTarget"];
+            /** @description Provider id, for System-wide provider kinds. */
+            provider_id?: string;
+            /** @description Provider display name, for System-wide provider kinds. */
+            provider?: string;
+            /** @description Number of affected chats, updated on coalesce for provider incidents. */
+            affected_chat_count?: number;
+            /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
+            causes?: {
+                provider: string;
+                reason: components["schemas"]["FailureReason"];
+            }[];
+            /** @description Only for `provider_connections_failing`: how many further failing providers are not listed in `causes` (R2-MAJ-004). */
+            causes_omitted?: number;
+            /** @description The agent the notification concerns (display only). */
+            agent_id?: string;
+        };
         /** @description A named write-grant on a real local folder (FR-5, ADR-063 D4). Materialised as a symlink work/<name> -> host_path; enforced by realpath resolution at both the app layer (FSPolicy.AllowedRoots) and, where a kernel sandbox backend is active, the kernel layer. Reads are already open (FR-2.2) — a mount exists to grant WRITE, nothing else. */
         WorkspaceMount: {
             /**
@@ -20000,9 +21634,11 @@ export interface components {
              * @description Recipient kind.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** @description Display lines, in order. Never null, never empty. */
             lines: string[];
+            /** @description Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051). */
+            program_id?: string;
         };
         /**
          * RoomEntryAuthor
@@ -21848,7 +23484,7 @@ export interface operations {
                     "application/json": components["schemas"]["ToolApprovalResponse"];
                 };
             };
-            /** @description Malformed body or unknown action, or action allow for an always-ask tool ("set_channel_outbound always asks for approval; it can be set to ask or deny, not allow"; nothing recorded). */
+            /** @description Malformed body or unknown action; nothing stored. Texts: action allow (a screen from before the upgrade) → "This choice is no longer offered. Choose Approve Once or a time limit."; allow_for or approve_version_allow_for without duration or with another value → "Choose 1 hour, 3 hours or 1 day."; duration with any other action → "A time limit applies only to Allow for."; allow_for for an always-ask tool → "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow". */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21866,8 +23502,17 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Approval ID not found. */
+            /** @description Approval ID not found; also an approval already answered or timed out ("approval … not found"). Nothing happens twice. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Nothing stored. The action is not in the card's offered_actions (including allow_for for an exact-action tool): "This choice is not available for this request." The re-check before any effect failed (C-24): "The skill changed after this request." or "This skill is now set to Deny."; the waiting call is refused with the same reason. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21884,28 +23529,8 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-        };
-    };
-    getGlobalToolPolicies: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current global tool policies. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalToolPolicies"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
+            /** @description The trust approval could not be stored (C-24 step 1): "Could not save the approval. Nothing was changed." The card stays open for another answer until the approval times out. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21915,7 +23540,28 @@ export interface operations {
             };
         };
     };
-    updateGlobalToolPolicies: {
+    getPermissionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The complete stored permission settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionSettings"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+        };
+    };
+    patchPermissionSettings: {
         parameters: {
             query?: never;
             header?: never;
@@ -21924,20 +23570,20 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GlobalToolPolicies"];
+                "application/json": components["schemas"]["PermissionSettingsPatch"];
             };
         };
         responses: {
-            /** @description The policies were saved and the in-memory reload completed and was confirmed. Running agents are enforcing the returned policies. This status is not used when the save succeeded but the reload failed or did not confirm. */
+            /** @description Stored and applied. The body is the complete stored settings. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GlobalToolPolicies"];
+                    "application/json": components["schemas"]["PermissionSettings"];
                 };
             };
-            /** @description Invalid policy values. Also refused, nothing saved: storing allow for an always-ask tool — "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow" (channels spec FR-037, T-10 row 15). */
+            /** @description Nothing stored. Texts include "Nothing to change." (no key named), a null member or value (naming the key), "`<key>` is not a known skill.", "`<key>` is listed twice.", "Use allow, ask or deny." (skill_trust), "`<tool>` has no permission of its own." (ToolSearch, Skill), a locked level, allow for an always-ask tool, and today's tool-key validation errors. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21947,7 +23593,18 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
-            /** @description The policies were saved and were not rolled back, but they could not be applied to running agents because the reload failed or did not confirm. Retrying the same update, or restarting Omnipus, is the recovery. This 503 is not 503BypassActive and does not mean dev_mode_bypass refused the write. The error field is exactly "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus." No other field is required. The response must not say the write was undone. */
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+            /** @description Nothing was stored (the atomic write did not happen): "Not saved: the settings file could not be written." */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Stored, not applied to running agents. The error field is exactly "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus." */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21991,70 +23648,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-        };
-    };
-    getSkillTrust: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current skill trust level. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillTrustResponse"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    updateSkillTrust: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SkillTrustUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated skill trust level. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillTrustUpdateResponse"];
-                };
-            };
-            /** @description Invalid trust level value. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            503: components["responses"]["503BypassActive"];
         };
     };
     getPromptGuard: {
@@ -22390,70 +23983,6 @@ export interface operations {
             503: components["responses"]["503BypassActive"];
         };
     };
-    getRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current retention configuration. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionConfig"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    updateRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetentionConfig"];
-            };
-        };
-        responses: {
-            /** @description Updated retention configuration. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionUpdateResponse"];
-                };
-            };
-            /** @description Type mismatch (float for session_days, string for disabled). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            503: components["responses"]["503BypassActive"];
-        };
-    };
     triggerRetentionSweep: {
         parameters: {
             query?: never;
@@ -22671,7 +24200,7 @@ export interface operations {
                     "application/json": components["schemas"]["MemorySettings"];
                 };
             };
-            /** @description Invalid field value (e.g. negative session_days). */
+            /** @description Invalid field value, or a retired retention field (session_days / memory_retros_days) in the body. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -22681,6 +24210,72 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current retention settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The updated retention settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description A field outside its range or type, an unknown or read-only field, or an empty body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Failed before the write (no code), or written and then the live refresh failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["503BypassActive"];
         };
     };
     getContextSettings: {
@@ -22728,6 +24323,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description Failed before the write (no code), or written and then the live refresh/reload failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getThirdPartyAgentSettings: {
@@ -23251,6 +24855,299 @@ export interface operations {
             503: components["responses"]["503BypassActive"];
         };
     };
+    getChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+        };
+    };
+    setChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelProgramsSetting"];
+            };
+        };
+        responses: {
+            /** @description The stored setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    listPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    createProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The created entry. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgramSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The catalog after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The edited entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    deleteProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    saveProgramCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved; the account check is running. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            /** @description Body larger than 65,536 bytes. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    disconnectProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    recheckProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check is running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
     testChannel: {
         parameters: {
             query?: never;
@@ -23603,6 +25500,81 @@ export interface operations {
                 };
             };
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configuration map. gateway.log_level_env_override is true while OMNIPUS_LOG_LEVEL outranks the saved log level. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+        };
+    };
+    updateConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The configuration after the write (the GET shape). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Credential-like field or blocked path. Nothing was written. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Failed before the write (no code), or written and then the live refresh failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     rotateGatewayToken: {
@@ -23986,6 +25958,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Key field is required (empty key). */
             422: {
                 headers: {
@@ -24041,6 +26022,15 @@ export interface operations {
             401: components["responses"]["401Unauthorized"];
             /** @description Credential key not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24124,7 +26114,7 @@ export interface operations {
             /** @description The package bytes. */
             200: {
                 headers: {
-                    /** @description attachment; filename="<safe-name>.omnpkg" */
+                    /** @description attachment; filename="<safe-name>.omnpkg" for one agent, filename="omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg" (UTC date) for several. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
                 };
@@ -24132,7 +26122,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description agent_ids does not hold exactly one ID (export_selection_invalid). */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -24160,7 +26150,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet). */
+            /** @description An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over the bundle size limit (export_too_large, details.limit_bytes). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24180,6 +26170,15 @@ export interface operations {
             };
             /** @description Developer bypass mode is on. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24211,7 +26210,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageExportPlan"];
                 };
             };
-            /** @description agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents. */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -24248,7 +26247,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet). */
+            /** @description An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24259,6 +26258,15 @@ export interface operations {
             };
             /** @description Developer bypass mode is on. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24319,6 +26327,95 @@ export interface operations {
             };
         };
     };
+    downloadPackageExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plan_id of the review. */
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The package bytes. */
+            200: {
+                headers: {
+                    /** @description attachment; filename is the review's file_name. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description An item of the review was removed (agent_not_found and the kind's not-found codes). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only GET). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The review is unknown, malformed or expired, or the selection changed since the review (plan_stale; base r5 K27). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An item cannot be exported (the export's 422 codes) or the bundle would be too large (export_too_large). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The audit entry could not be written (audit_failed); no bytes were sent. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     uploadPackage: {
         parameters: {
             query?: never;
@@ -24351,7 +26448,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Body over 64 MiB, or a decoded size limit was passed (package_too_large, details.limit). */
+            /** @description Body over the upload limit, or a decoded size limit was passed (package_too_large, details.limit). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -24360,8 +26457,125 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet). */
+            /** @description The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listPackageImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The imports, newest first (an empty list when there are none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Method not allowed (GET only). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id of the upload or import. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportState"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Unknown upload or import (staging_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (GET and DELETE on this path). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24409,7 +26623,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Method not allowed (only DELETE on this path; POST on /apply). */
+            /** @description Method not allowed (GET and DELETE on this path; POST on /apply). */
             405: {
                 headers: {
                     [name: string]: unknown;
@@ -24510,8 +26724,243 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete). */
+            /** @description The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undoPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id the import was applied from. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import is undone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportUndoResult"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description The import is unknown, or older than 7 days (import_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only POST). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start. A 500 without import_rollback_incomplete means nothing was changed; Undo can be pressed again. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPackageCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageCatalog"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Method not allowed (only GET). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    replanPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id from the upload's preview. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageImportPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview of this plan, with its plan_digest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportPreview"];
+                };
+            };
+            /** @description The body is not valid (mode or decisions). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Staging unknown, expired or used (staging_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only POST). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload is being received, applied or kept for clean-up (staging_busy). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description JSON body over 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25178,7 +27627,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Skill installed. */
+            /** @description Skill installed. With review_id: also the repeated answer after the review reached installed (same result, no second publish). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25187,11 +27636,38 @@ export interface operations {
                     "application/json": components["schemas"]["Skill"];
                 };
             };
+            /** @description C-13: the review's install is still publishing; read GET /skills/install/review/{review_id} for the outcome. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillInstallReviewStatus"];
+                };
+            };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description C-3: skill trust is deny and the skill is unverified: "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed." */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             404: components["responses"]["404NotFound"];
-            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). */
+            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). Skills & Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder's revision differs from the reviewed one ("The skill changed after review. Review it again."); the review already failed or was cancelled (the same terminal answer again); the request names a different slug or owner_handle than the review staged (the same "The skill changed after review. Review it again."). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog; the screen sends the owner_handle of the picked search result. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description C-13: the review expired: "This review expired. Open the skill again to review it." */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25208,7 +27684,134 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigurationMutationFailureState"];
                 };
             };
-            502: components["responses"]["502BadGateway"];
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reviewSkillInstall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillInstallRequest"];
+            };
+        };
+        responses: {
+            /** @description The staged review. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillInstallReview"];
+                };
+            };
+            /** @description Bad request, or the staged package fails the install checks: code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no review is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description The skill is blocked by registry moderation: "skill "<slug>" is blocked by registry moderation". Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            404: components["responses"]["404NotFound"];
+            /** @description SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog. Nothing was staged. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The download does not match the catalog checksum: "The downloaded skill does not match the catalog's checksum. Nothing was installed." */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSkillInstallReviewStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The review id from POST /skills/install/review. */
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The review's current state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillInstallReviewStatus"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+        };
+    };
+    discardSkillInstallReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The review id from POST /skills/install/review. */
+                review_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The staged review was discarded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
         };
     };
     copySkill: {
@@ -25255,6 +27858,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigurationMutationFailureState"];
+                };
+            };
+        };
+    };
+    setSkillCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill slug. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillCategoryUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description The skill with its category. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+            /** @description The category is already set: "The category is set at install and cannot be changed." */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    approveSkillVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill slug. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillTrustApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored trust approval. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillTrustApproval"];
+                };
+            };
+            /** @description Malformed body, or the skill is verified: "This skill is verified; it needs no approval." */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+            /** @description The current revision differs from the one sent: "This skill changed since the page loaded. Review it again." */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -26608,7 +29297,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notifications + unread count. */
+            /** @description Notifications, unread count and the snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26619,6 +29308,34 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    clearNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markAllNotificationsRead: {
@@ -26638,6 +29355,46 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the removal could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markNotificationRead: {
@@ -26660,6 +29417,81 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the read state could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The preferences after the update. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            /** @description The update was rejected and nothing was written. `code` is one of `unknown_notification_kind`, `notification_switch_locked`, `system_wide_kind_global_only` or `unknown_workspace`. `unknown_notification_kind` also answers a kind that is absent from this server's catalogue (the one GET returns), even when the NotificationKind enum lists it. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `preferences_changed` (stale `base_revision`; `current` carries the current preferences) or `preferences_unreadable` (the stored file could not be read and `replace_unreadable` was not true). Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferencesConflict"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
         };
     };
     listWorkspaces: {
@@ -29763,6 +32595,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description The stored request's recipient kind is `program` and the caller is not a signed-in person's browser session ("this action requires a signed-in person"). Decided before the body is read (spec cli-credentials FR-028). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             404: components["responses"]["404NotFound"];
             /** @description The request is not pending (including a duplicate submit); body is its current state. */
             409: {
@@ -30284,20 +33125,35 @@ export type SessionScopeResponse = components["schemas"]["SessionScopeResponse"]
 export type ToolRegistryEntry = components["schemas"]["ToolRegistryEntry"];
 export type AgentToolEntry = components["schemas"]["AgentToolEntry"];
 export type ToolPolicy = components["schemas"]["ToolPolicy"];
-export type GlobalToolPolicies = components["schemas"]["GlobalToolPolicies"];
+export type ModelVisibility = components["schemas"]["ModelVisibility"];
+export type SkillCategory = components["schemas"]["SkillCategory"];
+export type PermissionSettings = components["schemas"]["PermissionSettings"];
+export type PermissionSettingsPatch = components["schemas"]["PermissionSettingsPatch"];
+export type AgentSkillsCfg = components["schemas"]["AgentSkillsCfg"];
+export type AgentSkillEntry = components["schemas"]["AgentSkillEntry"];
+export type AgentSkillPermission = components["schemas"]["AgentSkillPermission"];
+export type SkillInstallReview = components["schemas"]["SkillInstallReview"];
+export type SkillInstallReviewStatus = components["schemas"]["SkillInstallReviewStatus"];
+export type SkillTrustApprovalRequest = components["schemas"]["SkillTrustApprovalRequest"];
+export type SkillTrustApproval = components["schemas"]["SkillTrustApproval"];
+export type SkillCategoryUpdateRequest = components["schemas"]["SkillCategoryUpdateRequest"];
+export type ApprovalAllowDuration = components["schemas"]["ApprovalAllowDuration"];
+export type ToolApprovalApplied = components["schemas"]["ToolApprovalApplied"];
 export type ChannelId = components["schemas"]["ChannelId"];
 export type ChannelIdentity = components["schemas"]["ChannelIdentity"];
 export type ChannelEntry = components["schemas"]["ChannelEntry"];
-export type RetentionConfig = components["schemas"]["RetentionConfig"];
+export type RetentionSettings = components["schemas"]["RetentionSettings"];
+export type RetentionSettingsUpdate = components["schemas"]["RetentionSettingsUpdate"];
 export type RetentionSweepResult = components["schemas"]["RetentionSweepResult"];
 export type SandboxConfig = components["schemas"]["SandboxConfig"];
+export type ConfigView = components["schemas"]["ConfigView"];
+export type ConfigViewGateway = components["schemas"]["ConfigViewGateway"];
 export type SandboxStatus = components["schemas"]["SandboxStatus"];
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditLogToggle = components["schemas"]["AuditLogToggle"];
 export type RateLimitConfig = components["schemas"]["RateLimitConfig"];
 export type ExecProxyStatus = components["schemas"]["ExecProxyStatus"];
-export type SkillTrustResponse = components["schemas"]["SkillTrustResponse"];
 export type PromptGuardResponse = components["schemas"]["PromptGuardResponse"];
 export type PendingRestartEntry = components["schemas"]["PendingRestartEntry"];
 export type GatewayRestartResponse = components["schemas"]["GatewayRestartResponse"];
@@ -30369,15 +33225,12 @@ export type DevicesResponse = components["schemas"]["DevicesResponse"];
 export type StorageStats = components["schemas"]["StorageStats"];
 export type AuditLogToggleRequest = components["schemas"]["AuditLogToggleRequest"];
 export type AuditLogUpdateResponse = components["schemas"]["AuditLogUpdateResponse"];
-export type SkillTrustUpdateRequest = components["schemas"]["SkillTrustUpdateRequest"];
-export type SkillTrustUpdateResponse = components["schemas"]["SkillTrustUpdateResponse"];
 export type PromptGuardUpdateRequest = components["schemas"]["PromptGuardUpdateRequest"];
 export type PromptGuardUpdateResponse = components["schemas"]["PromptGuardUpdateResponse"];
 export type RateLimitsResponse = components["schemas"]["RateLimitsResponse"];
 export type RateLimitsUpdateRequest = components["schemas"]["RateLimitsUpdateRequest"];
 export type RateLimitsUpdateResponse = components["schemas"]["RateLimitsUpdateResponse"];
 export type SessionScopeUpdateResponse = components["schemas"]["SessionScopeUpdateResponse"];
-export type RetentionUpdateResponse = components["schemas"]["RetentionUpdateResponse"];
 export type AgentToolsResponse = components["schemas"]["AgentToolsResponse"];
 export type RunnerTestResponse = components["schemas"]["RunnerTestResponse"];
 export type ChannelEnableRequest = components["schemas"]["ChannelEnableRequest"];
@@ -30393,6 +33246,15 @@ export type ChannelConfigureError = components["schemas"]["ChannelConfigureError
 export type ChannelConfigureResponse = components["schemas"]["ChannelConfigureResponse"];
 export type ChannelRejectedSenders = components["schemas"]["ChannelRejectedSenders"];
 export type ChannelRouting = components["schemas"]["ChannelRouting"];
+export type ChannelProgramsSetting = components["schemas"]["ChannelProgramsSetting"];
+export type ProgramConnection = components["schemas"]["ProgramConnection"];
+export type ProgramCredentialRequest = components["schemas"]["ProgramCredentialRequest"];
+export type ProgramCustomRequest = components["schemas"]["ProgramCustomRequest"];
+export type ProgramEntry = components["schemas"]["ProgramEntry"];
+export type ProgramGit = components["schemas"]["ProgramGit"];
+export type ProgramIdentityCheck = components["schemas"]["ProgramIdentityCheck"];
+export type ProgramList = components["schemas"]["ProgramList"];
+export type ProgramSettingsUpdate = components["schemas"]["ProgramSettingsUpdate"];
 export type ChannelRoutingUpdateRequest = components["schemas"]["ChannelRoutingUpdateRequest"];
 export type ChannelCreateRequest = components["schemas"]["ChannelCreateRequest"];
 export type ChannelCreateResponse = components["schemas"]["ChannelCreateResponse"];
@@ -30436,6 +33298,17 @@ export type PackageExportPlan = components["schemas"]["PackageExportPlan"];
 export type PackageImportPreview = components["schemas"]["PackageImportPreview"];
 export type PackageImportApplyRequest = components["schemas"]["PackageImportApplyRequest"];
 export type PackageImportResult = components["schemas"]["PackageImportResult"];
+export type PackageImportRemovedAgent = components["schemas"]["PackageImportRemovedAgent"];
+export type PackageImportUndoneDetails = components["schemas"]["PackageImportUndoneDetails"];
+export type PackageElementRef = components["schemas"]["PackageElementRef"];
+export type PackageItemRow = components["schemas"]["PackageItemRow"];
+export type PackageCatalog = components["schemas"]["PackageCatalog"];
+export type PackageImportDecision = components["schemas"]["PackageImportDecision"];
+export type PackageImportPlanRequest = components["schemas"]["PackageImportPlanRequest"];
+export type PackageImportUndoResult = components["schemas"]["PackageImportUndoResult"];
+export type PackageImportState = components["schemas"]["PackageImportState"];
+export type PackageImportSummary = components["schemas"]["PackageImportSummary"];
+export type PackageImportList = components["schemas"]["PackageImportList"];
 export type OnboardingStatusResponse = components["schemas"]["OnboardingStatusResponse"];
 export type OperationResult = components["schemas"]["OperationResult"];
 export type ToolApprovalResponse = components["schemas"]["ToolApprovalResponse"];
@@ -30477,7 +33350,6 @@ export type ThirdPartyAgentSettings = components["schemas"]["ThirdPartyAgentSett
 export type ThirdPartyAgentSettingsView = components["schemas"]["ThirdPartyAgentSettingsView"];
 export type CliValidateRequest = components["schemas"]["CliValidateRequest"];
 export type CliValidateResponse = components["schemas"]["CliValidateResponse"];
-export type RetentionUpdateRequest = components["schemas"]["RetentionUpdateRequest"];
 export type McpToolsListResponse = components["schemas"]["McpToolsListResponse"];
 export type McpToolCallRequest = components["schemas"]["McpToolCallRequest"];
 export type McpToolCallResponse = components["schemas"]["McpToolCallResponse"];
@@ -30489,8 +33361,12 @@ export type ScheduleCreate = components["schemas"]["ScheduleCreate"];
 export type ScheduleUpdate = components["schemas"]["ScheduleUpdate"];
 export type ScheduleList = components["schemas"]["ScheduleList"];
 export type ScheduleRunResult = components["schemas"]["ScheduleRunResult"];
-export type Notification = components["schemas"]["Notification"];
 export type NotificationList = components["schemas"]["NotificationList"];
+export type NotificationKind = components["schemas"]["NotificationKind"];
+export type FailureReason = components["schemas"]["FailureReason"];
+export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
+export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
+export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];

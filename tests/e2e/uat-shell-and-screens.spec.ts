@@ -389,14 +389,28 @@ test('UAT-47 (b) the disclosure is plain text in the picker, not a tooltip and n
 
 // ── Screen walk: every screen the plan touches, zero console errors ───────────
 
-const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
+const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp; expectAlso?: RegExp }> = [
   // WU-11 (FR-108): the Agents screen is retired — the walk covers the
   // surviving screens.
-  { name: 'Skills & Tools', path: '/#/skills', expect: /Manage agent capabilities/i },
+  // Skills & Tools #1963 re-aim: the old subtitle "Manage agent capabilities"
+  // is gone. The screen identity marker is the spec-pinned tab label of the
+  // redesigned page (S-45, spec lines 1697-1704: "Skills 53", "External tools
+  // (MCP) 86", "Omnipus tools 114" — the count span is conditional, so only
+  // the fixed words are matched).
+  { name: 'Skills & Tools', path: '/#/skills', expect: /External tools \(MCP\)/i },
   { name: 'Connectors', path: '/#/connectors', expect: /Connect Telegram, Discord, Slack/i },
-  { name: 'Library', path: '/#/library', expect: /items/i },
+  // FR-003 (#2082): the Library opens directly on the active workspace, so
+  // the old `/items/i` marker — a workspace-LIST row ("N items") — is never
+  // shown. CA 19:48Z 17 Dec: require the active workspace's name
+  // ("My Workspace" — the seeded default, tests/e2e/fixtures/selectors.ts,
+  // rendered as the Library's workspace crumb,
+  // src/components/library/LibraryExplorer.tsx) AND this fixture's
+  // empty-state text ("No files in this workspace yet.", LibraryExplorer.tsx
+  // root-listing branch) — not the search box, which would pass even if the
+  // wrong workspace opened. expectAlso is the loop's second text assertion.
+  { name: 'Library', path: '/#/library', expect: /My Workspace/i, expectAlso: /No files in this workspace yet\./i },
   { name: 'Profile', path: '/#/profile', expect: /Your personal preferences/i },
-  { name: 'Settings', path: '/#/settings', expect: /Configure providers, system agents, integrations/i },
+  { name: 'Settings', path: '/#/settings', expect: /^Settings$/ },
 ];
 
 /**
@@ -409,7 +423,9 @@ const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
 const BYPASS_GUARDED = [
   '/api/v1/performance',
   '/api/v1/gateway/god-mode',
-  '/api/v1/security/skill-trust',
+  // The skill-trust read left this list with its endpoint (Skills & Tools C-22
+  // row 6, S-101). Its replacement, GET /api/v1/security/permissions, is served
+  // under authentication only, so a 503 from it is a failure, not an allowance.
   '/api/v1/providers/default-model',
   '/api/v1/config/pending-restart',
 ];
@@ -433,7 +449,18 @@ for (const screen of SCREENS) {
     // the default workspace's Chat tab.
     await ensureSession(page, `${BASE_URL}${screen.path}`);
     await expectOnPath(page, screen.path.replace(/^\/#/, ''));
-    await expect(page.getByText(screen.expect).first()).toBeVisible({ timeout: 20_000 });
+    if (screen.name === 'Settings') {
+      // FR-001: the old subtitle is gone. Require the real page title AND
+      // selected section content, not a coincidental Settings menu label.
+      await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 2 })).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
+      await expect(page.locator('#settings-content').getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible();
+    } else {
+      await expect(page.getByText(screen.expect).first()).toBeVisible({ timeout: 20_000 });
+      if (screen.expectAlso) {
+        await expect(page.getByText(screen.expectAlso).first()).toBeVisible({ timeout: 20_000 });
+      }
+    }
     // Settle: these screens fire their data fetches after first paint, so an
     // assertion that returns the moment the heading appears tears the page down
     // before a failing request can reach the console.

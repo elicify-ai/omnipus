@@ -35,6 +35,14 @@ func acceptedPolicyName(name string, known map[string]struct{}) bool {
 // stored on the agent, so stale entries can be removed (r17 FR-132, D-10).
 // current is never mutated, including on refusal.
 func ApplyToolPolicyChanges(current map[string]config.ToolPolicy, patch ToolPolicyChanges, known map[string]struct{}) (map[string]config.ToolPolicy, error) {
+	// Skill has no per-agent value (Skills & Tools C-21 row): set allow is
+	// accepted and not stored, set ask or deny is refused. A stored value
+	// (unrecognised, so read as deny, C-3) leaves when Skill is set to allow
+	// or removed.
+	if v, ok := patch.Set[config.SkillToolName]; ok && v != config.ToolPolicyAllow {
+		return nil, &FieldError{Code: InvalidInput, Fields: []string{"tool_policy_changes.set"},
+			Reason: config.AgentSkillToolRefusal, Message: config.AgentSkillToolRefusal}
+	}
 	seenRemove := make(map[string]struct{}, len(patch.Remove))
 	for _, name := range patch.Remove {
 		if _, exists := seenRemove[name]; exists {
@@ -61,6 +69,10 @@ func ApplyToolPolicyChanges(current map[string]config.ToolPolicy, patch ToolPoli
 		out[name] = policy
 	}
 	for name, policy := range patch.Set {
+		if name == config.SkillToolName {
+			delete(out, name)
+			continue
+		}
 		out[name] = policy
 	}
 	for _, name := range patch.Remove {
@@ -70,7 +82,14 @@ func ApplyToolPolicyChanges(current map[string]config.ToolPolicy, patch ToolPoli
 }
 
 func SelectOverrides(complete map[string]config.ToolPolicy, overrideNames []string, ceiling map[string]config.ToolPolicy) (map[string]config.ToolPolicy, error) {
+	if v, ok := complete[config.SkillToolName]; ok && v != config.ToolPolicyAllow {
+		return nil, &FieldError{Code: InvalidInput, Fields: []string{"config.builtin.policies"},
+			Reason: config.AgentSkillToolRefusal, Message: config.AgentSkillToolRefusal}
+	}
 	for name, global := range ceiling {
+		if name == config.SkillToolName {
+			continue // may be left out; never stored (C-21 row)
+		}
 		value, ok := complete[name]
 		if !ok || !validPolicy(value) {
 			return nil, &FieldError{Code: InvalidInput, Fields: []string{"config.builtin.policies"}, Reason: "missing or invalid tool: " + name}
@@ -88,6 +107,9 @@ func SelectOverrides(complete map[string]config.ToolPolicy, overrideNames []stri
 	overrides := make(map[string]config.ToolPolicy, len(overrideNames))
 	selected := make(map[string]struct{}, len(overrideNames))
 	for _, name := range overrideNames {
+		if name == config.SkillToolName {
+			continue // accepted and not stored, whatever override_names says
+		}
 		if _, duplicate := selected[name]; duplicate {
 			return nil, &FieldError{Code: InvalidInput, Fields: []string{"override_names"}, Reason: "duplicate override: " + name}
 		}
@@ -100,7 +122,7 @@ func SelectOverrides(complete map[string]config.ToolPolicy, overrideNames []stri
 		overrides[name] = value
 	}
 	for name, global := range ceiling {
-		if _, explicit := selected[name]; explicit {
+		if _, explicit := selected[name]; explicit || name == config.SkillToolName {
 			continue
 		}
 		if complete[name] != global {

@@ -36,10 +36,13 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -48,6 +51,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // emitPreflightEscalation writes the FR-032(b)/FR-046 shell.preflight_
@@ -141,17 +145,15 @@ type ShellModeResolver interface {
 // calls this interface only once that check has missed, purely to reach the
 // interactive dialog machinery pkg/tools has no other way to invoke.
 //
-// recordGrant (review finding #5, MEDIUM, 2026-09-23 security fix lane) is
-// true only when approved is true AND the human's wire action was literally
-// "allow" (D4's three-button dialog), never "allow_once". The D7/D8
-// pre-flight escalation call sites (enforceFSPreflight/
-// enforceNetworkPreflight) gate their own RecordPathGrant/RecordNetworkGrant
-// calls on this value — before it existed, both wire actions resolved
-// through the identical approved==true outcome and these call sites
-// recorded a persistent session grant on ANY approval, "Allow once"
-// included.
+// allowFor (Skills & Tools C-26) is the time the person chose with "Allow
+// for …" on the card; zero for "Approve once" and for every refusal. The
+// D7/D8 pre-flight escalation call sites (enforceFSPreflight/
+// enforceNetworkPreflight) record their narrow allowance (one path with its
+// access, the named addresses) for the agent for exactly that long, and
+// record nothing for "Approve once" (review finding #5: an approval for one
+// call never leaves a standing allowance behind).
 type ShellApprovalRequester interface {
-	RequestShellApproval(ctx context.Context, sessionID, agentID, toolName, toolCallID, turnID string, args map[string]any) (approved bool, denialReason string, recordGrant bool)
+	RequestShellApproval(ctx context.Context, sessionID, agentID, toolName, toolCallID, turnID string, args map[string]any) (approved bool, denialReason string, allowFor time.Duration)
 }
 
 // shellPermissionResult is enforceShellPermissionMode's output: the mode
@@ -463,13 +465,13 @@ func shellDenialResult(ctx context.Context, reason, message string) *ToolResult 
 // can render it as a real list rather than parsing prose (founder decision
 // B, point 1: "puts them on the approval card: args note + field"). Always
 // nil for the D7 (filesystem) call sites — hosts is a network-only concept.
-func (t *ExecTool) requestPreflightApproval(ctx context.Context, sessionID, agentID, toolCallID, command, kind, note string, hosts []string) (approved bool, reason string, recordGrant bool) {
+func (t *ExecTool) requestPreflightApproval(ctx context.Context, sessionID, agentID, toolCallID, command, kind, note string, hosts []string) (approved bool, reason string, allowFor time.Duration) {
 	if ToolAutoDenyAsk(ctx) {
 		// Finding #7: see headlessShellDenyReason's doc comment.
-		return false, unattendedShellDenyReason(ctx), false
+		return false, unattendedShellDenyReason(ctx), 0
 	}
 	if t.approvalRequester == nil {
-		return false, "no_approver_configured", false
+		return false, "no_approver_configured", 0
 	}
 	args := map[string]any{
 		"command":     command,
@@ -583,23 +585,23 @@ func (t *ExecTool) enforceFSPreflight(ctx context.Context, command, sessionID, a
 		}
 		t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightFilesystem,
 			verdict.PolicyRule, fmt.Sprintf("%s access to %s", accessLabel(op.Access), resolved))
-		approved, reason, recordGrant := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "fs_preflight",
+		approved, reason, allowFor := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "fs_preflight",
 			fmt.Sprintf("%s needs %s access the sandbox does not currently grant: %s", resolved, accessLabel(op.Access), verdict.PolicyRule), nil)
-		// willRecordGrant now reflects the human's ACTUAL choice (review
-		// finding #5): "Allow once" (recordGrant=false) widens the policy
-		// for THIS call only — the PathGrant below is still applied to the
+		// willRecordGrant reflects the person's actual choice (review
+		// finding #5): "Approve once" (allowFor=0) widens the policy for
+		// THIS call only — the PathGrant below is still applied to the
 		// in-flight `policy` value (so later {path,op} pairs in the SAME
-		// command see it), but is never persisted into approvalGrants, so
-		// the next command in the session re-prompts. "Allow"
-		// (recordGrant=true) persists it via RecordPathGrant, which itself
-		// emits the FR-032(c) shell.grant_recorded event.
-		t.emitApprovalDecision(ctx, sessionID, agentID, command, "fs_preflight", approved, reason, recordGrant)
+		// command see it), but is never stored in approvalGrants, so the
+		// next command re-prompts. "Allow for …" (C-26) stores it for the
+		// agent until the chosen time ends, via RecordPathGrantFor, which
+		// itself emits the FR-032(c) shell.grant_recorded event.
+		t.emitApprovalDecision(ctx, sessionID, agentID, command, "fs_preflight", approved, reason, allowFor > 0)
 		if !approved {
 			return nil, shellDenialResult(ctx, reason, preflightDenialMessage("filesystem", reason))
 		}
 		grant := fspolicy.PathGrant{Path: resolved, Access: op.Access}
-		if recordGrant {
-			t.approvalGrants.RecordPathGrant(sessionID, agentID, grant)
+		if allowFor > 0 {
+			t.approvalGrants.RecordPathGrantFor(agentID, grant, allowFor)
 		}
 		policy.PathGrants = append(policy.PathGrants, grant)
 	}
@@ -641,6 +643,7 @@ const onceEgressTokenPrefix = "once-"
 // failure — the caller treats that as "grant nothing", same fail-closed
 // posture as every token-minting path in this file.
 func newOnceEgressToken() string {
+	testseam.EgressTokenMinted(testseam.EgressTokenOnce) // no-op outside the s1seams test build
 	buf := make([]byte, 16)
 	if _, err := cryptorand.Read(buf); err != nil {
 		return ""
@@ -680,45 +683,113 @@ func (t *ExecTool) grantEgressHosts(sessionID, agentID string, hosts []string, s
 // unless the session already holds the D8 network grant AND (D-13 fix) every
 // host the command names is already approved for this session (FR-044).
 // Returns whether the session's per-turn kernel policy should render
-// DefaultConnectPorts (true) or stay empty (false) — the caller
-// (turnKernelPolicy) applies this via applyAutoNetworkPosture — and the D-13
+// DefaultConnectPorts plus the egress proxy's port (true) or stay empty
+// (false) — the caller (turnKernelPolicy) passes this through turnNetwork to
+// sandbox.KernelPolicyForTurnWithNetwork — and the D-13
 // egress-proxy token (see grantEgressHosts) this call's child should present,
 // "" when there is none to present.
+//
+// Connected programs (FR-015): a segment whose visible program word belongs
+// to an eligible switched-on entry is a known-host need. The union of those
+// entries' sites is granted for this run without a prompt; only the other
+// segments are classified as today (deny rules ran before this, FR-015).
 func (t *ExecTool) enforceNetworkPreflight(ctx context.Context, command, sessionID, agentID, toolCallID string) (granted bool, egressToken string, result *ToolResult) {
+	sites, residual := programSiteSplit(turnProgramsFrom(ctx), command)
+	granted, egressToken, result = t.networkPreflightFor(ctx, residual, command, sessionID, agentID, toolCallID)
+	if result != nil || len(sites) == 0 {
+		return granted, egressToken, result
+	}
+	return true, t.grantProgramSites(egressToken, sites, sessionID, agentID), nil
+}
+
+// grantProgramSites adds the program sites to this run's egress token. A
+// single-use token gets them directly; a session-scoped one is never widened
+// (the grant is for this run only), so a fresh single-use token carries the
+// session's approved hosts plus the sites.
+func (t *ExecTool) grantProgramSites(token string, sites []string, sessionID, agentID string) string {
+	if t.proxy == nil {
+		return token
+	}
+	if strings.HasPrefix(token, onceEgressTokenPrefix) {
+		t.proxy.GrantRunHosts(token, sites)
+		return token
+	}
+	once := newOnceEgressToken()
+	hosts := append([]string(nil), sites...)
+	if token != "" {
+		hosts = append(hosts, t.approvalGrants.NetworkHostsFor(sessionID, agentID)...)
+	}
+	t.proxy.GrantRunHosts(once, hosts)
+	return once
+}
+
+// networkNeed is the evaluate half of the D8 network pre-flight: the
+// verdict over the classified text and whether a running allowance existed
+// when it was read. networkPreflightFor and the P8 combined blind card
+// (enforceBlindPreflight) both decide from it, so the timed-grant code below
+// exists once.
+type networkNeed struct {
+	verdict  NetworkPreflightVerdict
+	hasGrant bool
+}
+
+// evaluateNetworkNeed reads the agent's running network allowances and
+// evaluates classify against them. It records and asks nothing.
+func (t *ExecTool) evaluateNetworkNeed(classify, sessionID, agentID string) networkNeed {
 	hasGrant := t.approvalGrants.HasNetworkGrant(sessionID, agentID)
 	approvedHosts := t.approvalGrants.NetworkHostsFor(sessionID, agentID)
-	verdict := EvaluateNetworkPreflight(command, hasGrant, approvedHosts)
+	return networkNeed{verdict: EvaluateNetworkPreflight(classify, hasGrant, approvedHosts), hasGrant: hasGrant}
+}
+
+// coveredNetwork is the posture of a need that does not escalate. Re-push
+// (idempotent) rather than assume a prior call already registered this
+// session's hosts with the proxy — cheap, and correct even if the proxy
+// process were ever replaced mid-session. A command whose named addresses
+// all hold a running allowance runs with the network posture those
+// addresses were approved with.
+func (t *ExecTool) coveredNetwork(need networkNeed, sessionID, agentID string) (bool, string) {
+	widened := need.hasGrant || (need.verdict.Flagged && len(need.verdict.Hosts) > 0)
+	return widened, t.grantEgressHosts(sessionID, agentID, need.verdict.Hosts, true)
+}
+
+// grantApprovedNetwork is the grant half of an APPROVED network escalation.
+// "Approve once" (allowFor=0) widens THIS command's network posture without
+// storing an allowance (single-use proxy token); "Allow for …" (C-26) stores
+// the named addresses (or, none named, the usual ports to any address) for
+// the agent until the chosen time ends via RecordNetworkGrantFor — in memory
+// only, never written to the global config (D-13, founder decision B,
+// point 2), and never the no-expiry RecordNetworkGrantWithHosts.
+func (t *ExecTool) grantApprovedNetwork(sessionID, agentID string, hosts []string, allowFor time.Duration) (bool, string) {
+	recordGrant := allowFor > 0
+	if recordGrant {
+		t.approvalGrants.RecordNetworkGrantFor(agentID, hosts, allowFor)
+	}
+	return true, t.grantEgressHosts(sessionID, agentID, hosts, recordGrant)
+}
+
+// networkPreflightFor is the D8 orchestration over classify (the command, or
+// its segments that name no connected program); command is what the approval
+// and audit show.
+func (t *ExecTool) networkPreflightFor(ctx context.Context, classify, command, sessionID, agentID, toolCallID string) (granted bool, egressToken string, result *ToolResult) {
+	need := t.evaluateNetworkNeed(classify, sessionID, agentID)
+	verdict := need.verdict
 	if !verdict.NeedsEscalation() {
-		// Re-push (idempotent) rather than assume a prior call already
-		// registered this session's hosts with the proxy — cheap, and
-		// correct even if the proxy process were ever replaced mid-session.
-		return hasGrant, t.grantEgressHosts(sessionID, agentID, verdict.Hosts, true), nil
+		granted, egressToken = t.coveredNetwork(need, sessionID, agentID)
+		return granted, egressToken, nil
 	}
 	t.emitPreflightEscalation(ctx, sessionID, agentID, command, audit.ShellPreflightNetwork,
 		verdict.PolicyRule, networkEscalationNote(verdict.Hosts))
-	approved, reason, recordGrant := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "network_preflight",
+	approved, reason, allowFor := t.requestPreflightApproval(ctx, sessionID, agentID, toolCallID, command, "network_preflight",
 		networkEscalationNote(verdict.Hosts), verdict.Hosts)
-	// willRecordGrant now reflects the human's actual choice (review
-	// finding #5): "Allow once" widens THIS command's network posture
-	// (the true return below) without persisting a session-wide grant;
-	// "Allow" persists it via RecordNetworkGrantWithHosts, which itself
-	// emits exactly ONE FR-032(c) shell.grant_recorded event for this one
-	// approval — not the two rows calling RecordNetworkGrant and
-	// RecordNetworkHosts separately used to emit (D-13 security-review
-	// fix, 2026-09-24).
-	t.emitApprovalDecision(ctx, sessionID, agentID, command, "network_preflight", approved, reason, recordGrant)
+	// willRecordGrant reflects the person's actual choice (review finding
+	// #5); RecordNetworkGrantFor itself emits exactly ONE FR-032(c)
+	// shell.grant_recorded event for this one approval (D-13).
+	t.emitApprovalDecision(ctx, sessionID, agentID, command, "network_preflight", approved, reason, allowFor > 0)
 	if !approved {
 		return false, "", shellDenialResult(ctx, reason, preflightDenialMessage("network", reason))
 	}
-	if recordGrant {
-		// D-13 fix: "Always Allow adds them for this chat session only,
-		// never written to the global config" (founder decision B, point
-		// 2) — ApprovalGrantStore is in-memory-only, cleared on session
-		// close (ClearSession), same lifetime as every other ADR-092
-		// session grant.
-		t.approvalGrants.RecordNetworkGrantWithHosts(sessionID, agentID, verdict.Hosts)
-	}
-	return true, t.grantEgressHosts(sessionID, agentID, verdict.Hosts, recordGrant), nil
+	granted, egressToken = t.grantApprovedNetwork(sessionID, agentID, verdict.Hosts, allowFor)
+	return granted, egressToken, nil
 }
 
 // enforceShellPermissionMode is ADR-092's entry point, called once per
@@ -857,6 +928,11 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 		}
 	}
 
+	// P8 §5 (Q3=A): an unreadable command asks ONE card for both blind
+	// checks, as the last app-level gate.
+	if _, ok := ClassifyPathOperations(command); !ok {
+		return t.enforceBlindPreflight(ctx, command, result)
+	}
 	pathGrants, fsErr := t.enforceFSPreflight(ctx, command, sessionID, agentID, toolCallID)
 	if fsErr != nil {
 		return nil, fsErr
@@ -872,45 +948,49 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 	return result, nil
 }
 
-// applyAutoNetworkPosture implements ADR-092 D8/FR-042 for bash's own
-// per-turn kernel policy: under Auto mode, outbound network is denied by
-// default and widens to exactly DefaultConnectPorts once the session holds
-// the D8 network grant.
+// turnNetwork is this bash call's per-call network input to the kernel
+// policy (ADR-092 D8/FR-042, corrected 2026-11-29 for #1044): the call's
+// mode and D8 grant, and the port of the egress proxy this tool owns —
+// read from the RUNNING proxy's listener address, never from gateway.port
+// or the config, because the proxy listens on a kernel-chosen loopback
+// port. The child's http_proxy/https_proxy point at exactly that port
+// (sandbox.ResolveLimits → Limits.EgressProxyAddr), so without it a granted
+// Auto call or an Ask call could not reach the proxy it is told to use.
 //
-// This mutates the ALREADY-RENDERED *sandbox.SandboxPolicy returned by
-// sandbox.KernelPolicyForTurn as a post-processing step, rather than
-// threading NetworkAutoDeny/NetworkGranted through sandbox.TurnPolicyInput
-// (which carries exactly those two fields, per lane L3's own work) —
-// TurnPolicyInput is boot-registered ONCE via sandbox.RegisterTurnPolicyBase
-// and sandbox.KernelPolicyForTurn(authored) exposes no per-call override of
-// it, so there is no seam in pkg/sandbox's PUBLISHED API for a per-turn,
-// per-mode decision to reach that struct without pkg/sandbox itself growing
-// a new parameter (out of this lane's scope — pkg/sandbox/** is lane L3's).
-// Mutating the returned, already-per-call policy value achieves the
-// byte-identical rendering DeriveKernelPolicy's own NetworkAutoDeny branch
-// would have produced (see derive_from_fspolicy.go's own doc comment):
-// BindPortRules always nil, ConnectPortRules either nil or exactly
-// sandbox.DefaultConnectPorts. handledAccessNet is installed unconditionally
-// on Linux ABI v4+ once the backend is constructed at boot
-// (sandbox_linux.go::computeRights — gated on ABI version alone, never on
-// whether a given call's ruleset carries any port rule), so an empty
-// ConnectPortRules here is a true kernel-enforced deny-all for this child's
-// connect(2), not "no restriction" — the same guarantee lane L3's own D8
-// doc comments make for the boot-registered path.
-func applyAutoNetworkPosture(policy *sandbox.SandboxPolicy, networkGranted bool) {
-	if policy == nil {
-		return
+// A proxy whose address does not parse to a non-zero port is an error, not
+// "no proxy": silently rendering without it would recreate the unreachable
+// proxy this exists to fix. The caller fails the call closed.
+func (t *ExecTool) turnNetwork(perm *shellPermissionResult) (sandbox.TurnNetwork, error) {
+	port, err := egressProxyListenerPort(t.proxy)
+	if err != nil {
+		return sandbox.TurnNetwork{}, err
 	}
-	policy.BindPortRules = nil
-	if !networkGranted {
-		policy.ConnectPortRules = nil
-		return
+	auto := perm.mode == ShellModeAuto
+	return sandbox.TurnNetwork{
+		AutoDeny:        auto,
+		Granted:         auto && perm.networkGranted,
+		EgressProxyPort: port,
+	}, nil
+}
+
+// egressProxyListenerPort returns the port of proxy's actual listener, or 0
+// for a nil proxy (no proxy in force).
+func egressProxyListenerPort(proxy *sandbox.EgressProxy) (uint16, error) {
+	if proxy == nil {
+		return 0, nil
 	}
-	rules := make([]sandbox.NetPortRule, 0, len(sandbox.DefaultConnectPorts))
-	for _, p := range sandbox.DefaultConnectPorts {
-		rules = append(rules, sandbox.NetPortRule{Port: p})
+	_, portText, err := net.SplitHostPort(proxy.Addr())
+	if err != nil {
+		return 0, fmt.Errorf("egress proxy listener address %q: %w", proxy.Addr(), err)
 	}
-	policy.ConnectPortRules = rules
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("egress proxy listener address %q: port: %w", proxy.Addr(), err)
+	}
+	if port == 0 {
+		return 0, fmt.Errorf("egress proxy listener address %q has port 0, not a bound listener", proxy.Addr())
+	}
+	return uint16(port), nil
 }
 
 // bashPrefixMatchInputs resolves a bash tool call's args (as passed to

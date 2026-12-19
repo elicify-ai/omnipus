@@ -40,7 +40,16 @@ export const INITIAL_GZIP_BUDGET_BYTES = 25 * 1024
 // 25 KiB initial-gzip ceiling are unchanged. The CI baseline revision lives in
 // .github/workflows/pr.yml; the local verified baseline is
 // docs/internal/design/evidence/design-system-production-baseline-verified.json.
-export const TOTAL_RAW_BUDGET_BYTES = 2097152
+// Raise (2026-12-05): 2 MiB to 3 MiB (3,145,728) by the Project Manager and the
+// Chief Architect under the founder's night delegation of 2026-12-05 17:37Z; the
+// founder may reverse it. Measured on CI run 47535109328 (head d932a6838): total
+// raw growth +2,490,017 bytes against the 3e2dc1ace baseline, first-load gzip
+// +6,361 bytes. About 2.02 MB of the growth is the Office preview viewers (pptx
+// +1,344,849, xlsxPrepare +494,495 and +8,209 CSS, docx +172,281; #2054), loaded
+// only when a file is opened. The baseline, the provenance checks and the 25 KiB
+// first-load gzip ceiling stay unchanged. Decision:
+// omnipus-coordination decisions/2026-12-05-ca-pm-design-system-budget-3mib.md
+export const TOTAL_RAW_BUDGET_BYTES = 3145728
 
 export function compareProductionBundles(baseline, candidate, provenance = null) {
   const initialGzipDelta = candidate.initial.gzipBytes - baseline.initial.gzipBytes

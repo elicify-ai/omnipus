@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,7 +111,7 @@ func newIssue1277WireMCP(t *testing.T, state string) (*issue1277Fixture, *restAP
 		"qa1277-wire-bad":  {Enabled: true, Type: "http", URL: remote.URL + "/bad", EnvRefs: map[string]string{"TOKEN": issue1277WireBadMCPRef}},
 		"qa1277-wire-good": {Enabled: true, Type: "http", URL: remote.URL + "/good", EnvRefs: map[string]string{"TOKEN": issue1277WireGoodMCPRef}},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api := f.startAPI(t, cfg, bundle)
 	api.mcpRegistry = tools.NewMCPRegistry()

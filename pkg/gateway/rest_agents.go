@@ -666,6 +666,10 @@ func applyAgentOverrides(ag *gen.Agent, defaults *config.AgentDefaults, ac *conf
 	// agent's actual effective value.
 	memEnabled := ac.MemoryEnabledEffective()
 	ag.MemoryEnabled = &memEnabled
+	// programs (connected-programs FR-007): always present, [] for an agent
+	// with every program off.
+	programsOn := append([]string{}, ac.Programs...)
+	ag.Programs = &programsOn
 	// voice: echo the persisted persona identifier. Previously decoded and
 	// counted as changed on PUT but never written or read back.
 	if v := strings.TrimSpace(ac.Voice); v != "" {
@@ -789,6 +793,7 @@ func (a *restAPI) listAgents(w http.ResponseWriter) {
 		// ADR-066 D2/D9: the persisted rung-1 override plus the three derived
 		// read-only window fields the Advanced panel renders.
 		applyAgentContextWindow(&ag, cfg, &ac)
+		a.applyAgentFullSkillsTokens(&ag, ac.ID)
 		ag.Model = &model
 		setAgentModelProvider(&ag, ac.Model)
 		ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
@@ -856,6 +861,7 @@ func (a *restAPI) getAgent(w http.ResponseWriter, id string) {
 			applyAgentOverrides(&ag, &cfg.Agents.Defaults, &ac)
 			// ADR-066 D2/D9 — see listAgents.
 			applyAgentContextWindow(&ag, cfg, &ac)
+			a.applyAgentFullSkillsTokens(&ag, ac.ID)
 			ag.Model = &model
 			setAgentModelProvider(&ag, ac.Model)
 			ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
@@ -1230,6 +1236,14 @@ func (a *restAPI) deleteCascadeStore() systools.AgentSessionStore {
 	return nil
 }
 
+// The activation messages of an agent deleted from storage whose runtime
+// reload failed or was not confirmed: the normal delete's answer, and the
+// undo's reload_failed warning (CA ruling 225: the same plain text).
+const (
+	agentDeleteActivationFailedMessage      = "agent was deleted from storage but runtime activation failed; retry reload before treating it as inactive"
+	agentDeleteActivationUnconfirmedMessage = "agent was deleted from storage but runtime activation was not confirmed"
+)
+
 func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string) {
 	cfg := a.agentLoop.GetConfig()
 	var found *config.AgentConfig
@@ -1382,6 +1396,9 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 		writeConfigurationMutationFailure(w, deletion)
 		return
 	}
+	// C-26: a deleted agent's timed allowances end with it, and its live
+	// egress tokens are revoked.
+	a.agentLoop.EndAgentAllowances(id)
 	// Tell the roster regression guard this shrink was INTENTIONAL before the
 	// reload below re-reads the store. Deleting the last agent legitimately
 	// empties the roster, which is otherwise indistinguishable from the store
@@ -1398,12 +1415,12 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	if confirmed, err := a.triggerReloadAndWaitOutcome(); err != nil {
 		logsafeError("rest: deleteAgent: reload failed", "agent_id", id, "error", err)
 		activation = agentstore.ActivationFailed
-		activationMessage = "agent was deleted from storage but runtime activation failed; retry reload before treating it as inactive"
+		activationMessage = agentDeleteActivationFailedMessage
 	} else if !confirmed {
 		logsafeWarn("rest: deleteAgent: reload did not confirm within the poll window; "+
 			"deleted agent may still be resolvable in the runtime registry", "agent_id", id)
 		activation = agentstore.ActivationFailed
-		activationMessage = "agent was deleted from storage but runtime activation was not confirmed"
+		activationMessage = agentDeleteActivationUnconfirmedMessage
 	}
 	// w5-integration (US-5.5/B-20): cascade every deleted pair's private
 	// Mail state — epoch advance, grant revocation, cache subtree + watcher

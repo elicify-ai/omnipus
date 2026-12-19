@@ -1,19 +1,32 @@
 // ImportResultStep — the import's result (spec "Import · Result"): the
 // summary at once, the server's warnings and secrets to enter again, Open
-// Team and Import another. The chat action needs the new agent's type, so it
+// Team and Import another. Several agents (B2A-21, added form): "<N> agents
+// were added to <workspace>." with every final name and the one-after-another
+// notice; the chat action is offered for a one-agent import only, several
+// agents are opened from the Team. The chat action needs the new agent's type, so it
 // is looked up once (a plain effect, never retried): a Main agent gets "Open
 // chat"; a failed lookup keeps the result and points to the Team instead.
 // While the agent is still starting (activation pending) the activation
-// message is shown and there is no lookup and no chat action.
+// message is shown and there is no lookup and no chat action. The undone
+// forms (ImportUndoneResult) name every agent the undo removed.
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { fetchAgent, invalidateAfterAgentCreate } from '@/lib/api'
-import type { PackageImportResult } from '@/lib/api/packages'
+import {
+  packageErrorText,
+  PACKAGE_TEXT,
+  type PackageImportRemovedAgent,
+  type PackageImportResult,
+  type PackageImportUndoResult,
+} from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { Spinner } from '@/components/ui/spinner'
 import { StepHeading } from './shared'
-import { MessageList, SecretList } from './ImportPreviewStep'
+import { MessageList, SecretList, SeveralAgentsNotice } from './ImportPreviewStep'
+import { ItemRows } from './ItemRows'
+import { toItemMessages, toItemRows } from './itemRowsAdapter'
+import { undoOutcomeText, undoUntilText, ITEM_ROWS_TEXT } from './itemRowsText'
 
 interface ImportResultStepProps {
   result: PackageImportResult
@@ -21,13 +34,26 @@ interface ImportResultStepProps {
   onOpenTeam: () => void
   onImportAnother: () => void
   onOpenChat: (agentId: string) => void
+  /** Starts "Undo this import" (one plain confirm, no password: CA ruling 55). */
+  onUndo?: () => void
 }
 
 type Lookup = 'loading' | 'main' | 'other' | 'failed'
 
-export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAnother, onOpenChat }: ImportResultStepProps) {
+/** Undo is offered while undo_until has not passed (B8R-22, Q139). */
+function undoOffered(undoUntil: string | undefined): undoUntil is string {
+  if (!undoUntil) return false
+  const until = Date.parse(undoUntil)
+  return !Number.isNaN(until) && until > Date.now()
+}
+
+export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAnother, onOpenChat, onUndo }: ImportResultStepProps) {
   const queryClient = useQueryClient()
-  const created = result.created[0]
+  // Every kind is in items (base 2.2); an answer without them keeps the landed form.
+  const items = result.items && result.items.length > 0 ? result.items : undefined
+  const several = result.created.length > 1
+  // The chat action and its lookup belong to a one-agent import only.
+  const created = several ? undefined : result.created[0]
   const active = result.activation === 'active'
   const [lookup, setLookup] = useState<Lookup>('loading')
 
@@ -60,29 +86,166 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Result</StepHeading>
       {created && (
-        <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
+        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
           {`${created.name} was added to ${workspaceName}.`}
         </p>
+      )}
+      {several && (
+        <>
+          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+            {`${result.created.length} agents were added to ${workspaceName}.`}
+          </p>
+          <ul className="flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+            {result.created.map((row) => (
+              <li key={row.new_id}>{row.name}</li>
+            ))}
+          </ul>
+          <SeveralAgentsNotice count={result.created.length} />
+        </>
       )}
       {result.activation_message && (
         <Callout variant="info">
           <CalloutDescription>{result.activation_message}</CalloutDescription>
         </Callout>
       )}
-      {result.warnings.length > 0 && <MessageList rows={result.warnings} />}
+      {items ? (
+        <ItemRows status="ready" tense="done" rows={toItemRows(items, 'done')} warnings={toItemMessages(result.warnings)} />
+      ) : (
+        result.warnings.length > 0 && <MessageList rows={result.warnings} />
+      )}
       <SecretList secrets={result.needs_secrets} />
+      {onUndo && undoOffered(result.undo_until) && (
+        <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-3)]">
+          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+            {undoUntilText(result.undo_until)}
+          </p>
+          <Button variant="outline" onClick={onUndo}>
+            Undo this import
+          </Button>
+        </div>
+      )}
       {active && lookup === 'failed' && (
         <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Open it from the Team.</p>
       )}
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-        <Button variant="outline" onClick={onOpenTeam}>
-          Open Team
-        </Button>
-        {active && lookup === 'loading' && <Spinner label="Checking the new agent" />}
+        {/* Open Team opens the workspace of the first created (added) agent. A
+            skill-only import, or one that only replaced or merged agents, has no
+            created row (replaced rows carry target_id, no workspace_id), so the
+            button could not work and is hidden (CA ruling 230). */}
+        {result.created[0]?.workspace_id && (
+          <Button variant="outline" onClick={onOpenTeam}>
+            Open Team
+          </Button>
+        )}
+        {active && newId && lookup === 'loading' && <Spinner label="Checking the new agent" />}
         {active && lookup === 'main' && newId && <Button onClick={() => onOpenChat(newId)}>Open chat</Button>}
         <Button variant="outline" onClick={onImportAnother}>
           Import another
         </Button>
+      </div>
+    </section>
+  )
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/**
+ * True when the undo removed work made with an agent: a chat deleted, a task
+ * assignment removed or a delegation line removed. Its place in a workspace
+ * team (the import itself adds it) and chats kept because shared are not work
+ * removed, so they alone keep the plain undone lead.
+ */
+function removedWork(row: PackageImportRemovedAgent): boolean {
+  return row.sessions_deleted > 0 || row.tasks_unassigned > 0 || row.delegation_lines_removed > 0
+}
+
+/** What the cascade removed and kept for one agent; parts with a zero count are left out. */
+export function removedWorkText(row: PackageImportRemovedAgent): string {
+  const removed: string[] = []
+  if (row.sessions_deleted > 0) removed.push(plural(row.sessions_deleted, 'chat', 'chats'))
+  if (row.tasks_unassigned > 0) {
+    removed.push(`${plural(row.tasks_unassigned, 'task assignment', 'task assignments')} (the tasks are kept)`)
+  }
+  if (row.delegation_lines_removed > 0) {
+    removed.push(plural(row.delegation_lines_removed, 'delegation line', 'delegation lines'))
+  }
+  if (row.workspaces_updated > 0) {
+    removed.push(`its place in ${plural(row.workspaces_updated, 'workspace team', 'workspace teams')}`)
+  }
+  const parts: string[] = []
+  if (removed.length > 0) parts.push(`Removed: ${removed.join(', ')}.`)
+  if (row.sessions_kept_shared > 0) {
+    parts.push(`Kept: ${plural(row.sessions_kept_shared, 'chat', 'chats')} shared with other agents.`)
+  }
+  return parts.join(' ')
+}
+
+interface ImportUndoneResultProps {
+  /** The agents the undo removed (details.removed_with_work), in the answer's order. */
+  removed: PackageImportRemovedAgent[]
+  onStartOver: () => void
+}
+
+/**
+ * The Result step's undone forms (B2A-21): "undone" and "undone with work
+ * removed". Each removed agent is named; an agent removed with its work
+ * carries its own cascade counts.
+ */
+export function ImportUndoneResult({ removed, onStartOver }: ImportUndoneResultProps) {
+  const withWork = removed.some(removedWork)
+  return (
+    <section className="flex flex-col gap-[var(--space-3)]">
+      <StepHeading>Result</StepHeading>
+      <Callout variant="error">
+        <CalloutDescription>{withWork ? PACKAGE_TEXT.undoneWithWork : packageErrorText.import_rolled_back}</CalloutDescription>
+      </Callout>
+      {removed.length > 0 && (
+        <ul className="flex list-disc flex-col gap-[var(--space-2)] pl-[var(--space-4)]">
+          {removed.map((row) => {
+            const detail = removedWorkText(row)
+            return (
+              <li key={row.new_id} className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+                <span className="font-semibold">{row.name}</span>
+                {detail && (
+                  <span className="block text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{detail}</span>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button onClick={onStartOver}>Start over</Button>
+      </div>
+    </section>
+  )
+}
+
+interface ImportUndoOutcomeProps {
+  result: PackageImportUndoResult
+  onStartOver: () => void
+}
+
+/**
+ * The outcome of "Undo this import" (B8R-27): what was put back, every kept
+ * item named (never hidden), and the removed and restored rows. Focus goes to
+ * the heading.
+ */
+export function ImportUndoOutcome({ result, onStartOver }: ImportUndoOutcomeProps) {
+  const kept = result.kept_items.map((item) => item.name)
+  return (
+    <section className="flex flex-col gap-[var(--space-3)]">
+      <StepHeading>Import undone</StepHeading>
+      <Callout variant={kept.length > 0 ? 'warning' : 'info'}>
+        <CalloutDescription>{undoOutcomeText(result.removed_items.length, kept)}</CalloutDescription>
+      </Callout>
+      {result.removed_items.length > 0 && (
+        <ItemRows status="ready" tense="done" rows={toItemRows(result.removed_items, 'done')} />
+      )}
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button onClick={onStartOver}>{ITEM_ROWS_TEXT.startOver}</Button>
       </div>
     </section>
   )

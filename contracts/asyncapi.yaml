@@ -129,8 +129,14 @@ channels:
         $ref: '#/components/messages/DevicePairingRequestFrame'
       WhatsAppPairingFrame:
         $ref: '#/components/messages/WhatsAppPairingFrame'
-      NotificationFrame:
-        $ref: '#/components/messages/NotificationFrame'
+      NotificationCreatedFrame:
+        $ref: '#/components/messages/NotificationCreatedFrame'
+      NotificationChangedFrame:
+        $ref: '#/components/messages/NotificationChangedFrame'
+      NotificationDeletedFrame:
+        $ref: '#/components/messages/NotificationDeletedFrame'
+      NotificationClearedFrame:
+        $ref: '#/components/messages/NotificationClearedFrame'
       GoalStatusFrame:
         $ref: '#/components/messages/GoalStatusFrame'
       LoopStatusFrame:
@@ -834,16 +840,46 @@ operations:
       '
     messages:
     - $ref: '#/channels/chat/messages/WhatsAppPairingFrame'
-  receiveNotification:
+  receiveNotificationCreated:
     action: receive
     channel:
       $ref: '#/channels/chat'
-    summary: 'A notification was raised for the authenticated user (e.g. a scheduled run failed). The SPA adds it to the header
-      notification center and bumps the unread badge. Delivered only to the recipient user''s connections (#264).
+    summary: 'A new notification-centre entry for the authenticated user, with the server''s pop-up verdict. Delivered only
+      to the recipient user''s connections; not session-sequenced (notifications spec §7.2).
 
       '
     messages:
-    - $ref: '#/channels/chat/messages/NotificationFrame'
+    - $ref: '#/channels/chat/messages/NotificationCreatedFrame'
+  receiveNotificationChanged:
+    action: receive
+    channel:
+      $ref: '#/channels/chat'
+    summary: 'An existing notification-centre entry was updated, read or resolved. Never raises a pop-up. Delivered only to
+      the recipient user''s connections; not session-sequenced (notifications spec §7.2).
+
+      '
+    messages:
+    - $ref: '#/channels/chat/messages/NotificationChangedFrame'
+  receiveNotificationDeleted:
+    action: receive
+    channel:
+      $ref: '#/channels/chat'
+    summary: 'One notification-centre entry was removed. Delivered only to the recipient user''s connections; not
+      session-sequenced (notifications spec §7.2).
+
+      '
+    messages:
+    - $ref: '#/channels/chat/messages/NotificationDeletedFrame'
+  receiveNotificationCleared:
+    action: receive
+    channel:
+      $ref: '#/channels/chat'
+    summary: 'Several notification-centre entries were removed at once (Clear all or a sweep), one frame per operation
+      with all its ids. Delivered only to the recipient user''s connections; not session-sequenced (notifications spec §7.2).
+
+      '
+    messages:
+    - $ref: '#/channels/chat/messages/NotificationClearedFrame'
   receiveGoalStatus:
     action: receive
     channel:
@@ -1530,13 +1566,34 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/WhatsAppPairingFrame'
-    NotificationFrame:
-      name: NotificationFrame
-      title: notification
-      summary: A user notification raised live (server → client).
+    NotificationCreatedFrame:
+      name: NotificationCreatedFrame
+      title: notification_created
+      summary: A new notification-centre entry (server → client).
       contentType: application/json
       payload:
-        $ref: '#/components/schemas/NotificationFrame'
+        $ref: '#/components/schemas/NotificationCreatedFrame'
+    NotificationChangedFrame:
+      name: NotificationChangedFrame
+      title: notification_changed
+      summary: A notification-centre entry was updated, read or resolved (server → client).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NotificationChangedFrame'
+    NotificationDeletedFrame:
+      name: NotificationDeletedFrame
+      title: notification_deleted
+      summary: One notification-centre entry was removed (server → client).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NotificationDeletedFrame'
+    NotificationClearedFrame:
+      name: NotificationClearedFrame
+      title: notification_cleared
+      summary: Several notification-centre entries were removed (server → client).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/NotificationClearedFrame'
     GoalStatusFrame:
       name: GoalStatusFrame
       title: goal_status
@@ -1876,6 +1933,10 @@ components:
           minLength: 1
           description: >
             Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d).
+        timestamp:
+          type: string
+          format: date-time
+          description: Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
     SessionHistoryState:
       title: SessionHistoryState
       type: object
@@ -1997,21 +2058,25 @@ components:
       type: object
       required:
         - workflow
-        - target_workspace_id
       additionalProperties: false
       properties:
         workflow:
           type: string
           enum:
             - W1
+            - W5
             - W18
           description: >
-            W1 — create an agent in a workspace; W18 — set up a whole team.
+            W1 — create an agent in a workspace; W5 — write a skill (Skills &
+            Tools spec C-8); W18 — set up a whole team.
         target_workspace_id:
           type: string
           minLength: 1
           maxLength: 128
-          description: The workspace the workflow targets.
+          description: >
+            The workspace the workflow targets. Required for W1 and W18 (the
+            server refuses a W1 or W18 start without it with 400); optional
+            for W5 (C-8).
     SecretRecipientDisplay:
       title: SecretRecipientDisplay
       description: >
@@ -2040,6 +2105,7 @@ components:
             - channel_credential
             - mailbox_password
             - agent_private
+            - program
             - unbound
           description: Recipient kind.
         lines:
@@ -2051,6 +2117,13 @@ components:
             minLength: 1
             maxLength: 500
           description: Display lines, in order. Never null, never empty.
+        program_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >
+            Id of the program the card stores a token for. Present when `kind` is
+            `program`, absent otherwise (spec cli-credentials FR-051).
     SecretRequestField:
       title: SecretRequestField
       description: >
@@ -2266,6 +2339,14 @@ components:
             - stopped
             - interrupted
             - refused
+        program_generation:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >
+            Present when the request is `submitted` and its recipient kind is
+            `program`: the program credential generation the submission
+            committed (spec cli-credentials FR-051).
         continuation_unconfirmed:
           type: boolean
           description: >
@@ -2526,7 +2607,14 @@ components:
             - renderer_damaged
             - renderer_failed
             - storage_failed
-          description: Present iff outcome is "unavailable".
+            - browser_missing
+            - platform_unsupported
+          description: >
+            Present iff outcome is "unavailable". browser_missing: no usable
+            built-in Chrome on this machine for Office page pictures (text only).
+            platform_unsupported: Office page pictures are not drawn on this
+            operating system in this version (Windows, #2054 Windows C); the
+            model received text only (no Retry).
     RoomEntry:
       title: RoomEntry
       description: >
@@ -2947,7 +3035,10 @@ components:
       - device_pairing_request
       - whatsapp_pairing
       - whatsapp_pairing_subscribe
-      - notification
+      - notification_created
+      - notification_changed
+      - notification_deleted
+      - notification_cleared
       - browser_attach
       - browser_input
       - browser_control
@@ -3996,7 +4087,7 @@ components:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
         context_window_unknown:
-          message: "This endpoint did not report a context length for this model. Set it under Settings → Models → Model overrides → Context length."
+          message: "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length."
           attribution: config
         bad_model:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
@@ -4088,6 +4179,12 @@ components:
             no_program: "I couldn't start the coding program: its settings for this agent are missing or invalid. Check the agent's coding program settings."
           neutral_variants:
             no_program: "The coding program could not start: its settings for this agent are missing or invalid. Check the agent's coding program settings."
+        model_list_unavailable:
+          # Issue #1968 FR-3: no catalogue document is loaded and the request holds a
+          # PDF, so the turn ends before any provider call (message C1).
+          message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          attribution: product
+          provider_message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
         delegation_not_resumable:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W14 form 1 (B16a resume unavailable, selected by errExternalResumeUnavailable's identity; ARCHITECT-RULING-R4 D3); variant no_cli W14's no-fact form (no CLI display name known). The no_cli neutral twin applies W14's clause drop to the neutral form (the spec defines the no-fact chat form only).
           message: "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation."
@@ -4149,6 +4246,7 @@ components:
             - goal_state_unavailable
             - external_cli_not_found
             - external_cli_invalid_config
+            - model_list_unavailable
             - delegation_not_resumable
             - unknown
         message:
@@ -4374,7 +4472,7 @@ components:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
         context_window_unknown:
-          message: "This endpoint did not report a context length for this model. Set it under Settings → Models → Model overrides → Context length."
+          message: "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length."
           attribution: config
         bad_model:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
@@ -4466,6 +4564,12 @@ components:
             no_program: "I couldn't start the coding program: its settings for this agent are missing or invalid. Check the agent's coding program settings."
           neutral_variants:
             no_program: "The coding program could not start: its settings for this agent are missing or invalid. Check the agent's coding program settings."
+        model_list_unavailable:
+          # Issue #1968 FR-3: no catalogue document is loaded and the request holds a
+          # PDF, so the turn ends before any provider call (message C1).
+          message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          attribution: product
+          provider_message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
         delegation_not_resumable:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W14 form 1 (B16a resume unavailable, selected by errExternalResumeUnavailable's identity; ARCHITECT-RULING-R4 D3); variant no_cli W14's no-fact form (no CLI display name known). The no_cli neutral twin applies W14's clause drop to the neutral form (the spec defines the no-fact chat form only).
           message: "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation."
@@ -4527,6 +4631,7 @@ components:
             - goal_state_unavailable
             - external_cli_not_found
             - external_cli_invalid_config
+            - model_list_unavailable
             - delegation_not_resumable
             - unknown
         message:
@@ -4754,6 +4859,46 @@ components:
         preview:
           type: string
           maxLength: 4096
+    BashSessionResult:
+      title: BashSessionResult
+      description: >
+        Tool-result payload of the bash tool's background-session actions: the
+        run_in_background dispatch, poll, read and kill. It is the tool's ForLLM
+        verbatim, carried bare in a tool_call_result frame's `result` and, after
+        a reload, as the `text` of the saved { text } envelope on ToolCall.result.
+        The SPA reads it in src/hooks/useRunningActivity.ts. It has no
+        discriminator key, so it is deliberately NOT a $ref member of
+        ToolCallResultFrame.result's oneOf: it matches the object catch-all, and a
+        $ref would make it match two branches and break the oneOf.
+      type: object
+      required: [sessionId, status]
+      additionalProperties: false
+      properties:
+        sessionId:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          minLength: 1
+          description: >
+            pkg/tools/session.go SessionStatus: running | done | timeout | killed |
+            canceled. Kept as an open string, not an enum, because the SPA maps an
+            unrecognised status to a visible failure instead of dropping the row
+            (useRunningActivity.ts::mapBashSessionStatus default branch).
+        exitCode:
+          type: integer
+          description: Absent while running and on a clean exit 0 (historic omitempty behaviour).
+        output:
+          type: string
+          description: Drained output (read action only); absent when empty.
+        startedAt:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >
+            When the background command started, Unix seconds
+            (ProcessSession.StartTime). Optional: results saved before this field
+            existed have none.
     DelegationFailure:
       title: DelegationFailure
       description: 'Structured tool-result payload emitted in the `result` field of a tool_call_result frame (status="error")
@@ -5180,6 +5325,10 @@ components:
               string lets a boolean-error object fall through to this catch-all (valid, matches only this branch)
               while a string-`error` object still gets checked against the six typed $refs as before (matches
               this branch only if it also fails every $ref, which is correctly rejected as malformed).
+
+              Bash background results are BashSessionResult, matched by this branch, and must not
+              be added as a `$ref` (it has no discriminator key, so a `$ref` member would match both
+              branches and break the oneOf).
 
               '
           - $ref: '#/components/schemas/TruncatedResult'
@@ -5852,7 +6001,6 @@ components:
         message:
           type: string
           minLength: 1
-          maxLength: 4096
           description: 'Human-readable error description (the same text previously written to TranscriptEntry.Content). Kept
             verbatim for backward compat with the existing replay_message rendering path.
 
@@ -5860,6 +6008,14 @@ components:
         agent_id:
           type: string
           description: Agent that was active when the error fired.
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            Hub-assigned per-session sequence number. Present on live publication and
+            its incremental catch-up copies; absent on unsequenced transcript/snapshot
+            projections. Only frames carrying seq advance the session cursor.
         payload:
           # Inline mirror of components.schemas.ReplayErrorPayload
           # (contracts/components/schemas/ReplayErrorPayload.yaml). Kept inline
@@ -6628,6 +6784,52 @@ components:
             b: the grant is recorded as exact for the whole chain) and on
             Windows (FR-041). The dialog omits the "prefix" scope option when
             false. Always present.
+    ToolApprovalSkill:
+      title: ToolApprovalSkill
+      description: >
+        The skill an approval card is about (Skills & Tools spec C-9), on
+        tool_approval_required and on a pending approval in session state.
+        Every value is server-derived from the pending approval. Mirrored by
+        contracts/components/schemas/ToolApprovalSkill.yaml (inboundschemas
+        sync) — keep both copies in sync by hand.
+      type: object
+      required:
+      - key
+      - name
+      - display_name
+      - revision
+      - unverified
+      - open_checks
+      additionalProperties: false
+      properties:
+        key:
+          type: string
+          minLength: 1
+          description: The skill's permission key (C-23).
+        name:
+          type: string
+          minLength: 1
+          description: The skill's slug.
+        display_name:
+          type: string
+          description: Human-readable skill name shown on the card.
+        revision:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: The content revision this card is bound to (for install_skill, the staged revision).
+        unverified:
+          type: boolean
+          description: True when the skill is unverified; the card names it so.
+        open_checks:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - permission
+            - trust
+          description: Which checks this card answers (C-12); both open gives one combined card.
     ToolApprovalRequiredFrame:
       title: ToolApprovalRequiredFrame
       description: >
@@ -6647,6 +6849,8 @@ components:
       - session_id
       - turn_id
       - expires_in_ms
+      - offered_actions
+      - allow_durations
       additionalProperties: false
       properties:
         root_session_id:
@@ -6731,12 +6935,49 @@ components:
             command still has exactly one entry so the SPA has one rendering
             path. Absent for every other tool. Offer the "prefix" scope only
             when a segment's prefix_available is true.
+        offered_actions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - allow_once
+            - allow_for
+            - deny
+            - cancel
+            - approve_version
+            - approve_version_allow_for
+          description: >
+            Skills & Tools spec C-24, C-26. The answers this card offers,
+            computed by the server when it raises the card; the server
+            accepts only these (any other action gets 409). cancel is listed
+            whenever the card shows Cancel; it stores nothing.
+        allow_durations:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - 1h
+            - 3h
+            - 1d
+          description: >
+            C-26. The time choices (ApprovalAllowDuration) for allow_for /
+            approve_version_allow_for: [1h, 3h, 1d] whenever one of those
+            actions is offered, empty otherwise. Server-computed.
+        skill:
+          $ref: '#/components/schemas/ToolApprovalSkill'
+          description: >
+            C-9. The skill this card is about; present when the call loads a
+            skill or installs one (install_skill, with the staged revision).
     ToolApprovalResolvedFrame:
       title: ToolApprovalResolvedFrame
       description: >
         Server → client. Emitted once, to every connected client, when a
         pending tool approval leaves the pending state for ANY reason (a
-        decision from any tab, timeout, Stop/cancel, agent deletion, batch
+        decision from any tab (approve once, allow for a time, deny, cancel),
+        timeout, Stop/cancel, agent deletion, batch
         short-circuit, shutdown). The SPA drops the matching queue entry and
         remembers the id so a late snapshot cannot resurrect it. THIS is the
         GENERATING copy; components/schemas/ToolApprovalResolvedFrame.yaml
@@ -7020,6 +7261,8 @@ components:
       - tool_call_id
       - turn_id
       - args
+      - offered_actions
+      - allow_durations
       additionalProperties: false
       properties:
         tool_call_id:
@@ -7097,6 +7340,42 @@ components:
           minLength: 1
           maxLength: 128
           description: Same value and semantics as ToolApprovalRequiredFrame.workspace_id.
+        offered_actions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - allow_once
+            - allow_for
+            - deny
+            - cancel
+            - approve_version
+            - approve_version_allow_for
+          description: >
+            Skills & Tools spec C-24, C-26. The answers this card offers,
+            computed by the server when it raises the card; the server
+            accepts only these (any other action gets 409). cancel is listed
+            whenever the card shows Cancel; it stores nothing.
+        allow_durations:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+            - 1h
+            - 3h
+            - 1d
+          description: >
+            C-26. The time choices (ApprovalAllowDuration) for allow_for /
+            approve_version_allow_for: [1h, 3h, 1d] whenever one of those
+            actions is offered, empty otherwise. Server-computed.
+        skill:
+          $ref: '#/components/schemas/ToolApprovalSkill'
+          description: >
+            C-9. The skill this card is about; present when the call loads a
+            skill or installs one (install_skill, with the staged revision).
     SessionStateActiveTurn:
       title: SessionStateActiveTurn
       description: >
@@ -7566,8 +7845,8 @@ components:
         reach in the first place).
 
         Inherits to a delegated subagent session exactly as approval
-        grants do (ApprovalGrantStore.InheritFrom); clears with the
-        session on restart.
+        grants do (ApprovalGrantStore.InheritFrom); OFF is kept across a
+        restart; ON is not.
       type: object
       required:
       - type
@@ -7735,66 +8014,310 @@ components:
           minLength: 1
         active:
           type: boolean
-    NotificationFrame:
-      title: NotificationFrame
-      description: 'Server → client. A notification raised for the recipient user (e.g. a scheduled run failed). Delivered
-        only to that user''s connections; the SPA adds it to the header notification center (#264).
-
-        '
+    NotificationTarget:
+      title: NotificationTarget
+      description: >
+        Where a notification leads when opened (notifications spec §7.6).
+        Every entry has a usable screen; the anyOf makes a missing required
+        id per screen a contract violation. Canonical copy — keep in sync by
+        hand with contracts/components/schemas/NotificationTarget.yaml.
       type: object
-      required:
-      - type
-      - id
-      - notification_type
-      - title
-      - severity
-      - read
-      - created_at_ms
       additionalProperties: false
+      required:
+        - screen
       properties:
-        type:
+        screen:
           type: string
-          const: notification
+          enum:
+            - chat
+            - task
+            - plan
+            - agent
+            - providers_settings
+            - performance_settings
+            - knowledge_base
+        workspace_id:
+          type: string
+          minLength: 1
+        session_id:
+          type: string
+          minLength: 1
+        task_id:
+          type: string
+          minLength: 1
+        run_id:
+          type: string
+          minLength: 1
+        plan_id:
+          type: string
+          minLength: 1
+        agent_id:
+          type: string
+          minLength: 1
+        root_path:
+          type: string
+          minLength: 1
+          description: Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path.
+        collection_id:
+          type: string
+          minLength: 1
+          description: Opaque collection id, as KnowledgeBaseInfo.collection_id.
+        provider_id:
+          type: string
+          minLength: 1
+      anyOf:
+        - properties:
+            screen:
+              enum: [chat]
+          required: [session_id]
+        - properties:
+            screen:
+              enum: [task]
+          required: [workspace_id, task_id]
+        - properties:
+            screen:
+              enum: [plan]
+          required: [workspace_id, plan_id]
+        - properties:
+            screen:
+              enum: [agent]
+          required: [agent_id]
+        - properties:
+            screen:
+              enum: [providers_settings, performance_settings]
+        - properties:
+            screen:
+              enum: [knowledge_base]
+          required: [workspace_id, root_path, collection_id]
+    Notification:
+      title: Notification
+      description: >
+        One entry in the user's notification centre (notifications spec
+        §7.1), carried in full by notification_created and
+        notification_changed. Canonical copy — keep in sync by hand with
+        contracts/components/schemas/Notification.yaml. `type` carries the
+        values of contracts/components/schemas/NotificationKind.yaml inline
+        and `causes[].reason` those of FailureReason.yaml — keep those in sync
+        by hand too.
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - type
+        - category
+        - severity
+        - title
+        - read
+        - created_at_ms
+        - revision
+        - target
+      properties:
         id:
           type: string
           minLength: 1
-        notification_type:
+          description: Minted by the router before any branch (FR-005).
+        type:
           type: string
-          description: >
-            The event class. Mirrors Notification.type in openapi.yaml.
-            "knowledge_drift" (ADR-067 FR-038a) means the drift check found a
-            knowledge base's search index out of step with the folder on disk
-            and the index is being rebuilt; it is never emitted for a healthy check.
-            "stop_notice" is an operational Stop outcome (already-approved request,
-            partial cleanup, or Stop did not complete). It is a non-terminal
-            header notification and must not be sent as a chat ErrorFrame.
+          description: NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
           enum:
-          - schedule_failed
-          - knowledge_drift
-          - goal_paused
-          - stop_notice
+            - approval_requested
+            - question_asked
+            - goal_paused
+            - task_started
+            - task_finished
+            - task_failed
+            - schedule_finished
+            - schedule_failed
+            - goal_reached
+            - goal_given_up
+            - provider_unreachable
+            - provider_error
+            - provider_quota_exhausted
+            - provider_rate_limited
+            - provider_connections_failing
+            - connection_restored
+            - resources_low
+            - concurrency_reduced
+            - knowledge_drift
+            - stop_notice
+        category:
+          type: string
+          enum:
+            - needs_you
+            - tasks_plans
+            - system_wide
+        severity:
+          type: string
+          enum:
+            - info
+            - success
+            - warning
+            - error
+            - needs_you
         title:
           type: string
           minLength: 1
         body:
           type: string
-        severity:
-          type: string
-          enum:
-          - info
-          - warning
-          - error
         read:
           type: boolean
+        resolved_at_ms:
+          type: integer
+          format: int64
         created_at_ms:
           type: integer
           format: int64
-        schedule_id:
+        updated_at_ms:
+          type: integer
+          format: int64
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The recipient store's revision at this item's last change — the one ordering counter (§8.4); a tab applies an upsert only when it is newer than what it holds.
+        workspace_id:
           type: string
-        session_id:
+        target:
+          $ref: '#/components/schemas/NotificationTarget'
+        provider_id:
           type: string
+        provider:
+          type: string
+        affected_chat_count:
+          type: integer
+          minimum: 0
+        causes:
+          type: array
+          maxItems: 10
+          description: Only for provider_connections_failing — the observed causes, earliest incident first, then provider id.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - provider
+              - reason
+            properties:
+              provider:
+                type: string
+              reason:
+                type: string
+                description: FailureReason (§14.1).
+                enum:
+                  - dns_failure
+                  - connection_refused
+                  - network_unreachable
+                  - tls_failure
+                  - timed_out
+                  - connection_dropped
+                  - http_status
+                  - invalid_response
+                  - unknown
+        causes_omitted:
+          type: integer
+          minimum: 0
+          description: Only for provider_connections_failing — further failing providers not listed in causes.
         agent_id:
           type: string
+    NotificationCreatedFrame:
+      title: NotificationCreatedFrame
+      description: >
+        Server → client. A new notification-centre entry (notifications spec
+        §7.2). `popup` is the server's verdict from the recipient's
+        preferences; the browser never re-derives it. Delivered only to the
+        recipient user's connections; not session-sequenced.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - notification
+        - popup
+      properties:
+        type:
+          type: string
+          const: notification_created
+        notification:
+          $ref: '#/components/schemas/Notification'
+        popup:
+          type: boolean
+    NotificationChangedFrame:
+      title: NotificationChangedFrame
+      description: >
+        Server → client. A change to an existing notification-centre entry
+        (notifications spec §7.2). It has no `popup` field, so a change can
+        never raise a pop-up. Delivered only to the recipient user's
+        connections; not session-sequenced.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - change
+        - notification
+      properties:
+        type:
+          type: string
+          const: notification_changed
+        change:
+          type: string
+          enum:
+            - updated
+            - read
+            - resolved
+        notification:
+          $ref: '#/components/schemas/Notification'
+    NotificationDeletedFrame:
+      title: NotificationDeletedFrame
+      description: >
+        Server → client. One notification-centre entry was removed (user
+        delete or a sweep of one item; notifications spec §7.2). Carries the
+        store revision right after the removal; a tab removes its item only
+        when this is newer than the revision it holds (§8.4.3). Delivered
+        only to the recipient user's connections; not session-sequenced.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - id
+        - revision
+      properties:
+        type:
+          type: string
+          const: notification_deleted
+        id:
+          type: string
+          minLength: 1
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
+    NotificationClearedFrame:
+      title: NotificationClearedFrame
+      description: >
+        Server → client. Several notification-centre entries were removed at
+        once (Clear all, or a sweep; notifications spec §7.2). One frame per
+        operation, carrying all of its ids and the store revision right after
+        the removal. Idempotent: removing an absent id is a no-op. Delivered
+        only to the recipient user's connections; not session-sequenced.
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - cleared_ids
+        - revision
+      properties:
+        type:
+          type: string
+          const: notification_cleared
+        cleared_ids:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+        revision:
+          type: integer
+          format: int64
+          minimum: 0
     BrowserAttachFrame:
       title: BrowserAttachFrame
       description: 'Client → server. Binds this browser-live WebSocket connection to a workspace''s browser and starts watching

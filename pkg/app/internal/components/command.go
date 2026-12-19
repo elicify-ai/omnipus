@@ -2,13 +2,11 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// Package components implements the operator CLI for office-preview
-// components (office-preview spec AD-4, §10):
+// Package components implements the operator CLI for the document-preview
+// PDF renderer component (office-preview spec AD-4, §10):
 //
 //	omnipus pdf-renderer register <folder>   register an unpacked renderer release
 //	omnipus pdf-renderer unregister
-//	omnipus office register <folder>         register an official LibreOffice 26.8.x
-//	omnipus office unregister
 //
 // Registration validates the folder, computes the fingerprints and writes the
 // manifest into Omnipus's protected data directory ($OMNIPUS_HOME/system/
@@ -50,20 +48,6 @@ func NewPDFRendererCommand() *cobra.Command {
 		"Register an unpacked Omnipus PDF renderer release folder",
 		component.RegisterRenderer))
 	cmd.AddCommand(unregisterCommand(component.KindPDFRenderer, "PDF renderer"))
-	return cmd
-}
-
-// NewOfficeCommand returns `omnipus office`.
-func NewOfficeCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "office",
-		Short: "Register or unregister LibreOffice for Office document previews",
-	}
-	cmd.AddCommand(registerCommand(component.KindOffice,
-		"register <folder>",
-		"Register an official LibreOffice "+component.SupportedOfficeSeries+"x install (the app or its install folder)",
-		component.RegisterOffice))
-	cmd.AddCommand(unregisterCommand(component.KindOffice, "Office preview"))
 	return cmd
 }
 

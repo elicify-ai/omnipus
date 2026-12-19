@@ -119,6 +119,8 @@ func (te *TaskExecutor) wakeOwnerAttemptsExhausted(t *task.Task, taskSessionID, 
 		TranscriptSessionID: taskSessionID,
 		SourceKind:          "task_goal_loop",
 		Content:             content,
+		// The task record stores no provenance yet: unresolved (I-2).
+		Provenance: bus.UnresolvedProvenance(),
 	}); notifyErr != nil {
 		logger.WarnCF("task_executor", "goal-loop: could not wake owner on attempts-exhausted",
 			map[string]any{"task_id": t.ID, "error": notifyErr.Error()})
@@ -239,6 +241,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 			if cur, getErr := te.store.Get(t.ID); getErr == nil && task.IsTerminal(cur.Status) {
 				te.deliverTaskCompletionUpward(context.Background(), cur, run)
 				te.closeRun(t.ID, run, cur.Status, cur.Result)
+				te.publishOtherWriterOutcome(cur) // T-37, U1L-02
 			} else {
 				te.closeRun(t.ID, run, status, result)
 			}
@@ -291,6 +294,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 	te.recordEvidenceBoundary(final)
 	te.onTaskCompleteAfterUpwardDelivery(final)
 	te.notifySourceChannel(final)
+	te.publishTaskOutcome(final, result)
 	return true
 }
 

@@ -13,7 +13,7 @@ Topology authority: root `CLAUDE.md` ("Subagent Workflow"). Loading is mandatory
 not cite this skill is a review finding; the skills acknowledgement line (shared-skill
 rule 13) proves the load.
 
-Last reviewed: 2026-10-29 — trunk-based landing branches, chief meetings
+Last reviewed: 2026-12-02 — independent visual check planned for UI changes
 Process version: 2026-10-29.1
 Design source: `docs/internal/design/dev-team-setup-design-2026-09-25.md` (sections 5.6–5.9, 7.6, 7.7).
 Read that design with its 2026-10-23 amendment; current rules are in root `CLAUDE.md`
@@ -47,7 +47,9 @@ Full procedure: `knowledge/parallel-planning.md`. The loop:
    when separate areas have their named owners.
 4. **Size and prepare** — use root `CLAUDE.md` ("Change sizes and the review gate") for
    the reviewer set and combined scope. Record each UI/behaviour documentation TODO,
-   its `docs-verifier` audit and the spec-time UAT rows.
+   its `docs-verifier` audit and the spec-time UAT rows. For every UI change also plan
+   the independent visual check by a different model than the developer (`team-lead`
+   section 9), so it is queued, not discovered at the landing ask.
 5. **Capacity check** — run the monitor (§3) before dispatching the wave, and again
    before widening an existing wave.
 6. **Dispatch and watch** — every worker starts with streamed output and a control

@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -53,8 +54,16 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 	if !decodeAndValidate(w, r, "PromptGuardUpdateRequest", &body, validateEnabled) {
 		return
 	}
+	// logLevel is the validated level as a constant, never the request text,
+	// for the log lines below (CodeQL go/log-injection).
+	var logLevel string
 	switch string(body.Level) {
-	case "low", "medium", "high":
+	case "low":
+		logLevel = "low"
+	case "medium":
+		logLevel = "medium"
+	case "high":
+		logLevel = "high"
 	default:
 		jsonErr(w, http.StatusBadRequest, `level must be one of: "low", "medium", "high"`)
 		return
@@ -65,12 +74,15 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 		oldLevel = "medium"
 	}
 
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+	keys := canonicalConfigKeys("sandbox.prompt_injection_level")
+	ticket, writeErr := a.safeUpdateConfigJSONRecorded(applyFailedSourcePromptGuard, func(m map[string]any) error {
 		ensureMap(m, "sandbox")["prompt_injection_level"] = string(body.Level)
 		return nil
-	}); err != nil {
-		slog.Error("rest: update prompt_injection_level", "error", err)
-		if writeRequestRefusal(w, err) {
+	}, func() []configKeyPath { return keys })
+	var refreshErr *configRefreshError
+	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
+		logsafeError("rest: update prompt_injection_level", "cause", configWriteFailureKind(writeErr))
+		if writeRequestRefusal(w, writeErr) {
 			return
 		}
 		jsonErr(w, http.StatusInternalServerError, "could not save config")
@@ -82,9 +94,29 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 		slog.Error("rest: audit emit prompt guard change", "error", auditErr)
 	}
 
+	if refreshErr != nil {
+		// B3 (SFH-03): config.json holds the new level but the live refresh
+		// failed before the reload stage. The key was recorded as
+		// apply_failed inside the write lock; the answer is the C-6
+		// saved-but-not-applied 200.
+		logsafeError("rest: prompt guard level saved but the live refresh failed", "cause", configWriteFailureKind(writeErr))
+		warnMsg := "config saved to disk but the live refresh failed; restart the gateway to apply"
+		jsonOK(w, gen.PromptGuardUpdateResponse{
+			Saved:           true,
+			RequiresRestart: true,
+			AppliedLevel:    gen.PromptGuardUpdateResponseAppliedLevel(body.Level),
+			Warning:         &warnMsg,
+		})
+		return
+	}
+
 	confirmed, reloadErr := a.triggerReloadAndWaitOutcome()
 	if reloadErr != nil {
-		slog.Info("rest: prompt guard level updated (restart required)", "level", string(body.Level))
+		// Saved, not in use: listed as apply_failed before the answer (C-6).
+		// Dropped only when a successful apply already covers this write
+		// (B5, M-8, G2-B1).
+		a.applyFailed.recordAt(applyFailedSourcePromptGuard, ticket, keys)
+		slog.Info("rest: prompt guard level updated (restart required)", "level", logLevel)
 		warnMsg := "config saved to disk but hot-reload failed; restart the gateway to apply"
 		jsonOK(w, gen.PromptGuardUpdateResponse{
 			Saved:           true,
@@ -97,10 +129,14 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 	if !confirmed {
 		slog.Warn("rest: hot-reload after prompt guard level update did not confirm within the poll window; "+
 			"running agents may still be enforcing the previous prompt-injection level",
-			"level", string(body.Level))
+			"level", logLevel)
 	}
 
-	slog.Info("rest: prompt guard level updated", "level", string(body.Level))
+	if confirmed {
+		// G2-B1: only a confirmed reload proves this write is in use.
+		a.applyFailed.appliedAt(applyFailedSourcePromptGuard, ticket.seq)
+	}
+	slog.Info("rest: prompt guard level updated", "level", logLevel)
 
 	jsonOK(w, gen.PromptGuardUpdateResponse{
 		Saved:           true,

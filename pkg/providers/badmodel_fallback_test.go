@@ -14,9 +14,11 @@
 //	        tests, which stay untouched).
 //	rule 3: a bad_model primary followed by retriable outcomes on later
 //	        candidates keeps today's chain semantics.
-//	rule 4: context overflow and format errors stay terminal (pinned by the
-//	        unchanged rows of TestRouting1340_Classification and the §7.4
-//	        tests; not re-pinned here).
+//	rule 4: context overflow stays terminal (pinned by the unchanged rows of
+//	        TestRouting1340_Classification and the §7.4 tests; not re-pinned
+//	        here). Format errors were terminal too until the founder ruling of
+//	        2026-12-04 moved them to the fallback
+//	        (fallback_format_ruling_test.go).
 //
 // The transport is a scripted fake at the process edge; chain, cooldown and
 // classifier are real. bad_model never retries in place (only rate limits

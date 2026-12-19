@@ -7,6 +7,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { isKnownModelSlugInList } from '@/lib/agents/model-validation'
 import {
   RECOMMENDED_CHIP_LABEL,
@@ -209,6 +210,16 @@ interface ModelSelectorProps {
    * falls back to marking the slug wherever it appears.
    */
   defaultProvider?: string | null
+  /**
+   * #2062 (visual audit F14): the list popup's minimum width.
+   * - `'default'` — at least 18rem (U7-1), the trigger width if wider.
+   * - `'wide'` — at least 28rem, the trigger width if wider. The chat
+   *   composer's picker sits on a 160 px trigger with long `vendor/model`
+   *   ids; at 18rem most of them were cut at their start (U8-B).
+   * Both are capped at the free viewport width, so on a narrow screen the
+   * U8-B start cut stays the last resort.
+   */
+  popoverWidth?: 'default' | 'wide'
 }
 
 /** One rendered line of catalog mode: a vendor heading or a pickable model. */
@@ -224,8 +235,14 @@ type CatalogRow =
 
 /** Height used to lay out the virtualised list, in px. Rows are a fixed size. */
 const CATALOG_ROW_HEIGHT = 32
+/**
+ * Row slot on a coarse pointer, in px: the 44 px `--target-touch-minimum`
+ * that CommandItem grows to there (FR-070, U6-1). The virtual list places rows
+ * absolutely, so the slot must grow with the row or 44 px rows would overlap.
+ */
+const CATALOG_TOUCH_ROW_HEIGHT = 44
 
-export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider }: ModelSelectorProps) {
+export function ModelSelector({ models, value, valueProvider, onChange, placeholder, disabled, providerGroups, triggerTestId, tabIndex = 0, itemTestIdPrefix, onUnknownModel, onPairChange, showUnresolvedIndicator = true, constrainToCatalog = false, allowFreeTextWhenEmpty = false, emptyCatalogHint, catalogStatus = 'ready', catalogErrorMessage, onRetryCatalog, variant = 'default', open: controlledOpen, onOpenChange: controlledOnOpenChange, label, catalogGroups, filterProviders, defaultModel, defaultProvider, popoverWidth = 'default' }: ModelSelectorProps) {
   const [internalOpen, setInternalOpen] = React.useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -374,12 +391,55 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
 
   // FR-030: 100 renders whole, 101 does not.
   const virtualiseCatalog = catalogMode && shouldVirtualiseModelList(visibleCatalogModelCount)
-  const catalogListRef = React.useRef<HTMLDivElement | null>(null)
+  // U6-3: the list is held in state, not a ref. The popover mounts its
+  // content one render after it opens (the portal waits for its own mount), so
+  // a ref filled then never re-renders this component: the virtualiser kept no
+  // scroll element, showed zero rows and the list said "No models found" until
+  // something unrelated re-rendered. Setting state on attach re-renders once
+  // and the virtualiser measures the list on the first open.
+  const [catalogListElement, setCatalogListElement] = React.useState<HTMLDivElement | null>(null)
+  const coarsePointer = useMediaQuery('(pointer: coarse)')
+  const catalogRowHeight = coarsePointer ? CATALOG_TOUCH_ROW_HEIGHT : CATALOG_ROW_HEIGHT
   const catalogVirtualizer = useVirtualizer({
     count: virtualiseCatalog ? visibleCatalogRows.length : 0,
-    getScrollElement: () => catalogListRef.current,
-    estimateSize: () => CATALOG_ROW_HEIGHT,
+    getScrollElement: () => catalogListElement,
+    estimateSize: () => catalogRowHeight,
     overscan: 10,
+  })
+  // A pointer change (a tablet's keyboard cover) changes the slot size; the
+  // virtualiser caches row sizes, so it re-measures.
+  React.useEffect(() => { catalogVirtualizer.measure() }, [catalogRowHeight, catalogVirtualizer])
+
+  // #2062 (visual audit F14): the list opens on the current model. Each time
+  // the popup opens, the chosen row is brought into view once — rows are
+  // sorted, so the current model was often below the fold, its tick unseen.
+  // Runs after every render while open until it has scrolled, because the
+  // rows can arrive after the list element mounts (catalogue still loading).
+  // A virtualised catalogue keeps only a window of rows in the DOM, so there
+  // the virtualiser scrolls to the row's index instead.
+  const scrolledToChosenRef = React.useRef(false)
+  React.useEffect(() => {
+    if (!open) {
+      scrolledToChosenRef.current = false
+      return
+    }
+    if (scrolledToChosenRef.current || !catalogListElement || value === '') return
+    if (virtualiseCatalog) {
+      const index = visibleCatalogRows.findIndex((row) =>
+        row.kind === 'model'
+        && row.model.id === value
+        && (valueProvider === undefined || valueProvider === row.providerId))
+      if (index >= 0) {
+        catalogVirtualizer.scrollToIndex(index, { align: 'center' })
+        scrolledToChosenRef.current = true
+      }
+      return
+    }
+    const chosenRow = catalogListElement.querySelector<HTMLElement>('[cmdk-item][data-chosen]')
+    if (chosenRow) {
+      chosenRow.scrollIntoView({ block: 'center' })
+      scrolledToChosenRef.current = true
+    }
   })
 
   // Loading / error catalogue states pre-empt every other render path below.
@@ -768,6 +828,10 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
         value={`${row.providerId}:${row.model.id}`}
         onSelect={() => handleSelect(row.model.id, row.providerId)}
         data-model={row.model.id}
+        // U7-2: a virtual row fills its slot exactly and clips anything taller
+        // (a recommended badge made a row 33.19 px in a 32 px slot, so its
+        // bottom edge picked the next model).
+        className={virtualiseCatalog ? 'h-full overflow-hidden' : undefined}
         // FR-029: "chosen" is the operator's pick. cmdk's own aria-selected
         // tracks the keyboard cursor, which lands on the first row the moment
         // the list opens — it can never answer "did the user choose one?".
@@ -784,10 +848,16 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
           className="mr-[var(--space-2)] shrink-0"
           style={{ opacity: chosen ? 1 : 0, color: 'var(--color-accent)' }}
         />
-        <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{row.model.id}</span>
+        {/* U6-6: the name keeps at least half the row and the badge gives way
+            first (it truncates), so a recommended row is never badge-only.
+            The title carries the full name when it is cut short.
+            U8-B: the name is cut at its START (globals.css
+            [data-id-start-cut]), so the end that tells models apart stays
+            visible and the characters keep their order. */}
+        <span data-id-start-cut="" title={row.model.id} className="min-w-[50%] flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{row.model.id}</span>
         {row.recommended && (
           <span
-            className="ml-[var(--space-2)] shrink-0 rounded border px-[var(--space-1)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-semibold uppercase tracking-wider"
+            className="ml-[var(--space-2)] min-w-0 truncate rounded border px-[var(--space-1)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-semibold uppercase tracking-wider"
             style={{
               backgroundColor: 'color-mix(in srgb, var(--color-accent) 15%, transparent)',
               color: 'var(--color-accent)',
@@ -902,7 +972,14 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[--radix-popover-trigger-width] p-0"
+        // U6-6: Tailwind v4 compiles `w-[--x]` to the invalid `width: --x`,
+        // which left this popup at the primitive's narrow default width.
+        // U7-1: at least 18rem (the agent form's trigger is ~110 px at 390),
+        // the trigger width if wider, capped at the free viewport width.
+        // #2062: `popoverWidth="wide"` raises the floor to 28rem (see the prop).
+        className={popoverWidth === 'wide'
+          ? 'w-[max(28rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0'
+          : 'w-[max(18rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0'}
         align="start"
         // WAI-ARIA Combobox Pattern 1.2 (WCAG 1.3.1, 2.4.6, 4.1.2):
         // the trigger above carries `role="combobox"` + `aria-expanded`
@@ -920,7 +997,12 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
         aria-describedby={descriptionId}
       >
         <p id={descriptionId} className="sr-only">
-          Search or scroll to pick a model from the list. Press Enter on a suggestion to select it, or type a custom model slug and choose “Use your-slug” to save the exact value.
+          {/* #1492: the "Use your-slug" row below is hidden when
+              constrainToCatalog is set, so the description must not
+              promise it there. */}
+          {constrainToCatalog
+            ? 'Search or scroll to pick a model from the list. Press Enter on a suggestion to select it.'
+            : 'Search or scroll to pick a model from the list. Press Enter on a suggestion to select it, or type a custom model slug and choose “Use your-slug” to save the exact value.'}
         </p>
         {/* shouldFilter=false: we handle filtering ourselves so search targets model name only */}
         <Command shouldFilter={false}>
@@ -938,7 +1020,7 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
             value={query}
             onValueChange={setQuery}
           />
-          <CommandList ref={catalogListRef} style={{ maxHeight: 300 }}>
+          <CommandList ref={setCatalogListElement} style={{ maxHeight: 300 }}>
             {catalogStatus === 'loading' ? (
               <div
                 className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] py-[var(--space-4)] text-[length:var(--type-body-compact-size)]"
@@ -991,7 +1073,9 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                             className="mr-[var(--space-2)] shrink-0"
                             style={{ opacity: chosen ? 1 : 0, color: 'var(--color-accent)' }}
                           />
-                          <span className="font-mono text-[length:var(--type-utility-xs-size)]">{model}</span>
+                          {/* U7-1: a long name is cut short with an ellipsis; the full name stays on the row.
+                              U8-B: cut at the start (globals.css [data-id-start-cut]). */}
+                          <span data-id-start-cut="" title={model} className="min-w-0 flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{model}</span>
                           {isAgentDefaultRow(model, group.providerId) && renderDefaultChip()}
                         </CommandItem>
                       )
@@ -1030,7 +1114,8 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
                           className="mr-[var(--space-2)] shrink-0"
                           style={{ opacity: chosen ? 1 : 0, color: 'var(--color-accent)' }}
                         />
-                        <span className="font-mono text-[length:var(--type-utility-xs-size)]">{model}</span>
+                        {/* U8-B: cut at the start, like the grouped rows. */}
+                        <span data-id-start-cut="" title={model} className="min-w-0 flex-1 truncate font-mono text-[length:var(--type-utility-xs-size)]">{model}</span>
                         {isAgentDefaultRow(model, undefined) && renderDefaultChip()}
                       </CommandItem>
                     )

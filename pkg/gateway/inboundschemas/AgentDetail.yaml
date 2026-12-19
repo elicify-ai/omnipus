@@ -16,6 +16,17 @@ required:
   - id
   - revision
 properties:
+  programs:
+    type: array
+    maxItems: 32
+    description: >
+      Ids of the connected programs switched on for this agent (spec
+      cli-credentials FR-007). Empty at creation; changed only through the
+      person-session gate (PUT) or set_agent_permissions.programs.
+    items:
+      type: string
+      minLength: 1
+      maxLength: 64
   id:
     type: string
     example: "550e8400-e29b-41d4-a716-446655440000"
@@ -102,6 +113,16 @@ properties:
     items:
       $ref: './AgentToolPermission.yaml'
     description: Per-tool effective policy and the agent's own stored override.
+  skill_permissions:
+    type: array
+    items:
+      $ref: './AgentSkillPermission.yaml'
+      x-go-type: AgentSkillPermission
+    description: >
+      Skills & Tools spec C-9, C-21: per-skill effective permission and the
+      agent's own stored override, for the skills this agent can use (its
+      granted installed skills and the project skills of its mounts).
+      Returned for get_agent fields ["skill_permissions"].
   stored_overrides:
     type: object
     additionalProperties:

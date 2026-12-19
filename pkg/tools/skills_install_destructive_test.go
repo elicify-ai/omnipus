@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -109,6 +110,9 @@ func TestInstallSkillTool_ForceReinstallStillWorks(t *testing.T) {
 	registryMgr := skills.NewRegistryManager()
 	registryMgr.AddRegistry(fakeSkillRegistry{})
 	tool := NewInstallSkillTool(registryMgr, globalSkills)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about reinstalling, not about trust. No assertion changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 
 	// A fresh install of a well-formed slug.
 	result := tool.Execute(context.Background(), map[string]any{
@@ -142,6 +146,10 @@ func TestInstallSkillToolReportsSavedStateWhenBackupCleanupIsIncomplete(t *testi
 	registryMgr := skills.NewRegistryManager()
 	registryMgr.AddRegistry(fakeSkillRegistry{})
 	tool := NewInstallSkillTool(registryMgr, globalSkills)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about the publication outcome, not about trust. No
+	// assertion changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 	original := publishInstalledSkill
 	publishInstalledSkill = func(string, string, string, string) (skills.PublishOutcome, error) {
 		return skills.PublishOutcome{Revision: strings.Repeat("b", 64), PersistenceStatus: "complete", ActivationStatus: "active", ChangedFields: []string{"installed"}, Warning: "previous package cleanup is incomplete"}, nil
@@ -163,6 +171,10 @@ func TestInstallSkillToolReportsPartialStateWhenPreviousPackageCannotBeRestored(
 	registryMgr := skills.NewRegistryManager()
 	registryMgr.AddRegistry(fakeSkillRegistry{})
 	tool := NewInstallSkillTool(registryMgr, globalSkills)
+	// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+	// because this test is about the publication outcome, not about trust. No
+	// assertion changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 	original := publishInstalledSkill
 	publishInstalledSkill = func(string, string, string, string) (skills.PublishOutcome, error) {
 		return skills.PublishOutcome{

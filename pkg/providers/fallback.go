@@ -620,7 +620,13 @@ func (fc *FallbackChain) Execute(
 			// govern (a deadline, a silence stall) must leave the flag false,
 			// or the agent loop would skip the timeout recovery that owns
 			// those classes.
-			fc.cooldown.MarkFailure(cooldownKey, failErr.Reason)
+			// A rejected request (format, founder ruling 2026-12-04) says
+			// nothing about the candidate's health: it moves on without a
+			// cooldown, so the next request tries it first again and one bad
+			// request never pushes other conversations off the pair.
+			if failErr.Reason != FailoverFormat {
+				fc.cooldown.MarkFailure(cooldownKey, failErr.Reason)
+			}
 			result.Attempts = append(result.Attempts, FallbackAttempt{
 				Provider:  candidate.Provider,
 				Model:     candidate.Model,

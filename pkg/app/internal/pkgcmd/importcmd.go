@@ -24,6 +24,13 @@ import (
 // file is refused before it is read into memory.
 const maxUploadBytes = 64 << 20
 
+// lossWarning is printed on stderr before apply when an import adds more than
+// one agent, with and without --yes (slice B2, B2A-20; the spec's
+// user-facing texts table, exact).
+const lossWarning = "If this import fails partway, Omnipus removes every agent it already added, " +
+	"together with chats, task assignments and delegation lines made with them in the meantime. " +
+	"Files you put in an agent's folder are kept."
+
 // importFlags are the parsed `omnipus import` flags.
 type importFlags struct {
 	workspace string
@@ -31,24 +38,36 @@ type importFlags struct {
 	mode      string
 }
 
-// NewImportCommand returns `omnipus import` (FR-051):
-// import <file> [--workspace <id|name>] [--yes] [--mode new].
+// NewImportCommand returns `omnipus import` (FR-051, B8R-29):
+// import <file> [--workspace <id|name>] [--yes] [--mode new|replace|merge].
 func NewImportCommand(opts Options) *cobra.Command {
 	var fl importFlags
 	cmd := &cobra.Command{
 		Use:   "import <file>",
-		Short: "Import a .omnpkg package as a new agent (preview, confirm, apply)",
+		Short: "Import a .omnpkg package (preview, confirm, apply)",
 		Args:  exactlyOneFile,
 		RunE:  func(c *cobra.Command, args []string) error { return runImport(c, opts, args[0], fl) },
 	}
 	cmd.Flags().StringVar(&fl.workspace, "workspace", "", "Target workspace ID or unique name (default: the default workspace)")
-	cmd.Flags().BoolVar(&fl.yes, "yes", false, "Skip the confirmation prompt")
-	cmd.Flags().StringVar(&fl.mode, "mode", "new", "Import mode (only \"new\" is available)")
+	cmd.Flags().BoolVar(&fl.yes, "yes", false, "Skip the confirmation prompt (the plan is still printed)")
+	cmd.Flags().StringVar(&fl.mode, "mode", string(gen.PackageImportApplyRequestModeNew),
+		"Import mode: \"new\" adds everything as new; \"replace\" or \"merge\" act on matching items on this install")
 	setUsageRules(cmd)
 	return cmd
 }
 
+// planned reports whether mode is replace or merge: the modes that replan the
+// staged upload and apply with its plan_digest (B8R-29). New keeps the
+// upload preview and applies without a digest.
+func planned(mode gen.PackageImportApplyRequestMode) bool {
+	return mode == gen.PackageImportApplyRequestModeReplace || mode == gen.PackageImportApplyRequestModeMerge
+}
+
 func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) error {
+	mode := gen.PackageImportApplyRequestMode(fl.mode)
+	if !mode.Valid() {
+		return fail(cmd, exitUsage, "--mode %q is not a mode; use new, replace or merge", fl.mode)
+	}
 	data, err := readUpload(cmd, path)
 	if err != nil {
 		return err
@@ -75,13 +94,25 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 		return failErr(cmd, err)
 	}
 	printPreview(cmd, &preview)
+	if len(preview.WillAdd) > 1 {
+		fmt.Fprintln(cmd.ErrOrStderr(), lossWarning)
+	}
+
+	applyReq := gen.PackageImportApplyRequest{Mode: mode}
+	if planned(mode) {
+		digest, replanErr := replan(cmd, client, preview.StagingId, mode)
+		if replanErr != nil {
+			return replanErr
+		}
+		applyReq.PlanDigest = &digest
+		applyReq.Decisions = &[]gen.PackageImportDecision{}
+	}
 
 	if !fl.yes && !confirm(cmd, len(preview.WillAdd), fl.mode) {
 		fmt.Fprintln(stdout, "Import cancelled.")
 		return &exitError{code: exitFailed, msg: "import cancelled"}
 	}
 
-	applyReq := gen.PackageImportApplyRequest{Mode: gen.PackageImportApplyRequestMode(fl.mode)}
 	if ws != nil {
 		applyReq.WorkspaceId = &ws.Id
 	}
@@ -255,7 +286,9 @@ func applyAmbiguous(cmd *cobra.Command, p *gen.PackageImportPreview) error {
 
 // applyFailure prints the apply refusal: the rollback texts of the CLI rows
 // for import_rolled_back and import_rollback_incomplete (FR-037), the
-// error line otherwise.
+// error line otherwise. An undone import of several agents also names each
+// agent it had already added and removed again, with the work removed with it
+// (B2A-21).
 func applyFailure(cmd *cobra.Command, err error, stagingID string) error {
 	var ae *apiError
 	if !errors.As(err, &ae) {
@@ -263,21 +296,220 @@ func applyFailure(cmd *cobra.Command, err error, stagingID string) error {
 	}
 	switch ae.code() {
 	case omnpkg.CodeImportRolledBack:
+		removed := printRemovedWithWork(cmd, ae)
 		reason := ae.body.Error
 		if reason == "" {
 			reason = ae.code()
 		}
+		if removed > 0 {
+			return failLine(cmd, fmt.Sprintf("Import failed and was undone; no agent from the package is left: %s.", reason))
+		}
 		return failLine(cmd, fmt.Sprintf("Import failed; nothing was imported: %s.", reason))
 	case omnpkg.CodeImportRollbackIncomplete:
+		removed := printRemovedWithWork(cmd, ae)
 		staging := ae.detail("staging_id")
 		if staging == "" {
 			staging = stagingID
 		}
-		return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone. The agent was never visible. "+
-			"Agent %s, staging %s. Restart the gateway to finish the clean-up; "+
-			"see 'Recover from a failed import' in the CLI guide.", ae.detail("agent_id"), staging))
+		if removed == 0 && ae.detail("agent_id") != "" {
+			return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone. The agent was never visible. "+
+				"Agent %s, staging %s. Restart the gateway to finish the clean-up; "+
+				"see 'Recover from a failed import' in the CLI guide.", ae.detail("agent_id"), staging))
+		}
+		return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone (staging %s%s). "+
+			"Restart the gateway to finish the clean-up; "+
+			"see 'Recover from a failed import' in the CLI guide.", staging, leftoversSuffix(ae)))
 	}
-	return failErr(cmd, err)
+	return planFailure(cmd, err)
+}
+
+// runAgainLine follows a refusal that means the plan the CLI holds is no
+// longer the server's (B8R-29: plan_stale, plan_digest_mismatch,
+// plan_digest_required).
+const runAgainLine = "Run the import again to get a new plan."
+
+// planFailure is failErr plus runAgainLine for the plan refusals.
+func planFailure(cmd *cobra.Command, err error) error {
+	ferr := failErr(cmd, err)
+	var ae *apiError
+	if errors.As(err, &ae) {
+		switch ae.code() {
+		case omnpkg.CodePlanStale, omnpkg.CodePlanDigestMismatch, omnpkg.CodePlanDigestRequired:
+			fmt.Fprintln(cmd.ErrOrStderr(), runAgainLine)
+		}
+	}
+	return ferr
+}
+
+// choiceLine points to the screen that can make the per-item choices the
+// command line cannot (B8R-29, ruling 71: stops even with --yes).
+const choiceLine = "Nothing was imported. Choose the targets for these items on the Import page, or import with --mode new."
+
+// replan plans the staged upload in mode with no per-item decisions
+// (POST …/import/{staging_id}/preview, body {mode, decisions: []}), prints
+// the plan rows and the mode, and returns the plan_digest the apply sends
+// back. A plan that needs a per-item choice (a row with target_choices, or a
+// 422 target_ambiguous answer) stops before the apply with exit 1. The
+// replan writes nothing on the server, so any failure here leaves nothing
+// applied.
+func replan(cmd *cobra.Command, client *gatewayClient, stagingID string, mode gen.PackageImportApplyRequestMode) (string, error) {
+	body, err := json.Marshal(gen.PackageImportPlanRequest{
+		Mode:      gen.PackageImportPlanRequestMode(mode),
+		Decisions: &[]gen.PackageImportDecision{},
+	})
+	if err != nil {
+		return "", failErr(cmd, err)
+	}
+	var plan gen.PackageImportPreview
+	resp, err := client.send(cmd.Context(), http.MethodPost,
+		"/api/v1/packages/import/"+url.PathEscape(stagingID)+"/preview", "application/json", body)
+	if err == nil {
+		err = decodeAnswer(resp, http.StatusOK, &plan)
+	}
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.code() == omnpkg.CodeTargetAmbiguous {
+			ferr := failErr(cmd, err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "  needs a choice: %s\n", ae.detail("ref"))
+			fmt.Fprintln(cmd.ErrOrStderr(), choiceLine)
+			return "", ferr
+		}
+		return "", planFailure(cmd, err)
+	}
+	if plan.Items == nil {
+		return "", fail(cmd, exitFailed, "the gateway's %s plan lists no items; nothing was imported", mode)
+	}
+	if plan.PlanDigest == nil || *plan.PlanDigest == "" {
+		return "", fail(cmd, exitFailed, "the gateway's %s plan has no plan_digest; nothing was imported", mode)
+	}
+	printPlan(cmd, mode, *plan.Items)
+
+	var choose []gen.PackageItemRow
+	for _, r := range *plan.Items {
+		if r.TargetChoices != nil && len(*r.TargetChoices) > 0 {
+			choose = append(choose, r)
+		}
+	}
+	if len(choose) > 0 {
+		out := cmd.ErrOrStderr()
+		fmt.Fprintf(out, "error: %d item(s) match several items on this install and need a choice (code %s)\n",
+			len(choose), omnpkg.CodeTargetAmbiguous)
+		for _, r := range choose {
+			names := make([]string, len(*r.TargetChoices))
+			for i, c := range *r.TargetChoices {
+				names[i] = fmt.Sprintf("%q (%s)", c.Name, c.Id)
+			}
+			fmt.Fprintf(out, "  needs a choice: %s %q: %s\n", r.Kind, r.Name, strings.Join(names, ", "))
+		}
+		return "", failLine(cmd, choiceLine)
+	}
+	return *plan.PlanDigest, nil
+}
+
+// printPlan prints the mode and every plan row (B8R-29, ruling 69: also with
+// --yes): the action, the existing item a replace or merge acts on, and the
+// server's detail lines, which name what is overwritten, added and kept.
+// Owned rows are indented under their owner.
+func printPlan(cmd *cobra.Command, mode gen.PackageImportApplyRequestMode, rows []gen.PackageItemRow) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Plan (mode %s):\n", mode)
+	for _, r := range rows {
+		indent := "  "
+		if r.Owner != nil && *r.Owner != "" {
+			indent = "    "
+		}
+		fmt.Fprintf(out, "%s%s %q: %s\n", indent, r.Kind, r.Name, planAction(&r))
+		if r.Details != nil {
+			for _, d := range *r.Details {
+				fmt.Fprintf(out, "%s    %s\n", indent, d)
+			}
+		}
+	}
+}
+
+// planAction renders a row's action with its target ("replace \"Old\"
+// (id)") or the name it is added as.
+func planAction(r *gen.PackageItemRow) string {
+	switch r.Action {
+	case gen.PackageItemRowActionReplace, gen.PackageItemRowActionMerge:
+		target := ""
+		if r.TargetName != nil {
+			target = fmt.Sprintf(" %q", *r.TargetName)
+		}
+		if r.TargetId != nil {
+			target += " (" + *r.TargetId + ")"
+		}
+		return string(r.Action) + target
+	case gen.PackageItemRowActionAdd:
+		if r.ProposedName != nil && *r.ProposedName != r.Name {
+			return fmt.Sprintf("add as new, named %q", *r.ProposedName)
+		}
+		return "add as new"
+	}
+	return string(r.Action)
+}
+
+// undoneDetails decodes the details of an undone import's 500 answer into the
+// generated PackageImportUndoneDetails. A body that does not decode is
+// reported as a warning line and treated as naming no removed agent.
+func undoneDetails(cmd *cobra.Command, ae *apiError) gen.PackageImportUndoneDetails {
+	var d gen.PackageImportUndoneDetails
+	if ae.body.Details == nil {
+		return d
+	}
+	raw, err := json.Marshal(*ae.body.Details)
+	if err == nil {
+		err = json.Unmarshal(raw, &d)
+	}
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the gateway's details of the undone import could not be read: %v\n", err)
+		return gen.PackageImportUndoneDetails{}
+	}
+	return d
+}
+
+// printRemovedWithWork prints one line per agent the undo removed after it
+// had been added, with the cascade's counts (B2A-21), and returns how many.
+func printRemovedWithWork(cmd *cobra.Command, ae *apiError) int {
+	d := undoneDetails(cmd, ae)
+	if d.RemovedWithWork == nil {
+		return 0
+	}
+	out := cmd.ErrOrStderr()
+	for _, r := range *d.RemovedWithWork {
+		fmt.Fprintf(out, "Removed %q (%s) with its work: %s deleted, %s kept because shared, %s unassigned, "+
+			"%s updated, %s removed.\n", r.Name, r.NewId,
+			plural(r.SessionsDeleted, "chat"), plural(r.SessionsKeptShared, "chat"),
+			plural(r.TasksUnassigned, "task"), plural(r.WorkspacesUpdated, "workspace"),
+			plural(r.DelegationLinesRemoved, "delegation line"))
+	}
+	return len(*d.RemovedWithWork)
+}
+
+// leftoversSuffix names what an incomplete undo left behind (names only).
+func leftoversSuffix(ae *apiError) string {
+	if ae.body.Details == nil {
+		return ""
+	}
+	items, ok := (*ae.body.Details)["leftovers"].([]any)
+	if !ok || len(items) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		if s, ok := it.(string); ok {
+			names = append(names, s)
+		}
+	}
+	return "; left: " + strings.Join(names, ", ")
+}
+
+// plural renders "1 chat" or "3 chats".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // printResult prints the outcome lines of a committed import: the result

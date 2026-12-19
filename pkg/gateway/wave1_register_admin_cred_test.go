@@ -28,6 +28,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/onboarding"
+	providercommon "github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -313,18 +314,30 @@ func TestProviderPUT_StoresAPIKeyRef(t *testing.T) {
 	// api.anthropic.com endpoint (which would reject our fake key with 401 →
 	// InvalidKey → 422, blocking the credential-ref storage mechanics under test).
 	//
-	// The stub returns HTTP 200 for both:
-	//   GET  /models           — FetchModels selects a probe model from the list
-	//   POST /chat/completions — probeCompletion classifies 200+no-error as Valid
+	// The row speaks the Anthropic protocol, so the key check (issue #2029,
+	// pkg/providers/validate.go::probeAnthropicMessages) POSTs
+	// {base}/v1/messages; the stub answers 200 with no embedded error there,
+	// which classify maps to Valid. /models and /chat/completions keep their
+	// 200 answers for any other route a probe could take.
 	//
+	// The edition is hosted, so a catalog row's stored api_base is ignored
+	// unless the operator's allow list names its host
+	// (providercommon.CatalogBaseOverrideRefused): the stub's loopback address
+	// is allow-listed below, otherwise the check would reach the real endpoint.
 	// NoopChecker (ssrfChecker == nil) uses a plain http.Client, so 127.0.0.1 is
 	// reachable with no SSRF block.
+	providercommon.SetEndpointAllowlist([]string{"127.0.0.1"})
+	t.Cleanup(func() { providercommon.SetEndpointAllowlist(nil) })
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/models":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"data":[{"id":"claude-3-haiku-20240307"}]}`))
+		case "/v1/messages":
+			// The Anthropic probe route → 200 Valid
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"type":"message","role":"assistant","content":[{"type":"text","text":"ok"}]}`))
 		default:
 			// /chat/completions and anything else → 200 Valid
 			w.WriteHeader(http.StatusOK)

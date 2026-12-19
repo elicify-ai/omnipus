@@ -46,7 +46,10 @@ describe('SkillBrowser file install, reserved built-in name', () => {
     vi.mocked(installSkillFromFile).mockRejectedValue(
       new ApiError(409, reserved, { code: 'BUILTIN_NAME_RESERVED' }),
     )
-    render(<QueryClientProvider client={client}><SkillBrowser open onOpenChange={vi.fn()} /></QueryClientProvider>)
+    // onReviewCatalogInstall is the required C-13/FR-042 handoff prop since
+    // the catalog install review (#2051); this file pins the file-install
+    // refusal, so a no-op handoff is correct here.
+    render(<QueryClientProvider client={client}><SkillBrowser open onOpenChange={vi.fn()} onReviewCatalogInstall={vi.fn()} /></QueryClientProvider>)
     const user = userEvent.setup()
     await screen.findByText('Install from file', { exact: true })
     const input = document.querySelector('input[type="file"]')

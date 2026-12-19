@@ -95,15 +95,38 @@ func (al *AgentLoop) boundAudioNeedsTranscription(msg bus.InboundMessage) bool {
 // turn will actually consume. An over-bound expansion is refused, never
 // truncated, with nothing written.
 func (al *AgentLoop) admitBoundConnectorInputCtx(ctx context.Context, msg *bus.InboundMessage) (refusal string, err error) {
+	return al.admitBoundConnectorInputForMain(ctx, msg, "")
+}
+
+// admitBoundConnectorInputForMain is the bound-connector admission. With
+// wantMainID empty it is today's admission exactly. With wantMainID set
+// (#1931 FR-028 (a): a Main redirect typed in a connector), the instance must
+// still be bound, on THIS call's one config snapshot, to the pair whose Main is
+// wantMainID; otherwise it refuses before any write (no capture, no transcript
+// entry, no Main created), never with the silent unbound no-op.
+func (al *AgentLoop) admitBoundConnectorInputForMain(ctx context.Context, msg *bus.InboundMessage, wantMainID string) (refusal string, err error) {
 	if msg == nil {
 		return "", nil
 	}
+	const unroutable = "This conversation can't be handled right now."
 	// 1. Bound?
 	pair, _, bound := al.boundConnectorPair(*msg)
 	if !bound {
+		if wantMainID != "" {
+			return unroutable, fmt.Errorf("connector intake: instance %q is no longer bound; main %q cannot be addressed", connectorInstanceKey(*msg), wantMainID)
+		}
 		return "", nil
 	}
-	const unroutable = "This conversation can't be handled right now."
+	// 1b. Pinned Main (FR-028 (a)): same snapshot as the binding above.
+	if wantMainID != "" {
+		mainID, idErr := session.MainSessionID(pair.WorkspaceID, pair.AgentID)
+		if idErr != nil {
+			return unroutable, fmt.Errorf("connector intake: main of %s/%s: %w", pair.WorkspaceID, pair.AgentID, idErr)
+		}
+		if mainID != wantMainID {
+			return unroutable, fmt.Errorf("connector intake: instance %q is now bound to main %q, not %q", connectorInstanceKey(*msg), mainID, wantMainID)
+		}
+	}
 	// 2. Eligibility (FR-003): never create a main for a hidden pair.
 	deps := al.loadAddressDeps()
 	if deps == nil {

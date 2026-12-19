@@ -28,6 +28,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	workspacepkg "github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // u5aDeps builds a minimal Deps over an isolated temp home whose live config
@@ -47,11 +48,11 @@ func u5aDeps(t *testing.T, exclude []string, roster ...string) (*Deps, *config.C
 		cfg.Agents.List = append(cfg.Agents.List, config.AgentConfig{ID: id})
 	}
 	deps := &Deps{
-		Home:             home,
-		ConfigPath:       filepath.Join(home, "config.json"),
-		GetCfg:           func() *config.Config { return cfg },
-		MutateConfig:     func(fn func(*config.Config) error) error { return fn(cfg) },
-		SaveConfigLocked: func(*config.Config) error { return nil },
+		Home:               home,
+		ConfigPath:         filepath.Join(home, "config.json"),
+		GetCfg:             func() *config.Config { return cfg },
+		MutateConfig:       func(fn func(*config.Config) error) error { return fn(cfg) },
+		UpdateConfigLocked: cfgfile.RefuseWrite("workspace and agent tools write entity and delegation files, never config.json"),
 	}
 	return deps, cfg, home
 }

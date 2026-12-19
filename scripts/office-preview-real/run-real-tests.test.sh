@@ -47,7 +47,7 @@ bash "$here/verify-log.sh" "not a test" "$log" 0 2>/dev/null
 expect "verify: bad name" 1 "$?"
 
 echo "run-real-tests.sh with a stand-in go"
-mkdir -p "$tmp/bin" "$tmp/office" "$tmp/renderer" "$tmp/repo"
+mkdir -p "$tmp/bin" "$tmp/renderer" "$tmp/repo"
 cat > "$tmp/bin/go" <<'FAKE'
 #!/usr/bin/env bash
 # Prints whatever behaviour the case asked for, for the test named in -run.
@@ -76,7 +76,7 @@ run() { # label wanted-exit fake-go list [env assignments...]
   local label="$1" wanted="$2" fake="$3" chosen="$4"
   shift 4
   env PATH="$tmp/bin:$PATH" FAKE_GO="$fake" OFFICE_REAL_LIST="$chosen" OFFICE_REAL_REPO="$tmp/repo" \
-    OMNIPUS_TEST_OFFICE_ROOT="$tmp/office" OMNIPUS_TEST_RENDERER_ROOT="$tmp/renderer" \
+    OMNIPUS_TEST_RENDERER_ROOT="$tmp/renderer" \
     OMNIPUS_OFFICE_REAL_TESTS_JOB="" GITHUB_STEP_SUMMARY="$tmp/summary" "$@" \
     bash "$here/run-real-tests.sh" "$tmp/logs" > /dev/null 2>&1
   expect "run: $label" "$wanted" "$?"
@@ -92,7 +92,7 @@ run "list of comments only" 1 pass "$tmp/comments"
 run "malformed list line" 1 pass "$tmp/badline"
 run "list file absent" 1 pass "$tmp/no-such-list"
 run "handover variable set" 1 pass "$tmp/list" OMNIPUS_OFFICE_REAL_TESTS_JOB=somejob
-run "office folder unset" 1 pass "$tmp/list" OMNIPUS_TEST_OFFICE_ROOT=
+run "renderer folder unset" 1 pass "$tmp/list" OMNIPUS_TEST_RENDERER_ROOT=
 run "renderer folder absent" 1 pass "$tmp/list" OMNIPUS_TEST_RENDERER_ROOT="$tmp/no-such-folder"
 
 echo "real-tests.txt"
