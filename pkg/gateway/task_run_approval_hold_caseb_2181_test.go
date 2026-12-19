@@ -33,7 +33,7 @@ func TestTaskRunApprovalHold2181_CaseB_CardInPersonChat_SpendsNoTries(t *testing
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent(l11263Agent)
 	require.True(t, ok)
 	inst.Provider = root
-	turns := countParentTurns(t, h)
+	turns := countParentTurns(t, h, root.release)
 
 	created := h.createTask(t, "")
 	caller := l11263Script(l11263Call("start-task", "run_task", map[string]any{"task_id": created.Id}))

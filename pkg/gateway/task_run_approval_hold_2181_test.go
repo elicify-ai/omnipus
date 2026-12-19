@@ -199,6 +199,27 @@ type holdScriptRoot struct {
 	// closed, so a test can read its baselines while the card is pending
 	// and the parent's turn has not ended yet.
 	endGate <-chan struct{}
+	// awaitHelperOutcome wires outcomeQueued, the interrupt_received edge
+	// (the helper's outcome queued into the parent's live turn). The
+	// early-order tests use it to make the claim call wait until the outcome
+	// is queued — the outcome then provably precedes the read call's prompt,
+	// which reads it, and the exact count of 4 is deterministic. The
+	// late-order test wires it so its READ call can wait for the answer that
+	// lands during that call's flight. Without it the outcome can land just
+	// after the read call's prompt was built (the late shape), and the call
+	// count then depends on timing.
+	awaitHelperOutcome bool
+	outcomeQueued      <-chan struct{}
+	// secondCallBegan, when set, is closed by the parent provider itself the
+	// moment its claim turn's SECOND call (the read call) begins. The
+	// late-order test hands the channel to its leaf's finalGate: the helper's
+	// answer is produced only once that call is in flight, so it cannot be
+	// absorbed into the prompt that call already sent, and the call's own
+	// outcomeQueued wait holds the call open until the answer is really
+	// queued — the turn must then continue once more to read it. Nil (the
+	// default) changes nothing.
+	secondCallBegan     chan struct{}
+	secondCallBeganOnce sync.Once
 }
 
 func (p *holdScriptRoot) count() int {
@@ -255,7 +276,45 @@ func (p *holdScriptRoot) Chat(ctx context.Context, _ []providers.Message, _ []pr
 	p.claimed = true
 	p.mu.Unlock()
 	if again {
+		// The claim turn's read call. When the late-order test set
+		// secondCallBegan, open the helper's gate now — its answer can then
+		// only arrive while THIS call is in flight, never in the prompt
+		// already sent — and hold the call open (bounded) until the answer is
+		// really queued in the live turn (the interrupt_received event), so
+		// the turn provably continues once more to read it.
+		if p.secondCallBegan != nil {
+			p.secondCallBeganOnce.Do(func() { close(p.secondCallBegan) })
+		}
+		if p.outcomeQueued != nil {
+			select {
+			case <-p.outcomeQueued:
+			case <-time.After(holdEndBound):
+				// No outcome reached the live turn: read anyway; the exact
+				// turn and call counts then report what happened instead.
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		return &providers.LLMResponse{Content: holdClaimDone}, nil
+	}
+	if p.outcomeQueued != nil && p.secondCallBegan == nil {
+		// The claim call of the early-order tests (the late-order test is
+		// recognised by secondCallBegan and must NOT wait here — its answer
+		// comes only during the read call): hold it open (bounded) until the
+		// helper's outcome is queued in the live turn, so the outcome
+		// provably precedes the read call's prompt — the read call then
+		// reads it from its own prompt and the exact count of 4 is
+		// deterministic (the 1-in-30 CardExpiry failure of proof run 4 was
+		// this race lost once: the answer queued during the read call
+		// instead of before its prompt).
+		select {
+		case <-p.outcomeQueued:
+		case <-time.After(holdEndBound):
+			// No outcome reached the live turn: claim anyway; the exact
+			// turn and call counts then report what happened instead.
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return &providers.LLMResponse{ToolCalls: []providers.ToolCall{p.claim}}, nil
 }
@@ -282,6 +341,9 @@ type holdRun struct {
 type holdTurnCounter struct {
 	mu    sync.Mutex
 	count int
+	// outcomeQueued closes at the first steering message queued into the
+	// parent's live turn after release closes: the helper's outcome.
+	outcomeQueued chan struct{}
 }
 
 func (c *holdTurnCounter) n() int {
@@ -290,9 +352,10 @@ func (c *holdTurnCounter) n() int {
 	return c.count
 }
 
-func countParentTurns(t *testing.T, h *l11263Harness) *holdTurnCounter {
+func countParentTurns(t *testing.T, h *l11263Harness, release <-chan struct{}) *holdTurnCounter {
 	t.Helper()
-	c := &holdTurnCounter{}
+	c := &holdTurnCounter{outcomeQueued: make(chan struct{})}
+	var queuedOnce sync.Once
 	sub := h.api.agentLoop.SubscribeEvents(4096)
 	done := make(chan struct{})
 	t.Cleanup(func() {
@@ -305,6 +368,13 @@ func countParentTurns(t *testing.T, h *l11263Harness) *holdTurnCounter {
 			case ev, ok := <-sub.C:
 				if !ok {
 					return
+				}
+				if ev.Kind == agent.EventKindInterruptReceived && ev.Meta.AgentID == l11263Agent {
+					select {
+					case <-release:
+						queuedOnce.Do(func() { close(c.outcomeQueued) })
+					default:
+					}
 				}
 				if ev.Kind == agent.EventKindTurnStart && ev.Meta.AgentID == l11263Agent {
 					c.mu.Lock()
@@ -339,10 +409,13 @@ func startHeldRunWith(t *testing.T, leaf *l11263Provider, root *holdScriptRoot, 
 	if beforeStart != nil {
 		beforeStart(h)
 	}
-	turns := countParentTurns(t, h)
 	root.pending = func() bool { return len(h.reg.pendingApprovals()) > 0 }
 	if root.release == nil {
 		root.release = leaf.observed
+	}
+	turns := countParentTurns(t, h, root.release)
+	if root.awaitHelperOutcome {
+		root.outcomeQueued = turns.outcomeQueued
 	}
 	if root.first == nil {
 		root.first = []providers.ToolCall{l11263Delegate(l11263Leaf)}
@@ -411,19 +484,68 @@ func (r *holdRun) requireAnsweredRunEnds(t *testing.T, label string) {
 }
 
 func TestTaskRunApprovalHold2181_DenyEndsTheHold(t *testing.T) {
-	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{awaitHelperOutcome: true})
 	r.requireQuiet(t, "before Deny")
 	r.h.answerApproval(t, r.entry, ApprovalActionDeny)
 	r.requireAnsweredRunEnds(t, "Deny")
 }
 
 func TestTaskRunApprovalHold2181_CardExpiryEndsTheHold(t *testing.T) {
-	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{})
+	r := startHeldRun(t, l11263Script(l11263Write()), &holdScriptRoot{awaitHelperOutcome: true})
 	r.requireQuiet(t, "before expiry")
 	// The card's own expiry: the registry's production timeout handler, the
 	// function its timer calls when the card's time runs out.
 	r.h.reg.fireTimeout(r.entry.ApprovalID)
 	r.requireAnsweredRunEnds(t, "card expiry")
+}
+
+// CA 16:27Z rule 4: the LATE order, pinned on purpose. The helper's answer
+// lands while the parent's closing claim call is RUNNING — the leaf's final
+// answer is event-gated on the claim call's start (holdScriptRoot.claimStarted
+// closed in the claim path; l11263Provider.finalGate holds the answer until
+// then) — never a sleep — so the turn continues once more to read it
+// ("Steering arrived after direct LLM response"): the claim turn makes THREE
+// calls, r.rootCalls+3 in total. The outcome is the same as the fixed order:
+// the parent takes exactly one turn after the hold, the refused write never
+// runs, no goal try is spent, and the run's result starts "Blocked" (the
+// parent's claim).
+func TestTaskRunApprovalHold2181_LateHelperAnswerDuringClaimTurnSecondCall_ExactlyFiveCalls(t *testing.T) {
+	// The late order: the helper's answer lands while the parent's claim
+	// turn's SECOND call (the read call) is in flight. Two event edges make
+	// that ordering provable instead of timed: the read call opens the
+	// leaf's gate the moment it begins (secondCallBegan), so the answer
+	// cannot exist when that call's prompt was built and cannot be absorbed
+	// into it; and the same call then waits for the answer to be really
+	// queued in the live turn (the interrupt_received event, bounded by
+	// holdEndBound), so it cannot land after the call returned either. The
+	// turn must therefore continue once more to read it: three calls in the
+	// claim turn, rootCalls+3 in total. (Two earlier gates were tried and
+	// were wrong: opening at the claim call's START lets the steering be
+	// absorbed into the read call's prompt — 2 calls; opening at the read
+	// call's request event still raced the delivery hop, which is slower
+	// than an instant provider call — see the report's selection-run-1
+	// section for both red runs.)
+	second := make(chan struct{})
+	// awaitHelperOutcome wires outcomeQueued (the interrupt_received edge):
+	// the read call waits for the queued answer. With secondCallBegan set,
+	// the claim call skips its own early-order wait.
+	root := &holdScriptRoot{awaitHelperOutcome: true, secondCallBegan: second}
+	leaf := l11263Script(l11263Write())
+	leaf.finalGate = second
+	r := startHeldRun(t, leaf, root)
+	r.requireQuiet(t, "before Deny")
+	r.h.answerApproval(t, r.entry, ApprovalActionDeny)
+	require.Eventually(t, func() bool { return r.root.count() >= r.rootCalls+3 }, holdEndBound, 10*time.Millisecond,
+		"late order: the claim turn continues once more to read the answer that landed during its second call")
+	final := r.h.awaitTaskAnswered(t, r.taskID)
+	require.Equal(t, r.runSession, final.SessionID, "late order: the run ends in the run it started in")
+	require.Equal(t, r.rootTurns+1, r.turns.n(), "late order: after the hold the parent still takes exactly one turn (its claim)")
+	require.Equal(t, r.rootCalls+3, r.root.count(),
+		"late order: exactly %d calls in total — the claim turn makes three (claim, read the answer, end)", r.rootCalls+3)
+	require.True(t, strings.HasPrefix(final.Result, "Blocked"), "late order: the run ends through the parent's claim; got %q", final.Result)
+	_, err := os.Stat(filepath.Join(r.h.workDir, l11263File))
+	require.True(t, os.IsNotExist(err), "late order: the refused write never ran")
+	require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "late order: no goal try was spent")
 }
 
 func TestTaskRunApprovalHold2181_PersonStopDuringHoldEndsTheRun(t *testing.T) {

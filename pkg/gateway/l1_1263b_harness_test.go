@@ -55,6 +55,14 @@ type l11263Provider struct {
 	results  map[string]string
 	observed chan struct{}
 	once     sync.Once
+	// finalGate, when set, holds the provider's FINAL answer (the plain-text
+	// end after its scripted steps) until the gate is closed — an event edge a
+	// test closes from the other agent's own model call, so an answer's
+	// landing order relative to that call is pinned by an event, never a
+	// sleep. The wait is bounded by holdEndBound: on bound expiry the answer
+	// returns anyway, so the exact turn and call counts report what happened.
+	// Nil (the default) changes nothing for the existing tests.
+	finalGate <-chan struct{}
 }
 
 func l11263Script(calls ...providers.ToolCall) *l11263Provider {
@@ -77,6 +85,16 @@ func (p *l11263Provider) Chat(ctx context.Context, msgs []providers.Message, _ [
 	}
 	if p.next == len(p.steps) {
 		p.mu.Unlock()
+		if p.finalGate != nil {
+			select {
+			case <-p.finalGate:
+			case <-time.After(holdEndBound):
+				// The edge never came: answer anyway; the exact turn and
+				// call counts then report what happened instead.
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		return &providers.LLMResponse{Content: "Approval probe finished."}, nil
 	}
 	step := p.steps[p.next]
