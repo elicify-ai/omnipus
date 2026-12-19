@@ -3,22 +3,24 @@
 # bundle #1913). Runs scripts/install.sh against an unpublished release
 # folder on the machine it should install on, then checks what landed:
 #
-#   1. default install: the binary and pdfium/ in the §10 folder (Linux
-#      <prefix>/share/omnipus/pdfium, macOS <prefix>/pdfium) and the bundled
-#      Chrome where the platform carries one;
+#   1. default install: the binary, pdfium/ and documents/ in the §10
+#      folders (Linux <prefix>/share/omnipus/<slot>, macOS <prefix>/<slot>)
+#      and the bundled Chrome where the platform carries one;
 #   2. the installed renderer answers a real request (its packaged manifest
-#      and file fingerprints are checked by renderer-smoke.py), and the
-#      installed binary's own doctor has no pdf-renderer warning
-#      (WARN-PREVIEW-000/001) for this prefix;
+#      and file fingerprints are checked by renderer-smoke.py), the installed
+#      document runtime passes the P8 smoke (tests/p8/test_native_packaging.py)
+#      from its installed folder, and the installed binary's own doctor has
+#      no pdf-renderer warning (WARN-PREVIEW-000/001) for this prefix;
 #   3. the opt-out: an unknown option (--without-office, gone since
 #      5 Dec 2026, Q3) is refused and changes nothing;
-#      --without-pdf-renderer removes pdfium/;
+#      --without-pdf-renderer removes pdfium/ and keeps documents/;
 #   4. a tampered component download refuses the install and leaves no
 #      component folder behind.
 #
 # usage: install-check.sh <release-dir> <prefix>
 #   <release-dir> holds omnipus_<Os>_<arch>.tar.gz,
-#   pdfium_<os>_<arch>.tar.gz and checksums.txt for this machine.
+#   pdfium_<os>_<arch>.tar.gz, documents_<os>_<arch>.tar.gz and checksums.txt
+#   for this machine.
 #   <prefix> is created; the binary goes to <prefix>/bin.
 set -euo pipefail
 
@@ -44,6 +46,7 @@ case "$(uname -m)" in
 esac
 pdfium="$goos_root/pdfium"
 chromium="$goos_root/chromium"
+documents="$goos_root/documents"
 
 run_install() { # <prefix> <release-dir> [flags]
   local p="$1" r="$2"
@@ -60,6 +63,8 @@ find "$prefix" -maxdepth 4 | sort | sed "s|^$prefix|<prefix>|"
 [ -x "$prefix/bin/omnipus" ] || die "no binary at $prefix/bin/omnipus"
 [ -f "$pdfium/manifest.json" ] || die "no pdfium/manifest.json at $pdfium"
 [ -x "$pdfium/omnipus-pdfium" ] || die "no renderer program at $pdfium/omnipus-pdfium"
+[ -f "$documents/manifest.json" ] || die "no documents/manifest.json at $documents"
+[ -x "$documents/bin/python3" ] || die "no document Python at $documents/bin/python3"
 
 # Bundled Chrome (ADR-052): every platform but Linux arm64 carries one.
 case "$os-$arch" in
@@ -80,6 +85,10 @@ fi
 # ── 2. The installed renderer works ──────────────────────────────────────────
 step "renderer answers a real request"
 python3 "$here/renderer-smoke.py" "$pdfium" || die "renderer smoke failed"
+
+step "document runtime passes the P8 smoke from its installed folder"
+OMNIPUS_P8_DOCUMENTS_ROOT="$documents" python3 "$repo/tests/p8/test_native_packaging.py" \
+  || die "the installed document runtime failed tests/p8/test_native_packaging.py"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -113,13 +122,15 @@ if run_install "$prefix" "$rel" --without-office; then
   die "install.sh accepted --without-office, which no longer exists"
 fi
 [ -f "$pdfium/manifest.json" ] || die "pdfium/ missing after a refused --without-office"
-echo "install-check: --without-office refused, pdfium/ kept"
+[ -f "$documents/manifest.json" ] || die "documents/ missing after a refused --without-office"
+echo "install-check: --without-office refused, pdfium/ and documents/ kept"
 
 step "re-run with --without-pdf-renderer"
 run_install "$prefix" "$rel" --without-pdf-renderer || die "install.sh --without-pdf-renderer exited $?"
 [ -x "$prefix/bin/omnipus" ] || die "binary missing after --without-pdf-renderer"
 [ ! -e "$pdfium" ] || die "pdfium/ still present after --without-pdf-renderer"
-echo "install-check: pdfium/ removed"
+[ -f "$documents/manifest.json" ] || die "documents/ missing after --without-pdf-renderer"
+echo "install-check: documents/ kept, pdfium/ removed"
 
 # ── 4. A tampered component refuses the install ──────────────────────────────
 step "tampered renderer download is refused"
@@ -132,6 +143,7 @@ if run_install "$work/bad-prefix" "$bad"; then
 fi
 if [ "$os" = linux ]; then bad_root="$work/bad-prefix/share/omnipus"; else bad_root="$work/bad-prefix"; fi
 [ ! -e "$bad_root/pdfium" ] || die "a tampered install left $bad_root/pdfium behind"
+[ ! -e "$bad_root/documents" ] || die "a tampered install left $bad_root/documents behind"
 echo "install-check: tampered download refused, nothing installed"
 
 echo

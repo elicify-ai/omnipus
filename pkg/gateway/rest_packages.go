@@ -22,10 +22,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -35,8 +37,8 @@ import (
 
 // Route body limits (FR-008, FR-045).
 const (
-	packageUploadBodyLimit = 64 << 20 // upload: 64 MiB
-	packageJSONBodyLimit   = 1 << 20  // export and apply JSON: 1 MiB
+	packageUploadBodyLimit = omnpkg.CapBundleBytes + 1 // upload: omnpkg.StageUpload refuses above the bundle cap (LJ-13); the route only backstops
+	packageJSONBodyLimit   = 1 << 20                   // export and apply JSON: 1 MiB
 )
 
 // Gateway-side codes that are not package-format codes (spec error table).
@@ -107,6 +109,18 @@ type packageT5Seams struct {
 	// open of a watched secret file, output unchanged) so the open watcher
 	// proves it would see a leak (spec "Review never opens secret files").
 	PlanOpenSecretFile func()
+
+	// RestoreExactBeforeWrite is called by the gateway's agent RestoreExact
+	// inside the store's lock hold before each file is published, after the
+	// caller's own beforeWrite (B8T-08 / B8R-12a / DB8-5, CA ruling 169
+	// item 2, #1519 hooks rule): an error stops the restore before that
+	// file, as a partial publication. nil changes nothing.
+	RestoreExactBeforeWrite func(id, file string, live agentstore.RawState) error
+
+	// Kinds replaces omnpkg.Kinds() for the import loop (base S9), so the
+	// loop's phases, journal and undo are tested with recording kinds that
+	// are never registered. nil means the registered kinds.
+	Kinds []omnpkg.ItemKind
 }
 
 // packageT5 is the process-wide seam set. Tests must not run in parallel.
@@ -120,7 +134,16 @@ func packageSeamsBlocked() bool {
 		s.EnsureMain != nil || s.WriteWorkspace != nil || s.SaveDelegation != nil ||
 		s.AfterMembershipWrite != nil || s.PublishRename != nil || s.DiscardPending != nil ||
 		s.CreatePendingFault != "" || s.RecoveryLeave != nil || s.SyncDir != nil || s.Now != nil ||
-		s.PlanOpenSecretFile != nil
+		s.PlanOpenSecretFile != nil || s.Kinds != nil || s.RestoreExactBeforeWrite != nil
+}
+
+// packageImportKinds is the kinds the import loop runs (packageT5.Kinds in
+// tests, otherwise every registered kind in Order).
+func packageImportKinds() []omnpkg.ItemKind {
+	if packageT5.Kinds != nil {
+		return packageT5.Kinds
+	}
+	return omnpkg.Kinds()
 }
 
 func packageNow() time.Time {
@@ -205,14 +228,22 @@ func (a *restAPI) forgetPreview(stagingID string) {
 // limit, export, review, apply and cancel with the 1 MiB JSON limit. The
 // /import/ subtree carries both apply (POST .../apply) and cancel (DELETE).
 func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
+	// Long routes (LJ-37) are wrapped from the longOpRoutes table; apply and
+	// undo are wrapped where the import subtree dispatches them
+	// (rest_packages_apply.go), POST export and the file download after their
+	// plan checks (rest_packages_export.go, rest_packages_download.go).
 	cm.RegisterHTTPHandler("/api/v1/packages/export", a.adminWrap(a.handlePackageExport))
 	// B1 review routes (spec Reachability): the exact create path plus the
 	// /{plan_id} read subtree, both under adminWrap and its 1 MiB JSON limit.
-	cm.RegisterHTTPHandler("/api/v1/packages/export/plan", a.adminWrap(a.handlePackageExportPlanCreate))
+	cm.RegisterHTTPHandler("/api/v1/packages/export/plan", a.adminWrap(withLongOpRoute(longOpReview, a.handlePackageExportPlanCreate)))
 	cm.RegisterHTTPHandler("/api/v1/packages/export/plan/", a.adminWrap(a.handlePackageExportPlanRead))
 	cm.RegisterHTTPHandler("/api/v1/packages/import",
-		a.withAuthAndBodyLimit(middleware.RequireNotBypass(a.handlePackageImport), packageUploadBodyLimit))
+		a.withAuthAndBodyLimit(middleware.RequireNotBypass(withLongOpRoute(longOpImportUpload, a.handlePackageImport)), packageUploadBodyLimit))
 	cm.RegisterHTTPHandler("/api/v1/packages/import/", a.adminWrap(a.handlePackageImportApply))
+	cm.RegisterHTTPHandler("/api/v1/packages/imports", a.adminWrap(a.handlePackageImportsList))
+	// Landing 1 base (BASE-19): the catalog, with B1's guards from the
+	// interface commit on.
+	cm.RegisterHTTPHandler("/api/v1/packages/catalog", a.adminWrap(a.handlePackageCatalog))
 }
 
 // packageMessages are the human messages per code. A code with no entry uses
@@ -227,7 +258,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeUnsafePath:                 "the package contains an unsafe path",
 	omnpkg.CodeUnsafeEntryType:            "the package contains an entry that is not a regular file or folder",
 	omnpkg.CodeNoSupportedElement:         "the package contains no element this install can import",
-	omnpkg.CodeTooManyAgents:              "the package contains more than 50 agents",
+	omnpkg.CodeTooManyAgents:              "the package contains more than 500 agents",
 	omnpkg.CodeElementTypeNotSupported:    "the package contains an element type this install does not import",
 	omnpkg.CodeInvalidElement:             "an element in the package is not valid",
 	omnpkg.CodeElementNotCreatable:        "the agent in the package breaks a create rule",
@@ -251,6 +282,10 @@ var packageMessages = map[string]string{
 	packageCodeModeNotAvailable:           "only mode \"new\" is available",
 	packageCodeWorkspaceNotFound:          "workspace not found",
 	packageCodeDefaultWSMissing:           "there is no default workspace; name a workspace to import into",
+	omnpkg.CodeNotBuilt:                   "this part of export and import is not built yet in this version",
+	omnpkg.CodeImportNotFound:             "this import was not found; it may have been undone or cleaned up",
+	omnpkg.CodeImportAlreadyUndone:        "this import was already undone",
+	omnpkg.CodeInsufficientDisk:           "there is not enough free disk space for this package; nothing was written",
 }
 
 func packageMessage(code string) string {
@@ -265,19 +300,28 @@ func packageStatus(pe *omnpkg.PackageError) int {
 	switch pe.Code {
 	case omnpkg.CodeExportSelectionInvalid:
 		return http.StatusBadRequest
-	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound:
+	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound,
+		omnpkg.CodeSkillNotFound, omnpkg.CodeConnectorNotFound, omnpkg.CodeImportNotFound:
 		return http.StatusNotFound
+	case omnpkg.CodeNotBuilt:
+		return http.StatusNotImplemented
+	case omnpkg.CodePlanDigestRequired:
+		return http.StatusBadRequest
+	case omnpkg.CodeTargetChanged, omnpkg.CodePlanStale, omnpkg.CodeImportAlreadyUndone:
+		return http.StatusConflict
 	case omnpkg.CodePackageTooLarge:
 		if pe.Detail["limit"] == omnpkg.LimitWindow {
 			return http.StatusUnprocessableEntity
 		}
 		return http.StatusRequestEntityTooLarge
 	case omnpkg.CodeTooManyStagedImports, omnpkg.CodeImportInProgress, omnpkg.CodeNameSuffixExhausted,
-		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy:
+		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy, omnpkg.CodePlanDigestMismatch:
 		return http.StatusConflict
 	case omnpkg.CodeImportRolledBack, omnpkg.CodeImportRollbackIncomplete, packageCodeAuditFailed,
 		omnpkg.CodeStagingCleanupFailed:
 		return http.StatusInternalServerError
+	case omnpkg.CodeInsufficientDisk:
+		return http.StatusInsufficientStorage
 	default:
 		return http.StatusUnprocessableEntity
 	}
@@ -390,15 +434,52 @@ func (a *restAPI) packageAuditLogger() *audit.Logger {
 // (export, upload, import, recovery); the entry's Details carry it as
 // "operation" plus fields. With audit logging off it writes nothing.
 func (a *restAPI) packageAudit(kind, actor, agentID string, fields map[string]string) error {
+	return a.packageAuditDetails(kind, actor, agentID, packageAuditAny(fields))
+}
+
+// packageAuditDetails is packageAudit with detail values of any JSON shape
+// (a list such as the recovery entry's leftovers, CA ruling 105).
+func (a *restAPI) packageAuditDetails(kind, actor, agentID string, fields map[string]any) error {
 	if packageT5.AuditWrite != nil {
-		return packageT5.AuditWrite(kind, fields)
+		seam, err := packageAuditStrings(fields)
+		if err != nil {
+			return err
+		}
+		return packageT5.AuditWrite(kind, seam)
 	}
 	logger := a.packageAuditLogger()
 	if logger == nil {
 		slog.Info("packages: audit entry not written: audit log is off", "operation", kind)
 		return nil
 	}
-	return writePackageAuditEntry(logger, kind, actor, agentID, fields)
+	return writePackageAuditDetails(logger, kind, actor, agentID, fields)
+}
+
+// packageAuditAny is fields as audit details of any JSON shape.
+func packageAuditAny(fields map[string]string) map[string]any {
+	out := make(map[string]any, len(fields))
+	for k, v := range fields {
+		out[k] = v
+	}
+	return out
+}
+
+// packageAuditStrings is fields for the string-valued AuditWrite seam: a
+// string stays as it is, any other value is its JSON encoding.
+func packageAuditStrings(fields map[string]any) (map[string]string, error) {
+	out := make(map[string]string, len(fields))
+	for k, v := range fields {
+		if s, ok := v.(string); ok {
+			out[k] = s
+			continue
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, fmt.Errorf("package audit: encode %s: %w", k, err)
+		}
+		out[k] = string(raw)
+	}
+	return out, nil
 }
 
 // packageAuditEvents maps a package operation to its registered audit event.
@@ -409,7 +490,10 @@ var packageAuditEvents = map[string]string{
 	"recovery": audit.EventPackageRecovery,
 }
 
-func writePackageAuditEntry(logger *audit.Logger, kind, actor, agentID string, fields map[string]string) error {
+// writePackageAuditDetails writes one package audit entry; detail values
+// may be of any JSON shape (CA ruling 105: the recovery entry's leftovers
+// list).
+func writePackageAuditDetails(logger *audit.Logger, kind, actor, agentID string, fields map[string]any) error {
 	event, ok := packageAuditEvents[kind]
 	if !ok {
 		return fmt.Errorf("package audit: unknown operation %q", kind)
@@ -457,12 +541,43 @@ func resized[S ~[]E, E any](_ S, n int) S { return make(S, n) }
 type packageWarning struct {
 	Code, ElementSourceID, Message string
 	Items                          []string
+	// Ref is the bundle ref of the item the warning is about (warnings[].ref
+	// of the preview); empty when it is about none.
+	Ref string
+}
+
+// appendWarningsOnce appends add to dst, leaving out a warning already told
+// (CA rulings 187, 189): a code is told once per bundle ref, and a rename
+// warning (skill_renamed, connector_renamed) once per code and items, so a
+// renamed skill is told once whether the kind's plan or an agent mapping
+// (which carries no ref) reports it (B3S-16).
+func appendWarningsOnce(dst []packageWarning, add ...packageWarning) []packageWarning {
+	for _, w := range add {
+		if slices.ContainsFunc(dst, func(d packageWarning) bool { return sameWarning(d, w) }) {
+			continue
+		}
+		dst = append(dst, w)
+	}
+	return dst
+}
+
+// sameWarning reports whether b repeats a for appendWarningsOnce.
+func sameWarning(a, b packageWarning) bool {
+	switch {
+	case a.Code != b.Code:
+		return false
+	case b.Ref != "" && a.Ref == b.Ref:
+		return true
+	case b.Code == omnpkg.WarnSkillRenamed || b.Code == omnpkg.WarnConnectorRenamed:
+		return slices.Equal(a.Items, b.Items)
+	}
+	return false
 }
 
 func warningsFromEngine(ws []omnpkg.Warning) []packageWarning {
 	out := make([]packageWarning, 0, len(ws))
 	for _, w := range ws {
-		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items})
+		out = append(out, packageWarning{Code: w.Code, ElementSourceID: w.ElementSourceID, Message: w.Message, Items: w.Items, Ref: w.Ref})
 	}
 	return out
 }

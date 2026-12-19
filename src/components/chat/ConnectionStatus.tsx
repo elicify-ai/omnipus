@@ -12,6 +12,7 @@ import {
 } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
+import { ChatColumn } from './ChatColumn'
 import { useConnectionStore } from '@/store/connection'
 import { useChatStore } from '@/store/chat'
 import type { FirstSendStatus } from '@/store/chat/types'
@@ -683,7 +684,12 @@ export function AssistantMessageConnectionStatus({ messageId, agentName }: { mes
     // duplicate the bubble.
     if (lastUser) chat.resendMessage(lastUser.id)
   }
-  return <AssistantConnectionStatus state={display.answer} agentName={agentName} onGenerateAgain={generateAgain} />
+  // #2059 F07: rendered after the reply, in the composer's centred column.
+  return (
+    <ChatColumn>
+      <AssistantConnectionStatus state={display.answer} agentName={agentName} onGenerateAgain={generateAgain} />
+    </ChatColumn>
+  )
 }
 
 // #823 review round 9 (real-browser evidence, CI run 36081327151, scenario

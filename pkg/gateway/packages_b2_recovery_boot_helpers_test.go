@@ -190,6 +190,10 @@ func b2Boot(t *testing.T, home string) *runContextWithOptions {
 	}
 	require.NoError(t, err, "real credential/config/recovery/roster start-up")
 	require.False(t, stop)
+	// loadConfigAndProvider opened this home's shared pool. Keep it alive
+	// through every boot in this test, then stop its sweeper at test cleanup.
+	sessions := gatewayMailSessionsFor(home)
+	t.Cleanup(sessions.Close)
 	return rc
 }
 

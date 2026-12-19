@@ -888,6 +888,7 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// Header notification center (#264).
 	rae.cm.RegisterHTTPHandler("/api/v1/notifications", rae.a.withAuth(rae.a.HandleNotifications))
 	rae.cm.RegisterHTTPHandler("/api/v1/notifications/", rae.a.withAuth(rae.a.HandleNotifications))
+	rae.cm.RegisterHTTPHandler("/api/v1/notification-preferences", rae.a.withAuth(rae.a.HandleNotificationPreferences))
 
 	// Memory settings endpoint (FR-019 / US-6, ADR-027): readable/writable by any
 	// authenticated user (A2/G-02 — not admin-only because recap and retention
@@ -1038,7 +1039,7 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	}
 	// Common to both modes: validating a token and logging out never depend
 	// on how the caller signed in.
-	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withAuth(withRateLimit(validateLimiter, rae.a.HandleValidateToken)))
+	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withFailedValidateLimit(validateLimiter, rae.a.HandleValidateToken))
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/logout", rae.a.withAuth(rae.a.HandleLogout))
 
 	// Integrations provider-picker — search + voice-input providers (Spec-6

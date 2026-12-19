@@ -48,8 +48,8 @@ func (n noRecoveryOps) UnpublishAndDiscard(string) error {
 	n.t.Fatal("recovery must not unpublish for a journal-less staging")
 	return nil
 }
-func (n noRecoveryOps) Audit(string, string, string, string) {}
-func (n noRecoveryOps) PendingIDs() ([]string, error)        { return nil, nil }
+func (n noRecoveryOps) Audit(string, string, string, string, []string) {}
+func (n noRecoveryOps) PendingIDs() ([]string, error)                  { return nil, nil }
 
 // cancelSeamedRegistry builds a registry whose folder removal can be made to
 // fail once through the registry's RemoveDir seam (spec: "test seam makes the

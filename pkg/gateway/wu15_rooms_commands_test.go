@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -60,6 +61,8 @@ func wu15RoomMutationName(name string) bool {
 // supersedes the checkpoint's assumed server output. Visible help/members text
 // is SPA-local; the server must accept a no-op without persistence or sequence.
 func TestWU15Rooms_ServerMembersAndHelpAreNoopsWithUnchangedSequence(t *testing.T) {
+	// not an admission test: the host's memory must not decide it (CA ruling 235)
+	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, nil))
 	h := wu15NewHarness(t)
 	room := h.create("squad", "Launch", "mia", "jim", "researcher2")
 	for _, id := range room.Members {

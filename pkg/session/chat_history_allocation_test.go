@@ -33,7 +33,7 @@ func TestChatHistoryIndex_PrefixIndependentCoreAllocations(t *testing.T) {
 		for i := 0; i < 200; i++ {
 			days[89].Entries = append(days[89].Entries, TranscriptEntry{ID: fmt.Sprintf("common-%03d", i), Role: "user", Content: "identical measured suffix", AgentID: "mia"})
 		}
-		buildChatHistoryDayFixture(t, s, sid, days)
+		buildChatHistoryBulkDayFixture(t, s, sid, days)
 		s.stopStatsFlusher()
 		require.NoError(t, s.FlushSessionStats(sid))
 		historyRead(t, s, sid, historyOptions(40)) // Independently check a real operation before trusting benchmark green.

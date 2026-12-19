@@ -25,7 +25,8 @@
 #   OMNIPUS_INSTALL_URL       override the binary archive URL only (local
 #                             testing, e.g. file:///path/to/omnipus_Linux_x86_64.tar.gz
 #                             — checksum verification is skipped and the
-#                             PDF page renderer is not installed)
+#                             PDF page renderer and the document runtime
+#                             are not installed)
 #   OMNIPUS_REPO              GitHub repo path (default: elicify-ai/omnipus)
 #
 # Supported platforms:
@@ -38,6 +39,14 @@
 # unpacks it where the binary looks for it:
 #   Linux: <install dir>/../share/omnipus/pdfium
 #   macOS: <install dir>/../pdfium
+#
+# Document runtime (P8): by default the installer also fetches
+# documents_<os>_<arch>.tar.gz — the Python, the document libraries
+# (python-docx, openpyxl, python-pptx, reportlab, pypdf) and the font the
+# bundled office skills use — checks it the same way and unpacks it into
+#   Linux: <install dir>/../share/omnipus/documents
+#   macOS: <install dir>/../documents
+# There is no option to skip it.
 #
 # ADR-052 Phase 1 (Bundles + installer):
 #   - On Linux, after extracting the archive we verify the bundled Chrome's
@@ -80,6 +89,9 @@ VERSION="${OMNIPUS_VERSION:-}"
 EXPLICIT_URL="${OMNIPUS_INSTALL_URL:-}"
 BASE_OVERRIDE="${OMNIPUS_INSTALL_BASE_URL:-}"
 WITH_RENDERER=1
+# No option turns the document runtime off; only OMNIPUS_INSTALL_URL (binary
+# archive only) sets WITH_DOCUMENTS=0 below.
+WITH_DOCUMENTS=1
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -155,6 +167,7 @@ esac
 PLATFORM="${OS}_${ARCH}"
 ARCHIVE_NAME="omnipus_${PLATFORM}.tar.gz"
 RENDERER_NAME="pdfium_${GOOS}_${GOARCH}.tar.gz"
+DOCUMENTS_NAME="documents_${GOOS}_${GOARCH}.tar.gz"
 
 # ── Resolve URL ──────────────────────────────────────────────────────────────
 
@@ -163,10 +176,11 @@ if [ -n "$EXPLICIT_URL" ]; then
   ARCHIVE_URL="$EXPLICIT_URL"
   CHECKSUMS_URL=""
   info "using explicit OMNIPUS_INSTALL_URL — checksum verification skipped"
-  if [ "$WITH_RENDERER" -eq 1 ]; then
-    info "(note: OMNIPUS_INSTALL_URL installs the binary archive only — the PDF page renderer is not installed)"
+  if [ "$WITH_RENDERER" -eq 1 ] || [ "$WITH_DOCUMENTS" -eq 1 ]; then
+    info "(note: OMNIPUS_INSTALL_URL installs the binary archive only — the PDF page renderer and the document runtime are not installed)"
   fi
   WITH_RENDERER=0
+  WITH_DOCUMENTS=0
   KEEP_COMPONENTS=1
 else
   if [ -n "$BASE_OVERRIDE" ]; then
@@ -229,9 +243,10 @@ if [ -n "$CHECKSUMS_URL" ]; then
   verify_checksum "$ARCHIVE_NAME" "$ARCHIVE_PATH"
 fi
 
-# ── PDF page renderer: download + verify before installing ───────────────────
-# The component is downloaded and checked before anything is installed, so a
-# bad component leaves the machine as it was.
+# ── Components: download + verify all before installing ──────────────────────
+# Every wanted component (PDF page renderer, document runtime) is downloaded
+# and checked before anything is installed, so a bad component leaves the
+# machine as it was.
 fetch_component() { # <name> <label>
   info "downloading ${BASE_URL}/$1 ($2)"
   fetch "${BASE_URL}/$1" "${WORK_DIR}/$1"
@@ -243,6 +258,9 @@ fetch_component() { # <name> <label>
 }
 if [ "$WITH_RENDERER" -eq 1 ]; then
   fetch_component "$RENDERER_NAME" "PDF page renderer; skip with --without-pdf-renderer"
+fi
+if [ "$WITH_DOCUMENTS" -eq 1 ]; then
+  fetch_component "$DOCUMENTS_NAME" "Python and libraries for the office skills"
 fi
 
 info "extracting archive"
@@ -408,7 +426,7 @@ if [ -d "$CHROMIUM_DIR" ]; then
   info "bundled chrome installed at $TARGET_CHROMIUM"
 fi
 
-# ── PDF page renderer (office-preview spec §10) ──────────────────────────────
+# ── PDF page renderer (office-preview spec §10) and documents (P8) ───────────
 # Linux: <install dir>/../share/omnipus/<slot>; macOS: <install dir>/../<slot>
 # — the binary's packaged slots (pkg/preview/component::PackagedCandidates).
 # A re-run follows the choice: an opted-out component is removed.
@@ -433,6 +451,7 @@ place_component() { # <want 1|0> <release file> <slot> <label>
   fi
 }
 place_component "$WITH_RENDERER" "$RENDERER_NAME" pdfium "PDF page renderer"
+place_component "$WITH_DOCUMENTS" "$DOCUMENTS_NAME" documents "document runtime (office skills)"
 
 # ── Linux host shared libraries (ADR-052 C2) ─────────────────────────────────
 # The bundled full Chrome dynamically links against a documented set of

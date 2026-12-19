@@ -10,6 +10,8 @@ import type { ReactNode } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolCall } from '@/lib/api'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -102,6 +104,13 @@ describe('finished write rows keep the server Library link (FR-011)', () => {
     useUiStore.getState().closePanel()
     registerChatView(SID, 'W')
     useChatStore.setState({ messages: [], toolCalls: {}, toolCallOrder: [] })
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // row's link click is judged at once (known) instead of waiting for the
+    // status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
   })
 
   it.each(['write_file', 'edit_file', 'append_file'])(

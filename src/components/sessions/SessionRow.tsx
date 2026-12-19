@@ -28,10 +28,12 @@ const TONE_VARIANT: Record<SessionStatusTone, 'default' | 'secondary' | 'success
   stopped: 'warning',
   // Founder ruling: an interrupt is a normal outcome (e.g. the user pressed Stop), so neutral grey.
   interrupted: 'muted',
+  // #2060: a session that never ran is a normal state, neutral grey.
+  no_activity: 'muted',
   unavailable: 'muted',
 }
 
-export function SessionRow({ session, isActive, isHighlighted, onSelect, onRename, onDelete, deleting, onEditingChange, agentName }: {
+export function SessionRow({ session, isActive, isHighlighted, onSelect, onRename, onDelete, deleting, onEditingChange, agentName, lifecycleReadFailed = false }: {
   session: Session
   isActive: boolean
   isHighlighted: boolean
@@ -51,6 +53,9 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
    * the stale "Unknown agent" wording here).
    */
   agentName?: string
+  /** #2060: the server could not read this session's lifecycle record, so its
+   *  status reads Unavailable. Omitted means no read failure was reported. */
+  lifecycleReadFailed?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -127,7 +132,7 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
     )
   }
 
-  const status = sessionStatusLabel(session)
+  const status = sessionStatusLabel(session, { lifecycleReadFailed })
   const kind = sessionKindLabel(session.type)
   const background = backgroundCommandSentence(session.background_command_count)
 
@@ -152,7 +157,9 @@ export function SessionRow({ session, isActive, isHighlighted, onSelect, onRenam
           )}
         </div>
         <div data-testid={`session-metadata-${session.id}`} className="mt-[var(--space-0-5)] w-full flex flex-wrap items-center gap-x-[var(--space-1)] gap-y-[var(--space-0-5)] whitespace-normal text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-          <Badge variant={TONE_VARIANT[status.tone]} data-testid={`session-status-${session.id}`}>{status.text}</Badge>
+          {status && (
+            <Badge variant={TONE_VARIANT[status.tone]} data-testid={`session-status-${session.id}`}>{status.text}</Badge>
+          )}
           <Badge variant="outline" data-testid={`session-kind-${session.id}`}>{kind}</Badge>
           <span>Started {formatRelative(session.created_at) || '—'}</span>
           <span aria-hidden>·</span>

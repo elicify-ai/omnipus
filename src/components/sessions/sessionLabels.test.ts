@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest'
 import type { Session } from '@/lib/api'
-import { sessionStatusLabel, sessionKindLabel } from './sessionLabels'
+import { lifecycleReadFailedSessionIds, sessionStatusLabel, sessionKindLabel } from './sessionLabels'
 
 function session(overrides: Partial<Session>): Session {
   return {
@@ -27,16 +27,58 @@ describe('sessionStatusLabel — lifecycle words', () => {
   })
 
   it('Interrupted is its own tone, never the Failed one', () => {
-    expect(sessionStatusLabel(session({ lifecycle_state: 'interrupted' })).tone).not.toBe('failed')
+    expect(sessionStatusLabel(session({ lifecycle_state: 'interrupted' }))!.tone).not.toBe('failed')
   })
 
   it('queued execution wins over a working lifecycle', () => {
     expect(sessionStatusLabel(session({ lifecycle_state: 'working', execution: 'queued' }))).toEqual({ text: 'Queued', tone: 'queued' })
   })
 
-  it('coarse status never produces Working: no lifecycle means Unavailable, except archived which is Done', () => {
-    expect(sessionStatusLabel(session({ status: 'active' }))).toEqual({ text: 'Unavailable', tone: 'unavailable' })
-    expect(sessionStatusLabel(session({ status: 'archived' }))).toEqual({ text: 'Done', tone: 'done' })
+  it('coarse status never produces Working: an archived session with no lifecycle record is Done', () => {
+    expect(sessionStatusLabel(session({ status: 'archived', message_count: 4 }))).toEqual({ text: 'Done', tone: 'done' })
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 0 }))?.text).not.toBe('Working')
+  })
+})
+
+// #2060 (F34): a missing lifecycle record is normal, not a failure. The list
+// endpoint names a real read failure with a `session=<id>:
+// lifecycle_read_unavailable` token in partial_errors (contracts/openapi.yaml
+// SessionPage.partial_errors); a missing record adds no token. A record is
+// also pruned 90 days after a session last ran, so "no record" alone does
+// not mean "never ran" - stats.message_count tells the two apart.
+describe('sessionStatusLabel - no lifecycle record versus a read failure (#2060)', () => {
+  it('a session that never ran (no record, no messages) reads No activity yet, never Unavailable', () => {
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 0 }))).toEqual({ text: 'No activity yet', tone: 'no_activity' })
+  })
+
+  it('a session that ran long ago (no record, messages kept) gets no status word: neither No activity yet nor Unavailable', () => {
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 4 }))).toBeNull()
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 1 }))).toBeNull()
+  })
+
+  it('a real lifecycle read failure reads Unavailable, whatever the message count', () => {
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 0 }), { lifecycleReadFailed: true })).toEqual({ text: 'Unavailable', tone: 'unavailable' })
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 7 }), { lifecycleReadFailed: true })).toEqual({ text: 'Unavailable', tone: 'unavailable' })
+  })
+
+  it('an explicit no-failure flag changes nothing', () => {
+    expect(sessionStatusLabel(session({ status: 'active', message_count: 0 }), { lifecycleReadFailed: false })).toEqual({ text: 'No activity yet', tone: 'no_activity' })
+  })
+})
+
+describe('lifecycleReadFailedSessionIds - reads the list page degradation tokens (#2060)', () => {
+  it('collects only session-scoped lifecycle read failures, keeping ids that contain a colon', () => {
+    const ids = lifecycleReadFailedSessionIds([
+      'agent=mia: session_list_failed',
+      'session=s-9: lifecycle_read_unavailable',
+      'session=x:y: lifecycle_read_unavailable',
+      'session=s-10: some_other_failure',
+    ])
+    expect([...ids].sort()).toEqual(['s-9', 'x:y'])
+  })
+
+  it('returns an empty set for no tokens', () => {
+    expect(lifecycleReadFailedSessionIds([]).size).toBe(0)
   })
 })
 
@@ -55,7 +97,7 @@ describe('sessionStatusLabel — stop cause wording', () => {
     expect(sessionStatusLabel(session({ lifecycle_state: 'stopped', stop_note: { ...NOTE, cause } }))).toEqual({ text, tone: 'stopped' })
   })
   it('a stop note on a session that is not stopped adds nothing', () => {
-    expect(sessionStatusLabel(session({ lifecycle_state: 'working', stop_note: { ...NOTE, cause: 'cascade' } })).text).toBe('Working')
+    expect(sessionStatusLabel(session({ lifecycle_state: 'working', stop_note: { ...NOTE, cause: 'cascade' } }))!.text).toBe('Working')
   })
 })
 

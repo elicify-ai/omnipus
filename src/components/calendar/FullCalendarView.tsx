@@ -4,10 +4,11 @@
  * Spec: docs/internal/specs/workspace-calendar-fullcalendar-spec.md (v2)
  * Implements: FullCalendarViewProps from ./types
  * Satisfies: FR-001, FR-005, FR-006, FR-007, FR-011, FR-013, FR-015, FR-017
- *            I-1 (loading/empty overlays), I-3 (hover "+" affordance), I-4 (44px touch),
+ *            I-1 (loading overlay; empty note above the grid), I-3 (hover "+" affordance), I-4 (44px touch),
  *            I-7 (themed popover — via fullcalendar-theme.css)
  */
 
+import { useEffect, useRef } from 'react'
 import FullCalendar from '@fullcalendar/react'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import timeGridPlugin from '@fullcalendar/timegrid'
@@ -38,6 +39,7 @@ import type {
   CalendarEventExtProps,
 } from './types'
 import { statusLabel } from '@/lib/statusColors'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 
 // Near-black chip text — clears WCAG AAA (>=7:1) on every chip background
 // (SC-006b). Same value as `CHIP_TEXT_COLOR` in `./types`, declared locally
@@ -238,38 +240,25 @@ function LoadingOverlay() {
 }
 
 // ---------------------------------------------------------------------------
-// Empty hint overlay (I-1) — shown only when !isLoading && isEmpty
-// Rendered within the grid (not replacing it) so the grid is always visible.
+// Empty note (I-1) — shown only when !isLoading && isEmpty.
+//
+// A normal-flow block ABOVE the grid, never an overlay on it (#2066 / visual
+// audit F73): the earlier centred `inset: 0` overlay spanned the time axis
+// too, so at 768px it hid "1:00 PM" and at 375px it cut "10:00 AM" to
+// "10:0". Above the grid it cannot cover an hour label at any width, and the
+// grid itself stays fully visible below it.
 // ---------------------------------------------------------------------------
 
 function EmptyHint() {
   return (
-    <div
-      style={{
-        position: 'absolute',
-        inset: 0,
-        pointerEvents: 'none',
-        zIndex: 10,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+    <Callout
+      variant="info"
+      icon={false}
+      data-testid="calendar-empty-note"
+      className="mb-[var(--space-2)] flex-none"
     >
-      <p
-        style={{
-          color: 'var(--color-muted)',
-          fontSize: 'var(--type-body-compact-size)',
-          fontFamily: 'var(--font-family-body)',
-          background: 'var(--color-surface-1)',
-          padding: '8px 16px',
-          borderRadius: '6px',
-          border: '1px solid var(--color-border)',
-          pointerEvents: 'none',
-        }}
-      >
-        No scheduled items — click a day to add one
-      </p>
-    </div>
+      <CalloutDescription>No scheduled items — click a day to add one</CalloutDescription>
+    </Callout>
   )
 }
 
@@ -293,82 +282,91 @@ export function FullCalendarView({
     onDatesSet?.(arg.view.title, arg.view.type as CalendarViewName, arg.view.activeStart, arg.view.activeEnd)
   }
 
+  const showEmptyHint = !isLoading && isEmpty === true
+
+  // The note takes height from the grid when it appears (and gives it back
+  // when it goes). FullCalendar v6 re-measures only on a window resize, so
+  // tell it explicitly — otherwise the grid keeps its old height and runs
+  // past the bottom of the panel by the note's height. Skipped on mount:
+  // FullCalendar measures itself when it first renders.
+  const previousShowEmptyHint = useRef(showEmptyHint)
+  useEffect(() => {
+    if (previousShowEmptyHint.current === showEmptyHint) return
+    previousShowEmptyHint.current = showEmptyHint
+    calendarRef.current?.getApi().updateSize()
+  }, [showEmptyHint, calendarRef])
+
   return (
-    <div
-      className="fc-sovereign-wrapper"
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-      }}
-    >
-      <FullCalendar
-        ref={calendarRef}
-        plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-        // Toolbar is driven externally by CalendarToolbar (FR-006, §3)
-        headerToolbar={false}
-        // SP-39: Calendar docks on Week by default — Week is the host's
-        // initial view unless it passes one explicitly.
-        initialView={initialView ?? 'timeGridWeek'}
-        // Week starts Monday (FR-006, §3)
-        firstDay={1}
-        // Full 24h grid (was 06:00–22:00 per spec §A7/F-15's documented
-        // business-hours window, with Month/Agenda as its accepted fallback
-        // for anything outside it). slotMinTime/slotMaxTime HARD-bound the
-        // rendered grid — there is no "scroll past the edge"; content outside
-        // them, including the live nowIndicator line itself, has no valid
-        // position and simply doesn't render. That silently broke Week/Day's
-        // "now" line for any time outside 6am-10pm (reported live from
-        // Asia/Jakarta, ~23:20 local) — matching Google Calendar's own
-        // Week/Day grids, which are always full 24h and scrollable, not
-        // clipped to business hours. `scrollTime` keeps the convenient
-        // default landing position so business hours are still visible
-        // without scrolling on open.
-        slotMinTime="00:00:00"
-        slotMaxTime="24:00:00"
-        scrollTime="08:00:00"
-        // 12-hour time display
-        eventTimeFormat={{
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        }}
-        slotLabelFormat={{
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        }}
-        // Layout
-        height="100%"
-        expandRows={true}
-        // "+N more" popover on overflow — themed via .fc-popover in CSS (I-7)
-        dayMaxEvents={true}
-        // Drag-to-reschedule on; resize off (FR-008, FR-011)
-        editable={true}
-        eventDurationEditable={false}
-        // Click/drag-to-create (FR-012)
-        selectable={true}
-        selectMirror={true}
-        // Live indicator; Forge-Gold colour set via --fc-now-indicator-color (FR-017 M-2)
-        nowIndicator={true}
-        // Events from the host (already mapped by eventMapping.ts)
-        events={events}
-        // Custom renderers
-        eventContent={(arg) => <EventChip arg={arg} />}
-        dayCellContent={(arg) => <DayCellRenderer arg={arg} />}
-        // Callback wiring (FullCalendarViewProps)
-        eventDrop={onEventDrop}
-        eventClick={onEventClick}
-        dateClick={onDateClick}
-        select={onDateSelect}
-        datesSet={handleDatesSet}
-      />
+    <div className="fc-sovereign-wrapper flex h-full w-full flex-col">
+      {/* Empty note: only when loaded AND no events (I-1), above the grid. */}
+      {showEmptyHint && <EmptyHint />}
 
-      {/* Loading affordance: always render grid; overlay when loading (I-1) */}
-      {isLoading && <LoadingOverlay />}
+      <div className="relative min-h-0 flex-1">
+        <FullCalendar
+          ref={calendarRef}
+          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+          // Toolbar is driven externally by CalendarToolbar (FR-006, §3)
+          headerToolbar={false}
+          // SP-39: Calendar docks on Week by default — Week is the host's
+          // initial view unless it passes one explicitly.
+          initialView={initialView ?? 'timeGridWeek'}
+          // Week starts Monday (FR-006, §3)
+          firstDay={1}
+          // Full 24h grid (was 06:00–22:00 per spec §A7/F-15's documented
+          // business-hours window, with Month/Agenda as its accepted fallback
+          // for anything outside it). slotMinTime/slotMaxTime HARD-bound the
+          // rendered grid — there is no "scroll past the edge"; content outside
+          // them, including the live nowIndicator line itself, has no valid
+          // position and simply doesn't render. That silently broke Week/Day's
+          // "now" line for any time outside 6am-10pm (reported live from
+          // Asia/Jakarta, ~23:20 local) — matching Google Calendar's own
+          // Week/Day grids, which are always full 24h and scrollable, not
+          // clipped to business hours. `scrollTime` keeps the convenient
+          // default landing position so business hours are still visible
+          // without scrolling on open.
+          slotMinTime="00:00:00"
+          slotMaxTime="24:00:00"
+          scrollTime="08:00:00"
+          // 12-hour time display
+          eventTimeFormat={{
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          }}
+          slotLabelFormat={{
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          }}
+          // Layout
+          height="100%"
+          expandRows={true}
+          // "+N more" popover on overflow — themed via .fc-popover in CSS (I-7)
+          dayMaxEvents={true}
+          // Drag-to-reschedule on; resize off (FR-008, FR-011)
+          editable={true}
+          eventDurationEditable={false}
+          // Click/drag-to-create (FR-012)
+          selectable={true}
+          selectMirror={true}
+          // Live indicator; Forge-Gold colour set via --fc-now-indicator-color (FR-017 M-2)
+          nowIndicator={true}
+          // Events from the host (already mapped by eventMapping.ts)
+          events={events}
+          // Custom renderers
+          eventContent={(arg) => <EventChip arg={arg} />}
+          dayCellContent={(arg) => <DayCellRenderer arg={arg} />}
+          // Callback wiring (FullCalendarViewProps)
+          eventDrop={onEventDrop}
+          eventClick={onEventClick}
+          dateClick={onDateClick}
+          select={onDateSelect}
+          datesSet={handleDatesSet}
+        />
 
-      {/* Empty hint: only when loaded AND no events (I-1) */}
-      {!isLoading && isEmpty && <EmptyHint />}
+        {/* Loading affordance: always render grid; overlay when loading (I-1) */}
+        {isLoading && <LoadingOverlay />}
+      </div>
     </div>
   )
 }

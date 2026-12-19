@@ -53,25 +53,60 @@ func (p *wu19Inventory) incomingOrigin(fn *wu19Function, index int, member strin
 	seen[key] = true
 	defer delete(seen, key)
 	var out wu19Origin
-	for _, list := range p.funcs {
-		for _, caller := range list {
-			wu19InspectReachable(caller, caller.decl.Body, seen, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || caller.callIdentity(call.Fun) != fn.key || index >= len(call.Args) {
-					return true
-				}
-				if member == "" {
-					out |= p.origin(caller, call.Args[index], call.Pos(), nil, seen)
-				} else {
-					out |= p.memberOrigin(caller, call.Args[index], member, call.Pos(), nil, seen)
-				}
+	for _, caller := range p.wu19CallersOf(fn.key) {
+		wu19InspectReachable(caller, caller.decl.Body, seen, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || caller.callIdentity(call.Fun) != fn.key || index >= len(call.Args) {
 				return true
-			})
-		}
+			}
+			if member == "" {
+				out |= p.origin(caller, call.Args[index], call.Pos(), nil, seen)
+			} else {
+				out |= p.memberOrigin(caller, call.Args[index], member, call.Pos(), nil, seen)
+			}
+			return true
+		})
 	}
 	// An uncalled parameter is explicit input but has no scrub origin. It can
 	// be added TO a rooted baseline; it cannot justify a whole command Env.
 	return out
+}
+
+// wu19CallersOf returns every function whose body contains at least one call
+// lexically resolving to key. Caller discovery previously re-walked every
+// function body per incoming-environment query, and provenance chains nest
+// those queries, which made each scan pay dozens of full-tree walks
+// (issue #2178: the sandbox CI group timed out at 10 minutes). The index
+// computes the same discovery once per inventory: the same callIdentity values
+// over the same function objects. It is deliberately a SUPERSET — a call that
+// is only lexically present but unreachable still lists its function — because
+// the per-query reachable-branch walk above (wu19InspectReachable with the same
+// visit) still decides which calls contribute, so audit results and unresolved
+// diagnostics are unchanged. The index must be rebuilt whenever the tree
+// changes: addFile resets it (every fixture clone replaces a whole file
+// through addFile).
+func (p *wu19Inventory) wu19CallersOf(key string) []*wu19Function {
+	if p.callerIndex == nil {
+		index := make(map[string][]*wu19Function)
+		for _, list := range p.funcs {
+			for _, fn := range list {
+				recorded := map[string]bool{}
+				ast.Inspect(fn.decl.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if callee := fn.callIdentity(call.Fun); callee != "" && !recorded[callee] {
+						recorded[callee] = true
+						index[callee] = append(index[callee], fn)
+					}
+					return true
+				})
+			}
+		}
+		p.callerIndex = index
+	}
+	return p.callerIndex[key]
 }
 
 func (p *wu19Inventory) memberOrigin(fn *wu19Function, base ast.Expr, member string, before token.Pos, bindings map[types.Object]wu19Reference, seen map[string]bool) wu19Origin {

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { Outlet, useLocation } from '@tanstack/react-router'
 import { Sidebar } from './Sidebar'
 import { AgentProfile } from '@/components/agents/AgentProfile'
@@ -14,6 +14,8 @@ import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { GodModeCornerDot } from './GodModeIndicators'
 import { queryClient } from '@/lib/queryClient'
 import { fetchTasks, fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
+import { getAccountEpoch, onAccountChange } from '@/lib/accountEpoch'
+import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { useNotificationsStore } from '@/store/notifications'
 import { useUiStore } from '@/store/ui'
@@ -29,10 +31,21 @@ import { panels } from '@/components/panel-shell/registry'
 import { computeAppMetrics } from './appShellViewport'
 
 // US-4: Application shell — sidebar + main content area
+// #1604 S1: the cached notification list and preferences belong to the user
+// who loaded them. When that user is gone (sign-out, or a sign-in as someone
+// else), both cache entries go with them, so the next user's shell loads its
+// own list fresh instead of riding the previous user's cached answer. The
+// store itself clears on the same signal (src/store/notifications.ts).
+onAccountChange((signedIn) => {
+  if (signedIn) return
+  queryClient.removeQueries({ queryKey: ['notifications'] })
+  queryClient.removeQueries({ queryKey: NOTIFICATION_PREFERENCES_KEY })
+})
+
 export function AppShell() {
   const connectionError = useConnectionStore((s) => s.connectionError)
   const reconnect = useConnectionStore((s) => s.reconnect)
-  const hydrateNotifications = useNotificationsStore((s) => s.hydrate)
+  const setNotificationsLoad = useNotificationsStore((s) => s.setListLoad)
   const username = useAuthStore((s) => s.username)
   // FR-068 (Settings redesign, U1-3): Settings renders its own "Skip to
   // settings content" link, which must be the first Tab stop there, so the
@@ -59,16 +72,75 @@ export function AppShell() {
   // Tailwind `sm:` breakpoint (639px); the spec's threshold replaces it.
   const isPhoneViewport = useMediaQuery(`(max-width: ${PANEL_TAKEOVER_PX - 1}px)`)
 
-  // #264: seed the notification center from REST on mount; the `notification`
-  // WS frame keeps it live thereafter (see chatStore.handleFrame).
-  const { data: notificationList } = useQuery({
+  // #264 / #1604: seed the notification centre from REST on mount; the four
+  // notification frames keep it live (chatStore.handleFrame). The store
+  // applies the §8.4.3 revision rule to every snapshot, so a late, older list
+  // never rolls back what a frame already applied. The query function itself
+  // hands each answer to the store, together with the §8.6 load state the
+  // centre shows (Loading / Load failed), so the centre follows the request
+  // the moment it settles.
+  const notificationsRefetch = useRef<() => void>(() => {})
+  const retryNotifications = useCallback(() => notificationsRefetch.current(), [])
+  const notificationsQuery = useQuery({
     queryKey: ['notifications'],
-    queryFn: fetchNotifications,
+    queryFn: async () => {
+      const store = useNotificationsStore.getState()
+      // #1604 S1: a list fetched for a user who has signed out since (for
+      // example Alice's request answering after Bob signed in) is dropped: it
+      // never fills the store or sets its load state.
+      const account = getAccountEpoch()
+      const stillSameUser = () => getAccountEpoch() === account
+      try {
+        // Review gate U8: the list is ready only when the store applied it.
+        // A list older than what the tab holds (a frame overtook the request)
+        // is ignored by rule 3; one fresh request then normally catches up.
+        // If that one is older too, the centre says it could not refresh
+        // (or load) and offers Retry instead of calling an unapplied list
+        // ready.
+        let list = await fetchNotifications()
+        if (!stillSameUser()) return list
+        if (!store.hydrate(list)) {
+          list = await fetchNotifications()
+          if (!stillSameUser()) return list
+          if (!store.hydrate(list)) {
+            store.setListLoad('failed', retryNotifications)
+            return list
+          }
+        }
+        store.setListLoad('ready', retryNotifications)
+        return list
+      } catch (err) {
+        if (stillSameUser()) store.setListLoad('failed', retryNotifications)
+        throw err
+      }
+    },
     staleTime: 60_000,
+    // §8.4.3 rule 4 refetches on window focus explicitly (below), exactly
+    // once per focus; the library's own visibility refetch would add a
+    // second request for the same return to the tab.
+    refetchOnWindowFocus: false,
   })
+  const refetchNotifications = notificationsQuery.refetch
   useEffect(() => {
-    if (notificationList) hydrateNotifications(notificationList)
-  }, [notificationList, hydrateNotifications])
+    notificationsRefetch.current = () => {
+      void refetchNotifications()
+    }
+  }, [refetchNotifications])
+  // §8.6 Loading: the first fetch is in flight and nothing is cached.
+  const notificationsPendingAtMount = useRef(notificationsQuery.isPending)
+  useEffect(() => {
+    if (notificationsPendingAtMount.current) setNotificationsLoad('loading', retryNotifications)
+    // The shell owns the list query: once it is gone, nothing loads the list.
+    return () => setNotificationsLoad('ready', null)
+  }, [setNotificationsLoad, retryNotifications])
+  // §8.4.3 rule 4: refetch on window focus, even inside the stale time.
+  useEffect(() => {
+    const onFocus = () => {
+      void refetchNotifications()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refetchNotifications])
 
   // Version-drift detection (#110): shows a toast when build_sha changes
   useVersionCheck()

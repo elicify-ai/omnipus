@@ -472,9 +472,12 @@ build_fake_release() {
     rm -rf "$stage"
   done
 
+  # P8 §7: every default-install fixture now supplies the document component.
+  p8_build_documents_release "$base" "$os"
+
   # checksums.txt: sha256sum text mode ("hash␣␣name"), one line per file.
   ( cd "$base" && : > checksums.txt.tmp \
-      && for f in omnipus_*.tar.gz pdfium_*.tar.gz; do
+      && for f in omnipus_*.tar.gz pdfium_*.tar.gz documents_*.tar.gz; do
            sha256sum "$f" | awk '{print $1 "  " $2}' >> checksums.txt.tmp
          done \
       && mv checksums.txt.tmp checksums.txt )
@@ -619,4 +622,71 @@ bad_checksum_for() {
   # darwin: <INSTALL_DIR>/../pdfium.
   [ ! -e "$SANDBOX/bin/../office" ]
   [ -f "$SANDBOX/bin/../pdfium/manifest.json" ]
+}
+
+# P8 §7/§8.3: test-only component. This checks delivery, not Python readiness.
+p8_build_documents_release() {
+  local base="$1" os="$2" arch stage
+  for arch in amd64 arm64; do
+    stage="$SANDBOX/p8-documents-$os-$arch"
+    mkdir -p "$stage/bin" "$stage/lib" "$stage/fonts" "$stage/licenses"
+    cp "$STAGE_BIN_DIR/omnipus" "$stage/bin/python3"
+    cp "$stage/bin/python3" "$stage/bin/python"
+    printf 'font-fixture\n' > "$stage/fonts/family.ttf"
+    printf 'licence-fixture\n' > "$stage/licenses/family.txt"
+    printf '{"schema":1,"component":"documents","trust":"packaged","platform":"%s-%s","executable":"bin/python3"}\n' "$os" "$arch" > "$stage/manifest.json"
+    ( cd "$stage" && tar -czf "$base/documents_${os}_${arch}.tar.gz" manifest.json bin lib fonts licenses )
+  done
+}
+
+@test "P8 T-PK-1 default install fetches documents into all four platform slots" {
+  local os arch title machine slot
+  stub_download_tools_offline
+  for os in linux darwin; do
+    for arch in amd64 arm64; do
+      case "$os" in linux) title=Linux; slot="$SANDBOX/$os-$arch/share/omnipus/documents";; darwin) title=Darwin; slot="$SANDBOX/$os-$arch/documents";; esac
+      case "$arch" in amd64) machine=x86_64;; arm64) machine=arm64;; esac
+      stub_uname "$title" "$machine"
+      export OMNIPUS_INSTALL_DIR="$SANDBOX/$os-$arch/bin"
+      build_fake_release "$SANDBOX/release-$os-$arch" "$os" "$arch"
+      export OMNIPUS_INSTALL_BASE_URL="file://$SANDBOX/release-$os-$arch"
+      run "$INSTALL_SH"
+      echo "platform=$os/$arch status=$status output=$output"
+      [ "$status" -eq 0 ]
+      [ -x "$OMNIPUS_INSTALL_DIR/omnipus" ]
+      [ -x "$slot/bin/python3" ]
+      [ -x "$slot/bin/python" ]
+      [ -f "$slot/manifest.json" ]
+      [ -f "$slot/fonts/family.ttf" ]
+      [ -f "$slot/licenses/family.txt" ]
+      [[ "$output" == *"documents_${os}_${arch}.tar.gz"* ]]
+    done
+  done
+}
+
+@test "P8 T-PK-1 documents checksum mismatch refuses installation" {
+  stub_uname Linux x86_64
+  stub_download_tools_offline
+  build_fake_release "$SANDBOX/release" linux amd64
+  bad_checksum_for "$SANDBOX/release" documents_linux_amd64.tar.gz
+  export OMNIPUS_INSTALL_BASE_URL="file://$SANDBOX/release"
+  run "$INSTALL_SH"
+  echo "status=$status output=$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"documents_linux_amd64.tar.gz"* ]]
+  [[ "$output" == *"checksum"* ]]
+  [ ! -e "$SANDBOX/share/omnipus/documents" ]
+}
+
+@test "P8 T-PK-1 explicit binary URL skips document downloads" {
+  stub_uname Linux x86_64
+  stub_download_tools_offline
+  build_archive "$SANDBOX/binary" no
+  export OMNIPUS_INSTALL_URL="file://$SANDBOX/binary/omnipus_Linux_x86_64.tar.gz"
+  run "$INSTALL_SH"
+  echo "status=$status output=$output"
+  [ "$status" -eq 0 ]
+  [ -x "$OMNIPUS_INSTALL_DIR/omnipus" ]
+  [ ! -e "$SANDBOX/share/omnipus/documents" ]
+  [[ "$output" != *"documents_linux_amd64.tar.gz"* ]]
 }

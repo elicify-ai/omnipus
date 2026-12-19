@@ -164,7 +164,7 @@ Each element is read coherently under its own store's boundary (agent: `ReadStat
 | Folder | Owner | Holds | Lifecycle |
 |---|---|---|---|
 | `.staging/<staging_id>/` | import staging registry (existing, unchanged) | uploaded bundle, extracted payload | as today (E17): deleted at `FinishApply`, TTL, or sweep |
-| `.imports/<import_id>/` | **new operation store** (B2) | journal (step log), created list, before-images (B8), post-import fingerprints, final result | created at apply start, **before** any write; kept 30 days `[ASSUMPTION]` or until deleted by the person; never deleted while state is `undoing`/`needs_attention`; mode 0700/0600; **no route serves its contents** except the result summary |
+| `.imports/<import_id>/` | **new operation store** (B2) | journal (step log), created list, before-images (B8), post-import fingerprints, final result | created at apply start, **before** any write; kept 7 days (founder Q139 A, same constant as the Undo window) or until deleted by the person; never deleted while state is `undoing`/`needs_attention`; mode 0700/0600; **no route serves its contents** except the result summary |
 | `.exports/<export_id>/` | **new export registry** (B2) | captured payload, final file | `building` → `ready` (30 min, download leases) → deleted; all deleted at gateway start; cancel deletes |
 
 **Operation state machine (B2):**
@@ -407,7 +407,7 @@ Checker rule: test author and CHECK on different models from the developer.
 | R2 | File write in the hash-to-rename gap lost on Replace | Merge never overwrites; stated; B8 spec measures |
 | R3 | B2 reader rewrite breaks S1 guarantees | S1 tests kept; golden v1 fixture; architect review |
 | R4 | Classifier misses a URL/arg secret | Disclosure per connector; documented-limit tests |
-| R5 | Operation records hold secrets | Protected folder, 0600, no route, 30-day retention, delete on request |
+| R5 | Operation records hold secrets | Protected folder, 0600, no route, 7-day retention, delete on request |
 | R6 | Disk use | free-space check; caps; TTLs |
 | R7 | Sizes underestimated | B1 thin; re-estimate after B2 |
 
@@ -425,7 +425,7 @@ Checker rule: test author and CHECK on different models from the developer.
 | G6 | Agent revision covers AGENT.md; file write gap | B8 |
 | G7 | Session stores (base F11) | B9 |
 | G8 | Founder receipt for 21 Nov | team-lead, before `/plan-spec` |
-| G9 | Retention 30 days `[ASSUMPTION]` | B2 (founder may change) |
+| G9 | Retention 7 days (founder Q139 A) | B2 (founder may change) |
 
 ---
 

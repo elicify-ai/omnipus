@@ -1236,6 +1236,14 @@ func (a *restAPI) deleteCascadeStore() systools.AgentSessionStore {
 	return nil
 }
 
+// The activation messages of an agent deleted from storage whose runtime
+// reload failed or was not confirmed: the normal delete's answer, and the
+// undo's reload_failed warning (CA ruling 225: the same plain text).
+const (
+	agentDeleteActivationFailedMessage      = "agent was deleted from storage but runtime activation failed; retry reload before treating it as inactive"
+	agentDeleteActivationUnconfirmedMessage = "agent was deleted from storage but runtime activation was not confirmed"
+)
+
 func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string) {
 	cfg := a.agentLoop.GetConfig()
 	var found *config.AgentConfig
@@ -1407,12 +1415,12 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 	if confirmed, err := a.triggerReloadAndWaitOutcome(); err != nil {
 		logsafeError("rest: deleteAgent: reload failed", "agent_id", id, "error", err)
 		activation = agentstore.ActivationFailed
-		activationMessage = "agent was deleted from storage but runtime activation failed; retry reload before treating it as inactive"
+		activationMessage = agentDeleteActivationFailedMessage
 	} else if !confirmed {
 		logsafeWarn("rest: deleteAgent: reload did not confirm within the poll window; "+
 			"deleted agent may still be resolvable in the runtime registry", "agent_id", id)
 		activation = agentstore.ActivationFailed
-		activationMessage = "agent was deleted from storage but runtime activation was not confirmed"
+		activationMessage = agentDeleteActivationUnconfirmedMessage
 	}
 	// w5-integration (US-5.5/B-20): cascade every deleted pair's private
 	// Mail state — epoch advance, grant revocation, cache subtree + watcher

@@ -577,7 +577,7 @@ describe('C2 — a message-scoped refusal routes to its own chat and never ends 
 
     const x = useChatStore.getState().sessionsById[CHAT_X]!
     // The refusal is VISIBLE in X: a notice bubble carrying the server's text.
-    const notice = x.messageOrder.map((id) => x.messagesById[id]).find((m) => m?.role === 'assistant' && m.status === 'error')
+    const notice = x.messageOrder.map((id) => x.messagesById[id]).find((m) => m?.role === 'system' && m.status === 'error')
     expect(notice?.content).toBe(REFUSAL_TEXT)
     // The refused row exits 'sending'.
     expect(x.messagesById['steer-1']?.deliveryStatus).toBe('failed')
@@ -606,7 +606,7 @@ describe('C2 — a message-scoped refusal routes to its own chat and never ends 
     }
 
     const x = useChatStore.getState().sessionsById[CHAT_X]!
-    const notice = x.messageOrder.map((id) => x.messagesById[id]).find((m) => m?.role === 'assistant' && m.status === 'error')
+    const notice = x.messageOrder.map((id) => x.messagesById[id]).find((m) => m?.role === 'system' && m.status === 'error')
     expect(notice?.content).toBe(REFUSAL_TEXT)
     expect(x.messagesById['steer-2']?.deliveryStatus).toBe('failed')
     // THE POINT of the contract's no-sweep rule: the running turn keeps its

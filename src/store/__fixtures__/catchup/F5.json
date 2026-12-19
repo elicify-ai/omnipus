@@ -261,7 +261,8 @@
             "content": "hello from tab A",
             "history_origin": {
               "entry_id": "id-1",
-              "position": "hp1_WHBj2oAOLcz6AgXBMkyMfxCrcjqmF5Du8mgUcXYBNag"
+              "position": "hp1_WHBj2oAOLcz6AgXBMkyMfxCrcjqmF5Du8mgUcXYBNag",
+              "timestamp": "2026-01-01T00:00:07Z"
             },
             "id": "id-1",
             "role": "user",

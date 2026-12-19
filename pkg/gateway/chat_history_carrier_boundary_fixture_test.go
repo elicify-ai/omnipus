@@ -71,7 +71,8 @@ func pagingCarrierBoundaryReference(t *testing.T, sid string, e session.Transcri
 	require.NoError(t, json.Unmarshal(body, &message))
 	message.HistoryPosition = &position
 	id, agentID := e.ID, e.AgentID
-	origin := &generated.HistoryEntryOrigin{Position: position, EntryId: &id}
+	timestamp := e.Timestamp.UTC().Format(time.RFC3339Nano)
+	origin := &generated.HistoryEntryOrigin{Position: position, EntryId: &id, Timestamp: &timestamp}
 	frames := make([][]byte, 0, 2)
 	appendFrame := func(frame any) {
 		raw, encodeErr := json.Marshal(frame)

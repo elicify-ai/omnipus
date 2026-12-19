@@ -2,10 +2,11 @@
  * SkillBrowser — Search & install skills from the ClawHub registry.
  *
  * Primary flow (v0.1.0): a debounced search box queries the live ClawHub
- * marketplace via `searchSkills` (GET /api/v1/skills/search). Each result can
- * be installed by its slug via `installSkillBySlug` (POST /api/v1/skills/install).
- * On a successful install the `['skills']` query is invalidated so the
- * installed-skills list refreshes, and the row is marked "Installed".
+ * marketplace via `searchSkills` (GET /api/v1/skills/search). Install on a
+ * result never installs directly: it hands the slug to the page's install
+ * review (Skills & Tools C-13, FR-042, S-55; ST-16, #2051), which stages the
+ * skill, asks for its required category and publishes exactly the reviewed
+ * revision.
  *
  * Secondary flow: drag-drop / file picker install of a local SKILL.md package
  * via `installSkillFromFile`, gated behind a capabilities + "unverified" confirm
@@ -13,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   MagnifyingGlass,
   UploadSimple,
@@ -21,7 +22,6 @@ import {
   ShieldWarning,
   CircleNotch,
   Package,
-  CheckCircle,
 } from '@phosphor-icons/react'
 import {
   Dialog,
@@ -37,7 +37,6 @@ import { Badge } from '@/components/ui/badge'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   installSkillFromFile,
-  installSkillBySlug,
   BUILTIN_NAME_RESERVED,
   LOCAL_CHANGES_CONFIRMATION_REQUIRED,
   searchSkills,
@@ -54,6 +53,12 @@ import { generateId } from '@/lib/constants'
 interface SkillBrowserProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /**
+   * Opens the install review for a catalog skill (C-13, FR-042): the review
+   * stages it and asks for its category before anything is installed.
+   * ownerHandle is the picked row's publisher, passed only when the row has one.
+   */
+  onReviewCatalogInstall: (slug: string, version?: string, ownerHandle?: string) => void
 }
 
 interface PendingInstall {
@@ -149,7 +154,7 @@ function FeaturedSkillSuggestions({ onSelect }: { onSelect: (query: string) => v
   )
 }
 
-export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
+export function SkillBrowser({ open, onOpenChange, onReviewCatalogInstall }: SkillBrowserProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const fileSelectionRef = useRef(0)
   const installAbortRef = useRef<AbortController | null>(null)
@@ -164,9 +169,6 @@ export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
   // ── Search state ──────────────────────────────────────────────────────────
   const [query, setQuery] = useState('')
   const debouncedQuery = useDebouncedValue(query.trim(), 300)
-  // Track which slugs have been installed in this session so the row flips to
-  // "Installed" even before the search list is re-fetched.
-  const [installedSlugs, setInstalledSlugs] = useState<Set<string>>(new Set())
   const { data: installedSkills = [] } = useQuery({
     queryKey: ['skills'],
     queryFn: fetchSkills,
@@ -193,7 +195,6 @@ export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
       setLocalChangesConfirm(null)
       setIsInstalling(false)
       setQuery('')
-      setInstalledSlugs(new Set())
       setMarketplaceDisabledLocal(false)
     }
   }, [open])
@@ -253,59 +254,6 @@ export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
     if (searchError instanceof Error) return searchError.message
     return 'Search failed. Try again.'
   }, [isSearchError, searchError])
-
-  const { mutate: doInstallBySlug, variables: installingSlug, isPending: isSlugInstalling } =
-    useMutation({
-      mutationFn: ({ slug, version, replaceLocalChanges }: { slug: string; version?: string; replaceLocalChanges?: boolean }) => {
-        const revision = findInstalled(slug)?.revision
-        return replaceLocalChanges
-          ? installSkillBySlug(slug, version, revision, true)
-          : installSkillBySlug(slug, version, revision)
-      },
-      onSuccess: (_skill, { slug }) => {
-        setInstalledSlugs((prev) => new Set(prev).add(slug))
-        queryClient.invalidateQueries({ queryKey: ['skills'] })
-        addToast({ message: `Skill "${slug}" installed successfully.`, variant: 'success' })
-      },
-      onError: (err: unknown, { slug, version }) => {
-        // The server found local changes this page did not know about (for
-        // example an outside edit recorded at install time): ask, then retry
-        // with the confirmation.
-        if (isLocalChangesRefusal(err)) {
-          setLocalChangesConfirm({
-            slug,
-            proceed: () => doInstallBySlug({ slug, version, replaceLocalChanges: true }),
-          })
-          return
-        }
-        // A 409 whose body mentions "marketplace" means the marketplace was
-        // disabled mid-session — downgrade to file-only and use a clear message
-        // distinct from the "already installed" 409.
-        if (isApiError(err) && err.status === 409 && /marketplace/i.test(err.body ?? '')) {
-          setMarketplaceDisabledLocal(true)
-          addToast({ message: 'Skill marketplace is not enabled.', variant: 'error' })
-          return
-        }
-        let msg: string
-        if (isApiError(err) && err.status === 409 && err.code) {
-          // A coded refusal (BUILTIN_NAME_RESERVED, SKILL_CHANGED, …) carries
-          // its own exact text (r15 §5.10), e.g. the BUILTIN_NAME_RESERVED
-          // "Choose a different name." remedy — never the generic 409 line.
-          msg = parseServerErrorField(err.body) ?? err.userMessage
-        } else if (isApiError(err) && err.status === 409) {
-          msg = `Skill "${slug}" is already installed.`
-        } else if (isApiError(err) && err.status === 502) {
-          msg = 'Skill registry is unavailable, try again.'
-        } else if (isApiError(err)) {
-          msg = err.userMessage
-        } else if (err instanceof Error) {
-          msg = err.message
-        } else {
-          msg = String(err)
-        }
-        addToast({ message: `Failed to install "${slug}": ${msg}`, variant: 'error' })
-      },
-    })
 
   // ── File install ──────────────────────────────────────────────────────────
   async function handleFileSelected(file: File) {
@@ -487,11 +435,9 @@ export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
             ) : (
               <ul className="flex flex-col gap-[var(--space-2)] py-[var(--space-1)]">
                 {results.map((r) => {
-                  const installed = installedSlugs.has(r.slug)
-                  const rowInstalling = isSlugInstalling && installingSlug?.slug === r.slug
                   return (
                     <li
-                      key={r.slug}
+                      key={`${r.owner_handle ?? ''}/${r.slug}`}
                       data-testid={`skill-result-${r.slug}`}
                       className="flex items-start justify-between gap-[var(--space-2-5)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-2-5)] py-[var(--space-2)]"
                     >
@@ -519,32 +465,15 @@ export function SkillBrowser({ open, onOpenChange }: SkillBrowserProps) {
                       </div>
                       <Button
                         size="sm"
-                        variant={installed ? 'outline' : 'default'}
-                        disabled={installed || rowInstalling}
-                        onClick={() => {
-                          if (findInstalled(r.slug)?.has_local_changes) {
-                            setLocalChangesConfirm({
-                              slug: r.slug,
-                              proceed: () => doInstallBySlug({ slug: r.slug, version: r.version, replaceLocalChanges: true }),
-                            })
-                            return
-                          }
-                          doInstallBySlug({ slug: r.slug, version: r.version })
-                        }}
+                        variant="default"
+                        onClick={() => (r.owner_handle
+                          // The publisher of this row goes with the install (CA ruling 2026-12-06 08:57Z, Ruling 1).
+                          ? onReviewCatalogInstall(r.slug, r.version, r.owner_handle)
+                          : onReviewCatalogInstall(r.slug, r.version))}
                         className="shrink-0 gap-[var(--space-1)]"
                         data-testid={`skill-install-${r.slug}`}
                       >
-                        {installed ? (
-                          <>
-                            <CheckCircle size={14} weight="fill" /> Installed
-                          </>
-                        ) : rowInstalling ? (
-                          <>
-                            <CircleNotch size={14} className="animate-spin" /> Installing…
-                          </>
-                        ) : (
-                          'Install'
-                        )}
+                        Install
                       </Button>
                     </li>
                   )
