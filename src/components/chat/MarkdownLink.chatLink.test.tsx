@@ -9,7 +9,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { registerChatView } from '@/store/chatView'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useUiStore } from '@/store/ui'
+// Importing the chat store binds the draft state to it (page-lifetime
+// drafts): with W known the link's switch runs switchWorkspaceForLink, which
+// reads the draft (openLibraryAt.switch.test.tsx binds it the same way).
+import '@/store/chat'
 import { createLinkRenderer } from './markdown-shared'
 
 const MarkdownLink = createLinkRenderer(null, { chatLinks: true })
@@ -33,6 +39,13 @@ describe('omnipus file links', () => {
     expect(suffix?.textContent).toBe('W / secrets/payroll.xlsx')
     expect(suffix?.getAttribute('title')).toBeTruthy()
     useUiStore.getState().closePanel()
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // link's click is judged at once (known) instead of waiting for the
+    // status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
     fireEvent.click(link)
     expect(useUiStore.getState().activePanel).toEqual({
       id: 'library',

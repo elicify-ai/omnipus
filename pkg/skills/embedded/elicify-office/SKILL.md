@@ -65,6 +65,18 @@ environment, and never treat the installer's exit code as proof it works. If the
 person declines or the tool is unavailable, deliver a clearly marked draft and name the
 missing prerequisite.
 
+`python3` on your command path is the bundled Python 3.12 that carries the document
+libraries while the document runtime is in use; if Omnipus reports it missing or
+disabled, `python3` is whatever the host provides and the document libraries may be
+absent. When a task needs a package the bundled Python lacks, use one
+`environment_setup` run (workspace scope) whose script builds the environment inside
+its install folder and installs into it:
+`python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"`
+Then run the printed interpreter by its full path for the steps that need the
+package; it still sees the document libraries. Never install into the bundled
+runtime folder; writes there are refused. If the document runtime is reported
+disabled, an environment built from it is unusable too; do not run it by full path.
+
 ## Be honest about limits
 
 - No inspector warning is not proof of validity or preservation.

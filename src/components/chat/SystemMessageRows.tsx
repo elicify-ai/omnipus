@@ -26,9 +26,17 @@ export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
 export function SystemMessage() {
   const message = useMessage()
   const storeMsg = useChatStore((s) => s.messagesById[message.id])
-  if (storeMsg?.goalOutcome || storeMsg?.helperEvent) {
+  if (storeMsg?.goalOutcome) {
     return (
       <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+        <OutcomeMessageContent message={storeMsg} />
+      </MessagePrimitive.Root>
+    )
+  }
+  if (storeMsg?.helperEvent) {
+    // HelperEventRow places itself in the composer column (#2059).
+    return (
+      <MessagePrimitive.Root>
         <OutcomeMessageContent message={storeMsg} />
       </MessagePrimitive.Root>
     )
@@ -50,6 +58,23 @@ export function SystemMessage() {
       </MessagePrimitive.Root>
     )
   }
+  // N4 (fix round 3): same rule as VirtualSystemMessageRow's R5 branch — a
+  // system row whose record says 'error' renders as the centred error notice
+  // on this live AssistantUI path too, never as the neutral grey pill.
+  if (storeMsg?.status === 'error') {
+    return (
+      <MessagePrimitive.Root
+        className="flex justify-center py-[var(--space-2)]"
+        data-message-role="system"
+        data-message-id={storeMsg.id}
+      >
+        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+          <span>{storeMsg.content}</span>
+          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
+        </div>
+      </MessagePrimitive.Root>
+    )
+  }
   return (
     <MessagePrimitive.Root
       className="flex justify-center py-[var(--space-2)]"
@@ -66,9 +91,17 @@ export function SystemMessage() {
 
 /** Historical/virtualized path, also used when ResizeObserver is unavailable. */
 export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
-  if (message.goalOutcome || message.helperEvent) {
+  if (message.goalOutcome) {
     return (
       <div data-message-role="system" data-message-id={message.id} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+        <OutcomeMessageContent message={message} />
+      </div>
+    )
+  }
+  if (message.helperEvent) {
+    // HelperEventRow places itself in the composer column (#2059).
+    return (
+      <div data-message-role="system" data-message-id={message.id}>
         <OutcomeMessageContent message={message} />
       </div>
     )
@@ -85,6 +118,22 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
   }
   if (isClearContextMarker(message)) {
     return <ClearContextDivider messageId={message.id} content={message.content ?? ''} />
+  }
+  // R5 (fix round 2): a saved system row whose record says 'error' renders
+  // as the error notice — the same presentation a live error row gets (its
+  // text plus an exact "Error" label in the error colour) — never as the
+  // neutral grey pill, which would read as an ordinary completed line and
+  // hide the failure at idle. Round 1 B1 made the REST adapter preserve the
+  // saved status; this is its presentation half.
+  if (message.status === 'error') {
+    return (
+      <div data-message-role="system" data-message-id={message.id} className="flex justify-center py-[var(--space-2)]">
+        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+          <span>{message.content}</span>
+          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
+        </div>
+      </div>
+    )
   }
   return (
     <div

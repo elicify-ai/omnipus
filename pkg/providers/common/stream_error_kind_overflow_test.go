@@ -24,3 +24,30 @@ func TestStreamErrorKind_ContextOverflow(t *testing.T) {
 		}
 	}
 }
+
+// P7 follow-up (reported by the round-7 developer without a test): a status
+// exception keeps its meaning even when the typed overflow rides beside it —
+// HTTP 429 with OpenRouter's error.error_type context_length_exceeded stays a
+// rate limit. The status exceptions are checked before the typed error_type
+// (the round-4 order in stream_error_kind.go::Kind; content_policy.go rule 3).
+// Oracle: providers-and-models.md — the status exceptions "keep their own
+// meaning", and the overflow-via-error_type rule covers a streamed error with
+// no status exception. The docs and the code agree on this order; written
+// before the change (coverage of existing behaviour, mutation-proven).
+func TestStreamErrorKind_StatusExceptionBeforeTypedOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		code, msg, errorType string
+		want                 StreamErrorKind
+	}{
+		{"429", "Number of request tokens has exceeded your per-minute rate limit.", "context_length_exceeded", StreamErrorRateLimit},
+		{"rate_limit_error", "This request has hit the rate limit.", "context_length_exceeded", StreamErrorRateLimit},
+		{"402", "Credit balance too low.", "context_length_exceeded", StreamErrorBilling},
+		{"503", "The server is overloaded.", "context_length_exceeded", StreamErrorTransient},
+		// Control: without a status exception the typed overflow decides.
+		{"invalid_request_error", "The request body is too large.", "context_length_exceeded", StreamErrorContextOverflow},
+	} {
+		if got := (&StreamProviderError{Code: tc.code, Message: tc.msg, ErrorType: tc.errorType}).Kind(); got != tc.want {
+			t.Errorf("Kind(%q, %q, error_type %q) = %d, want %d", tc.code, tc.msg, tc.errorType, got, tc.want)
+		}
+	}
+}

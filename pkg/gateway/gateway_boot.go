@@ -330,9 +330,15 @@ func setupAndStartServices(
 	// stopAndCleanupServices nil-checks each subsystem, so it is safe on a
 	// partially-started state; runningServices itself is nil until
 	// startSchedulers creates it.
+	// A panic unwinding through boot leaves retErr nil, so it is recovered
+	// here, the same cleanup runs, and the same value is re-panicked (#2174).
 	defer func() {
-		if retErr != nil && stg.runningServices != nil {
+		r := recover()
+		if (retErr != nil || r != nil) && stg.runningServices != nil {
 			stopAndCleanupServices(stg.runningServices, 5*time.Second, false)
+		}
+		if r != nil {
+			panic(r)
 		}
 	}()
 
@@ -404,6 +410,10 @@ func setupAndStartServices(
 		return runningServices, err
 	}
 
+	if hook := afterWireInteractiveServicesHookForTest.Load(); hook != nil {
+		(*hook)(stg.runningServices)
+	}
+
 	if runningServices, stop, err := stg.setupPlans(); stop {
 		return runningServices, err
 	}
@@ -413,6 +423,11 @@ func setupAndStartServices(
 	}
 
 	stg.buildRESTAPI()
+
+	// Start-up recovery pass 2 (epic #1094, CA ruling 119): the imports
+	// pass 1 could not settle without the running gateway, before the
+	// listener accepts any request. Never fatal.
+	stg.api.recoverImportsBeforeListener(stg.ctx)
 
 	if runningServices, stop, err := stg.prepareListener(); stop {
 		return runningServices, err
@@ -477,6 +492,23 @@ func SetBeforeStartSchedulersHookForTest(fn func(al *agent.AgentLoop)) {
 		return
 	}
 	beforeStartSchedulersHookForTest.Store(&fn)
+}
+
+// afterWireInteractiveServicesHookForTest, when set, runs inside
+// setupAndStartServices right after wireInteractiveServices succeeds and
+// before setupPlans: the window in which the preview handles (servedSubdirs,
+// devServers, egressProxy) exist on the running services. Nil in production;
+// set only by tests through SetAfterWireInteractiveServicesHookForTest.
+var afterWireInteractiveServicesHookForTest atomic.Pointer[func(*services)]
+
+// SetAfterWireInteractiveServicesHookForTest installs fn as the hook run right
+// after wireInteractiveServices succeeds (nil removes it). For tests only.
+func SetAfterWireInteractiveServicesHookForTest(fn func(*services)) {
+	if fn == nil {
+		afterWireInteractiveServicesHookForTest.Store(nil)
+		return
+	}
+	afterWireInteractiveServicesHookForTest.Store(&fn)
 }
 
 // startSchedulers constructs and starts the gateway's cron-backed scheduling and drain services in boot order.
@@ -975,6 +1007,7 @@ func (stg *setupAndStartServicesState) setupPlans() (*services, bool, error) {
 	// choke point that emits a plan_status WS frame for every plan mutation,
 	// regardless of whether the engine or a REST handler made it.
 	stg.planStore = plan.New(filepath.Join(stg.homePath, "plans"))
+	stg.planStore.OnStateChange = planStateNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig)
 	stg.planStore.OnChange = func(p *plan.Plan) {
 		progress := p.Progress
 		if stg.tStore != nil {
@@ -1505,6 +1538,13 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	// there is no config key for it yet, and KnowledgeLifecycleOptions.DriftInterval
 	// is where one would be passed in.
 	stg.agentLoop.SetGoalPausedHook(goalPausedNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
+	// Notification centre producers (notifications spec §8.1) and the §8.5
+	// retention sweep: once now, then every 6 h until shutdown.
+	stg.agentLoop.SetGoalOutcomeHook(goalOutcomeNotifier(stg.runningServices.notifStore, stg.agentLoop,
+		stg.agentLoop.GetConfig, stg.agentLoop.ResolveSessionStore))
+	stg.agentLoop.SetGoalResumedHook(goalResumedNotifier(stg.runningServices.notifStore, stg.agentLoop))
+	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
+	startNotificationRetention(stg.runningServices.notifStore, stg.agentLoop, stg.ctx.Done())
 
 	startKnowledgeLifecycle(stg.homePath, stg.wsHandler, 0,
 		knowledgeDriftNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))

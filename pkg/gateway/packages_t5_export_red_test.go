@@ -45,7 +45,7 @@ func TestPackages_RoutesRegisteredLocalOnly(t *testing.T) {
 	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
 
 	// FR-045, BDD "Export via REST with wrong selection size": local mode.
-	local := httptest.NewRecorder()
+	local := newPackageDeadlineRecorder()
 	req := packageAuthRequest(t, http.MethodPost, "/api/v1/packages/export", strings.NewReader(`{"agent_ids":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	// withAuth reads the config snapshot when the route is wrapped. Inject the
@@ -290,7 +290,7 @@ func hitAccess(t *testing.T, opt accessOpts) packageHTTP {
 		t.Fatalf("unknown auth opt %q", opt.auth)
 	}
 	req = req.WithContext(putConfigSnapshot(req.Context(), cfg))
-	w := httptest.NewRecorder()
+	w := newPackageDeadlineRecorder()
 	mux.ServeHTTP(w, req)
 	got := packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 	require.Equal(t, opt.want, got.Code, "D8 route=%s auth=%s body=%s", opt.route, opt.auth, got.Body)
@@ -325,9 +325,10 @@ func TestPackagesExport_Route(t *testing.T) {
 		require.Contains(t, disp, `filename="Writer.omnpkg"`)
 		man, files := decodePackageBytes(t, got.Body)
 		require.Equal(t, "omnpkg", man["format"])
-		// B2A-06: the writer writes format 2 with scope agents for every
-		// bundle, one agent included.
-		require.EqualValues(t, 2, man["format_version"])
+		// B2A-06 with the base format-3 switch (spec-base I20, BASE-01): the
+		// writer writes format 3 (was 2) with scope agents for every bundle,
+		// one agent included.
+		require.EqualValues(t, 3, man["format_version"])
 		require.Equal(t, "agents", man["scope"])
 		require.Equal(t, false, man["includes_sessions"])
 		counts, _ := man["counts"].(map[string]any)
@@ -507,7 +508,7 @@ func TestPackages_S1aRefusals(t *testing.T) {
 		require.Equal(t, specSourceID, prev.WillAdd[0].SourceId)
 		require.Equal(t, "Writer", prev.WillAdd[0].ProposedName)
 		require.Len(t, prev.SkippedElements, 1)
-		require.Equal(t, "skill", prev.SkippedElements[0].Type)
+		require.Equal(t, "future-widget", prev.SkippedElements[0].Type)
 		require.Equal(t, "writing", prev.SkippedElements[0].SourceId)
 		require.NotNil(t, prev.SkippedElements[0].Name)
 		require.Equal(t, "writing", *prev.SkippedElements[0].Name)
@@ -525,8 +526,7 @@ func TestPackages_S1aRefusals(t *testing.T) {
 		require.Equal(t, res.Created[0].NewId, agents[0].ID)
 		_, err = os.Stat(filepath.Join(api.homePath, "skills", "writing", "SKILL.md"))
 		require.ErrorIs(t, err, os.ErrNotExist, "unknown skill is not installed")
-		_, err = os.Stat(filepath.Join(api.homePath, "backups", ".staging", prev.StagingId))
-		require.ErrorIs(t, err, os.ErrNotExist, "skipped files disappear with their staging")
+		requireRetainedStaging(t, api.homePath, prev.StagingId)
 		require.Equal(t, cfgBefore, configBytes(t, api.homePath), "unknown type cannot alter host configuration")
 	})
 }

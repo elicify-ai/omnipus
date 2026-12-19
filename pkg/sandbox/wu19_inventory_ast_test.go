@@ -38,6 +38,16 @@ type wu19Inventory struct {
 	typeOwners    map[ast.Expr]*wu19File
 	globals       map[string]wu19Reference
 	globalObjects map[types.Object]bool
+	// callerIndex lazily caches caller discovery for incomingOrigin: callee
+	// identity → the functions containing at least one lexically matching call.
+	// The tree is fixed once the inventory is built, so the index is built once
+	// per inventory; addFile resets it, which covers both construction and a
+	// fixture clone (a clone replaces a whole file through addFile).
+	// Discovery results are unchanged: the index computes
+	// the same callIdentity values, and the per-query reachable-branch walk
+	// still decides which calls contribute (issue #2178: the per-query
+	// full-tree walk dominated the scan).
+	callerIndex map[string][]*wu19Function
 }
 
 func wu19NewInventory() *wu19Inventory {
@@ -45,6 +55,7 @@ func wu19NewInventory() *wu19Inventory {
 }
 
 func (p *wu19Inventory) addFile(name, pkg string, file *ast.File, fset *token.FileSet, source ...[]byte) {
+	p.callerIndex = nil // files and functions change: a warmed caller index must never hide a caller added later.
 	s := &wu19File{path: name, pkg: pkg, ast: file, imports: map[string]string{}, tokens: fset.File(file.Pos())}
 	if len(source) == 1 {
 		s.source = append([]byte(nil), source[0]...)

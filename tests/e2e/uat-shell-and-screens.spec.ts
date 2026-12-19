@@ -389,7 +389,7 @@ test('UAT-47 (b) the disclosure is plain text in the picker, not a tooltip and n
 
 // ── Screen walk: every screen the plan touches, zero console errors ───────────
 
-const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
+const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp; expectAlso?: RegExp }> = [
   // WU-11 (FR-108): the Agents screen is retired — the walk covers the
   // surviving screens.
   // Skills & Tools #1963 re-aim: the old subtitle "Manage agent capabilities"
@@ -399,7 +399,16 @@ const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
   // the fixed words are matched).
   { name: 'Skills & Tools', path: '/#/skills', expect: /External tools \(MCP\)/i },
   { name: 'Connectors', path: '/#/connectors', expect: /Connect Telegram, Discord, Slack/i },
-  { name: 'Library', path: '/#/library', expect: /items/i },
+  // FR-003 (#2082): the Library opens directly on the active workspace, so
+  // the old `/items/i` marker — a workspace-LIST row ("N items") — is never
+  // shown. CA 19:48Z 17 Dec: require the active workspace's name
+  // ("My Workspace" — the seeded default, tests/e2e/fixtures/selectors.ts,
+  // rendered as the Library's workspace crumb,
+  // src/components/library/LibraryExplorer.tsx) AND this fixture's
+  // empty-state text ("No files in this workspace yet.", LibraryExplorer.tsx
+  // root-listing branch) — not the search box, which would pass even if the
+  // wrong workspace opened. expectAlso is the loop's second text assertion.
+  { name: 'Library', path: '/#/library', expect: /My Workspace/i, expectAlso: /No files in this workspace yet\./i },
   { name: 'Profile', path: '/#/profile', expect: /Your personal preferences/i },
   { name: 'Settings', path: '/#/settings', expect: /^Settings$/ },
 ];
@@ -448,6 +457,9 @@ for (const screen of SCREENS) {
       await expect(page.locator('#settings-content').getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible();
     } else {
       await expect(page.getByText(screen.expect).first()).toBeVisible({ timeout: 20_000 });
+      if (screen.expectAlso) {
+        await expect(page.getByText(screen.expectAlso).first()).toBeVisible({ timeout: 20_000 });
+      }
     }
     // Settle: these screens fire their data fetches after first paint, so an
     // assertion that returns the moment the heading appears tears the page down

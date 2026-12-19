@@ -75,7 +75,6 @@ function SettingsRoute() {
       requestedTab={search.tab}
       prefillOverride={prefillOverride}
       focusGodMode={link.focusGodMode}
-      backupRemoved={link.backupRemoved}
       restarted={search.restarted !== undefined}
       targetRow={link.row}
       view={search.view}

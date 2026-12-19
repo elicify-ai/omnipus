@@ -50,6 +50,7 @@ import { Button } from '@/components/ui/button'
 import { ErrorState } from '@/components/ui/error-state'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { ChatColumn } from './ChatColumn'
 
 const RECIPIENT_KIND_LABEL: Record<SessionStateSecretRequest['recipient']['kind'], string> = {
   provider_key: 'AI provider key',
@@ -99,13 +100,14 @@ export function SecretRequestThreadTail() {
   const cards = cardsForSession(byId, activeSessionId)
   if (cards.length === 0) return null
   return (
-    <div className="mx-auto w-full max-w-3xl px-[var(--space-3)]" data-testid="secret-request-thread-tail">
+    // #2059 F07: the composer's own column (ChatColumn).
+    <ChatColumn data-testid="secret-request-thread-tail">
       <div className="max-h-[60vh] overflow-y-auto">
         {cards.map((entry) => (
           <SecretRequestCard key={entry.request.request_id} entry={entry} />
         ))}
       </div>
-    </div>
+    </ChatColumn>
   )
 }
 

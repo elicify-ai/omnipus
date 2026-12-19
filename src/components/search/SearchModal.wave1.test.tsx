@@ -173,6 +173,7 @@ describe('Sessions view — title, status, kind', () => {
       makeSession({ id: 'stop', title: 'Halted', lifecycle_state: 'stopped', stop_note: { at: '2026-10-08T00:00:00Z', by: 'human:1', cause: 'stop', seq: 1 } }),
       makeSession({ id: 'int', title: 'Cut', lifecycle_state: 'interrupted' }),
       makeSession({ id: 'none', title: 'No record', status: 'active' }),
+      makeSession({ id: 'fresh', title: 'Never ran', status: 'active', message_count: 0 }),
       makeSession({ id: 'arch', title: 'Archived chat', status: 'archived' }),
     ])
     renderModal()
@@ -188,9 +189,17 @@ describe('Sessions view — title, status, kind', () => {
     expect(await (await row('Broke')).findByText('Failed')).toBeInTheDocument()
     expect(await (await row('Halted')).findByText(/Stopped/)).toBeInTheDocument()
     expect(await (await row('Cut')).findByText('Interrupted')).toBeInTheDocument()
+    // #2060 (F34): no lifecycle record is not a failure. A session that ran
+    // (message_count 3) but whose record is gone shows no status word; one
+    // that never ran reads No activity yet.
     const none = await row('No record')
-    expect(none.getByText(/unavailable/i)).toBeInTheDocument()
+    expect(none.queryByText(/unavailable/i)).not.toBeInTheDocument()
+    expect(none.queryByText('No activity yet')).not.toBeInTheDocument()
     expect(none.queryByText('Working')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('session-status-none')).not.toBeInTheDocument()
+    const fresh = await row('Never ran')
+    expect(fresh.getByText('No activity yet')).toBeInTheDocument()
+    expect(fresh.queryByText(/unavailable/i)).not.toBeInTheDocument()
     expect(await (await row('Archived chat')).findByText('Done')).toBeInTheDocument()
   })
 
@@ -211,6 +220,26 @@ describe('Sessions view — title, status, kind', () => {
     expect(screen.getByText('Channel')).toBeInTheDocument()
     expect(screen.getByText('Main chat')).toBeInTheDocument()
     expect(screen.queryByText(/^HB$/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Sessions view — lifecycle read failure versus no record (#2060)', () => {
+  it('reads Unavailable only on the row whose lifecycle read failed; a missing-record row reads No activity yet', async () => {
+    // The list page names a real read failure with this token
+    // (contracts/openapi.yaml SessionPage.partial_errors); fetchSessions
+    // carries the page tokens on the returned array.
+    const rows = [
+      makeSession({ id: 'broken', title: 'Unreadable record', status: 'active', message_count: 0 }),
+      makeSession({ id: 'fresh', title: 'Never ran', status: 'active', message_count: 0 }),
+    ]
+    const partial = rows as typeof rows & { partialErrors: string[]; incomplete: boolean }
+    partial.partialErrors = ['session=broken: lifecycle_read_unavailable']
+    partial.incomplete = true
+    vi.mocked(fetchSessions).mockResolvedValue(partial)
+    renderModal()
+    expect(await screen.findByText('Unreadable record')).toBeInTheDocument()
+    expect(screen.getByTestId('session-status-broken')).toHaveTextContent('Unavailable')
+    expect(screen.getByTestId('session-status-fresh')).toHaveTextContent('No activity yet')
   })
 })
 

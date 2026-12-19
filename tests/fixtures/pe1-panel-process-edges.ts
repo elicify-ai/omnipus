@@ -64,6 +64,8 @@ const message: MailMessage = {
 
 export const apiEdges = {
   fetchAppState: vi.fn<typeof import('../../src/lib/api').fetchAppState>(async () => signedInState),
+  // #1604 S1-R7-2: the sign-in guard now asks the server who is signed in (validateToken) on the first check of a page load.
+  validateToken: vi.fn<typeof import('../../src/lib/api').validateToken>(async () => ({ username: 'pe1-user' })),
   fetchTasks: vi.fn<typeof import('../../src/lib/api').fetchTasks>(async () => []),
   fetchPlans: vi.fn<typeof import('../../src/lib/api').fetchPlans>(async () => []),
   fetchAgents: vi.fn<typeof import('../../src/lib/api').fetchAgents>(async () => []),

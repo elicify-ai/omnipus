@@ -2,6 +2,7 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,22 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
+
+// HTTPStatusError is a download the server answered with a non-2xx status.
+// Body holds at most the first 512 bytes of the answer. Its text is the
+// download helpers' historical "HTTP <status>: <body>" form, so callers that
+// only print the error see no change; callers that must tell "the server
+// answered with an error" from a local failure use errors.As.
+type HTTPStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Body) }
+
+// ErrDownloadTooLarge marks a download whose body exceeded the caller's
+// maxBytes limit.
+var ErrDownloadTooLarge = errors.New("download too large")
 
 // DownloadToFileWithRetry streams an HTTP response body to a temporary file
 // in small chunks (~32KB), keeping peak memory usage constant regardless of
@@ -50,7 +67,7 @@ func streamResponseToTempFile(resp *http.Response, maxBytes int64) (string, erro
 		// Read a small amount for the error message.
 		errBody := make([]byte, 512)
 		n, _ := io.ReadFull(resp.Body, errBody)
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(errBody[:n]))
+		return "", &HTTPStatusError{StatusCode: resp.StatusCode, Body: string(errBody[:n])}
 	}
 
 	// Create temp file.
@@ -84,7 +101,7 @@ func streamResponseToTempFile(resp *http.Response, maxBytes int64) (string, erro
 
 	if maxBytes > 0 && written > maxBytes {
 		cleanup()
-		return "", fmt.Errorf("download too large: %d bytes (max %d)", written, maxBytes)
+		return "", fmt.Errorf("%w: %d bytes (max %d)", ErrDownloadTooLarge, written, maxBytes)
 	}
 
 	if err := tmpFile.Close(); err != nil {

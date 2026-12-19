@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useUiStore } from '@/store/ui'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 import type {
   PanelContentProps,
   PanelContext,
   WorkspacePanelContext,
 } from '@/components/panel-shell/types'
 import { LibraryExplorer, type LibraryAddress } from './LibraryExplorer'
+import { usePlainLibraryWorkspaceResolution } from './useLibraryWorkspaceResolution'
 
 export interface LibraryPanelProps {
   shellProps?: PanelContentProps
@@ -33,6 +35,12 @@ function asLibraryAddress(context: WorkspacePanelContext): LibraryAddress {
  * second click on the same link brings the user back to that file even after
  * they browsed elsewhere. The explorer's own navigation is reported back
  * through `onAddressChange` and stays local until the next supplied context.
+ *
+ * #2082: a context that names no workspace opens the active workspace, else
+ * the default, else the first (FR-003) — resolved here so the explorer is
+ * mounted on that workspace, and never written into the workspaces store
+ * (the Library does not choose the chat). Until the list answers, the
+ * explorer gets no workspace and shows its own loading or error state.
  */
 export function LibraryPanel({ shellProps }: LibraryPanelProps = {}) {
   const activePanel = useUiStore((state) => state.activePanel)
@@ -47,6 +55,12 @@ export function LibraryPanel({ shellProps }: LibraryPanelProps = {}) {
   const suppliedKey = suppliedContext
     ? JSON.stringify([fullscreen ? 0 : panelIntentRevision, suppliedContext.workspaceId, suppliedContext.path])
     : ''
+  const activeWorkspaceId = useWorkspacesStore((state) => state.activeWorkspaceId)
+  const needsResolution = suppliedContext !== null && !suppliedContext.workspaceId && activeWorkspaceId === null
+  const workspaceList = usePlainLibraryWorkspaceResolution(null, { enabled: needsResolution })
+  const resolvedWorkspaceId =
+    activeWorkspaceId ??
+    (needsResolution && workspaceList.status === 'ready' ? workspaceList.resolution.workspaceId ?? undefined : undefined)
   const lastSuppliedKeyRef = useRef(suppliedKey)
   // The open the current context came from, applied in the SAME update as the
   // context, so the explorer receives the new address and its refresh key in
@@ -76,10 +90,15 @@ export function LibraryPanel({ shellProps }: LibraryPanelProps = {}) {
     workspaceId: next.workspaceId,
     path: next.path,
   })
+  const shownAddress: LibraryAddress = {
+    ...asLibraryAddress(currentContext),
+    workspaceId: currentContext.workspaceId ?? resolvedWorkspaceId,
+  }
+  const mountWorkspaceId = suppliedContext.workspaceId ?? resolvedWorkspaceId
   const explorer = fullscreen
     ? (
         <LibraryExplorer
-          address={asLibraryAddress(currentContext)}
+          address={shownAddress}
           onAddressChange={updateAddress}
           layout="split"
           className="h-full"
@@ -87,9 +106,9 @@ export function LibraryPanel({ shellProps }: LibraryPanelProps = {}) {
       )
     : (
         <LibraryExplorer
-          key={suppliedContext.workspaceId ?? 'root'}
-          initialWorkspaceId={suppliedContext.workspaceId}
-          address={asLibraryAddress(currentContext)}
+          key={mountWorkspaceId ?? 'unresolved'}
+          initialWorkspaceId={mountWorkspaceId}
+          address={shownAddress}
           onAddressChange={updateAddress}
           // Every openPanel refreshes the Library data before "not found" is
           // decided (UAT R2: a file an agent just wrote).

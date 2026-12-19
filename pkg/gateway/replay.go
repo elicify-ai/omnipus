@@ -368,7 +368,7 @@ func (sr *streamReplayState) emitFlatToolCall(
 	if err2 := emitFrame(buildStart(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
 		return streamReplayStateReturn, err2
 	}
-	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" {
+	if sr.stillActive || tc.Status == "pending" || tc.Status == "running" || tc.Status == "parked" {
 		// A spawn/delegate call whose real sub-turn is still running but
 		// has made no (recorded) nested tool calls yet — e.g. a background
 		// delegate reloaded before its first step landed (symptom:
@@ -378,6 +378,11 @@ func (sr *streamReplayState) emitFlatToolCall(
 		// D4 likewise: any ordinary call still recorded "pending" or "running" has no
 		// completion yet. A result frame would invent one, and
 		// toolCallResultStatus would even present it as a terminal error.
+		// #1229: a "parked" call (AskUserQuestion waiting for the user's
+		// answer) is likewise not a result. The ToolCallResultFrame status enum
+		// has no "parked", and the clamp would turn it into "error" (red
+		// Failed chip after a reload or restart), so the frame is withheld
+		// and the chip stays in progress until the answer arrives.
 		return streamReplayStateContinue, nil
 	}
 	if err2 := emitFrame(buildResult(tc, sr.effectiveAgentID, parentForFlat)); err2 != nil {
@@ -1651,10 +1656,10 @@ func turnCancelledContent(entry session.TranscriptEntry) string {
 // adds a Kind field to TranscriptEntry can swap this for a direct lookup
 // without touching the wire contract.
 func resolveErrorKind(content string) string {
-	if strings.HasPrefix(content, "rate limit:") {
-		return "rate_limit"
-	}
-	return "error"
+	// One shared rule with the live async-feedback notice path
+	// (pkg/agent.ResolveErrorKind, fix round 1 B1): live and reload must
+	// classify the same entry text alike.
+	return agent.ResolveErrorKind(content)
 }
 
 // buildReplayErrorFrame constructs a generated.ReplayErrorFrame from a

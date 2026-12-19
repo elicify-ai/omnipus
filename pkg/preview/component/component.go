@@ -38,8 +38,14 @@ import (
 // Kind names a component.
 type Kind string
 
-// KindPDFRenderer is the one component: the native PDF renderer.
-const KindPDFRenderer Kind = "pdf-renderer"
+// The components. KindDocuments is the packaged document Python runtime
+// (P8 design §3.2, §7): its slot is "documents", it is protected and granted
+// at confined startup like the PDF renderer, and pkg/preview selects it
+// (SelectDocumentRuntime).
+const (
+	KindPDFRenderer Kind = "pdf-renderer"
+	KindDocuments   Kind = "documents"
+)
 
 // Trust values recorded in a manifest.
 const (
@@ -366,9 +372,19 @@ func (r *Resolver) goos() string {
 	return runtime.GOOS
 }
 
-// slotName is the packaged folder name of a kind (§10).
-func slotName(Kind) string {
-	return "pdfium"
+// Kinds lists every component kind, in the order the protected-folder and
+// startup-grant inventories walk them. A new kind is added here, never as a
+// fall-through in a one-kind default.
+var Kinds = []Kind{KindPDFRenderer, KindDocuments}
+
+// slotName is the packaged folder name of a kind (§10; P8 §7 install slots).
+func slotName(kind Kind) string {
+	switch kind {
+	case KindDocuments:
+		return "documents"
+	default:
+		return "pdfium"
+	}
 }
 
 // PackagedCandidates returns the packaged slots for kind, in order (§10,

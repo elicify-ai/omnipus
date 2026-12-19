@@ -1,4 +1,4 @@
-package programs
+package programs_test
 
 // FR-022/S49: use the actual package engine and persisted agent records. Only
 // the engine's documented source/target lookup edges are supplied by this fixture.
@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,10 +41,10 @@ func (programPackageTarget) SeedToolPolicies(string) map[string]string { return 
 
 func assertProgramPackageRoundTrip(t *testing.T) {
 	t.Helper()
-	f := newCheckFixture(t, map[string]checkChildCase{"tok_valid_12345": {Label: "octocat"}})
-	_, err := f.svc.Publish("github", "tok_valid_12345", nil, nil)
+	svc, await := programs.NewPackageCheckFixture(t)
+	_, err := svc.Publish("github", "tok_valid_12345", nil, nil)
 	require.NoError(t, err)
-	f.await(t, "github", "connected")
+	await(t, "github", "connected")
 	home := t.TempDir()
 	store := agentstore.New(home)
 	agent := &config.AgentConfig{ID: "dev", Name: "Dev", Type: config.AgentTypeCustom, Programs: []string{"github"}}
@@ -59,7 +60,7 @@ func assertProgramPackageRoundTrip(t *testing.T) {
 	}
 	record, ok := payload["omnipus/agents/dev/agent.json"]
 	require.True(t, ok, "the exported persisted record is present")
-	plan, err := omnpkg.MapAgentForImport(record, "dev", programPackageTarget{})
+	plan, err := omnpkg.MapAgentForImport(record, "dev", programPackageTarget{}, omnpkg.ImportRenames{})
 	require.NoError(t, err)
 	var imported config.AgentConfig
 	require.NoError(t, json.Unmarshal(plan.Record, &imported))
@@ -78,7 +79,7 @@ func TestProgramImport_DefaultsOff(t *testing.T) {
 		// prevent this half of FR-022 from executing and detecting a carried switch.
 		raw, err := json.Marshal(config.AgentConfig{ID: "dev", Name: "Dev", Type: config.AgentTypeCustom, Programs: []string{"github"}})
 		require.NoError(t, err)
-		plan, err := omnpkg.MapAgentForImport(raw, "dev", programPackageTarget{})
+		plan, err := omnpkg.MapAgentForImport(raw, "dev", programPackageTarget{}, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		var after config.AgentConfig
 		require.NoError(t, json.Unmarshal(plan.Record, &after))

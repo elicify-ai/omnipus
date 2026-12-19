@@ -14,6 +14,26 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
+// #1604 S1-R7-2 re-aim (founder 2026-12-03, simpler sign-in design; oracle
+// decisions/2026-12-03-founder-1604-S1-R7-2-simpler-signin-design.md):
+// the verdict-only checkTokenValidity mocks cannot answer the question the
+// design now asks at startup — "who is signed in". `answerWith` makes the
+// mock run the real callback against mockValidateToken, the way the real
+// checkTokenValidity runs validateToken; `answerNothing` is a check that
+// comes back without a usable answer (transient), which the guard must
+// answer by failing closed.
+function answerWith(username: string): void {
+  mockValidateToken.mockResolvedValue({ username })
+  mockCheckTokenValidity.mockImplementation(async (validate: () => Promise<unknown>) => {
+    await validate()
+    return 'ok'
+  })
+}
+
+function answerNothing(): void {
+  mockCheckTokenValidity.mockResolvedValue('transient')
+}
+
 // --- Router mock — mirrors -login.test.tsx's redirect-throwing shim ---
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
@@ -63,6 +83,24 @@ async function getBeforeLoad(): Promise<() => Promise<void>> {
     throw new Error('[BLOCKED] beforeLoad not found on Route — seam moved, update this test')
   }
   return () => beforeLoad({ location: { href: '/workspaces/ws-9/chat?panel=calendar' } })
+}
+
+/**
+ * Fresh (post-resetModules) instances of the modules the guard RECORDS into.
+ * vi.resetModules() in beforeEach gives the dynamically imported './_app' a
+ * fresh module registry; a static top-level import here would hand the test a
+ * DIFFERENT store instance and a DIFFERENT IdentityCheckError class than the
+ * guard's — assertions would read a store nobody wrote and an instanceof
+ * check would fail against the wrong class. Importing them AFTER (and in the
+ * same registry as) './_app' makes the assertions observe the real record.
+ */
+async function freshModules(): Promise<{
+  useAuthStore: typeof import('@/store/auth')['useAuthStore']
+  IdentityCheckError: typeof import('@/lib/accountEpoch')['IdentityCheckError']
+}> {
+  const { useAuthStore } = await import('@/store/auth')
+  const { IdentityCheckError } = await import('@/lib/accountEpoch')
+  return { useAuthStore, IdentityCheckError }
 }
 
 describe('_app.tsx beforeLoad — auth-check branch (D2)', () => {
@@ -121,18 +159,32 @@ describe('_app.tsx beforeLoad — auth-check branch (D2)', () => {
     expect(callOrder).toEqual(['forceLogout', 'redirect-thrown'])
   }, 60000)
 
-  it('does NOT call forceLogout when the verdict is "ok"', async () => {
-    mockCheckTokenValidity.mockResolvedValue('ok')
+  it('does NOT call forceLogout when the verdict is "ok" — and records the server\'s username as the tab identity (re-aimed: the simpler design)', async () => {
+    // OLD: verdict-only 'ok' resolved the guard. NEW (design point 3): the
+    // startup check must reach the server and RECORD who is signed in before
+    // any account activity; a verdict without a username answer starts
+    // nothing, so the mock now runs the real validate callback.
+    answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockForceLogout).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().username, 'the recorded identity is the server\'s answer').toBe('admin')
   })
 
-  it('does NOT call forceLogout when the verdict is "transient" (network hiccup keeps the session)', async () => {
-    mockCheckTokenValidity.mockResolvedValue('transient')
+  it('does NOT call forceLogout when the verdict is "transient" — it fails closed instead (re-aimed: the simpler design)', async () => {
+    // OLD: a transient verdict kept the session and resolved. NEW: the first
+    // check of a page load with no usable answer must start nothing (fail
+    // closed), must NOT force a sign-out, and must NOT reload by itself
+    // (CA condition 1) — the error page's Retry is the only way forward.
+    const reloadSpy = vi.fn()
+    Object.defineProperty(window, 'location', { value: { reload: reloadSpy }, writable: true })
+    answerNothing()
     const beforeLoad = await getBeforeLoad()
-    await expect(beforeLoad()).resolves.toBeUndefined()
-    expect(mockForceLogout).not.toHaveBeenCalled()
+    const { IdentityCheckError } = await freshModules()
+    await expect(beforeLoad()).rejects.toBeInstanceOf(IdentityCheckError)
+    expect(mockForceLogout, 'fail closed is not a forced sign-out').not.toHaveBeenCalled()
+    expect(reloadSpy, 'CA condition 1: no automatic reload, no reload loop').not.toHaveBeenCalled()
   })
 })
 
@@ -200,13 +252,15 @@ describe('_app.tsx beforeLoad — skip validateToken for a never-signed-in brows
     expect(mockForceLogout).not.toHaveBeenCalled()
   })
 
-  it('DOES call checkTokenValidity for a returning user (hasStoredSession true) even when the session is still valid', async () => {
+  it('DOES call checkTokenValidity for a returning user (hasStoredSession true) even when the session is still valid — and records the answer (re-aimed: the simpler design)', async () => {
     localStorage.setItem('omnipus_auth_username', 'admin')
-    mockCheckTokenValidity.mockResolvedValue('ok')
+    answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockCheckTokenValidity).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().username).toBe('admin')
   })
 
   it('DOES call checkTokenValidity for a returning user whose session has genuinely expired, and still forces them out', async () => {
@@ -248,16 +302,23 @@ describe('_app.tsx beforeLoad — identity-driven boot path (WP1/WP5a)', () => {
     localStorage.clear()
   })
 
-  it('skips checkTokenValidity entirely when identity.signed_in is true', async () => {
+  it('still asks the server who is signed in when identity.signed_in is true — /state no longer answers the question (re-aimed: the simpler design)', async () => {
+    // OLD premise (superseded by the founder's simpler design, 2026-12-03):
+    // a signed-in /state skipped the validate round trip. NEW (design point
+    // 3): the startup validate is what is recorded as the tab identity —
+    // /state's identity is a routing hint, never the recorded answer.
     mockFetchAppState.mockResolvedValue({
       onboarding_complete: true,
       identity: { mode: 'local', edition: 'core', signed_in: true, account: { label: 'a', email_masked: 'a', org: null } },
     })
+    answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
-    expect(mockCheckTokenValidity).not.toHaveBeenCalled()
+    expect(mockCheckTokenValidity, 'BLOCKED: the simpler design not implemented — the first check of a page load must reach the server').toHaveBeenCalledOnce()
     expect(mockForceLogout).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().username).toBe('admin')
   })
 
   it('redirects to /login without calling checkTokenValidity when identity.signed_in is false', async () => {
@@ -278,15 +339,93 @@ describe('_app.tsx beforeLoad — identity-driven boot path (WP1/WP5a)', () => {
     expect((thrown as { to: string }).to).toBe('/login')
   })
 
-  it('falls back to hasStoredSession()/checkTokenValidity() when identity is absent (older backend)', async () => {
+  it('falls back to hasStoredSession()/checkTokenValidity() when identity is absent (older backend) — and records the answer (re-aimed: the simpler design)', async () => {
     // No `identity` key at all — the exact shape an older backend's /state
     // response has, and the exact shape the two describe blocks above mock.
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
     localStorage.setItem('omnipus_auth_username', 'admin')
-    mockCheckTokenValidity.mockResolvedValue('ok')
+    answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockCheckTokenValidity).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().username).toBe('admin')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #1604 S1-R7-2, the simpler design's startup pins (verify-3 V3-2/V3-4 =
+// case h; the security-lead ruling on a username-less validate reply; the
+// CA's no-reload condition 1). Oracle:
+// decisions/2026-12-03-founder-1604-S1-R7-2-simpler-signin-design.md point 3
+// + reviews-1604/landing1-sec-S1-R7-2-verify3-37962f9ee.md.
+// ---------------------------------------------------------------------------
+describe('_app.tsx beforeLoad — the startup identity record (simpler design)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    localStorage.clear()
+    mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+  })
+
+  afterEach(async () => {
+    localStorage.clear()
+    const { useAuthStore } = await import('@/store/auth')
+    useAuthStore.getState().clearAuth()
+  })
+
+  it('case h / V3-4: a stored display username that differs from the server\'s answer is reconciled to the server\'s answer before the guard returns', async () => {
+    localStorage.setItem('omnipus_auth_username', 'admin')
+    answerWith('bob')
+    const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
+
+    await expect(beforeLoad()).resolves.toBeUndefined()
+    expect(
+      useAuthStore.getState().username,
+      'BLOCKED: V3-4/case h not implemented — the displayed identity was not reconciled to the server\'s answer',
+    ).toBe('bob')
+  })
+
+  it('V3-2: the identity is recorded once per page — a later check with a DIFFERENT server answer cannot overwrite it', async () => {
+    localStorage.setItem('omnipus_auth_username', 'admin')
+    answerWith('bob')
+    const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
+    await beforeLoad()
+    expect(useAuthStore.getState().username).toBe('bob')
+
+    // A later navigation in the SAME page: a stale/different validate answer
+    // (the V3-2 shape) must not rewrite the recorded identity.
+    answerWith('admin')
+    await expect(beforeLoad()).resolves.toBeUndefined()
+    expect(useAuthStore.getState().username, 'BLOCKED: V3-2 not implemented — a later answer overwrote the recorded identity').toBe('bob')
+    expect(mockValidateToken, 'the later check still asked the server; only the record is frozen').toHaveBeenCalledTimes(2)
+  })
+
+  it('security ruling (Mac 03:37Z): a validate reply WITHOUT a username fails closed — IdentityCheckError, nothing recorded, no forced sign-out, no self-reload', async () => {
+    // The contract (ValidateTokenResponse) requires `username`; a reply
+    // without one fails schema validation in production. Here the mock
+    // resolves with the contract-violating shape, and the guard must treat
+    // "no username" exactly like "no answer": fail closed.
+    const reloadSpy = vi.fn()
+    Object.defineProperty(window, 'location', { value: { reload: reloadSpy }, writable: true })
+    mockValidateToken.mockResolvedValue({})
+    mockCheckTokenValidity.mockImplementation(async (validate: () => Promise<unknown>) => {
+      await validate()
+      return 'ok'
+    })
+    localStorage.setItem('omnipus_auth_username', 'admin')
+    const beforeLoad = await getBeforeLoad()
+    const { useAuthStore, IdentityCheckError } = await freshModules()
+
+    await expect(beforeLoad()).rejects.toBeInstanceOf(IdentityCheckError)
+    expect(
+      useAuthStore.getState().username,
+      'the failed check neither recorded nor cleared: the stored display identity is untouched',
+    ).toBe('admin')
+    expect(mockForceLogout, 'fail closed is not a forced sign-out').not.toHaveBeenCalled()
+    expect(reloadSpy, 'CA condition 1: the page never reloads by itself').not.toHaveBeenCalled()
   })
 })

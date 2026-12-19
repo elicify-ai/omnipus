@@ -87,7 +87,7 @@ docker build -t omnipus:heavy -f docker/Dockerfile.heavy .
 
 Run it from the repository root, not from `docker/` — the build context must include the whole tree.
 
-Three stages: `node:24-alpine` builds the SPA into `dist/spa/`; `golang:1.27.4-alpine` copies that output into `pkg/gateway/spa/` (satisfying the `//go:embed all:spa` directive) and builds the binary; `node:24-bookworm-slim` is the runtime, which adds Chrome-for-Testing, Python 3, `uv`/`uvx`, `git`, `jq` and the shared libraries Chrome links against.
+Three stages: `node:24-alpine` builds the SPA into `dist/spa/`; `golang:1.27.5-alpine` copies that output into `pkg/gateway/spa/` (satisfying the `//go:embed all:spa` directive) and builds the binary; `node:24-bookworm-slim` is the runtime, which adds Chrome-for-Testing, Python 3, `uv`/`uvx`, `git`, `jq` and the shared libraries Chrome links against.
 
 Both builder stages are pinned to the **build** platform and cross-compile, so a multi-architecture build does not run `npm ci` and `go build` under emulation:
 
@@ -388,6 +388,8 @@ docker compose -f docker/docker-compose.yml --profile gateway up -d
 ```
 
 Restore is the same in reverse: stop, extract the tarball into place, restart. **`master.key` must be restored alongside the data** — without it, `credentials.json` is unrecoverable. If you back up encrypted volumes with separate key management, store the master key in your secrets vault and inject it via `OMNIPUS_KEY_FILE` instead of restoring it onto disk.
+
+**The in-app backup is not this snapshot.** Settings → Data & retention → **Back up everything** (self-hosted edition) saves your agents, workspaces, skills, MCP servers, memory and files to one bundle file, and **Restore from a backup** imports it. That bundle never holds stored keys, passwords or sign-ins, so they must be entered again after a restore; text you wrote is copied as it is, including any key pasted into it. Use the directory snapshot above when you need a complete copy, keys included, or when you are about to change versions.
 
 **Without Docker**, the same snapshot is three steps: stop Omnipus with `omnipus stop`, copy the data directory (`~/.omnipus/`, or the path set by `OMNIPUS_HOME`), and start it again with `omnipus start`.
 

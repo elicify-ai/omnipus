@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { workspacesQueryKeys, type Workspace } from '@/lib/api'
+import { queryClient as appQueryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
 import { registerChatView } from '@/store/chatView'
 import { resetLibraryOpenState, useLibraryOpenStore } from '@/store/chat/libraryOpen'
@@ -94,6 +96,13 @@ describe('open_in_library frame', () => {
   })
 
   it('opens the Library at the frame path when this chat is on screen (BS-6.1)', () => {
+    // GIVEN (CA 17 Dec 13:08Z): W is in the sidebar workspace list, so the
+    // frame's link is judged at once (known) instead of waiting for the
+    // status=all list.
+    appQueryClient.setQueryData(
+      workspacesQueryKeys.list({ status: 'active' }),
+      [{ id: 'W', name: 'Workspace', is_default: false }] as Workspace[],
+    )
     useChatStore.getState().handleFrame({
       type: 'open_in_library',
       session_id: 'sess-1',

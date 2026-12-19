@@ -1052,6 +1052,9 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 	if denial := rp.protectedPathDenial(realAbs); denial != nil {
 		return nil, denial
 	}
+	if denial := programFolderWriteDenial(rp.op, realAbs); denial != nil {
+		return nil, denial
+	}
 
 	// Skills locations (ADR-072 D10.3 / D6.1.1, skills spec r15 §5.5, §6.1):
 	// see skillsGate.

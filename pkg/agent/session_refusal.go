@@ -68,6 +68,15 @@ func (al *AgentLoop) AppendSessionRefusal(sessionID, agentID string, code LLMErr
 		ProviderMessage: providerMessage,
 		Status:          "error",
 	}
+	// DV-R6-02: an uncoded refusal carries the system role, like every other
+	// uncoded system/error writer (persistAsyncToolFeedback), so the REST
+	// history page renders it as the centred Error notice instead of
+	// defaulting the missing role to an assistant row. A coded refusal stays
+	// roleless, like persistErrorTranscript, so the coded live/reload match
+	// (assistant card) is unchanged.
+	if code == "" {
+		entry.Role = "system"
+	}
 	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
 		return session.TranscriptEntry{}, fmt.Errorf("save refusal in session %s: %w", sessionID, err)
 	}
