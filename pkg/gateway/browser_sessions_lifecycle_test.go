@@ -254,13 +254,53 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		_ = prober
 	})
 
-	// Subtest 2: the browser_sessions.json write fails — needs the FR-099
-	// test-only hook ("a test-only hook, following the existing Set…ForTest
-	// pattern … makes the write of browser_sessions.json fail"). No such seam
-	// exists on release; the test fails loudly instead of skipping.
+	// Subtest 2: the browser_sessions.json write fails through the FR-099
+	// write-failure seam (browser_sessions_seams_test.go). On release the
+	// seam is nil: the row dies at its nil check with t.Fatal("BLOCKED: …")
+	// naming the seam — never t.Skip.
 	t.Run("sign-in file write fails via the FR-099 seam", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099 (Test seam) and order 20")
+		if laneCBrowserSessionsWriteFailSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099 (Test seam), R4-MAJ-003, order 20")
+		}
+		home := t.TempDir()
+		srv := laneCStartGatewayWithTokens(t, home, 10) // 10 app tokens (cap reached)
+		scriptToken := laneCFixtureBearerRaw(0)
+
+		// 10 browser sign-ins (RED: release keeps only one).
+		var live []*laneCBrowser
+		for i := 0; i < 10; i++ {
+			live = append(live, laneCLogin(t, srv))
+		}
+
+		beforeCfg := laneCReadFileBytes(t, filepath.Join(home, "config.json"))
+		beforeSessions := laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile))
+
+		// Fail only the sign-in-file write: the seam leaves config.json
+		// writes alone (FR-099).
+		ctrl := laneCArmedWriteFail(t)
+
+		// The 11th browser signs in with the right password.
+		eleventh := laneCTryLogin(t, srv)
+		require.Equal(t, http.StatusInternalServerError, eleventh.status,
+			"a sign-in whose sign-in-file write failed must answer 500 and change nothing (R4-MAJ-003); release accepted the login")
+
+		// No half state: memory, config.json, browser_sessions.json and every
+		// existing app token stay as they were (FR-078).
+		require.Equal(t, beforeCfg, laneCReadFileBytes(t, filepath.Join(home, "config.json")),
+			"config.json must be byte-for-byte unchanged (no bearer token may survive a failed sign-in)")
+		require.Equal(t, beforeSessions, laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile)),
+			"browser_sessions.json must be byte-for-byte unchanged")
+		resScript := laneCBearerGet(t, srv, scriptToken, "/api/v1/user-context")
+		defer resScript.Body.Close()
+		laneCRequireStatus(t, resScript, http.StatusOK, "no existing app token may be lost")
+		for _, c := range live {
+			res := c.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+			defer res.Body.Close()
+			laneCRequireStatus(t, res, http.StatusOK, "all 10 browser sign-ins must still answer 200")
+		}
+		// No new sign-in works: the failed sign-in issued no cookie.
+		require.Empty(t, eleventh.browser.session, "a failed sign-in must issue no session cookie (R4-MAJ-003)")
+		require.GreaterOrEqual(t, ctrl.Attempts(), 1, "the seam saw the failed sign-in-file write")
 	})
 }
 

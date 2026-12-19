@@ -175,20 +175,98 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		laneCRequireStatus(t, res, http.StatusNoContent, "row 11: treated as a bearer request → 204")
 	})
 
-	// D-7 rows 12–14 and the sign-out-others failed saves need the FR-099
-	// write-failure seam. No such hook exists on release; the tests fail
-	// loudly instead of skipping (never t.Skip).
+	// D-7 rows 12–14 and the sign-out-others failed saves drive the FR-099
+	// write-failure seam (browser_sessions_seams_test.go). On release the
+	// seam is nil: each row dies at its nil check with t.Fatal("BLOCKED: …")
+	// naming the seam and the spec reference — never t.Skip. The full
+	// assertion body sits below the check and runs the moment the builder
+	// assigns the product seam.
 	t.Run("D-7 row 12: End whose save fails → the uncoded 500, refused at once, entry still on disk", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099 (Test seam), D-7 row 12 and order 9")
+		if laneCBrowserSessionsWriteFailSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099 (Test seam), D-7 row 12, order 9")
+		}
+		g := laneCFixtureTwoLive(t)
+		a := g.browsers["aaaaaaaaaaaaaaaa"]
+		ctrl := laneCArmedWriteFail(t)
+
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusInternalServerError,
+			"row 12: a failed save answers the uncoded 500 (FR-099)")
+		laneCRequireExactBody(t, res, laneCErrUnsavedEnd,
+			"row 12: body exactly {\"error\":\"Signed out, but the change could not be saved\"}, no code (FR-099)")
+
+		// Refused at once: B's next request answers 401 and B is not listed.
+		laneCAssertSignedOut(t, g.browsers["bbbbbbbbbbbbbbbb"], "row 12: B is refused at once (FR-099)")
+		require.NotContains(t, laneCListedIDs(t, a), "bbbbbbbbbbbbbbbb", "row 12: B is no longer listed (FR-099)")
+
+		// The entry is still on disk: the write failed.
+		require.Contains(t, laneCSessionIDs(t, g.home, laneCUsername), "bbbbbbbbbbbbbbbb",
+			"row 12: browser_sessions.json still holds B's entry (the save failed)")
+		require.GreaterOrEqual(t, ctrl.Attempts(), 1,
+			"row 12: the seam saw the failed write attempt (FR-099 records each attempted write)")
+		// One ERROR logged naming the failed save, with no hash and no cookie:
+		// the harness has no log sink — recorded as a known gap in the
+		// test author's addendum.
 	})
+
 	t.Run("D-7 row 13: the same id again while the seam still fails → the one 404 body", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099 (Test seam), D-7 row 13 and order 9")
+		if laneCBrowserSessionsWriteFailSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099 (Test seam), D-7 row 13, order 9")
+		}
+		g := laneCFixtureTwoLive(t)
+		a := g.browsers["aaaaaaaaaaaaaaaa"]
+		ctrl := laneCArmedWriteFail(t)
+
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusInternalServerError, "row 13 setup: the first End's save fails (row 12)")
+
+		res2 := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res2.Body.Close()
+		laneCRequireStatus(t, res2, http.StatusNotFound,
+			"row 13: B is no longer in the set, so the same End answers 404 (FR-082)")
+		laneCRequireExactBody(t, res2, laneCErrNotFound, "row 13: the one fixed 404 body")
+		require.Contains(t, laneCSessionIDs(t, g.home, laneCUsername), "bbbbbbbbbbbbbbbb",
+			"row 13: no write succeeded, so the file still holds B")
+		require.GreaterOrEqual(t, ctrl.Attempts(), 2,
+			"row 13: both Ends attempted a write through the seam")
 	})
+
 	t.Run("D-7 row 14: seam cleared + new sign-in → the ended entry is gone from disk; 401 after a restart", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099 (Test seam), D-7 row 14 and order 9")
+		if laneCBrowserSessionsWriteFailSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099 (Test seam), D-7 row 14, order 9")
+		}
+		g := laneCFixtureTwoLive(t)
+		a := g.browsers["aaaaaaaaaaaaaaaa"]
+		ctrl := laneCArmedWriteFail(t)
+
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusInternalServerError, "row 14 setup: the End's save fails (row 12)")
+		require.Contains(t, laneCSessionIDs(t, g.home, laneCUsername), "bbbbbbbbbbbbbbbb",
+			"row 14 setup: the failed save left B in the file")
+
+		// The seam is cleared and a new browser C signs in: every write starts
+		// from the in-memory set, so C's sign-in saves the removal (FR-099:
+		// no separate retry).
+		ctrl.setFailing(false)
+		c := laneCLogin(t, g.srv)
+		_ = c
+		ids := laneCSessionIDs(t, g.home, laneCUsername)
+		require.Len(t, ids, 2, "row 14: the file holds A and C and no longer holds B")
+		require.Contains(t, ids, "aaaaaaaaaaaaaaaa", "row 14: A is still in the file")
+		require.NotContains(t, ids, "bbbbbbbbbbbbbbbb", "row 14: the next successful write saved the removal")
+
+		// After a gateway restart B's old cookie answers 401.
+		srv2 := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(g.home), g.home)
+		b2 := laneCBrowserFromEntry(t, srv2, laneCMintEntry("bbbbbbbbbbbbbbbb", laneCTenEntries()[1].IssuedAt, "Safari on iPadOS", "tablet"))
+		resB := b2.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+		defer resB.Body.Close()
+		laneCRequireStatus(t, resB, http.StatusUnauthorized,
+			"row 14: after a gateway restart B's old cookie answers 401 (the removal was saved)")
+		require.GreaterOrEqual(t, ctrl.Attempts(), 2,
+			"row 14: the cleared seam let C's sign-in write succeed")
 	})
 
 	t.Run("sign-out-others: 200 {ended: n} ends every other browser", func(t *testing.T) {
@@ -210,8 +288,36 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 	})
 
 	t.Run("sign-out-others with a failed save → the uncoded 500 (FR-099 seam)", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099, C-1 item 1 and order 9")
+		if laneCBrowserSessionsWriteFailSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099, C-1 item 1 (Sign out other browsers with a failed save), order 9")
+		}
+		g := laneCFixtureTwoLive(t)
+		ctrl := laneCArmedWriteFail(t)
+		// The caller must be a browser sign-in with its CSRF pair: C signs in
+		// for real, and A and B are the fixture browsers it signs out.
+		caller := laneCLogin(t, g.srv)
+
+		res := caller.do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusInternalServerError,
+			"a bulk sign-out whose save failed answers the uncoded 500 (FR-099)")
+		laneCRequireExactBody(t, res, laneCErrUnsavedEnd, "the uncoded 500 body, no code (FR-099)")
+
+		// The others (here A and B) are refused at once and are not listed.
+		laneCAssertSignedOut(t, g.browsers["aaaaaaaaaaaaaaaa"], "the failed bulk still ends the others in memory (C-1 item 1)")
+		laneCAssertSignedOut(t, g.browsers["bbbbbbbbbbbbbbbb"], "the failed bulk still ends the others in memory (C-1 item 1)")
+		listed := laneCListedIDs(t, caller)
+		require.NotContains(t, listed, "aaaaaaaaaaaaaaaa", "the ended sign-ins are not listed")
+		require.NotContains(t, listed, "bbbbbbbbbbbbbbbb", "the ended sign-ins are not listed")
+		require.Len(t, listed, 1, "only the caller's own sign-in is still listed")
+		require.GreaterOrEqual(t, ctrl.Attempts(), 1, "the bulk attempted a write through the seam")
+
+		// A second sign-out-others answers 200 {ended: 0} — a bulk that ends
+		// nothing must not fail on the still-armed seam (C-1 item 1).
+		res2 := caller.do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
+		defer res2.Body.Close()
+		laneCRequireStatus(t, res2, http.StatusOK, "a second sign-out-others answers 200 {ended: 0} (C-1 item 1)")
+		require.InDelta(t, 0, laneCDecode(t, res2)["ended"], 0, "the second bulk ended: 0")
 	})
 }
 

@@ -21,9 +21,11 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,7 +116,8 @@ func laneCDrainUntilClose(t *testing.T, conn *websocket.Conn, within time.Durati
 	for {
 		mt, data, err := conn.ReadMessage()
 		if err != nil {
-			if ce, ok := err.(*websocket.CloseError); ok {
+			var ce *websocket.CloseError
+			if errors.As(err, &ce) {
 				return frameType, frameMessage, ce.Code, true
 			}
 			return frameType, frameMessage, 0, true // transport closed abnormally (1006-shaped)
@@ -261,15 +264,104 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 	})
 
 	t.Run("the file write held at a test barrier — close still within 15 s (FR-099 barrier hook)", func(t *testing.T) {
-		t.Fatal("BLOCKED: the FR-099 write-barrier test hook (\"a second hook holds a write at a " +
-			"barrier\", order 13) is not implemented on release")
+		if laneCBrowserSessionsWriteBarrierSeam == nil {
+			t.Fatal("BLOCKED: the FR-099 write-barrier seam for browser_sessions.json not implemented on release - spec FR-099 (a second hook holds a write at a barrier), order 13, Scenario Outline: An established socket is closed through its own writer")
+		}
+		home := t.TempDir()
+		entries := []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
+		}
+		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		chat := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+
+		armed := make(chan struct{})
+		resume := make(chan struct{})
+		stop := laneCBrowserSessionsWriteBarrierSeam(func() <-chan struct{} {
+			close(armed)
+			return resume
+		})
+		t.Cleanup(stop)
+
+		// A ends B; the End reaches its file write and holds at the barrier.
+		endStatus := make(chan int, 1)
+		go func() {
+			res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+			defer res.Body.Close()
+			endStatus <- res.StatusCode
+		}()
+		select {
+		case <-armed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the End's file write never reached the test barrier")
+		}
+
+		// The connection is closed by 15 s WHILE the write is still held
+		// (resume has not been closed): the close never waits for the write.
+		_, _, code, closed := laneCDrainUntilClose(t, chat, 15*time.Second+3*time.Second)
+		require.True(t, closed, "B's chat socket is closed by 15 s while the file write is still held")
+		require.Equal(t, 1008, code, "the end-cause close carries 1008 (error frame + 1008 by its own writer)")
+
+		// The End answers only after the write: it must not have answered
+		// while the barrier held.
+		select {
+		case code := <-endStatus:
+			t.Fatalf("the End answered %d while its file write was still held at the barrier", code)
+		default:
+		}
+		close(resume)
+
+		require.Equal(t, http.StatusNoContent, <-endStatus,
+			"the End answers 204 only after the released write completed (order 13)")
 	})
 
 	t.Run("lock hooks: no session-registry-lock acquisition on socket-I/O goroutines", func(t *testing.T) {
-		t.Fatal("BLOCKED: the lock-hook instrument the socket scenario names (\"lock hooks record " +
-			"every registry-lock acquisition with its goroutine\", order 13, Chief Architect checkpoint-1 " +
-			"R4-MAJ-001) is not implemented on release; the -race half of the same oracle runs under " +
-			"go test -race -count=3")
+		if laneCRegistryLockHookSeam == nil {
+			t.Fatal("BLOCKED: the FR-091 lock-hook instrument (lock hooks record every registry-lock acquisition with its goroutine) not implemented on release - spec Scenario Outline: An established socket is closed through its own writer, order 13, Chief Architect checkpoint-1 R4-MAJ-001")
+		}
+		home := t.TempDir()
+		entries := []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
+		}
+		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		chatB := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+		liveB := laneCDialBrowserSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+
+		var mu sync.Mutex
+		var goroutines []string
+		var sites []string
+		stop := laneCRegistryLockHookSeam(func(goroutine, site string) {
+			mu.Lock()
+			defer mu.Unlock()
+			goroutines = append(goroutines, goroutine)
+			sites = append(sites, site)
+		})
+		t.Cleanup(stop)
+
+		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusNoContent, "End from A while the hooks record")
+		for i, conn := range []*websocket.Conn{chatB, liveB} {
+			_, _, code, closed := laneCDrainUntilClose(t, conn, 15*time.Second+3*time.Second)
+			require.True(t, closed, "socket %d of B closed while the hooks record", i+1)
+			require.Equal(t, 1008, code, "socket %d of B closed with 1008", i+1)
+		}
+		stop()
+
+		// Instrument sanity (the check must be able to see a failure): the end
+		// itself takes the registry lock, so the hooks must have recorded
+		// something; an empty record would void the oracle below.
+		mu.Lock()
+		defer mu.Unlock()
+		require.NotEmpty(t, goroutines,
+			"the lock hooks recorded nothing — the instrument did not run, so the oracle below is void")
+		for i, goroutine := range goroutines {
+			require.NotEqual(t, "socket-io", goroutine,
+				"no registry-lock acquisition may happen on a socket-I/O goroutine (FR-091); site %s", sites[i])
+		}
+		// The race half of the same oracle (no write to B's connection outside
+		// its writer goroutine) runs under the job's go test -race -count=3.
 	})
 }
 
@@ -315,7 +407,40 @@ func TestBrowserSessions_AdmissionAfterEndRefused(t *testing.T) {
 	})
 
 	t.Run("D-6 row 9: expiry passing between authentication and registration (barrier)", func(t *testing.T) {
-		t.Fatal("BLOCKED: the registration-barrier test hook the scenario names (\"paused at a test " +
-			"barrier before registration\", D-6 row 9 / FR-095) is not implemented on release")
+		if laneCSocketRegistrationBarrierSeam == nil {
+			t.Fatal("BLOCKED: the socket registration-barrier seam (paused after authentication, before registration) not implemented on release - spec D-6 row 9 / FR-095")
+		}
+		home := t.TempDir()
+		// B's sign-in is 24 h minus 1.2 s old: it passes authentication, and
+		// the 1.2 s the barrier holds it crosses the 24-hour mark before the
+		// registration resumes (the row's "23 h 59 m 59 s at auth start, 24 h
+		// at registration (barrier)").
+		entries := []laneCSignInEntry{
+			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
+			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-(24*time.Hour - 1200*time.Millisecond)).UTC(), "Safari on iPadOS", "tablet"),
+		}
+		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+
+		armed := make(chan struct{})
+		resume := make(chan struct{})
+		stop := laneCSocketRegistrationBarrierSeam("/api/v1/chat/ws", func() <-chan struct{} {
+			close(armed)
+			return resume
+		})
+		t.Cleanup(stop)
+
+		chat := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+		select {
+		case <-armed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the chat upgrade never reached the registration barrier")
+		}
+
+		// The clock passes 24 h while the registration is paused.
+		time.AfterFunc(1200*time.Millisecond, func() { close(resume) })
+
+		_, _, _, closed := laneCDrainUntilClose(t, chat, 10*time.Second)
+		require.True(t, closed,
+			"D-6 row 9: the sign-in that expired between authentication and registration is refused at registration (the row pins the refusal, not the close code)")
 	})
 }

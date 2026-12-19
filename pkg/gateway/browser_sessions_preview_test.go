@@ -410,6 +410,13 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 	}
 }
 
+// laneCMintAnswer is one preview-mint HTTP answer read to the end: the
+// status and the body (the producing goroutine closed the response body).
+type laneCMintAnswer struct {
+	status int
+	body   string
+}
+
 // TestBrowserSessions_PreviewMintRacingEndRefused — order 15, FR-095: a mint
 // that authenticates before the end but publishes after it is refused.
 func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
@@ -446,7 +453,55 @@ func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
 	})
 
 	t.Run("a mint paused at a test barrier before it publishes is refused when the end lands", func(t *testing.T) {
-		t.Fatal("BLOCKED: the publish-barrier test hook the scenario names (\"paused at a test barrier " +
-			"before it publishes the grant\", order 15 / FR-095) is not implemented on release")
+		if laneCPreviewPublishBarrierSeam == nil {
+			t.Fatal("BLOCKED: the preview publish-barrier seam (a mint paused after authentication, before it publishes the grant) not implemented on release - spec Scenario: A preview mint racing the end is refused, order 15, FR-095")
+		}
+		e := laneCStartPreviewEnv(t, time.Now().Add(-2*time.Hour).UTC(), nil)
+		b := e.browsers["bbbbbbbbbbbbbbbb"]
+
+		armed := make(chan struct{})
+		resume := make(chan struct{})
+		published := make(chan bool, 1)
+		stop := laneCPreviewPublishBarrierSeam(func() <-chan struct{} {
+			close(armed)
+			return resume
+		}, func(was bool) { published <- was })
+		t.Cleanup(stop)
+
+		// B's mint passes authentication and pauses before it publishes.
+		mintDone := make(chan laneCMintAnswer, 1)
+		go func() {
+			res := b.do(http.MethodPost, "/api/v1/library/preview-token", map[string]any{
+				"workspace_id": mailRedWS, "path": laneCLibraryRelPath, "scope": "file",
+			}, true)
+			defer res.Body.Close()
+			mintDone <- laneCMintAnswer{status: res.StatusCode, body: laneCReadBody(t, res)}
+		}()
+		select {
+		case <-armed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the preview mint never reached the publish barrier")
+		}
+
+		// A ends B, and the paused mint resumes.
+		resEnd := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+		defer resEnd.Body.Close()
+		laneCRequireStatus(t, resEnd, http.StatusNoContent, "End from A while the mint is paused")
+		close(resume)
+
+		ans := <-mintDone
+		require.Equal(t, http.StatusUnauthorized, ans.status,
+			"the resumed mint answers 401 (FR-095: a mint that authenticated before the end re-checks before it publishes)")
+		require.NotContains(t, ans.body, "url",
+			"B's preview link (if one was returned) is refused: the refused mint returns no link")
+
+		// No grant for B exists in any of the three stores: the resumed mint
+		// published nothing (the seam reports the publish outcome).
+		select {
+		case was := <-published:
+			require.False(t, was, "no grant for B may be published in any of the three stores (FR-095)")
+		case <-time.After(5 * time.Second):
+			t.Fatal("the seam never reported the paused mint's publish outcome")
+		}
 	})
 }

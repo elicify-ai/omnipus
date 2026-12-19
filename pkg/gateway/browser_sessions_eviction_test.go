@@ -145,10 +145,11 @@ func TestBrowserSessions_EvictsLeastRecentlyUsed(t *testing.T) {
 	t.Run("D-5 row 6: 10 stored, 2 expired (8 live), new sign-in → 2 pruned, 9 stored", func(t *testing.T) {
 		entries := laneCTenEntries()
 		// Backdate two entries past the 24-hour lifetime (founder Q112 A).
-		expired := []laneCSignInEntry{
+		expired := make([]laneCSignInEntry, 0, 10)
+		expired = append(expired,
 			laneCMintEntry("expiredeadbeef01", time.Now().Add(-25*time.Hour), "Chrome on macOS", "desktop"),
 			laneCMintEntry("expiredeadbeef02", time.Now().Add(-26*time.Hour), "Firefox on Linux", "desktop"),
-		}
+		)
 		g := laneCFixtureGateway(t, append(expired, entries[:8]...))
 		laneCLogin(t, g.srv) // expiry prunes before eviction (spec FR-078)
 		got := g.ids(entries[0].ID)

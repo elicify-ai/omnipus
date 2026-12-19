@@ -54,41 +54,6 @@ const (
 	laneCCliToken      = "omnipus_" + laneCCliTokenID + "_" + laneCCliTokenBody
 )
 
-// laneCNewAPI builds a restAPI on home with the one user account (used by
-// tests that construct the API directly, e.g. the socket tests).
-func laneCNewAPI(t *testing.T, home string) *restAPI {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(laneCPassword), bcrypt.MinCost)
-	require.NoError(t, err)
-	cfg := &config.Config{
-		Gateway: config.GatewayConfig{
-			Host: "127.0.0.1",
-			Port: 8080,
-			Users: []config.UserConfig{{
-				Username:     laneCUsername,
-				PasswordHash: string(hash),
-			}},
-		},
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:         home,
-				DefaultModel: config.DefaultModel{Model: "test-model"},
-				MaxTokens:    4096,
-			},
-		},
-	}
-	laneCWriteConfig(t, home, cfg)
-	msgBus := bus.NewMessageBus()
-	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
-	return &restAPI{
-		agentLoop:     al,
-		allowedOrigin: "http://localhost:3000",
-		onboardingMgr: onboarding.NewManager(home),
-		homePath:      home,
-		taskStore:     task.New(home + "/tasks"),
-	}
-}
-
 // laneCWriteConfig writes config.json for home from cfg (so login, which
 // reads disk, and withAuth, which reads the live config, agree).
 func laneCWriteConfig(t *testing.T, home string, cfg *config.Config) {
@@ -234,10 +199,12 @@ func (b *laneCBrowser) doFull(method, path string, body any, hdr map[string]any)
 	for k, v := range hdr {
 		if s, ok := v.(string); ok {
 			req.Header.Set(k, s)
-		} else {
-			for _, item := range v.([]string) {
+		} else if items, ok := v.([]string); ok {
+			for _, item := range items {
 				req.Header.Add(k, item)
 			}
+		} else {
+			require.Failf(b.t, "laneC harness: unsupported header value", "key %s has type %T", k, v)
 		}
 	}
 	res, err := b.client.Do(req)
@@ -321,8 +288,10 @@ func laneCSessionIDs(t *testing.T, home, user string) []string {
 	t.Helper()
 	m := laneCReadSessionsFile(t, home)
 	users, _ := m["users"].(map[string]any)
-	out := []string{}
-	for _, e := range users[user].([]any) {
+	entries, ok := users[user].([]any)
+	require.Truef(t, ok, "browser_sessions.json: user %q must hold a list of entries", user)
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
 		entry, _ := e.(map[string]any)
 		id, _ := entry["id"].(string)
 		out = append(out, id)

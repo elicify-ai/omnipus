@@ -158,7 +158,7 @@ func TestBrowserSessions_Audit(t *testing.T) {
 // in both orders, across a restart; an unreadable sign-in file signs everybody
 // out.
 func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
-	t.Run("a struct-based save (config.SaveConfig from an in-memory copy loaded before the end)", func(t *testing.T) {
+	t.Run("a struct-based save (config.UpdateConfigFile writing back an older copy read before the end)", func(t *testing.T) {
 		home := t.TempDir()
 		laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
@@ -167,18 +167,33 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
 		a := laneCBrowserFromEntry(t, srv, laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"))
 
+		// The older copy: config.json is read into a snapshot BEFORE A ends B
+		// — verbatim, so whatever sign-in-related state existed then rides
+		// along in the write-back (on this revision that is the fixture's
+		// session_token_hash field; sign-ins themselves live in
+		// browser_sessions.json, not config.json, so there is nothing else to
+		// seed).
+		cfgPath := filepath.Join(home, "config.json")
+		olderRaw, err := os.ReadFile(cfgPath)
+		require.NoError(t, err, "the older copy is read before the end")
+		var older map[string]any
+		require.NoError(t, json.Unmarshal(olderRaw, &older),
+			"the older copy is a faithful snapshot of config.json before the end")
+
 		// A ends B and gets 204 (RED: release has no such route).
 		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusNoContent, "End must succeed before the writer runs")
 
-		// The writer then completes: a whole-file config.json writer that read
-		// before the end. The tree's one writer entry point is
+		// The writer then completes: the tree's one writer entry point,
 		// config.UpdateConfigFile (the spec's code map names config.SaveConfig,
-		// which does not exist at this revision — drift reported); the row pins
-		// the behaviour against the real writer.
-		cfgPath := filepath.Join(home, "config.json")
+		// which does not exist at this revision — drift reported; the lead
+		// corrects the spec lines separately), writing the WHOLE older
+		// snapshot back over the live map, plus this writer's own marker.
 		res2, err := config.UpdateConfigFile(cfgPath, func(m map[string]any) error {
+			for k, v := range older {
+				m[k] = v
+			}
 			m["laneC_writer_marker"] = true // the writer's own change
 			return nil
 		})
@@ -226,9 +241,87 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 	})
 
 	t.Run("the config watcher's reload paths (SearXNG repair, web-search role migration) at a barrier", func(t *testing.T) {
-		t.Fatal("BLOCKED: the write-barrier test hook for browser_sessions.json " +
-			"is not implemented on release — required by spec FR-099 (\"a second hook holds a write at a " +
-			"barrier\"), order 10 and the interleaved-order rows of the writer scenario")
+		if laneCConfigWriteBarrierSeam == nil {
+			t.Fatal("BLOCKED: the config-writer barrier seam (plants the field the writer rewrites, pauses the writer after it read config.json and before it writes) not implemented on release - spec FR-099 (a second hook holds a write at a barrier), order 10, Scenario: No config.json writer can bring a removed sign-in back")
+		}
+		for _, writer := range []string{"searxng-repair", "web-search-roles"} {
+			for _, order := range []string{"writer paused, then the End", "writer completes first, then the End"} {
+				t.Run(writer+" / "+order, func(t *testing.T) {
+					home := t.TempDir()
+					entries := []laneCSignInEntry{
+						laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
+						laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
+					}
+					laneCWriteSessionsFile(t, home, laneCUsername, entries)
+					srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+					a := laneCBrowserFromEntry(t, srv, entries[0])
+
+					// Arm the barrier for this writer: the seam plants the
+					// field the writer rewrites into home's config.json (the
+					// scenario's Given), and that change is what the config
+					// watcher reloads on.
+					armed := make(chan struct{})
+					resume := make(chan struct{})
+					done := make(chan struct{}, 1)
+					stop := laneCConfigWriteBarrierSeam(home, writer, func() <-chan struct{} {
+						close(armed)
+						return resume
+					}, func() { done <- struct{}{} })
+					t.Cleanup(stop)
+
+					select {
+					case <-armed:
+					case <-time.After(30 * time.Second):
+						t.Fatalf("the %s writer never reached its config.json write barrier", writer)
+					}
+
+					if order == "writer paused, then the End" {
+						// A ends B and gets 204 while the writer is paused
+						// holding its stale read.
+						res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+						defer res.Body.Close()
+						laneCRequireStatus(t, res, http.StatusNoContent, order+": the End answers 204 while the writer is paused")
+						close(resume)
+						select {
+						case <-done:
+						case <-time.After(30 * time.Second):
+							t.Fatalf("the %s writer never completed its write after release", writer)
+						}
+					} else {
+						// The writer completes first, then A ends B: the same
+						// result (the scenario's And).
+						close(resume)
+						select {
+						case <-done:
+						case <-time.After(30 * time.Second):
+							t.Fatalf("the %s writer never completed its write", writer)
+						}
+						res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+						defer res.Body.Close()
+						laneCRequireStatus(t, res, http.StatusNoContent, order+": the End answers 204 after the writer completed")
+					}
+
+					// The writer really ran: its write completed (done), and
+					// config.json still parses afterwards (read BEFORE the
+					// restart, whose fixture write would clobber it).
+					cfgRaw, err := os.ReadFile(filepath.Join(home, "config.json"))
+					require.NoError(t, err, "config.json must be readable after the writer ran")
+					var cfgMap map[string]any
+					require.NoError(t, json.Unmarshal(cfgRaw, &cfgMap),
+						order+": the writer's rewrite left config.json parseable")
+
+					// The gateway restarts on the same home folder.
+					srv2 := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+					b2 := laneCBrowserFromEntry(t, srv2, entries[1])
+					resB := b2.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+					defer resB.Body.Close()
+					laneCRequireStatus(t, resB, http.StatusUnauthorized,
+						order+": B's old cookie answers 401 after the restart")
+					require.NotContains(t, laneCSessionIDs(t, home, laneCUsername), "bbbbbbbbbbbbbbbb",
+						order+": browser_sessions.json does not hold B after the restart")
+				})
+			}
+		}
 	})
 
 	t.Run("an unreadable sign-in file signs everybody out", func(t *testing.T) {
