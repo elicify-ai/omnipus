@@ -26,7 +26,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Oracles are literal amendment §1.2 R4 text, not production constants.
+// Oracles are literal CA 06:35Z/06:37Z/06:40Z text
+// (decisions/2026-12-16-ca-rulings.md:691/693/695), not production constants.
 const (
 	l11263Reason     = "auto-denied: approval needed and nobody can be asked in this run"
 	l11263Model      = "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."

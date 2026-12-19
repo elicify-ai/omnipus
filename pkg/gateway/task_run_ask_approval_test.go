@@ -65,10 +65,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// The amendment's fixed R4 texts, spelled out here rather than read from the
-// implementation's constants: the oracle comes from
-// L1-AMENDMENTS-20261013.md §1.2, so an implementation that drops or rewords
-// the row fails these tests instead of silently changing with it.
+// The CA's fixed refusal texts (CA 06:35Z/06:37Z/06:40Z,
+// decisions/2026-12-16-ca-rulings.md:691/693/695, landed f0a00d3905 "#2181
+// B4 round 8c"; originally the #1263 R4 amendment's texts), spelled out here
+// rather than read from the implementation's constants: the oracle comes
+// from the CA rulings, so an implementation that drops or rewords the row
+// fails these tests instead of silently changing with it.
 const (
 	taskPlanDenialReason     = "auto-denied: approval needed and nobody can be asked in this run"
 	taskPlanDenialModelText  = "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."

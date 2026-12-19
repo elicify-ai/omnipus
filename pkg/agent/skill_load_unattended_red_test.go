@@ -9,7 +9,8 @@ package agent
 // Missing sandbox.skill_policies is a loud BLOCKED, not a second decision
 // implementation. GREEN/mutation proof remains deferred to independent CHECK.
 //
-// Fix round 4 (team-lead ruling, part B row 8 option 1, part D item 8): the run is a real
+// Fix round 4 (team-lead ruling, part B row 8 option 1, part D item 8; the refusal text
+// now ruled CA 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695): the run is a real
 // task run, not a cron-job ProcessScheduled turn, because S-12 says "a scheduled task run of
 // Mia" and the A sentence below is what the task run gives (a cron job keeps the headless
 // sentence, #1263 R4). The refusal is persisted in the denied tool call's Result["text"] (the

@@ -75,7 +75,9 @@ func train3Fix2ToolRows(t *testing.T, al *AgentLoop, sessionID, tool string) []s
 // ordinary worker's post-turn steering drain (AgentLoop.Continue) of a task
 // conversation refuses an unsettled Ask call (round 1 fixed that), but the
 // continuation must also be bound to its concrete session: the refusal row is
-// visible in that conversation's transcript (amendment §1.2 R4) and the
+// visible in that conversation's transcript (the CA-ruled refusal texts,
+// 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695;
+// originally amendment §1.2 R4) and the
 // tool.policy.ask.denied audit row names the acting session, never the
 // "agent:<agent>:session:<id>" routing key.
 func TestTrain3Fix2_TaskContinuationRefusalIsVisibleAndAuditedAgainstItsSession(t *testing.T) {

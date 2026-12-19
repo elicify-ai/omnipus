@@ -17,7 +17,8 @@ package agent
 // card route's own HTTP allow_for answer belongs to the gateway tests that name it there. No
 // expectation may be weakened or a legacy grant called timed.
 //
-// Fix round 4 (team-lead ruling, part B row 8 option 1): the unattended turn is a real
+// Fix round 4 (team-lead ruling, part B row 8 option 1; the refusal text now ruled CA
+// 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695): the unattended turn is a real
 // task run, not a cron-job ProcessScheduled turn. S-123 says a scheduled TASK, and the
 // "Not run: needs approval, and task and plan runs never ask." sentence is what a task run
 // is given (C-12's unattended column, ST-Q9 A); a cron job keeps the headless sentence
