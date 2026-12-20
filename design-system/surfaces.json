@@ -8187,6 +8187,10 @@
       "lane": 6
     },
     {
+      "source": "src/components/settings/SignInSection.tsx",
+      "lane": 6
+    },
+    {
       "source": "src/components/settings/SettingsShellContext.tsx",
       "lane": 6
     },

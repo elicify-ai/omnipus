@@ -9,6 +9,9 @@
 // ends on the client within 15 seconds (FR-106, lib/answerLimit.ts) and the
 // list reloads after every action, success or not. The outcome is announced
 // once, in this section's polite live region, after the reload finished.
+// A 401 on the section's own request rides queryClient.ts::handleAuthError's
+// fresh validity recheck, and only its verdict signs out (FR-097, CA ruling
+// R2, 20 Dec 2026); a kept session reads it as an error answer.
 //
 // The list is local state rather than a cached query: it must reload after
 // every action, keep the stale rows when a reload fails (S5a), and never
@@ -32,7 +35,8 @@ import {
   type BrowserSession,
 } from '@/lib/api/browserSessions'
 import { failureKind, withAnswerLimit } from '@/lib/answerLimit'
-import { forceLogout } from '@/lib/authLogout'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { handleAuthError } from '@/lib/queryClient'
 import { formatRelative } from '@/lib/formatRelative'
 import { useSettingsShell } from './SettingsShellContext'
 import { settingsRow } from './settingsSections'
@@ -45,7 +49,7 @@ const REASON_NO_ANSWER = 'no answer was received from the server'
 const REASON_ERROR_ANSWER = 'the server answered with an error'
 
 type Failure = 'no_answer' | 'error_answer'
-type LoadResult = { ok: true; sessions: BrowserSession[] } | { ok: false; failure: Failure | 'unauthorized' }
+type LoadResult = { ok: true; sessions: BrowserSession[] } | { ok: false; failure: Failure }
 
 type Dialog = { kind: 'end'; id: string; label: string } | { kind: 'bulk' }
 
@@ -54,6 +58,24 @@ type FocusTarget = { kind: 'after-end'; index: number } | { kind: 'heading' } | 
 
 function reasonText(failure: Failure): string {
   return failure === 'no_answer' ? REASON_NO_ANSWER : REASON_ERROR_ANSWER
+}
+
+function staleText(failure: Failure): string {
+  return `The list could not be refreshed: ${reasonText(failure)}. It may be out of date.`
+}
+
+/**
+ * How a failed request of this section ended (FR-097, CA ruling R2): a 401
+ * first runs handleAuthError's fresh validity recheck, which signs out only
+ * on an 'unauthorized' verdict. Returns 'signed_out' when this browser is
+ * now being signed out; a kept session ('ok' or 'transient') reads the 401
+ * as an error answer.
+ */
+async function classifyFailure(err: unknown): Promise<Failure | 'signed_out'> {
+  const kind = failureKind(err)
+  if (kind !== 'unauthorized') return kind
+  await handleAuthError(err)
+  return isForceLoggingOut() ? 'signed_out' : 'error_answer'
 }
 
 function DeviceIcon({ kind }: { kind: BrowserSession['device_kind'] }) {
@@ -118,9 +140,10 @@ export function SignInSection() {
   const [sessions, setSessions] = useState<BrowserSession[] | null>(null)
   const [initialFailure, setInitialFailure] = useState<Failure | null>(null)
   const [loadingInitial, setLoadingInitial] = useState(true)
-  const [staleFailure, setStaleFailure] = useState<{ failure: Failure; silent: boolean } | null>(null)
+  const [staleFailure, setStaleFailure] = useState<Failure | null>(null)
   const [checkingList, setCheckingList] = useState(false)
-  const [announcement, setAnnouncement] = useState('')
+  // `seq` re-keys the lines, so the same text twice in a row is announced again.
+  const [announcement, setAnnouncement] = useState<{ seq: number; lines: string[] }>({ seq: 0, lines: [] })
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
@@ -134,12 +157,14 @@ export function SignInSection() {
     }
   }, [])
 
-  const fetchList = useCallback(async (): Promise<LoadResult> => {
+  /** null: this browser is being signed out (a confirmed 401); stop here. */
+  const fetchList = useCallback(async (): Promise<LoadResult | null> => {
     try {
       const list = await withAnswerLimit((signal) => listBrowserSessions(signal))
       return { ok: true, sessions: list.sessions }
     } catch (err) {
-      return { ok: false, failure: failureKind(err) }
+      const failure = await classifyFailure(err)
+      return failure === 'signed_out' ? null : { ok: false, failure }
     }
   }, [])
 
@@ -148,50 +173,49 @@ export function SignInSection() {
     setLoadingInitial(true)
     setInitialFailure(null)
     const result = await fetchList()
-    if (!mountedRef.current) return
-    if (result.ok) {
-      setLoadingInitial(false)
-      setSessions(result.sessions)
-      return
-    }
-    if (result.failure === 'unauthorized') {
-      forceLogout()
-      return
-    }
+    if (!mountedRef.current || !result) return
     setLoadingInitial(false)
-    setInitialFailure(result.failure)
+    if (result.ok) setSessions(result.sessions)
+    else setInitialFailure(result.failure)
   }, [fetchList])
 
   useEffect(() => {
     void loadInitial()
   }, [loadInitial])
 
-  /** S5: reload with the rows kept; a failure keeps them and shows S5a. */
-  const reload = useCallback(
-    async (silentWarning: boolean): Promise<'ok' | 'failed' | 'unauthorized'> => {
-      const result = await fetchList()
-      if (!mountedRef.current) return 'failed'
-      if (result.ok) {
-        setSessions(result.sessions)
-        setStaleFailure(null)
-        return 'ok'
+  /**
+   * S5: reload with the rows kept; a failure keeps them and shows S5a.
+   * Nothing is applied until the caller calls `apply`, so the list, the S5a
+   * warning and the announcement land in one render (CA ruling R4: the
+   * warning and its announcement appear together).
+   */
+  const reload = useCallback(async (): Promise<{ failure: Failure | null; apply: () => void } | 'signed_out'> => {
+    const result = await fetchList()
+    if (!result) return 'signed_out'
+    if (result.ok) {
+      return {
+        failure: null,
+        apply: () => {
+          setSessions(result.sessions)
+          setStaleFailure(null)
+        },
       }
-      if (result.failure === 'unauthorized') {
-        forceLogout()
-        return 'unauthorized'
-      }
-      setStaleFailure({ failure: result.failure, silent: silentWarning })
-      return 'failed'
-    },
-    [fetchList],
-  )
+    }
+    return { failure: result.failure, apply: () => setStaleFailure(result.failure) }
+  }, [fetchList])
 
-  const announce = (text: string) => {
-    // Cleared first, so the same text twice in a row is announced again.
-    setAnnouncement('')
-    setTimeout(() => {
-      if (mountedRef.current) setAnnouncement(text)
-    }, 0)
+  // One announcement: the outcome line, plus the S5a text when the reload
+  // failed and no outcome line already says so (CA ruling R4). Each line is
+  // its own element inside the one polite status region.
+  const announce = (lines: string[]) => {
+    setAnnouncement((prev) => ({ seq: prev.seq + 1, lines }))
+  }
+
+  const retryReload = async () => {
+    const refreshed = await reload()
+    if (refreshed === 'signed_out' || !mountedRef.current) return
+    refreshed.apply()
+    if (refreshed.failure) announce([staleText(refreshed.failure)])
   }
 
   const finishPending = () => {
@@ -204,32 +228,52 @@ export function SignInSection() {
     pendingRef.current = true
     setPending(true)
     const index = sessions?.findIndex((s) => s.id === id) ?? -1
-    let outcome: 'done' | 'gone' | Failure | 'unauthorized'
+    let outcome: 'done' | 'gone' | Failure
+    let failedWith: unknown = null
     try {
       await withAnswerLimit((signal) => endBrowserSession(id, signal))
       outcome = 'done'
     } catch (err) {
       if (err instanceof ApiError && err.status === 404 && err.code === 'browser_session_not_found') outcome = 'gone'
-      else outcome = failureKind(err)
+      else {
+        outcome = 'error_answer'
+        failedWith = err
+      }
+    }
+    if (failedWith !== null) {
+      // A 401 waits for the recheck's verdict (CA ruling R2).
+      const failure = await classifyFailure(failedWith)
+      if (failure === 'signed_out') {
+        if (mountedRef.current) finishPending()
+        return
+      }
+      outcome = failure
     }
     if (!mountedRef.current) return
     finishPending()
-    // A 401: this browser's own sign-in ended meanwhile (FR-097).
-    if (outcome === 'unauthorized') {
-      forceLogout()
-      return
-    }
 
     if (outcome === 'no_answer') setCheckingList(true)
-    const refreshed = await reload(outcome === 'no_answer')
-    if (!mountedRef.current || refreshed === 'unauthorized') return
+    const refreshed = await reload()
+    if (!mountedRef.current || refreshed === 'signed_out') return
+    const refreshFailure = refreshed.failure
+    refreshed.apply()
     setCheckingList(false)
 
-    if (outcome === 'done') announce(`${label} is signed out.`)
-    else if (outcome === 'gone') announce('That browser was already signed out.')
-    else if (outcome === 'error_answer') announce(`Ending ${label} answered with an error. The list below shows the current state.`)
-    else if (refreshed === 'ok') announce(`No answer was received for ending ${label}. The list below has been refreshed.`)
-    else announce(`No answer was received for ending ${label}, and the list could not be refreshed. It may be out of date.`)
+    if (outcome === 'no_answer') {
+      announce([
+        refreshFailure
+          ? `No answer was received for ending ${label}, and the list could not be refreshed. It may be out of date.`
+          : `No answer was received for ending ${label}. The list below has been refreshed.`,
+      ])
+    } else {
+      const line =
+        outcome === 'done'
+          ? `${label} is signed out.`
+          : outcome === 'gone'
+            ? 'That browser was already signed out.'
+            : `Ending ${label} answered with an error. The list below shows the current state.`
+      announce(refreshFailure ? [line, staleText(refreshFailure)] : [line])
+    }
 
     if (outcome === 'gone') setFocusTarget({ kind: 'heading' })
     else setFocusTarget({ kind: 'after-end', index })
@@ -238,35 +282,44 @@ export function SignInSection() {
   const runBulk = async () => {
     pendingRef.current = true
     setPending(true)
-    let outcome: { ended: number } | Failure | 'unauthorized'
+    let outcome: { ended: number } | Failure
     try {
       const answer = await withAnswerLimit((signal) => signOutOtherBrowsers(signal))
       outcome = { ended: answer.ended }
     } catch (err) {
-      outcome = failureKind(err)
+      // A 401 waits for the recheck's verdict (CA ruling R2).
+      const failure = await classifyFailure(err)
+      if (failure === 'signed_out') {
+        if (mountedRef.current) finishPending()
+        return
+      }
+      outcome = failure
     }
     if (!mountedRef.current) return
     finishPending()
-    // A 401: this browser's own sign-in ended meanwhile (FR-097).
-    if (outcome === 'unauthorized') {
-      forceLogout()
-      return
-    }
 
     if (outcome === 'no_answer') setCheckingList(true)
-    const refreshed = await reload(outcome === 'no_answer')
-    if (!mountedRef.current || refreshed === 'unauthorized') return
+    const refreshed = await reload()
+    if (!mountedRef.current || refreshed === 'signed_out') return
+    const refreshFailure = refreshed.failure
+    refreshed.apply()
     setCheckingList(false)
 
-    if (typeof outcome === 'object') {
-      const n = outcome.ended
-      announce(n === 0 ? 'No other browsers were signed in.' : n === 1 ? '1 other browser is signed out.' : `${n} other browsers are signed out.`)
-    } else if (outcome === 'error_answer') {
-      announce('Signing out other browsers answered with an error. The list below shows the current state.')
-    } else if (refreshed === 'ok') {
-      announce('No answer was received for signing out other browsers. The list below has been refreshed.')
+    if (outcome === 'no_answer') {
+      announce([
+        refreshFailure
+          ? 'No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date.'
+          : 'No answer was received for signing out other browsers. The list below has been refreshed.',
+      ])
     } else {
-      announce('No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date.')
+      let line: string
+      if (typeof outcome === 'object') {
+        const n = outcome.ended
+        line = n === 0 ? 'No other browsers were signed in.' : n === 1 ? '1 other browser is signed out.' : `${n} other browsers are signed out.`
+      } else {
+        line = 'Signing out other browsers answered with an error. The list below shows the current state.'
+      }
+      announce(refreshFailure ? [line, staleText(refreshFailure)] : [line])
     }
     setFocusTarget({ kind: 'heading' })
   }
@@ -341,13 +394,13 @@ export function SignInSection() {
 
       {!loadingInitial && sessions && (
         <>
+          {/* S5a: role="note" — never an alert; it is announced once through
+              the status region below when no outcome line says it (CA R4). */}
           {staleFailure && (
-            <Callout variant="warning" role={staleFailure.silent ? 'note' : undefined}>
-              <CalloutDescription>
-                The list could not be refreshed: {reasonText(staleFailure.failure)}. It may be out of date.
-              </CalloutDescription>
+            <Callout variant="warning" role="note">
+              <CalloutDescription>{staleText(staleFailure)}</CalloutDescription>
               <CalloutActions>
-                <Button variant="outline" size="sm" onClick={() => void reload(false)}>
+                <Button variant="outline" size="sm" onClick={() => void retryReload()}>
                   Retry
                 </Button>
               </CalloutActions>
@@ -384,7 +437,9 @@ export function SignInSection() {
 
       {/* S6: one polite announcement per action, after the reload; no toast. */}
       <div role="status" aria-live="polite" className="sr-only">
-        {announcement}
+        {announcement.lines.map((line) => (
+          <p key={`${announcement.seq}-${line}`}>{line}</p>
+        ))}
       </div>
 
       <ConfirmDialog
