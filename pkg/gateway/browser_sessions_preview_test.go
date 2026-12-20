@@ -36,9 +36,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -86,7 +88,11 @@ type laneCPreviewEnv struct {
 	srv      *httptest.Server
 	home     string
 	browsers map[string]*laneCBrowser
-	t        *testing.T
+	// inboxUIDValidity is the fixture INBOX's live epoch: the mail refs are
+	// uid:<UIDVALIDITY>:<uid> and must carry it (refEpochMismatch refuses a
+	// wrong epoch before any fetch).
+	inboxUIDValidity uint32
+	t                *testing.T
 }
 
 // laneCStartPreviewEnv builds one cause's environment: the in-package mail
@@ -98,6 +104,10 @@ type laneCPreviewEnv struct {
 // fillers are extra sign-ins for the eviction cause.
 func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
 	t.Helper()
+
+	// Fresh auth limiters for the causes' logins, restored after the test
+	// (#598 per-test-limiter convention, as laneCStartGatewayCfg does).
+	laneCFreshAuthLimiters(t)
 
 	// The mint and serve limiters are package globals per IP (MC-44); six
 	// causes would otherwise trip them inside one binary run. Fixture
@@ -124,6 +134,21 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSign
 
 	env := newMailRedEnv(t)
 
+	// The fixture user must exist in the LIVE config, not only on disk:
+	// cookie authentication resolves the sign-in's account against the
+	// in-memory config, and an account missing there refuses every entry
+	// (C-1 Storage "A removed user"; BE report 5b — newMailRedEnv's api
+	// carries no users, so the mints answered 401 before any grant).
+	// The mail env's own pattern (GetConfig mutation) keeps disk and memory
+	// in agreement; laneCWritePreviewConfig below writes the same account to
+	// disk for login and change-password.
+	previewPwHash, err := bcrypt.GenerateFromPassword([]byte(laneCPassword), bcrypt.MinCost)
+	require.NoError(t, err)
+	env.api.agentLoop.GetConfig().Gateway.Users = []config.UserConfig{{
+		Username:     laneCUsername,
+		PasswordHash: string(previewPwHash),
+	}}
+
 	// The Library document the Library grant serves, inside the fixture
 	// workspace's work tree (library.OpenRoot's directory).
 	workDir, err := workspace.SafeWorkDir(env.api.homePath, mailRedWS)
@@ -137,6 +162,16 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSign
 	pointMailboxAt(t, env, imapPort, 1)
 	appendRaw(t, cl, "INBOX", []byte(mailPreviewHTMLRaw), nil)
 	appendRaw(t, cl, "INBOX", laneCAttachMsgRaw(), nil)
+
+	// The mail refs are uid:<UIDVALIDITY>:<uid> (pkg/email message_ref.go),
+	// so the env reads the fixture INBOX's live epoch instead of assuming
+	// one: a ref with a wrong epoch is a typed refusal (refEpochMismatch,
+	// pkg/email attachment_parts.go) that surfaced as a 502 server_error on
+	// the attachment mint — the HTML mint only passed because the fake
+	// server's first epoch happens to be 1.
+	inboxSel, err := cl.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait()
+	require.NoError(t, err)
+	inboxUIDValidity := inboxSel.UIDValidity
 
 	// The disk config carries the fixture user (login and change-password
 	// read disk) and keeps public_url, which HandleLogout's config
@@ -168,7 +203,7 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSign
 	for _, e := range entries {
 		browsers[e.ID] = laneCBrowserFromEntry(t, srv, e)
 	}
-	return &laneCPreviewEnv{srv: srv, home: env.api.homePath, browsers: browsers, t: t}
+	return &laneCPreviewEnv{srv: srv, home: env.api.homePath, browsers: browsers, inboxUIDValidity: inboxUIDValidity, t: t}
 }
 
 // laneCWritePreviewConfig writes the preview env's config.json: the one
@@ -212,9 +247,10 @@ func (e *laneCPreviewEnv) mintAll(b *laneCBrowser) laneCGrantLinks {
 		"workspace_id": mailRedWS, "path": laneCLibraryRelPath, "scope": "file",
 	}, true)
 	defer res.Body.Close()
-	laneCRequireStatus(e.t, res, http.StatusOK,
-		"the fixture sign-in must authenticate to mint its Library preview grant; release has no "+
-			"browser-sessions set, so the cookie authenticates nobody (FR-092's keying needs the set)")
+	laneCRequireStatus(e.t, res, http.StatusCreated,
+		"the fixture sign-in must authenticate to mint its Library preview grant; the contract's "+
+			"mintLibraryPreviewToken answers 201 (release has no browser-sessions set, so the "+
+			"cookie authenticates nobody — FR-092's keying needs the set)")
 	m := laneCDecode(e.t, res)
 	libToken, _ := m["token"].(string)
 	require.NotEmpty(e.t, libToken, "Library mint must return a token")
@@ -222,10 +258,11 @@ func (e *laneCPreviewEnv) mintAll(b *laneCBrowser) laneCGrantLinks {
 	require.NotEmpty(e.t, libURL, "Library mint must return the preview url")
 
 	// 2. Mail HTML preview: POST /api/v1/mail/html-preview-token (one live
-	// IMAP fetch of uid 1).
+	// IMAP fetch of uid 1). The ref is uid:<UIDVALIDITY>:<uid> — the env's
+	// live epoch, never an assumed one.
 	resMail := b.do(http.MethodPost, "/api/v1/mail/html-preview-token", map[string]any{
 		"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
-		"message_ref": "uid:1:1", "load_remote": false,
+		"message_ref": fmt.Sprintf("uid:%d:1", e.inboxUIDValidity), "load_remote": false,
 	}, true)
 	defer resMail.Body.Close()
 	laneCRequireStatus(e.t, resMail, http.StatusOK, "the mail HTML preview mint must succeed for the signed-in cookie")
@@ -233,10 +270,10 @@ func (e *laneCPreviewEnv) mintAll(b *laneCBrowser) laneCGrantLinks {
 	require.NotEmpty(e.t, mailToken, "mail preview mint must return a token")
 
 	// 3. Mail attachment preview: POST /api/v1/mail/attachment-preview-token
-	// (metadata + part 0 of uid 2).
+	// (metadata + part 0 of uid 2, ref carrying the live epoch).
 	resAtt := b.do(http.MethodPost, "/api/v1/mail/attachment-preview-token", map[string]any{
 		"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
-		"message_ref": "uid:2:1", "part_index": 0,
+		"message_ref": fmt.Sprintf("uid:%d:2", e.inboxUIDValidity), "part_index": 0,
 	}, true)
 	defer resAtt.Body.Close()
 	laneCRequireStatus(e.t, resAtt, http.StatusOK, "the attachment preview mint must succeed for the signed-in cookie")
@@ -299,11 +336,17 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 	// B's default issue time: 2 h ago (live, older than A's 1 h).
 	bLive := time.Now().Add(-2 * time.Hour).UTC()
 
-	// The eviction cause's eight fillers: issued after B, so B (unused since
-	// its mint) is the one used longest ago when the 11th sign-in arrives.
+	// The eviction cause's eight fillers: sign-ins that must NOT be the
+	// eviction victim. FR-091's last use decides (file-loaded entries have
+	// none until their first request), so the force below touches them after
+	// B's mints — B's own mints are then the oldest last use when the 11th
+	// sign-in arrives.
 	fillers := make([]laneCSignInEntry, 0, 8)
 	for i := 0; i < 8; i++ {
-		id := fmt.Sprintf("fill%013d", i) // 16 chars
+		// 4 + 12 = 16 chars: the store's file loader enforces
+		// ^[A-Za-z0-9_-]{16}$ per id (ValidID) and one bad entry makes the
+		// WHOLE file invalid_shape — every sign-in refused (FR-100).
+		id := fmt.Sprintf("fill%012d", i)
 		fillers = append(fillers, laneCMintEntry(id, time.Now().Add(-time.Duration(50-i*3)*time.Minute).UTC(), "Filler browser", "desktop"))
 	}
 
@@ -351,7 +394,22 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 		{
 			name: "eviction by an 11th sign-in", bIssued: time.Now().Add(-3 * time.Hour).UTC(), fillers: fillers, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
-				laneCLogin(e.t, e.srv) // the 11th sign-in evicts B (issued longest ago; mint counts as use)
+				// B's last use is its own mints (FR-091: last use "is updated
+				// on every authenticated request of that sign-in"), and the
+				// file-loaded fillers have no last use until their first
+				// request — so without this touch the eviction's victim would
+				// be the earliest-issued FILLER, not B. Touching the fillers
+				// after the mints makes B's mint the oldest last use, and the
+				// 11th sign-in ends exactly B (D-5 row 3's "used longest
+				// ago" rule).
+				for i := 0; i < 8; i++ {
+					res := e.browsers[fmt.Sprintf("fill%012d", i)].do(
+						http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+					laneCRequireStatus(e.t, res, http.StatusOK,
+						"the filler must still be live before the 11th sign-in")
+					res.Body.Close()
+				}
+				laneCLogin(e.t, e.srv) // the 11th sign-in evicts B (least recently used)
 			},
 		},
 		{
@@ -390,7 +448,8 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 				"workspace_id": mailRedWS, "path": laneCLibraryRelPath, "scope": "file",
 			}, true)
 			defer resA.Body.Close()
-			laneCRequireStatus(t, resA, http.StatusOK, "A's Library mint must succeed")
+			laneCRequireStatus(t, resA, http.StatusCreated,
+				"A's Library mint must succeed (the contract's mintLibraryPreviewToken answers 201)")
 			aURL, _ := laneCDecode(t, resA)["url"].(string)
 			require.NotEmpty(t, aURL, "A's Library mint must return a url")
 			e.expectServed(aURL, laneCDocContent, "positive control: A's Library link before the end")
@@ -439,14 +498,14 @@ func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
 
 		resMail := b.do(http.MethodPost, "/api/v1/mail/html-preview-token", map[string]any{
 			"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
-			"message_ref": "uid:1:1", "load_remote": false,
+			"message_ref": fmt.Sprintf("uid:%d:1", e.inboxUIDValidity), "load_remote": false,
 		}, true)
 		defer resMail.Body.Close()
 		laneCRequireStatus(t, resMail, http.StatusUnauthorized, "no mail preview grant may be minted by an ended sign-in")
 
 		resAtt := b.do(http.MethodPost, "/api/v1/mail/attachment-preview-token", map[string]any{
 			"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
-			"message_ref": "uid:2:1", "part_index": 0,
+			"message_ref": fmt.Sprintf("uid:%d:2", e.inboxUIDValidity), "part_index": 0,
 		}, true)
 		defer resAtt.Body.Close()
 		laneCRequireStatus(t, resAtt, http.StatusUnauthorized, "no attachment grant may be minted by an ended sign-in")

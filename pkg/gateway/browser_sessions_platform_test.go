@@ -26,6 +26,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -121,6 +122,11 @@ func TestBrowserSessions_PlatformSeam(t *testing.T) {
 
 	// Given: browser A signed in through the provider.
 	a := laneCPlatformSignIn(t, srv, provider)
+	// The ids are the cookie values' id prefixes: IssueSession mints its own
+	// id server-side (FR-077), so no fixture id is assumed (BE report 5b:
+	// the row used fixed ids).
+	aID := strings.SplitN(a.session, ".", 2)[0]
+	require.NotEmpty(t, aID, "the issued cookie carries the <id>.<secret> shape (FR-077)")
 
 	resA := a.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 	defer resA.Body.Close()
@@ -130,6 +136,8 @@ func TestBrowserSessions_PlatformSeam(t *testing.T) {
 
 	// When: the provider signs in browser B through Host.IssueSession…
 	b := laneCPlatformSignIn(t, srv, provider)
+	bID := strings.SplitN(b.session, ".", 2)[0]
+	require.NotEqual(t, aID, bID, "the second issue mints its own sign-in id")
 
 	resB := b.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 	defer resB.Body.Close()
@@ -137,15 +145,15 @@ func TestBrowserSessions_PlatformSeam(t *testing.T) {
 		"browser B must be signed in through the platform seam (Host.IssueSession joins the set)")
 	rows := laneCListSessions(t, b)
 	require.Len(t, rows, 2, "the set must hold exactly two entries: A's and B's")
-	bIssued := laneCRowOf(rows, "bbbbbbbbbbbbbbbb")
-	bIssuedAt, _ := bIssued["issued_at"].(string)
+	bIssued := laneCRowOf(rows, bID)
+	bSignedInAt, _ := bIssued["signed_in_at"].(string) // the wire field (BrowserSession schema), not issued_at
 	bExpiresAt, _ := bIssued["expires_at"].(string)
-	require.NotEmpty(t, bIssuedAt, "B's row must carry issued_at")
+	require.NotEmpty(t, bSignedInAt, "B's row must carry signed_in_at")
 
 	idsBefore := laneCSessionIDs(t, home, laneCUsername)
 	require.Len(t, idsBefore, 2, "browser_sessions.json holds exactly two entries before the claim")
-	require.Contains(t, idsBefore, "aaaaaaaaaaaaaaaa")
-	require.Contains(t, idsBefore, "bbbbbbbbbbbbbbbb")
+	require.Contains(t, idsBefore, aID)
+	require.Contains(t, idsBefore, bID)
 
 	// …and re-sends B's sign-in on a second response through
 	// Host.WriteSessionToken (the desktop claim step).
@@ -172,10 +180,10 @@ func TestBrowserSessions_PlatformSeam(t *testing.T) {
 
 	rowsAfter := laneCListSessions(t, b)
 	require.Len(t, rowsAfter, 2, "the claim step adds no entry: exactly two remain")
-	bRowAfter := laneCRowOf(rowsAfter, "bbbbbbbbbbbbbbbb")
-	issuedAfter, _ := bRowAfter["issued_at"].(string)
+	bRowAfter := laneCRowOf(rowsAfter, bID)
+	signedInAfter, _ := bRowAfter["signed_in_at"].(string)
 	expiresAfter, _ := bRowAfter["expires_at"].(string)
-	require.Equal(t, bIssuedAt, issuedAfter, "B's issued_at (its original expiry basis) must not change at the claim")
+	require.Equal(t, bSignedInAt, signedInAfter, "B's signed_in_at (its original expiry basis) must not change at the claim")
 	require.Equal(t, bExpiresAt, expiresAfter, "B's expires_at must keep B's original expiry")
 
 	idsAfter := laneCSessionIDs(t, home, laneCUsername)

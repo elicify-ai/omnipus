@@ -47,8 +47,19 @@ const laneCErrorFrameMessage = "This browser's sign-in has ended."
 // the harness gateway (boot registers them on the same mux).
 func laneCStartGatewayWithWS(t *testing.T, home string, entries []laneCSignInEntry) (*httptest.Server, map[string]*laneCBrowser) {
 	t.Helper()
+	// Fresh auth limiters, as laneCStartGatewayCfg does (#598 per-test-limiter convention).
+	laneCFreshAuthLimiters(t)
 	laneCWriteSessionsFile(t, home, laneCUsername, entries)
 	cfg := laneCFixtureConfigWithBearer(home)
+	// config.json must be on disk before the gateway starts: login (the
+	// eviction cause) and change-password read it (BE report 5a-3).
+	laneCWriteConfig(t, home, cfg)
+	// The live-browser socket is gated by tools.browser.live_view_enabled
+	// (browser_ws.go), whose shipped default is true but whose zero value is
+	// false — a hand-built fixture struct carries the zero value, so the
+	// fixture must set the shipped default explicitly (BE report 5a-3: the
+	// live socket otherwise closed at once with 1006).
+	cfg.Tools.Browser.LiveViewEnabled = true
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{
@@ -158,7 +169,9 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		{"Sign out on B", func(t *testing.T, srv *httptest.Server, browsers map[string]*laneCBrowser) {
 			res := browsers["bbbbbbbbbbbbbbbb"].do(http.MethodPost, "/api/v1/auth/logout", nil, true)
 			defer res.Body.Close()
-			laneCRequireStatus(t, res, http.StatusOK, "Sign out on B")
+			// 204 is the unchanged logout contract (contracts/openapi.yaml
+			// /auth/logout; BE report 5b: the row expected 200).
+			laneCRequireStatus(t, res, http.StatusNoContent, "Sign out on B")
 		}},
 		{"password change on A", func(t *testing.T, srv *httptest.Server, browsers map[string]*laneCBrowser) {
 			res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodPost, "/api/v1/auth/change-password",

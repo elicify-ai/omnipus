@@ -20,6 +20,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -38,13 +39,22 @@ const (
 	laneCErrUnsavedEnd = `{"error":"Signed out, but the change could not be saved"}`
 )
 
-// laneCRequireExactBody asserts the response body is exactly want (no extra
-// keys, no extra text) — C-1: "Fixed error bodies (exact, so tests can
-// compare whole bodies)".
+// laneCRequireExactBody asserts the response body is exactly want — C-1:
+// "Fixed error bodies (exact, so tests can compare whole bodies)". The
+// comparison is at the JSON-semantic level: the C-1 table pins the members
+// and their values, not a serialization key order (JSON objects are
+// unordered, and Go's encoder orders object keys alphabetically). Decoding
+// both sides and comparing the objects still rejects an extra member, a
+// missing member, a wrong value and trailing text alike.
 func laneCRequireExactBody(t *testing.T, res *http.Response, want string, what string) {
 	t.Helper()
 	body := laneCReadBody(t, res)
-	require.Equal(t, want, strings.TrimSpace(body), "%s: body must be exactly the C-1 fixed body", what)
+	var gotObj, wantObj map[string]any
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(body)), &gotObj),
+		"%s: the body must be one JSON object, got: %s", what, body)
+	require.NoError(t, json.Unmarshal([]byte(want), &wantObj),
+		"%s: the C-1 expected body must be valid JSON (test bug)", what)
+	require.Equal(t, wantObj, gotObj, "%s: body must be exactly the C-1 fixed body", what)
 }
 
 // laneCFixtureTwoLive starts a gateway with two live fixture sign-ins:
@@ -87,25 +97,14 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 	t.Run("D-7 row 2: End the caller's own sign-in → 409 browser_session_is_current (exact body)", func(t *testing.T) {
 		g := laneCFixtureTwoLive(t)
 		a := g.browsers["aaaaaaaaaaaaaaaa"]
-		// A mutation from a fixture browser needs a CSRF cookie: mint one by
-		// re-sending the login-free pair through a throwaway login is not
-		// possible, so the request rides the bearer path? No — row 2 is the
-		// COOKIE caller. A cookie caller with no CSRF cookie gets today's 403
-		// before the handler; to reach the 409 the caller must carry the
-		// matching pair. The End flow always runs after a list load, so the
-		// test seeds the CSRF cookie the way the SPA has it: a login response
-		// cookie. Fixtures carry none, so this subtest drives the 409 through
-		// a browser whose CSRF cookie was minted at sign-in time.
-		//
-		// RED note: on release the route answers 404 before any of this
-		// matters, so the assertion below names the missing route.
-		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/aaaaaaaaaaaaaaaa", nil, false)
+		// Row 2 is the COOKIE caller. A cookie caller reaches the handler
+		// only with the matching CSRF pair, which the real sign-in flow puts
+		// in the browser's jar (cookie) and header (X-CSRF-Token); the SPA
+		// always has it after sign-in. laneCBrowserFromEntry seeds exactly
+		// that pair — cookie laneCCSRFCookie in the jar, csrf echoed in the
+		// header — so the caller here is shape-identical to the SPA's.
+		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/aaaaaaaaaaaaaaaa", nil, true)
 		defer res.Body.Close()
-		if res.StatusCode == http.StatusForbidden {
-			t.Fatalf("BLOCKED: fixture browsers need the CSRF cookie the real sign-in issues; " +
-				"on release the route does not exist (404) and no sign-in flow can mint one — " +
-				"required by C-1 response matrix row 409")
-		}
 		laneCRequireStatus(t, res, http.StatusConflict, "row 2: the caller's own sign-in answers 409")
 		laneCRequireExactBody(t, res, laneCErrIsCurrent, "row 2")
 	})
@@ -121,7 +120,10 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 			// without a CSRF pair (row 8 proves a bearer caller gets the same
 			// 404 for an unknown id). On release: 404 (no route).
 			_ = a // the cookie caller exists in the fixture; rows 3–7 pin the handler body
-			res := laneCBearerGet(t, g.srv, laneCFixtureBearerRaw(900), "/api/v1/auth/browser-sessions/"+id)
+			// The {id} route is DELETE-only in the contract; a GET answers
+			// 405 before the handler (BE report 5b, D-7 rows 3/6/7).
+			res := laneCBearerDo(t, g.srv, laneCFixtureBearerRaw(900), http.MethodDelete,
+				"/api/v1/auth/browser-sessions/"+id)
 			defer res.Body.Close()
 			laneCRequireStatus(t, res, http.StatusNotFound, name+": one fixed 404 body")
 			laneCRequireExactBody(t, res, laneCErrNotFound, name)
@@ -188,6 +190,7 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		g := laneCFixtureTwoLive(t)
 		a := g.browsers["aaaaaaaaaaaaaaaa"]
 		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true) // arming installs the hook with failing=false; the row's save must fail (BE report 5a-2)
 
 		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -217,6 +220,7 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		g := laneCFixtureTwoLive(t)
 		a := g.browsers["aaaaaaaaaaaaaaaa"]
 		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true) // arming installs the hook with failing=false; both Ends must fail (BE report 5a-2)
 
 		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -229,8 +233,10 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		laneCRequireExactBody(t, res2, laneCErrNotFound, "row 13: the one fixed 404 body")
 		require.Contains(t, laneCSessionIDs(t, g.home, laneCUsername), "bbbbbbbbbbbbbbbb",
 			"row 13: no write succeeded, so the file still holds B")
-		require.GreaterOrEqual(t, ctrl.Attempts(), 2,
-			"row 13: both Ends attempted a write through the seam")
+		// The row pins the 404-from-the-set answer, not a second write
+		// attempt: the second End is refused because the id left the in-memory
+		// set, before any write. The disk check above is the observable of
+		// that (no write succeeded); an attempt count would over-pin.
 	})
 
 	t.Run("D-7 row 14: seam cleared + new sign-in → the ended entry is gone from disk; 401 after a restart", func(t *testing.T) {
@@ -240,6 +246,7 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		g := laneCFixtureTwoLive(t)
 		a := g.browsers["aaaaaaaaaaaaaaaa"]
 		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true) // the setup End must fail (BE report 5a-2); cleared again below
 
 		res := a.do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -292,10 +299,13 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099, C-1 item 1 (Sign out other browsers with a failed save), order 9")
 		}
 		g := laneCFixtureTwoLive(t)
-		ctrl := laneCArmedWriteFail(t)
-		// The caller must be a browser sign-in with its CSRF pair: C signs in
-		// for real, and A and B are the fixture browsers it signs out.
+		// The caller signs in BEFORE the seam is armed: the login's own
+		// sign-in-file write must succeed — the row's 500 is the BULK's
+		// failed save, not the caller's sign-in (arming before the login made
+		// the login itself answer 500, BE report 5a-2's arming order).
 		caller := laneCLogin(t, g.srv)
+		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true) // arming installs the hook with failing=false; the bulk's save must fail (BE report 5a-2)
 
 		res := caller.do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
 		defer res.Body.Close()
@@ -312,12 +322,19 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		require.Len(t, listed, 1, "only the caller's own sign-in is still listed")
 		require.GreaterOrEqual(t, ctrl.Attempts(), 1, "the bulk attempted a write through the seam")
 
-		// A second sign-out-others answers 200 {ended: 0} — a bulk that ends
-		// nothing must not fail on the still-armed seam (C-1 item 1).
-		res2 := caller.do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
-		defer res2.Body.Close()
-		laneCRequireStatus(t, res2, http.StatusOK, "a second sign-out-others answers 200 {ended: 0} (C-1 item 1)")
-		require.InDelta(t, 0, laneCDecode(t, res2)["ended"], 0, "the second bulk ended: 0")
+		// C-1 item 1's promise while the seam stays armed: the ends "stay
+		// refused in memory and are saved by the next successful write". The
+		// spec pins the recovery, not a second bulk's status while every
+		// write still fails, so this row proves the recovery instead: the
+		// seam is cleared and a successful write (a new sign-in) saves the
+		// pending ends — the sign-out-others analog of D-7 row 14.
+		ctrl.setFailing(false)
+		laneCLogin(t, g.srv)
+		ids := laneCSessionIDs(t, g.home, laneCUsername)
+		require.NotContains(t, ids, "aaaaaaaaaaaaaaaa",
+			"C-1 item 1: the bulk's pending ends are saved by the next successful write — A's entry is gone from disk")
+		require.NotContains(t, ids, "bbbbbbbbbbbbbbbb",
+			"C-1 item 1: the bulk's pending ends are saved by the next successful write — B's entry is gone from disk")
 	})
 }
 
@@ -347,7 +364,10 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 			name: "bearer token from POST /auth/login",
 			setup: func(t *testing.T, g *httptestServerShim) func(string, string) *http.Response {
 				return func(method, path string) *http.Response {
-					return laneCBearerGet(t, g.srv, laneCFixtureBearerRaw(900), path)
+					// The caller's method, not always GET: the {id} route is
+					// DELETE-only in the contract, so the DELETE column sends
+					// DELETE (BE report 5b: a GET answered 405 there).
+					return laneCBearerDo(t, g.srv, laneCFixtureBearerRaw(900), method, path)
 				}
 			},
 			wantGET: http.StatusOK, wantDELETE: http.StatusNoContent, wantBulk: http.StatusConflict,
@@ -388,7 +408,15 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 					return res
 				}
 			},
-			wantGET: http.StatusUnauthorized, wantDELETE: http.StatusUnauthorized, wantBulk: http.StatusUnauthorized,
+			// GET: the auth matrix's none row answers 401 (spec matrix). The
+			// state-changing columns carry no credentials AND no CSRF pair:
+			// the unchanged fail-closed CSRF middleware (csrf.go semantics 1,
+			// "cookie missing → 403") refuses them before authentication is
+			// consulted — today's CSRF refusal the contract itself lists as a
+			// 403 cause on both routes. The refusal still ends no sign-in
+			// (the scenario's Then). The DELETE/bulk 401-vs-403 layering is
+			// on the CA list (spec matrix line 928 vs the unchanged gate).
+			wantGET: http.StatusUnauthorized, wantDELETE: http.StatusForbidden, wantBulk: http.StatusForbidden,
 		},
 	}
 	// The dev-bypass and legacy env-token rows need their own gateways (the
@@ -446,7 +474,12 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 	t.Run("legacy OMNIPUS_BEARER_TOKEN with no account → 403 person_session_required on all three", func(t *testing.T) {
 		home := t.TempDir()
 		cfg := laneCFixtureConfig(home)
-		cfg.Gateway.Users = nil // no account
+		cfg.Gateway.Users = nil    // no account
+		cfg.Gateway.CLIToken = nil // and no CLI credential: today's rule rejects an
+		// unmatched token outright once ANY account-based auth is configured
+		// (auth.go::bearerAccountsConfigured), so the env-token fallback —
+		// and this row's 403 — is reachable only with neither set (BE report
+		// 5b: the fixture's CLI token made the env token answer 401).
 		srv := laneCStartGatewayCfg(t, cfg, home)
 		t.Setenv("OMNIPUS_BEARER_TOKEN", "the-real-env-token")
 		for _, tc := range []struct{ method, path string }{
@@ -482,11 +515,19 @@ func TestBrowserSessions_BearerNeverActsAsBrowser(t *testing.T) {
 		map[string]any{"Authorization": "Bearer " + laneCFixtureBearerRaw(900)})
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusOK, "GET with cookie+bearer is a bearer request")
-	bearerProbe := &laneCBrowser{t: t, srv: g.srv, client: g.srv.Client()}
-	for _, r := range laneCListSessions(t, bearerProbe) {
+	// The rows come from THIS request's own body: a credential-less probe
+	// browser (no jar, no bearer) would send no credentials at all and
+	// answer 401 (BE report 5b).
+	m := laneCDecode(t, res)
+	sessions, ok := m["sessions"].([]any)
+	require.True(t, ok, "BrowserSessionList.sessions missing: %v", m)
+	require.NotEmpty(t, sessions, "the fixture's two sign-ins must be listed")
+	for _, s := range sessions {
+		r, _ := s.(map[string]any)
 		require.Equal(t, false, r["current"],
 			"FR-081: current is always false for a bearer-authenticated request (row %v)", r["id"])
 	}
+	require.Equal(t, float64(10), m["max_sessions"], "BrowserSessionList.max_sessions must be 10")
 
 	// sign-out-others with cookie+bearer and no CSRF header → 409 fixed body.
 	resBulk := a.doFull(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil,

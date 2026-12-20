@@ -151,11 +151,16 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 
 	t.Run("D-6 row 7: valid id, wrong secret → 401, 1 compare, nothing re-sent", func(t *testing.T) {
 		g, _ := laneCExpiryGateway(t, "agedsess00000001", time.Now().Add(-time.Hour))
-		aged := g.browsers["agedsess00000001"]
-		aged.session = "agedsess00000001." + wrongSecret(g.t, "agedsess00000001")
 		count := laneCZeroCompares(t)
 
-		res := aged.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+		// The wrong-secret cookie rides a RAW Cookie header: overwriting the
+		// fixture browser's session field changes nothing — the jar still
+		// sends the genuine cookie (BE report 5b). The request carries the
+		// CSRF cookie a real browser's jar holds, so the CSRF middleware's
+		// safe-method re-mint has nothing to mint and the row's
+		// "nothing is re-sent" assertion stays at full strength.
+		res := laneCRawBrowserGet(t, g.srv, "agedsess00000001."+wrongSecret(g.t, "agedsess00000001"),
+			"/api/v1/auth/browser-sessions")
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusUnauthorized, "row 7: a wrong secret is refused")
 		require.Equal(t, int64(1), count(), "row 7: exactly 1 comparison for a well-formed known id (lookup by id, then compare)")
@@ -214,6 +219,22 @@ func laneCRawCookieGet(t *testing.T, srv *httptest.Server, cookieValue, path str
 	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
 	require.NoError(t, err)
 	req.Header.Set("Cookie", "omnipus-session="+cookieValue)
+	res, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	return res
+}
+
+// laneCRawBrowserGet sends a GET shaped like a real browser's: the given
+// session-cookie value plus the CSRF cookie the sign-in flow already put in
+// the jar (laneCBrowserFromEntry seeds the same pair). Without a CSRF cookie
+// the CSRF middleware's safe-method re-mint stamps a fresh csrf Set-Cookie
+// onto the answer — that mint is not a session re-send, and D-6 row 7's
+// "nothing is re-sent" oracle reads only what the sign-in machinery answers.
+func laneCRawBrowserGet(t *testing.T, srv *httptest.Server, cookieValue, path string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "omnipus-session="+cookieValue+"; "+laneCCSRFCookie+"="+laneCFixtureCSRF)
 	res, err := srv.Client().Do(req)
 	require.NoError(t, err)
 	return res

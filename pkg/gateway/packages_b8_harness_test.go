@@ -35,14 +35,16 @@ func newB8GatewayFixture(t *testing.T, target bool) *b8GatewayFixture {
 	if target {
 		seedListedAgent(t, f.api, config.AgentConfig{ID: b8LiveAgentID, Name: " writer ", Type: "custom", Description: "local description"})
 	}
-	first, a := bindingSession(t, "b8-first-person")
-	other, b := bindingSession(t, "b8-other-person")
-	require.NotEqual(t, a.Username, b.Username)
+	// FR-100 seeding (spec line 287, P3-B ruling 1): each sign-in lives in
+	// browser_sessions.json under the api's home; each cookie is
+	// "<id>.<secret>" (FR-077).
+	first := bindingSession(t, f.api, "b8-first-person")
+	other := bindingSession(t, f.api, "b8-other-person")
 	require.NotEqual(t, first, other)
 	f.first, f.other = first, other
 	cfg := f.api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
-	cfg.Gateway.Users = []config.UserConfig{a, b}
+	cfg.Gateway.Users = []config.UserConfig{{Username: "b8-first-person"}, {Username: "b8-other-person"}}
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	f.chain = buildProductionMiddlewareChain(f.api, packageRouteMux(t, f.api))
 	got := b8SessionCall(t, f.chain, first, http.MethodPost, "/api/v1/packages/import", "application/octet-stream", validMainPackage(t))

@@ -286,6 +286,12 @@ type previewFixture struct {
 	routes      *libraryPreviewRoutes
 	workDir     string
 	outsideFile string
+	// sessionVal is the plaintext "<id>.<secret>" cookie of the fixture's real
+	// store sign-in (FR-100 seeding, spec line 287; FR-077 shape). FR-092: the
+	// mint authenticates through the real withAuth chain, which resolves this
+	// cookie against the sign-in store and the configured users — the grant is
+	// keyed from the resolved sign-in's id, never from the raw cookie value.
+	sessionVal string
 }
 
 // previewSecretMarker is the content of every file the preview route must
@@ -296,6 +302,9 @@ const previewSecretMarker = "OMNIPUS-ADR067-CONTAINMENT-BREACH-MARKER"
 func newPreviewFixture(t *testing.T) *previewFixture {
 	t.Helper()
 	api, wsID := buildLibraryTestAPI(t)
+	// FR-100 seeding (spec line 287): the sign-in lives in browser_sessions.json
+	// under the restAPI's home, for the user buildLibraryTestAPI configures.
+	cookie, _ := laneCSeedStoreUser(t, api.homePath, "library-preview-user")
 	work := workDir(api, wsID)
 	require.NoError(t, os.MkdirAll(filepath.Join(work, "site", "assets"), 0o700))
 
@@ -335,6 +344,7 @@ func newPreviewFixture(t *testing.T) *previewFixture {
 		routes:      newLibraryPreviewRoutes(api),
 		workDir:     work,
 		outsideFile: outside,
+		sessionVal:  cookie,
 	}
 }
 
@@ -358,7 +368,7 @@ func (f *previewFixture) mintWithBody(t *testing.T, scope gen.LibraryPreviewToke
 		"workspace_id": f.workspaceID,
 		"path":         path,
 		"scope":        string(scope),
-	}, "session-alpha")
+	}, f.sessionVal)
 	require.Equal(t, http.StatusCreated, rec.Code, "mint failed: %s", rec.Body.String())
 	raw := rec.Body.Bytes()
 	var resp gen.LibraryPreviewTokenResponse
@@ -383,17 +393,21 @@ func assertMintedExpiresAtPresent(t *testing.T, rawBody []byte) {
 			"reader gets a frame that stops working with no explanation")
 }
 
-// mintRaw posts an arbitrary body as the named session.
+// mintRaw posts an arbitrary body as the named session, through the real
+// withAuth chain (FR-092). An empty sessionValue sends no cookie, so the
+// request is refused before the handler runs — the "minting is authenticated"
+// contract, now enforced at the middleware the production route sits behind.
 func (f *previewFixture) mintRaw(t *testing.T, body map[string]any, sessionValue string) *httptest.ResponseRecorder {
 	t.Helper()
 	buf, err := json.Marshal(body)
 	require.NoError(t, err)
 	r := httptest.NewRequest(http.MethodPost, libraryPreviewMintPath, bytes.NewReader(buf))
+	r.Header.Set("Content-Type", "application/json")
 	if sessionValue != "" {
 		r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionValue})
 	}
 	rec := httptest.NewRecorder()
-	f.routes.handleMintPreviewToken(rec, r)
+	f.api.withAuth(f.routes.handleMintPreviewToken)(rec, r)
 	return rec
 }
 
@@ -750,7 +764,7 @@ func TestLibraryPreview_MintRoundTrip(t *testing.T) {
 			"path":         "site",
 			"scope":        "bundle",
 			"entry_path":   "assets/app.js",
-		}, "session-alpha")
+		}, f.sessionVal)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		var resp gen.LibraryPreviewTokenResponse
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
@@ -772,17 +786,17 @@ func TestLibraryPreview_MintRoundTrip(t *testing.T) {
 		// that does not exist never becomes a token.
 		rec := f.mintRaw(t, map[string]any{
 			"workspace_id": f.workspaceID, "path": "site/not-here.html", "scope": "file",
-		}, "session-alpha")
+		}, f.sessionVal)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 
 		traversal := f.mintRaw(t, map[string]any{
 			"workspace_id": f.workspaceID, "path": "../../etc/passwd", "scope": "file",
-		}, "session-alpha")
+		}, f.sessionVal)
 		assert.Equal(t, http.StatusBadRequest, traversal.Code)
 
 		wholeWorkspace := f.mintRaw(t, map[string]any{
 			"workspace_id": f.workspaceID, "path": ".", "scope": "bundle",
-		}, "session-alpha")
+		}, f.sessionVal)
 		assert.Equal(t, http.StatusBadRequest, wholeWorkspace.Code,
 			"FR-003b: there is no whole-workspace scope")
 	})
@@ -812,7 +826,7 @@ func TestLibraryPreview_MintRequestMatchesTheContract(t *testing.T) {
 
 	ok := f.mintRaw(t, map[string]any{
 		"workspace_id": f.workspaceID, "path": "site", "scope": "bundle",
-	}, "session-alpha")
+	}, f.sessionVal)
 	require.Equal(t, http.StatusCreated, ok.Code,
 		"a well-formed body must validate against LibraryPreviewTokenRequest: %s", ok.Body.String())
 
@@ -821,7 +835,7 @@ func TestLibraryPreview_MintRequestMatchesTheContract(t *testing.T) {
 		"unexpected": "a field the contract does not declare",
 	}
 
-	bad := f.mintRaw(t, undeclaredField, "session-alpha")
+	bad := f.mintRaw(t, undeclaredField, f.sessionVal)
 	require.Equal(t, http.StatusBadRequest, bad.Code,
 		"LibraryPreviewTokenRequest declares additionalProperties: false, so this body is "+
 			"contract-invalid; the handler itself would accept it: %s", bad.Body.String())
@@ -841,7 +855,7 @@ func TestLibraryPreview_MintRequestMatchesTheContract(t *testing.T) {
 		rec := off.mintRaw(t, map[string]any{
 			"workspace_id": off.workspaceID, "path": "site", "scope": "bundle",
 			"unexpected": "a field the contract does not declare",
-		}, "session-alpha")
+		}, f.sessionVal)
 		require.Equal(t, http.StatusCreated, rec.Code,
 			"with validation off the handler accepts this body — so the 400 above came from "+
 				"the schema and nothing else: %s", rec.Body.String())

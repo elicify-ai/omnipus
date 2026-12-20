@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -172,17 +173,61 @@ func TestBrowserSessions_EvictsLeastRecentlyUsed(t *testing.T) {
 			}
 			g.use(e.ID)
 		}
-		// The 11th sign-in comes from the least-used browser itself.
+		// The 11th sign-in comes from the least-used browser itself. Its jar
+		// no longer carries the old session cookie (the browser signed out in
+		// another tab), so the login presents no session cookie: FR-091's
+		// use-marking has nothing to mark, and the row's premise — this
+		// sign-in is the least used at the 11th sign-in — still holds. (The
+		// presented-cookie variant of this row is row 7b below: the login
+		// route is optional-auth, so issuing a sign-in with the old cookie
+		// presented marks that sign-in used before the eviction runs.)
 		self := g.browsers[entries[0].ID]
-		self.csrf = "" // fixture browsers carry no CSRF cookie until they sign in
+		jarURL, err := url.Parse(g.srv.URL)
+		require.NoError(t, err)
+		self.client.Jar.SetCookies(jarURL, []*http.Cookie{
+			{Name: laneCSessionCookie, Value: "", MaxAge: -1}, // remove from the jar
+		})
 		res := self.do(http.MethodPost, "/api/v1/auth/login",
 			map[string]any{"username": laneCUsername, "password": laneCPassword}, false)
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusOK, "row 7: the least-used browser signs in an 11th time")
-		got := g.ids(entries[1].ID)
+		got := g.ids(entries[2].ID)
 		require.Len(t, got, 10, "row 7: ten live")
 		require.NotContains(t, got, entries[0].ID,
 			"row 7: the least-used sign-in is ended — no self exemption (spec FR-078)")
+	})
+
+	t.Run("D-5 row 7b: the same browser presenting its old cookie — the login marks it used (FR-091)", func(t *testing.T) {
+		entries := laneCTenEntries()
+		g := laneCFixtureGateway(t, entries)
+		for i, e := range entries {
+			if i == 0 {
+				continue // entries[0] stays least used until its own login
+			}
+			g.use(e.ID)
+		}
+		// The login route is optional-auth: the presented session cookie is
+		// resolved and marked used before the handler runs (FR-091: last use
+		// "is updated on every authenticated request of that sign-in").
+		// Issuing the 11th sign-in with the old cookie presented therefore
+		// marks entries[0] used at that moment, and the eviction's victim is
+		// the next-oldest use (entries[1], used first in the loop above) —
+		// not entries[0]. The no-self-exemption property itself stays with
+		// row 7, where the old cookie is not presented and the least-used
+		// sign-in really is the victim.
+		self := g.browsers[entries[0].ID]
+		res := self.do(http.MethodPost, "/api/v1/auth/login",
+			map[string]any{"username": laneCUsername, "password": laneCPassword}, false)
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusOK,
+			"row 7b: the least-used browser signs in an 11th time, presenting its old cookie")
+		got := g.ids(entries[2].ID)
+		require.Len(t, got, 10, "row 7b: ten live")
+		require.NotContains(t, got, entries[1].ID,
+			"row 7b: the login itself is an authenticated request of the presented sign-in (FR-091), "+
+				"so the victim is the next-oldest use, not the presented sign-in")
+		require.Contains(t, got, entries[0].ID,
+			"row 7b: the presented sign-in was marked used by its own login (FR-091) and survives this eviction")
 	})
 
 	t.Run("D-5 row 9 (full tie): identical issued_at, unused since start → lexically smaller id ended", func(t *testing.T) {
@@ -236,7 +281,11 @@ func TestBrowserSessions_RestartEvictionOrder(t *testing.T) {
 		entries, g := laneCFixture(t)
 		g.use(entries[0].ID) // A used at 12:05 (after the restart)
 		laneCLogin(t, g.srv) // the 11th sign-in at 12:10
-		got := g.ids(entries[1].ID)
+		// The probe is a surviving sign-in: B (entries[1]) is this row's
+		// eviction victim, so listing through B's own browser would answer
+		// 401 before the assertions run (the same probe-eviction defect the
+		// BE report named for rows 7/13; row 10 has it too).
+		got := g.ids(entries[2].ID)
 		require.NotContains(t, got, entries[1].ID,
 			"row 10: A was used since the restart, so B (earliest unused) goes first")
 		require.Contains(t, got, entries[0].ID, "row 10: A survives")
@@ -281,9 +330,15 @@ func TestBrowserSessions_MintCountsAsUse(t *testing.T) {
 		n1 := laneCLogin(t, g.srv)           // 12:05; counts as used at 12:05
 		laneCLogin(t, g.srv)                 // the 11th-after-that sign-in at 12:06
 		n1ID := strings.SplitN(n1.session, ".", 2)[0]
-		got := g.ids(entries[1].ID)
+		// The probe is entries[2]: N1's login evicted entries[0] and the next
+		// login evicted entries[1], so listing through entries[1]'s own
+		// browser would answer 401 (BE report 5b: the probe was itself the
+		// evicted entry).
+		got := g.ids(entries[2].ID)
 		require.NotContains(t, got, entries[0].ID,
 			"row 13: the earliest-signed-in of the ten unused sign-ins is ended")
+		require.NotContains(t, got, entries[1].ID,
+			"row 13: the second sign-in ended the next earliest unused one (D-5 row 13's N2)")
 		require.Contains(t, got, n1ID, "row 13: N1 stays — it counts as used at its mint (FR-091)")
 		require.Len(t, got, 10, "row 13: ten live")
 	})
@@ -293,14 +348,22 @@ func TestBrowserSessions_MintCountsAsUse(t *testing.T) {
 		// not count) needs the eviction-snapshot test barrier the spec's
 		// scenario names ("paused at a test barrier just before it stores its
 		// last use"); no barrier seam exists on release. The runnable half
-		// pins the snapshot ordering: the use made before the sign-in counts.
+		// pins the snapshot ordering: the use made before the sign-in COUNTS,
+		// so the used sign-in is not the eviction victim — the earliest
+		// UNUSED sign-in is (FR-091's order; the row previously asserted the
+		// reverse, expecting the used entry to be evicted — BE report 5b).
 		entries := laneCTenEntries()
 		g := laneCFixtureGateway(t, entries)
 		g.use(entries[0].ID)
 		laneCLogin(t, g.srv)
-		got := g.ids(entries[1].ID)
-		require.NotContains(t, got, entries[0].ID,
-			"FR-091: the eviction snapshot saw the use, so the used sign-in is ended")
+		// The probe is entries[2], a surviving unused sign-in: entries[1]
+		// (earliest issued of the unused) is the eviction victim.
+		got := g.ids(entries[2].ID)
+		require.Contains(t, got, entries[0].ID,
+			"FR-091: the eviction snapshot saw the use, so the used sign-in is NOT ended")
+		require.NotContains(t, got, entries[1].ID,
+			"FR-091: the victim is the earliest UNUSED sign-in, not the used one")
+		require.Len(t, got, 10, "FR-091: ten live after the eviction")
 	})
 }
 

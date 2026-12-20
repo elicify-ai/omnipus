@@ -32,12 +32,15 @@ func newPackageNavigationFixture(t *testing.T) *packageNavigationFixture {
 	// plan store, filesystem, audit and session authentication remain active.
 	t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 1 << 40, nil }))
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	owner, a := bindingSession(t, "navigation-owner")
-	other, b := bindingSession(t, "navigation-other")
-	require.NotEqual(t, a.Username, b.Username, "other session belongs to a different person, not a second cookie of the owner")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): each sign-in lives in
+	// browser_sessions.json under the api's home; each cookie is
+	// "<id>.<secret>" (FR-077).
+	owner := bindingSession(t, api, "navigation-owner")
+	other := bindingSession(t, api, "navigation-other")
+	require.NotEqual(t, owner, other, "other session belongs to a different person, not a second cookie of the owner")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
-	cfg.Gateway.Users = []config.UserConfig{a, b}
+	cfg.Gateway.Users = []config.UserConfig{{Username: "navigation-owner"}, {Username: "navigation-other"}}
 
 	f := &packageNavigationFixture{owner: owner, other: other}
 	mux := packageRouteMux(t, api) // registerAdditionalEndpoints -> registerPackageRoutes

@@ -64,18 +64,22 @@ func laneCLoginWithUA(t *testing.T, srv *httptest.Server, ua string) *laneCBrows
 const laneCD16Row1UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 // laneCD16BoundaryUA builds D-16 rows 14a/14b: row 1's header with padding
-// inserted after "(Macintosh; …)" so that "Chrome/" occupies byte 506 to 512
-// (14a — the token wholly inside the first 512 bytes) or crosses byte 512
-// (14b — a token cut at the boundary is not recognised; the system is still
-// read). The padding is computed from the fixed prefix, never asserted from
-// an implementation.
+// inserted after "(Macintosh; …)" so that "Chrome/" occupies bytes 506 to 512
+// in the spec's 1-based numbering — "the last byte read", since only the
+// first 512 bytes are read (14a) — or one byte further, so the token crosses
+// the boundary (14b — a token cut at the boundary is not recognised; the
+// system, read before the token, is still "desktop"). tokenStart is that
+// position as a 0-based string index: 505 (0-based) is spec byte 506, so the
+// token occupies 0-based [505, 511] — wholly inside the 512-byte read window
+// — with extraPad shifting it right one byte at a time. The padding is
+// computed from the fixed prefix, never asserted from an implementation.
 func laneCD16BoundaryUA(t *testing.T, extraPad int) string {
 	t.Helper()
 	const (
 		prefix     = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
 		restHead   = "AppleWebKit/537.36 (KHTML, like Gecko) " // up to the Chrome/ token
 		token      = "Chrome/"
-		tokenStart = 506 // 0-based: the token occupies bytes [506, 512] in row 14a
+		tokenStart = 505 // 0-based index of spec byte 506 (1-based, "the last byte read")
 	)
 	pad := tokenStart - len(prefix) - len(restHead) + extraPad
 	require.True(t, pad >= 1, "D-16 row 14 boundary construction must keep at least one padding byte")

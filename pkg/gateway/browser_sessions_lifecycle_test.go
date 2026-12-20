@@ -26,6 +26,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -218,14 +219,26 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 	t.Run("config.json write fails via a read-only home", func(t *testing.T) {
 		home := t.TempDir()
 		srv := laneCStartGatewayWithTokens(t, home, 10) // 10 app tokens (cap reached)
-		scriptToken := laneCFixtureBearerRaw(0)
 
-		// 10 browser sign-ins (RED: release keeps only one).
+		// 10 browser sign-ins (RED: release keeps only one). Each login also
+		// appends a bearer token, and appendUserToken evicts the oldest over
+		// the MaxUserTokens cap — so by the 10th login every SEEDED fixture
+		// token has been evicted by the cap (not by any failure) and the
+		// tokens that exist at the moment of the failed sign-in are these
+		// ten. The row's "every existing app token stays as they were" is
+		// asserted against exactly those, oldest first.
 		var live []*laneCBrowser
+		liveTokens := make([]string, 0, 10)
 		for i := 0; i < 10; i++ {
-			live = append(live, laneCLogin(t, srv))
+			att := laneCTryLogin(t, srv)
+			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (BE report 5b)", i+1)
+			live = append(live, att.browser)
+			var m map[string]any
+			require.NoError(t, json.Unmarshal([]byte(att.body), &m), "login body is JSON: %s", att.body)
+			tok, _ := m["token"].(string)
+			require.NotEmpty(t, tok, "login %d must return a bearer token", i+1)
+			liveTokens = append(liveTokens, tok)
 		}
-		prober := laneCLogin(t, srv)
 
 		beforeCfg := laneCReadFileBytes(t, filepath.Join(home, "config.json"))
 
@@ -233,25 +246,39 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		require.NoError(t, os.Chmod(home, 0o500), "must be able to make the home read-only")
 		t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
 
-		eleventh := laneCLogin(t, srv)
-		// On release the login succeeds (it overwrites the single slot);
-		// with the feature it must answer 500 and change nothing (R4-MAJ-003).
-		res := eleventh.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
-		defer res.Body.Close()
-		laneCRequireStatus(t, res, http.StatusInternalServerError,
-			"a sign-in whose config.json write failed must answer 500 (R4-MAJ-003); release accepted the login")
+		// The 11th browser signs in with the right password. laneCTryLogin
+		// asserts nothing: the spec's answer for this sign-in is 500 (BE
+		// report 5b: the row used laneCLogin, whose own 200 assertion is the
+		// wrong oracle here — spec line 817 "the answer is 500").
+		eleventh := laneCTryLogin(t, srv)
+		require.Equal(t, http.StatusInternalServerError, eleventh.status,
+			"a sign-in whose config.json write failed must answer 500 and change nothing "+
+				"(R4-MAJ-003, spec line 817); release accepted the login")
+		require.Empty(t, eleventh.browser.session,
+			"a failed sign-in must issue no session cookie (spec line 817: no new sign-in works)")
 
+		// No half state: config.json, every existing app token and all 10
+		// browser sign-ins stay as they were (spec line 817).
 		require.Equal(t, beforeCfg, laneCReadFileBytes(t, filepath.Join(home, "config.json")),
 			"config.json must be byte-for-byte unchanged")
-		resScript := laneCBearerGet(t, srv, scriptToken, "/api/v1/user-context")
-		defer resScript.Body.Close()
-		laneCRequireStatus(t, resScript, http.StatusOK, "no existing app token may be lost")
+		for i, tok := range liveTokens {
+			resScript := laneCBearerGet(t, srv, tok, "/api/v1/user-context")
+			defer resScript.Body.Close()
+			laneCRequireStatus(t, resScript, http.StatusOK,
+				fmt.Sprintf("no existing app token may be lost: the %dth sign-in's token still authenticates", i+1))
+		}
 		for _, c := range live {
 			res := c.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 			defer res.Body.Close()
 			laneCRequireStatus(t, res, http.StatusOK, "all 10 browser sign-ins must still answer 200")
 		}
-		_ = prober
+
+		// No new sign-in works: the failed sign-in issued no cookie, so the
+		// 11th browser's request is refused like any unauthenticated one.
+		resEleventh := eleventh.browser.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+		defer resEleventh.Body.Close()
+		laneCRequireStatus(t, resEleventh, http.StatusUnauthorized,
+			"the failed sign-in grants nothing (spec line 817: no new sign-in or token works)")
 	})
 
 	// Subtest 2: the browser_sessions.json write fails through the FR-099
@@ -264,20 +291,33 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		}
 		home := t.TempDir()
 		srv := laneCStartGatewayWithTokens(t, home, 10) // 10 app tokens (cap reached)
-		scriptToken := laneCFixtureBearerRaw(0)
 
-		// 10 browser sign-ins (RED: release keeps only one).
+		// 10 browser sign-ins (RED: release keeps only one). As in subtest 1:
+		// each login appends a token and the MaxUserTokens cap evicts the
+		// oldest, so the SEEDED fixture tokens are gone before the failed
+		// sign-in — these ten captured tokens are the ones that exist then,
+		// and the row's token-survival assertion probes all of them.
 		var live []*laneCBrowser
+		liveTokens := make([]string, 0, 10)
 		for i := 0; i < 10; i++ {
-			live = append(live, laneCLogin(t, srv))
+			att := laneCTryLogin(t, srv)
+			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (BE report 5b)", i+1)
+			live = append(live, att.browser)
+			var m map[string]any
+			require.NoError(t, json.Unmarshal([]byte(att.body), &m), "login body is JSON: %s", att.body)
+			tok, _ := m["token"].(string)
+			require.NotEmpty(t, tok, "login %d must return a bearer token", i+1)
+			liveTokens = append(liveTokens, tok)
 		}
 
 		beforeCfg := laneCReadFileBytes(t, filepath.Join(home, "config.json"))
 		beforeSessions := laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile))
 
 		// Fail only the sign-in-file write: the seam leaves config.json
-		// writes alone (FR-099).
+		// writes alone (FR-099). Arming installs the hook with failing=false;
+		// the row must actually fail the write (BE report 5a-2).
 		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true)
 
 		// The 11th browser signs in with the right password.
 		eleventh := laneCTryLogin(t, srv)
@@ -290,9 +330,12 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 			"config.json must be byte-for-byte unchanged (no bearer token may survive a failed sign-in)")
 		require.Equal(t, beforeSessions, laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile)),
 			"browser_sessions.json must be byte-for-byte unchanged")
-		resScript := laneCBearerGet(t, srv, scriptToken, "/api/v1/user-context")
-		defer resScript.Body.Close()
-		laneCRequireStatus(t, resScript, http.StatusOK, "no existing app token may be lost")
+		for i, tok := range liveTokens {
+			resScript := laneCBearerGet(t, srv, tok, "/api/v1/user-context")
+			defer resScript.Body.Close()
+			laneCRequireStatus(t, resScript, http.StatusOK,
+				fmt.Sprintf("no existing app token may be lost: the %dth sign-in's token still authenticates", i+1))
+		}
 		for _, c := range live {
 			res := c.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 			defer res.Body.Close()
@@ -314,12 +357,28 @@ func TestBrowserSessions_OldSingleSlotGrantsNothing(t *testing.T) {
 	home := t.TempDir()
 	oldCookie := strings.Repeat("o", 43)
 
+	// The old install's leftover keys go into config.json as raw JSON (the
+	// UserConfig fields are removed, spec line 289: "A leftover key in an
+	// old config.json is ignored and grants no sign-in; no migration").
 	hash, err := bcrypt.GenerateFromPassword([]byte(oldCookie), bcrypt.MinCost)
 	require.NoError(t, err)
 	cfg := laneCFixtureConfig(home)
-	cfg.Gateway.Users[0].SessionTokenHash = config.BcryptHash(hash)
-	cfg.Gateway.Users[0].SessionIssuedAt = time.Now().UTC().Format(time.RFC3339)
-	srv := laneCStartGatewayCfg(t, cfg, home)
+	laneCWriteConfig(t, home, cfg)
+	cfgPath := filepath.Join(home, "config.json")
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	gw, _ := m["gateway"].(map[string]any)
+	users, _ := gw["users"].([]any)
+	require.NotEmpty(t, users, "the fixture user must be in config.json")
+	user, _ := users[0].(map[string]any)
+	user["session_token_hash"] = string(hash) // the leftover old single-slot key
+	user["session_issued_at"] = time.Now().UTC().Format(time.RFC3339)
+	patched, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, patched, 0o600))
+	srv := laneCStartGatewayOnDiskConfig(t, cfg, home)
 
 	// The matching old unprefixed cookie (no `<id>.` prefix).
 	req := func(path string) *http.Response {
@@ -423,10 +482,19 @@ func laneCFixtureBearerRaw(i int) string {
 	return fmt.Sprintf("omnipus_%064d", i)
 }
 
-// laneCBearerGet issues a request authenticated only by a bearer token.
+// laneCBearerGet issues a GET request authenticated only by a bearer token.
 func laneCBearerGet(t *testing.T, srv *httptest.Server, rawToken, path string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	return laneCBearerDo(t, srv, rawToken, http.MethodGet, path)
+}
+
+// laneCBearerDo issues a request of the caller's method authenticated only by
+// a bearer token. The /auth/browser-sessions/{id} route is DELETE-only
+// (contracts/openapi.yaml); D-7 rows 3/6/7 and the PersonOnly bearer row must
+// send DELETE — a GET on that path answers 405 (BE report 5b).
+func laneCBearerDo(t *testing.T, srv *httptest.Server, rawToken, method, path string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, srv.URL+path, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+rawToken)
 	res, err := srv.Client().Do(req)

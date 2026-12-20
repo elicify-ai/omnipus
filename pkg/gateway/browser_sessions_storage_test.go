@@ -46,38 +46,56 @@ import (
 func TestGetConfig_NeverServesSessions(t *testing.T) {
 	home := t.TempDir()
 	cfg := laneCFixtureConfigWithBearer(home) // two stored bearer tokens
+
+	// The old install's leftover session fields go into config.json as raw
+	// JSON (the UserConfig fields are removed, spec line 289); the store is
+	// never read from config.json (FR-100) and GET /config must not serve
+	// the keys.
+	laneCWriteConfig(t, home, cfg)
+	cfgPath := filepath.Join(home, "config.json")
 	oldHash, err := configHashOf("the-old-single-slot-cookie")
 	require.NoError(t, err)
-	cfg.Gateway.Users[0].SessionTokenHash = config.BcryptHash(oldHash)
-	cfg.Gateway.Users[0].SessionIssuedAt = time.Now().UTC().Format(time.RFC3339)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	gw, _ := m["gateway"].(map[string]any)
+	users, _ := gw["users"].([]any)
+	require.NotEmpty(t, users, "the fixture user must be in config.json")
+	user, _ := users[0].(map[string]any)
+	user["session_token_hash"] = oldHash // the leftover old single-slot key
+	user["session_issued_at"] = time.Now().UTC().Format(time.RFC3339)
+	patched, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, patched, 0o600))
 
 	laneCWriteSessionsFile(t, home, laneCUsername, []laneCSignInEntry{
 		laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
 		laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
 	})
-	srv := laneCStartGatewayCfg(t, cfg, home)
+	srv := laneCStartGatewayOnDiskConfig(t, cfg, home)
 
 	res := laneCBearerGet(t, srv, laneCFixtureBearerRaw(900), "/api/v1/config")
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusOK, "GET /config")
-	m := laneCDecode(t, res)
+	mServed := laneCDecode(t, res)
 
 	// No sessions key anywhere in the response.
-	require.NotContains(t, m, "sessions", "GET /config must not serve the sign-in set (FR-100)")
+	require.NotContains(t, mServed, "sessions", "GET /config must not serve the sign-in set (FR-100)")
 
 	// No session state or hash key under any user; no bcrypt-shaped string.
-	users, _ := m["gateway"].(map[string]any)["users"].([]any)
-	require.NotEmpty(t, users, "the fixture account must be served")
+	servedUsers, _ := mServed["gateway"].(map[string]any)["users"].([]any)
+	require.NotEmpty(t, servedUsers, "the fixture account must be served")
 	bcryptShape := regexp.MustCompile(`^\$2[aby]\$`)
-	for _, u := range users {
-		user, _ := u.(map[string]any)
+	for _, u := range servedUsers {
+		servedUser, _ := u.(map[string]any)
 		for _, banned := range []string{"sessions", "session_token_hash", "hash"} {
-			_, present := user[banned]
+			_, present := servedUser[banned]
 			require.False(t, present,
-				"GET /config must not serve %q under any user (FR-100); got %v", banned, user[banned])
+				"GET /config must not serve %q under any user (FR-100); got %v", banned, servedUser[banned])
 		}
 	}
-	assert.NotRegexp(t, bcryptShape, serializedConfigJSON(t, m),
+	assert.NotRegexp(t, bcryptShape, serializedConfigJSON(t, mServed),
 		"GET /config must not serve any bcrypt hash — release serves gateway.users[].tokens[].hash "+
 			"(bearer bcrypt hashes), because redactSensitiveFields matches no keyword in \"hash\"")
 }
@@ -92,7 +110,19 @@ func TestBrowserSessions_Audit(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
 		})
-		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		cfg := laneCFixtureConfigWithBearer(home)
+		// The auditor exists only when sandbox.audit_log is on (loop_construct
+		// initializeAudit gates on cfg.Sandbox.AuditLog; BE report 5b: the
+		// hand-built fixture's zero value kept it off, so no event was written).
+		cfg.Sandbox.AuditLog = true
+		// The audit logger's Dir is the WORKSPACE's parent (initializeAudit:
+		// filepath.Join(nal.homePath, "system"), nal.homePath =
+		// filepath.Dir(cfg.AgentHomeBasePath())). Production's workspace lives
+		// inside the home (Defaults.Home = <home>/workspace); the fixture
+		// mirrors that shape so the audit file lands inside THIS test's
+		// tmpDir — with the bare tmpDir the parent would be /tmp.
+		cfg.Agents.Defaults.Home = filepath.Join(home, "workspace")
+		srv := laneCStartGatewayCfg(t, cfg, home)
 		a := laneCLogin(t, srv) // browser_sign_in.created
 		_ = a
 
@@ -107,9 +137,14 @@ func TestBrowserSessions_Audit(t *testing.T) {
 		ended := laneCAuditOf(events, "browser_sign_in.ended")
 		require.Len(t, created, 1, "FR-088: one browser_sign_in.created per sign-in; release writes none")
 		require.Len(t, ended, 1, "FR-088: one browser_sign_in.ended for the ended id; release writes none")
-		require.Equal(t, "end", ended[0]["cause"], "FR-088: the ended event names its cause")
-		require.Equal(t, laneCUsername, ended[0]["account"], "FR-088: the event names the account")
-		require.Equal(t, "bbbbbbbbbbbbbbbb", ended[0]["id"], "FR-088: the event names the sign-in id")
+		// The event fields ride the auditor's Entry envelope: cause, account
+		// and id sit under "details" (pkg/audit Entry.Details; BE report 5b:
+		// the row read them at the top level).
+		endedDetails, _ := ended[0]["details"].(map[string]any)
+		require.Equal(t, "end", endedDetails["cause"], "FR-088: the ended event names its cause")
+		require.Equal(t, laneCUsername, endedDetails["account"], "FR-088: the event names the account")
+		require.Equal(t, "bbbbbbbbbbbbbbbb", endedDetails["id"], "FR-088: the event names the sign-in id")
+		require.Equal(t, laneCUsername, ended[0]["user"], "FR-088: the entry names the gateway principal")
 
 		// No cookie value, no hash, no raw User-Agent anywhere in the events.
 		for _, e := range events {
@@ -130,7 +165,10 @@ func TestBrowserSessions_Audit(t *testing.T) {
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour), "Safari on iPadOS", "tablet"),
 			laneCMintEntry("cccccccccccccccc", time.Now().Add(-3*time.Hour), "Firefox on Linux", "desktop"),
 		})
-		srv := laneCStartGatewayCfg(t, laneCFixtureConfigWithBearer(home), home)
+		cfg := laneCFixtureConfigWithBearer(home)
+		cfg.Sandbox.AuditLog = true                                 // the auditor must exist (initializeAudit)
+		cfg.Agents.Defaults.Home = filepath.Join(home, "workspace") // audit dir = home/system (see the first subtest)
+		srv := laneCStartGatewayCfg(t, cfg, home)
 		laneCLogin(t, srv)
 		events := laneCAuditEvents(t, home)
 		require.NotEmpty(t, laneCAuditOf(events, "browser_sign_in.created"),
@@ -148,8 +186,9 @@ func TestBrowserSessions_Audit(t *testing.T) {
 		laneCRequireStatus(t, res, http.StatusOK, "no auditor: the sign-in still works")
 		_, statErr := os.Stat(filepath.Join(home, "system", "audit.jsonl"))
 		require.True(t, os.IsNotExist(statErr),
-			"FR-088: with no auditor configured nothing is written (release writes no events either, "+
-				"but it also has no browser sign-in at all — the status assertion above is the RED half)")
+			"FR-088: with no auditor configured nothing is written to the audit home "+
+				"(release writes no events either, but it also has no browser sign-in at all — "+
+				"the status assertion above is the RED half)")
 	})
 }
 
@@ -356,8 +395,14 @@ func serializedConfigJSON(t *testing.T, m map[string]any) string {
 	return string(raw)
 }
 
-// laneCAuditEvents reads home/system/audit.jsonl (the audit log's home) and
-// returns the decoded entries (empty when the file does not exist yet).
+// laneCAuditEvents reads the audit log the AgentLoop writes and returns the
+// decoded entries (empty when the file does not exist yet). The audit
+// logger's Dir is the loop's homePath — the WORKSPACE's parent
+// (pkg/agent/loop_construct.go::initializeAudit: filepath.Join(nal.homePath,
+// "system") with nal.homePath = filepath.Dir(cfg.AgentHomeBasePath())). The
+// audit subtests mirror production's shape (workspace inside the home:
+// Defaults.Home = <home>/workspace), so the audit file lands inside THIS
+// test's tmpDir — never in the tmpDir's parent.
 func laneCAuditEvents(t *testing.T, home string) []map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(home, "system", "audit.jsonl"))

@@ -138,6 +138,7 @@ func TestChangePassword_RacesSignIn(t *testing.T) {
 		}
 		srv, home, a, b, scriptToken := newBoard(t)
 		ctrl := laneCArmedWriteFail(t)
+		ctrl.setFailing(true) // arming installs the hook with failing=false; the change's sign-in-file write must fail (BE report 5a-2)
 
 		// A changes the password with the correct current password; only the
 		// sign-in-file write fails (C-1 item 2: the password still changes).
@@ -316,8 +317,12 @@ func TestChangePassword_RacesSignIn(t *testing.T) {
 		c := <-cDone
 		require.Equal(t, http.StatusUnauthorized, c.status,
 			"C's sign-in answers 401 (wrong password) after the change (R3-CRIT-001)")
-		require.Contains(t, c.body, "current password is incorrect",
-			"C's refusal is the wrong-password answer (C-1 item 2)")
+		// C's refusal is a LOGIN's wrong-password answer, which stays today's
+		// "invalid credentials" (rest_auth.go::HandleLogin); the spec's
+		// 401 "current password is incorrect" (spec line 273) is the
+		// CHANGE-password path's text, not the login path's (BE report 5b).
+		require.Contains(t, c.body, "invalid credentials",
+			"C's refusal is today's login wrong-password answer, unchanged")
 		require.Empty(t, c.browser.session, "the refused sign-in issued no session cookie")
 
 		// No entry for C exists; A, B and the script are ended by the change.

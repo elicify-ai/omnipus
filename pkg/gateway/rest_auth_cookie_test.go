@@ -27,6 +27,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/onboarding"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -67,8 +68,8 @@ func loadDiskUsers(t *testing.T, dir string) []map[string]any {
 // When HandleLogin succeeds,
 // Then Set-Cookie includes omnipus-session (HttpOnly, SameSite=Strict, Path=/,
 // Max-Age=86400) and __Host-csrf (or csrf on plain HTTP).
-// Disk state: Users[].SessionTokenHash is non-empty and bcrypt-validates
-// against the cookie value.
+// Disk state (FR-100, spec line 287): a browser_sessions.json entry exists
+// whose hash bcrypt-validates against the cookie's secret part (FR-077).
 // Traces to: path-sandbox-and-capability-tiers-spec.md
 // ---------------------------------------------------------------------------
 
@@ -123,15 +124,20 @@ func TestHandleLogin_IssuesSessionCookie(t *testing.T) {
 	_, csrfHTTP := cookies["csrf"]
 	assert.True(t, csrfTLS || csrfHTTP, "Set-Cookie must include CSRF cookie after login")
 
-	// Disk state: SessionTokenHash must be set and bcrypt-validate against the cookie value.
-	users := loadDiskUsers(t, tmpDir)
-	require.Len(t, users, 1)
-	sessionHash, _ := users[0]["session_token_hash"].(string)
-	require.NotEmpty(t, sessionHash, "SessionTokenHash must be non-empty on disk after login")
-
-	// Cookie value must bcrypt-match the stored hash.
-	err = bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(sessionCookie.Value))
-	assert.NoError(t, err, "disk SessionTokenHash must bcrypt-validate against the cookie value")
+	// Disk state (FR-100, spec line 287): the sign-in lives in its own file
+	// browser_sessions.json, never in config.json — the old single-slot
+	// session_token_hash is removed (P3-B, spec line 289), so the login's
+	// persistence oracle is a store entry whose hash bcrypt-validates the
+	// cookie's secret part (FR-077, the `<id>.<secret>` cookie form).
+	entries := browserSessionEntriesOnDisk(t, tmpDir, "cookieuser")
+	require.Len(t, entries, 1, "the login must store its sign-in in browser_sessions.json (FR-100)")
+	id, secret, splitOK := browsersession.SplitCookie(sessionCookie.Value)
+	require.True(t, splitOK, "the issued cookie must carry the <id>.<secret> form (FR-077)")
+	require.Equal(t, entries[0]["id"], id, "the store entry's id is the cookie's id prefix")
+	entryHash, _ := entries[0]["hash"].(string)
+	require.NotEmpty(t, entryHash, "the store entry carries the bcrypt hash of the secret part")
+	assert.NoError(t, bcrypt.CompareHashAndPassword([]byte(entryHash), []byte(secret)),
+		"the store entry's hash must bcrypt-validate the cookie's secret part (FR-077)")
 }
 
 func TestHandleLogin_BothCookiesEmitted(t *testing.T) {
@@ -244,63 +250,20 @@ func TestHandleLogout_ClearsBothCookies(t *testing.T) {
 	}
 }
 
-// TestHandleLogout_ClearsSessionTokenHashOnDisk verifies the disk-level revocation.
-// BDD: Given a user who logged in for real (session_token_hash is non-empty
-// on disk — the precondition proving login actually wrote something),
-// When that user POSTs /auth/logout,
-// Then session_token_hash is present on disk as an empty string (not merely
-// absent — a missing key must not be mistaken for a cleared one).
-//
-// qa-lead note: the earlier version of this test skipped login entirely (it
-// injected the user context directly) and read against a fixture that never
-// seeded session_token_hash at all. A failed map type-assertion on an absent
-// key silently yields "", so the old assert.Empty passed before HandleLogout
-// ever ran — deleting the production clear line did not turn this test red.
-// Traces to: path-sandbox-and-capability-tiers-spec.md
-func TestHandleLogout_ClearsSessionTokenHashOnDisk(t *testing.T) {
-	api, tmpDir := newTestRestAPIWithUser(t, "disklogout", "DiskLogoutPass1")
+// TestHandleLogout_ClearsSessionTokenHashOnDisk is REMOVED (Chief Architect
+// ruling P3-B, 20 Dec 2026, 01:27Z): its whole point was the logout handler
+// clearing the single-slot session_token_hash under gateway.users[] in
+// config.json. That storage is gone: a logout ends one browser sign-in by
+// removing its entry from browser_sessions.json (signed-in-browsers-spec.md
+// line 287: "At gateway start the session store reads no session_token_hash
+// and no session_issued_at from config.json (FR-100)"; line 289: the fields
+// are removed from the user configuration type together with every reader).
+// The logout behaviour is covered by the lane C tests TestLogout_EndsOnlyThisBrowser
+// (order 16) and TestBrowserSessions_OldSingleSlotGrantsNothing (order 33,
+// spec lines 287/289). The file stays (no deletion) as the tombstone of the
+// removed test.
 
-	// Log in for real so a session_token_hash is actually written to disk.
-	loginBody := `{"username":"disklogout","password":"DiskLogoutPass1"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
-	require.Equal(t, http.StatusOK, loginW.Code, "login must succeed: %s", loginW.Body.String())
-
-	// Precondition: session_token_hash must be non-empty on disk after login.
-	// Without this check, a broken login that never writes the hash would
-	// still let the post-logout assertion pass vacuously.
-	usersBefore := loadDiskUsers(t, tmpDir)
-	require.NotEmpty(t, usersBefore)
-	sessionHashBefore, _ := usersBefore[0]["session_token_hash"].(string)
-	require.NotEmpty(t, sessionHashBefore,
-		"precondition: session_token_hash must be non-empty on disk after login")
-
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-	req = injectUser(req, "disklogout")
-	w := httptest.NewRecorder()
-
-	api.HandleLogout(w, req)
-
-	require.Equal(t, http.StatusNoContent, w.Code)
-
-	usersAfter := loadDiskUsers(t, tmpDir)
-	require.NotEmpty(t, usersAfter)
-	// Assert the key is PRESENT with an empty value, not merely absent — a
-	// failed type assertion on a missing key also yields "", which would let
-	// this pass even if HandleLogout stopped writing the field entirely.
-	sessionHashValue, keyPresent := usersAfter[0]["session_token_hash"]
-	require.True(t, keyPresent,
-		"session_token_hash key must still be present (as empty string) after logout, not simply absent")
-	sessionHashAfter, isString := sessionHashValue.(string)
-	require.True(t, isString, "session_token_hash must be a string")
-	assert.Empty(t, sessionHashAfter,
-		"session_token_hash must be cleared on disk after logout (MAJ-004)")
-}
-
-// TestRevokeUserToken_ClearsLegacyTokenHashWhenPresentedTokenVerifies covers
-// revokeUserToken's legacy single-token_hash branch directly. This branch had
+// TestRevokeUserToken_ClearsLegacyTokenHashWhenPresentedTokenVerifies covers// revokeUserToken's legacy single-token_hash branch directly. This branch had
 // ZERO test coverage anywhere in the suite before this test: grep confirmed no
 // test file referenced revokeUserToken at all. Mutation-proven — deleting the
 // legacy-clear block entirely left TestHandleLogout*/TestHandleLogin*/

@@ -18,6 +18,8 @@ package gateway
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -69,12 +71,15 @@ func laneCWriteConfig(t *testing.T, home string, cfg *config.Config) {
 			})
 		}
 		users = append(users, map[string]any{
-			"username":           u.Username,
-			"password_hash":      u.PasswordHash,
-			"token_hash":         "",
-			"role":               "admin",
-			"session_token_hash": u.SessionTokenHash,
-			"tokens":             tokens,
+			"username":      u.Username,
+			"password_hash": u.PasswordHash,
+			"token_hash":    "",
+			"role":          "admin",
+			// No session_token_hash here: the old single-slot fields are
+			// removed from UserConfig (Chief Architect start note P3-B, spec
+			// line 289), and the fixture mirrors a post-update install whose
+			// sign-ins live in browser_sessions.json (FR-100).
+			"tokens": tokens,
 		})
 	}
 	raw := map[string]any{
@@ -112,6 +117,11 @@ func laneCStartGateway(t *testing.T, home string) *httptest.Server {
 // fixtures, single-slot fixtures, extra users).
 func laneCStartGatewayCfg(t *testing.T, cfg *config.Config, home string) *httptest.Server {
 	t.Helper()
+	// Fresh auth limiters for this gateway's requests, restored after the
+	// test (#598, FR-098: the per-test-limiter convention — a whole-package
+	// run's earlier tests must not 429 this test's sign-ins, and this test's
+	// refused sign-ins must not 429 a later test's).
+	laneCFreshAuthLimiters(t)
 	laneCWriteConfig(t, home, cfg)
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
@@ -124,6 +134,41 @@ func laneCStartGatewayCfg(t *testing.T, cfg *config.Config, home string) *httpte
 	}
 	mux := http.NewServeMux()
 	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
+	// /api/v1/config is NOT part of registerAdditionalEndpoints: the boot
+	// registers it itself (gateway_boot.go, withAuth + the config rate
+	// limiter). Without this mirror the order-18 GET /config and the
+	// Settings-save row answer 404 and never reach the handler.
+	mux.Handle("/api/v1/config", api.withAuth(withRateLimit(configLimiter, api.HandleConfig)))
+	csrfMW := middleware.CSRFMiddleware(
+		middleware.WithDefaultExempts(),
+		middleware.WithExemptPaths(activeAuthMode(api).csrfExemptPaths...),
+		middleware.WithClientIPFunc(api.clientIPWithLiveFallback),
+	)
+	srv := httptest.NewServer(csrfMW(mux))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// laneCStartGatewayOnDiskConfig is laneCStartGatewayCfg for a config.json the
+// caller wrote itself (and may have patched with keys the typed fixture
+// cannot carry, such as the old install's leftover session_token_hash): the
+// helper does NOT rewrite the file, it only starts the gateway on it.
+func laneCStartGatewayOnDiskConfig(t *testing.T, cfg *config.Config, home string) *httptest.Server {
+	t.Helper()
+	// Fresh auth limiters, as laneCStartGatewayCfg does (#598 per-test-limiter convention).
+	laneCFreshAuthLimiters(t)
+	msgBus := bus.NewMessageBus()
+	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
+	api := &restAPI{
+		agentLoop:     al,
+		allowedOrigin: "http://localhost:3000",
+		onboardingMgr: onboarding.NewManager(home),
+		homePath:      home,
+		taskStore:     task.New(home + "/tasks"),
+	}
+	mux := http.NewServeMux()
+	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
+	mux.Handle("/api/v1/config", api.withAuth(withRateLimit(configLimiter, api.HandleConfig)))
 	csrfMW := middleware.CSRFMiddleware(
 		middleware.WithDefaultExempts(),
 		middleware.WithExemptPaths(activeAuthMode(api).csrfExemptPaths...),
@@ -259,15 +304,26 @@ func laneCCookieValue(e laneCSignInEntry) string { return e.ID + "." + e.Secret 
 // laneCWriteSessionsFile writes browser_sessions.json for user with entries.
 func laneCWriteSessionsFile(t *testing.T, home, user string, entries []laneCSignInEntry) {
 	t.Helper()
-	list := make([]map[string]any, 0, len(entries))
-	for _, e := range entries {
-		list = append(list, map[string]any{
-			"id": e.ID, "hash": e.Hash,
-			"issued_at": e.IssuedAt.UTC().Format(time.RFC3339Nano),
-			"label":     e.Label, "device_kind": e.DeviceKind,
-		})
+	laneCWriteSessionsFileUsers(t, home, map[string][]laneCSignInEntry{user: entries})
+}
+
+// laneCWriteSessionsFileUsers writes browser_sessions.json holding every
+// named account's entries in ONE file write (the C-1 Storage shape).
+func laneCWriteSessionsFileUsers(t *testing.T, home string, entriesByUser map[string][]laneCSignInEntry) {
+	t.Helper()
+	usersDoc := make(map[string]any, len(entriesByUser))
+	for user, entries := range entriesByUser {
+		list := make([]map[string]any, 0, len(entries))
+		for _, e := range entries {
+			list = append(list, map[string]any{
+				"id": e.ID, "hash": e.Hash,
+				"issued_at": e.IssuedAt.UTC().Format(time.RFC3339Nano),
+				"label":     e.Label, "device_kind": e.DeviceKind,
+			})
+		}
+		usersDoc[user] = list
 	}
-	raw := map[string]any{"version": 1, "users": map[string]any{user: list}}
+	raw := map[string]any{"version": 1, "users": usersDoc}
 	data, err := json.Marshal(raw)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(home, laneCSessionsFile), data, 0o600))
@@ -299,6 +355,113 @@ func laneCSessionIDs(t *testing.T, home, user string) []string {
 	return out
 }
 
+// browserSessionEntriesOnDisk returns user's stored entries from
+// browser_sessions.json as raw maps — the FR-100 disk oracle for tests
+// outside the lane C files (e.g. the login persistence assertions in
+// rest_auth_cookie_test.go, spec line 287: sign-ins live in their own file,
+// never in config.json). An absent user key returns no entries: a refused
+// sign-in's abort rewrites the file from the unchanged in-memory set
+// (rest_auth.go::loginConfigUpdate, C-1 item 2 / FR-078), leaving no list
+// for the user. A present-but-corrupt shape still fails.
+func browserSessionEntriesOnDisk(t *testing.T, home, user string) []map[string]any {
+	t.Helper()
+	m := laneCReadSessionsFile(t, home)
+	users, _ := m["users"].(map[string]any)
+	raw, present := users[user]
+	if !present || raw == nil {
+		return nil
+	}
+	entries, ok := raw.([]any)
+	require.Truef(t, ok, "browser_sessions.json: user %q must hold a list of entries when present", user)
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		entry, isMap := e.(map[string]any)
+		require.True(t, isMap, "every stored entry must be an object")
+		out = append(out, entry)
+	}
+	return out
+}
+
+// laneCNewStoreID mints a fresh sign-in id in the FR-077 shape (16 base64url
+// characters from 12 random bytes).
+func laneCNewStoreID(t *testing.T) string {
+	t.Helper()
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("fixture sign-in id: %v", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+// laneCAppendStoreEntries appends entries to username's list in the existing
+// browser_sessions.json under home (creating the file when absent), so a
+// second sign-in for an existing account joins the set instead of replacing
+// it (FR-078: one account holds up to ten browser sign-ins).
+func laneCAppendStoreEntries(t *testing.T, home, username string, entries []laneCSignInEntry) {
+	t.Helper()
+	usersDoc := map[string]any{}
+	if _, err := os.Stat(filepath.Join(home, laneCSessionsFile)); err == nil {
+		m := laneCReadSessionsFile(t, home)
+		if raw, ok := m["users"].(map[string]any); ok {
+			usersDoc = raw
+		}
+	}
+	// Absent or null = no entries yet (a fresh seed); a present value that is
+	// not a list is a corrupt store file and fails loudly instead of panicking
+	// (forcetypeassert: never assert unchecked in a test helper).
+	var existing []any
+	if raw, ok := usersDoc[username].([]any); ok {
+		existing = raw
+	} else if usersDoc[username] != nil {
+		t.Fatalf("browser_sessions.json: user %q must hold a list of entries when present", username)
+	}
+	list := append([]any{}, existing...)
+	for _, e := range entries {
+		list = append(list, map[string]any{
+			"id": e.ID, "hash": e.Hash,
+			"issued_at": e.IssuedAt.UTC().Format(time.RFC3339Nano),
+			"label":     e.Label, "device_kind": e.DeviceKind,
+		})
+	}
+	usersDoc[username] = list
+	raw := map[string]any{"version": 1, "users": usersDoc}
+	data, err := json.Marshal(raw)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(home, laneCSessionsFile), data, 0o600))
+}
+
+// laneCSeedStoreUsers seeds one live browser sign-in per username into
+// browser_sessions.json under home (one file write, every account present)
+// and returns each username's plaintext cookie value "<id>.<secret>"
+// (FR-077). This is the FR-100 seeding (spec line 287: the sign-in store,
+// not config.json, holds sign-ins) for pre-existing harnesses that now
+// resolve their omnipus-session cookie against the store (Chief Architect
+// ruling P3-B, 20 Dec 2026, ruling 1; FR-092). The caller aims the gateway's
+// store at home: api.homePath for the REST/optional-auth paths, $OMNIPUS_HOME
+// for the WS handler's hub.
+func laneCSeedStoreUsers(t *testing.T, home string, usernames ...string) map[string]string {
+	t.Helper()
+	cookies := make(map[string]string, len(usernames))
+	byUser := make(map[string][]laneCSignInEntry, len(usernames))
+	for _, name := range usernames {
+		e := laneCMintEntry(laneCNewStoreID(t), time.Now().UTC().Add(-time.Hour), "Chrome on macOS", "desktop")
+		byUser[name] = append(byUser[name], e)
+		cookies[name] = laneCCookieValue(e)
+	}
+	laneCWriteSessionsFileUsers(t, home, byUser)
+	return cookies
+}
+
+// laneCSeedStoreUser seeds one live browser sign-in for username into
+// browser_sessions.json under home and returns the plaintext cookie value
+// "<id>.<secret>" (FR-077) and the entry.
+func laneCSeedStoreUser(t *testing.T, home, username string) (string, laneCSignInEntry) {
+	t.Helper()
+	e := laneCMintEntry(laneCNewStoreID(t), time.Now().UTC().Add(-time.Hour), "Chrome on macOS", "desktop")
+	laneCWriteSessionsFile(t, home, username, []laneCSignInEntry{e})
+	return laneCCookieValue(e), e
+}
+
 // laneCBrowserFromEntry builds a browser whose jar carries the fixture
 // sign-in's cookie `<id>.<secret>`. The CSRF pair is self-seeded ("fixture"
 // value in both the cookie and the X-CSRF-Token header): the double-submit
@@ -324,6 +487,13 @@ func laneCBrowserFromEntry(t *testing.T, srv *httptest.Server, e laneCSignInEntr
 
 func laneCRequireStatus(t *testing.T, res *http.Response, want int, what string) {
 	t.Helper()
+	// On success the body is left UNREAD so the decode/exact-body helpers
+	// after this call see the whole response (BE report section 5a-1: the
+	// unconditional read emptied every later decode). Only a failure spends
+	// the body, as the failure message's evidence.
+	if res.StatusCode == want {
+		return
+	}
 	body := laneCReadBody(t, res)
 	require.Equal(t, want, res.StatusCode, "%s: want HTTP %d, got %d, body %s", what, want, res.StatusCode, body)
 }
