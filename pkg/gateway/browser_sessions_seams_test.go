@@ -44,14 +44,14 @@ import (
 // every attempt to write browser_sessions.json; when fail returns true that
 // write fails as if the disk refused it. config.json writes are never
 // affected. stop disarms the hook.
-var laneCBrowserSessionsWriteFailSeam func(fail func() bool) (stop func()) // = nil until the builder adds the product seam
+var laneCBrowserSessionsWriteFailSeam = SetBrowserSessionsWriteFailForTest
 
 // laneCBrowserSessionsWriteBarrierSeam is FR-099's second hook ("a second
 // hook holds a write at a barrier", order 13): the product calls hold() when
 // a browser_sessions.json write reaches the barrier and blocks that write on
 // the returned channel until the test closes it, then completes the write.
 // stop disarms the hook.
-var laneCBrowserSessionsWriteBarrierSeam func(hold func() <-chan struct{}) (stop func()) // = nil until the builder adds the product seam
+var laneCBrowserSessionsWriteBarrierSeam = SetBrowserSessionsWriteBarrierForTest
 
 // laneCConfigWriteBarrierSeam holds a config.json writer at a barrier (the
 // "No config.json writer can bring a removed sign-in back" scenario, order
@@ -64,14 +64,14 @@ var laneCBrowserSessionsWriteBarrierSeam func(hold func() <-chan struct{}) (stop
 // and is paused before it writes, blocking the writer on the returned
 // channel; after the released write completes (saved or failed) the product
 // calls done() once. stop disarms the hook.
-var laneCConfigWriteBarrierSeam func(home, writer string, hold func() <-chan struct{}, done func()) (stop func()) // = nil until the builder adds the product seam
+var laneCConfigWriteBarrierSeam = SetConfigWriteBarrierForTest
 
 // laneCSocketRegistrationBarrierSeam pauses a WebSocket registration between
 // authentication and registration (D-6 row 9 / FR-095). path names the
 // socket route ("/api/v1/chat/ws" or "/api/v1/browser/ws"); the product
 // calls hold() when the next upgrade on that path has passed authentication,
 // blocking it before registration on the returned channel. stop disarms.
-var laneCSocketRegistrationBarrierSeam func(path string, hold func() <-chan struct{}) (stop func()) // = nil until the builder adds the product seam
+var laneCSocketRegistrationBarrierSeam = SetSocketRegistrationBarrierForTest
 
 // laneCPreviewPublishBarrierSeam pauses a grant mint between authentication
 // and publication (order 15 / FR-095, "A preview mint racing the end is
@@ -80,7 +80,7 @@ var laneCSocketRegistrationBarrierSeam func(path string, hold func() <-chan stru
 // the grant; when the released mint finishes, done(published) reports
 // whether it published a grant — false is the spec's "no grant for B exists
 // in any of the three stores". stop disarms the hook.
-var laneCPreviewPublishBarrierSeam func(hold func() <-chan struct{}, done func(published bool)) (stop func()) // = nil until the builder adds the product seam
+var laneCPreviewPublishBarrierSeam = SetPreviewPublishBarrierForTest
 
 // laneCRegistryLockBarrierSeam is the FR-091 registry-lock barrier (C-1
 // "Ending is ordered" item 2, R3-CRIT-001). operation is "sign-in" or
@@ -89,7 +89,7 @@ var laneCPreviewPublishBarrierSeam func(hold func() <-chan struct{}, done func(p
 // it publishes, ends sign-ins or writes any file) and blocks it on the
 // returned channel — the test stages the other operation while the lock is
 // held. stop disarms the hook.
-var laneCRegistryLockBarrierSeam func(operation string, hold func() <-chan struct{}) (stop func()) // = nil until the builder adds the product seam
+var laneCRegistryLockBarrierSeam = SetRegistryLockBarrierForTest
 
 // laneCRegistryLockHookSeam is the lock-hook instrument the socket scenario
 // names ("lock hooks record every registry-lock acquisition with its
@@ -99,7 +99,7 @@ var laneCRegistryLockBarrierSeam func(operation string, hold func() <-chan struc
 // the acquiring goroutine ("socket-io" for socket-I/O goroutines, "request"
 // for the HTTP request path, …) and site names the acquisition site. The
 // rows assert no recorded acquisition carries "socket-io". stop disarms.
-var laneCRegistryLockHookSeam func(record func(goroutine, site string)) (stop func()) // = nil until the builder adds the product seam
+var laneCRegistryLockHookSeam = SetRegistryLockHookForTest
 
 // laneCArmedWriteFail arms laneCBrowserSessionsWriteFailSeam for one subtest
 // and returns its control. The caller must have checked the seam is non-nil
