@@ -217,6 +217,12 @@ let fetchMock: ReturnType<typeof vi.fn>
 let originalCsrf: string | undefined
 
 beforeEach(() => {
+  // Rows run on the fake clock (authRecheck.test.ts's pattern) so a row's
+  // forceLogout schedules its debounce reset where afterEach can fire it.
+  // shouldAdvanceTime keeps the clock ticking with real time, which the
+  // waitFor-based rows need (plain fake timers freeze RTL's polling — row 5a
+  // already runs this way).
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   fetchMock = vi.fn(mockedFetch)
   vi.stubGlobal('fetch', fetchMock)
   // The client refuses a state-changing request without the CSRF cookie
@@ -232,6 +238,15 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  // Row isolation (CA ruling 20 Dec 00:33Z (2)): a row that signed out
+  // through forceLogout leaves its 2-second debounce window armed
+  // (authLogout.ts:240 — _logoutScheduled/_redirecting reset after 2 s), and
+  // with real timers the next row's forceLogout was swallowed by that window
+  // (CA R2 failed only in file order). Rows run on the fake clock, so firing
+  // it past the window here restores a clean module for the next row. This
+  // mirrors authRecheck.test.ts's afterEach. Test-side only: no reset export
+  // is added to authLogout.ts (R2 rule — never change product code for this).
+  vi.advanceTimersByTime(2_000)
   vi.useRealTimers()
   routes = []
   document.cookie = originalCsrf ? `${originalCsrf}; Path=/` : 'csrf=; Max-Age=0; Path=/'
