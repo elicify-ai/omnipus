@@ -682,7 +682,13 @@ func TestPreviewToken_ExpiredResponseIsPolicyCarrying(t *testing.T) {
 		api:    api,
 		tokens: NewPreviewTokenStore(WithPreviewTokenClock(clock)),
 	}
-	f := &previewFixture{api: api, workspaceID: wsID, routes: routes, workDir: work}
+	// The mint authenticates through the real withAuth chain, so this fixture
+	// needs its own seeded sign-in and its `<id>.<secret>` cookie (FR-077;
+	// spec line 265: the grant key comes from the credential that actually
+	// authenticated). The seed precedes the store's first use (spec line 248:
+	// the file is read once at start; a later edit is not seen).
+	cookie, _ := laneCSeedStoreUser(t, api.homePath, "library-preview-user")
+	f := &previewFixture{api: api, workspaceID: wsID, routes: routes, workDir: work, sessionVal: cookie}
 
 	expired := f.mint(t, gen.LibraryPreviewTokenRequestScopeBundle, "site")
 	revoked := f.mint(t, gen.LibraryPreviewTokenRequestScopeFile, "site/index.html")
@@ -855,7 +861,7 @@ func TestLibraryPreview_MintRequestMatchesTheContract(t *testing.T) {
 		rec := off.mintRaw(t, map[string]any{
 			"workspace_id": off.workspaceID, "path": "site", "scope": "bundle",
 			"unexpected": "a field the contract does not declare",
-		}, f.sessionVal)
+		}, off.sessionVal) // the request must carry the cookie seeded against THIS api (spec line 265: the credential that authenticated)
 		require.Equal(t, http.StatusCreated, rec.Code,
 			"with validation off the handler accepts this body — so the 400 above came from "+
 				"the schema and nothing else: %s", rec.Body.String())
@@ -901,7 +907,11 @@ func TestLibraryPreview_ExpiresAtIsUTCOnTheWire(t *testing.T) {
 		api:    api,
 		tokens: NewPreviewTokenStore(WithPreviewTokenClock(func() time.Time { return fixed })),
 	}
-	f := &previewFixture{api: api, workspaceID: wsID, routes: routes, workDir: work}
+	// The mint authenticates through the real withAuth chain, so this fixture
+	// needs its own seeded sign-in and its `<id>.<secret>` cookie (FR-077;
+	// spec line 265). The seed precedes the store's first use (spec line 248).
+	cookie, _ := laneCSeedStoreUser(t, api.homePath, "library-preview-user")
+	f := &previewFixture{api: api, workspaceID: wsID, routes: routes, workDir: work, sessionVal: cookie}
 
 	_, raw := f.mintWithBody(t, gen.LibraryPreviewTokenRequestScopeFile, "note.txt")
 	got := mintedExpiresAtOnTheWire(t, raw)

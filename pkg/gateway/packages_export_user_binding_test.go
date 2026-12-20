@@ -132,17 +132,21 @@ func TestPackagesPlanBindingDifferentUserCannotExportOrDownload(t *testing.T) {
 
 func TestPackagesPlanBindingNewSessionOfSameUserSharesPlan(t *testing.T) {
 	api, chain, first, _ := bindingFixture(t)
+	// FR-078 (P3-B ruling 1): the account holds many sign-ins — the existing
+	// plan must remain usable by the same username with an independently
+	// minted second sign-in. The sign-in store reads browser_sessions.json
+	// once at start (spec line 248: "Once, at gateway start. The file is not
+	// watched; a hand edit while the gateway runs is not seen until the next
+	// start"), so the second sign-in is seeded here, before the first
+	// authenticated request loads the store — appending after it would be the
+	// unseen hand edit the spec excludes.
+	second := bindingSession(t, api, "binding-owner")
 	plan, _ := bindingCreate(t, chain, first)
 	selection := `{"scope":"agents","agent_ids":["` + specSourceID + `"]}`
 	body := planIDBody(t, selection, plan.PlanId.String())
 	firstExport := bindingCall(t, chain, first, http.MethodPost, "/api/v1/packages/export", body)
 	planIDRequireDownload(t, firstExport, plan.FileName)
 
-	// FR-078 (P3-B ruling 1): the account holds many sign-ins — model the
-	// subsequent sign-in by ADDING an entry to the store, not by replacing a
-	// hash. The existing plan must remain usable by the same username with an
-	// independently minted second sign-in.
-	second := bindingSession(t, api, "binding-owner")
 	require.NotEqual(t, first, second, "two independently minted sessions")
 	cfg := api.agentLoop.GetConfig()
 	require.Equal(t, "binding-owner", cfg.Gateway.Users[0].Username)
