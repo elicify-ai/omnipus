@@ -13,13 +13,21 @@ package gateway
 // ended"); the published set is "the set the lock last published" (C-1,
 // "Ending is ordered") — an immutable in-memory copy, never a file read.
 //
-// These rows are RED on a tree where the check loads the file first
-// (browsersession/store.go::IsLive calls ensureLoaded): row 1 sees the id
-// admitted out of the file, and the unreadable-file row sees the load's read
-// error logged. Each subtest builds its own fixture so the store's one-shot
-// file load cannot be fired by an earlier subtest; the fixture constructor
-// never touches the sign-in store (no hub call in the agent-loop test helper,
-// no request flow), so the check under test is the store's first use.
+// Rows 1-2 were the ruling-B RED on the pre-fix tree, where the mint check
+// loaded the file first (browsersession/store.go::IsLive calls ensureLoaded):
+// row 1 saw the id admitted out of the file and the unreadable-file row saw
+// the load's read error logged. The builder's fix routes grantKeyLive through
+// Store.IsLivePublished — one atomic read of the published snapshot — so rows
+// 1-2 are expected GREEN now and stay as the regression pin: any change that
+// makes the mint check load the file or admit an unloaded store turns them
+// red again. Row 4 is the same ruling for the socket registration second
+// check, which still loads the file on the current tree and is RED until the
+// builder applies the same fix there.
+//
+// Each subtest builds its own fixture so the store's one-shot file load
+// cannot be fired by an earlier subtest; the fixture constructor never
+// touches the sign-in store (no hub call in the agent-loop test helper, no
+// request flow), so the check under test is the store's first use.
 
 import (
 	"bytes"
@@ -129,6 +137,47 @@ func TestPreviewMintGrantKeyLive_UnloadedStore(t *testing.T) {
 			"a bearer-derived key is not a browser key: the guard admits it without consulting the sign-in store (FR-081: a bearer request never acts as a browser sign-in)")
 		require.True(t, api.grantKeyLive("legacy:oauth-token"),
 			"a legacy key is not a browser key: the guard admits it the same way")
+	})
+
+	// row 4 (CA ruling 20 Dec 2026, 12:24Z, Q1 A): the socket registration's
+	// second check (browser_signins.go::registerSocket, run under the socket
+	// registry's own lock) is ruled the same pure atomic read of the
+	// published sign-in snapshot as the mint check — it must not load
+	// browser_sessions.json, and an unloaded store counts as NOT live: the
+	// registration is refused (deny-by-default, Hard Constraint 6).
+	// RED on the current tree: registerSocket still calls Store.IsLive
+	// (the file-loading read; IsLivePublished is the ruled atomic one), so
+	// the registration below attempts the load and logs the store's read
+	// error. Same one-shot-load fixture discipline as row 1's mechanism row:
+	// the file is made unreadable before the store's first use, and a load
+	// attempt would log the read error, so no such log proves no read was
+	// attempted (FR-095 item 6: the check reads the published set, not the
+	// file).
+	t.Run("row4_the_socket_registration_refuses_an_unloaded_store_without_reading_the_sign_in_file", func(t *testing.T) {
+		api, home := newTestRestAPIWithUser(t, user, password)
+		_, entry := laneCSeedStoreUser(t, home, user)
+		path := filepath.Join(home, laneCSessionsFile)
+		require.NoError(t, os.Chmod(path, 0o000), "the seeded sign-in file must become unreadable for this row")
+
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError})))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+
+		// Package-internal access (a _test.go file in the same package): the
+		// hub is created here, so the registration's check is the store's
+		// first use and the one-shot load cannot have fired earlier.
+		hub := api.signIns()
+		socket, admitted := hub.registerSocket("/api/v1/ws", entry.ID)
+		if socket != nil {
+			defer hub.unregisterSocket(entry.ID, socket)
+		}
+
+		require.False(t, admitted,
+			"CA ruling 20 Dec 2026, 12:24Z (Q1 A): the socket registration's second check must be a pure atomic read of the published snapshot — a store whose snapshot is not loaded counts as NOT live and the registration is refused (deny-by-default, Hard Constraint 6; FR-095 item 6)")
+		require.Nil(t, socket, "a refused registration returns no socket")
+		require.NotContains(t, logs.String(), "the sign-in file could not be read",
+			"CA ruling 20 Dec 2026, 12:24Z (Q1 A): the registration check must not load the sign-in file — a read attempt on the unreadable file would log the store's load error (FR-095 item 6: the check reads the published set, not the file)")
 	})
 
 	// The seed's issued_at is one hour old (the fixture helper's shape), so

@@ -100,9 +100,12 @@ type laneCPreviewEnv struct {
 // browser-sessions routes through registerAdditionalEndpoints, a Library
 // document in the fixture workspace, two staged IMAP messages (uid 1 HTML,
 // uid 2 attachment), and fixture sign-ins written into browser_sessions.json.
-// bIssuedAt is B's issued_at (the expiry and eviction causes backdate it);
-// fillers are extra sign-ins for the eviction cause.
-func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
+// bIssuedAt is B's issued_at, evaluated here just before the fixture
+// sign-ins are written: a cause's backdate is anchored to its own row's
+// setup, never to the table's build (FR-079: the expiry cause's 5 s margin
+// must not be spent by earlier rows' runtime; founder Q112 A). fillers are
+// extra sign-ins for the eviction cause.
+func laneCStartPreviewEnv(t *testing.T, bIssuedAt func() time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
 	t.Helper()
 
 	// Fresh auth limiters for the causes' logins, restored after the test
@@ -180,10 +183,14 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt time.Time, fillers []laneCSign
 	laneCWritePreviewConfig(t, env.api.homePath)
 
 	// Fixture sign-ins: A issued 1 h ago; B per the cause; fillers after A.
+	// B's issue time is evaluated HERE, just before the file is written: the
+	// row's own setup anchors the backdate (FR-079, founder Q112 A) — the
+	// expiry cause's 5 s margin belongs to this row alone, however long the
+	// earlier rows ran.
 	aIssued := time.Now().Add(-time.Hour).UTC()
 	entries := append([]laneCSignInEntry{
 		laneCMintEntry("aaaaaaaaaaaaaaaa", aIssued, "Chrome on macOS", "desktop"),
-		laneCMintEntry("bbbbbbbbbbbbbbbb", bIssuedAt.UTC(), "Safari on iPadOS", "tablet"),
+		laneCMintEntry("bbbbbbbbbbbbbbbb", bIssuedAt().UTC(), "Safari on iPadOS", "tablet"),
 	}, fillers...)
 	laneCWriteSessionsFile(t, env.api.homePath, laneCUsername, entries)
 
@@ -351,14 +358,20 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 	}
 
 	causes := []struct {
-		name        string
-		bIssued     time.Time
+		name string
+		// bIssued is invoked at its own row's setup, just before the env
+		// seeds B (laneCStartPreviewEnv) — never at table build: the earlier
+		// rows take seconds, and an expiry row whose 24-hour mark was
+		// anchored at table build could already be past its lifetime before
+		// its first mint — the mint then correctly refuses 401 "sign-in has
+		// ended" (FR-079), a timing artifact, not the row's defect.
+		bIssued     func() time.Time
 		fillers     []laneCSignInEntry
 		controlLive bool // A's Library link still serves after the cause
 		force       func(e *laneCPreviewEnv)
 	}{
 		{
-			name: "End from browser A", bIssued: bLive, controlLive: true,
+			name: "End from browser A", bIssued: func() time.Time { return bLive }, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
 				res := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 				defer res.Body.Close()
@@ -366,7 +379,7 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 			},
 		},
 		{
-			name: "Sign out other browsers from A", bIssued: bLive, controlLive: true,
+			name: "Sign out other browsers from A", bIssued: func() time.Time { return bLive }, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
 				res := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
 				defer res.Body.Close()
@@ -374,7 +387,7 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 			},
 		},
 		{
-			name: "Sign out on B", bIssued: bLive, controlLive: true,
+			name: "Sign out on B", bIssued: func() time.Time { return bLive }, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
 				res := e.browsers["bbbbbbbbbbbbbbbb"].do(http.MethodPost, "/api/v1/auth/logout", nil, true)
 				defer res.Body.Close()
@@ -383,7 +396,7 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 			},
 		},
 		{
-			name: "password change on A", bIssued: bLive, controlLive: false, // every sign-in ends: A's link is refused too
+			name: "password change on A", bIssued: func() time.Time { return bLive }, controlLive: false, // every sign-in ends: A's link is refused too
 			force: func(e *laneCPreviewEnv) {
 				res := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodPost, "/api/v1/auth/change-password",
 					map[string]any{"current_password": laneCPassword, "new_password": "NewPass456!"}, true)
@@ -392,7 +405,7 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 			},
 		},
 		{
-			name: "eviction by an 11th sign-in", bIssued: time.Now().Add(-3 * time.Hour).UTC(), fillers: fillers, controlLive: true,
+			name: "eviction by an 11th sign-in", bIssued: func() time.Time { return time.Now().Add(-3 * time.Hour).UTC() }, fillers: fillers, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
 				// B's last use is its own mints (FR-091: last use "is updated
 				// on every authenticated request of that sign-in"), and the
@@ -413,9 +426,17 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 			},
 		},
 		{
-			// B's fixture sign-in sits 5 s before its 24-hour mark; the server's
-			// own expiry check ends it without any action (founder Q112 A).
-			name: "expiry at 24 h", bIssued: time.Now().Add(-24*time.Hour + 5*time.Second).UTC(), controlLive: true,
+			// B's fixture sign-in sits 5 s before its 24-hour mark, anchored
+			// to THIS row's start: the table's earlier rows take seconds, and
+			// a table-build anchor left B past its lifetime before its mints,
+			// so the mints correctly refused 401 (FR-079) — a timing
+			// artifact, not the row's defect. The margin stays exactly 5 s
+			// (CA ruling 20 Dec 2026, 12:24Z: the row keeps testing the 24 h
+			// boundary; no wider margin that would let an expired sign-in
+			// pass): the mints land while B is live, and the server's own
+			// expiry check ends it without any action inside the row's
+			// existing wait (founder Q112 A).
+			name: "expiry at 24 h", bIssued: func() time.Time { return time.Now().Add(-24*time.Hour + 5*time.Second).UTC() }, controlLive: true,
 			force: func(e *laneCPreviewEnv) {
 				// Wait for the server-side expiry: B's next authenticated
 				// request answers 401 within a few seconds.
@@ -439,6 +460,8 @@ func TestBrowserSessions_EndRevokesPreviewGrants(t *testing.T) {
 
 	for _, c := range causes {
 		t.Run("cause: "+c.name, func(t *testing.T) {
+			// The closure is invoked inside laneCStartPreviewEnv, just before
+			// B is seeded (the field comment above records why).
 			e := laneCStartPreviewEnv(t, c.bIssued, c.fillers)
 			b := e.browsers["bbbbbbbbbbbbbbbb"]
 
@@ -480,7 +503,7 @@ type laneCMintAnswer struct {
 // that authenticates before the end but publishes after it is refused.
 func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
 	t.Run("a mint that authenticates after the end is refused and grants nothing", func(t *testing.T) {
-		e := laneCStartPreviewEnv(t, time.Now().Add(-2*time.Hour).UTC(), nil)
+		e := laneCStartPreviewEnv(t, func() time.Time { return time.Now().Add(-2 * time.Hour).UTC() }, nil)
 		b := e.browsers["bbbbbbbbbbbbbbbb"]
 
 		res := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
@@ -515,7 +538,7 @@ func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
 		if laneCPreviewPublishBarrierSeam == nil {
 			t.Fatal("BLOCKED: the preview publish-barrier seam (a mint paused after authentication, before it publishes the grant) not implemented on release - spec Scenario: A preview mint racing the end is refused, order 15, FR-095")
 		}
-		e := laneCStartPreviewEnv(t, time.Now().Add(-2*time.Hour).UTC(), nil)
+		e := laneCStartPreviewEnv(t, func() time.Time { return time.Now().Add(-2 * time.Hour).UTC() }, nil)
 		b := e.browsers["bbbbbbbbbbbbbbbb"]
 
 		armed := make(chan struct{})
