@@ -299,7 +299,7 @@ func (a *restAPI) registerLibraryPreviewRoutes(cm httpHandlerRegistrar) *Preview
 	routes := newLibraryPreviewRoutes(a)
 	cm.RegisterHTTPHandler(
 		libraryPreviewMintPath,
-		a.withAuth(withRateLimit(libraryPreviewMintLimiter, routes.handleMintPreviewToken)),
+		a.withAuth(withRateLimit(libraryPreviewMintLimiter, a.grantMintGuard(routes.handleMintPreviewToken))),
 	)
 	// DELETE /api/v1/library/preview-token/{token} — D-110 revoke-on-close.
 	cm.RegisterHTTPHandler(

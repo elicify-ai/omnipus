@@ -18,6 +18,7 @@ func scrubSearXNGConfig(cfg *Config, path string, onSelfHeal SelfHealWriteHook) 
 	var cleared []string
 	touched := false
 	res, err := updateConfigFile(path, func(m map[string]any) error {
+		configWriterBarrier(WriterSearXNGRepair)
 		return applyRawEdit(m, func(data []byte) ([]byte, error) {
 			out, c, err := scrubSearXNGBytes(cfg, data)
 			cleared, touched = c, out != nil

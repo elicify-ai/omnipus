@@ -114,6 +114,10 @@ var SecretEntriesRelative = append(append(append([]string{}, SecretEntriesAlways
 var SecretEntriesAlways = []string{
 	"master.key",
 	"credentials.json",
+	// browser_sessions.json holds the bcrypt hashes of every browser sign-in
+	// (#1096 FR-100, threat T12): no agent tool may read it or plant a
+	// sign-in of its own, exactly like credentials.json.
+	"browser_sessions.json",
 	"config.json",
 	"cli.token",
 	"entities",
@@ -273,6 +277,8 @@ var secretGlobPrefixes = []string{
 	"config.json.",
 	"credentials.json.",
 	"master.key.",
+	// #1096 FR-100: copies of the sign-in store (browser_sessions.json.<x>).
+	"browser_sessions.json.",
 }
 
 // hasSecretBackupPrefix reports whether a basename is a BACKUP COPY of a
