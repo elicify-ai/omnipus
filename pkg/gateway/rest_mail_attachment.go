@@ -207,7 +207,7 @@ func newMailAttachmentRoutes(a *restAPI) *mailAttachmentRoutes {
 func (a *restAPI) registerMailAttachmentRoutes(cm httpHandlerRegistrar) {
 	routes := newMailAttachmentRoutes(a)
 	cm.RegisterHTTPHandler(mailAttachmentPreviewMintPath,
-		a.withAuth(withRateLimit(mailAttachmentMintLimiter, routes.handleMint)))
+		a.withAuth(withRateLimit(mailAttachmentMintLimiter, a.grantMintGuard(routes.handleMint))))
 	cm.RegisterHTTPHandler(mailAttachmentPreviewRevokePrefix,
 		a.withAuth(routes.handleRevoke))
 	serve := routes.serveHandler()

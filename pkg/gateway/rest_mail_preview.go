@@ -85,9 +85,9 @@ func (a *restAPI) mailPreviewTokenStoreOf() *mailPreviewTokenStore {
 func (a *restAPI) registerMailPreviewRoutes(cm httpHandlerRegistrar) {
 	routes := newMailPreviewRoutes(a)
 	cm.RegisterHTTPHandler(mailPreviewMintPath,
-		a.withAuth(withRateLimit(mailMintLimiter, routes.handleMint)))
+		a.withAuth(withRateLimit(mailMintLimiter, a.grantMintGuard(routes.handleMint))))
 	cm.RegisterHTTPHandler(mailSignaturePreviewMintPath,
-		a.withAuth(withRateLimit(mailSignatureMintLimiter, routes.handleSignatureMint)))
+		a.withAuth(withRateLimit(mailSignatureMintLimiter, a.grantMintGuard(routes.handleSignatureMint))))
 	serve := routes.serveHandler()
 	cm.RegisterHTTPHandler(mailPreviewPathPrefix, serve)
 }

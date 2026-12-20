@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
@@ -58,6 +59,9 @@ type AuthResult struct {
 	// token. Person-only routes that refuse every token read it through
 	// sessionCookieAuthContextKey (tool-parity spec r17 §3.3, row 9.23).
 	ViaSessionCookie bool
+	// BrowserSignIn is the sign-in that authenticated a cookie request
+	// (#1096); nil for every other credential.
+	BrowserSignIn *browsersession.Entry
 }
 
 // resolveBearerIdentity resolves a raw bearer token (already stripped of the
@@ -185,8 +189,10 @@ func checkBearerAuth(ctx context.Context, w http.ResponseWriter, r *http.Request
 		// Bearer branch above unaffected. Fail-closed: no cookie, or a
 		// present-but-invalid one, falls through to the same 401 the
 		// missing-Bearer case always returned.
-		if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
-			return AuthResult{Authenticated: true, User: user, ViaSessionCookie: true}
+		// #1096 FR-077: the cookie resolves against the browser sign-in
+		// store the caller put in the request context (withAuth).
+		if user, entry, err := middleware.ResolveBrowserSignIn(r, signInStoreFromContext(ctx), cfg.Gateway.Users); err == nil && user != nil {
+			return AuthResult{Authenticated: true, User: user, ViaSessionCookie: true, BrowserSignIn: entry}
 		}
 		// ADR-094 FR-015 (review F5): the planted-cookie guard found a
 		// duplicated reserved cookie, already stamped the clear lines and
@@ -269,12 +275,7 @@ var envTokenUser = config.UserConfig{Username: "_env_token"}
 func (a *restAPI) plantedCookieGuard() func(http.Handler) http.Handler {
 	return middleware.PlantedCookieGuard(
 		middleware.WithPlantedCookieAuditLog(a.agentLoop.AuditLogger()),
-		middleware.WithPlantedCookieSessionUsers(func() []config.UserConfig {
-			if cfg := a.agentLoop.GetConfig(); cfg != nil {
-				return cfg.Gateway.Users
-			}
-			return nil
-		}),
+		middleware.WithPlantedCookieSessionStore(a.signInStore),
 	)
 }
 
@@ -288,4 +289,20 @@ func (a *restAPI) configSnapshotMiddleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, cfg)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+type signInStoreCtxKey struct{}
+
+// withSignInStore puts the browser sign-in store of this gateway into the
+// request context for checkBearerAuth (#1096).
+func withSignInStore(ctx context.Context, store *browsersession.Store) context.Context {
+	return context.WithValue(ctx, signInStoreCtxKey{}, store)
+}
+
+func signInStoreFromContext(ctx context.Context) *browsersession.Store {
+	if ctx == nil {
+		return nil
+	}
+	s, _ := ctx.Value(signInStoreCtxKey{}).(*browsersession.Store)
+	return s
 }

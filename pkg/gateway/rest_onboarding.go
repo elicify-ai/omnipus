@@ -89,7 +89,10 @@ const reservedUsernameMsg = "this username is reserved and cannot be registered"
 // without needing real filesystem fault injection between the two
 // safeUpdateConfigJSON calls in HandleCompleteOnboarding. Production always
 // resolves to middleware.IssueSessionCookie.
-var issueSessionCookieFn = middleware.IssueSessionCookie
+var issueSessionCookieFn func(
+	w http.ResponseWriter, r *http.Request, username string,
+	mutate func(func(map[string]any) error) error,
+) (string, error) // nil in production: the sign-in joins the browser sign-in set (#1096 FR-087)
 
 // errOnboardingUsernameTaken is the sentinel the config mutation returns when
 // the requested admin username already exists in gateway.users. See
@@ -1475,7 +1478,13 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // the client can retry (the mutate closure above is idempotent on a
 // matching username). Returns true if it already wrote an error response.
 func (ro *restAPIHandleCompleteOnboarding) issueLocalSessionCookies() bool {
-	if _, err := issueSessionCookieFn(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
+	issue := issueSessionCookieFn
+	if issue == nil {
+		issue = func(w http.ResponseWriter, r *http.Request, username string, _ func(func(map[string]any) error) error) (string, error) {
+			return ro.a.signInHost().IssueSession(w, r, username)
+		}
+	}
+	if _, err := issue(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
 		slog.Error("onboarding: issue session cookie failed", "error", err)
 		jsonErr(ro.w, http.StatusInternalServerError, "session init failed")
 		return true

@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
@@ -66,6 +67,9 @@ type browserWSConn struct { // not-wire-format: internal connection bookkeeping,
 	latestWakeCh        chan struct{}
 	latestSlots         [browserLatestKindCount]browserLatestFrame
 	latestNext          int
+	// signIn carries the terminal request of the browser sign-in that
+	// authenticated this socket (#1096 FR-084); nil for other credentials.
+	signIn *signInSocket
 }
 
 func (c *browserWSConn) close() {
@@ -853,9 +857,22 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	})
 
-	userID, ok := h.authenticate(conn, r)
+	userID, signInID, ok := h.authenticate(conn, r)
 	if !ok {
 		return
+	}
+	// #1096 FR-095: register with the sign-in, re-checked under the socket
+	// registry lock; an end in between refuses with 1008.
+	var signInSock *signInSocket
+	if signInID != "" {
+		hub := browserSignInsFor(h.agentLoop, "")
+		sock, registered := hub.registerSocket(browserWSPath, signInID)
+		if !registered {
+			refuseWSAuth("browser-ws", conn, r, h.agentLoop.GetConfig(), signInEndedRefusal, nil)
+			return
+		}
+		signInSock = sock
+		defer hub.unregisterSocket(signInID, sock)
 	}
 
 	// Config gate (ADR-038 D6): checked post-auth so an unauthenticated probe
@@ -878,6 +895,7 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn:   conn,
 		sendCh: make(chan browserOutboundFrame, browserWSSendCap),
 		doneCh: make(chan struct{}),
+		signIn: signInSock,
 	}
 	viewerID := uuid.New().String()
 
@@ -910,11 +928,23 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // return "" (not a synthesized identity) — same as chat's wc.userID, which
 // only resolveBearerIdentity's match branch (and now the cookie branch) ever
 // sets.
-func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (string, bool) {
+func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (userID, signInID string, ok bool) {
+	userID, ok = h.authenticateCredential(conn, r, &signInID)
+	return userID, signInID, ok
+}
+
+// authenticateCredential is the handshake authentication; a cookie request
+// also reports its browser sign-in id (#1096).
+func (h *BrowserWSHandler) authenticateCredential(conn *websocket.Conn, r *http.Request, signInID *string) (string, bool) {
 	cfg := h.agentLoop.GetConfig()
 
-	if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
+	var store *browsersession.Store
+	if hub := browserSignInsFor(h.agentLoop, ""); hub != nil {
+		store = hub.store
+	}
+	if user, entry, err := middleware.ResolveBrowserSignIn(r, store, cfg.Gateway.Users); err == nil && user != nil {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		*signInID = entry.ID
 		return user.Username, true
 	}
 	// SFH-1: surface "cookie present but invalid" (replay/probe/stale
@@ -928,7 +958,7 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 	// — identical gate and identical rationale as authenticateWS
 	// (websocket.go); see classifyWSAuthRefusal for the measured defect. Only
 	// ever refuses, never admits, so it widens no auth posture.
-	if refusal, futile := classifyWSAuthRefusal(r, cfg); futile {
+	if refusal, futile := classifyWSAuthRefusal(r, cfg); futile || signInCookieRefused(r) {
 		refuseWSAuth("browser-ws", conn, r, cfg, refusal, nil)
 		return "", false
 	}
@@ -1021,8 +1051,18 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 	defer wc.close()
 	wake := wc.latestWake()
 	for {
+		// #1096 FR-084: an ended sign-in goes out before anything queued.
+		select {
+		case at := <-wc.signIn.terminalCh():
+			writeSignInEnded(wc.conn, at)
+			return
+		default:
+		}
 		var pending browserOutboundFrame
 		select {
+		case at := <-wc.signIn.terminalCh():
+			writeSignInEnded(wc.conn, at)
+			return
 		case payload, ok := <-wc.sendCh:
 			if !ok {
 				return
@@ -2319,3 +2359,7 @@ func browserControlLifecycleCallbacks(wc *browserWSConn, mgr *browser.BrowserMan
 	}
 	return acquired, released
 }
+
+// browserWSPath is the live-browser socket route (#1096 registration
+// barrier key).
+const browserWSPath = "/api/v1/browser/ws"

@@ -34,6 +34,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/pathredact"
 )
 
@@ -193,6 +194,9 @@ type plantedCookieGuardOptions struct {
 	// sessionUsers returns the current account list, read per request so a
 	// login after boot is seen. Nil disables the genuine-session re-send.
 	sessionUsers func() []config.UserConfig
+	// sessionStore is the browser sign-in store (#1096 FR-086); when set it
+	// replaces the account-list verification.
+	sessionStore func() *browsersession.Store
 }
 
 // PlantedCookieGuardOption configures PlantedCookieGuard. The variadic form
@@ -373,7 +377,12 @@ func PlantedCookieGuard(opts ...PlantedCookieGuardOption) func(http.Handler) htt
 				// host-only (RFC 6265 §5.3 step 5) and deletes the genuine
 				// session too, so re-send the validated genuine cookie with its
 				// original value and expiry AFTER the clear lines (S-4.4).
-				if name == SessionCookieName && o.sessionUsers != nil {
+				switch {
+				case name == SessionCookieName && o.sessionStore != nil:
+					if c := genuineStoreResend(r, o.sessionStore()); c != nil {
+						http.SetCookie(w, c)
+					}
+				case name == SessionCookieName && o.sessionUsers != nil:
 					if c := genuineSessionResend(r, o.sessionUsers(), plantedResendNow); c != nil {
 						http.SetCookie(w, c)
 					}
