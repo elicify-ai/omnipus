@@ -77,6 +77,9 @@ type mailAttachmentGrant struct {
 // that REFUSES never evicts, revoke-on-demand, and unknown/expired/revoked
 // all one answer. In memory only; a restart invalidates every live grant.
 type mailAttachmentGrantStore struct {
+	// admit re-checks the minting sign-in under mu, before the grant is
+	// published (#1096 FR-092, FR-095, C-1 item 6); nil admits every key.
+	admit     func(sessionKey string) bool
 	mu        sync.Mutex
 	byToken   map[string]mailAttachmentGrant
 	bySession map[string]map[string]struct{}
@@ -103,6 +106,9 @@ func (s *mailAttachmentGrantStore) mint(sessionKey string, g mailAttachmentGrant
 	token := base64.RawURLEncoding.EncodeToString(buf)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.admit != nil && !s.admit(sessionKey) {
+		return "", errGrantSignInEnded
+	}
 	s.purgeLocked()
 	if s.countLiveLocked(sessionKey) >= mailAttachmentMaxLivePerSession {
 		return "", ErrMailPreviewCap
@@ -197,6 +203,7 @@ type mailAttachmentRoutes struct {
 
 func newMailAttachmentRoutes(a *restAPI) *mailAttachmentRoutes {
 	routes := &mailAttachmentRoutes{api: a, tokens: newMailAttachmentGrantStore()}
+	routes.tokens.admit = a.grantKeyLive
 	a.mailAttachmentTokens.Store(routes.tokens)
 	return routes
 }
@@ -354,6 +361,9 @@ func (p *mailAttachmentRoutes) handleMint(w http.ResponseWriter, r *http.Request
 		Subject: meta.Subject, Filename: name, ContentType: part.ContentType, IsHTML: isHTML,
 	})
 	if merr != nil {
+		if writeGrantSignInEnded(w, merr) {
+			return
+		}
 		if errors.Is(merr, ErrMailPreviewCap) {
 			jsonErr(w, http.StatusTooManyRequests, "too many concurrent previews: close older previews to mint a new one")
 			return

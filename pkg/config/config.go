@@ -1530,16 +1530,7 @@ type UserConfig struct {
 	// Tokens is the active bearer-token SET (SEC-1). Login appends; logout
 	// removes a single entry; password reset clears all.
 	Tokens []TokenEntry `json:"tokens,omitempty"`
-	// SessionTokenHash and SessionIssuedAt are the retired single-slot
-	// browser sign-in (#1096); do not use them. Browser sign-ins live in
-	// browser_sessions.json; no gateway request path reads these fields, a
-	// leftover key grants no sign-in and GET /config never serves it
-	// (FR-100). They stay declared only because existing test fixtures still
-	// compile against them; removing them (start note P3-B) waits for the
-	// test-side update.
-	SessionTokenHash BcryptHash `json:"session_token_hash,omitempty"`
-	SessionIssuedAt  string     `json:"session_issued_at,omitempty"`
-	Name             string     `json:"name,omitempty"`
+	Name   string       `json:"name,omitempty"`
 }
 
 // MaxUserTokens caps the number of concurrent bearer tokens kept per user.

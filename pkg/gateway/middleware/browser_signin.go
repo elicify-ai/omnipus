@@ -75,7 +75,7 @@ func WithPlantedCookieSessionStore(store func() *browsersession.Store) PlantedCo
 	return func(o *plantedCookieGuardOptions) { o.sessionStore = store }
 }
 
-// genuineStoreResend is genuineSessionResend over the sign-in set (FR-086):
+// genuineStoreResend is the planted-cookie re-send over the sign-in set (FR-086):
 // distinct candidates are verified by their secrets, never by the id; at
 // most plantedResendMaxComparisons compares; an expired sign-in is not
 // valid; exactly one verified candidate is re-sent with its own expiry,

@@ -70,6 +70,7 @@ type mailPreviewRoutes struct {
 // the restAPI (logout revocation) - the wiring step no caller may skip.
 func newMailPreviewRoutes(a *restAPI) *mailPreviewRoutes {
 	routes := &mailPreviewRoutes{api: a, tokens: newMailPreviewTokenStore()}
+	routes.tokens.admit = a.grantKeyLive
 	a.mailPreviewTokens.Store(routes.tokens)
 	return routes
 }
@@ -175,6 +176,9 @@ func (p *mailPreviewRoutes) handleMint(w http.ResponseWriter, r *http.Request) {
 	// acquisition (source "none", socket_count 0 — the mint dialed nothing).
 	p.api.emitMailOperationTiming("open", req.AgentId, req.WorkspaceId, started, merr, "none", false)
 	if merr != nil {
+		if writeGrantSignInEnded(w, merr) {
+			return
+		}
 		// A full per-session token table is the caller's doing, not a server
 		// fault: refuse 429 with the actionable text and no ERROR log — the
 		// 500 path stays for genuine mint failures.
@@ -234,6 +238,9 @@ func (p *mailPreviewRoutes) handleSignatureMint(w http.ResponseWriter, r *http.R
 		RemoteURLs: remoteURLs,
 	})
 	if merr != nil {
+		if writeGrantSignInEnded(w, merr) {
+			return
+		}
 		// No cap can refuse a signature mint (replace-on-mint); a failure
 		// here is entropy, a genuine server fault.
 		slog.Error("rest: mail signature preview mint failed", "error", merr)

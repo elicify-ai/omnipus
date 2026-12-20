@@ -189,6 +189,9 @@ func (g PreviewGrant) AllowsRelPath(relPath string) bool {
 // HTTP handlers on the main listener.
 type PreviewTokenStore struct {
 	mu sync.Mutex
+	// admit re-checks the minting sign-in under mu, before the grant is
+	// published (#1096 FR-092, FR-095, C-1 item 6); nil admits every key.
+	admit func(sessionKey string) bool
 	// byToken maps token string → grant. The token is the map key and is the
 	// credential, so this map must never be range-printed into a log.
 	byToken map[string]PreviewGrant
@@ -376,6 +379,10 @@ func (s *PreviewTokenStore) MintWithEntry(
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.admit != nil && !s.admit(sessionKey) {
+		return "", PreviewGrant{}, errGrantSignInEnded
+	}
 
 	s.purgeExpiredLocked()
 

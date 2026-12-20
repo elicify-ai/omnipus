@@ -181,6 +181,10 @@ type WSHandler struct {
 	msgBus        *bus.MessageBus
 	agentLoop     *agent.AgentLoop
 	allowedOrigin string
+	// signInHome is $OMNIPUS_HOME as it stood when the handler was built; the
+	// browser sign-in set is bound to it if this handler is its first user
+	// (#1096, spec line 248). "" falls back to the environment at use.
+	signInHome string
 
 	// mailPresence is W1's ONE Mail panel presence registry
 	// (pkg/email/pool.go::PanelPresence), bound by boot via SetMailPresence
@@ -564,6 +568,9 @@ func newWSHandler(
 			CheckOrigin: wsCheckOrigin(allowedOrigin),
 		},
 	}
+	// #1096: remember the home in force now, so a sign-in set first bound by
+	// a handshake uses this home, not whatever $OMNIPUS_HOME holds later.
+	h.signInHome = config.OmnipusHomeDir()
 	// NOTE: Do NOT call msgBus.SetStreamDelegate(h) here.
 	// The channel Manager is the registered delegate; the bus's atomic.Pointer
 	// panics on a type mismatch if you store a different concrete type after boot.
@@ -673,7 +680,7 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// re-checked under the socket registry lock; an end in between refuses
 	// it with 1008 through refuseWSAuth.
 	if wc.signInID != "" {
-		hub := browserSignInsFor(h.agentLoop, "")
+		hub := browserSignInsFor(h.agentLoop, h.signInHome)
 		sock, ok := hub.registerSocket(wsChatPath, wc.signInID)
 		if !ok {
 			refuseWSAuth("ws", conn, r, h.agentLoop.GetConfig(), signInEndedRefusal, nil)
@@ -1867,7 +1874,7 @@ const wsChatPath = "/api/v1/chat/ws"
 
 // signInStore returns the browser sign-in store shared with the REST API.
 func (h *WSHandler) signInStore() *browsersession.Store {
-	if hub := browserSignInsFor(h.agentLoop, ""); hub != nil {
+	if hub := browserSignInsFor(h.agentLoop, h.signInHome); hub != nil {
 		return hub.store
 	}
 	return nil

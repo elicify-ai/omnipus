@@ -15,7 +15,7 @@
 // read returns ErrSessionNotFound rather than trusting a possibly-planted
 // value), emits the founder-corrected clear set (FR-015 verbatim), re-sends the
 // validated genuine session cookie with its original value and expiry after
-// those lines (founder decision 2026-11-09; see genuineSessionResend), and
+// those lines (founder decision 2026-11-09; see genuineStoreResend), and
 // answers state-changing requests with the typed planted_cookie_cleared error.
 //
 // Scope (MIN-007): the detector NEVER fires on a Mode 1 preview-Host request
@@ -33,7 +33,6 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/pathredact"
 )
@@ -191,11 +190,8 @@ const plantedCookieDetectedEvent = "auth.planted_cookie_detected"
 // plantedCookieGuardOptions carries the guard's optional wiring.
 type plantedCookieGuardOptions struct {
 	auditLog *audit.Logger
-	// sessionUsers returns the current account list, read per request so a
-	// login after boot is seen. Nil disables the genuine-session re-send.
-	sessionUsers func() []config.UserConfig
-	// sessionStore is the browser sign-in store (#1096 FR-086); when set it
-	// replaces the account-list verification.
+	// sessionStore is the browser sign-in store (#1096 FR-086); nil disables
+	// the genuine-session re-send.
 	sessionStore func() *browsersession.Store
 }
 
@@ -210,13 +206,6 @@ type PlantedCookieGuardOption func(*plantedCookieGuardOptions)
 // RequireMatchingOriginOnStateChanging precedent.
 func WithPlantedCookieAuditLog(auditLog *audit.Logger) PlantedCookieGuardOption {
 	return func(o *plantedCookieGuardOptions) { o.auditLog = auditLog }
-}
-
-// WithPlantedCookieSessionUsers gives the guard the current account list so
-// it can re-send the genuine session cookie after its clear lines (FR-015,
-// founder decision 2026-11-09). Without it the guard only clears.
-func WithPlantedCookieSessionUsers(users func() []config.UserConfig) PlantedCookieGuardOption {
-	return func(o *plantedCookieGuardOptions) { o.sessionUsers = users }
 }
 
 // plantedResendNow is the clock the genuine-session re-send reads. Tests
@@ -253,70 +242,6 @@ func distinctSessionCookieValues(r *http.Request) []string {
 		}
 	}
 	return vals
-}
-
-// genuineSessionResend returns the cookie to re-send after the clear lines:
-// the presented omnipus-session value that validates against a user's
-// SessionTokenHash, with that session's ORIGINAL expiry (session_issued_at +
-// SessionCookieMaxAge) as an absolute Expires and NO Max-Age (a jar counts
-// Max-Age from receipt, so it could outlive the original expiry — security
-// review CWE-613). The expiry is checked with a clock read AFTER the bcrypt
-// work. It returns nil — clear only — when the verification budget
-// (plantedResendMaxComparisons) would be exceeded, when no value validates,
-// when more than one distinct value validates, when the session has no
-// parseable issue time (issued before the field existed), when the original
-// expiry has passed, or on a cross-site subresource request (the same request
-// ResolveUserFromCookie refuses to evaluate). It never mints.
-func genuineSessionResend(r *http.Request, users []config.UserConfig, now func() time.Time) *http.Cookie {
-	if IsCrossSiteSubresourceRequest(r) {
-		return nil
-	}
-	candidates := distinctSessionCookieValues(r)
-	hashed := 0
-	for i := range users {
-		if !users[i].SessionTokenHash.IsZero() {
-			hashed++
-		}
-	}
-	if len(candidates)*hashed > plantedResendMaxComparisons {
-		return nil
-	}
-	var (
-		genuine string
-		owner   *config.UserConfig
-	)
-	for _, value := range candidates {
-		for i := range users {
-			if users[i].SessionTokenHash.IsZero() || users[i].SessionTokenHash.Verify(value) != nil {
-				continue
-			}
-			if owner != nil {
-				return nil // two different values validate: no single genuine session
-			}
-			genuine, owner = value, &users[i]
-			break
-		}
-	}
-	if owner == nil {
-		return nil
-	}
-	issuedAt, err := time.Parse(time.RFC3339, owner.SessionIssuedAt)
-	if err != nil {
-		return nil
-	}
-	expires := issuedAt.Add(SessionCookieMaxAge * time.Second)
-	if !expires.After(now()) {
-		return nil
-	}
-	return &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    genuine,
-		Path:     "/",
-		Expires:  expires,
-		HttpOnly: true,
-		Secure:   requestIsSecure(r),
-		SameSite: http.SameSiteStrictMode,
-	}
 }
 
 // PlantedCookieGuard is the ADR-094 FR-015 middleware: detect duplicated
@@ -377,13 +302,8 @@ func PlantedCookieGuard(opts ...PlantedCookieGuardOption) func(http.Handler) htt
 				// host-only (RFC 6265 §5.3 step 5) and deletes the genuine
 				// session too, so re-send the validated genuine cookie with its
 				// original value and expiry AFTER the clear lines (S-4.4).
-				switch {
-				case name == SessionCookieName && o.sessionStore != nil:
+				if name == SessionCookieName && o.sessionStore != nil {
 					if c := genuineStoreResend(r, o.sessionStore()); c != nil {
-						http.SetCookie(w, c)
-					}
-				case name == SessionCookieName && o.sessionUsers != nil:
-					if c := genuineSessionResend(r, o.sessionUsers(), plantedResendNow); c != nil {
 						http.SetCookie(w, c)
 					}
 				}

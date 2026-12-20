@@ -83,12 +83,10 @@ var reservedUsernames = map[string]struct{}{
 // with a name reservedUsernames blocks.
 const reservedUsernameMsg = "this username is reserved and cannot be registered"
 
-// issueSessionCookieFn is FR-011's session-cookie issuer, indirected through a
-// package-level var (matching middleware.IssueSessionCookie's signature) so
-// tests can force a failure (e.g. simulating a disk fault mid-onboarding)
-// without needing real filesystem fault injection between the two
-// safeUpdateConfigJSON calls in HandleCompleteOnboarding. Production always
-// resolves to middleware.IssueSessionCookie.
+// issueSessionCookieFn is FR-011's session-cookie issuer seam, a package-level
+// var so tests can force a failure (e.g. simulating a disk fault
+// mid-onboarding) without real filesystem fault injection. Production leaves
+// it nil and signs in through signInHost().IssueSession.
 var issueSessionCookieFn func(
 	w http.ResponseWriter, r *http.Request, username string,
 	mutate func(func(map[string]any) error) error,
@@ -1468,8 +1466,7 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // issueLocalSessionCookies is LOCAL-MODE ONLY (ADR-0010 WP5): restored from
 // upstream (merge base 184d7247). It issues the omnipus-session cookie bound
 // to the new admin's username, now that gateway.users has been persisted
-// (IssueSessionCookie's configMutator locates the user by username and
-// requires it to already exist), then the __Host-csrf cookie the onboarding
+// (the sign-in requires the user to already exist), then the __Host-csrf cookie the onboarding
 // client needs for subsequent state-changing requests (the route is
 // CSRF-exempt for exactly that reason — see
 // pkg/gateway/middleware/csrf.go). Both run BEFORE committed=true: a

@@ -968,8 +968,8 @@ func (a *restAPI) HandleValidateToken(w http.ResponseWriter, r *http.Request) {
 // HandleLogout handles POST /api/v1/auth/logout.
 // Revokes ONLY the caller's presented bearer token (SEC-1 / UAT #399) — the
 // user's other tokens stay valid, so concurrent sessions on other tabs/devices
-// are unaffected. It also clears the single-slot session_token_hash in
-// config.json and revokes both browser-side cookies (session + CSRF).
+// are unaffected. It also ends this browser's sign-in (#1096 FR-087) and
+// revokes both browser-side cookies (session + CSRF).
 // A CLI-token-authenticated caller (CLITokenContextKey) short-circuits
 // before any of that — it has no Gateway.Users row to look up.
 func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {

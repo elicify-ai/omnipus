@@ -661,6 +661,7 @@ type BrowserWSHandler struct {
 	inputTimingEnabled bool // read once at handler construction, never changed live
 	agentLoop          *agent.AgentLoop
 	allowedOrigin      string
+	signInHome         string // #1096: see WSHandler.signInHome
 	upgrader           websocket.Upgrader
 
 	// activeConns tracks in-flight ServeHTTP goroutines so Wait() can block
@@ -779,6 +780,8 @@ func newBrowserWSHandler(agentLoop *agent.AgentLoop, allowedOrigin string) *Brow
 		},
 		captures: newCaptureRegistry(),
 	}
+	// #1096: remember the home in force now (see newWSHandler).
+	h.signInHome = config.OmnipusHomeDir()
 
 	// --- ADR-085 wiring. Everything below was BUILT and never CONNECTED ---
 	//
@@ -865,7 +868,7 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// registry lock; an end in between refuses with 1008.
 	var signInSock *signInSocket
 	if signInID != "" {
-		hub := browserSignInsFor(h.agentLoop, "")
+		hub := browserSignInsFor(h.agentLoop, h.signInHome)
 		sock, registered := hub.registerSocket(browserWSPath, signInID)
 		if !registered {
 			refuseWSAuth("browser-ws", conn, r, h.agentLoop.GetConfig(), signInEndedRefusal, nil)
@@ -939,7 +942,7 @@ func (h *BrowserWSHandler) authenticateCredential(conn *websocket.Conn, r *http.
 	cfg := h.agentLoop.GetConfig()
 
 	var store *browsersession.Store
-	if hub := browserSignInsFor(h.agentLoop, ""); hub != nil {
+	if hub := browserSignInsFor(h.agentLoop, h.signInHome); hub != nil {
 		store = hub.store
 	}
 	if user, entry, err := middleware.ResolveBrowserSignIn(r, store, cfg.Gateway.Users); err == nil && user != nil {

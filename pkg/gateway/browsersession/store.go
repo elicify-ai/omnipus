@@ -307,11 +307,21 @@ func (s *Store) VerifyCandidate(cookie string) (e *Entry, compared bool) {
 	return e, true
 }
 
-// IsLive reports whether id is in the published set and not expired. Socket
-// registration and preview mints call it again under their own lock (FR-095).
-func (s *Store) IsLive(id string) bool {
-	s.ensureLoaded()
-	e := s.lookup(id)
+// IsLivePublished reports whether id is live in the set published so far,
+// with one atomic read: no file load and no lock, so a grant store or the
+// socket registry may call it under its own lock (FR-095, C-1 item 6).
+// Before the first load has published, the set is empty and every id is
+// not live (deny-by-default).
+// A nil store or a nil published pointer also answers false.
+func (s *Store) IsLivePublished(id string) bool {
+	if s == nil {
+		return false
+	}
+	m := s.snap.Load()
+	if m == nil {
+		return false
+	}
+	e := (*m)[id]
 	return e != nil && !e.ExpiredAt(s.now())
 }
 

@@ -1,6 +1,10 @@
 package gateway
 
 import (
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -21,6 +25,7 @@ import (
 type browserSignIns struct {
 	store *browsersession.Store
 	al    *agent.AgentLoop
+	home  string
 
 	revokeMu sync.Mutex
 	revokers []func(key string)
@@ -76,7 +81,7 @@ func browserSignInsFor(al *agent.AgentLoop, home string) *browserSignIns {
 	if home == "" {
 		home = config.OmnipusHomeDir()
 	}
-	h := &browserSignIns{al: al, sockets: map[string]map[*signInSocket]struct{}{}}
+	h := &browserSignIns{al: al, home: home, sockets: map[string]map[*signInSocket]struct{}{}}
 	h.store = browsersession.New(home, browsersession.Hooks{
 		OnEnded:    h.onEnded,
 		OnSaved:    h.onSaved,
@@ -108,12 +113,45 @@ func (a *restAPI) signIns() *browserSignIns {
 	return browserSignInsFor(a.agentLoop, a.homePath)
 }
 
+// userExists reports whether user is an account in config.json (spec C-1
+// Storage, "A removed user"): the live config first, then config.json on
+// disk, so an account the live config has not reloaded yet is not pruned.
 func (h *browserSignIns) userExists(user string) bool {
 	cfg := h.al.GetConfig()
 	if cfg == nil {
 		return true
 	}
 	for _, u := range cfg.Gateway.Users {
+		if u.Username == user {
+			return true
+		}
+	}
+	return userInConfigFile(filepath.Join(h.home, "config.json"), user)
+}
+
+// userInConfigFile reports whether config.json at path lists user. An
+// unreadable or unparsable file keeps the entry (true): pruning is only for
+// an account that config.json is known not to hold.
+func userInConfigFile(path, user string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		slog.Warn("browser sign-ins: config.json unreadable for the account check; entry kept",
+			"path", path, "error", err)
+		return true
+	}
+	var doc struct {
+		Gateway struct {
+			Users []struct {
+				Username string `json:"username"`
+			} `json:"users"`
+		} `json:"gateway"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		slog.Warn("browser sign-ins: config.json unparsable for the account check; entry kept",
+			"path", path, "error", err)
+		return true
+	}
+	for _, u := range doc.Gateway.Users {
 		if u.Username == user {
 			return true
 		}
@@ -129,7 +167,10 @@ func (h *browserSignIns) addRevoker(fn func(key string)) {
 }
 
 // browserGrantKey is the preview-grant key of a sign-in (FR-092).
-func browserGrantKey(id string) string { return "browser:" + id }
+func browserGrantKey(id string) string { return browserGrantKeyPrefix + id }
+
+// browserGrantKeyPrefix starts every browser sign-in grant key.
+const browserGrantKeyPrefix = "browser:"
 
 // onEnded runs right after ids stop being accepted: revoke the grants in
 // all three stores, then put a terminal request to each socket (C-1 item 1).
@@ -180,13 +221,17 @@ func (h *browserSignIns) onCreated(user, id string) {
 
 // registerSocket admits a socket of sign-in id after authentication: the
 // test barrier point, then a second check of the published set under the
-// socket registry's own lock (FR-095). false means the id ended meanwhile.
+// socket registry's own lock (FR-095). The check is one atomic read of the
+// published set: no file load and no session registry lock under sockMu
+// (lock order: registry, then socket registry). A store that has not
+// published its first load refuses the socket (deny-by-default, Hard
+// Constraint 6). false means the id ended meanwhile or is not published.
 func (h *browserSignIns) registerSocket(path, id string) (*signInSocket, bool) {
 	socketRegistrationBarrier(path)
 	s := newSignInSocket()
 	h.sockMu.Lock()
 	defer h.sockMu.Unlock()
-	if !h.store.IsLive(id) {
+	if !h.store.IsLivePublished(id) {
 		return nil, false
 	}
 	set := h.sockets[id]

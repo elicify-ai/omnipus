@@ -1713,7 +1713,7 @@ func (stg *setupAndStartServicesState) prepareListener() (*services, bool, error
 	// run only on the main branch. PlantedCookieGuard sits OUTSIDE the CSRF
 	// gate so a planted-cookie hit writes its own typed 403 envelope instead
 	// of CSRF's generic one (DS-5), and its context marker makes
-	// ResolveUserFromCookie fail closed on the GET branch (401, not a
+	// ResolveBrowserSignIn fail closed on the GET branch (401, not a
 	// half-authenticated request).
 	if stg.err = stg.runningServices.ChannelManager.WrapHTTPHandler(stg.api.plantedCookieGuard()); stg.err != nil {
 		return nil, true, fmt.Errorf("wrapping HTTP handler with planted-cookie guard: %w", stg.err)
