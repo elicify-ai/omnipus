@@ -26,7 +26,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { LOGOUT_REASON_MESSAGE, forceLogout, consumeLogoutReason } from './authLogout'
 import { BrowserLiveWsConnection } from './browserLiveWs'
-import { captureLoginReturn, consumeLoginReturn, safeAppPath } from '@/routes/-loginReturn'
+import { consumeLoginReturn, safeAppPath } from '@/routes/-loginReturn'
 
 // ── Mock WebSocket (the browserLiveWs.test.ts pattern, local to this file) ──
 
@@ -40,7 +40,10 @@ let lastWsInstance: {
   readyState: number
 }
 
-const MockWebSocket = vi.fn(function () {
+// The uncast constructor keeps the vi.fn type (for .mock.calls assertions);
+// MockWebSocket is the WebSocket-shaped handle the connection under test
+// receives through the global stub.
+const wsCtor = vi.fn(function () {
   const instance = {
     onopen: null as (() => void) | null,
     onmessage: null as ((ev: { data: string }) => void) | null,
@@ -52,7 +55,8 @@ const MockWebSocket = vi.fn(function () {
   }
   lastWsInstance = instance
   return instance
-}) as unknown as typeof WebSocket & { OPEN: number; CLOSED: number }
+})
+const MockWebSocket = wsCtor as unknown as typeof WebSocket & { OPEN: number; CLOSED: number }
 
 MockWebSocket.OPEN = 1
 MockWebSocket.CLOSED = 3
@@ -161,11 +165,11 @@ describe('FR-084 — the live-browser socket client sends 1008 to forceLogout', 
 
   it('a 1006 close keeps the bounded reconnect and never signs out', () => {
     const { callbacks } = connect()
-    const socketsBefore = MockWebSocket.mock.calls.length
+    const socketsBefore = wsCtor.mock.calls.length
     lastWsInstance.onclose?.({ code: 1006, reason: '' })
     expect(window.location.hash).not.toBe('#/login')
     expect(callbacks.onError).not.toHaveBeenCalledWith(expect.stringContaining('Authentication failed'))
     vi.advanceTimersByTime(30_000)
-    expect(MockWebSocket.mock.calls.length).toBeGreaterThan(socketsBefore)
+    expect(wsCtor.mock.calls.length).toBeGreaterThan(socketsBefore)
   })
 })

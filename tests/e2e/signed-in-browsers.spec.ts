@@ -28,7 +28,7 @@
  * close (FR-084) and the "no error page in between" rule.
  */
 
-import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
+import { expect, request as playwrightRequest, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test'
 import { test } from './fixtures/console-errors'
 import { loginAs } from './fixtures/login'
 
@@ -39,8 +39,11 @@ const LIST_PATH = '/api/v1/auth/browser-sessions'
 const OTHERS_PATH = '/api/v1/auth/browser-sessions/sign-out-others'
 
 /** One scripted sign-in: its own request context (its own cookie jar). */
-async function scriptedSignIn(request: APIRequestContext, username: string, password: string) {
-  const jar = await request.newContext()
+async function scriptedSignIn(username: string, password: string) {
+  // The module-level request factory mints an isolated APIRequestContext per
+  // call (each jar its own cookies); the `request` fixture is one shared jar
+  // for the whole test and cannot mint new ones.
+  const jar = await playwrightRequest.newContext()
   const res = await jar.post('/api/v1/auth/login', {
     data: { username, password },
   })
@@ -92,7 +95,7 @@ async function confirmDialog(page: Page, buttonName: string) {
 // ── G-19 ─────────────────────────────────────────────────────────────────────
 
 test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () => {
-  test('A signs out; B stays; a REST driver and a browser keep each other signed in', async ({ browser, request }) => {
+  test('A signs out; B stays; a REST driver and a browser keep each other signed in', async ({ browser }) => {
     // Two separate browser profiles (contexts), one shared account.
     const ctxA = await browser.newContext()
     const ctxB = await browser.newContext()
@@ -118,14 +121,14 @@ test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () =
     await expectSignedIn(pageB.request, bCookie, 'B must stay signed in (Q2 A: Sign out ends this browser only)')
 
     // The #1595 setup: a REST driver signs in and keeps its cookie jar…
-    const driver = await scriptedSignIn(request, 'admin', 'admin123')
+    const driver = await scriptedSignIn('admin', 'admin123')
     await expectSignedIn(driver.jar, driver.cookieValue, '#1595: the driver is signed in')
     // …a browser signs in…
     const ctxC = await browser.newContext()
     const pageC = await ctxC.newPage()
     await loginAs(pageC, 'admin', 'admin123')
     // …and the driver signs in again: after each step both answer 200.
-    const driver2 = await scriptedSignIn(request, 'admin', 'admin123')
+    const driver2 = await scriptedSignIn('admin', 'admin123')
     await expectSignedIn(driver2.jar, driver2.cookieValue, '#1595: the re-signed-in driver works')
     await expectSignedIn(pageC.request, await cookieValueOf(ctxC), '#1595: the browser still works')
 
@@ -138,7 +141,7 @@ test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () =
 // ── G-20 ─────────────────────────────────────────────────────────────────────
 
 test.describe('G-20 — the cap and eviction (scripted jars)', () => {
-  test('11 jars: the one used longest ago is signed out, the other 10 remain', async ({ browser, request }) => {
+  test('11 jars: the one used longest ago is signed out, the other 10 remain', async ({ browser }) => {
     // Setup: end every other session so this row's board is exact. (This is
     // the bulk sign-out the row needs; the shard note at the top covers why
     // the file must run on its own gateway instance.)
@@ -152,7 +155,7 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
     // J1..J9 take the board to exactly 10 sessions (base browser + 9 jars).
     const jars: Array<{ jar: APIRequestContext; cookieValue: string }> = []
     for (let i = 0; i < 9; i++) {
-      jars.push(await scriptedSignIn(request, 'admin', 'admin123'))
+      jars.push(await scriptedSignIn('admin', 'admin123'))
     }
     // Use J1, J2, J4..J9 once each in that order — J3 is never used — and
     // then use the base browser once more (it stays the most recently used,
@@ -167,7 +170,7 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
     expect(baseBody.max_sessions).toBe(10)
 
     // The 11th sign-in ends the one used longest ago: J3.
-    const j10 = await scriptedSignIn(request, 'admin', 'admin123')
+    const j10 = await scriptedSignIn('admin', 'admin123')
     await expectSignedOut(jars[2].jar, jars[2].cookieValue, 'D-5: J3 (used longest ago) is signed out')
     for (const [i, j] of jars.entries()) {
       if (i === 2) continue
@@ -179,7 +182,7 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
     await ctx.close()
   })
 
-  test('#598 fixture rule: the shared sign-in survives 10 further sign-ins, the cap stays 10', async ({ browser, request }) => {
+  test('#598 fixture rule: the shared sign-in survives 10 further sign-ins, the cap stays 10', async ({ browser }) => {
     const ctx = await browser.newContext()
     const page = await ctx.newPage()
     await loginAs(page, 'admin', 'admin123')
@@ -187,7 +190,7 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
     // Ten further scripted sign-ins in the same run, each followed by a use
     // of the shared sign-in — it is never the one used longest ago.
     for (let i = 0; i < 10; i++) {
-      await scriptedSignIn(request, 'admin', 'admin123')
+      await scriptedSignIn('admin', 'admin123')
       const use = await page.request.get(LIST_PATH)
       expect(use.status(), `the shared sign-in still works after ${i + 1} further sign-ins`).toBe(200)
       await use.dispose()
@@ -313,14 +316,14 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
 // ── G-24 ─────────────────────────────────────────────────────────────────────
 
 test.describe('G-24 — a password change ends every browser and every app token', () => {
-  test('local mode: two browsers and a script are all signed out after A changes the password', async ({ browser, request }) => {
+  test('local mode: two browsers and a script are all signed out after A changes the password', async ({ browser }) => {
     const ctxA = await browser.newContext()
     const ctxB = await browser.newContext()
     const pageA = await ctxA.newPage()
     await loginAs(pageA, 'admin', 'admin123')
     const pageB = await ctxB.newPage()
     await loginAs(pageB, 'admin', 'admin123')
-    const script = await scriptedSignIn(request, 'admin', 'admin123')
+    const script = await scriptedSignIn('admin', 'admin123')
 
     // Change the password on A (Settings → Gateway, local mode's change
     // password control).

@@ -89,7 +89,18 @@ vi.mock('@/lib/api', async (importOriginal) => {
 type Reply = { status: number; body?: unknown } | { fail: 'network' } | { hang: true }
 let logoutReply: Reply = { status: 204 }
 /** Releases a hanging logout with the given reply (the row-6 ordering). */
-let releaseLogout: ((reply: Reply) => void) | null = null
+let releaseLogout: ((reply: Exclude<Reply, { hang: true }>) => void) | null = null
+
+/** Builds the stub's Response; 204/205/304 are null-body statuses — the
+ * Response constructor throws on a body for them, which the client would
+ * read as a network failure instead of the scripted answer. */
+function replyResponse(status: number, body: unknown): Response {
+  if (status === 204 || status === 205 || status === 304) return new Response(null, { status })
+  return new Response(JSON.stringify(body ?? {}), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
 
 async function stubbedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input)
@@ -97,27 +108,17 @@ async function stubbedFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   if (method === 'POST' && url.includes('/api/v1/auth/logout')) {
     if ('fail' in logoutReply) throw new TypeError('Failed to fetch')
     if ('hang' in logoutReply) {
-      const signal: AbortSignal | undefined = init?.signal
+      const signal = init?.signal
       return new Promise<Response>((resolve, reject) => {
         releaseLogout = (reply) => {
           if ('fail' in reply) reject(new TypeError('Failed to fetch'))
-          else {
-            resolve(
-              new Response(JSON.stringify(reply.body ?? {}), {
-                status: reply.status,
-                headers: { 'Content-Type': 'application/json' },
-              }),
-            )
-          }
+          else resolve(replyResponse(reply.status, reply.body))
         }
         if (signal?.aborted) reject(new DOMException('Aborted', 'AbortError'))
         else signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
       })
     }
-    return new Response(JSON.stringify(logoutReply.body ?? {}), {
-      status: logoutReply.status,
-      headers: { 'Content-Type': 'application/json' },
-    })
+    return replyResponse(logoutReply.status, logoutReply.body)
   }
   // Unmatched reads (the CSRF recovery's /state) succeed.
   return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -128,8 +129,17 @@ const ERROR_NOTICE =
 const NO_ANSWER_NOTICE =
   'No answer was received from the server, so this browser\'s sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in.'
 
+let originalCsrf: string | undefined
+
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(stubbedFetch))
+  // The client refuses a state-changing request without the CSRF cookie
+  // (http.ts::gateAndDispatch, csrf_missing). Without it every row here dies
+  // before fetch — and the no-answer rows would be green for the wrong
+  // reason. The cookie is set so the logout walks the real request path (the
+  // r51e test pattern).
+  originalCsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrf='))
+  document.cookie = 'csrf=laneC-manual-signout; Path=/'
   // jsdom does not implement matchMedia; the Sidebar's canPin initialiser
   // (Sidebar.tsx) calls it on mount. The standard shim; matches: false keeps
   // the viewport overlay-shaped (isOpen=true opens it).
@@ -173,9 +183,10 @@ afterEach(() => {
   vi.useRealTimers()
   rememberIdentityMode(undefined)
   window.sessionStorage.clear()
+  document.cookie = originalCsrf ? `${originalCsrf}; Path=/` : 'csrf=; Max-Age=0; Path=/'
 })
 
-async function openSettingsAndSignOut() {
+async function openSettingsAndSignOut(fakeTimersBeforeClick = false) {
   // The Sidebar's account menu must be open for its Sign out item to exist
   // (Sidebar.test.tsx::openUserMenu is the repo's established way in).
   useSidebarStore.setState({ isOpen: true, isPinned: false })
@@ -208,6 +219,12 @@ async function openSettingsAndSignOut() {
   // The Sidebar's Sign out control: a Radix DropdownMenuItem renders with
   // role menuitem (the account menu is open at this point).
   const button = await screen.findByRole('menuitem', { name: 'Sign out' }, { timeout: 8000 })
+  if (fakeTimersBeforeClick) {
+    // FR-106: the 15-second abort timer is armed by the request itself, so
+    // the fake timers must run BEFORE the click that starts it;
+    // shouldAdvanceTime keeps the findBy* waits live.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  }
   fireEvent.click(button)
 }
 
@@ -240,12 +257,21 @@ describe('FR-105 — the manual Sign out result decides the notice on the sign-i
 
   it('no answer within 15 seconds (FR-106): the no-answer notice, never a claim either way', async () => {
     logoutReply = { hang: true }
-    await openSettingsAndSignOut()
+    // FR-106: the fake timers must run before the request starts (the
+    // fakeTimersBeforeClick flag above), so the 15-second abort actually
+    // fires on the advance below.
+    await openSettingsAndSignOut(true)
     // FR-106: the manual logout ends on the client within 15 s — the pending
     // wait is cut, the outcome is "no answer" and the sign-in screen says so.
-    vi.useFakeTimers()
     await vi.advanceTimersByTimeAsync(15_000)
-    expect(screen.getByText(NO_ANSWER_NOTICE)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText(NO_ANSWER_NOTICE)).toBeInTheDocument())
+  })
+
+  it('a 401 answer to the manual logout: the error notice, never forceLogout\'s notice (FR-105 "another error answer"; the manual result decides)', async () => {
+    logoutReply = { status: 401, body: { error: 'session expired' } }
+    await openSettingsAndSignOut()
+    expect(await screen.findByText(ERROR_NOTICE, {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.queryByText('You were signed out of this browser. Sign in to continue.')).not.toBeInTheDocument()
   })
 
   it('a 1008 close while the manual sign-out waits does not start forceLogout\'s notice — the manual result decides', async () => {

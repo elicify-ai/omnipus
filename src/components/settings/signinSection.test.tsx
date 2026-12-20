@@ -30,6 +30,19 @@
  * section (FR-103). The `as SettingsSectionId` cast below IS that RED
  * state, spelled out; at GREEN the union gains 'signin' and the cast is a
  * no-op.
+ *
+ * 2026-12-20 reconciliation against the build (epic #1096 lane C): fixtures
+ * carry `signed_in_at` (the contract's required field,
+ * contracts/components/schemas/BrowserSession.yaml line 10 — the pack's
+ * `issued_at` was a defect); the End rows click their ConfirmDialog confirm
+ * (FR-074) so the request really starts; the mock server mutates its list on
+ * the answers the spec's outcome table pairs with a row result, and network
+ * failures leave the rows (the server never processed the request); the
+ * shared loader waits the first row's label; a CSRF cookie is set so every
+ * state-changing row walks the real http.ts request path; the type errors
+ * are fixed. TWO rows are RED BY ORDER (CA rulings 00:33Z/00:34Z) until the
+ * frontend build lands their behaviour: R2 (the 401 route) and R4 (the S5a
+ * announcements) — every other row must pass on the build.
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
@@ -37,6 +50,35 @@ import { render, screen, fireEvent, within, cleanup, waitFor } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SettingsSectionBody } from '@/components/settings/SettingsSectionBody'
 import type { SettingsSectionId } from '@/components/settings/settingsSections'
+import { ApiError } from '@/lib/api-error'
+
+// FR-097 (code map): a 401 rides queryClient.ts::handleAuthError's fresh
+// validity recheck BEFORE any forced sign-out. The recheck's request
+// (`validateToken`) is controlled per row, in the authRecheck.test.ts style:
+// 'ok' is the default, row 12 answers 'unauthorized', and R2 holds the
+// recheck open ('deferred') to prove no forceLogout runs directly.
+const recheck = vi.hoisted(() => ({
+  kind: 'ok' as 'ok' | 'unauthorized' | 'deferred',
+  release: undefined as (() => void) | undefined,
+  validateToken: vi.fn(),
+}))
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  recheck.validateToken.mockImplementation(async () => {
+    switch (recheck.kind) {
+      case 'ok':
+        return { username: 'recheck-tester' }
+      case 'unauthorized':
+        throw new ApiError(401, 'invalid session')
+      case 'deferred':
+        return new Promise<never>((_resolve, reject) => {
+          recheck.release = () => reject(new ApiError(401, 'invalid session'))
+        })
+    }
+  })
+  return { ...actual, validateToken: recheck.validateToken }
+})
 
 // ── Fixtures (C-1 BrowserSessionList shape; labels from D-16) ────────────────
 
@@ -48,7 +90,7 @@ interface FakeSession {
   label: string
   device_kind: string
   current: boolean
-  issued_at: string
+  signed_in_at: string
   expires_at: string
   last_used_at?: string
 }
@@ -58,7 +100,7 @@ const chrome = (): FakeSession => ({
   label: 'Chrome on macOS',
   device_kind: 'desktop',
   current: true,
-  issued_at: iso(-1 * HOUR),
+  signed_in_at: iso(-1 * HOUR),
   expires_at: iso(23 * HOUR),
   last_used_at: iso(-2_000),
 })
@@ -67,7 +109,7 @@ const safari = (): FakeSession => ({
   label: 'Safari on iPadOS',
   device_kind: 'tablet',
   current: false,
-  issued_at: iso(-2 * HOUR),
+  signed_in_at: iso(-2 * HOUR),
   expires_at: iso(22 * HOUR),
   last_used_at: iso(-2 * HOUR),
 })
@@ -76,7 +118,7 @@ const firefox = (): FakeSession => ({
   label: 'Firefox on Linux',
   device_kind: 'desktop',
   current: false,
-  issued_at: iso(-5 * HOUR),
+  signed_in_at: iso(-5 * HOUR),
   expires_at: iso(19 * HOUR),
   last_used_at: iso(-5 * HOUR),
 })
@@ -99,6 +141,10 @@ interface Route {
 let routes: Route[] = []
 
 function jsonResponse(status: number, body: unknown): Response {
+  // 204/205/304 are null-body statuses: the Response constructor throws on a
+  // body for them, and the client would read that throw as a network failure
+  // instead of the scripted answer.
+  if (status === 204 || status === 205 || status === 304) return new Response(null, { status })
   return new Response(JSON.stringify(body ?? {}), {
     status,
     headers: { 'Content-Type': 'application/json' },
@@ -114,7 +160,7 @@ async function mockedFetch(input: RequestInfo | URL, init?: RequestInit): Promis
       if ('fail' in reply) throw new TypeError('Failed to fetch')
       if ('hang' in reply) {
         // FR-106: the request never answers; only an abort ends it.
-        const signal: AbortSignal | undefined = init?.signal
+        const signal = init?.signal
         return new Promise<Response>((_resolve, reject) => {
           if (signal?.aborted) reject(new DOMException('Aborted', 'AbortError'))
           else signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
@@ -161,12 +207,26 @@ async function openLoadedSection(rows: FakeSession[] = [chrome(), safari(), fire
   renderSection()
   // The section body is the RED surface: on release nothing renders, so the
   // first lookup names the missing section (FR-103) instead of an oracle.
-  await screen.findByText('Chrome on macOS', {}, { timeout: 5000 })
-  await screen.findByText('Safari on iPadOS')
+  // The wait keys on the FIRST row's label (current first), so lists without
+  // Safari load too.
+  await screen.findByText(rows[0].label, {}, { timeout: 5000 })
 }
 
+/** The fetch stub's handle, for request-count assertions. */
+let fetchMock: ReturnType<typeof vi.fn>
+let originalCsrf: string | undefined
+
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(mockedFetch))
+  fetchMock = vi.fn(mockedFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  // The client refuses a state-changing request without the CSRF cookie
+  // (http.ts::gateAndDispatch, csrf_missing). The cookie is set so every
+  // row walks the real request path (the r51e test pattern).
+  originalCsrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('csrf='))
+  document.cookie = 'csrf=laneC-signin-section; Path=/'
+  recheck.kind = 'ok'
+  recheck.release = undefined
+  recheck.validateToken.mockClear()
 })
 
 afterEach(() => {
@@ -174,6 +234,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   routes = []
+  document.cookie = originalCsrf ? `${originalCsrf}; Path=/` : 'csrf=; Max-Age=0; Path=/'
 })
 
 // ── S2 anatomy ───────────────────────────────────────────────────────────────
@@ -252,14 +313,28 @@ describe('S2 loaded — row anatomy and the limit line', () => {
 describe('FR-074 — the confirmations say browser and sign-in', () => {
   it("End confirm: title \"End this browser's sign-in?\", button \"End sign-in\"; Cancel ends nothing", async () => {
     await openLoadedSection()
-    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    // No endRoute on purpose: any DELETE would hit the harness's unmatched
+    // fallback — the count below proves Cancel ends nothing (FR-074).
+    const deleteCalls = () =>
+      (fetchMock.mock.calls as Array<[RequestInfo | URL, RequestInit | undefined]>).filter(
+        ([url, init]) =>
+          String(url).includes('/api/v1/auth/browser-sessions/') &&
+          (init?.method ?? 'GET').toUpperCase() === 'DELETE',
+      ).length
+    const opener = screen.getByRole('button', { name: 'End Safari on iPadOS' })
+    // jsdom does not move focus on a synthesized click; a real click leaves
+    // the opener focused. Focus it first, or the dialog's focus return has
+    // nothing to return to (it restores the previously focused element).
+    opener.focus()
+    fireEvent.click(opener)
     expect(await screen.findByText("End this browser's sign-in?")).toBeInTheDocument()
-    const confirm = screen.getByRole('button', { name: 'End sign-in' })
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
-    fireEvent.click(confirm)
-    // Row 1's outcome follows in its own test; here Cancel keeps the row.
+    expect(screen.getByRole('button', { name: 'End sign-in' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByText("End this browser's sign-in?")).not.toBeInTheDocument())
     expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
+    expect(deleteCalls(), 'FR-074: Cancel sends no DELETE').toBe(0)
+    // A closed confirmation returns focus to the button that opened it.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'End Safari on iPadOS' })).toHaveFocus())
   })
 
   it('bulk confirm: "Sign out other browsers?", body names staying signed in, button "Sign out other browsers"', async () => {
@@ -285,30 +360,54 @@ describe('FR-074 — the confirmations say browser and sign-in', () => {
     renderSection()
     await screen.findByText('Safari on iPadOS')
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
-    const bulk = screen.getByRole('button', { name: 'Sign out other browsers…' })
-    const firefoxEnd = screen.getByRole('button', { name: 'End Firefox on Linux' })
+    // The request starts only when the confirmation is confirmed (FR-074).
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    // S4: the confirmation's button shows its pending state and the other End
+    // and bulk buttons are disabled. The open dialog hides the background
+    // buttons from the accessibility tree (aria-hidden), so hidden: true is
+    // required to reach them.
+    expect(await screen.findByRole('button', { name: 'Ending…' })).toBeDisabled()
+    const bulk = screen.getByRole('button', { name: 'Sign out other browsers…', hidden: true })
+    const firefoxEnd = screen.getByRole('button', { name: 'End Firefox on Linux', hidden: true })
     expect(bulk).toBeDisabled()
     expect(firefoxEnd).toBeDisabled()
     release?.()
-    await waitFor(() => expect(bulk).not.toBeDisabled())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Sign out other browsers…', hidden: true })).not.toBeDisabled(),
+    )
   })
 })
 
 // ── D-17 outcomes ────────────────────────────────────────────────────────────
 
-/** Asserts the exact text is rendered inside a polite live region. */
-function expectLiveRegion(text: string) {
-  const node = screen.getByText(text)
-  expect(node.closest('[aria-live="polite"]'), `${text} must be announced in a polite live region`).not.toBeNull()
+/** Asserts the exact text is rendered inside the section's polite live region. */
+async function expectLiveRegion(text: string) {
+  // The announcement lands one tick after the reload finishes (the section's
+  // announce clears and then sets the region's text), so wait for it.
+  const node = await screen.findByText(text)
+  // The spec names the polite live region role="status" (which implies
+  // aria-live="polite"); either spelling is the region it describes.
+  expect(
+    node.closest('[role="status"], [aria-live="polite"]'),
+    `${text} must be announced in the section's polite live region`,
+  ).not.toBeNull()
 }
 
 describe('D-17 — End outcomes', () => {
   it('row 1: End → 204 announces "Safari on iPadOS is signed out."; the list reloads without Safari', async () => {
     await openLoadedSection()
-    routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 204 }))]
+    routes = [
+      listRoute(),
+      // The server removed the session: the reload serves the list without it.
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 204 }
+      }),
+    ]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
-    expectLiveRegion('Safari on iPadOS is signed out.')
+    await expectLiveRegion('Safari on iPadOS is signed out.')
     expect(screen.getByText('Firefox on Linux')).toBeInTheDocument()
     // Focus follows the row that now sits where the removed row was.
     expect(screen.getByRole('button', { name: 'End Firefox on Linux' })).toHaveFocus()
@@ -318,20 +417,35 @@ describe('D-17 — End outcomes', () => {
     await openLoadedSection()
     routes = [
       listRoute(),
-      endRoute('bbbbbbbbbbbbbbbb', () => ({
-        status: 404,
-        body: { error: 'no signed-in browser with this id', code: 'browser_session_not_found' },
-      })),
+      // Already gone server-side: the reload serves the list without it.
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return {
+          status: 404,
+          body: { error: 'no signed-in browser with this id', code: 'browser_session_not_found' },
+        }
+      }),
     ]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     expect(await screen.findByText('That browser was already signed out.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
   })
 
   it('row 3: End → the uncoded save-failed 500 announces the error-answer text and reloads', async () => {
     await openLoadedSection()
-    routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 500, body: { error: 'Signed out, but the change could not be saved' } }))]
+    routes = [
+      listRoute(),
+      // The uncoded save-failed answer means the sign-out happened but the
+      // save did not persist it: the session is ended (not listed), the file
+      // still holds it (D-7 row 12 in the Go pack).
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 500, body: { error: 'Signed out, but the change could not be saved' } }
+      }),
+    ]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     expect(
       await screen.findByText('Ending Safari on iPadOS answered with an error. The list below shows the current state.'),
     ).toBeInTheDocument()
@@ -342,52 +456,67 @@ describe('D-17 — End outcomes', () => {
     await openLoadedSection()
     routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 500, body: { error: 'disk on fire' } }))]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     expect(
       await screen.findByText('Ending Safari on iPadOS answered with an error. The list below shows the current state.'),
     ).toBeInTheDocument()
+    // "Whatever the reload shows": the server did not end the session, so the
+    // row stays.
+    expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
   })
 
   it('row 5: End → network failure announces the no-answer text and refreshes the list', async () => {
     await openLoadedSection()
     routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ fail: 'network' }))]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     expect(
       await screen.findByText('No answer was received for ending Safari on iPadOS. The list below has been refreshed.'),
     ).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
+    // The request never reached the server, so the refreshed list keeps the
+    // rows ("whatever the reload shows" — rows kept).
+    expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
+    expect(screen.getByText('Firefox on Linux')).toBeInTheDocument()
   })
 
   it('row 5a: no answer within 15 s counts as no answer (FR-106), same text as row 5', async () => {
-    vi.useFakeTimers()
+    // FR-106: the 15-second abort timer is armed by the request itself, so
+    // the fake timers must run BEFORE the request starts;
+    // shouldAdvanceTime keeps the findBy* waits live.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     await openLoadedSection()
     routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ hang: true }))]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     // FR-106: one AbortSignal with a 15-second limit; the pending state ends
     // at the limit and the outcome is "no answer" — never "ended".
     await vi.advanceTimersByTimeAsync(15_000)
     expect(
-      await screen.findByText('No answer was received for ending Safari on iPadOS. The list below has been refreshed.'),
-      {},
-      { timeout: 5000 },
+      await screen.findByText(
+        'No answer was received for ending Safari on iPadOS. The list below has been refreshed.',
+        {},
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByText('Safari on iPadOS is signed out.')).not.toBeInTheDocument()
+    // The request never reached the server: the refreshed list keeps the row.
+    expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
   })
 
   it('row 5b: End → network failure and the reload fails too keeps the rows and says the list may be out of date', async () => {
     await openLoadedSection()
-    let reloads = 0
+    // These routes are installed AFTER the initial load succeeded, so the
+    // reload is this GET route's FIRST call — it must fail from that call on.
     routes = [
       {
         method: 'GET',
         path: '/api/v1/auth/browser-sessions',
-        reply: () => {
-          reloads++
-          return reloads === 1 ? { status: 200, body: { sessions: currentList, max_sessions: 10 } } : { fail: 'network' }
-        },
+        reply: () => ({ fail: 'network' }),
       },
       endRoute('bbbbbbbbbbbbbbbb', () => ({ fail: 'network' })),
     ]
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     expect(
       await screen.findByText(
         'No answer was received for ending Safari on iPadOS, and the list could not be refreshed. It may be out of date.',
@@ -395,13 +524,23 @@ describe('D-17 — End outcomes', () => {
     ).toBeInTheDocument()
     // Rows kept: S5a warns, it does not empty the section.
     expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
+    expect(
+      screen.getByText('The list could not be refreshed: no answer was received from the server. It may be out of date.'),
+    ).toBeInTheDocument()
   })
 })
 
 describe('D-17 — Sign out other browsers outcomes', () => {
   it('row 6: {ended: 2} announces "2 other browsers are signed out."; only Chrome remains', async () => {
     await openLoadedSection()
-    routes = [listRoute(), bulkRoute(() => ({ status: 200, body: { ended: 2 } }))]
+    routes = [
+      listRoute(),
+      // Both other sessions were ended: the reload serves only the current row.
+      bulkRoute(() => {
+        currentList = currentList.filter((s) => s.current)
+        return { status: 200, body: { ended: 2 } }
+      }),
+    ]
     fireEvent.click(screen.getByRole('button', { name: 'Sign out other browsers…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers' }))
     expect(await screen.findByText('2 other browsers are signed out.')).toBeInTheDocument()
@@ -414,7 +553,14 @@ describe('D-17 — Sign out other browsers outcomes', () => {
 
   it('row 7: {ended: 1} announces "1 other browser is signed out."', async () => {
     await openLoadedSection()
-    routes = [listRoute(), bulkRoute(() => ({ status: 200, body: { ended: 1 } }))]
+    routes = [
+      listRoute(),
+      // One session was ended: the reload serves the current row and the survivor.
+      bulkRoute(() => {
+        currentList = currentList.filter((s) => s.id !== 'cccccccccccccccc')
+        return { status: 200, body: { ended: 1 } }
+      }),
+    ]
     fireEvent.click(screen.getByRole('button', { name: 'Sign out other browsers…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers' }))
     expect(await screen.findByText('1 other browser is signed out.')).toBeInTheDocument()
@@ -430,7 +576,15 @@ describe('D-17 — Sign out other browsers outcomes', () => {
 
   it('row 9: bulk → the uncoded save-failed 500 announces the bulk error text and reloads (only Chrome)', async () => {
     await openLoadedSection()
-    routes = [listRoute(), bulkRoute(() => ({ status: 500, body: { error: 'Signed out, but the change could not be saved' } }))]
+    routes = [
+      listRoute(),
+      // The uncoded save-failed answer: every other session was ended (not
+      // listed any more) while the save did not persist it (D-7 row 12 shape).
+      bulkRoute(() => {
+        currentList = currentList.filter((s) => s.current)
+        return { status: 500, body: { error: 'Signed out, but the change could not be saved' } }
+      }),
+    ]
     fireEvent.click(screen.getByRole('button', { name: 'Sign out other browsers…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers' }))
     expect(
@@ -450,17 +604,112 @@ describe('D-17 — Sign out other browsers outcomes', () => {
     expect(
       await screen.findByText('No answer was received for signing out other browsers. The list below has been refreshed.'),
     ).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
+    // The request never reached the server: the rows remain.
+    expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
+    expect(screen.getByText('Firefox on Linux')).toBeInTheDocument()
   })
 
   it('row 12: a 401 on any action takes the app to the sign-in screen (FR-097)', async () => {
     await openLoadedSection()
+    // The fresh validity recheck confirms the 401 (FR-097; the route through
+    // handleAuthError is pinned by the R2 row below).
+    recheck.kind = 'unauthorized'
     routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 401 }))]
     window.location.hash = '#/workspaces/ws-1'
     fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
     await waitFor(
       () => expect(window.location.hash).toBe('#/login'),
       { timeout: 5000 },
     )
+  })
+})
+
+// ── CA additions 00:33Z/00:34Z — RED by order until the build lands them ─────
+
+describe('CA R2 — the 401 route: recheck first, never forceLogout directly (FR-097)', () => {
+  it('a 401 on the section\'s own request runs the fresh validity check first; only its verdict signs out', async () => {
+    await openLoadedSection()
+    recheck.kind = 'deferred' // hold the recheck open
+    routes = [listRoute(), endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 401 }))]
+    window.location.hash = '#/workspaces/ws-1'
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    // The 401 goes through handleAuthError's fresh validity check (code map,
+    // FR-097): the recheck's request must start BEFORE any forced sign-out.
+    await waitFor(() => expect(recheck.validateToken).toHaveBeenCalled(), { timeout: 5000 })
+    expect(window.location.hash, 'no direct forceLogout while the recheck runs').not.toBe('#/login')
+    // Only the 'unauthorized' verdict signs out.
+    recheck.release?.()
+    await waitFor(() => expect(window.location.hash).toBe('#/login'), { timeout: 5000 })
+  })
+})
+
+describe('CA R4 — the S5a stale warning announcements', () => {
+  it('announced once through the polite status region when no outcome line precedes it; role="note" after a no-answer outcome; no toast, no alert', async () => {
+    // Part 1 — a failed reload on its own (End → 204, refresh fails): the
+    // stale situation has no outcome line, so the S5a text is announced once
+    // through the section's polite status region (CA ruling 4; spec S5a,
+    // outcome-table refresh-failed rows, and the a11y announcement bullet).
+    await openLoadedSection()
+    // These routes are installed AFTER the initial load succeeded, so the
+    // reload is this GET route's FIRST call — it must fail from that call on.
+    routes = [
+      {
+        method: 'GET',
+        path: '/api/v1/auth/browser-sessions',
+        reply: () => ({ fail: 'network' }),
+      },
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 204 }
+      }),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    const stale1 = await screen.findAllByText(/The list could not be refreshed: .+ It may be out of date\./)
+    expect(stale1.length, 'the S5a warning shows').toBeGreaterThanOrEqual(1)
+    const announced1 = stale1.filter((node) => node.closest('[role="status"], [aria-live="polite"]'))
+    expect(
+      announced1,
+      'with no outcome line before it, the S5a text is announced once through the polite status region',
+    ).toHaveLength(1)
+    expect(document.querySelector('[role="alert"]'), 'no toast, no alert for S5a').toBeNull()
+
+    // Part 2 — after a no-answer outcome (End → network failure, refresh
+    // fails): the outcome line announces the situation once; the S5a warning
+    // is role="note" and is NOT announced a second time.
+    cleanup()
+    // The initial load succeeds; the reload (this GET route's later calls)
+    // fails — the route below fails from its FIRST call because it is
+    // installed before the render and the first load must succeed. Use a
+    // counted route here: load 1 succeeds, every later call fails.
+    let loads = 0
+    currentList = [chrome(), safari(), firefox()]
+    routes = [
+      {
+        method: 'GET',
+        path: '/api/v1/auth/browser-sessions',
+        reply: () => {
+          loads++
+          return loads === 1 ? { status: 200, body: { sessions: currentList, max_sessions: 10 } } : { fail: 'network' }
+        },
+      },
+      endRoute('bbbbbbbbbbbbbbbb', () => ({ fail: 'network' })),
+    ]
+    renderSection()
+    await screen.findByText('Safari on iPadOS', {}, { timeout: 5000 })
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await expectLiveRegion(
+      'No answer was received for ending Safari on iPadOS, and the list could not be refreshed. It may be out of date.',
+    )
+    const stale2 = screen.getAllByText(/The list could not be refreshed: .+ It may be out of date\./)
+    expect(stale2, 'exactly one S5a warning').toHaveLength(1)
+    expect(
+      stale2[0].closest('[role="status"], [aria-live="polite"]'),
+      'after a no-answer outcome the S5a warning is not announced a second time',
+    ).toBeNull()
+    expect(stale2[0].closest('[role="note"]'), 'the S5a warning is role="note"').not.toBeNull()
   })
 })
