@@ -30,6 +30,8 @@ import { isApiError, isPlantedCookieClearedError } from '@/lib/api-error'
 import type { QueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/queryClient'
 import { logError } from '@/lib/telemetry'
+import { beginManualSignOut, finishManualSignOut, type ManualSignOutResult } from '@/lib/authLogout'
+import { failureKind, withAnswerLimit } from '@/lib/answerLimit'
 import { useAuthStore } from '@/store/auth'
 
 let signInRunning = false
@@ -62,14 +64,25 @@ function isSignedOutAnswer(err: unknown): boolean {
  * clear this tab's account state and cached data even when the revoke failed
  * (the user is never stuck). A failed revoke is logged, not hidden. `client`
  * is the query cache the caller renders under (the app's one by default).
+ *
+ * signed-in-browsers-spec.md FR-105/FR-106: the wait for the server's answer
+ * ends after at most 15 seconds, and the result decides the notice on the
+ * sign-in screen: `null` for a success (no notice), `'error'` for any error
+ * answer, `'no_answer'` when no answer came. While it waits, forceLogout
+ * shows no notice of its own (beginManualSignOut).
  */
-export async function signOutHere(client: QueryClient = queryClient): Promise<void> {
+export async function signOutHere(client: QueryClient = queryClient): Promise<ManualSignOutResult | null> {
+  beginManualSignOut()
+  let result: ManualSignOutResult | null = null
   try {
-    await logout()
+    await withAnswerLimit((signal) => logout(signal))
   } catch (err) {
     logError({ event: 'logoutRevokeFailed', error: String(err) })
+    result = failureKind(err) === 'no_answer' ? 'no_answer' : 'error'
   }
+  finishManualSignOut(result)
   clearHere(client)
+  return result
 }
 
 function clearHere(client: QueryClient): void {

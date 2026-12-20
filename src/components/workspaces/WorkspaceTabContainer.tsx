@@ -15,6 +15,8 @@ import type { WorkspacePanelContext } from '@/components/panel-shell/types'
 import { ChatControls } from '@/components/chat/ChatControls'
 import { ChatHeaderSlot, roomIdOfPath } from '@/components/chat/ChatHeaderSlot'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { useCheckingSignIn } from '@/lib/signInCheck'
 import { Button } from '@/components/ui/button'
 import { SidebarShowButton } from '@/components/layout/SidebarShowButton'
 import { Card } from '@/components/ui/card'
@@ -242,8 +244,15 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
   const workspace =
     workspaces.find((w) => w.id === workspaceId) ??
     archivedWorkspaces.find((w) => w.id === workspaceId)
+  const checkingSignIn = useCheckingSignIn()
 
   if (workspaceId === 'inbox') return null
+
+  // signed-in-browsers-spec.md FR-097: an ended browser goes straight to the
+  // sign-in screen; while the forced sign-out runs or the validity check
+  // after a 401 is still open, the load failure shows as loading, not as
+  // "Failed to load workspace".
+  if (workspacesError && (checkingSignIn || isForceLoggingOut())) return <WorkspaceShellSkeleton />
 
   if (workspacesError) {
     return (

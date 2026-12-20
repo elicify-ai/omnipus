@@ -1,5 +1,11 @@
 const LOGIN_RETURN_KEY = 'omnipus_login_return'
 
+// signed-in-browsers-spec.md FR-104: the return place also lives in a
+// module-level slot, so it survives the hash redirect (no page load happens)
+// when session storage is unavailable. Only a page reloaded by hand without
+// storage loses it; the sign-in then returns to the home page.
+let memoryTarget: string | null = null
+
 function validatedAppPath(value: unknown): string | null {
   if (
     typeof value !== 'string' ||
@@ -27,10 +33,11 @@ function currentHashPath(): string | null {
 export function captureLoginReturn(path: unknown): void {
   const target = validatedAppPath(path)
   if (target === null || typeof window === 'undefined') return
+  memoryTarget = target
   try {
     window.sessionStorage.setItem(LOGIN_RETURN_KEY, target)
   } catch {
-    // Storage denial degrades to the current-hash fallback below.
+    // Storage denial degrades to the memory slot, then the current hash.
   }
 }
 
@@ -42,7 +49,9 @@ export function consumeLoginReturn(): string | null {
     stored = window.sessionStorage.getItem(LOGIN_RETURN_KEY)
     window.sessionStorage.removeItem(LOGIN_RETURN_KEY)
   } catch {
-    // The hash fallback still covers a login form mounted over the target.
+    // The memory slot and the hash fallback still cover it.
   }
-  return validatedAppPath(stored) ?? currentHashPath()
+  const remembered = memoryTarget
+  memoryTarget = null
+  return validatedAppPath(stored) ?? validatedAppPath(remembered) ?? currentHashPath()
 }

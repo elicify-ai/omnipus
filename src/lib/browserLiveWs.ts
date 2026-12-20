@@ -21,6 +21,7 @@
 // call, which references every REST schema and defeats tree-shaking
 // (bundle-budget incident, PR #860).
 import { WsFrame as WsFrameSchema } from '@/lib/api/generated/ws-schemas'
+import { forceLogout } from '@/lib/authLogout'
 import type {
   BrowserAttachFrame,
   BrowserInputOfferFrame,
@@ -309,6 +310,20 @@ interface BrowserInputOptions { // not-wire-format: attachment-local control cal
   beforeControl: () => Pick<BrowserInputFrame, 'input_epoch' | 'control_epoch'> | null
 }
 
+// signed-in-browsers-spec.md FR-084 (R2-MAJ-002): the server sends these
+// ErrorFrame messages right before closing with 1008 when this browser's
+// sign-in has ended or is refused (pkg/gateway/websocket.go wsAuthErr* and the
+// end-of-sign-in frame). Such a frame is held, not painted: a 1008 close that
+// follows drops it and goes to the sign-in screen; any other close, or no
+// close within AUTH_FRAME_HOLD_MS, shows it as before.
+const AUTH_REFUSAL_MESSAGES = new Set([
+  "This browser's sign-in has ended.",
+  'Your session expired — reload the page to reconnect.',
+  "You're not signed in — reload the page to sign in and reconnect.",
+  "Setup isn't complete yet — finish onboarding, then reload the page.",
+])
+const AUTH_FRAME_HOLD_MS = 2_000
+
 export class BrowserLiveWsConnection {
   private ws: WebSocket | null = null
   private readonly sessionId: string
@@ -317,6 +332,7 @@ export class BrowserLiveWsConnection {
   private intentionalClose = false
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private heldAuthError: { message: string; timer: ReturnType<typeof setTimeout> } | null = null
 
   constructor(sessionId: string, agentId: string, callbacks: BrowserLiveWsCallbacks, private readonly inputOptions?: BrowserInputOptions) {
     this.sessionId = sessionId
@@ -388,7 +404,11 @@ export class BrowserLiveWsConnection {
         // attach before requesting control`); route it through the same
         // translation BrowserLiveView uses for browser_status error frames
         // so both leak sites produce identical, human-readable copy.
-        this.callbacks.onError(translateBrowserErrorMessage(frame.message))
+        if (AUTH_REFUSAL_MESSAGES.has(frame.message)) {
+          this._holdAuthError(frame.message)
+        } else {
+          this.callbacks.onError(translateBrowserErrorMessage(frame.message))
+        }
       }
     }
 
@@ -403,13 +423,16 @@ export class BrowserLiveWsConnection {
       this.callbacks.onDisconnected?.()
       if (this.intentionalClose) return
 
-      // 1008 = policy violation / auth rejected by the gateway; reconnecting
-      // would just be rejected again (the cookie hasn't changed), so surface
-      // once and stop.
+      // 1008 = this browser's sign-in has ended or is refused; reconnecting
+      // would just be refused again. signed-in-browsers-spec.md FR-084: go
+      // to the sign-in screen like the chat socket (ws.ts), with no error
+      // message on the way out — the error frame before it is dropped.
       if (event.code === 1008) {
-        this.callbacks.onError('Authentication failed for the live browser view. Reload and try again.')
+        this._dropHeldAuthError()
+        forceLogout()
         return
       }
+      this._flushHeldAuthError()
 
       if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
         this.callbacks.onError(
@@ -425,6 +448,24 @@ export class BrowserLiveWsConnection {
       this.reconnectAttempts++
       this.reconnectTimer = setTimeout(() => this._createSocket(), delay)
     }
+  }
+
+  private _holdAuthError(message: string): void {
+    this._flushHeldAuthError()
+    const timer = setTimeout(() => this._flushHeldAuthError(), AUTH_FRAME_HOLD_MS)
+    this.heldAuthError = { message, timer }
+  }
+
+  private _dropHeldAuthError(): void {
+    if (this.heldAuthError) clearTimeout(this.heldAuthError.timer)
+    this.heldAuthError = null
+  }
+
+  private _flushHeldAuthError(): void {
+    const held = this.heldAuthError
+    if (!held) return
+    this._dropHeldAuthError()
+    this.callbacks.onError(held.message)
   }
 
   private _rawSend(frame: unknown): boolean {
@@ -562,6 +603,7 @@ export class BrowserLiveWsConnection {
   /** Closes the socket and cancels any pending reconnect. Call detach() first if the viewer is going away cleanly. */
   close(): void {
     this.intentionalClose = true
+    this._dropHeldAuthError()
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null

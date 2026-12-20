@@ -83,6 +83,8 @@ import { ToolIterationLimitField } from './ToolIterationLimitField'
 import { useGlobalToolIterationLimit } from '@/hooks/useGlobalToolIterationLimit'
 import { useToolIterationLimitRefusal } from './useToolIterationLimitRefusal'
 import { QuickExportButton } from '@/components/export-import/QuickExportButton'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { useCheckingSignIn } from '@/lib/signInCheck'
 
 /**
  * Echo-race fix, item 3 (belt-and-braces): true when the currently focused
@@ -256,6 +258,11 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
     enabled: !!editAgentWorkspaceId,
     staleTime: 30_000,
   })
+  // signed-in-browsers-spec.md FR-097: while a forced sign-out runs or the
+  // validity check after a 401 is still open, a failed workspace load reads
+  // as loading, never "Failed to load workspace".
+  const checkingSignIn = useCheckingSignIn()
+  const workspaceErrorShown = isWorkspaceError && !checkingSignIn && !isForceLoggingOut()
 
   const recentActivity = allActivity
     .filter((e) => e.agent_id === agentId)
@@ -2187,9 +2194,9 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
           <WarningCircle size={16} weight="fill" className="text-[var(--color-error)] shrink-0 mt-[var(--space-0-5)]" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-error)]">
-              {isWorkspaceLoading ? 'Loading workspace…' : 'Failed to load workspace'}
+              {isWorkspaceLoading || (isWorkspaceError && !workspaceErrorShown) ? 'Loading workspace…' : 'Failed to load workspace'}
             </p>
-            {isWorkspaceError && (
+            {workspaceErrorShown && (
               <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
                 Heartbeat settings cannot be saved until the workspace reloads. Check your connection and retry.
               </p>

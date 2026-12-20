@@ -21,9 +21,9 @@
 // out" action, which DOES call POST /api/v1/auth/logout — see
 // src/components/layout/Sidebar.tsx — because there the cookie is still
 // valid and must be told to invalidate itself server-side. Sidebar's
-// handleLogout calls clearAuth()/navigate() directly, NEVER forceLogout(),
-// so a manual sign-out never stashes a LogoutReason and never shows the
-// involuntary-logout banner below — see D2 fix #3.)
+// handleLogout never calls forceLogout(), so a manual sign-out never stashes
+// a LogoutReason; it keeps its own result instead (finishManualSignOut,
+// FR-105) — see D2 fix #3.)
 //
 // D2 fix — "the app just vanishes with no explanation": every forced-logout
 // call site above ends the same way (hard redirect, local state gone,
@@ -34,19 +34,17 @@
 // by the login screen (consumeLogoutReason(), routes/login.tsx).
 //
 // The two reasons map to the two distinct trigger shapes, not a server-sent
-// signal (the server gives no machine-readable distinction — see the
-// UAT defect write-up): a query/mutation/WS failure that happens WHILE the
-// user is actively using an already-loaded screen ('elsewhere' — the DEFAULT,
-// and the most likely cause, since bearer tokens are multi-device but the
-// session cookie is single-slot: `pkg/gateway/rest_auth.go` overwrites it on
-// every login, so the most common way an in-use session goes bad mid-turn is
-// a fresh login elsewhere) vs. the proactive /_app beforeLoad validity check
-// finding the session already gone BEFORE a screen ever mounted ('expired' —
-// a stale credential discovered on arrival reads more naturally as "this had
-// already timed out"; routes/_app.tsx passes this explicitly). queryClient.ts
-// and ws.ts call forceLogout() with no argument and ride the 'elsewhere'
-// default — both are mid-session failures of an already-mounted screen, the
-// same shape the default is tuned for.
+// signal: a query/mutation/WS failure while a screen is in use ('elsewhere',
+// the default queryClient.ts and ws.ts ride) vs. the /_app beforeLoad
+// validity check finding the sign-in already gone ('expired'). Since #1096 a
+// person may be signed in on several browsers and any of them can end
+// another, so the notice no longer guesses a cause: both reasons show the
+// same neutral text (signed-in-browsers-spec.md FR-097).
+import { captureLoginReturn } from '@/routes/-loginReturn'
+import { countUnsent, NO_UNSENT, type UnsentCounts } from './signOutCounter'
+
+export type { UnsentCounts }
+
 export type LogoutReason = 'elsewhere' | 'expired'
 
 // sessionStorage key the login screen reads (and clears) exactly once. Only
@@ -54,11 +52,106 @@ export type LogoutReason = 'elsewhere' | 'expired'
 // never touches it, so a manual sign-out never shows this messaging (D2 fix #3).
 export const LOGOUT_REASON_KEY = 'omnipus_logout_reason'
 
+// signed-in-browsers-spec.md FR-097: the forced sign-out notice is neutral.
+// It never guesses a cause ("signed in elsewhere", "expired") and never says
+// "Please"; both reasons read the same. With nothing unsent the notice is
+// exactly this text; the counts of FR-097 are inserted before its last
+// sentence (forcedSignOutNotice below).
+const SIGNED_OUT_BASE = 'You were signed out of this browser.'
+const SIGN_IN_TO_CONTINUE = 'Sign in to continue.'
+const NEUTRAL_NOTICE = `${SIGNED_OUT_BASE} ${SIGN_IN_TO_CONTINUE}`
+
 // User-facing copy for each LogoutReason, single-sourced here so any future
 // caller (toast, banner, login screen) renders identical wording.
 export const LOGOUT_REASON_MESSAGE: Record<LogoutReason, string> = {
-  elsewhere: "You've been signed out — this session ended, possibly because you signed in elsewhere.",
-  expired: 'Your session expired. Please sign in again.',
+  elsewhere: NEUTRAL_NOTICE,
+  expired: NEUTRAL_NOTICE,
+}
+
+/** The forced sign-out notice for these counts (FR-097, #1146 scenario rows). */
+export function forcedSignOutNotice(counts: UnsentCounts): string {
+  const parts = [SIGNED_OUT_BASE]
+  if (counts.notKept === 1) parts.push('1 message you had not sent was not kept.')
+  else if (counts.notKept > 1) parts.push(`${counts.notKept} messages you had not sent were not kept.`)
+  if (counts.mayNotBeSent === 1) parts.push('1 message may not have been sent; check the chat before sending it again.')
+  else if (counts.mayNotBeSent > 1) parts.push(`${counts.mayNotBeSent} messages may not have been sent; check the chat before sending them again.`)
+  parts.push(SIGN_IN_TO_CONTINUE)
+  return parts.join(' ')
+}
+
+/** The manual Sign out's result when it was not a plain success (FR-105). */
+export type ManualSignOutResult = 'error' | 'no_answer'
+
+// FR-105 "Manual Sign out" table: the notice on the sign-in screen for each
+// result. A 204 shows none.
+export const MANUAL_SIGN_OUT_NOTICE: Record<ManualSignOutResult, string> = {
+  error: "The server answered with an error, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in.",
+  no_answer: "No answer was received from the server, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in.",
+}
+
+// FR-104: the counts and the manual result cross the hash redirect as numbers
+// and a result code only, in a module-level slot (no page load happens, so it
+// survives) and, where available, in session storage. A page reloaded by hand
+// without storage loses them; the sign-in screen then shows no notice.
+const UNSENT_COUNTS_KEY = 'omnipus_signout_unsent'
+const MANUAL_RESULT_KEY = 'omnipus_signout_result'
+let reasonSlot: LogoutReason | null = null
+let countsSlot: UnsentCounts | null = null
+let manualResultSlot: ManualSignOutResult | null = null
+
+function storeItem(key: string, value: string): void {
+  try {
+    window.sessionStorage.setItem(key, value)
+  } catch {
+    // Storage unavailable (private mode): the module-level slot carries it.
+  }
+}
+
+function takeItem(key: string): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(key)
+    window.sessionStorage.removeItem(key)
+    return raw
+  } catch {
+    return null
+  }
+}
+
+function parseCounts(raw: string | null): UnsentCounts | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { notKept?: unknown; mayNotBeSent?: unknown }
+    const count = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0)
+    return { notKept: count(parsed.notKept), mayNotBeSent: count(parsed.mayNotBeSent) }
+  } catch {
+    return null
+  }
+}
+
+// FR-105: while the account menu's Sign out waits for its answer, a 1008
+// close or a 401 on this browser does not start forceLogout's own notice or
+// redirect; the manual result decides the notice and the manual flow
+// redirects. Error painting is still suppressed meanwhile.
+let manualSignOutPending = false
+
+/** Marks the manual Sign out as waiting for its answer (Sidebar). */
+export function beginManualSignOut(): void {
+  manualSignOutPending = true
+}
+
+/**
+ * Ends the manual Sign out's wait and keeps its result for the sign-in
+ * screen: `null` for a plain success (no notice), else the FR-105 result.
+ */
+export function finishManualSignOut(result: ManualSignOutResult | null): void {
+  manualSignOutPending = false
+  reasonSlot = null
+  countsSlot = null
+  takeItem(LOGOUT_REASON_KEY)
+  takeItem(UNSENT_COUNTS_KEY)
+  manualResultSlot = result
+  if (result) storeItem(MANUAL_RESULT_KEY, result)
+  else takeItem(MANUAL_RESULT_KEY)
 }
 
 let _logoutScheduled = false
@@ -76,19 +169,44 @@ export function isForceLoggingOut(): boolean {
   return _redirecting
 }
 
+// FR-097(b): the second flag beside isForceLoggingOut — the bounded
+// "checking sign-in" state while handleAuthError's validity recheck runs.
+// It lives in signInCheck.ts (reactive, import-free) and is re-exported here.
+export { isCheckingSignIn } from './signInCheck'
+
+function currentAppPath(): string | null {
+  if (typeof window === 'undefined' || !window.location.hash.startsWith('#/')) return null
+  return window.location.hash.slice(1)
+}
+
 export function forceLogout(reason: LogoutReason = 'elsewhere'): void {
+  // FR-105: the manual Sign out in flight decides the notice and redirects
+  // on its own; only the error-paint suppression applies meanwhile.
+  if (manualSignOutPending) {
+    _redirecting = true
+    setTimeout(() => {
+      _redirecting = false
+    }, 2_000)
+    return
+  }
   if (_logoutScheduled) return
   _logoutScheduled = true
   _redirecting = true
 
   if (typeof window !== 'undefined') {
-    try {
-      window.sessionStorage.setItem(LOGOUT_REASON_KEY, reason)
-    } catch {
-      // sessionStorage unavailable (private mode / storage disabled) — the
-      // redirect below still fires; the login screen just won't have a
-      // reason to display.
-    }
+    // FR-104: remember where the person was, through the existing return
+    // helpers (same-origin app paths only); the sign-in screen returns there.
+    captureLoginReturn(currentAppPath())
+    // FR-097: count what this browser could not keep before the sign-out
+    // listeners drop it. Counts and reason are kept in memory and, where
+    // available, in session storage.
+    const counts = countUnsent()
+    reasonSlot = reason
+    countsSlot = counts
+    manualResultSlot = null
+    takeItem(MANUAL_RESULT_KEY)
+    storeItem(LOGOUT_REASON_KEY, reason)
+    storeItem(UNSENT_COUNTS_KEY, JSON.stringify(counts))
   }
 
   // Sync the Zustand auth store if it is already loaded (avoids a circular
@@ -137,15 +255,28 @@ export function forceLogout(reason: LogoutReason = 'elsewhere'): void {
  * read. Returns null when no forced logout produced this page load (normal
  * visit, or a manual Sidebar "Sign out"). Safe to call more than once (e.g.
  * React StrictMode's double-invoked effects): the second call always sees
- * the already-cleared key and returns null without side effects.
+ * the already-cleared key and returns null without side effects. Without
+ * session storage the module-level slot answers (FR-104).
  */
 export function consumeLogoutReason(): LogoutReason | null {
   if (typeof window === 'undefined') return null
-  try {
-    const raw = window.sessionStorage.getItem(LOGOUT_REASON_KEY)
-    window.sessionStorage.removeItem(LOGOUT_REASON_KEY)
-    return raw === 'elsewhere' || raw === 'expired' ? raw : null
-  } catch {
-    return null
-  }
+  const raw = takeItem(LOGOUT_REASON_KEY) ?? reasonSlot
+  reasonSlot = null
+  return raw === 'elsewhere' || raw === 'expired' ? raw : null
+}
+
+/**
+ * The one notice the sign-in screen shows after a sign-out, read once: the
+ * manual Sign out's result (FR-105) when there is one, else the forced
+ * sign-out notice with its counts (FR-097), else null.
+ */
+export function consumeSignOutNotice(): string | null {
+  if (typeof window === 'undefined') return null
+  const manualRaw = takeItem(MANUAL_RESULT_KEY) ?? manualResultSlot
+  manualResultSlot = null
+  const counts = parseCounts(takeItem(UNSENT_COUNTS_KEY)) ?? countsSlot ?? NO_UNSENT
+  countsSlot = null
+  const reason = consumeLogoutReason()
+  if (manualRaw === 'error' || manualRaw === 'no_answer') return MANUAL_SIGN_OUT_NOTICE[manualRaw]
+  return reason ? forcedSignOutNotice(counts) : null
 }
