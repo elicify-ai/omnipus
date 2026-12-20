@@ -284,12 +284,54 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
     await page.goto('#/settings?tab=devices')
     await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible()
 
-    // End one (the row's End button carries the accessible name "End <label>").
-    const endButton = page.getByRole('button', { name: /^End / }).first()
-    const endName = (await endButton.getAttribute('aria-label')) ?? (await endButton.textContent())
+    // The stale-tab race is CONSTRUCTED, never optional (checker F10): a
+    // fourth browser loads its Sign-in section NOW — while every row is live —
+    // and keeps that view while the first browser ends one of its rows behind
+    // the stale tab. The target row is required to exist (the old row sat
+    // behind `if (await staleEnd.count())`, so a missing button skipped the
+    // whole 404 verification). The target is a row that carries an End button
+    // in BOTH the stale list and the first browser's list, so it is neither
+    // viewer's own row (a viewer's own row has no End button — the spec's
+    // "use sign out instead").
+    const ctx4 = await browser.newContext()
+    const page4 = await ctx4.newPage()
+    await loginAs(page4, 'admin', 'admin123')
+    await page4.goto('#/settings')
+    await openSignInSection(page4)
+    const staleHeading = page4.getByRole('heading', { name: 'Sign-in', level: 2 })
+    const staleNames = await page4
+      .getByRole('button', { name: /^End / })
+      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent ?? ''))
+    const pageEndNames = await page
+      .getByRole('button', { name: /^End / })
+      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent ?? ''))
+    const sharedNames = staleNames.filter((n) => n !== '' && pageEndNames.includes(n))
+    expect(
+      sharedNames.length,
+      'the stale tab and the first browser must share a row both may end (the 404 race is constructed here)',
+    ).toBeGreaterThan(0)
+    const staleName = sharedNames[0]!
+
+    // End one (the row's End button carries the accessible name "End <label>"):
+    // the SAME row the stale tab is about to click, so the stale-tab race below
+    // is real — the row is already ended when the stale tab reaches it.
+    const endButton = page.getByRole('button', { name: staleName, exact: true })
     await endButton.click()
     await confirmDialog(page, 'End sign-in')
-    await expect(page.getByRole('button', { name: endName ?? 'End' })).not.toBeVisible({ timeout: 15_000 })
+    await expect(endButton).not.toBeVisible({ timeout: 15_000 })
+
+    // A stale tab ends an already-ended row: the 404 outcome (spec line 789:
+    // the server answered 404 browser_session_not_found, the section says
+    // "That browser was already signed out.", focus is on the section heading,
+    // and the row is gone after the reload — outcome table line 413). This
+    // runs BEFORE the bulk: the stale tab's own sign-in must still be live —
+    // only the TARGET row was ended elsewhere (spec line 369).
+    const staleEnd = page4.getByRole('button', { name: staleName, exact: true })
+    await staleEnd.click()
+    await confirmDialog(page4, 'End sign-in')
+    await expect(page4.getByText('That browser was already signed out.')).toBeVisible({ timeout: 15_000 })
+    await expect(staleHeading).toBeFocused()
+    await expect(staleEnd).not.toBeVisible({ timeout: 15_000 })
 
     // Sign out others (the bulk button only shows when other rows exist).
     await page.getByRole('button', { name: 'Sign out other browsers…' }).click()
@@ -297,19 +339,12 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
     await expect(page.getByText(/other browsers (are|is|were) signed out/)).toBeVisible()
     await expectSignedOut(page2.request, await cookieValueOf(ctx2), 'the bulk sign-out ends browser 2')
     await expectSignedOut(page3.request, await cookieValueOf(ctx3), 'the bulk sign-out ends browser 3')
-
-    // A stale tab ends an already-ended row: the 404 outcome text.
-    await openSignInSection(page2)
-    const staleEnd = page2.getByRole('button', { name: /^End / }).first()
-    if (await staleEnd.count()) {
-      await staleEnd.click()
-      await confirmDialog(page2, 'End sign-in')
-      await expect(page2.getByText('That browser was already signed out.')).toBeVisible({ timeout: 15_000 })
-    }
+    await expectSignedOut(page4.request, await cookieValueOf(ctx4), 'the bulk sign-out ends the stale-tab browser too')
 
     await ctx.close()
     await ctx2.close()
     await ctx3.close()
+    await ctx4.close()
   })
 })
 

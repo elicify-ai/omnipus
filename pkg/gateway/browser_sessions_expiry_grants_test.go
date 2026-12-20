@@ -1,0 +1,200 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+// browser_sessions_expiry_grants_test.go — the lead's 19:30Z rows (PM go
+// 19:27Z, corrected 19:30Z: real time, no fake clock): FR-092 (every end
+// cause, expiry included, MUST revoke all grants of that sign-in) and FR-088
+// (one browser_sign_in.ended event per expiry), with the sweep cadence of
+// C-1 item 4 (at least once a second). A's seeded entry expires a few
+// seconds after the row starts (its issue time is anchored here, evaluated
+// just before the store file is written); the row sends no request with A's
+// cookie until after the sweep window, then polls for at most the expiry
+// plus a 3 s margin before asserting.
+//
+// Expected on HEAD 63aef79563: rows 1 and 2 fail as assertions — the sweep
+// (browser_signins.go::expiryCheck) runs only while sockets are registered
+// and sweeps only the registered ids, so a sign-in with no open socket is
+// never swept and its grants stay live; the guard row (B's grants untouched)
+// passes. The product fix comes later, after the founder decides.
+package gateway
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// laneCLibLiveGrants counts one session key's live Library preview grants
+// (the served store is published on the api — rest_library_preview.go).
+func laneCLibLiveGrants(api *restAPI, sessionKey string) int {
+	st := api.previewTokens.Load()
+	if st == nil {
+		return 0
+	}
+	return st.LiveCountForSession(sessionKey)
+}
+
+// laneCMailLiveGrants counts one session key's live mail-preview grants of
+// any kind, expiry-aware (the served store is published on the api —
+// rest_mail_preview.go). Caller-visible locking only; no store state leaks.
+func laneCMailLiveGrants(api *restAPI, sessionKey string) int {
+	st := api.mailPreviewTokens.Load()
+	if st == nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	n := 0
+	for tok := range st.bySession[sessionKey] {
+		if g, ok := st.byToken[tok]; ok && now.Before(g.ExpiresAt) {
+			n++
+		}
+	}
+	return n
+}
+
+// laneCAttachLiveGrants counts one session key's live attachment grants.
+func laneCAttachLiveGrants(api *restAPI, sessionKey string) int {
+	st := api.mailAttachmentTokens.Load()
+	if st == nil {
+		return 0
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.countLiveLocked(sessionKey)
+}
+
+// laneCALiveGrantsTotal is the three-store total for one session key.
+func laneCALiveGrantsTotal(api *restAPI, sessionKey string) int {
+	return laneCLibLiveGrants(api, sessionKey) +
+		laneCMailLiveGrants(api, sessionKey) +
+		laneCAttachLiveGrants(api, sessionKey)
+}
+
+// laneCExpiryGrantsRow builds one row's environment: A expires a few seconds
+// after the row starts (real time), B stays live; both mint their three
+// grants with positive controls before A's expiry; optionally B's socket is
+// held open the way an upgrade registers it.
+func laneCExpiryGrantsRow(t *testing.T, bSocketOpen bool, aExpiryIn time.Duration) (*laneCPreviewEnv, string, string, laneCGrantLinks, laneCGrantLinks, time.Time) {
+	t.Helper()
+
+	// A's issue time anchors its expiry to THIS row's start (the 24-hour
+	// sign-in lifetime): issued = now − 24 h + aExpiryIn ⇒ expires ≈ aExpiryIn from
+	// now. Evaluated inside the env builder, just before the file is written.
+	aIssuedAt := func() time.Time { return time.Now().Add(-24*time.Hour + aExpiryIn) }
+	bIssuedAt := func() time.Time { return time.Now().Add(-time.Hour) }
+	e := laneCStartPreviewEnvTimes(t, aIssuedAt, bIssuedAt, nil)
+	api := e.api
+	aID, bID := "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
+	aKey, bKey := browserGrantKeyPrefix+aID, browserGrantKeyPrefix+bID
+
+	// Both sign-ins mint all three grants BEFORE A's expiry, each with its
+	// positive control (a link that never worked would make the post-expiry
+	// refusal meaningless). The mints are also the store's first
+	// authenticated loads, which publish the set (a socket registration
+	// before that first load is refused deny-by-default).
+	linksA := e.mintAll(e.browsers[aID])
+	linksB := e.mintAll(e.browsers[bID])
+
+	if bSocketOpen {
+		// B's socket is held the way an upgrade registers it — the same
+		// registry state the WS handlers create, which is the registry the
+		// sweep reads (C-1 item 4). The env's mux carries no WS route (that
+		// registration is boot-only), so the socket is registered directly.
+		sock, ok := api.signIns().registerSocket("/api/v1/chat/ws", bID)
+		require.True(t, ok, "the fixture registers B's socket in the real registry")
+		t.Cleanup(func() { api.signIns().unregisterSocket(bID, sock) })
+	}
+
+	// The sweep deadline: A's expiry (aExpiryIn from the builder's anchor,
+	// re-evaluated here — the re-evaluation only widens the margin) plus the
+	// 3 s margin over C-1 item 4's once-a-second cadence.
+	deadline := aIssuedAt().Add(24*time.Hour + 3*time.Second)
+	return e, aKey, bKey, linksA, linksB, deadline
+}
+
+func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		bSocketOpen bool
+	}{
+		{"row 1: A expires with no socket anywhere — its grants go, one expiry event", false},
+		{"row 2: B keeps a socket open while A (no socket) expires — A's grants still go", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, aKey, bKey, linksA, linksB, deadline := laneCExpiryGrantsRow(t, tc.bSocketOpen, 3*time.Second)
+			api := e.api
+
+			// From here no request carries A's cookie until after the sweep
+			// window: poll for at most the sweep bound plus margin.
+			for time.Now().Before(deadline) {
+				time.Sleep(250 * time.Millisecond)
+				if laneCALiveGrantsTotal(api, aKey) == 0 {
+					break
+				}
+			}
+
+			// FR-092: within the sweep bound all three grant stores hold
+			// zero live grants for A's session key.
+			require.Zero(t, laneCLibLiveGrants(api, aKey),
+				"FR-092: A's expiry must revoke its Library grants within the sweep bound (C-1 item 4: at least once a second) — a sign-in with no open socket is swept like any other")
+			require.Zero(t, laneCMailLiveGrants(api, aKey),
+				"FR-092: A's expiry must revoke its mail-preview grants within the sweep bound")
+			require.Zero(t, laneCAttachLiveGrants(api, aKey),
+				"FR-092: A's expiry must revoke its attachment grants within the sweep bound")
+
+			// ... and a fresh fetch of each grant URL is refused.
+			e.refuseAll(linksA, "FR-092: A's grant URLs are refused after its expiry")
+
+			// FR-088: exactly one browser_sign_in.ended with cause=expiry and
+			// saved=false names A — written by the sweep, before any request
+			// of A's could have triggered the auth path's own expiry write.
+			laneCRequireEndedEvents(t, e.home, "expiry", false, 0, "aaaaaaaaaaaaaaaa")
+
+			// A later request with A's expired cookie is refused and adds no
+			// second event: the expiry is written once (FR-088).
+			resA := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+			defer resA.Body.Close()
+			laneCRequireStatus(t, resA, http.StatusUnauthorized, "the expired sign-in is refused (24-hour lifetime, seeded issue time)")
+			laneCRequireEndedEvents(t, e.home, "expiry", false, 0, "aaaaaaaaaaaaaaaa")
+
+			// Guard (FR-092: the revocation is per sign-in id — none for
+			// other ids): B's grants are untouched by A's expiry.
+			require.Equal(t, 1, laneCLibLiveGrants(api, bKey),
+				"FR-092: B's Library grant survives A's expiry — the revocation names A's id, none for other ids")
+			require.Equal(t, 1, laneCMailLiveGrants(api, bKey),
+				"FR-092: B's mail-preview grant survives A's expiry")
+			require.Equal(t, 1, laneCAttachLiveGrants(api, bKey),
+				"FR-092: B's attachment grant survives A's expiry")
+			e.expectServed(linksB.libraryURL, laneCDocContent, "guard: B's Library link still serves after A's expiry")
+			e.expectServed("/mail-preview/html/"+linksB.mailToken, "Hello there", "guard: B's mail link still serves after A's expiry")
+			e.expectServed("/mail-preview/attachment/"+linksB.attachToken, laneCAttachContent, "guard: B's attachment link still serves after A's expiry")
+		})
+	}
+
+	t.Run("guard row: B's grants are untouched while A (no socket) expires", func(t *testing.T) {
+		e, _, bKey, _, linksB, deadline := laneCExpiryGrantsRow(t, false, 3*time.Second)
+		api := e.api
+
+		for time.Now().Before(deadline) {
+			time.Sleep(250 * time.Millisecond)
+		}
+
+		// This row asserts ONLY B's side (green today, must stay green): a
+		// correct sweep that revokes A must never touch another sign-in of
+		// the same account (FR-092, none for other ids).
+		require.Equal(t, 1, laneCLibLiveGrants(api, bKey),
+			"FR-092: B's Library grant is untouched while A expires")
+		require.Equal(t, 1, laneCMailLiveGrants(api, bKey),
+			"FR-092: B's mail-preview grant is untouched while A expires")
+		require.Equal(t, 1, laneCAttachLiveGrants(api, bKey),
+			"FR-092: B's attachment grant is untouched while A expires")
+		e.expectServed(linksB.libraryURL, laneCDocContent, "guard: B's Library link serves after the sweep window")
+		e.expectServed("/mail-preview/html/"+linksB.mailToken, "Hello there", "guard: B's mail link serves after the sweep window")
+		e.expectServed("/mail-preview/attachment/"+linksB.attachToken, laneCAttachContent, "guard: B's attachment link serves after the sweep window")
+	})
+}
