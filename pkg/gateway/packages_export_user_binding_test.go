@@ -13,6 +13,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,25 @@ func bindingSession(t *testing.T, api *restAPI, username string) string {
 	e := laneCMintEntry(laneCNewStoreID(t), time.Now().UTC().Add(-time.Hour), "Chrome on macOS", "desktop")
 	laneCAppendStoreEntries(t, api.homePath, username, []laneCSignInEntry{e})
 	return laneCCookieValue(e)
+}
+
+// laneCCookieAccount resolves which account a sign-in cookie authenticates as,
+// through the sign-in store's own Authenticate — the product's resolution path
+// (FR-092), not the seeding's intent (checker F9: a seeding error that gave
+// two cookies to one account must fail the distinct-person guard, not pass
+// on cookie inequality alone). The check reads a THROWAWAY store over the
+// same home on purpose: a fixture that forced the gateway hub's one-time
+// load would break consumers that append further sign-ins to the store file
+// after the fixture (spec line 248: the store reads the file once at start),
+// which this addendum proved against TestPackagesPlanBindingNewSessionOfSameUserSharesPlan.
+func laneCCookieAccount(t *testing.T, api *restAPI, cookie string) string {
+	t.Helper()
+	probe := browsersession.New(api.homePath, browsersession.Hooks{})
+	entry, res := probe.Authenticate(cookie)
+	require.Equal(t, browsersession.AuthOK, res,
+		"fixture: the seeded cookie must authenticate against the sign-in store")
+	require.NotNil(t, entry, "fixture: the seeded cookie resolves to a sign-in entry")
+	return entry.User
 }
 
 func bindingCall(t *testing.T, chain http.Handler, cookie, method, path, body string) packageHTTP {
@@ -55,6 +75,16 @@ func bindingFixture(t *testing.T) (*restAPI, http.Handler, string, string) {
 	bCookie := bindingSession(t, api, "binding-other")
 	require.NotEqual(t, aCookie, bCookie,
 		"different people, not a second cookie for the same person: two independent sign-ins")
+	// Checker F9: the distinct-person premise is OBSERVED — each cookie is
+	// resolved to the account it authenticates as (the store's own
+	// Authenticate, FR-092) and the accounts must differ; the different-cookie
+	// guard stays.
+	aUser := laneCCookieAccount(t, api, aCookie)
+	bUser := laneCCookieAccount(t, api, bCookie)
+	require.Equal(t, "binding-owner", aUser, "fixture: the owner cookie authenticates as binding-owner")
+	require.Equal(t, "binding-other", bUser, "fixture: the other cookie authenticates as binding-other")
+	require.NotEqual(t, aUser, bUser,
+		"fixture: two different people — a seeding error that gave both cookies to one account must fail here")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
 	cfg.Gateway.Users = []config.UserConfig{{Username: "binding-owner"}, {Username: "binding-other"}}

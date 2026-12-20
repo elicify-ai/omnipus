@@ -22,6 +22,8 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -322,10 +324,21 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		require.Len(t, listed, 1, "only the caller's own sign-in is still listed")
 		require.GreaterOrEqual(t, ctrl.Attempts(), 1, "the bulk attempted a write through the seam")
 
+		// Spec line 808 (checker finding F1): a second sign-out-others
+		// "answers 200 `{ended: 0}`" — a bulk that ends nothing (the others
+		// are already refused in memory) must not fail on the still-armed
+		// seam (C-1 item 1).
+		res2 := caller.do(http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", nil, true)
+		defer res2.Body.Close()
+		laneCRequireStatus(t, res2, http.StatusOK,
+			"spec line 808: a second sign-out-others answers 200 even while every write still fails")
+		m2 := laneCDecode(t, res2)
+		ended2, ok2 := m2["ended"].(float64)
+		require.True(t, ok2, "spec line 808: the second bulk must carry ended, got %v", m2)
+		require.InDelta(t, 0, ended2, 0, "spec line 808: the second bulk answers {ended: 0}")
+
 		// C-1 item 1's promise while the seam stays armed: the ends "stay
 		// refused in memory and are saved by the next successful write". The
-		// spec pins the recovery, not a second bulk's status while every
-		// write still fails, so this row proves the recovery instead: the
 		// seam is cleared and a successful write (a new sign-in) saves the
 		// pending ends — the sign-out-others analog of D-7 row 14.
 		ctrl.setFailing(false)
@@ -400,6 +413,43 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 		{
 			name: "none",
 			setup: func(t *testing.T, g *httptestServerShim) func(string, string) *http.Response {
+				// CA ruling 20 Dec 18:09Z (F8 A): the matrix's none row (spec
+				// line 928) answers 401 on all three endpoints. The
+				// state-changing columns send a VALID CSRF pair — the csrf
+				// cookie plus the matching X-CSRF-Token header (spec line
+				// 915: "with a valid CSRF pair when it uses a cookie") — with
+				// no session cookie and no bearer, so the double-submit gate
+				// passes and the missing credential itself answers the 401.
+				// GET is a safe method the CSRF gate never touches (csrf.go),
+				// so it answers 401 with no credential at all.
+				jar, jarErr := cookiejar.New(nil)
+				require.NoError(t, jarErr)
+				u, uErr := url.Parse(g.srv.URL)
+				require.NoError(t, uErr)
+				jar.SetCookies(u, []*http.Cookie{
+					{Name: laneCCSRFCookie, Value: laneCFixtureCSRF},
+				})
+				b := &laneCBrowser{t: t, srv: g.srv, client: &http.Client{Jar: jar}, csrf: laneCFixtureCSRF}
+				return func(method, path string) *http.Response {
+					if method == http.MethodGet {
+						return b.raw(method, path, nil) // no credential; GET is never CSRF-gated
+					}
+					return b.do(method, path, nil, true) // valid CSRF pair, still no credential
+				}
+			},
+			wantGET: http.StatusUnauthorized, wantDELETE: http.StatusUnauthorized, wantBulk: http.StatusUnauthorized,
+		},
+		{
+			name: "control: no credential and no CSRF",
+			setup: func(t *testing.T, g *httptestServerShim) func(string, string) *http.Response {
+				// Control (CA ruling 20 Dec 18:09Z (F8 A)): a request with no
+				// credential AND no CSRF pair pins that the double-submit
+				// gate runs FIRST, before authentication — the state-changing
+				// columns answer the CSRF 403 before the missing sign-in can
+				// answer 401. The missing- and mismatched-CSRF refusals of a
+				// signed-in browser are themselves D-7 rows 9–10 (spec line
+				// 946) and are covered above; this control is the ordering
+				// pin for the matrix's own none row, not a duplicate.
 				return func(method, path string) *http.Response {
 					req, err := http.NewRequest(method, g.srv.URL+path, nil)
 					require.NoError(t, err)
@@ -408,14 +458,6 @@ func TestBrowserSessions_PersonOnly(t *testing.T) {
 					return res
 				}
 			},
-			// GET: the auth matrix's none row answers 401 (spec matrix). The
-			// state-changing columns carry no credentials AND no CSRF pair:
-			// the unchanged fail-closed CSRF middleware (csrf.go semantics 1,
-			// "cookie missing → 403") refuses them before authentication is
-			// consulted — today's CSRF refusal the contract itself lists as a
-			// 403 cause on both routes. The refusal still ends no sign-in
-			// (the scenario's Then). The DELETE/bulk 401-vs-403 layering is
-			// on the CA list (spec matrix line 928 vs the unchanged gate).
 			wantGET: http.StatusUnauthorized, wantDELETE: http.StatusForbidden, wantBulk: http.StatusForbidden,
 		},
 	}

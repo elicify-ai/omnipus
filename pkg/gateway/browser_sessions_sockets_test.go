@@ -22,6 +22,8 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,35 +118,84 @@ func laneCDial(t *testing.T, srv *httptest.Server, path, cookieValue, what strin
 	return conn
 }
 
-// laneCDrainUntilClose reads frames until the connection ends (any error:
-// a close frame, an abnormal transport close, or the deadline) and reports
-// the error-frame message seen, the close code (0 when none was delivered)
-// and whether the connection ended at all.
-func laneCDrainUntilClose(t *testing.T, conn *websocket.Conn, within time.Duration) (frameType, frameMessage string, closeCode int, closed bool) {
-	t.Helper()
+// laneCDrainResult is one drain outcome, with the timeout and the remote
+// close kept apart (checker F3): a read deadline firing is NOT a server
+// close — a row that proves "the server closed the connection" must fail
+// when the server merely keeps a silent connection open.
+type laneCDrainResult struct {
+	FrameType    string // "error" when an error frame was delivered
+	FrameMessage string // the error frame's message
+	CloseCode    int    // the close code the server sent (0 when none was delivered)
+	ClosedBySrv  bool   // the connection ended by a server close frame or an abnormal transport close
+	TimedOut     bool   // the read deadline fired first: the connection was still open
+}
+
+// Elapsed reports how long the drain took — the spec's common 15 s bound is
+// measured from the end (the cause), so callers pass the moment the cause
+// completed and compare this against 15 s.
+func (r laneCDrainResult) Elapsed(start time.Time) time.Duration { return time.Since(start) }
+
+// laneCDrainUntilClose reads frames until the connection ends and reports
+// what happened: a server close (close frame or abnormal transport close,
+// ClosedBySrv) is distinguished from the deadline firing with the
+// connection still open (TimedOut, checker F3 — the old helper reported
+// both as closed=true, so a kept-open silent connection passed a
+// close-required row).
+func laneCDrainUntilClose(tb testing.TB, conn *websocket.Conn, within time.Duration) laneCDrainResult {
+	tb.Helper()
+	var res laneCDrainResult
 	deadline := time.Now().Add(within)
 	_ = conn.SetReadDeadline(deadline)
 	for {
 		mt, data, err := conn.ReadMessage()
 		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				res.TimedOut = true // the deadline fired: the connection is still open
+				return res
+			}
 			var ce *websocket.CloseError
 			if errors.As(err, &ce) {
-				return frameType, frameMessage, ce.Code, true
+				res.CloseCode = ce.Code
 			}
-			return frameType, frameMessage, 0, true // transport closed abnormally (1006-shaped)
+			res.ClosedBySrv = true // close frame or abnormal transport close (1006-shaped)
+			return res
 		}
 		if mt == websocket.TextMessage {
 			var m map[string]any
 			if jsonErr := json.Unmarshal(data, &m); jsonErr == nil {
 				if tp, ok := m["type"].(string); ok && tp == "error" {
-					frameType = tp
-					frameMessage, _ = m["message"].(string)
+					res.FrameType = tp
+					res.FrameMessage, _ = m["message"].(string)
 				}
 			}
 		}
-		if time.Now().After(deadline) {
-			return frameType, frameMessage, 0, false
-		}
+	}
+}
+
+// laneCRequireServerClose drains conn and requires the server to have
+// closed it within the given time of from (the common 15 s bound of C-1
+// item 5 / FR-084, measured from the end — not a per-read 18 s allowance),
+// with the close code the spec pins.
+func laneCRequireServerClose(t *testing.T, conn *websocket.Conn, from time.Time, within time.Duration, code int, what string) laneCDrainResult {
+	t.Helper()
+	res := laneCDrainUntilClose(t, conn, time.Until(from.Add(within)))
+	require.True(t, res.ClosedBySrv, "%s: the server must close the connection within %s of the end; got %s", what, within, res.describe())
+	require.LessOrEqual(t, int64(res.Elapsed(from)), int64(within),
+		"%s: the close must land within the spec's %s bound (checker F3: one common bound, not sequential allowances)", what, within)
+	require.Equal(t, code, res.CloseCode, "%s: the server close carries the spec's close code", what)
+	return res
+}
+
+// describe renders a drain result for failure messages.
+func (r laneCDrainResult) describe() string {
+	switch {
+	case r.TimedOut:
+		return "the read deadline fired with the connection still open"
+	case r.ClosedBySrv:
+		return fmt.Sprintf("closed by the server (code %d)", r.CloseCode)
+	default:
+		return "no outcome"
 	}
 }
 
@@ -204,21 +255,30 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 			if c.force != nil {
 				c.force(t, srv, browsers)
 			}
-
-			frameType, frameMessage, closeCode, closed := laneCDrainUntilClose(t, chat, within15s+3*time.Second)
-			require.True(t, closed, "%s: the chat socket is closed by the server within 15 s", c.name)
-			if c.name != "expiry at 24 h" {
-				require.Equal(t, "error", frameType,
-					"%s: the chat socket receives the error frame through its own writer first", c.name)
-				require.Equal(t, laneCErrorFrameMessage, frameMessage,
-					"%s: the error frame carries the C-1 item 5 message", c.name)
+			// The common 15 s bound is measured from the moment the cause
+			// completed (checker F3): BOTH sockets must be closed within 15 s
+			// of the end — not a sequential 18 s allowance per read.
+			endAt := time.Now()
+			bound := within15s
+			if c.force == nil {
+				// The expiry cause's "end" is the sign-in crossing its 24-hour
+				// mark during the drain (the fixture seeds it 5 s before the
+				// mark); the 15 s bound runs from that unobservable moment, so
+				// the row's bound carries the 5 s seeding margin on top.
+				bound = within15s + 5*time.Second
 			}
-			require.Equal(t, 1008, closeCode,
-				"%s: the chat socket closes with 1008 (policy violation) within 15 s", c.name)
 
-			_, _, liveClose, liveClosed := laneCDrainUntilClose(t, live, within15s+3*time.Second)
-			require.True(t, liveClosed, "%s: the live-browser socket is closed within 15 s (viewer detached)", c.name)
-			require.Equal(t, 1008, liveClose, "%s: the live-browser socket closes with 1008", c.name)
+			// The error frame precedes the close on EVERY cause (C-1 item 5:
+			// "error frame + close 1008 through the socket's own writer") —
+			// expiry included (checker F3: the expiry row omits it no longer;
+			// an expiry is a way a sign-in ends).
+			chatRes := laneCRequireServerClose(t, chat, endAt, bound, 1008, c.name+": the chat socket")
+			require.Equal(t, "error", chatRes.FrameType,
+				"%s: the chat socket receives the error frame through its own writer first", c.name)
+			require.Equal(t, laneCErrorFrameMessage, chatRes.FrameMessage,
+				"%s: the error frame carries the C-1 item 5 message", c.name)
+
+			laneCRequireServerClose(t, live, endAt, bound, 1008, c.name+": the live-browser socket")
 		})
 	}
 
@@ -240,15 +300,23 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusNoContent, "End from A")
+		endAt := time.Now()
 
 		for i, conn := range []*websocket.Conn{chat1, chat2, chat3, live1, live2} {
-			_, _, code, closed := laneCDrainUntilClose(t, conn, 15*time.Second+3*time.Second)
-			require.True(t, closed, "socket %d of B closed by the server within 15 s", i+1)
-			require.Equal(t, 1008, code, "socket %d of B closed with 1008", i+1)
+			laneCRequireServerClose(t, conn, endAt, within15s, 1008,
+				fmt.Sprintf("socket %d of B", i+1))
 		}
-		// A's socket stays open: a read hits the deadline, never a 1008 close.
-		_, _, code, _ := laneCDrainUntilClose(t, aChat, 1200*time.Millisecond)
-		require.NotEqual(t, 1008, code, "a socket of A must never be closed by B's end")
+		// A's socket stays open — observed POSITIVELY (checker F3): a control
+		// ping A sends after B's end is accepted by the still-open connection,
+		// and the next read ends only by the deadline (no close frame, no
+		// transport close). The old check (close code != 1008) was also
+		// satisfied by an abnormal close of A's own socket.
+		require.NoError(t, aChat.WriteControl(websocket.PingMessage, nil, time.Now().Add(2*time.Second)),
+			"A's socket must still accept frames after B's end")
+		aRes := laneCDrainUntilClose(t, aChat, 1200*time.Millisecond)
+		require.True(t, aRes.TimedOut,
+			"A's socket is still open after B's end (no close, no transport close): %s", aRes.describe())
+		require.NotEqual(t, 1008, aRes.CloseCode, "a socket of A must never be closed by B's end")
 	})
 
 	t.Run("a chat socket whose peer stopped reading closes by 15 s (the 10 s write wait)", func(t *testing.T) {
@@ -259,19 +327,32 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		}
 		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
 
-		// The peer stops reading: the kernel buffer fills, the writer blocks.
+		// The peer stops reading and is never read from. Best-effort real
+		// backpressure: the smallest practical kernel receive buffer. A
+		// genuinely BLOCKED socket write is not reachable from the test side
+		// (Linux rmem_min ≈ 208 KiB still swallows the ~150-byte end frames;
+		// named gap in the author's addendum), so the row proves the spec's
+		// externally observable contract: with a peer that never reads, the
+		// end frames were still written, the close lands within 15 s of the
+		// end (measured), the buffered error frame and 1008 are what the
+		// client finally reads, and the reconnect is refused with 1008.
 		stalled := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
-		_ = stalled // never read from
+		if tc, ok := stalled.UnderlyingConn().(*net.TCPConn); ok {
+			_ = tc.SetReadBuffer(4096)
+		}
 
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
-		laneCRequireStatus(t, res, http.StatusNoContent, "End from A with B's writer blocked")
+		laneCRequireStatus(t, res, http.StatusNoContent, "End from A with B's peer stalled")
+		endAt := time.Now()
 
-		// The server side must still close the connection by 15 s; the client
-		// sees 1006 (broken transport), reconnects, and the reconnect is
-		// refused at the handshake with 1008.
-		_, _, _, closed := laneCDrainUntilClose(t, stalled, 15*time.Second+3*time.Second)
-		require.True(t, closed, "the stalled connection is closed by the server by 15 s")
+		// The buffered frames are the spec's close choreography, delivered
+		// when the client finally reads: error frame first, then 1008.
+		stalledRes := laneCRequireServerClose(t, stalled, endAt, within15s, 1008, "the stalled connection")
+		require.Equal(t, "error", stalledRes.FrameType,
+			"the stalled connection's buffered error frame carries the C-1 item 5 message")
+		require.Equal(t, laneCErrorFrameMessage, stalledRes.FrameMessage,
+			"the stalled connection receives the same error frame a reading peer gets")
 
 		laneCDialAfterEnd(t, srv, "/api/v1/chat/ws", browsers["bbbbbbbbbbbbbbbb"].session, "chat socket")
 	})
@@ -308,12 +389,12 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the End's file write never reached the test barrier")
 		}
+		endAt := time.Now()
 
 		// The connection is closed by 15 s WHILE the write is still held
 		// (resume has not been closed): the close never waits for the write.
-		_, _, code, closed := laneCDrainUntilClose(t, chat, 15*time.Second+3*time.Second)
-		require.True(t, closed, "B's chat socket is closed by 15 s while the file write is still held")
-		require.Equal(t, 1008, code, "the end-cause close carries 1008 (error frame + 1008 by its own writer)")
+		laneCRequireServerClose(t, chat, endAt, within15s, 1008,
+			"B's chat socket with the file write held at the barrier")
 
 		// The End answers only after the write: it must not have answered
 		// while the barrier held.
@@ -355,10 +436,10 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
 		laneCRequireStatus(t, res, http.StatusNoContent, "End from A while the hooks record")
+		endAt := time.Now()
 		for i, conn := range []*websocket.Conn{chatB, liveB} {
-			_, _, code, closed := laneCDrainUntilClose(t, conn, 15*time.Second+3*time.Second)
-			require.True(t, closed, "socket %d of B closed while the hooks record", i+1)
-			require.Equal(t, 1008, code, "socket %d of B closed with 1008", i+1)
+			laneCRequireServerClose(t, conn, endAt, within15s, 1008,
+				fmt.Sprintf("socket %d of B (hooks recording)", i+1))
 		}
 		stop()
 
@@ -378,25 +459,44 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 	})
 }
 
-// laneCDialAfterEnd dials path with an ended sign-in's cookie: the upgrade is
-// refused with close 1008 (FR-084: never an HTTP 401 before the upgrade).
+// laneCDialAfterEnd dials path with an ended sign-in's cookie: the upgrade
+// MUST succeed and the upgraded connection MUST then be closed with 1008
+// (FR-084: every reconnect of an ended sign-in is upgraded and refused with
+// 1008, never an HTTP refusal before the upgrade). A dial error, a non-101
+// answer (401, 500) or a transport failure fails the row — checker F4: the
+// old helper returned successfully on a dial error with a nil response and
+// accepted any non-401 HTTP answer.
 func laneCDialAfterEnd(t *testing.T, srv *httptest.Server, path, cookieValue, what string) {
 	t.Helper()
+	require.NoError(t, laneCTryDialAfterEnd(t, srv, path, cookieValue),
+		what+": a reconnect of an ended sign-in must upgrade and then close with 1008 (FR-084)")
+}
+
+// laneCTryDialAfterEnd is laneCDialAfterEnd's outcome-returning form, so the
+// failure controls can prove the check rejects 500s and transport failures
+// without failing a passing row (checker F4).
+func laneCTryDialAfterEnd(tb testing.TB, srv *httptest.Server, path, cookieValue string) error {
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + path
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	header := http.Header{"Cookie": []string{"omnipus-session=" + cookieValue}}
 	conn, resp, err := dialer.Dial(wsURL, header)
-	if err == nil {
-		t.Cleanup(func() { _ = conn.Close() })
-		_, _, code, _ := laneCDrainUntilClose(t, conn, 5*time.Second)
-		require.Equal(t, 1008, code, what+": a reconnect of an ended sign-in is refused with close 1008")
-		return
+	if err != nil {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+			_ = resp.Body.Close()
+		}
+		return fmt.Errorf("the upgrade must succeed (FR-084: never an HTTP refusal before the upgrade); got a dial error, HTTP %d", status)
 	}
-	if resp != nil {
-		defer resp.Body.Close()
-		require.NotEqual(t, http.StatusUnauthorized, resp.StatusCode,
-			"FR-084: a reconnect of an ended sign-in must be upgraded and refused with 1008, never HTTP 401")
+	defer func() { _ = conn.Close() }()
+	res := laneCDrainUntilClose(tb, conn, 5*time.Second)
+	if !res.ClosedBySrv {
+		return fmt.Errorf("the upgraded connection must be closed by the server (FR-084); got %s", res.describe())
 	}
+	if res.CloseCode != 1008 {
+		return fmt.Errorf("the refusal must close with 1008 (FR-084); got %d", res.CloseCode)
+	}
+	return nil
 }
 
 // TestBrowserSessions_AdmissionAfterEndRefused — order 14, FR-095: a socket
@@ -452,8 +552,42 @@ func TestBrowserSessions_AdmissionAfterEndRefused(t *testing.T) {
 		// The clock passes 24 h while the registration is paused.
 		time.AfterFunc(1200*time.Millisecond, func() { close(resume) })
 
-		_, _, _, closed := laneCDrainUntilClose(t, chat, 10*time.Second)
-		require.True(t, closed,
-			"D-6 row 9: the sign-in that expired between authentication and registration is refused at registration (the row pins the refusal, not the close code)")
+		res := laneCDrainUntilClose(t, chat, 10*time.Second)
+		require.True(t, res.ClosedBySrv,
+			"D-6 row 9: the sign-in that expired between authentication and registration is refused at registration (the row pins the refusal, not the close code); got %s", res.describe())
+	})
+
+	t.Run("failure controls: a 500 and dead transports fail the reconnect check (checker F4)", func(t *testing.T) {
+		// A socket path that answers 500: the upgrade never happens, so the
+		// check must fail naming the HTTP status — the old helper accepted
+		// any non-401 answer.
+		srv500 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv500.Close)
+		err500 := laneCTryDialAfterEnd(t, srv500, "/api/v1/chat/ws", "irrelevant-cookie")
+		require.Error(t, err500, "a 500 instead of the upgrade must fail the reconnect check")
+		require.Contains(t, err500.Error(), "HTTP 500")
+
+		// A server that accepts the TCP connection and drops it without any
+		// WebSocket handshake: the transport failure must fail the check.
+		srvDrop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijack", http.StatusInternalServerError)
+				return
+			}
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close()
+		}))
+		t.Cleanup(srvDrop.Close)
+		require.Error(t, laneCTryDialAfterEnd(t, srvDrop, "/api/v1/chat/ws", "irrelevant-cookie"),
+			"a dropped connection instead of the upgrade must fail the reconnect check")
+
+		// A refused transport (no server listening) fails too.
+		srvGone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		srvGone.Close()
+		require.Error(t, laneCTryDialAfterEnd(t, srvGone, "/api/v1/chat/ws", "irrelevant-cookie"),
+			"a refused transport must fail the reconnect check")
 	})
 }

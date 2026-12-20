@@ -85,6 +85,8 @@ func laneCAttachMsgRaw() []byte {
 // laneCPreviewEnv is one cause's environment: the mail fixture gateway, its
 // home and its fixture browsers.
 type laneCPreviewEnv struct {
+	// the served api: the grant stores and the sign-in hub live here
+	api      *restAPI
 	srv      *httptest.Server
 	home     string
 	browsers map[string]*laneCBrowser
@@ -100,12 +102,17 @@ type laneCPreviewEnv struct {
 // browser-sessions routes through registerAdditionalEndpoints, a Library
 // document in the fixture workspace, two staged IMAP messages (uid 1 HTML,
 // uid 2 attachment), and fixture sign-ins written into browser_sessions.json.
+// laneCStartPreviewEnvTimes is laneCStartPreviewEnv with both sign-ins' issue
+// times caller-set (the expiry-grants rows anchor A's expiry to the row's own
+// start, the way the causes loop anchors B's — FR-079, founder Q112 A). A nil
+// aIssuedAt keeps A's default (1 h ago). Both times are evaluated HERE, just
+// before the store file is written, so a row's margin is its own.
 // bIssuedAt is B's issued_at, evaluated here just before the fixture
 // sign-ins are written: a cause's backdate is anchored to its own row's
 // setup, never to the table's build (FR-079: the expiry cause's 5 s margin
 // must not be spent by earlier rows' runtime; founder Q112 A). fillers are
 // extra sign-ins for the eviction cause.
-func laneCStartPreviewEnv(t *testing.T, bIssuedAt func() time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
+func laneCStartPreviewEnvTimes(t *testing.T, aIssuedAt, bIssuedAt func() time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
 	t.Helper()
 
 	// Fresh auth limiters for the causes' logins, restored after the test
@@ -188,6 +195,9 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt func() time.Time, fillers []la
 	// expiry cause's 5 s margin belongs to this row alone, however long the
 	// earlier rows ran.
 	aIssued := time.Now().Add(-time.Hour).UTC()
+	if aIssuedAt != nil {
+		aIssued = aIssuedAt().UTC()
+	}
 	entries := append([]laneCSignInEntry{
 		laneCMintEntry("aaaaaaaaaaaaaaaa", aIssued, "Chrome on macOS", "desktop"),
 		laneCMintEntry("bbbbbbbbbbbbbbbb", bIssuedAt().UTC(), "Safari on iPadOS", "tablet"),
@@ -210,7 +220,14 @@ func laneCStartPreviewEnv(t *testing.T, bIssuedAt func() time.Time, fillers []la
 	for _, e := range entries {
 		browsers[e.ID] = laneCBrowserFromEntry(t, srv, e)
 	}
-	return &laneCPreviewEnv{srv: srv, home: env.api.homePath, browsers: browsers, inboxUIDValidity: inboxUIDValidity, t: t}
+	return &laneCPreviewEnv{srv: srv, api: env.api, home: env.api.homePath, browsers: browsers, inboxUIDValidity: inboxUIDValidity, t: t}
+}
+
+// laneCStartPreviewEnv is laneCStartPreviewEnvTimes with A at its default
+// issue time (1 h ago, FR-079's 24 h lifetime leaving it live all row).
+func laneCStartPreviewEnv(t *testing.T, bIssuedAt func() time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
+	t.Helper()
+	return laneCStartPreviewEnvTimes(t, nil, bIssuedAt, fillers)
 }
 
 // laneCWritePreviewConfig writes the preview env's config.json: the one
@@ -586,4 +603,89 @@ func TestBrowserSessions_PreviewMintRacingEndRefused(t *testing.T) {
 			t.Fatal("the seam never reported the paused mint's publish outcome")
 		}
 	})
+}
+
+// TestBrowserSessions_MailAndAttachmentMintRacingEndRefused — checker F2: the
+// same pre-End-authenticated, barrier-held race with the zero-published-grants
+// oracle for the remaining two grant stores. The critical Library row of
+// TestBrowserSessions_PreviewMintRacingEndRefused covers only the Library
+// store, so a mail-preview or mail-attachment admission regression escaped it
+// (the checker's mail and attachment admission mutants SURVIVED that test;
+// each row here kills its own store's admission mutant independently — proof
+// in the author's addendum).
+func TestBrowserSessions_MailAndAttachmentMintRacingEndRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mint func(t *testing.T, e *laneCPreviewEnv, b *laneCBrowser) func() laneCMintAnswer
+	}{
+		{"the mail preview store", func(t *testing.T, e *laneCPreviewEnv, b *laneCBrowser) func() laneCMintAnswer {
+			return func() laneCMintAnswer {
+				res := b.do(http.MethodPost, "/api/v1/mail/html-preview-token", map[string]any{
+					"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
+					"message_ref": fmt.Sprintf("uid:%d:1", e.inboxUIDValidity), "load_remote": false,
+				}, true)
+				defer res.Body.Close()
+				return laneCMintAnswer{status: res.StatusCode, body: laneCReadBody(t, res)}
+			}
+		}},
+		{"the mail attachment store", func(t *testing.T, e *laneCPreviewEnv, b *laneCBrowser) func() laneCMintAnswer {
+			return func() laneCMintAnswer {
+				res := b.do(http.MethodPost, "/api/v1/mail/attachment-preview-token", map[string]any{
+					"workspace_id": mailRedWS, "agent_id": mailRedAgent, "folder": "inbox",
+					"message_ref": fmt.Sprintf("uid:%d:2", e.inboxUIDValidity), "part_index": 0,
+				}, true)
+				defer res.Body.Close()
+				return laneCMintAnswer{status: res.StatusCode, body: laneCReadBody(t, res)}
+			}
+		}},
+	} {
+		t.Run(tc.name+": a mint paused at a test barrier before it publishes is refused when the end lands", func(t *testing.T) {
+			if laneCPreviewPublishBarrierSeam == nil {
+				t.Fatal("BLOCKED: the preview publish-barrier seam (a mint paused after authentication, before it publishes the grant) not implemented on release - spec Scenario: A preview mint racing the end is refused, order 15, FR-095 (checker F2: mail and attachment stores)")
+			}
+			e := laneCStartPreviewEnv(t, func() time.Time { return time.Now().Add(-2 * time.Hour).UTC() }, nil)
+			b := e.browsers["bbbbbbbbbbbbbbbb"]
+
+			armed := make(chan struct{})
+			resume := make(chan struct{})
+			published := make(chan bool, 1)
+			stop := laneCPreviewPublishBarrierSeam(func() <-chan struct{} {
+				close(armed)
+				return resume
+			}, func(was bool) { published <- was })
+			t.Cleanup(stop)
+
+			// B's mint passes authentication and pauses before it publishes.
+			mint := tc.mint(t, e, b)
+			mintDone := make(chan laneCMintAnswer, 1)
+			go func() { mintDone <- mint() }()
+			select {
+			case <-armed:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s: the mint never reached the publish barrier", tc.name)
+			}
+
+			// A ends B, and the paused mint resumes.
+			resEnd := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
+			defer resEnd.Body.Close()
+			laneCRequireStatus(t, resEnd, http.StatusNoContent, "End from A while the mint is paused")
+			close(resume)
+
+			ans := <-mintDone
+			require.Equal(t, http.StatusUnauthorized, ans.status,
+				"%s: the resumed mint answers 401 (FR-095: a mint that authenticated before the end re-checks that store's admission before it publishes)", tc.name)
+			require.NotContains(t, ans.body, "url",
+				"%s: B's preview link (if one was returned) is refused: the refused mint returns no link", tc.name)
+
+			// No grant for B exists in this store: the resumed mint published
+			// nothing (the seam reports the publish outcome).
+			select {
+			case was := <-published:
+				require.False(t, was,
+					"%s: no grant for B may be published (FR-095, the zero-published-grants oracle)", tc.name)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the seam never reported the paused mint's publish outcome")
+			}
+		})
+	}
 }
