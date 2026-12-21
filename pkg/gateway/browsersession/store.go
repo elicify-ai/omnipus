@@ -387,23 +387,33 @@ func (s *Store) Expired() []*Entry {
 func (s *Store) Do(op, site string, fn func(tx *Tx) error) error {
 	s.ensureLoaded()
 	recordLock("request", site)
-	err := s.doLocked(op, fn)
+	tx := &Tx{s: s, op: op}
+	err := s.doLocked(tx, fn)
+	// Expired entries a new sign-in dropped from the set end here, outside
+	// the registry lock; HandleExpired runs each end once (FR-088, FR-092).
+	for _, e := range tx.expiredDropped {
+		s.HandleExpired(e)
+	}
 	if s.hooks.OnPublished != nil {
 		s.hooks.OnPublished()
 	}
 	return err
 }
 
-func (s *Store) doLocked(op string, fn func(tx *Tx) error) error {
+func (s *Store) doLocked(tx *Tx, fn func(tx *Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fn(&Tx{s: s, op: op})
+	return fn(tx)
 }
 
 // Tx is an operation holding the registry lock.
 type Tx struct {
 	s  *Store
 	op string
+	// expiredDropped holds the expired entries whose expiry end has not run
+	// and that a committed sign-in left out of the set; Do ends them after
+	// the lock is released (FR-088, FR-092).
+	expiredDropped []*Entry
 }
 
 // Barrier is the test-only registry-lock barrier point of this operation
@@ -499,6 +509,12 @@ func (tx *Tx) PrepareSignIn(user, label, kind string) (*Pending, error) {
 // Commit publishes the saved sign-in and ends the evicted one (C-1 item 3).
 func (p *Pending) Commit() {
 	s := p.tx.s
+	now := s.now()
+	for _, e := range s.set[p.user] {
+		if e.ExpiredAt(now) && !e.endHandled.Load() {
+			p.tx.expiredDropped = append(p.tx.expiredDropped, e)
+		}
+	}
 	s.set[p.user] = p.list
 	s.pruneUnknownLocked()
 	s.publishLocked()
