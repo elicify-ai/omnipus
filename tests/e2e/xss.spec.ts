@@ -78,7 +78,7 @@ for (const { name, payload } of xssPayloads) {
       await expect(team).toBeVisible();
       // #2063 (the one shared R2 step): the payload agent is a Main agent —
       // open its list group; a collapsed group renders no cards.
-      await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
+      await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }), teamListKindOf('Main'));
       await team.getByTestId(`team-card-actions-${agentId}`).click();
       await page.getByRole('button', { name: `Edit ${agentName}`, exact: true }).click();
       await expect(page.getByTestId('agent-profile-sheet')).toBeVisible();

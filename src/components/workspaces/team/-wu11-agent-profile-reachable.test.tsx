@@ -92,9 +92,37 @@ describe('WU-11 keep-green — the agent profile editor stays reachable without 
     // #2063 (the one shared R2 step): Mia is a conversation agent — open her
     // list group; a collapsed group does not render its cards.
     await openTeamListGroupForAgent(
-      (groupName) => user.click(screen.getByRole('button', { name: groupName })),
+      (groupName) => screen.getByRole('button', { name: groupName }),
       teamListKindOf(mia.type),
     )
+    await user.click(screen.getByTestId('team-card-actions-mia'))
+    await user.click(screen.getByRole('button', { name: 'Edit Mia' }))
+    expect(openEditAgentSlideOver).toHaveBeenCalledWith('mia', 'sales')
+  })
+
+  it('R19: the group-open helper is ensure-open — calling it twice in a row leaves the cards reachable', async () => {
+    const user = userEvent.setup()
+    const mia = makeAgent({ id: 'mia', name: 'Mia', type: 'core' })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <TeamListView
+          workspace={makeWorkspace()}
+          agents={[mia]}
+          load="ready"
+          onRetry={() => {}}
+          workspaces={[makeWorkspace()]}
+          busy={false}
+          onRemove={() => {}}
+          onSetUpTeam={() => {}}
+          addAgent={<span data-testid="guard-add-agent-slot" />}
+        />
+      </QueryClientProvider>,
+    )
+    const openGroup = () =>
+      openTeamListGroupForAgent((groupName) => screen.getByRole('button', { name: groupName }), teamListKindOf(mia.type))
+    await openGroup()
+    await openGroup()
     await user.click(screen.getByTestId('team-card-actions-mia'))
     await user.click(screen.getByRole('button', { name: 'Edit Mia' }))
     expect(openEditAgentSlideOver).toHaveBeenCalledWith('mia', 'sales')
