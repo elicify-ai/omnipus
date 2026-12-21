@@ -233,6 +233,9 @@ This changes #1263 R1 from "the kind of root decides" to "who started the root d
 9. **Given** a running task (with or without an open secret card), **When** the person presses Stop in the task run's own chat, **Then** the task's status shows the existing "Cancelled" label (the one the board shows after a board Stop), not "Failed", in the task header, on the board and in the pop-up; the task's result text is unchanged; no failed-task notification appears (21 Dec 2026, founder 16:16Z, CA 16:51Z F1).
 10. **Given** that Stop, **When** the chat that started the run receives the run's result, **Then** it is the normal stop handback headed "Task run stopped: …" with the task's result text, never an error message (CA 16:51Z F2).
 11. **Given** a task the person stopped (in its run chat or on the board), whether or not the person saved a secret before the Stop, **When** the saved secret's follow-up arrives after the task ended, **Then** no chat shows the finished-task secret line and nothing the person is shown mentions the secret; the save itself is not reported as an error. **Given** a task that ended any other way, **Then** the finished-task line still appears once (CA 16:51Z F3; founder 16:16Z).
+12. **Given** a running task run, **When** an agent (not a person) stops it, **Then** the task ends as before this change: no "Cancelled" status, the chat that started the run gets the error message, and the finished-task secret line rules for a task that ended any other way apply. Only a Stop whose recorded actor is a person ("human:<id>", or the bare "human" of an install without login) counts; an unreadable record, an empty actor or an agent actor ("agent", "agent:<id>") does not (CA rulings 21 Dec 2026 21:05Z, S-1, and 21:21Z).
+13. **Given** a finished task, **When** a saved secret's follow-up arrives and the task, its run or its chain cannot be read, **Then** no finished-task secret line is sent (fail closed) and the read failure is logged (CA ruling 21 Dec 2026 21:05Z, S-4).
+14. **Given** a task run a person stopped, **When** the side panel of the chat that started it updates, **Then** the run's row shows the existing "stopped" state, not "failed" (CA ruling 21 Dec 2026 21:05Z, S-6).
 
 ---
 
@@ -339,7 +342,8 @@ Primary flows:
 - When a task or plan root was started by a person, or by an agent from a chat, an Ask-policy call in that run asks a person: in the run's own chat (a) or the origin chat (b).
 - When nobody can be reached (scheduled, heartbeat, check, no chat origin), the call is refused at once and the refusal names tool, command and rule.
 - When a person presses Stop in a task run's own chat, the task shows as Cancelled (not Failed), its result text unchanged, and the chat that started the run gets the stop handback, not an error message (21 Dec 2026, CA 16:51Z F1, F2).
-- When a task ended by a person's Stop, the finished-task secret line is not sent; when a task ended any other way, it is sent once (CA 16:51Z F3).
+- When a task ended by a person's Stop, the finished-task secret line is not sent; when a task ended any other way, it is sent once, unless the task cannot be read, when it is not sent (CA 16:51Z F3; CA 21:05Z S-4).
+- An agent's Stop of a task run is not a person's Stop: the task ends as a failure, as before (CA 21:05Z S-1).
 
 Error flows:
 - When a steer meets a helper mid-redirect, the system delivers it to the redirected turn or answers with a plain sentence; it never leaks internal error text.

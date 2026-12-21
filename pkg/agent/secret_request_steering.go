@@ -269,10 +269,24 @@ func (al *AgentLoop) noteSecretFinishedLine(sessionID, requestID, agentID, conte
 // 16:51Z; founder 21 Dec 2026 16:16Z). Only the line is left out: each
 // caller goes on exactly as it does after sending it, and no error is
 // returned for the save.
+//
+// The line is sent only when the chain is read again and still names a
+// finished task or plan root that no person stopped. Every caller has just
+// seen that root finished, so a chain that no longer reads that way is a
+// read failure (task, run, plan, session meta or lifecycle record), and no
+// line is sent then either: fail closed (CA ruling 21 Dec 2026 21:05Z). The
+// failure stays visible: classifySessionChain logs an unreadable ancestry
+// at error level, and the skipped line is logged here with ids only.
 func (al *AgentLoop) noteSecretIntoFinishedTaskChats(card generated.SessionStateSecretRequest, agentID string) {
-	if al.classifySessionChain(card.SessionId, "").RootStoppedByPerson {
+	att := al.classifySessionChain(card.SessionId, "")
+	if att.RootStoppedByPerson {
 		logger.InfoCF("agent", "secret continuation into a task a person stopped: no finished-task line is sent",
 			map[string]any{"session_id": card.SessionId, "request_id": card.RequestId})
+		return
+	}
+	if att.ApprovalSessionID == "" || !att.RootFinished {
+		logger.WarnCF("agent", "secret continuation into a finished task: its run could not be read again, so no finished-task line is sent",
+			map[string]any{"session_id": card.SessionId, "request_id": card.RequestId, "cause": att.Cause})
 		return
 	}
 	al.noteSecretIntoFinishedTask(card.SessionId, card.RequestId, agentID)
