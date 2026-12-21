@@ -245,7 +245,15 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
 
   if (workspaceId === 'inbox') return null
 
-  if (workspacesError) {
+  // #1801 (T24 evidence: "armed region removed from main;
+  // main>*=[div(workspace-container-error)]"): the full-screen error is the
+  // first-load state only. React Query keeps the last good list while a
+  // background refresh fails, and an already-loaded workspace shell — its
+  // conversation-history region included — must stay mounted instead of being
+  // replaced. Recovery for that state is unchanged: the #1632 refetch on the
+  // reconnect edge above. Only a failure with no list data yet (never loaded)
+  // keeps the full-screen Retry error.
+  if (workspacesError && workspaces.length === 0) {
     return (
       <QueryErrorState
         layout="fill"

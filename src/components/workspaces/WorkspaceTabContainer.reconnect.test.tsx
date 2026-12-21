@@ -371,4 +371,56 @@ describe('WorkspaceTabContainer — gateway reconnect (#1632)', () => {
     expect(requests).toEqual([{ method: 'GET', path: ACTIVE_PATH }, { method: 'GET', path: ACTIVE_PATH }])
     expect(useConnectionStore.getState().isConnected).toBe(true)
   })
+
+  // #1801 oracle (T24 evidence: "armed region removed from main;
+  // main>*=[div(workspace-container-error)]"): a gateway restart makes the
+  // workspace-list query refetch in the background while the last good list
+  // stays in the cache. The full-screen error is the FIRST-load state only —
+  // it must not replace an already-loaded workspace shell (the conversation
+  // history region unmounted for ~15 s in the reported runs). The refetch is
+  // driven through the real query client with the file's only doubles (raw
+  // HTTP answers 'failure'); no clock or retry behaviour is forced.
+  it('#1801: a failed background refresh keeps the loaded workspace mounted instead of the full-screen error', async () => {
+    const commits: { header: Element | null; content: Element | null; error: Element | null }[] = []
+    act(() => useConnectionStore.getState().setConnected(true))
+    responseMode = 'success'
+    await mountWorkspace(() => {
+      commits.push({
+        header: document.querySelector('[data-testid="workspace-top-bar"]'),
+        content: document.querySelector('[data-testid="workspace-reconnect-content"]'),
+        error: document.querySelector('[data-testid="workspace-container-error"]'),
+      })
+    })
+    await expectRecoveredWorkspace()
+    const header = screen.getByTestId('workspace-top-bar')
+    const content = screen.getByTestId('workspace-reconnect-content')
+    const firstRefetchCommit = commits.length
+
+    responseMode = 'failure'
+    await act(async () => { await queryClient.refetchQueries({ queryKey: ACTIVE_KEY }) })
+    // The observer's listener flush is timer-scheduled (notifyManager); wait
+    // until a render that reflects the failed refresh actually reached the
+    // component, or the screen assertions below read the pre-refetch screen.
+    await waitFor(() => expect(commits.length, 'the failed refresh must reach the component').toBeGreaterThan(firstRefetchCommit))
+
+    // Premise: the background refetch really ran and really failed while the
+    // last good list stayed cached — this is the state the T24 runs reported.
+    expect(requests).toEqual([
+      { method: 'GET', path: ACTIVE_PATH },
+      { method: 'GET', path: ACTIVE_PATH },
+    ])
+    expect(queryClient.getQueryState(ACTIVE_KEY)).toMatchObject({ status: 'error', fetchStatus: 'idle' })
+    expect(queryClient.getQueryData(ACTIVE_KEY)).toEqual([WORKSPACE])
+
+    // The loaded shell stays; the full-screen error does not replace it.
+    expect(screen.queryByTestId('workspace-container-error'), 'the full-screen error must not replace loaded content').toBeNull()
+    expect(screen.queryByText(ERROR_TEXT, { exact: true })).toBeNull()
+    expect(screen.getByTestId('workspace-top-bar')).toBe(header)
+    expect(screen.getByTestId('workspace-reconnect-content')).toBe(content)
+    expect(screen.getByRole('heading', { name: WORKSPACE.name })).toBeVisible()
+    const refetchCommits = commits.slice(firstRefetchCommit)
+    expect(refetchCommits.length, 'observe the failed-refresh renders rather than an empty history').toBeGreaterThan(0)
+    expect(refetchCommits.every((commit) => commit.header === header && commit.content === content && commit.error === null),
+      'every failed-refresh render must retain the loaded shell with no error-screen flash').toBe(true)
+  })
 })
