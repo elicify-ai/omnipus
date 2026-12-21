@@ -291,8 +291,10 @@ func (h *browserSignIns) closeSockets(id string, at time.Time) {
 }
 
 // armExpiry sets the expiry timer to the earliest pending end of lifetime,
-// unless it is already set at or before it. It reads the published set and
-// takes only timerMu.
+// waiting at most maxWait, unless it is already set at or before that. While
+// any sign-in has not ended, each firing arms it again, so a clock that
+// jumps forward still ends sign-ins within maxWait (FR-088). It reads the
+// published set and takes only timerMu.
 func (h *browserSignIns) armExpiry() {
 	next, ok := h.store.NextExpiry()
 	if !ok {
@@ -300,6 +302,10 @@ func (h *browserSignIns) armExpiry() {
 	}
 	h.timerMu.Lock()
 	defer h.timerMu.Unlock()
+	now := h.now()
+	if limit := now.Add(h.maxWait); limit.Before(next) {
+		next = limit
+	}
 	if h.timer != nil && !h.timerAt.After(next) {
 		return
 	}
@@ -307,7 +313,7 @@ func (h *browserSignIns) armExpiry() {
 		h.timer.Stop()
 	}
 	h.timerAt = next
-	h.timer = time.AfterFunc(next.Sub(h.now()), h.sweepExpired)
+	h.timer = time.AfterFunc(next.Sub(now), h.sweepExpired)
 }
 
 // sweepExpired ends every expired sign-in through HandleExpired, which runs
