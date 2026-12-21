@@ -78,7 +78,7 @@ import { routeTree } from '@/routeTree.gen'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SETTINGS_SEARCH_INDEX, sectionInfo, type SettingsSectionId } from '@/components/settings/settingsSections'
-import type { BrowserSessionList, IntegrationProvidersResponse } from '@/lib/api/generated/openapi-types'
+import type { IntegrationProvidersResponse } from '@/lib/api/generated/openapi-types'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 // The REAL stylesheet the SPA ships, read from disk: vitest's `?raw` returns
@@ -2001,13 +2001,52 @@ describe.each([
 // ── #1096: the sign-in search entries land in every Sign-in state ──────────
 //
 // CA ruling 21 Dec 07:28Z: spec line 466 has BOTH search entries open Sign-in
-// IN EVERY STATE — so a search made while the signed-in browsers list load
-// FAILS (S3, spec line 404) or is still LOADING (S1, spec line 401) must open
-// Sign-in and land on the entry's own row: no dead jump, no "no match"
-// (FR-075). The shell's row jump marks `[data-settings-row=…]` when the row
-// appears and never otherwise — a row the state never renders is a dead jump.
-describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in state (CA ruling 21 Dec 07:28Z)', () => {
+// IN EVERY STATE — no dead jump, no "no match". Landing corrected by CA
+// ruling 21 Dec 07:42Z: the spec FORBIDS the "Sign out other browsers…"
+// button while the list is loading (S1, spec line 401), after a failed load
+// (S3, spec line 404) and when only this browser is signed in (spec lines
+// 402–403; FR-090, spec line 1333), so the landing check for those states
+// does NOT use the button's control witness (which kept the rows red whatever
+// the product does). The CA's shape: the search lands on a marker that exists
+// in every state — the button area when the button shows, otherwise the
+// focusable Sign-in section heading (spec line 447). Builder input (lead
+// 07:53Z): in those states the sign-out-other-browsers marker will sit on
+// the heading area and may also contain the "Signed-in browsers" row (a row
+// inside another row, which this pack already accepts), so the landing's
+// witness is a STATE WITNESS on the "Sign-in" heading, not the control.
+describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in state (CA ruling 21 Dec 07:28Z, landing shaped by CA ruling 21 Dec 07:42Z)', () => {
   afterEach(() => { listAnswerOverride.reply = null })
+
+  /**
+   * The CA landing shape for a state where the button must not show: the
+   * jump lands on exactly one marker, that marker owns the focusable
+   * Sign-in section heading as its STATE WITNESS (the heading sits on or
+   * inside it, under the pack's ownership rule), it is marked to assistive
+   * tech, scrolled into view, and carries its own content.
+   */
+  async function expectLandingOnSectionHeading(stateCitation: string): Promise<void> {
+    let marked: Element | null = null
+    await waitFor(() => {
+      const all = document.querySelectorAll('[data-settings-row-target]')
+      expect(all.length, `FR-075 / CA ruling 21 Dec 07:28Z: the jump lands on exactly one marker — no dead jump, no "no match" (${stateCitation})`).toBe(1)
+      marked = all[0]
+    }, { timeout: 5_000 })
+    const landing = marked as Element
+    expect(
+      findSpecWitness(landing, ['Sign-in'], 'heading'),
+      `CA ruling 21 Dec 07:42Z: the landing target is the focusable Sign-in section heading (spec line 447) — or a marker that contains it — witnessed by the heading, not by the forbidden button (${stateCitation})`,
+    ).not.toBeNull()
+    expect(landing, 'FR-075: the landing is marked to assistive tech').toHaveAttribute('aria-current', 'true')
+    const scrolled = (Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mock.contexts as HTMLElement[]
+    expect(
+      scrolled.some((el) => el === landing || landing.contains(el)),
+      'FR-075: the jump scrolled the landing marker into view',
+    ).toBe(true)
+    expect(
+      (landing.textContent ?? '').trim().length,
+      'FR-075: the landing marker carries its own content',
+    ).toBeGreaterThan(0)
+  }
 
   it('searching "Signed-in browsers" while the list load failed opens Sign-in and lands on the row (S3, spec line 404)', async () => {
     // Harness control for the red-first proof: this entry's row renders in
@@ -2034,7 +2073,7 @@ describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in st
     )
   })
 
-  it('searching "Sign out other browsers" while the list load failed opens Sign-in and lands on the row (S3, spec line 404 — no dead jump)', async () => {
+  it('searching "Sign out other browsers" while the list load failed lands on the Sign-in heading (S3, spec line 404 — the button is absent there)', async () => {
     listAnswerOverride.reply = async () => { throw new Error('connection refused') }
     await openSettings()
     await jumpViaEntry('Sign out other browsers')
@@ -2046,16 +2085,16 @@ describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in st
       await screen.findByText(/Signed-in browsers could not be loaded/),
       'premise: the S3 failed-load state (spec line 404)',
     ).toBeInTheDocument()
-    await expectExactlyThisRowMarked(
-      await rowFor(
-        'sign-out-other-browsers',
-        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Sign out other browsers" search must land on its row while the list load failed (S3, spec line 404) — no dead jump, no "no match"',
-      ),
-      { entryRowId: 'sign-out-other-browsers' },
-    )
+    // The spec forbids the button in this state (S3, spec line 404; FR-090,
+    // spec line 1333): assert its absence, then land on the heading.
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent after a failed load (spec line 404; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    await expectLandingOnSectionHeading('S3, spec line 404')
   })
 
-  it('searching "Sign out other browsers" while the list is still loading opens Sign-in and lands on the row (S1, spec line 401)', async () => {
+  it('searching "Sign out other browsers" while the list is still loading lands on the Sign-in heading (S1, spec line 401 — the button is absent there)', async () => {
     listAnswerOverride.reply = () => new Promise(() => {})
     await openSettings()
     await jumpViaEntry('Sign out other browsers')
@@ -2067,12 +2106,37 @@ describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in st
       await screen.findByRole('status', { name: 'Loading Sign-in…' }),
       'premise: the S1 loading state (spec line 401)',
     ).toBeInTheDocument()
-    await expectExactlyThisRowMarked(
-      await rowFor(
-        'sign-out-other-browsers',
-        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Sign out other browsers" search must land on its row while the list is still loading (S1, spec line 401)',
-      ),
-      { entryRowId: 'sign-out-other-browsers' },
-    )
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent while the list is loading (spec line 401; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    await expectLandingOnSectionHeading('S1, spec line 401')
+  })
+
+  it('searching "Sign out other browsers" with only this browser signed in lands on the Sign-in heading (spec lines 402–403, FR-090 line 1333 — the button is absent there)', async () => {
+    // S2 with only this browser: the US-8 scenario 1 fixture filtered to its
+    // current sign-in, supplied inline through the existing holder (no new
+    // helper — the fixture data stays byte-identical to its source row).
+    listAnswerOverride.reply = async () => ({
+      sessions: [
+        { id: 'Zml4dHVyZS1jaHJvbWUtY3VycmVudA', label: 'Chrome on macOS', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T08:00:00Z', last_used_at: '2026-01-01T09:00:00Z', expires_at: '2026-01-02T08:00:00Z', current: true },
+      ],
+      max_sessions: 10,
+    })
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('No other browsers are signed in'),
+      'premise: the one-browser state (spec lines 402–403; FR-090, spec line 1333)',
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent when only this browser is signed in (spec lines 402–403; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    await expectLandingOnSectionHeading('one browser only, spec lines 402–403 / FR-090 line 1333')
   })
 })
