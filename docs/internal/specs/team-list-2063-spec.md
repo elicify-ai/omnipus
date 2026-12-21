@@ -680,7 +680,7 @@ Boundary conditions:
 **Category**: Edge Case
 - **Given** the browser reports `prefers-reduced-motion: reduce`
 - **When** the person types "mi" on the Graph
-- **Then** Jim's node has no opacity transition (computed transition duration for opacity is 0 s)
+- **Then** Jim's node has no opacity transition (computed transition duration for opacity is 0 s) (property none; duration value ignored)
 
 #### Scenario: Typing zoom keys in the search field does not zoom
 **Traces to**: User Story 7, Acceptance Scenario 13
@@ -902,7 +902,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 | 4 | Fit after row 1's opening | below floor by choice | all nodes in view; zoom < 80 % allowed | Fit shows the whole graph below 80 % | Fit keeps the true fit |
 | 5 | panel 320 px, Graph toolbar | hint line, narrowest | hint text whole, wrapped | The hint line wraps | — |
 | 6 | a panel width where room (FR-032a) is 160 px | mini-map shrinks | mini-map drawn, width 160 ± 1 px, not overlapping the zoom control, zoom control centre clickable | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; catches a fixed-size mini-map |
-| 7 | a canvas where room (FR-032a) is 131 px or less | below the 132 px floor | no mini-map drawn; Fit and dragging work | Fit shows the whole graph below 80 % | CA 19:20Z, testability; reach it with the narrowest supported layout; below-floor side covered by unit rows only; no supported layout reaches it (320 px panel room 135, phone 212), CA 23:10Z |
+| 7 | a canvas where room (FR-032a) is 131 px or less | below the 132 px floor | no mini-map drawn; Fit and dragging work | Fit shows the whole graph below 80 % | CA 19:20Z, testability; reach it with the narrowest supported layout; below-floor side covered by unit rows only; no supported layout reaches it (320 px panel room 135, phone 160.6 — FR-032a: room = canvas − pill right edge − 8 − inset = 366 − 182.36 − 8 − 15 on the 390 px phone (canvas x 12; touch zoom-control wrapper x 27–194.4, 44 px buttons, left inset 15), measured inputs from the UAT tester's round-2 H10 phone section (/workspace/logs/2063/uat/tester/REPORT-2.md: "Room = 366 − 182.36 − 8 − 15 = 160.64"; the drawn mini-map 161 agrees within 1 px — the earlier "phone 212" predated the 44-px touch zoom control, whose wrapper is 167 px wide against the 115-px desktop control), CA 02:22Z; the original re-aim note CA 23:10Z) |
 | 8 | a canvas where room (FR-032a) is 132 to 133 px | at the floor | mini-map drawn, width = room ± 1 px (at least 132) | Dragging the canvas reaches the other nodes | CA 19:20Z, testability; the floor is inclusive; re-aimed to the narrowest layout, 318 px needed is below the 320 px minimum, CA 22:48Z |
 | 6 | Tasks graph, 50 tasks | regression | zoom ≥ 80 %; top-left card whole; positions unchanged | The task graph opens as before | unchanged code |
 | 7 | Same setup as row 1 | layout in rows | node columns = the largest N with N × 220 + (N − 1) × 32 ≤ canvas width; conversation agents and the Verifier in rows above workers; delegators before the agents they delegate to in each group; same 6 lines | A wide team is arranged in rows that fit the panel width | Mac layout on release (founder Q6 A, 21 Dec 2026); before 115eb894ab: one wide top-down picture needing sideways drag |
@@ -951,6 +951,7 @@ Each report has the section "Does it make sense to a person?" (TEAM-RULES). Hand
 - **FR-021**: The Graph MUST use the same matching rule as the List (FR-005, FR-008, and the unknown-member rule of FR-003 for deleted-agent nodes), so both views agree on which members match.
 - **FR-022**: Nodes that are not team-list members — the Verifier (System agent) node and Omnipus's own node in the default workspace — MUST never be faded and MUST NOT be counted.
 - **FR-023**: A faded node MUST stay in the Tab order and operable exactly as an unfaded node (open the editor, Delegate…, Edit, Remove, drag, line target), and MUST show at full strength while it has keyboard focus or the pointer is over it.
+- **Note on "at full strength" (CA Q2, 18 Dec)**: a faded node reads full strength while keyboard focus is on the node itself or on its own Delegate button, and fades back to 0.35 once focus or the pointer leaves the node.
 - **FR-024**: A faded node MUST expose "does not match the filters" after its name to assistive technology; an unfaded node MUST NOT.
 - **FR-025**: The change between faded and full strength MUST be instant when the person's system asks for reduced motion; otherwise any animation MUST last at most 150 ms.
 - **FR-026**: With no match on the Graph, the graph MUST stay on screen and editable with every member node faded, the count line "0 of <total> agents matching “<text>”" and Clear filters; the List's no-match message MUST NOT replace the graph.
