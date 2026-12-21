@@ -263,7 +263,8 @@ func TestHandleLogout_ClearsBothCookies(t *testing.T) {
 // spec lines 287/289). The file stays (no deletion) as the tombstone of the
 // removed test.
 
-// TestRevokeUserToken_ClearsLegacyTokenHashWhenPresentedTokenVerifies covers// revokeUserToken's legacy single-token_hash branch directly. This branch had
+// TestRevokeUserToken_ClearsLegacyTokenHashWhenPresentedTokenVerifies covers
+// revokeUserToken's legacy single-token_hash branch directly. This branch had
 // ZERO test coverage anywhere in the suite before this test: grep confirmed no
 // test file referenced revokeUserToken at all. Mutation-proven — deleting the
 // legacy-clear block entirely left TestHandleLogout*/TestHandleLogin*/
