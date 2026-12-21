@@ -26,7 +26,16 @@
 //  4. Test2181SecretSubmitIntoPersonStoppedRun_StartsNothing — S-5: after a
 //     person Stop and the task's finalise, submitting the secret into the
 //     stopped run starts no model turn and no secret wording reaches either
-//     chat. Not necessarily red: the verdict is reported plainly.
+//     chat. The row drives whatever continuation the real resume path
+//     publishes (CHECK F-1, af445ebd45: a published-but-unconsumed wake
+//     proves nothing), and the CA 21:56Z condition requires it shown able
+//     to fail — its failing proof is the saved mutant run. Not necessarily
+//     red: the verdict is reported plainly.
+//  9. Test2181SecretContinuationIntoNotStoppedRun_OneNewCall_Control — the
+//     S-5 instrument control (CA 21:56Z): a NOT-stopped run of the same
+//     frozen-secret machinery whose saved secret, driven through the same
+//     real resume consumer, produces exactly one new model call — the
+//     instrument can see a turn.
 //  5. Test2181PersonStoppedRun_SidePanelStateNotFailed — S-6: the
 //     subagent_state row the parent's side panel receives for a
 //     person-stopped run is not "failed"; it carries the existing
@@ -58,6 +67,8 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -89,6 +100,28 @@ func r9StopAndSettle(t *testing.T, al *AgentLoop, tk *task.Task) {
 		return err == nil && got != nil && task.IsTerminal(got.Status)
 	}, 20*time.Second, 20*time.Millisecond, "the task must be terminal after the stop")
 	al.taskExecutor.Drain(20 * time.Second)
+}
+
+// r9TakeWakeWithin pops the resume continuation carrying the given request id
+// off the inbound bus if it is published within d. ok is false when nothing
+// arrived — the caller decides whether silence is a failure. This is the
+// S-5 rows' tie between a submission and its consequence: the checker's
+// mutation proof (F-1, CHECK report af445ebd45) showed a real continuation
+// published but never consumed, which the row must not survive.
+func r9TakeWakeWithin(t *testing.T, b *bus.MessageBus, requestID string, d time.Duration) (bus.InboundMessage, bool) {
+	t.Helper()
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	for {
+		select {
+		case msg := <-b.InboundChan():
+			if msg.Metadata[secretResumeMetadataKey] == requestID {
+				return msg, true
+			}
+		case <-deadline.C:
+			return bus.InboundMessage{}, false
+		}
+	}
 }
 
 // Test2181AgentStoppedRun_CountsAsFailure_KeepsSecretLine is S-1 (a): an
@@ -291,6 +324,19 @@ func Test2181SecretSubmitIntoPersonStoppedRun_StartsNothing(t *testing.T) {
 	} else {
 		t.Logf("S-5 observation: Submit accepted the secret into the stopped run (card state %q)", submitted.Card.State)
 	}
+	// Drive whatever the real continuation path published — the S-5 oracle
+	// (CA 21:56Z) is about the TURN the continuation would start, so the
+	// row consumes the wake through the same resume driver production uses;
+	// a published-but-unconsumed wake proves nothing (CHECK F-1,
+	// af445ebd45: the mutant published and the row passed blind). Green
+	// product publishes nothing here, so silence is not a failure; a
+	// mutation that lets a stopped submission through publishes a wake,
+	// and the driven consumer is what turns it into a countable model
+	// turn.
+	if wake, woke := r9TakeWakeWithin(t, r.f.bus, r.card.Card.RequestId, 3*time.Second); woke {
+		t.Logf("S-5 observation: a continuation WAS published for the stopped run — driving the real resume consumer")
+		deliverSavedContinuation2181(r.f.al, wake)
+	}
 	r.f.al.taskExecutor.Drain(20 * time.Second)
 
 	require.Equal(t, callsBefore, len(r.f.provider.calls(r.sid)),
@@ -311,6 +357,56 @@ func Test2181SecretSubmitIntoPersonStoppedRun_StartsNothing(t *testing.T) {
 				"S-5: no finished-task line for a secret the stopped run never used (chat %s, entry %s)", chat, e.ID)
 		}
 	}
+}
+
+// Test2181SecretContinuationIntoNotStoppedRun_OneNewCall_Control proves the
+// S-5 instrument can SEE a permitted continuation (CA 21:56Z: S-5 must be
+// shown able to fail, or it stays OPEN): a NOT-stopped run of the same
+// frozen-secret machinery — a steered helper parked on its own pending card,
+// never stopped — whose saved secret, driven through the same real resume
+// consumer, produces exactly one new model call. Without this control a
+// silent S-5 could not be told apart from a blind one.
+func Test2181SecretContinuationIntoNotStoppedRun_OneNewCall_Control(t *testing.T) {
+	// A real steered helper raises a card through the registered tool and
+	// parks on it — parked, never stopped (the same shape the restart
+	// acceptance fixture uses). The saved secret's continuation wake is
+	// consumed by the same real resume driver the S-5 row uses, and must
+	// produce exactly one new model call.
+	f := newSecretWakeAcceptanceFixture(t, false /* blockFirst */, true /* askFirst */)
+	cards := make(chan secretrequest.Record, 1)
+	f.al.SecretRequests().SetSink(func(rec secretrequest.Record) {
+		if rec.Card.State == "pending" {
+			cards <- rec
+		}
+	})
+	child := f.launch(t, "r9-instrument-control")
+	dispatch, err := NewSteerLauncher(f.al).Dispatch(context.Background(), child.SessionID, child.Generation)
+	require.NoError(t, err, "instrument: the helper dispatches")
+	require.Equal(t, steer.DispatchRunning, dispatch.State,
+		"instrument: the helper's original turn is admitted")
+	var pending secretrequest.Record
+	select {
+	case pending = <-cards:
+	case <-time.After(10 * time.Second):
+		t.Fatal("instrument: the helper did not raise its pending secret card")
+	}
+	joinGoalFixtureRuns(t, f.al)
+	sid := pending.Card.SessionId
+	callsBefore := len(f.provider.calls(sid))
+	require.Equal(t, 1, callsBefore,
+		"instrument: the parked helper's original turn ran (a park is not a stop)")
+
+	_, wake := f.submit(t, pending)
+	require.Equal(t, sid, wake.AsyncTranscriptSessionID,
+		"instrument: the published continuation names the helper's own session")
+
+	deliverSavedContinuation2181(f.al, wake)
+	require.Eventually(t, func() bool {
+		return len(f.provider.calls(sid)) == callsBefore+1
+	}, 20*time.Second, 20*time.Millisecond,
+		"the driven continuation must produce exactly one new model call")
+	require.Equal(t, callsBefore+1, len(f.provider.calls(sid)),
+		"control (CA 21:56Z): the instrument observes a permitted continuation — exactly one new model call through the real resume consumer")
 }
 
 // Test2181PersonStoppedRun_SidePanelStateNotFailed is S-6: the
