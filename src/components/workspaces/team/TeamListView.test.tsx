@@ -7,7 +7,7 @@
  * and the wireframe notes — never from the current component output. On the
  * base commit the component has neither ListGroups, nor a search/Kind filter,
  * nor a card-body button, so these tests are RED for exactly that reason (the
- * red run is saved under /workspace/logs/2063/ta/runs/).
+ * red run is recorded in the #2063 lane T evidence).
  *
  * Prop contract fixed by this RED pack for lane F (CA-1: the shared search and
  * Kind state lives in WorkspaceTeamTab, which renders the one search row above
