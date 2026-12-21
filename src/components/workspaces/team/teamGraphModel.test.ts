@@ -804,13 +804,17 @@ describe('layoutTeamGraphRows (#2061)', () => {
 describe('layoutTeamGraphRows — the #2063 Mac-layout rows (founder Q6 A)', () => {
   const NODE_WIDTH = 220 // Machine-Verifiable "Layout": the 220 px node width
   const COLUMN_GAP = 32 // Machine-Verifiable "Layout": the 32 px column gap
-  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with six
-  // lines, plus the Verifier (implicit System node). Agent types decide the
-  // two groups (Main = you chat with, Subagent = worker), as on release.
+  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with
+  // seven lines, plus the Verifier (implicit System node). Agent types
+  // decide the two groups (Main = you chat with, Subagent = worker), as on
+  // release. zed is listed BEFORE rex on purpose: rex delegates to zed
+  // (the seventh line), so the worker group's reading order must put the
+  // delegator first even though the input lists his target first — the
+  // reversed-input premise the delegators-first rule has to survive.
   const TEAM_AGENTS: Agent[] = [
     agent('mia'), agent('jim'), agent('ada'), agent('noah'), agent('liv'), agent('sam'),
-    agent('ops', { type: 'Subagent' }), agent('scout', { type: 'Subagent' }),
-    agent('rex', { type: 'Subagent' }), agent('zed', { type: 'Subagent' }),
+    agent('ops', { type: 'Subagent' }), agent('zed', { type: 'Subagent' }),
+    agent('scout', { type: 'Subagent' }), agent('rex', { type: 'Subagent' }),
     agent('judge', { name: 'Verifier', type: 'system' }),
   ]
   const LINES: Array<{ from: string; to: string }> = [
@@ -820,9 +824,10 @@ describe('layoutTeamGraphRows — the #2063 Mac-layout rows (founder Q6 A)', () 
     { from: 'ada', to: 'rex' },
     { from: 'noah', to: 'zed' },
     { from: 'liv', to: 'sam' },
+    { from: 'rex', to: 'zed' },
   ]
   const TEAM_STATE: TeamEditState = {
-    members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'scout', 'rex', 'zed'],
+    members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'zed', 'scout', 'rex'],
     edges: LINES.map((line) => ({ from: line.from, to: line.to, modes: ['direct' as const], depth: 2 })),
     defaultDepth: 3,
   }
@@ -882,15 +887,34 @@ describe('layoutTeamGraphRows — the #2063 Mac-layout rows (founder Q6 A)', () 
     expect(loopPositions.b, 'loop member b lost its position').toBeDefined()
   })
 
+  it('in the workers group too, an agent that delegates comes first even when the input lists the agent he delegates to first (spec line 43, line 233 AS-9, line 364 "Layout")', () => {
+    // Reversed-input worker-to-worker delegation (checker c8371047a5,
+    // finding 1): rex delegates to zed and zed is listed BEFORE rex in
+    // TEAM_AGENTS, so only rex's own delegation depth can put him first in
+    // the workers group. Reading order is by row, then by column.
+    const positions = modelRowsFor(3)
+    expect(
+      readingOrderOf(positions, 'rex'),
+      'rex must come before zed in the workers group reading order, because rex delegates to zed although zed is listed first in the input',
+    ).toBeLessThan(readingOrderOf(positions, 'zed'))
+  })
+
   it('keeps every delegation line between the same two agents (the edge set is carried unchanged; spec line 364 "Layout")', () => {
     // The edge set is owned by buildTeamGraphModel (the layout only
-    // positions nodes), so the PAIRS are asserted there — each edge id must
-    // equal the Dataset E row 7 input lines, none added, none dropped; and
-    // every node must still receive a position for the placed rows.
+    // positions nodes), so the returned (from,to) ENDPOINT PAIRS are
+    // asserted exactly — as tuples, not edge ids — so a model that remaps
+    // either endpoint (swapped direction, redirected target) fails here;
+    // and every node must still receive a position for the placed rows.
     const { edges } = buildTeamGraphModel(TEAM_STATE, TEAM_AGENTS)
-    const carriedPairs = edges.map((edge) => edge.id).sort()
-    const inputPairs = LINES.map((line) => `${line.from}->${line.to}`).sort()
-    expect(carriedPairs, 'the team must carry exactly the six seeded lines').toEqual(inputPairs)
+    const carriedPairs = edges
+      .map((edge) => ({ from: edge.from, to: edge.to }))
+      .sort((a, b) => `${a.from}->${a.to}`.localeCompare(`${b.from}->${b.to}`))
+    const seededPairs = LINES.map((line) => ({ from: line.from, to: line.to }))
+      .sort((a, b) => `${a.from}->${a.to}`.localeCompare(`${b.from}->${b.to}`))
+    expect(
+      carriedPairs,
+      'the team must carry exactly the seven seeded lines between the same endpoint pairs',
+    ).toEqual(seededPairs)
     const positions = modelRowsFor(3)
     for (const nodeAgent of TEAM_AGENTS) {
       expect(positions[nodeAgent.id], `node ${nodeAgent.id} lost its position`).toBeDefined()

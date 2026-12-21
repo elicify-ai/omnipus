@@ -85,10 +85,10 @@ async function listReady(client: QueryClient) {
 // shared open-the-group step for the 8 named tests. A collapsed Team list
 // group renders no cards, so a test that reads a card opens that card's
 // group first. No assertion is added, changed or removed anywhere below.
-async function openConversationGroup(_user: ReturnType<typeof userEvent.setup>) {
+async function openConversationGroup() {
   await openTeamListGroupForAgent((groupName) => screen.getByRole('button', { name: groupName }), 'conversation')
 }
-async function openWorkersGroup(_user: ReturnType<typeof userEvent.setup>) {
+async function openWorkersGroup() {
   await openTeamListGroupForAgent((groupName) => screen.getByRole('button', { name: groupName }), 'worker')
 }
 
@@ -123,14 +123,13 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     expect(screen.queryByTestId('team-graph-canvas')).not.toBeInTheDocument()
   })
   it('BDD-12.3 shows names, avatar, conversation kind, model and other workspaces', async () => {
-    const user = userEvent.setup()
     const client = renderTeam()
     await listReady(client)
-    await openConversationGroup(user)
+    await openConversationGroup()
     // Round 5 (lead 14:17Z): the card set spans BOTH groups — SALES has Mia
     // plus two workers — so the workers group is opened too before the
     // assertions. Steps only; no assertion changes.
-    await openWorkersGroup(user)
+    await openWorkersGroup()
     expect(screen.getByText('Mia', { exact: true })).toBeVisible()
     expect(screen.getByText(/conversation agent/i)).toBeVisible()
     expect(screen.getByText('sales-model', { exact: true })).toBeVisible()
@@ -138,14 +137,13 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     expect(screen.getAllByTestId('agent-icon')).toHaveLength(3)
   })
   it('BDD-12.3 keeps both native and external workers in a separate workers section', async () => {
-    const user = userEvent.setup()
     const client = renderTeam()
     await listReady(client)
     // Round 5 (lead 14:17Z): "Mia" lives in the still-closed conversation
     // group, so that group is opened as well before the assertions. Steps
     // only; no assertion changes.
-    await openConversationGroup(user)
-    await openWorkersGroup(user)
+    await openConversationGroup()
+    await openWorkersGroup()
     // CA ruling A (12:52Z): LOCATOR ONLY — the group's DisclosureRow BUTTON
     // with the same visible name replaces the heading role (no getByText, no
     // partial name); every assertion below is unchanged.
@@ -158,10 +156,9 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
   })
   it('US-1 AS-4 hides Omnipus from the default-workspace list, not just its avatar', async () => {
     vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(delegation(DEFAULT))
-    const user = userEvent.setup()
     const client = renderTeam(DEFAULT)
     await listReady(client)
-    await openConversationGroup(user)
+    await openConversationGroup()
     expect(screen.getByText('Mia', { exact: true })).toBeVisible()
     expect(screen.queryByText('Omnipus', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /edit omnipus/i })).not.toBeInTheDocument()
@@ -191,14 +188,14 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     expect(screen.getByRole('radio', { name: /^list$/i })).toBeChecked()
     // #2063 step (CA ruling A): the returned List's cards live in a group —
     // open it before the card-content assertions.
-    await openConversationGroup(user)
+    await openConversationGroup()
     expect(screen.getByText('sales-model', { exact: true })).toBeVisible()
   })
   it('BDD-12.10 exposes Edit, Remove from this workspace and Delete everywhere without hover', async () => {
     const user = userEvent.setup()
     const client = renderTeam()
     await listReady(client)
-    await openConversationGroup(user)
+    await openConversationGroup()
     await openActions(user, 'Mia')
     expect(screen.getByRole('button', { name: /edit mia/i })).toBeEnabled()
     expect(screen.getByRole('button', { name: /remove.*this workspace/i })).toBeEnabled()
@@ -208,7 +205,7 @@ describe('WU-10 Team list, not the old graph-only surface', () => {
     const user = userEvent.setup()
     const client = renderTeam()
     await listReady(client)
-    await openConversationGroup(user)
+    await openConversationGroup()
     await openActions(user, 'Mia')
     screen.getByRole('button', { name: /edit mia/i }).focus()
     await user.keyboard('{Enter}')
@@ -280,7 +277,7 @@ describe('WU-10 Team state contract (FR-112, spec §6.3)', () => {
     await settled(client)
     await userEvent.setup().click(screen.getByRole('button', { name: /^retry$/i }))
     await listReady(client)
-    await openConversationGroup(userEvent.setup())
+    await openConversationGroup()
     expect(screen.getByText('Mia', { exact: true })).toBeVisible()
     expect(screen.queryByText(/Agent roster offline/)).not.toBeInTheDocument()
   })
@@ -291,7 +288,7 @@ describe('WU-10 Team state contract (FR-112, spec §6.3)', () => {
     await act(async () => { await client.invalidateQueries({ queryKey: ['agents'] }) })
     // #2063 step (CA ruling A): open the group so the cached cards it holds
     // are rendered for the assertions below.
-    await openConversationGroup(userEvent.setup())
+    await openConversationGroup()
     // Preserve every original postcondition; invalidate completion precedes DOM delivery.
     await waitFor(() => {
       expect(screen.getByText(/may be out of date/i)).toBeVisible()

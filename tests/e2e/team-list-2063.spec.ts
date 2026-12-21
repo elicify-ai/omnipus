@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './fixtures/console-errors';
 import { newAdminApiContext } from './fixtures/admin-api';
 import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
+import { graphSettled, readZoomPercent } from './support/graph-settled';
 
 /**
  * #2063/#2061 lane T — the targeted browser spec (spec test-plan items 7, 11
@@ -144,35 +145,6 @@ async function openGraphView(page: Page): Promise<void> {
   await page.getByRole('radio', { name: /^Graph$/i }).click();
   await expect(page.getByTestId('team-graph-canvas')).toBeVisible();
   await expect(page.getByTestId('zoomable-view-percent')).toHaveText(/%\u2009?$/);
-}
-
-async function readZoomPercent(page: Page): Promise<number> {
-  const text = (await page.getByTestId('zoomable-view-percent').innerText()).trim();
-  const match = text.match(/(\d+)/);
-  expect(match, `PREREQUISITE: zoom control reads a percent, got ${JSON.stringify(text)}`).not.toBeNull();
-  return Number(match![1]);
-}
-
-// The delegation lines and the opening frame arrive asynchronously: the
-// graph lays out once before the seeded delegation lines load, and the rows
-// are arranged again when they land (spec line 334 "re-arranged when the
-// column count changes" runs on the loaded model). A row that measures or
-// drags straight after opening would therefore see a moving picture — the
-// r20 run caught exactly that (one node's row index differed before and
-// after a same-column resize). Every such row waits for the seeded lines
-// to be on the canvas (the US-9 seed has exactly six, per ROW1_LINES) and
-// for the zoom control to read steady.
-async function graphSettled(page: Page): Promise<void> {
-  await expect
-    .poll(() => page.locator('.react-flow__edge').count(), { timeout: 30_000 })
-    .toBe(ROW1_LINES.length);
-  let last = -1;
-  for (let i = 0; i < 8; i++) {
-    const now = await readZoomPercent(page);
-    if (now === last && i > 0) return;
-    last = now;
-    await page.waitForTimeout(200);
-  }
 }
 
 /** Bounding client rect of the team graph canvas, in page coordinates. */
@@ -876,7 +848,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // The delegation lines land asynchronously and re-arrange the rows when
     // they do (spec line 334 runs on the loaded model); measure only once
     // the seeded six are drawn and the zoom control reads steady.
-    await graphSettled(page);
+    await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
     const frame = await canvasRect(page);
     const before = await page.getByTestId(`team-node-${byKey('zed')}`).boundingBox();
     expect(before, 'PREREQUISITE: the last node is rendered').not.toBeNull();
@@ -1249,7 +1221,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // two-column step is 472 px), an eleven-row picture taller than the
     // panel, and a room of roughly 300 px — above the 200 px cap.
     await openAtDock(page, 460);
-    await graphSettled(page);
+    await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
     const wide = await measureRoom(page, 'wide row (docked 460)', 460);
     expect(wide.room, `PREREQUISITE: the room exceeds the 200 px cap (measured ${wide.room.toFixed(1)} px)`).toBeGreaterThan(200);
     const { hidden, sample } = await probeAt(page, 'wide row (docked 460)', 460);
@@ -1315,7 +1287,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       // when they do; the outside-node detection and the drag displacement
       // must read the settled picture (spec line 334 runs on the loaded
       // model).
-      await graphSettled(page);
+      await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
       const dragFrame = await canvasRect(page);
       const dragBoxes = await Promise.all(
         agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
@@ -1506,7 +1478,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // The delegation lines land asynchronously and re-arrange the rows when
     // they do (spec line 334 runs on the loaded model); measure only the
     // settled picture on both sides of the resize.
-    await graphSettled(page);
+    await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
     const widthBefore = (await canvasRect(page)).width;
     const before = await relativeBoxes(page);
     const zoomBefore = await readZoomPercent(page);
@@ -1542,7 +1514,7 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // The delegation lines land asynchronously and re-arrange the rows when
     // they do; the drag and the dropped position must read the settled
     // picture (spec line 334 runs on the loaded model).
-    await graphSettled(page);
+    await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
     // Drag mia's node body to reposition it (a body drag is not the click
     // that opens the editor: the pointer moves, so React Flow suppresses it).
     const frameBefore = await canvasRect(page);
