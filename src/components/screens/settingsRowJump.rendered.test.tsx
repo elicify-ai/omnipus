@@ -78,7 +78,7 @@ import { routeTree } from '@/routeTree.gen'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SETTINGS_SEARCH_INDEX, sectionInfo, type SettingsSectionId } from '@/components/settings/settingsSections'
-import type { IntegrationProvidersResponse } from '@/lib/api/generated/openapi-types'
+import type { BrowserSessionList, IntegrationProvidersResponse } from '@/lib/api/generated/openapi-types'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 // The REAL stylesheet the SPA ships, read from disk: vitest's `?raw` returns
@@ -293,6 +293,15 @@ vi.mock('@/lib/api', async (importOriginal) => {
 // diagnostic run r5-dx-rowjump.log: killed by `timeout 1500` at exit=124
 // after "RUN v4.1.11" with zero test output). A factory-time import is only
 // safe from a data-only module.
+// The per-test override for the Sign-in list answer, hoisted so the mock
+// factory below can read it without a temporal-dead-zone error (vi.mock
+// factories run during the file's own import phase, before any module-scope
+// const). Null: answer the US-8 scenario 1 fixture. Set by the #1096
+// every-state rows (CA ruling 21 Dec 07:28Z) to hold the load pending (S1)
+// or fail it (S3) without a new helper; those rows restore null after
+// themselves.
+const listAnswerOverride = vi.hoisted(() => ({ reply: null as null | (() => Promise<unknown>) }))
+
 vi.mock('@/lib/api/browserSessions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/browserSessions')>()
   const browserSessionsG1 = {
@@ -305,7 +314,9 @@ vi.mock('@/lib/api/browserSessions', async (importOriginal) => {
   }
   return {
     ...actual,
-    listBrowserSessions: vi.fn(async () => browserSessionsG1),
+    listBrowserSessions: vi.fn(
+      () => listAnswerOverride.reply?.() ?? Promise.resolve(browserSessionsG1),
+    ),
   }
 })
 
@@ -1985,4 +1996,83 @@ describe.each([
       { entryRowId: entry.row, queryClient },
     )
   }, 20_000)
+})
+
+// ── #1096: the sign-in search entries land in every Sign-in state ──────────
+//
+// CA ruling 21 Dec 07:28Z: spec line 466 has BOTH search entries open Sign-in
+// IN EVERY STATE — so a search made while the signed-in browsers list load
+// FAILS (S3, spec line 404) or is still LOADING (S1, spec line 401) must open
+// Sign-in and land on the entry's own row: no dead jump, no "no match"
+// (FR-075). The shell's row jump marks `[data-settings-row=…]` when the row
+// appears and never otherwise — a row the state never renders is a dead jump.
+describe('FR-075 / #1096 — the sign-in search entries land in every Sign-in state (CA ruling 21 Dec 07:28Z)', () => {
+  afterEach(() => { listAnswerOverride.reply = null })
+
+  it('searching "Signed-in browsers" while the list load failed opens Sign-in and lands on the row (S3, spec line 404)', async () => {
+    // Harness control for the red-first proof: this entry's row renders in
+    // every state only since the product's every-state fix — on the pre-fix
+    // product this same search is a dead jump, so a red here isolates the
+    // other entries' reds to the product, not to this harness.
+    listAnswerOverride.reply = async () => { throw new Error('connection refused') }
+    await openSettings()
+    await jumpViaEntry('Signed-in browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Signed-in browsers could not be loaded/),
+      'premise: the S3 failed-load state (spec line 404)',
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        'signed-in-browsers',
+        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Signed-in browsers" search must land on its row while the list load failed (S3, spec line 404)',
+      ),
+      { entryRowId: 'signed-in-browsers' },
+    )
+  })
+
+  it('searching "Sign out other browsers" while the list load failed opens Sign-in and lands on the row (S3, spec line 404 — no dead jump)', async () => {
+    listAnswerOverride.reply = async () => { throw new Error('connection refused') }
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Signed-in browsers could not be loaded/),
+      'premise: the S3 failed-load state (spec line 404)',
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        'sign-out-other-browsers',
+        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Sign out other browsers" search must land on its row while the list load failed (S3, spec line 404) — no dead jump, no "no match"',
+      ),
+      { entryRowId: 'sign-out-other-browsers' },
+    )
+  })
+
+  it('searching "Sign out other browsers" while the list is still loading opens Sign-in and lands on the row (S1, spec line 401)', async () => {
+    listAnswerOverride.reply = () => new Promise(() => {})
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('status', { name: 'Loading Sign-in…' }),
+      'premise: the S1 loading state (spec line 401)',
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        'sign-out-other-browsers',
+        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Sign out other browsers" search must land on its row while the list is still loading (S1, spec line 401)',
+      ),
+      { entryRowId: 'sign-out-other-browsers' },
+    )
+  })
 })
