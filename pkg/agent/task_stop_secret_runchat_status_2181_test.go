@@ -76,12 +76,14 @@ package agent
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -124,6 +126,14 @@ func pressStopInRunChat(t *testing.T, al *AgentLoop, sessionID string) StopResul
 	return res
 }
 
+// deliverSavedContinuation2181 delivers the saved continuation once and
+// deliberately discards its return values: the F2/F3 oracles are the main
+// chat's handback text and the wording sweeps, not the resume response.
+func deliverSavedContinuation2181(al *AgentLoop, wake bus.InboundMessage) {
+	resp, _, runErr := al.processSecretResume(context.Background(), wake)
+	_, _ = resp, runErr
+}
+
 // runStopStatus2181 bundles what the rows observe around one person Stop.
 type runStopStatus2181 struct {
 	al         *AgentLoop
@@ -138,6 +148,7 @@ type runStopStatus2181 struct {
 // event bus — the frame the SPA receives (contracts asyncapi.yaml
 // TaskStatusChangedFrame) to know a task's status changed.
 type taskStatusEventLog2181 struct {
+	mu     sync.Mutex
 	events []TaskStatusChangedPayload
 }
 
@@ -157,7 +168,9 @@ func (l *taskStatusEventLog2181) start(t *testing.T, al *AgentLoop) {
 					return
 				}
 				if p, is := ev.Payload.(TaskStatusChangedPayload); is {
+					l.mu.Lock()
 					l.events = append(l.events, p)
+					l.mu.Unlock()
 				}
 			case <-done:
 				return
@@ -169,6 +182,8 @@ func (l *taskStatusEventLog2181) start(t *testing.T, al *AgentLoop) {
 // hasFailedEventFor reports whether a task_status_changed event carried
 // status failed for taskID.
 func (l *taskStatusEventLog2181) hasFailedEventFor(taskID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for _, p := range l.events {
 		if p.TaskID == taskID && p.Status == want2181FailedStatus {
 			return true
@@ -299,8 +314,8 @@ func Test2181RunChatStop_SecretRun_NoSecretWordingAfterStop(t *testing.T) {
 	// the Stop are swept (the card's own chat furniture predates it).
 	seen := make(map[string]bool)
 	for _, sid := range []string{r.sid, r.f.root} {
-		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
-		require.NoError(t, err)
+		entries, readErr := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, readErr)
 		for _, e := range entries {
 			seen[e.ID] = true
 		}
@@ -308,15 +323,15 @@ func Test2181RunChatStop_SecretRun_NoSecretWordingAfterStop(t *testing.T) {
 
 	pressStopInRunChat(t, r.f.al, r.sid)
 	require.Eventually(t, func() bool {
-		got, err := GetTaskStore(r.f.al).Get(r.tk.ID)
-		return err == nil && got != nil && task.IsTerminal(got.Status)
+		got, checkErr := GetTaskStore(r.f.al).Get(r.tk.ID)
+		return checkErr == nil && got != nil && task.IsTerminal(got.Status)
 	}, 20*time.Second, 20*time.Millisecond, "the task must be terminal after the person's Stop")
 	r.f.al.taskExecutor.Drain(20 * time.Second)
 
 	// Sweep 1: every NEW chat line in the run's and the root's chat.
 	for _, sid := range []string{r.sid, r.f.root} {
-		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
-		require.NoError(t, err)
+		entries, readErr := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, readErr)
 		for _, e := range entries {
 			if seen[e.ID] {
 				continue
@@ -413,8 +428,8 @@ func Test2181RunChatStop_SavedThenStopped_NoSecretLine(t *testing.T) {
 	// drive are judged (the card's own chat furniture predates it).
 	seen := make(map[string]bool)
 	for _, sid := range []string{r.sid, r.f.root} {
-		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
-		require.NoError(t, err)
+		entries, readErr := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, readErr)
 		for _, e := range entries {
 			seen[e.ID] = true
 		}
@@ -430,18 +445,18 @@ func Test2181RunChatStop_SavedThenStopped_NoSecretLine(t *testing.T) {
 	require.True(t, vetoRec.ResumeStopped,
 		"instrument: the person's Stop vetoed the saved request (ResumeStopped) — without the veto this row proves nothing")
 	require.Eventually(t, func() bool {
-		got, err := GetTaskStore(r.f.al).Get(r.tk.ID)
-		return err == nil && got != nil && task.IsTerminal(got.Status)
+		got, checkErr := GetTaskStore(r.f.al).Get(r.tk.ID)
+		return checkErr == nil && got != nil && task.IsTerminal(got.Status)
 	}, 20*time.Second, 20*time.Millisecond, "the task must be terminal after the person's Stop")
 	r.f.al.taskExecutor.Drain(20 * time.Second)
 
 	// The saved continuation is delivered after the task ended.
-	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+	deliverSavedContinuation2181(r.f.al, wake)
 
 	// Sweep 1: every NEW chat line in the run's and the root's chat.
 	for _, sid := range []string{r.sid, r.f.root} {
-		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
-		require.NoError(t, err)
+		entries, readErr := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, readErr)
 		for _, e := range entries {
 			if seen[e.ID] {
 				continue
@@ -485,7 +500,7 @@ func Test2181SecretSaved_NaturalTaskEnd_FinishedTaskLineStays(t *testing.T) {
 	r.raiseCard(t)
 	wake := r.submit(t)
 
-	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+	deliverSavedContinuation2181(r.f.al, wake)
 	require.Eventually(t, func() bool { return r.f.al.getActiveTurnState(r.sid) == nil },
 		15*time.Second, 20*time.Millisecond)
 
@@ -496,7 +511,7 @@ func Test2181SecretSaved_NaturalTaskEnd_FinishedTaskLineStays(t *testing.T) {
 		"F3 guard: exactly one finished-task notice entry")
 
 	// A repeated delivery of the same request adds no second line.
-	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+	deliverSavedContinuation2181(r.f.al, wake)
 	exact2, prefixed2, _ := r.noticeLinesInExact(t, r.sid, want2181NoticeLine)
 	require.Equal(t, 1, exact2, "F3 guard: the repeat adds no second line")
 	require.Equal(t, 1, prefixed2, "F3 guard: still exactly one notice entry")

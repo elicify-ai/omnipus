@@ -1,6 +1,6 @@
 package agent
 
-// M2 gap test (checker report /workspace/logs/2181/e2e4-check/FINAL-REPLY-check-e2e4.md,
+// M2 gap test (the e2e4 checker report,
 // section 7 M2, SURVIVED): the vetoed-secret helper
 // secret_request_steering.go::noteVetoedSecretIntoFinishedRun may show the
 // finished-task line only when the run's task or plan root has FINISHED. The

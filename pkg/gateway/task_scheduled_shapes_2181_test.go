@@ -2,7 +2,7 @@ package gateway
 
 // F-3 option A (CA 01:26Z, #cross-team 1583656734780690613): the four
 // scheduled-start TASK-route shapes the R5 audit left open
-// (/workspace/logs/2181/build/R5-AUDIT-final-sonnet-546ad2372c.md F-3) —
+// (the R5 audit's finding F-3) —
 // (1) a MAIN-mode task, (2) nested task helpers, (3) Auto ON with an
 // ask-listed tool, (4) per-chat Auto off. Every test starts the task the way
 // the scheduler does — the real TaskExecutor.ExecuteTask dispatch entry,

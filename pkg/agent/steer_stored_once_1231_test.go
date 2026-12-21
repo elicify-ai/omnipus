@@ -9,7 +9,7 @@
 // "-instruction-" transcript entry.
 //
 // ORACLE (never the code): the closing-sweep report
-// /workspace/omnipus-coordination/closing-sweep-2026-12-10/results/
+// in the closing-sweep results of 10 Dec 2026, file
 // 1231-tester-sonnet-3-2026-12-10.md (the lead's named validator report
 // 1231-validator-opus-1-2026-12-10.md was not present in that directory when
 // this test was written — the tester report above is the FAIL evidence the

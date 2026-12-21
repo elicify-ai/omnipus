@@ -14,14 +14,14 @@ package gateway
 //     answer A (10 Dec 2026)"; L197 changes #1263 R1 to "who started the
 //     root decides"; L201 is the independent test (Run now asks in the run
 //     chat, the schedule refuses).
-//   - CA ruling: /workspace/omnipus-coordination/decisions/2026-12-16-ca-rulings.md:239
+//   - CA ruling of 16 Dec 2026 (the ca-rulings record), entry 239
 //     ("Founder B4 A … supersedes #1263 R5 for person-started runs (spec
 //     line 199). Person-started form: one approval for the Ask call in the
 //     run's own chat, no refusal."), and :897 (14:16Z conflict proof: add
 //     the test-branch person-started forms as new named tests, each citing
 //     its rule).
 //   - Founder decision record:
-//     /workspace/omnipus-coordination/decisions/2026-12-10-ca-2181-brief-and-1979-combine.md:60
+//     decision record of 10 Dec 2026 ("ca-2181 brief and #1979 combine"), line 60
 //     (Founder Q1 A on B4, 17:59:58Z, + his note; CA answer 18:01Z: an
 //     agent-started run from a person's chat asks in that chat; a run with
 //     no person to reach — scheduled/heartbeat/verifier — refuses at once).
