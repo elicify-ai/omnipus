@@ -153,6 +153,28 @@ async function readZoomPercent(page: Page): Promise<number> {
   return Number(match![1]);
 }
 
+// The delegation lines and the opening frame arrive asynchronously: the
+// graph lays out once before the seeded delegation lines load, and the rows
+// are arranged again when they land (spec line 334 "re-arranged when the
+// column count changes" runs on the loaded model). A row that measures or
+// drags straight after opening would therefore see a moving picture — the
+// r20 run caught exactly that (one node's row index differed before and
+// after a same-column resize). Every such row waits for the seeded lines
+// to be on the canvas (the US-9 seed has exactly six, per ROW1_LINES) and
+// for the zoom control to read steady.
+async function graphSettled(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.locator('.react-flow__edge').count(), { timeout: 30_000 })
+    .toBe(ROW1_LINES.length);
+  let last = -1;
+  for (let i = 0; i < 8; i++) {
+    const now = await readZoomPercent(page);
+    if (now === last && i > 0) return;
+    last = now;
+    await page.waitForTimeout(200);
+  }
+}
+
 /** Bounding client rect of the team graph canvas, in page coordinates. */
 async function canvasRect(page: Page) {
   const box = await page.getByTestId('team-graph-canvas').boundingBox();
@@ -851,6 +873,10 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     await dockPanelAt(page, 400);
     await openTeamPanel(page, wsId!);
     await openGraphView(page);
+    // The delegation lines land asynchronously and re-arrange the rows when
+    // they do (spec line 334 runs on the loaded model); measure only once
+    // the seeded six are drawn and the zoom control reads steady.
+    await graphSettled(page);
     const frame = await canvasRect(page);
     const before = await page.getByTestId(`team-node-${byKey('zed')}`).boundingBox();
     expect(before, 'PREREQUISITE: the last node is rendered').not.toBeNull();
@@ -864,8 +890,32 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       `PREREQUISITE: ${byKey('zed')} starts below the view by ${Math.round(belowBy)} px`,
     ).toBeGreaterThan(0);
     const dragUp = Math.ceil(belowBy) + 40;
-    const startX = frame.x + frame.width / 2;
-    const startY = frame.y + frame.height / 2;
+    // The drag must grab the canvas, not a node: hit-test the start point.
+    // Under the Mac layout the one-column picture leaves the pane clear to
+    // the right of the nodes (220 px wide at the 80 percent floor ≈ 176 px
+    // on screen), so the frame centre falls back to that strip when a node
+    // sits under it.
+    const startCandidates = [
+      { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 },
+      { x: frame.x + frame.width - 30, y: frame.y + frame.height / 2 },
+    ];
+    let start: { x: number; y: number } | null = null;
+    for (const point of startCandidates) {
+      const onPane = await page.evaluate(
+        ({ x, y }) => {
+          const el = document.elementFromPoint(x, y);
+          return el !== null && el.closest('.react-flow__pane') !== null && el.closest('.react-flow__node') === null;
+        },
+        point,
+      );
+      if (onPane) {
+        start = point;
+        break;
+      }
+    }
+    expect(start, 'PREREQUISITE: an empty-canvas drag start point exists').not.toBeNull();
+    const startX = start!.x;
+    const startY = start!.y;
     await page.mouse.move(startX, startY);
     await page.mouse.down();
     await page.mouse.move(startX, startY - dragUp, { steps: 12 });
@@ -1192,10 +1242,17 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
   test('FR-032a cap: when the room exceeds 200 px the mini-map is drawn exactly 200 px wide', async ({ page }) => {
     test.setTimeout(180_000);
     await installDockOverride(page);
-    await openAtDock(page, 520);
-    const wide = await measureRoom(page, 'wide row (docked 520)', 520);
+    // Re-aim for the Mac layout (founder Q6 A): the room must exceed the cap
+    // AND the picture must exceed the frame (D18 gate), or the mini-map is
+    // correctly not drawn. At 520 px the Mac rows fit in two columns inside
+    // the panel, so the row docks at 460 px instead: still ONE column (the
+    // two-column step is 472 px), an eleven-row picture taller than the
+    // panel, and a room of roughly 300 px — above the 200 px cap.
+    await openAtDock(page, 460);
+    await graphSettled(page);
+    const wide = await measureRoom(page, 'wide row (docked 460)', 460);
     expect(wide.room, `PREREQUISITE: the room exceeds the 200 px cap (measured ${wide.room.toFixed(1)} px)`).toBeGreaterThan(200);
-    const { hidden, sample } = await probeAt(page, 'wide row (docked 520)', 520);
+    const { hidden, sample } = await probeAt(page, 'wide row (docked 460)', 460);
     expect(hidden, 'FR-032a: the mini-map is drawn when the room exceeds the cap').toBe(false);
     expect(
       Math.abs(sample!.minimap.width - 200),
@@ -1254,6 +1311,11 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // at the 320 px panel with the map drawn, same drag oracle as the old
     // row; Fit is restored at BOTH narrow layouts.
     const dragJourney = async (where: string) => {
+      // The delegation lines land asynchronously and re-arrange the rows
+      // when they do; the outside-node detection and the drag displacement
+      // must read the settled picture (spec line 334 runs on the loaded
+      // model).
+      await graphSettled(page);
       const dragFrame = await canvasRect(page);
       const dragBoxes = await Promise.all(
         agents.map((a) => page.getByTestId(`team-node-${a.id}`).boundingBox()),
@@ -1278,10 +1340,14 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       const target = outside[0]!;
       // Empty-canvas drag start: sample known-clear spots and require the
       // hit to be the bare pane — a drag begun on a node (or on the drawn
-      // mini-map) would not pan the viewport. The candidates hug the left
-      // edge: the mini-map may be drawn top-right and the zoom control
-      // sits bottom-right.
+      // mini-map) would not pan the viewport. Re-aim for the Mac layout
+      // (founder Q6 A): the one-column picture fills the LEFT edge (nodes
+      // at 220 px wide from the 24 px margin), so the old left-hugging
+      // candidates all hit nodes at the narrowest layout; the strip right
+      // of the nodes is clear below the top-right mini-map.
       const candidates = [
+        { x: dragFrame.x + dragFrame.width - 30, y: dragFrame.y + dragFrame.height / 2 },
+        { x: dragFrame.x + dragFrame.width - 30, y: dragFrame.y + dragFrame.height - 30 },
         { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height - 30 },
         { x: dragFrame.x + 30, y: dragFrame.y + dragFrame.height / 2 },
         { x: dragFrame.x + dragFrame.width / 2, y: dragFrame.y + dragFrame.height - 30 },
@@ -1380,6 +1446,169 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       `Dataset E row 7 (phone): the drawn width is min(200, room) ± 1 px (drawn ${phoneProbe.sample!.minimap.width.toFixed(1)}, expected ${phoneExpected.toFixed(1)})`,
     ).toBeLessThanOrEqual(1);
     await fitWholeGraph('phone 390x844, panel full-width');
+  });
+
+  test.afterAll(async () => {
+    await cleanupUs9();
+  });
+});
+
+
+// ── R20 — the resize contract, re-aimed to the Mac layout (founder Q6 A, 21
+// Dec 2026; CA 21 Dec 14:21Z authorised the re-aim under R2). The tree-era
+// claims ("resizing never re-arranges", "a fitting picture keeps today's
+// arrangement") were replaced by the spec's resize contract, and these rows
+// assert it as it now stands — never a looser version: the rows are arranged
+// for the panel width when the Graph opens and when the team changes; a
+// resize that changes how many columns fit arranges them again into that
+// many columns; a resize that keeps the count moves nothing; positions the
+// person dragged are kept; the opening view (zoom and top-left start) is set
+// once and a later resize does not reset the zoom (spec line 334 edge case;
+// Machine-Verifiable "Layout" line 364; FR-035 line 963; Ambiguity 15
+// resolved). The live resize goes through the dock's own separator
+// (panel-resize-separator, panelSide right: dragging LEFT widens) — never a
+// reload, which would re-mount the graph and re-fire the opening view.
+test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
+  test.beforeAll(async () => {
+    await ensureUs9Seeded();
+  });
+
+  // Boxes relative to the canvas origin, so a live panel resize (which moves
+  // the canvas origin inside the page) cannot fake "nothing moved".
+  async function relativeBoxes(page: Page): Promise<Map<string, { dx: number; dy: number }>> {
+    const frame = await canvasRect(page);
+    const boxes = new Map<string, { dx: number; dy: number }>();
+    for (const a of agents) {
+      const box = await page.getByTestId(`team-node-${a.id}`).boundingBox();
+      expect(box, `PREREQUISITE: node ${a.key} is rendered`).not.toBeNull();
+      boxes.set(a.key, { dx: box!.x - frame.x, dy: box!.y - frame.y });
+    }
+    return boxes;
+  }
+
+  async function widenPanelBy(page: Page, px: number): Promise<void> {
+    const handle = await page.getByTestId('panel-resize-separator').boundingBox();
+    expect(handle, 'PREREQUISITE: the dock separator is rendered').not.toBeNull();
+    const cx = handle!.x + handle!.width / 2;
+    const cy = handle!.y + handle!.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - px, cy, { steps: 10 });
+    await page.mouse.up();
+  }
+
+  test('a resize that keeps the column count moves nothing and the opening zoom is not reset (spec line 334 edge case, Ambiguity 15 resolved)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400); // 400 px and 440 px both hold ONE column (the two-column step is 472)
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    // The delegation lines land asynchronously and re-arrange the rows when
+    // they do (spec line 334 runs on the loaded model); measure only the
+    // settled picture on both sides of the resize.
+    await graphSettled(page);
+    const widthBefore = (await canvasRect(page)).width;
+    const before = await relativeBoxes(page);
+    const zoomBefore = await readZoomPercent(page);
+    await widenPanelBy(page, 40); // 400 -> 440: still one column, so nothing may move
+    // PREREQUISITE: the separator drag really landed — the canvas is wider
+    // by the dragged amount (± 3 px for the live-drag rounding) before the
+    // boxes are compared.
+    await expect
+      .poll(async () => (await canvasRect(page)).width, { timeout: 15_000 })
+      .toBeGreaterThan(widthBefore + 37);
+    const after = await relativeBoxes(page);
+    for (const [key, was] of before) {
+      const now = after.get(key)!;
+      expect(
+        Math.abs(now.dx - was.dx),
+        `US-9 resize: ${key} moved horizontally although the column count did not change (was ${was.dx.toFixed(1)}, now ${now.dx.toFixed(1)})`,
+      ).toBeLessThanOrEqual(1.5);
+      expect(
+        Math.abs(now.dy - was.dy),
+        `US-9 resize: ${key} moved vertically although the column count did not change (was ${was.dy.toFixed(1)}, now ${now.dy.toFixed(1)})`,
+      ).toBeLessThanOrEqual(1.5);
+    }
+    const zoomAfter = await readZoomPercent(page);
+    expect(zoomAfter, 'US-9 resize: a later resize does not reset the opening zoom').toBe(zoomBefore);
+  });
+
+  test('a resize that changes the column count arranges the rows again and keeps the node the person dragged (spec line 334 edge case, line 364 "Layout", FR-035 line 963)', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await dockPanelAt(page, 400); // one column at 400 px, two from 472 px
+    await openTeamPanel(page, wsId!);
+    await openGraphView(page);
+    // The delegation lines land asynchronously and re-arrange the rows when
+    // they do; the drag and the dropped position must read the settled
+    // picture (spec line 334 runs on the loaded model).
+    await graphSettled(page);
+    // Drag mia's node body to reposition it (a body drag is not the click
+    // that opens the editor: the pointer moves, so React Flow suppresses it).
+    const frameBefore = await canvasRect(page);
+    const miaBefore = await page.getByTestId(`team-node-${byKey('mia')}`).boundingBox();
+    expect(miaBefore, 'PREREQUISITE: mia is rendered').not.toBeNull();
+    const startX = miaBefore!.x + miaBefore!.width / 2;
+    const startY = miaBefore!.y + miaBefore!.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 60, startY + 60, { steps: 10 });
+    await page.mouse.up();
+    const draggedFrame = await canvasRect(page);
+    const miaDragged = await page.getByTestId(`team-node-${byKey('mia')}`).boundingBox();
+    expect(miaDragged, 'PREREQUISITE: mia is still rendered after the drag').not.toBeNull();
+    // PREREQUISITE: the gesture moved mia substantially (r20 evidence: a
+    // 60 px mouse move yields ~54 px of node movement — React Flow's
+    // node-drag activation consumes a few pixels as a threshold before the
+    // drag engages; that threshold is a property of the drag gesture, not
+    // the spec). The spec oracle below is relative — the DROPPED position
+    // is kept across the re-arrange — so the premise only needs a real move.
+    expect(
+      (miaDragged!.x - draggedFrame.x) - (miaBefore!.x - frameBefore.x),
+      `PREREQUISITE: the drag moved mia right by a substantial distance (moved ${((miaDragged!.x - draggedFrame.x) - (miaBefore!.x - frameBefore.x)).toFixed(1)} px)`,
+    ).toBeGreaterThanOrEqual(40);
+    const miaDropped = {
+      dx: miaDragged!.x - draggedFrame.x,
+      dy: miaDragged!.y - draggedFrame.y,
+    };
+    // Widen 400 -> 520: the column count changes 1 -> 2, so the rows must be
+    // arranged again — ada sits in the second column afterwards — while mia
+    // keeps the position the person dropped it at, and the zoom stays.
+    const zoomBefore = await readZoomPercent(page);
+    const widthBeforeWiden = (await canvasRect(page)).width;
+    await widenPanelBy(page, 120);
+    // PREREQUISITE: the separator drag really delivered the widen — the
+    // canvas must cross the two-column step (472 px) before the arrange is
+    // expected (r20 evidence: an under-delivered drag leaves one column and
+    // the arrange never happens; the row then fails on the wrong premise).
+    await expect
+      .poll(async () => (await canvasRect(page)).width, { timeout: 15_000 })
+      .toBeGreaterThan(Math.max(widthBeforeWiden + 100, 480));
+    await expect
+      .poll(
+        async () => {
+          const frame = await canvasRect(page);
+          const ada = await page.getByTestId(`team-node-${byKey('ada')}`).boundingBox();
+          expect(ada, 'PREREQUISITE: ada is rendered').not.toBeNull();
+          return ada!.x - frame.x;
+        },
+        { timeout: 30_000 },
+      )
+      .toBeGreaterThan(200); // a second column sits a node width plus a gap to the right
+    const after = await relativeBoxes(page);
+    const adaNow = after.get('ada')!;
+    expect(adaNow.dx, 'US-9 resize: the column count changed but ada still sits in the first column (rows were not arranged again)').toBeGreaterThan(200);
+    const miaNow = after.get('mia')!;
+    expect(
+      Math.abs(miaNow.dx - miaDropped.dx),
+      `US-9 resize: mia lost the position the person dragged it to (dropped ${miaDropped.dx.toFixed(1)}, now ${miaNow.dx.toFixed(1)})`,
+    ).toBeLessThanOrEqual(2.5);
+    expect(
+      Math.abs(miaNow.dy - miaDropped.dy),
+      `US-9 resize: mia lost the vertical position the person dragged it to (dropped ${miaDropped.dy.toFixed(1)}, now ${miaNow.dy.toFixed(1)})`,
+    ).toBeLessThanOrEqual(2.5);
+    const zoomAfter = await readZoomPercent(page);
+    expect(zoomAfter, 'US-9 resize: a later resize does not reset the opening zoom').toBe(zoomBefore);
   });
 
   test.afterAll(async () => {

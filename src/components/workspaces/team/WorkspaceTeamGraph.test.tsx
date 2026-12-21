@@ -107,11 +107,12 @@ vi.mock('./AgentDelegatePicker', () => ({
 // US-9 / FR-030: the team graph's opening fit must carry the #2061 legibility
 // floor (minZoom 0.8, the task graph's own floor reused) inside its
 // fitViewOptions — the hook then applies the caller's options unmodified
-// (zoomable-view-canvas.tsx, proven there). The hook's argument is the only
-// jsdom-visible oracle for the floor (jsdom has no layout, so the real fitted
-// zoom value is the browser spec's Dataset E tests). Wrapping the hook does
-// not change any behaviour under test here: the pill reads React Flow's own
-// store, not this hook.
+// (zoomable-view-canvas.tsx, proven there). R20 (Mac layout, founder Q6 A):
+// the Team graph's opening view no longer goes through this hook — the
+// component frames the opening itself (the getViewportForBounds capture in
+// the @xyflow/react mock above is the jsdom-visible oracle now). The wrap is
+// kept: it is inert for the rows below (the pill reads React Flow's own
+// store, not this hook), and the rounds up to r19 asserted through it.
 const openingFitCalls = vi.hoisted(() => [] as Array<unknown>)
 vi.mock('@/lib/zoomable-view-canvas', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/zoomable-view-canvas')>()
@@ -1068,19 +1069,35 @@ describe('WorkspaceTeamGraph — a faded node stays operable and legible (#2063 
 
 // ── US-9 / FR-030: the #2061 opening-zoom floor (unit half; the real fitted
 // zoom values need the browser and live in tests/e2e/team-list-2063.spec.ts,
-// Dataset E) ──────────────────────────────────────────────────────────────────
-describe('WorkspaceTeamGraph — the opening fit carries the #2061 legibility floor (US-9, FR-030)', () => {
-  it('passes minZoom 0.8 and maxZoom 1.1 in the opening fit options', () => {
+// Dataset E). R20 re-aim to the Mac layout (founder Q6 A, 21 Dec 2026, 13:56Z;
+// CA 14:21Z): the Mac opening view does not call the shared opening-fit hook
+// — the component frames the opening itself, asking getViewportForBounds for
+// the viewport with the spec's band and writing it once when the panel and
+// React Flow's frame are both measured. Spec oracles: contract line 304 ("at
+// a zoom of at least 80 % and at most 110 %, starting at the top-left when
+// the graph is larger than the panel"), Machine-Verifiable "Opening zoom"
+// (line 365: after the opening fit, 0.8 ≤ z ≤ 1.1), FR-030 (line 961). The
+// floor/ceiling below are the spec's numbers, not product constants.
+describe('WorkspaceTeamGraph — the opening frame carries the #2061 legibility floor (US-9, FR-030; Mac layout)', () => {
+  it('writes an opening viewport inside the legibility band, at least 80 percent and at most 110 percent (US-9, FR-030)', async () => {
+    // Re-aimed to the Mac layout (founder Q6 A, 21 Dec 2026, 13:56Z; CA
+    // 14:21Z): the Mac component frames the opening itself — it computes the
+    // viewport and WRITES it (setViewport) once the panel and React Flow's
+    // own frame are both measured, instead of handing options to the shared
+    // opening-fit hook like the replaced tree-era component did. The jsdom
+    // oracle is that write: Machine-Verifiable "Opening zoom" (spec line
+    // 365) — after the Graph's opening fit the zoom z satisfies
+    // 0.8 <= z <= 1.1 — and the contract line 304 band. The floor alone is
+    // release's own narrow-panel rows above; this row adds the ceiling.
+    viewportRequests.length = 0
     renderFilteredGraph(undefined)
-    expect(openingFitCalls.length).toBeGreaterThan(0)
-    const options = openingFitCalls.at(-1) as Record<string, unknown> | undefined
-    expect(options).toEqual(
-      expect.objectContaining({
-        // "The Team graph opens at a readable zoom (at least 80 %)": the same
-        // floor the task graph declares (GRAPH_FIT_VIEW_OPTIONS minZoom 0.8).
-        minZoom: 0.8,
-        maxZoom: 1.1,
-      }),
-    )
+    await waitFor(() => expect(viewportRequests.length).toBeGreaterThan(0))
+    const opening = viewportRequests[0] as { kind: string; zoom?: number }
+    expect(
+      opening.kind,
+      'the Mac layout frames the opening itself: the first viewport request is a setViewport write, not a hook-side fitView',
+    ).toBe('setViewport')
+    expect(opening.zoom, 'the opening viewport write sits below the 80 percent floor').toBeGreaterThanOrEqual(0.8)
+    expect(opening.zoom, 'the opening viewport write sits above the 110 percent ceiling').toBeLessThanOrEqual(1.1)
   })
 })

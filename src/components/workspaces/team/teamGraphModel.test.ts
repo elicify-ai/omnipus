@@ -20,7 +20,6 @@ import {
   removeMember,
   setEdgeDepth,
   teamEdgeId,
-  layoutTeamGraph,
   toggleEdgeMode,
   validateConnection,
   REJECTION_MESSAGE,
@@ -772,42 +771,47 @@ describe('layoutTeamGraphRows (#2061)', () => {
   })
 })
 
-// ── layoutTeamGraph — the #2061 layout wrap (rider #2061, US-9 AS-9, FR-035,
-// Dataset E row 7; CA-4: the wrap lives HERE, the Tasks graph keeps its own
-// layout) ─────────────────────────────────────────────────────────────────────
+// ── The #2063 layout rows, re-aimed to the Mac layout (founder Q6 A, 21 Dec
+// 2026, 13:56Z; CA authorised the re-aim #cross-team 21 Dec 14:21Z; R2: each
+// row asserts the real Mac-layout behaviour from the spec, never a looser
+// version) ────────────────────────────────────────────────────────────────────
 //
-// Oracles, all from the spec (docs/internal/specs/team-list-2063-spec.md):
-//   • Machine-Verifiable "Layout wrap": when the Graph opens in a panel whose
-//     canvas is W px wide and the team's usual top-down picture would be wider
-//     than W at the opening zoom, the arranged picture's width × z (plus the
-//     fit padding) is ≤ W whenever one node (220 px × z) fits in W; every
-//     conversation-agent node's top edge is above every worker node's top
-//     edge; the set of lines (from, to) is unchanged. At unit level there is
-//     no zoom (jsdom has no layout — the rendered width×z check is the
-//     browser spec's Dataset E row 7 test), so the layout function itself is
-//     held to: arranged picture width ≤ the given width, kind order kept,
-//     same lines, and a picture that already fits (or no width given) keeps
-//     today's positions.
-//   • Edge Cases: "Layout wrap at the narrowest panel (320 px): one node per
-//     row."
-interface WrapNode { // not-wire-format: the layout call's node shape incl. the kind flags the wrap needs
-  id: string
-  isWorker?: boolean
-  isImplicit?: boolean
-}
-
-describe('layoutTeamGraph — the #2061 layout wrap to a given width', () => {
-  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with 6
-  // lines, plus the Verifier (implicit System node). The five named agents
-  // and their roles come from Dataset A.
-  const NODE_WIDTH = 220 // the wrap budget rule quotes "one node (220 px × z) fits in W"
-  function wrapNode(id: string, isWorker = false, isImplicit = false): WrapNode {
-    return { id, isWorker, isImplicit }
-  }
-  const TEAM: WrapNode[] = [
-    wrapNode('mia'), wrapNode('jim'), wrapNode('ada'), wrapNode('noah'), wrapNode('liv'), wrapNode('sam'),
-    wrapNode('ops', true), wrapNode('scout', true), wrapNode('rex', true), wrapNode('zed', true),
-    wrapNode('judge', false, true), // the Verifier rides with the agents you chat with
+// The replaced tree layout (`layoutTeamGraph`) is gone from the product, so
+// the old wrap rows had no requirement left to assert. These rows now hold
+// the Mac layout (release commits de0347e69f25, 115eb894ab) to the spec text:
+//   • Machine-Verifiable "Layout" (spec line 364): for a canvas W px wide, N
+//     is the largest N ≥ 1 with N × 220 + (N − 1) × 32 ≤ W (1 column below
+//     472 px, 2 from 472 px, 3 from 724 px, 4 at 1200 px); no row holds more
+//     than N nodes; nodes in one row do not overlap; the top edge of every
+//     conversation-agent node and of the Verifier is above every worker top;
+//     inside each group an agent that delegates comes before the agents it
+//     delegates to, unless they delegate to each other in a loop; the set of
+//     lines (from, to) is unchanged; this holds for every team, whether or
+//     not it would fit in one row; when W changes so that N changes, the
+//     nodes are placed again for the new N (dragged positions are kept —
+//     canvas-level, covered by the browser spec).
+//   • Dataset E row 7 (spec line 905): the column-rule oracle on the 10-agent
+//     team with six lines, plus the Verifier.
+//   • Edge case (spec line 342): at the narrowest 320 px panel, one node per
+//     row; the picture fits the width and grows downwards.
+//   • US-9 AS-9 (spec line 233): every team, small or wide, is arranged this
+//     way.
+//   • FR-035 (spec line 963): rows for every team; arranged again when a
+//     resize changes the column count; dragged positions kept.
+// The column-count STEPS themselves (472/724/1200 boundaries) are release's
+// own rows (`teamGraphColumnsForWidth` it.each above) and are not duplicated
+// here; the rows below only USE the column rule as the oracle for the rows.
+describe('layoutTeamGraphRows — the #2063 Mac-layout rows (founder Q6 A)', () => {
+  const NODE_WIDTH = 220 // Machine-Verifiable "Layout": the 220 px node width
+  const COLUMN_GAP = 32 // Machine-Verifiable "Layout": the 32 px column gap
+  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with six
+  // lines, plus the Verifier (implicit System node). Agent types decide the
+  // two groups (Main = you chat with, Subagent = worker), as on release.
+  const TEAM_AGENTS: Agent[] = [
+    agent('mia'), agent('jim'), agent('ada'), agent('noah'), agent('liv'), agent('sam'),
+    agent('ops', { type: 'Subagent' }), agent('scout', { type: 'Subagent' }),
+    agent('rex', { type: 'Subagent' }), agent('zed', { type: 'Subagent' }),
+    agent('judge', { name: 'Verifier', type: 'system' }),
   ]
   const LINES: Array<{ from: string; to: string }> = [
     { from: 'mia', to: 'jim' },
@@ -817,95 +821,126 @@ describe('layoutTeamGraph — the #2061 layout wrap to a given width', () => {
     { from: 'noah', to: 'zed' },
     { from: 'liv', to: 'sam' },
   ]
-
-  // #2063 RED: the `maxWidth` option does not exist until lane F lands CA-4 —
-  // the cast keeps typecheck green while the behaviour is missing and the
-  // tests below stay red for the reason the spec predicts.
-  function wrapLayout(
-    nodes: WrapNode[],
-    edges: Array<{ from: string; to: string }>,
-    maxWidth: number | undefined,
-  ): Record<string, { x: number; y: number }> {
-    const opts = (maxWidth === undefined ? {} : { maxWidth }) as unknown as Parameters<
-      typeof layoutTeamGraph
-    >[2]
-    return layoutTeamGraph(
-      nodes as unknown as Parameters<typeof layoutTeamGraph>[0],
-      edges,
-      opts,
-    )
+  const TEAM_STATE: TeamEditState = {
+    members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'scout', 'rex', 'zed'],
+    edges: LINES.map((line) => ({ from: line.from, to: line.to, modes: ['direct' as const], depth: 2 })),
+    defaultDepth: 3,
   }
 
-  function pictureWidth(positions: Record<string, { x: number; y: number }>, ids: string[]): number {
-    const xs = ids.map((id) => positions[id].x)
+  // The real pipeline: the model orders nodes (delegators first), the rows
+  // layout places them for the column count — exactly what the canvas does.
+  function modelRowsFor(columns: number): Record<string, { x: number; y: number }> {
+    return layoutTeamGraphRows(buildTeamGraphModel(TEAM_STATE, TEAM_AGENTS).nodes, columns)
+  }
+
+  function pictureWidth(positions: Record<string, { x: number; y: number }>): number {
+    const xs = Object.values(positions).map((p) => p.x)
     return Math.max(...xs) + NODE_WIDTH - Math.min(...xs)
   }
 
-  it('arranges a wide team into rows no wider than the given width (Dataset E row 7)', () => {
-    // Today the top-down dagre layout lines the 7 roots (6 conversation + the
-    // Verifier) side by side ≈ 1970 px — far wider than a 400 px docked panel.
-    const positions = wrapLayout(TEAM, LINES, 400)
-    expect(pictureWidth(positions, TEAM.map((n) => n.id))).toBeLessThanOrEqual(400)
+  function readingOrderOf(positions: Record<string, { x: number; y: number }>, id: string): number {
+    return positions[id]!.y * 10000 + positions[id]!.x // reading order is by row, then by column
+  }
+
+  it('arranges Dataset E row 7 team so the rows fit the canvas width: no row holds more than N columns, N the largest N with N*220+(N-1)*32 <= W (spec line 364 "Layout", line 905 row 7)', () => {
+    // A 724 px canvas holds three columns (the step release's own
+    // teamGraphColumnsForWidth rows pin); the arranged picture must fit that
+    // budget — the width side the old wrap row asserted, re-aimed to rows.
+    expect(teamGraphColumnsForWidth(724)).toBe(3)
+    const positions = modelRowsFor(3)
+    expect(Object.keys(positions).sort()).toEqual(TEAM_AGENTS.map((a) => a.id).sort())
+    const byRow = new Map<number, number[]>()
+    for (const p of Object.values(positions)) byRow.set(p.y, [...(byRow.get(p.y) ?? []), p.x])
+    for (const [y, xs] of byRow) {
+      expect(xs.length, `a row at y ${y} holds more nodes than the 724 px canvas budget fits`).toBeLessThanOrEqual(3)
+    }
+    expect(pictureWidth(positions), 'the arranged picture is wider than the 724 px budget (3 x 220 + 2 x 32)').toBeLessThanOrEqual(3 * NODE_WIDTH + 2 * COLUMN_GAP)
   })
 
-  it('keeps every conversation agent and the Verifier above every worker (Dataset E row 7)', () => {
-    // US-9 AS-9 / FR-035: EVERY conversation top strictly ABOVE every worker
-    // top — a worker sharing the last conversation row is a wrap failure
-    // (CHECK round 2: `<=` let a same-row mix survive).
-    const positions = wrapLayout(TEAM, LINES, 400)
-    const conversationAndVerifier = TEAM.filter((n) => !n.isWorker).map((n) => n.id)
-    const workers = TEAM.filter((n) => n.isWorker).map((n) => n.id)
-    const lastTopRowY = Math.max(...conversationAndVerifier.map((id) => positions[id].y))
-    const firstWorkerRowY = Math.min(...workers.map((id) => positions[id].y))
-    expect(lastTopRowY).toBeLessThan(firstWorkerRowY)
-  })
-
-  it('keeps every delegation line between the same two agents (the edge set is carried unchanged)', () => {
-    // US-9 AS-9 / FR-035: "every delegation line still joins the same two
-    // agents". The edge set is owned by buildTeamGraphModel (the layout only
-    // positions nodes), so the PAIRS are asserted there — each edge's
-    // `from->to` id must equal the Dataset E row 7 input lines, none added,
-    // none dropped (CHECK round 2: pairs, not just positions existing).
-    const s = state({
-      members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'scout', 'rex', 'zed'],
+  it('in each group an agent that delegates comes before the agents it delegates to; a delegation loop is left in place, not reordered (spec line 43, line 233 AS-9, line 364 "Layout")', () => {
+    // Dataset E row 7 has one within-group line: mia delegates to jim (both
+    // are agents you chat with). Reading order is by row, then by column.
+    const positions = modelRowsFor(3)
+    expect(
+      readingOrderOf(positions, 'mia'),
+      'mia must come before jim in reading order, because mia delegates to jim',
+    ).toBeLessThan(readingOrderOf(positions, 'jim'))
+    // The loop exemption: two agents delegating to each other stay placed;
+    // the delegator rule must not reorder them against each other or drop
+    // either from the layout.
+    const loopState: TeamEditState = {
+      members: ['a', 'b'],
       edges: [
-        { from: 'mia', to: 'jim', modes: ['direct'], depth: 2 },
-        { from: 'mia', to: 'ops', modes: ['direct'], depth: 2 },
-        { from: 'jim', to: 'scout', modes: ['direct'], depth: 2 },
-        { from: 'ada', to: 'rex', modes: ['direct'], depth: 2 },
-        { from: 'noah', to: 'zed', modes: ['direct'], depth: 2 },
-        { from: 'liv', to: 'sam', modes: ['direct'], depth: 2 },
+        { from: 'a', to: 'b', modes: ['direct'], depth: 2 },
+        { from: 'b', to: 'a', modes: ['direct'], depth: 2 },
       ],
-    })
-    const { edges } = buildTeamGraphModel(s, [])
+      defaultDepth: 3,
+    }
+    const loopAgents: Agent[] = [agent('a'), agent('b')]
+    const loopPositions = layoutTeamGraphRows(buildTeamGraphModel(loopState, loopAgents).nodes, 2)
+    expect(loopPositions.a, 'loop member a lost its position').toBeDefined()
+    expect(loopPositions.b, 'loop member b lost its position').toBeDefined()
+  })
+
+  it('keeps every delegation line between the same two agents (the edge set is carried unchanged; spec line 364 "Layout")', () => {
+    // The edge set is owned by buildTeamGraphModel (the layout only
+    // positions nodes), so the PAIRS are asserted there — each edge id must
+    // equal the Dataset E row 7 input lines, none added, none dropped; and
+    // every node must still receive a position for the placed rows.
+    const { edges } = buildTeamGraphModel(TEAM_STATE, TEAM_AGENTS)
     const carriedPairs = edges.map((edge) => edge.id).sort()
     const inputPairs = LINES.map((line) => `${line.from}->${line.to}`).sort()
-    expect(carriedPairs, 'the wrapped team must carry exactly the six seeded lines').toEqual(inputPairs)
-    const positions = wrapLayout(TEAM, LINES, 400)
-    for (const node of TEAM) {
-      expect(positions[node.id], `node ${node.id} lost its position`).toBeDefined()
+    expect(carriedPairs, 'the team must carry exactly the six seeded lines').toEqual(inputPairs)
+    const positions = modelRowsFor(3)
+    for (const nodeAgent of TEAM_AGENTS) {
+      expect(positions[nodeAgent.id], `node ${nodeAgent.id} lost its position`).toBeDefined()
     }
   })
 
-  it('wraps the narrowest panel (320 px) to one node per row (Edge Cases)', () => {
-    const positions = wrapLayout(TEAM, LINES, 320)
-    const ys = TEAM.map((n) => positions[n.id].y)
-    expect(new Set(ys).size, 'two nodes share a row although two 220 px nodes cannot fit 320 px').toBe(TEAM.length)
+  it('at the narrowest panel (320 px) one node per row: every node on its own row, the picture inside the width (spec line 342 edge case)', () => {
+    expect(teamGraphColumnsForWidth(320)).toBe(1)
+    const positions = modelRowsFor(1)
+    const ys = TEAM_AGENTS.map((a) => positions[a.id]!.y)
+    expect(new Set(ys).size, 'two nodes share a row although one 220 px node is all a 320 px panel holds').toBe(TEAM_AGENTS.length)
+    expect(pictureWidth(positions), 'the single-column picture is wider than the 320 px panel').toBeLessThanOrEqual(320)
   })
 
-  it('keeps the top-down order when no width is given (CA-4: today\'s arrangement)', () => {
-    // CHECK round 2: this asserts today's top-down ORDER (a source sits above
-    // its target), not "exactly today's positions" — the exact-positions
-    // equality with the no-options call is the next test's job.
-    const positions = wrapLayout([{ id: 'mia' }, { id: 'jim' }], [{ from: 'mia', to: 'jim' }], undefined)
-    expect(positions.jim.y).toBeGreaterThan(positions.mia.y)
+  it('when the column count changes the nodes are arranged again for the new number; a resize that keeps the count moves nothing (spec line 334 edge case, line 364 "Layout", Ambiguity 15 resolved)', () => {
+    // Unit-level proxy: the rows layout is a pure function of the nodes and
+    // the column count — a changed count produces a different arrangement,
+    // the same count produces exactly the same positions (nothing moves).
+    const two = modelRowsFor(2)
+    const three = modelRowsFor(3)
+    const rowCountOf = (positions: Record<string, { x: number; y: number }>): number =>
+      new Set(Object.values(positions).map((p) => p.y)).size
+    expect(rowCountOf(three), 'a different column count must arrange the rows again (row count stayed the same)').not.toBe(rowCountOf(two))
+    expect(three.jim!.y, 'jim must sit in a different row at two columns than at three').not.toBe(two.jim!.y)
+    expect(modelRowsFor(3), 'a resize that keeps the column count must move nothing (pure function of nodes and columns)').toEqual(three)
   })
 
-  it('keeps today\'s positions when the picture already fits the width (FR-035)', () => {
-    const pair = [{ id: 'mia' }, { id: 'jim' }]
-    const edge = [{ from: 'mia', to: 'jim' }]
-    const withoutWidth = wrapLayout(pair, edge, undefined)
-    const fitsWithoutWrapping = wrapLayout(pair, edge, 2000)
-    expect(fitsWithoutWrapping).toEqual(withoutWidth)
+  it('every team, small or wide, is arranged this way: a team that would fit one row still keeps the workers below the chat agents and the Verifier (spec line 233 AS-9, line 364 "Layout", FR-035 line 963)', () => {
+    // Three members plus the Verifier would all fit one 4-column row on a
+    // 1200 px canvas; the worker must still sit in its own row below — the
+    // groups never share a row, at any width (old tree layout mixed jim and
+    // ops into one rank, which is exactly what this row now rejects).
+    expect(teamGraphColumnsForWidth(1200)).toBe(4)
+    const smallState: TeamEditState = {
+      members: ['mia', 'jim', 'ops'],
+      edges: [
+        { from: 'mia', to: 'jim', modes: ['direct'], depth: 2 },
+        { from: 'mia', to: 'ops', modes: ['direct'], depth: 2 },
+      ],
+      defaultDepth: 3,
+    }
+    const smallAgents: Agent[] = [
+      agent('mia'), agent('jim'), agent('ops', { type: 'Subagent' }),
+      agent('judge', { name: 'Verifier', type: 'system' }),
+    ]
+    const positions = layoutTeamGraphRows(buildTeamGraphModel(smallState, smallAgents).nodes, teamGraphColumnsForWidth(1200))
+    const chatAndVerifierTop = Math.max(positions.mia!.y, positions.jim!.y, positions.judge!.y)
+    expect(
+      chatAndVerifierTop,
+      'a worker shares the last chat-agent row although the spec keeps every worker top below every chat and Verifier top',
+    ).toBeLessThan(positions.ops!.y)
   })
 })
