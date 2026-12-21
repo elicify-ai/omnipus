@@ -34,8 +34,9 @@
 //
 // Rows (each RED on this head for the quoted predicted reason):
 //  1. Test2181RunChatStop_SecretCardRun_TaskIsCancelledNotFailed — the
-//     #2181 case: the task carries cancel_reason "stopped_by_user" and the
-//     user-cancel result marker, never a plain failure; a task_status_changed
+//     #2181 case: the task carries cancel_reason "stopped_by_user" and its
+//     Result text stays "Stopped: …" (F1, CA 21 Dec 16:51Z), never a plain
+//     failure; a task_status_changed
 //     event with status "failed" fires (the UI's refetch signal); the
 //     notification centre receives NO task_failed event for the task.
 //  2. Test2181RunChatStop_PlainRun_TaskIsCancelledNotFailed — the same
@@ -50,6 +51,20 @@
 //     finished-task line does not fire after a person's Stop); proven
 //     killable by the round's overlay mutant, which makes the stopped-turn
 //     ending carry the finished-task line's wording.
+//
+// Round 2 (CA 21 Dec 16:51Z rulings F1-F3, rows 4-6):
+//  4. Test2181RunChatStop_MainChat_GetsStopHandbackNotError — F2: after the
+//     Stop the main chat receives NO line containing "reported an error"
+//     and DOES receive the stop handback carrying the existing header
+//     "Task run stopped:" (the completion notice's own header for a failed
+//     task whose cancel reason is stopped_by_user).
+//  5. Test2181RunChatStop_SavedThenStopped_NoSecretLine — F3 red row: the
+//     person saves the secret (card answered, value stored) and THEN presses
+//     Stop; nothing shown carries the banned wording (today the finished-
+//     task line fires through the vetoed-continuation path).
+//  6. Test2181SecretSaved_NaturalTaskEnd_FinishedTaskLineStays — F3 guard:
+//     a task that ended some other way (the run ran to its natural end) still
+//     shows the finished-task line exactly once (GREEN, must stay green).
 //
 // Every expected value comes from the rulings and the existing contracts/UI
 // copy quoted above, never from the code under test. No existing test is
@@ -75,10 +90,17 @@ import (
 // Expected values, as literals from the rulings and contracts (never built
 // from product constants or helpers).
 const (
-	want2181CancelReason = "stopped_by_user"          // contracts Task.yaml cancel_reason enum
-	want2181CancelMarker = "[reason:stopped_by_user]" // the existing user-cancel result marker
-	want2181FailedStatus = "failed"                   // the Task status the event frame carries
+	want2181CancelReason = "stopped_by_user" // contracts Task.yaml cancel_reason enum
+	want2181FailedStatus = "failed"          // the Task status the event frame carries
 	want2181PersonID     = "frozen2181-person"
+
+	// Round 2 (CA 21 Dec 16:51Z): F1 keeps the task's Result text exactly as
+	// it is ("Stopped: …"), so the rows pin the "Stopped" prefix, not any
+	// cancel marker. The finished-task line's two agreed forms stay literal
+	// here for row 6: the bare line in the run's own chat and the Task-
+	// prefixed form for the chat where the person saved (CA 05:58Z).
+	want2181NoticeLine = "Your secret is saved. This task has finished, so I can't ask you to approve steps in it. To use the secret, start a new task."
+	want2181SaveChat   = "Task \"Frozen 2181 secret main run\" (Omnipus): " + want2181NoticeLine
 )
 
 // banned2181Wording is the founder 21 Dec 16:16Z list: nothing the person is
@@ -107,6 +129,7 @@ type runStopStatus2181 struct {
 	al         *AgentLoop
 	tk         *task.Task
 	sid        string
+	root       string
 	notify     *t2EventLog
 	statusEvts *taskStatusEventLog2181
 }
@@ -165,7 +188,7 @@ func startRun2181(t *testing.T, withCard bool) *runStopStatus2181 {
 	if withCard {
 		r.raiseCard(t)
 	}
-	row := &runStopStatus2181{al: r.f.al, tk: r.tk, sid: r.sid, notify: &t2EventLog{}}
+	row := &runStopStatus2181{al: r.f.al, tk: r.tk, sid: r.sid, root: r.f.root, notify: &t2EventLog{}}
 	row.al.SetTaskNotificationHook(row.notify.record)
 	row.statusEvts = &taskStatusEventLog2181{}
 	row.statusEvts.start(t, row.al)
@@ -188,8 +211,9 @@ func (row *runStopStatus2181) stopAndSettle(t *testing.T) {
 }
 
 // requireCancelledNotFailed2181 pins the ruled outcome on the task record:
-// the existing person-cancel shape (failed + cancel_reason "stopped_by_user"
-// + the user-cancel result marker), never a plain failure.
+// failed + cancel_reason "stopped_by_user", with the Result text's existing
+// "Stopped: …" wording unchanged (F1, CA 21 Dec 16:51Z) — never a plain
+// failure without the reason.
 func requireCancelledNotFailed2181(t *testing.T, al *AgentLoop, tk *task.Task) {
 	t.Helper()
 	got, err := GetTaskStore(al).Get(tk.ID)
@@ -197,8 +221,8 @@ func requireCancelledNotFailed2181(t *testing.T, al *AgentLoop, tk *task.Task) {
 	require.Equal(t, task.StatusFailed, got.Status, "the person's Stop ends the task failed (the lifecycle's only person ending)")
 	require.Equal(t, want2181CancelReason, string(got.CancelReason),
 		"CA 21 Dec 16:16Z: the run-chat Stop stamps the existing cancel reason %q through the person-vs-gateway check — got %q (a run-chat Stop that sets no cancel reason ends Failed, and header, board and pop-up say Failed)", want2181CancelReason, got.CancelReason)
-	require.True(t, strings.HasPrefix(got.Result, want2181CancelMarker),
-		"the task's result carries the existing user-cancel marker, got %q", got.Result)
+	require.True(t, strings.HasPrefix(got.Result, "Stopped"),
+		"F1 (CA 21 Dec 16:51Z): the task's Result text stays exactly as it is (\"Stopped: …\"), got %q", got.Result)
 }
 
 // Test2181RunChatStop_SecretCardRun_TaskIsCancelledNotFailed is row 1, the
@@ -320,4 +344,160 @@ func Test2181RunChatStop_SecretRun_NoSecretWordingAfterStop(t *testing.T) {
 		require.NotContains(t, lower, word,
 			"CA 21 Dec 16:16Z: the task's status text must not carry %q (result %q)", word, got.Result)
 	}
+}
+
+// Test2181RunChatStop_MainChat_GetsStopHandbackNotError is row 4 (F2, CA 21
+// Dec 16:51Z): after a person run-chat Stop the main chat receives NO line
+// containing "reported an error" (today's completion notice is delivered as
+// an error message, rendered with exactly that phrase) and DOES receive the
+// stop handback whose text carries the existing header "Task run stopped:" —
+// the completion notice's own header for a failed task whose cancel reason
+// is stopped_by_user (the notice builder's status word for that pair in
+// task_executor_judge.go). RED on this head at the no-error assert: the
+// error-framed completion notice still fires.
+func Test2181RunChatStop_MainChat_GetsStopHandbackNotError(t *testing.T) {
+	row := startRun2181(t, true)
+
+	// Main-chat snapshot before the Stop: only new entries are judged.
+	seen := make(map[string]bool)
+	entries, err := row.al.GetSessionStore().ReadTranscript(row.root)
+	require.NoError(t, err)
+	for _, e := range entries {
+		seen[e.ID] = true
+	}
+
+	row.stopAndSettle(t)
+
+	entries, err = row.al.GetSessionStore().ReadTranscript(row.root)
+	require.NoError(t, err)
+	handback := false
+	for _, e := range entries {
+		if seen[e.ID] {
+			continue
+		}
+		require.NotContains(t, e.Content, "reported an error",
+			"F2 (CA 21 Dec 16:51Z): after the person's Stop the main chat must not receive the error-framed completion notice (entry %s: %q)", e.ID, e.Content)
+		if strings.Contains(e.Content, "Task run stopped:") {
+			handback = true
+		}
+	}
+	require.True(t, handback,
+		"F2 (CA 21 Dec 16:51Z): the main chat receives the stop handback — its text carries the existing header \"Task run stopped:\" (the completion notice's header for failed+stopped_by_user), got none")
+}
+
+// Test2181RunChatStop_SavedThenStopped_NoSecretLine is row 5 (F3 red row, CA
+// 21 Dec 16:51Z): the person SAVES the secret (the card answered, the value
+// stored) and THEN presses Stop in the run chat. Nothing the person is shown
+// after that — no chat line in the run's or the root's chat, no notification
+// wording, no task status text — carries the banned wording. RED on this
+// head: with the task ended by the Stop, the saved continuation's delivery
+// fires the finished-task line ("Your secret is saved. …") through the
+// vetoed-continuation path (noteVetoedSecretIntoFinishedRun in
+// secret_request_steering.go), and the founder 21 Dec 16:16Z banned-wording
+// list catches it. F3 gates that line off when the task ended by a person
+// Stop (cancel reason stopped_by_user).
+func Test2181RunChatStop_SavedThenStopped_NoSecretLine(t *testing.T) {
+	r := newFrozenSecretRun(t)
+	r.raiseCard(t)
+	notify := &t2EventLog{}
+	r.f.al.SetTaskNotificationHook(notify.record)
+
+	// The founder's wording ban targets what the PRODUCT adds about the
+	// secret, not the person's own task title (see row 3): neutralize the
+	// fixture title so the oracle stays on product-added wording.
+	neutralTitle := "Frozen 2181 main run"
+	_, err := GetTaskStore(r.f.al).Update(r.tk.ID, task.Patch{Title: &neutralTitle})
+	require.NoError(t, err, "instrument: the fixture title must be renamable for this row")
+
+	// Transcript snapshot before the save: only entries newer than the whole
+	// drive are judged (the card's own chat furniture predates it).
+	seen := make(map[string]bool)
+	for _, sid := range []string{r.sid, r.f.root} {
+		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, err)
+		for _, e := range entries {
+			seen[e.ID] = true
+		}
+	}
+
+	// The person saves the secret. Submit refuses into a STOPPED session, so
+	// the save happens before the Stop (the fixture's own rule).
+	wake := r.submit(t)
+
+	pressStopInRunChat(t, r.f.al, r.sid)
+	vetoRec, err := r.f.al.SecretRequests().Get(r.card.Card.RequestId, r.card.Owner)
+	require.NoError(t, err)
+	require.True(t, vetoRec.ResumeStopped,
+		"instrument: the person's Stop vetoed the saved request (ResumeStopped) — without the veto this row proves nothing")
+	require.Eventually(t, func() bool {
+		got, err := GetTaskStore(r.f.al).Get(r.tk.ID)
+		return err == nil && got != nil && task.IsTerminal(got.Status)
+	}, 20*time.Second, 20*time.Millisecond, "the task must be terminal after the person's Stop")
+	r.f.al.taskExecutor.Drain(20 * time.Second)
+
+	// The saved continuation is delivered after the task ended.
+	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+
+	// Sweep 1: every NEW chat line in the run's and the root's chat.
+	for _, sid := range []string{r.sid, r.f.root} {
+		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, err)
+		for _, e := range entries {
+			if seen[e.ID] {
+				continue
+			}
+			lower := strings.ToLower(e.Content)
+			for _, word := range banned2181Wording {
+				require.NotContains(t, lower, word,
+					"F3 (CA 21 Dec 16:51Z): after a save-then-Stop nothing shown in chat may carry %q wording (session %s, entry %s: %q)", word, sid, e.ID, e.Content)
+			}
+		}
+	}
+	// Sweep 2: the notification centre's events (kind + cause text).
+	for _, ev := range notify.events {
+		lower := strings.ToLower(string(ev.Kind) + " " + ev.Cause)
+		for _, word := range banned2181Wording {
+			require.NotContains(t, lower, word,
+				"F3 (CA 21 Dec 16:51Z): no notification wording may carry %q (kind %s cause %q)", word, ev.Kind, ev.Cause)
+		}
+	}
+	// Sweep 3: the task's own status text (what header, board and pop-up read).
+	got, err := GetTaskStore(r.f.al).Get(r.tk.ID)
+	require.NoError(t, err)
+	lower := strings.ToLower(got.Result)
+	for _, word := range banned2181Wording {
+		require.NotContains(t, lower, word,
+			"F3 (CA 21 Dec 16:51Z): the task's status text must not carry %q (result %q)", word, got.Result)
+	}
+}
+
+// Test2181SecretSaved_NaturalTaskEnd_FinishedTaskLineStays is row 6 (F3
+// guard, CA 21 Dec 16:51Z: the finished-task line "stays for tasks that ended
+// any other way"): a task that ended on its own — the run ran to its natural
+// end, no person Stop, no cancel reason — still shows the finished-task line
+// exactly once in the run's own chat, and a repeated delivery of the same
+// request adds no second line. GREEN on this head (the existing F5-4/F5-1
+// behaviour); it must stay green through the F3 fix, which gates the line off
+// only for a stopped_by_user ending.
+func Test2181SecretSaved_NaturalTaskEnd_FinishedTaskLineStays(t *testing.T) {
+	r := newFrozenSecretRun(t)
+	r.endRunForReal(t)
+	r.raiseCard(t)
+	wake := r.submit(t)
+
+	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+	require.Eventually(t, func() bool { return r.f.al.getActiveTurnState(r.sid) == nil },
+		15*time.Second, 20*time.Millisecond)
+
+	exact, prefixed, _ := r.noticeLinesInExact(t, r.sid, want2181NoticeLine)
+	require.Equal(t, 1, exact,
+		"F3 guard: the finished-task line stays, bare, exactly once in the run's own chat")
+	require.Equal(t, 1, prefixed,
+		"F3 guard: exactly one finished-task notice entry")
+
+	// A repeated delivery of the same request adds no second line.
+	_, _, _ = r.f.al.processSecretResume(context.Background(), wake)
+	exact2, prefixed2, _ := r.noticeLinesInExact(t, r.sid, want2181NoticeLine)
+	require.Equal(t, 1, exact2, "F3 guard: the repeat adds no second line")
+	require.Equal(t, 1, prefixed2, "F3 guard: still exactly one notice entry")
 }

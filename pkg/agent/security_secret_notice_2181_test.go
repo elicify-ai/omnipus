@@ -328,11 +328,51 @@ func Test2181Frozen_SecretIntoFinishedRun_NoticeOnce_NoValueLeak(t *testing.T) {
 	r.requireNoSecretValue(t, resp, resp2, runErr, runErr2, slogs, zlogs)
 }
 
+// banned2181NoticeWording is the founder 21 Dec 16:16Z wording list (the same
+// literals the stop-cancel status rows sweep) for the F3 re-aims below.
+var banned2181NoticeWording = []string{"password", "secret", "key", "the value you entered"}
+
+// requireNoBannedNoticeWording2181 sweeps the F3 surfaces — the finished-task
+// notice entries in the run's and the root's chat, and the task's status text
+// (what header, board and pop-up read) — for the banned wording (CA 21 Dec
+// 17:01Z re-aim; founder 21 Dec 16:16Z).
+func (r *frozenSecretRun) requireNoBannedNoticeWording2181(t *testing.T) {
+	t.Helper()
+	for _, sid := range []string{r.sid, r.f.root} {
+		entries, err := r.f.al.GetSessionStore().ReadTranscript(sid)
+		require.NoError(t, err)
+		for _, e := range entries {
+			if !strings.HasPrefix(e.ID, "secret-finished-task-") {
+				continue
+			}
+			lower := strings.ToLower(e.Content)
+			for _, word := range banned2181NoticeWording {
+				require.NotContains(t, lower, word,
+					"F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): no finished-task wording may carry %q (session %s, entry %s: %q)", word, sid, e.ID, e.Content)
+			}
+		}
+	}
+	got, err := GetTaskStore(r.f.al).Get(r.tk.ID)
+	require.NoError(t, err)
+	lower := strings.ToLower(got.Result)
+	for _, word := range banned2181NoticeWording {
+		require.NotContains(t, lower, word,
+			"F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): the task's status text must not carry %q (result %q)", word, got.Result)
+	}
+}
+
 // (Lead 5 + F5-3 + F6-2) The person submits the secret while the run is live;
 // before the continuation runs, the task is cancelled (the canonical
-// RequestCancel entry): the SAME agreed line appears, once — a repeated
-// delivery of the same request on this stopped-run path adds no second line —
-// never the retry line. RED on ef5a3ec8f5: no cancelled-run line exists there.
+// RequestCancel entry). RE-AIMED (CA #cross-team 21 Dec 17:01Z; founder 21
+// Dec 16:16Z: "the user must not be informed about the passwort in that
+// case"; CA ruling F3: the finished-task line is NOT sent when the task ended
+// by a person Stop — cancel reason stopped_by_user): the line appears ZERO
+// times and no banned wording (password, secret, key, "the value you
+// entered") appears in the finished-task surfaces, the task's status text
+// included; the stored-value and cancel-reason asserts are unchanged.
+// History: this test originally pinned the line ONCE (RED on ef5a3ec8f5);
+// the F3 ruling supersedes that shape for person endings. The name keeps its
+// history.
 func Test2181Frozen_SecretSubmittedLiveThenTaskCancelled_SameNoticeOnce(t *testing.T) {
 	slogs := captureSlogWarnings(t)
 	zlogs := captureLogFile(t, logger.DEBUG)
@@ -369,16 +409,17 @@ func Test2181Frozen_SecretSubmittedLiveThenTaskCancelled_SameNoticeOnce(t *testi
 	require.NoError(t, runErr,
 		"F5-3: a cancelled task run is served the plain line, not a retryable refusal")
 	exact, prefixed, _ := r.noticeLines(t)
-	require.Equal(t, 1, exact, "F5-3: the person sees the finished-task line for the cancelled run")
-	require.Equal(t, 1, prefixed)
+	require.Zero(t, exact, "F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): a person-cancelled task shows NO finished-task line")
+	require.Zero(t, prefixed, "F3: no finished-task notice entry after a person-cancelled ending")
+	r.requireNoBannedNoticeWording2181(t)
 
 	// F6-2: a repeated delivery adds no second line, whatever the repeat's
 	// own outcome is upstream (the branch again, or an already-consumed
 	// no-op after the first turn claimed the continuation).
 	resp2, _, runErr2 := r.f.al.processSecretResume(context.Background(), wake)
 	exact2, prefixed2, _ := r.noticeLines(t)
-	require.Equal(t, 1, exact2, "F6-2: still exactly one line")
-	require.Equal(t, 1, prefixed2, "F6-2: still exactly one notice entry")
+	require.Zero(t, exact2, "F6-2: still no finished-task line on the repeat")
+	require.Zero(t, prefixed2, "F6-2: still no finished-task notice entry on the repeat")
 	_ = resp2
 	_ = runErr2
 
@@ -469,9 +510,15 @@ func Test2181Frozen_SecretIntoStoppedFinishedRun_StoppedBranchLineOnce(t *testin
 
 // (Lead 6 + F6-1) The same cancelled-run case under a finished PLAN root: a
 // person-started plan (no InitiatedBy) with a running member task; the person
-// cancels the member run and the plan is stopped — the member's secret gets
-// the same line once, reached through the plan-member classification.
-// RED on ef5a3ec8f5: no cancelled-run line exists there.
+// cancels the member run and the plan is stopped. RE-AIMED (CA #cross-team
+// 21 Dec 17:01Z; founder 21 Dec 16:16Z: "the user must not be informed about
+// the passwort in that case"; CA ruling F3: no finished-task line when the
+// task ended by a person Stop — the member's cancel reason is
+// stopped_by_user): the line appears ZERO times and no banned wording
+// (password, secret, key, "the value you entered") appears in the
+// finished-task surfaces or the member task's status text; the stored-value
+// and cancel-reason asserts are unchanged. History: RED on ef5a3ec8f5 when
+// this pinned the line once. The name keeps its history.
 func Test2181Frozen_SecretCancelledUnderFinishedPlanRoot_SameNoticeOnce(t *testing.T) {
 	slogs := captureSlogWarnings(t)
 	zlogs := captureLogFile(t, logger.DEBUG)
@@ -557,12 +604,34 @@ func Test2181Frozen_SecretCancelledUnderFinishedPlanRoot_SameNoticeOnce(t *testi
 	entries, err := al.GetSessionStore().ReadTranscript(sid)
 	require.NoError(t, err)
 	exact := 0
+	prefixed := 0
 	for _, e := range entries {
 		if e.Role == "system" && e.Content == frozen2181SecretNotice {
 			exact++
 		}
+		if strings.HasPrefix(e.ID, "secret-finished-task-") {
+			prefixed++
+		}
 	}
-	require.Equal(t, 1, exact, "F6-1: the same line appears once under the finished plan root")
+	require.Zero(t, exact, "F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): a person-cancelled member shows NO finished-task line")
+	require.Zero(t, prefixed, "F3: no finished-task notice entry after the person-cancelled ending")
+	for _, e := range entries {
+		if !strings.HasPrefix(e.ID, "secret-finished-task-") {
+			continue
+		}
+		lower := strings.ToLower(e.Content)
+		for _, word := range banned2181NoticeWording {
+			require.NotContains(t, lower, word,
+				"F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): no finished-task wording may carry %q (entry %s: %q)", word, e.ID, e.Content)
+		}
+	}
+	memberGot, err := taskStore.Get(tk.ID)
+	require.NoError(t, err)
+	lower := strings.ToLower(memberGot.Result)
+	for _, word := range banned2181NoticeWording {
+		require.NotContains(t, lower, word,
+			"F3 (CA 21 Dec 17:01Z, founder 21 Dec 16:16Z): the member task's status text must not carry %q (result %q)", word, memberGot.Result)
+	}
 	blob, err := json.Marshal(entries)
 	require.NoError(t, err)
 	require.NotContains(t, string(blob), frozen2181FakeSecret)
