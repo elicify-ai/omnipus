@@ -75,7 +75,7 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
   const previousRouteWorkspaceRef = useRef(workspaceId)
 
   const {
-    data: workspaces = [],
+    data: workspacesData,
     isError: workspacesError,
     isLoading: workspacesLoading,
     refetch: refetchWorkspaces,
@@ -83,6 +83,10 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
     ...activeWorkspacesQueryOptions,
     staleTime: 30_000,
   })
+  // undefined = the query has never succeeded (a first-load failure keeps it
+  // undefined); an empty array is a successful load and is retained through a
+  // failed background refresh (query-core's error dispatch keeps state.data).
+  const workspaces = workspacesData ?? []
 
   // #1632: browser "online" is not this socket. React Query therefore does not
   // refetch when the gateway socket comes back, and this shell stayed on the
@@ -250,11 +254,25 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
 
   // signed-in-browsers-spec.md FR-097: an ended browser goes straight to the
   // sign-in screen; while the forced sign-out runs or the validity check
-  // after a 401 is still open, the load failure shows as loading, not as
-  // "Failed to load workspace".
-  if (workspacesError && (checkingSignIn || isForceLoggingOut())) return <WorkspaceShellSkeleton />
+  // after a 401 is still open, a first-load failure shows as loading, not as
+  // "Failed to load workspace". With a loaded list the shell stays mounted
+  // (#1801 below) and the forced sign-out redirect takes the browser to
+  // sign-in (Chief Architect ruling, 21 Dec 2026, merge of #1801 and #1096).
+  if (workspacesError && workspacesData === undefined && (checkingSignIn || isForceLoggingOut())) {
+    return <WorkspaceShellSkeleton />
+  }
 
-  if (workspacesError) {
+  // #1801 (T24 evidence: "armed region removed from main;
+  // main>*=[div(workspace-container-error)]"): the full-screen error is the
+  // first-load state only. React Query keeps the last good list while a
+  // background refresh fails, and an already-loaded workspace shell — its
+  // conversation-history region included — must stay mounted instead of being
+  // replaced. Recovery for that state is unchanged: the #1632 refetch on the
+  // reconnect edge above. The full-screen Retry error stays only for a failure
+  // with NO data at all — `workspacesData` still undefined, i.e. the list has
+  // never loaded. A successful EMPTY list is data too (#1801 round 2, founder
+  // decision): with it the shell renders its normal not-found path instead.
+  if (workspacesError && workspacesData === undefined) {
     return (
       <QueryErrorState
         layout="fill"
