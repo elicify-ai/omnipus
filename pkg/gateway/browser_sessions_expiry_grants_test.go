@@ -83,11 +83,24 @@ func laneCALiveGrantsTotal(api *restAPI, sessionKey string) int {
 		laneCAttachLiveGrants(api, sessionKey)
 }
 
+// laneCExpiryRowFixture is what a sweep row needs from the shared builder:
+// one struct instead of a six-value list, so no call site needs a
+// blank-identifier list (golangci-lint dogsled). The fixture is exactly what
+// the builder always provided — no assertion changes.
+type laneCExpiryRowFixture struct {
+	env      *laneCPreviewEnv
+	aKey     string
+	bKey     string
+	linksA   laneCGrantLinks
+	linksB   laneCGrantLinks
+	deadline time.Time
+}
+
 // laneCExpiryGrantsRow builds one row's environment: A expires a few seconds
 // after the row starts (real time), B stays live; both mint their three
 // grants with positive controls before A's expiry; optionally B's socket is
 // held open the way an upgrade registers it.
-func laneCExpiryGrantsRow(t *testing.T, bSocketOpen bool, aExpiryIn time.Duration) (*laneCPreviewEnv, string, string, laneCGrantLinks, laneCGrantLinks, time.Time) {
+func laneCExpiryGrantsRow(t *testing.T, bSocketOpen bool, aExpiryIn time.Duration) laneCExpiryRowFixture {
 	t.Helper()
 
 	// A's issue time anchors its expiry to THIS row's start (the 24-hour
@@ -127,7 +140,7 @@ func laneCExpiryGrantsRow(t *testing.T, bSocketOpen bool, aExpiryIn time.Duratio
 	// re-evaluated here — the re-evaluation only widens the margin) plus the
 	// 3 s margin over C-1 item 4's once-a-second cadence.
 	deadline := aIssuedAt().Add(24*time.Hour + 3*time.Second)
-	return e, aKey, bKey, linksA, linksB, deadline
+	return laneCExpiryRowFixture{env: e, aKey: aKey, bKey: bKey, linksA: linksA, linksB: linksB, deadline: deadline}
 }
 
 func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
@@ -139,29 +152,29 @@ func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
 		{"row 2: B keeps a socket open while A (no socket) expires — A's grants still go", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, aKey, bKey, linksA, linksB, deadline := laneCExpiryGrantsRow(t, tc.bSocketOpen, 3*time.Second)
-			api := e.api
+			fx := laneCExpiryGrantsRow(t, tc.bSocketOpen, 3*time.Second)
+			api := fx.env.api
 
 			// From here no request carries A's cookie until after the sweep
 			// window: poll for at most the sweep bound plus margin.
-			for time.Now().Before(deadline) {
+			for time.Now().Before(fx.deadline) {
 				time.Sleep(250 * time.Millisecond)
-				if laneCALiveGrantsTotal(api, aKey) == 0 {
+				if laneCALiveGrantsTotal(api, fx.aKey) == 0 {
 					break
 				}
 			}
 
 			// FR-092: within the sweep bound all three grant stores hold
 			// zero live grants for A's session key.
-			require.Zero(t, laneCLibLiveGrants(api, aKey),
+			require.Zero(t, laneCLibLiveGrants(api, fx.aKey),
 				"FR-092: A's expiry must revoke its Library grants within the sweep bound (C-1 item 4: at least once a second) — a sign-in with no open socket is swept like any other")
-			require.Zero(t, laneCMailLiveGrants(api, aKey),
+			require.Zero(t, laneCMailLiveGrants(api, fx.aKey),
 				"FR-092: A's expiry must revoke its mail-preview grants within the sweep bound")
-			require.Zero(t, laneCAttachLiveGrants(api, aKey),
+			require.Zero(t, laneCAttachLiveGrants(api, fx.aKey),
 				"FR-092: A's expiry must revoke its attachment grants within the sweep bound")
 
 			// ... and a fresh fetch of each grant URL is refused.
-			e.refuseAll(linksA, "FR-092: A's grant URLs are refused after its expiry")
+			fx.env.refuseAll(fx.linksA, "FR-092: A's grant URLs are refused after its expiry")
 
 			// FR-088: exactly one browser_sign_in.ended with cause=expiry and
 			// saved=true names A — written by the sweep, before any request
@@ -169,50 +182,50 @@ func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
 			// (CA ruling 20 Dec 22:52Z: expiry audited saved: true; FR-088
 			// carries `saved` true or false, and spec line 741 pins
 			// saved: false for the failed save only).
-			laneCRequireEndedEvents(t, e.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
+			laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
 
 			// A later request with A's expired cookie is refused and adds no
 			// second event: the expiry is written once (FR-088), and its
 			// saved value is the ruling's too.
-			resA := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+			resA := fx.env.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 			defer resA.Body.Close()
 			laneCRequireStatus(t, resA, http.StatusUnauthorized, "the expired sign-in is refused (24-hour lifetime, seeded issue time)")
-			laneCRequireEndedEvents(t, e.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
+			laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
 
 			// Guard (FR-092: the revocation is per sign-in id — none for
 			// other ids): B's grants are untouched by A's expiry.
-			require.Equal(t, 1, laneCLibLiveGrants(api, bKey),
+			require.Equal(t, 1, laneCLibLiveGrants(api, fx.bKey),
 				"FR-092: B's Library grant survives A's expiry — the revocation names A's id, none for other ids")
-			require.Equal(t, 1, laneCMailLiveGrants(api, bKey),
+			require.Equal(t, 1, laneCMailLiveGrants(api, fx.bKey),
 				"FR-092: B's mail-preview grant survives A's expiry")
-			require.Equal(t, 1, laneCAttachLiveGrants(api, bKey),
+			require.Equal(t, 1, laneCAttachLiveGrants(api, fx.bKey),
 				"FR-092: B's attachment grant survives A's expiry")
-			e.expectServed(linksB.libraryURL, laneCDocContent, "guard: B's Library link still serves after A's expiry")
-			e.expectServed("/mail-preview/html/"+linksB.mailToken, "Hello there", "guard: B's mail link still serves after A's expiry")
-			e.expectServed("/mail-preview/attachment/"+linksB.attachToken, laneCAttachContent, "guard: B's attachment link still serves after A's expiry")
+			fx.env.expectServed(fx.linksB.libraryURL, laneCDocContent, "guard: B's Library link still serves after A's expiry")
+			fx.env.expectServed("/mail-preview/html/"+fx.linksB.mailToken, "Hello there", "guard: B's mail link still serves after A's expiry")
+			fx.env.expectServed("/mail-preview/attachment/"+fx.linksB.attachToken, laneCAttachContent, "guard: B's attachment link still serves after A's expiry")
 		})
 	}
 
 	t.Run("guard row: B's grants are untouched while A (no socket) expires", func(t *testing.T) {
-		e, _, bKey, _, linksB, deadline := laneCExpiryGrantsRow(t, false, 3*time.Second)
-		api := e.api
+		fx := laneCExpiryGrantsRow(t, false, 3*time.Second)
+		api := fx.env.api
 
-		for time.Now().Before(deadline) {
+		for time.Now().Before(fx.deadline) {
 			time.Sleep(250 * time.Millisecond)
 		}
 
 		// This row asserts ONLY B's side (green today, must stay green): a
 		// correct sweep that revokes A must never touch another sign-in of
 		// the same account (FR-092, none for other ids).
-		require.Equal(t, 1, laneCLibLiveGrants(api, bKey),
+		require.Equal(t, 1, laneCLibLiveGrants(api, fx.bKey),
 			"FR-092: B's Library grant is untouched while A expires")
-		require.Equal(t, 1, laneCMailLiveGrants(api, bKey),
+		require.Equal(t, 1, laneCMailLiveGrants(api, fx.bKey),
 			"FR-092: B's mail-preview grant is untouched while A expires")
-		require.Equal(t, 1, laneCAttachLiveGrants(api, bKey),
+		require.Equal(t, 1, laneCAttachLiveGrants(api, fx.bKey),
 			"FR-092: B's attachment grant is untouched while A expires")
-		e.expectServed(linksB.libraryURL, laneCDocContent, "guard: B's Library link serves after the sweep window")
-		e.expectServed("/mail-preview/html/"+linksB.mailToken, "Hello there", "guard: B's mail link serves after the sweep window")
-		e.expectServed("/mail-preview/attachment/"+linksB.attachToken, laneCAttachContent, "guard: B's attachment link serves after the sweep window")
+		fx.env.expectServed(fx.linksB.libraryURL, laneCDocContent, "guard: B's Library link serves after the sweep window")
+		fx.env.expectServed("/mail-preview/html/"+fx.linksB.mailToken, "Hello there", "guard: B's mail link serves after the sweep window")
+		fx.env.expectServed("/mail-preview/attachment/"+fx.linksB.attachToken, laneCAttachContent, "guard: B's attachment link serves after the sweep window")
 	})
 }
 
@@ -239,14 +252,14 @@ func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
 func TestBrowserSessions_ExpiryEndedEventOnce(t *testing.T) {
 	const aID = "aaaaaaaaaaaaaaaa"
 	const bID = "bbbbbbbbbbbbbbbb"
-	e, _, _, _, _, deadline := laneCExpiryGrantsRow(t, false, 2*time.Second)
-	hub := e.api.signIns()
+	fx := laneCExpiryGrantsRow(t, false, 2*time.Second)
+	hub := fx.env.api.signIns()
 
 	// Poll until the sweep's event appears or the bounded window ends; no
 	// request with A's cookie and no socket for A in the window (FR-088).
-	for time.Now().Before(deadline) {
+	for time.Now().Before(fx.deadline) {
 		time.Sleep(250 * time.Millisecond)
-		if len(laneCAuditOf(laneCAuditEvents(t, e.home), "browser_sign_in.ended")) > 0 {
+		if len(laneCAuditOf(laneCAuditEvents(t, fx.env.home), "browser_sign_in.ended")) > 0 {
 			break
 		}
 	}
@@ -261,16 +274,16 @@ func TestBrowserSessions_ExpiryEndedEventOnce(t *testing.T) {
 	// FR-088: exactly one browser_sign_in.ended, cause=expiry, saved=true,
 	// naming A — and none other (spec FR-088: an expiry end is always
 	// saved: true; the failed save alone writes saved: false).
-	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+	laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, aID)
 
 	// It stays one after a later request with the expired cookie: the
 	// request is refused and writes no second event (FR-088: once per ended
 	// sign-in id).
-	res := e.browsers[aID].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+	res := fx.env.browsers[aID].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusUnauthorized,
 		"the expired sign-in is refused (24-hour lifetime, seeded issue time)")
-	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+	laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, aID)
 
 	// ... and it stays one after a socket check: the hub's expiry check runs
 	// at least one tick with B's live socket registered, and A's event count
@@ -279,5 +292,5 @@ func TestBrowserSessions_ExpiryEndedEventOnce(t *testing.T) {
 	require.True(t, ok, "the fixture registers B's live socket for the check")
 	time.Sleep(700 * time.Millisecond) // one checker tick (expiryCheckInterval is 500 ms)
 	hub.unregisterSocket(bID, sock)
-	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+	laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, aID)
 }
