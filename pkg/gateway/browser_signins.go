@@ -40,6 +40,11 @@ type browserSignIns struct {
 	timerMu sync.Mutex
 	timer   *time.Timer
 	timerAt time.Time
+
+	// now is the hub's clock, read by the store and by the expiry timer;
+	// maxWait is the longest single expiry wait (FR-088, C-1 item 4).
+	now     func() time.Time
+	maxWait time.Duration
 }
 
 // signInSocket is one registered socket of a sign-in. term is the one-slot
@@ -88,13 +93,17 @@ func browserSignInsFor(al *agent.AgentLoop, home string) *browserSignIns {
 	if home == "" {
 		home = config.OmnipusHomeDir()
 	}
-	h := &browserSignIns{al: al, home: home, sockets: map[string]map[*signInSocket]struct{}{}}
+	h := &browserSignIns{
+		al: al, home: home, sockets: map[string]map[*signInSocket]struct{}{},
+		now: time.Now, maxWait: time.Minute,
+	}
 	h.store = browsersession.New(home, browsersession.Hooks{
 		OnEnded:     h.onEnded,
 		OnSaved:     h.onSaved,
 		OnCreated:   h.onCreated,
 		UserExists:  h.userExists,
 		OnPublished: h.armExpiry,
+		Now:         func() time.Time { return h.now() },
 	})
 	actual, loaded := browserSignInHubs.LoadOrStore(key, h)
 	if !loaded {
@@ -298,7 +307,7 @@ func (h *browserSignIns) armExpiry() {
 		h.timer.Stop()
 	}
 	h.timerAt = next
-	h.timer = time.AfterFunc(time.Until(next), h.sweepExpired)
+	h.timer = time.AfterFunc(next.Sub(h.now()), h.sweepExpired)
 }
 
 // sweepExpired ends every expired sign-in through HandleExpired, which runs
