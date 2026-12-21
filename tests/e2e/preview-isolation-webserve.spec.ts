@@ -949,15 +949,31 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
         })
         .toBe(1)
     } catch (err) {
-      const listed = (await page.context().cookies(`${BASE_URL}/api/`)).filter((c) => c.name === 'omnipus-session')
-      const shape = listed.map((c) => ({
-        path: c.path,
-        domainFlag: c.domain.startsWith('.'),
-        expires: c.expires === -1 ? 'session' : c.expires * 1000 < Date.now() ? 'past' : 'future',
-        valueEmpty: c.value === '',
-        httpOnly: c.httpOnly,
-      }))
-      console.log(`S-4.4 diagnostic: ${listed.length} omnipus-session entries for /api/: ${JSON.stringify(shape)}`)
+      // Best effort and bounded (5 s): a failed or stalled read must never replace
+      // the original assertion error, which is re-thrown on every path below.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const read = page
+          .context()
+          .cookies(`${BASE_URL}/api/`)
+          .then((all) => all.filter((c) => c.name === 'omnipus-session'))
+        const limit = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('diagnostic read timed out')), 5_000)
+        })
+        const listed = await Promise.race([read, limit])
+        const shape = listed.map((c) => ({
+          path: c.path,
+          domainFlag: c.domain.startsWith('.'),
+          expires: c.expires === -1 ? 'session' : c.expires * 1000 < Date.now() ? 'past' : 'future',
+          valueEmpty: c.value === '',
+          httpOnly: c.httpOnly,
+        }))
+        console.log(`S-4.4 diagnostic: ${listed.length} omnipus-session entries for /api/: ${JSON.stringify(shape)}`)
+      } catch {
+        console.log('S-4.4 diagnostic: the cookie entries could not be read (read failed or timed out)')
+      } finally {
+        clearTimeout(timer)
+      }
       throw err
     }
 
