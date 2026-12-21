@@ -282,9 +282,27 @@ vi.mock('@/lib/api', async (importOriginal) => {
 // rendered. The mock answers US-8 scenario 1's three sign-ins (this browser
 // first, then two others), so the section loads and the witness-eligible
 // controls are on screen.
+//
+// The fixture rows are INLINED here, mirroring
+// tests/helpers/settings-gate-g1.tsx::browserSessionsG1 byte for byte (same
+// spec source: US-8 scenario 1). A vi.mock factory must not import a helper
+// whose module graph reaches this very module: the factory awaits
+// settings-gate-g1 → routeTree.gen → SettingsSectionBody → SignInSection →
+// @/lib/api/browserSessions, whose factory is still executing — the import
+// graph waits on itself, no test ever starts and no timeout can fire (the
+// diagnostic run r5-dx-rowjump.log: killed by `timeout 1500` at exit=124
+// after "RUN v4.1.11" with zero test output). A factory-time import is only
+// safe from a data-only module.
 vi.mock('@/lib/api/browserSessions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/browserSessions')>()
-  const { browserSessionsG1 } = await import('../../../tests/helpers/settings-gate-g1')
+  const browserSessionsG1 = {
+    sessions: [
+      { id: 'Zml4dHVyZS1jaHJvbWUtY3VycmVudA', label: 'Chrome on macOS', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T08:00:00Z', last_used_at: '2026-01-01T09:00:00Z', expires_at: '2026-01-02T08:00:00Z', current: true },
+      { id: 'Zml4dHVyZS1zYWZhcmktaXBhZG9z', label: 'Safari on iPadOS', device_kind: 'tablet' as const, signed_in_at: '2026-01-01T07:00:00Z', last_used_at: '2026-01-01T07:00:00Z', expires_at: '2026-01-02T07:00:00Z', current: false },
+      { id: 'Zml4dHVyZS1maXJlZm94LWxpbnV4', label: 'Firefox on Linux', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T04:00:00Z', last_used_at: '2026-01-01T04:00:00Z', expires_at: '2026-01-02T04:00:00Z', current: false },
+    ],
+    max_sessions: 10,
+  }
   return {
     ...actual,
     listBrowserSessions: vi.fn(async () => browserSessionsG1),
