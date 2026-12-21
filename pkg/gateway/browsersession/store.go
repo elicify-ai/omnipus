@@ -115,6 +115,8 @@ type Hooks struct {
 	OnCreated   func(user, id string)
 	UserExists  func(user string) bool
 	OnPublished func()
+	// Now is the store's clock; nil means time.Now.
+	Now func() time.Time
 }
 
 // Store is the in-memory sign-in set of one gateway with its file.
@@ -134,6 +136,9 @@ type Store struct {
 // New returns the store for home. The file is read once, on first use.
 func New(home string, hooks Hooks) *Store {
 	s := &Store{path: filepath.Join(home, FileName), hooks: hooks, now: time.Now, set: map[string][]*Entry{}}
+	if hooks.Now != nil {
+		s.now = hooks.Now
+	}
 	empty := map[string]*Entry{}
 	s.snap.Store(&empty)
 	return s
