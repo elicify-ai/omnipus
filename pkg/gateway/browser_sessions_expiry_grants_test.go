@@ -215,3 +215,69 @@ func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
 		e.expectServed("/mail-preview/attachment/"+linksB.attachToken, laneCAttachContent, "guard: B's attachment link serves after the sweep window")
 	})
 }
+
+// TestBrowserSessions_ExpiryEndedEventOnce — FR-088, one ended event per
+// expiry, with no socket and no request in the window. A's seeded entry
+// expires about 2 s after the row starts (real time, the same anchor the
+// rows above use); the row sends no request with A's cookie and registers no
+// socket for A. Once the bounded window ends: exactly one
+// browser_sign_in.ended with cause=expiry and saved=true names A — and it
+// stays exactly one after a later request with the expired cookie and after
+// a socket check (the hub's own expiry check runs one tick with B's live
+// socket registered).
+//
+// The saved value is the spec's own: FR-088 (docs/internal/specs/
+// signed-in-browsers-spec.md line 1331) — "`saved` is false only when the
+// sign-in file write for that end failed, and an expiry end is always
+// `saved: true` because expiry needs no file write, CA ruling 20 Dec
+// 22:52Z".
+//
+// Expected on HEAD: RED with zero events — nothing ends a sign-in that has
+// no open socket and no later request (browser_signins.go::expiryCheck runs
+// only while sockets are registered and sweeps only the registered ids), so
+// the audit log holds no browser_sign_in.ended at all.
+func TestBrowserSessions_ExpiryEndedEventOnce(t *testing.T) {
+	const aID = "aaaaaaaaaaaaaaaa"
+	const bID = "bbbbbbbbbbbbbbbb"
+	e, _, _, _, _, deadline := laneCExpiryGrantsRow(t, false, 2*time.Second)
+	hub := e.api.signIns()
+
+	// Poll until the sweep's event appears or the bounded window ends; no
+	// request with A's cookie and no socket for A in the window (FR-088).
+	for time.Now().Before(deadline) {
+		time.Sleep(250 * time.Millisecond)
+		if len(laneCAuditOf(laneCAuditEvents(t, e.home), "browser_sign_in.ended")) > 0 {
+			break
+		}
+	}
+
+	// Premise: A's entry is published and past its lifetime — the row's own
+	// expiry anchor, checked, not assumed.
+	expired := hub.store.Get(aID)
+	require.NotNil(t, expired, "premise: A's sign-in entry is published in the store")
+	require.True(t, expired.ExpiredAt(time.Now()),
+		"premise: A's entry is past its 24-hour lifetime (seeded issue time)")
+
+	// FR-088: exactly one browser_sign_in.ended, cause=expiry, saved=true,
+	// naming A — and none other (spec FR-088: an expiry end is always
+	// saved: true; the failed save alone writes saved: false).
+	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+
+	// It stays one after a later request with the expired cookie: the
+	// request is refused and writes no second event (FR-088: once per ended
+	// sign-in id).
+	res := e.browsers[aID].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+	defer res.Body.Close()
+	laneCRequireStatus(t, res, http.StatusUnauthorized,
+		"the expired sign-in is refused (24-hour lifetime, seeded issue time)")
+	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+
+	// ... and it stays one after a socket check: the hub's expiry check runs
+	// at least one tick with B's live socket registered, and A's event count
+	// is still exactly one.
+	sock, ok := hub.registerSocket("/api/v1/chat/ws", bID)
+	require.True(t, ok, "the fixture registers B's live socket for the check")
+	time.Sleep(700 * time.Millisecond) // one checker tick (expiryCheckInterval is 500 ms)
+	hub.unregisterSocket(bID, sock)
+	laneCRequireEndedEvents(t, e.home, "expiry", true, 0, aID)
+}
