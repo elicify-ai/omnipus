@@ -767,6 +767,88 @@ async function cleanupUs9(): Promise<void> {
   await cleanup(wsId, agents);
 }
 
+// CA 21 Dec 19:02Z: the two-column oracle reads the ACTUAL reading order the
+// graph used, and every node — ada like every other — is checked at its own
+// slot; no agent name may sit in a positional assertion, because the gateway
+// sorts the team by agent id (fresh random UUIDs) and the layout sends index
+// i to column i % 2, so which agent lands in the second column varies run to
+// run. Everything is derived from the arranged picture itself, zoom-free:
+// rows are the y clusters of the NON-dragged nodes (row r holds layout slots
+// 2r and 2r+1); with N even exactly one slot is free — the dragged node's;
+// the column boundary is the midpoint of the largest x gap inside the full
+// rows (column 1 sits at 272 model px — 217.6 on screen at the 80 percent
+// zoom floor, ~299 at 110 percent — so a FIXED boundary cannot work). Each
+// full-row node is
+// then asserted at its own slot (left = 2r, column 0; right = 2r+1, column
+// 1), and the dragged row's remaining node at whichever side of the boundary
+// its measured x puts it.
+function expectReadingOrderTwoColumns(after: Map<string, { dx: number; dy: number }>, draggedKey: string): void {
+  const nodes = [...after.entries()]
+    .filter(([key]) => key !== draggedKey)
+    .map(([key, box]) => ({ key, dx: box.dx, dy: box.dy }));
+  const total = after.size;
+  const rows: { dy: number; nodes: { key: string; dx: number; dy: number }[] }[] = [];
+  for (const node of [...nodes].sort((a, b) => a.dy - b.dy)) {
+    const row = rows.find((r) => Math.abs(r.dy - node.dy) <= 3);
+    if (row) row.nodes.push(node);
+    else rows.push({ dy: node.dy, nodes: [node] });
+  }
+  for (const row of rows) row.nodes.sort((a, b) => a.dx - b.dx);
+  const sizes = rows.map((r) => r.nodes.length).join(',');
+  expect(
+    rows.every((r) => r.nodes.length <= 2),
+    `US-9 resize: a row holds more nodes than the two columns (row sizes ${sizes})`,
+  ).toBe(true);
+  expect(
+    rows.length,
+    `US-9 resize: the rows were not arranged for two columns (row sizes ${sizes}; ${total} nodes must fit in at most ${Math.ceil(total / 2)} rows)`,
+  ).toBeLessThanOrEqual(Math.ceil(total / 2));
+  const singles = rows.filter((r) => r.nodes.length === 1);
+  expect(
+    singles.length,
+    `US-9 resize: exactly one layout slot must be free — the dragged node's (saw ${singles.length} single-node row(s) of sizes ${sizes})`,
+  ).toBe(1);
+  // column boundary from the full rows' own x values (zoom-free)
+  const fullXs = rows.flatMap((r) => (r.nodes.length === 2 ? r.nodes.map((n) => n.dx) : [])).sort((a, b) => a - b);
+  let splitAt = 1;
+  let widestGap = -1;
+  for (let j = 1; j < fullXs.length; j++) {
+    const gap = fullXs[j]! - fullXs[j - 1]!;
+    if (gap > widestGap) {
+      widestGap = gap;
+      splitAt = j;
+    }
+  }
+  expect(
+    widestGap,
+    `US-9 resize: the two column bands must be far apart (largest in-row x gap ${widestGap.toFixed(1)} px)`,
+  ).toBeGreaterThan(60);
+  const boundary = (fullXs[splitAt - 1]! + fullXs[splitAt]!) / 2;
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r]!;
+    if (row.nodes.length === 2) {
+      expect(
+        row.nodes[0]!.dx < boundary && row.nodes[1]!.dx > boundary,
+        `US-9 resize: row ${r} spans the boundary ${boundary.toFixed(1)} as ${row.nodes[0]!.key}@${row.nodes[0]!.dx.toFixed(1)}, ${row.nodes[1]!.key}@${row.nodes[1]!.dx.toFixed(1)} — not one node per column`,
+      ).toBe(true);
+      expect(
+        row.nodes[0]!.dx,
+        `US-9 resize: ${row.nodes[0]!.key} sits at row ${r} slot ${2 * r} (column 0) but only ${boundary - row.nodes[0]!.dx > 0 ? boundary - row.nodes[0]!.dx : row.nodes[0]!.dx - boundary} px from the boundary`,
+      ).toBeLessThan(boundary - 20);
+      expect(
+        row.nodes[1]!.dx,
+        `US-9 resize: ${row.nodes[1]!.key} sits at row ${r} slot ${2 * r + 1} (column 1) but only ${row.nodes[1]!.dx - boundary} px from the boundary`,
+      ).toBeGreaterThan(boundary + 20);
+    } else {
+      const node = row.nodes[0]!;
+      expect(
+        Math.abs(node.dx - boundary),
+        `US-9 resize: ${node.key} sits at row ${r} (the dragged node's row) between the two column bands (dx ${node.dx.toFixed(1)}, boundary ${boundary.toFixed(1)})`,
+      ).toBeGreaterThan(20);
+    }
+  }
+}
+
 test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
   test.beforeAll(async () => {
     await ensureUs9Seeded();
@@ -1544,32 +1626,62 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
       dy: miaDragged!.y - draggedFrame.y,
     };
     // Widen 400 -> 520: the column count changes 1 -> 2, so the rows must be
-    // arranged again — ada sits in the second column afterwards — while mia
+    // arranged again — a second column forms afterwards (WHICH agent sits in
+    // it varies run to run with the random id order) — while mia
     // keeps the position the person dropped it at, and the zoom stays.
     const zoomBefore = await readZoomPercent(page);
     const widthBeforeWiden = (await canvasRect(page)).width;
     await widenPanelBy(page, 120);
     // PREREQUISITE: the separator drag really delivered the widen — the
-    // canvas must cross the two-column step (472 px) before the arrange is
-    // expected (r20 evidence: an under-delivered drag leaves one column and
-    // the arrange never happens; the row then fails on the wrong premise).
-    await expect
-      .poll(async () => (await canvasRect(page)).width, { timeout: 15_000 })
-      .toBeGreaterThan(Math.max(widthBeforeWiden + 100, 480));
+    // canvas must cross the two-column step (472 px) and HOLD past it on
+    // two consecutive samples before the arrange is expected (r20 evidence:
+    // an under-delivered drag leaves one column and the arrange never
+    // happens; 21 Dec evidence: a single-sample poll can pass on one
+    // transient overshoot of the drag's width animation while the width
+    // settles back below the step, so the second sample is taken after the
+    // same 200 ms cadence the graphSettled helper uses between its
+    // consecutive samples). Strictly stronger than the one-sample poll it
+    // replaces; every assertion below it is unchanged.
+    const widthGate = Math.max(widthBeforeWiden + 100, 480);
     await expect
       .poll(
         async () => {
-          const frame = await canvasRect(page);
-          const ada = await page.getByTestId(`team-node-${byKey('ada')}`).boundingBox();
-          expect(ada, 'PREREQUISITE: ada is rendered').not.toBeNull();
-          return ada!.x - frame.x;
+          const first = (await canvasRect(page)).width;
+          await page.waitForTimeout(200);
+          const second = (await canvasRect(page)).width;
+          return first > widthGate && second > widthGate;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    // PREREQUISITE (was: ada's poll): the rows arranged into two columns.
+    // CA 21 Dec 19:02Z: the oracle must not assume WHICH agent lands at an
+    // odd index — the gateway sorts the team by agent id
+    // (pkg/gateway/rest_workspace_delegation.go sort.Strings), the ids are
+    // fresh UUIDs (pkg/gateway/agent_create_core.go uuid.New), and the
+    // layout sends index i to column i % 2, so the agent in the second
+    // column varies run to run. Wait only for the arrangement itself.
+    await expect
+      .poll(
+        async () => {
+          const arranged = await relativeBoxes(page);
+          return Math.max(...[...arranged.values()].map((box) => box.dx));
         },
         { timeout: 30_000 },
       )
-      .toBeGreaterThan(200); // a second column sits a node width plus a gap to the right
+      .toBeGreaterThan(200); // a second column exists: some node sits at an odd index
+    // The re-arrange ANIMATES nodes between the columns; the per-node oracle
+    // below reads geometry, so it must read the settled picture — a sample
+    // taken mid-transition would measure intermediate node positions.
+    // graphSettled re-uses the same
+    // two-consecutive-samples rule as the opening settle: the seeded lines
+    // drawn, the zoom percent and every node box stable.
+    await graphSettled(page, { lines: ROW1_LINES.length, nodeIds: agents.map((a) => a.id) });
+    // THE ORACLE: every node is checked against the column of the actual
+    // reading order the graph used — ada like every other node, each at its
+    // own derived index i % 2 (CA 21 Dec 19:02Z).
     const after = await relativeBoxes(page);
-    const adaNow = after.get('ada')!;
-    expect(adaNow.dx, 'US-9 resize: the column count changed but ada still sits in the first column (rows were not arranged again)').toBeGreaterThan(200);
+    expectReadingOrderTwoColumns(after, 'mia');
     const miaNow = after.get('mia')!;
     expect(
       Math.abs(miaNow.dx - miaDropped.dx),
