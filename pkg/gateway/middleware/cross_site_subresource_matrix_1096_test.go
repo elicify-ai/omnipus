@@ -64,11 +64,23 @@ func TestIsCrossSiteSubresourceRequest_DirectMatrix(t *testing.T) {
 
 	// Fetch Metadata values are lower-case tokens, but a proxy or a test
 	// client may not keep them that way. Case and surrounding space must not
-	// reopen the hole.
+	// reopen the hole. The resolver half comes from the old test too: the
+	// same valid cookie is refused at the resolver with a nil user and the
+	// cross-site error in the chain (FR-094).
+	users := []config.UserConfig{{Username: "alice"}}
+	store := browsersession.New(t.TempDir(), browsersession.Hooks{})
+	cookie, _ := mintResendSignIn(t, store, "alice")
 	for _, pair := range [][2]string{{"Cross-Site", "Image"}, {" cross-site ", " script "}, {"CROSS-SITE", "IFRAME"}} {
 		t.Run("blocked/variant "+pair[0]+"/"+pair[1], func(t *testing.T) {
-			require.True(t, IsCrossSiteSubresourceRequest(laneMResolveRequest("", pair[0], pair[1])),
+			r := laneMResolveRequest(cookie, pair[0], pair[1])
+			require.True(t, IsCrossSiteSubresourceRequest(r),
 				"site %q dest %q must match like its lower-case trimmed form", pair[0], pair[1])
+			user, entry, err := ResolveBrowserSignIn(r, store, users)
+			require.Nil(t, user,
+				"a VALID session cookie on a cross-site subresource request labelled %q/%q must not authenticate", pair[0], pair[1])
+			require.Nil(t, entry)
+			require.ErrorIs(t, err, ErrSessionCookieCrossSiteSubresource,
+				"the refusal must be distinguishable from an invalid cookie, for the log and for callers")
 		})
 	}
 }

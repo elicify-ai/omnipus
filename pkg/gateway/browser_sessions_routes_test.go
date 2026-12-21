@@ -235,10 +235,14 @@ func TestBrowserSessions_ListEndSignOutOthers(t *testing.T) {
 		laneCRequireExactBody(t, res2, laneCErrNotFound, "row 13: the one fixed 404 body")
 		require.Contains(t, laneCSessionIDs(t, g.home, laneCUsername), "bbbbbbbbbbbbbbbb",
 			"row 13: no write succeeded, so the file still holds B")
-		// The row pins the 404-from-the-set answer, not a second write
-		// attempt: the second End is refused because the id left the in-memory
-		// set, before any write. The disk check above is the observable of
-		// that (no write succeeded); an attempt count would over-pin.
+		// The attempt count is restored (CA ruling (b), 21 Dec 2026): the old
+		// GreaterOrEqual(2) described the removed retry machinery. Now the
+		// failed save keeps the id refused in memory (spec line 1570), so the
+		// second End answers the one fixed 404 of FR-082 (spec line 1325)
+		// before it reaches the store — exactly one write attempt across
+		// both Ends.
+		require.Equal(t, 1, ctrl.Attempts(),
+			"row 13: exactly one write attempt across both Ends — a second End makes no second write: the failed save keeps the id refused in memory (spec line 1570), so the repeat answers FR-082's one fixed 404 (spec line 1325) before any write")
 	})
 
 	t.Run("D-7 row 14: seam cleared + new sign-in → the ended entry is gone from disk; 401 after a restart", func(t *testing.T) {
