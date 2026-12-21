@@ -143,6 +143,8 @@ func TestBrowserSessions_NewSignInEndsPendingExpiry(t *testing.T) {
 		"FR-092: its attachment grants are revoked")
 
 	// FR-088: exactly one browser_sign_in.ended, cause=expiry, saved=true,
-	// naming A (spec FR-088 line 1331).
-	laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 0, aID)
+	// naming A (spec FR-088 line 1331). The row's own login is a sign-in,
+	// and FR-088 (spec line 1331) writes browser_sign_in.created at every
+	// sign-in, so the drive's created count is exactly 1.
+	laneCRequireEndedEvents(t, fx.env.home, "expiry", true, 1, aID)
 }
