@@ -89,7 +89,7 @@ func (al *AgentLoop) prepareSecretSteeredWake(ctx context.Context, msg *bus.Inbo
 // nothing is claimed and no turn runs. Any other refusal keeps its error.
 func (al *AgentLoop) noteVetoedSecretIntoFinishedRun(msg bus.InboundMessage, rec *session.LifecycleRecord) bool {
 	reg := al.SecretRequests()
-	if reg == nil || rec == nil || !(rec.Stopped() || rec.Terminal()) {
+	if reg == nil || rec == nil || !rec.Stopped() && !rec.Terminal() {
 		return false
 	}
 	secretRecord, err := reg.Get(inboundMetadata(msg, secretResumeMetadataKey), msg.GatewayUserID)
