@@ -1,14 +1,23 @@
 // TeamListView — the Team tab's first view (omnipus-system-agent FR-102,
 // FR-004, FR-105, FR-109, FR-112; BDD-12.3, BDD-12.5, BDD-12.10, BDD-12.13,
-// BDD-5.2; spec §6.3 row "Team list"; F:D20).
+// BDD-5.2; spec §6.3 row "Team list"; F:D20), built to the wireframe by epic
+// #2063 (docs/internal/specs/team-list-2063-spec.md, US-1 to US-6).
 //
-// One card per member: avatar, name, kind (conversation agent or worker),
-// model, the other workspaces it works in, and its actions — Edit, Remove
-// from this workspace, Delete everywhere — behind a menu button that keyboard
-// focus and touch reach (no hover-only control). Conversation agents first,
-// workers (native and external program) in their own section. Omnipus is a
+// Two collapsible groups with counts — "Agents you chat with" and "Workers" —
+// both collapsed when the view opens (founder S-Q12 A). One card per member:
+// avatar, name, kind, role and model, the other workspaces it works in. A
+// click (or Enter/Space) on the card body opens the agent's editor (founder
+// Q149); the ⋯ button beside it offers Edit, Remove from this workspace and
+// Delete everywhere — a sibling, never inside the card button. Omnipus is a
 // hidden member of the default workspace and never appears here (its
 // self-row lives in the graph view).
+//
+// Search and Kind (US-3/US-4): the values live in WorkspaceTeamTab, which
+// shares them with the Graph and renders the one search row; this view gets
+// the values, plus the row itself as a slot placed under the stale notice.
+// A non-empty search opens every group with a match; the person may close a
+// group again; clearing the search changes no group. A search or Kind with
+// no match shows its own message with Clear filters instead of groups.
 //
 // States: first load → skeleton cards; first load failed → error + Retry
 // (never the empty-team offer); refresh failed with cached data → the cached
@@ -22,7 +31,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { DotsThree, UsersThree } from '@phosphor-icons/react'
 import type { Agent, Workspace } from '@/lib/api'
 import { deleteAgent } from '@/lib/api'
-import { teamKindOf } from '@/lib/omnipus'
+import { isOmnipusAgentId, teamKindOf } from '@/lib/omnipus'
+import { ROLE_VOCABULARY } from '@/lib/agentIdentity'
 import { mutationFailureMessage } from '@/lib/mutationOutcome'
 import { useUiStore } from '@/store/ui'
 import { AgentMark } from '@/components/agents/AgentMark'
@@ -33,9 +43,78 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ErrorState } from '@/components/ui/error-state'
 import { IconButton } from '@/components/ui/icon-button'
+import { ListGroup } from '@/components/ui/list-group'
 import { Skeleton } from '@/components/ui/skeleton'
 
 export type TeamListLoad = 'loading' | 'error' | 'stale' | 'ready' // not-wire-format: UI load state of the Team list's agents source
+
+// ── The shared member filter (#2063 FR-005, FR-008, FR-021) ─────────────────
+// One matching rule for the List, the Graph and the count line, so the two
+// views always agree on which members match.
+
+/** The Kind filter's value; 'all' = no Kind chosen. */
+export type TeamKindFilter = 'all' | 'conversation' | 'worker' // not-wire-format: screen-only filter choice, never stored or sent
+
+export interface TeamMemberFilter { // not-wire-format: screen-only filter state, never stored or sent
+  /** The search text as typed (trimmed before matching). */
+  search: string
+  kind: TeamKindFilter
+}
+
+/** The search text matching uses: trimmed, case folded; '' = no search. */
+export function normalizedTeamSearch(search: string): string {
+  return search.trim().toLowerCase()
+}
+
+export function isTeamFilterActive(filter: TeamMemberFilter): boolean {
+  return normalizedTeamSearch(filter.search) !== '' || filter.kind !== 'all'
+}
+
+/** The label of the agent's role slug (ROLE_VOCABULARY), or undefined. */
+export function teamRoleLabel(agent: Agent): string | undefined {
+  return ROLE_VOCABULARY.find((row) => row.slug === agent.role)?.label
+}
+
+/**
+ * Whether a core_team id is shown on the team list: an unknown id (no loaded
+ * agent) is, so it stays visible and removable; Omnipus — by its id, even when
+ * its agent record is not loaded — and system agents (teamKindOf null) never
+ * are.
+ */
+export function isTeamListMember(id: string, agent: Agent | undefined): boolean {
+  if (isOmnipusAgentId(id)) return false
+  return !agent || teamKindOf(agent) !== null
+}
+
+/** A team-list member's kind; an unknown id is filed as an agent you chat with (CA-2). */
+function memberKind(agent: Agent | undefined): 'conversation' | 'worker' {
+  return agent && teamKindOf(agent) === 'worker' ? 'worker' : 'conversation'
+}
+
+/**
+ * FR-005/FR-008: a team-list member matches when its kind fits the Kind
+ * filter and the trimmed search text (ignoring case) is part of its name or
+ * its role label — or, for an unknown or deleted member, of its id. Nothing
+ * else is searched (not the model, the kind label or a graph subtitle).
+ */
+export function teamMemberMatches(id: string, agent: Agent | undefined, filter: TeamMemberFilter): boolean {
+  if (filter.kind !== 'all' && memberKind(agent) !== filter.kind) return false
+  const query = normalizedTeamSearch(filter.search)
+  if (query === '') return true
+  if (!agent) return id.toLowerCase().includes(query)
+  const role = teamRoleLabel(agent)
+  return agent.name.toLowerCase().includes(query) || (role !== undefined && role.toLowerCase().includes(query))
+}
+
+type Member = { id: string; agent: Agent | undefined } // not-wire-format: one core_team id with its loaded agent, UI only
+
+/** The workspace's team-list members, in core_team order. */
+export function teamListMembers(workspace: Workspace, agents: Agent[]): Member[] {
+  const byId = new Map(agents.map((agent) => [agent.id, agent]))
+  return (workspace.core_team ?? [])
+    .map((id) => ({ id, agent: byId.get(id) }))
+    .filter((member) => isTeamListMember(member.id, member.agent))
+}
 
 export interface TeamListViewProps {
   workspace: Workspace
@@ -50,60 +129,124 @@ export interface TeamListViewProps {
   onSetUpTeam: () => void
   /** The shared Add agent control, repeated in the empty state. */
   addAgent: React.ReactNode
+  /** The shared search text (WorkspaceTeamTab owns it). */
+  search?: string
+  /** The shared Kind choice (WorkspaceTeamTab owns it). */
+  kind?: TeamKindFilter
+  /** Resets search and Kind — the no-match state's Clear filters. */
+  onClearFilters?: () => void
+  /** The shared search row, shown under the stale notice while the team has members. */
+  searchRow?: React.ReactNode
 }
 
-type Member = { id: string; agent: Agent | undefined } // not-wire-format: one core_team id with its loaded agent, UI only
+type GroupKey = 'conversation' | 'worker' // not-wire-format: which List group, UI only
+type GroupsOpen = Record<GroupKey, boolean> // not-wire-format: List group open state, UI only
+
+const GROUP_LABEL: Record<GroupKey, string> = {
+  conversation: 'Agents you chat with',
+  worker: 'Workers',
+}
+
+const GROUPS_CLOSED: GroupsOpen = { conversation: false, worker: false }
+
+/** FR-006: a search opens every group that has a match; the rest keep their state. */
+function openGroupsWithMatches(open: GroupsOpen, shown: Record<GroupKey, Member[]>): GroupsOpen {
+  return {
+    conversation: open.conversation || shown.conversation.length > 0,
+    worker: open.worker || shown.worker.length > 0,
+  }
+}
 
 export function TeamListView(props: TeamListViewProps) {
-  const { workspace, agents, load, onRetry } = props
+  const { workspace, agents, load, onRetry, search = '', kind = 'all' } = props
+  const query = normalizedTeamSearch(search)
+  const filter: TeamMemberFilter = { search, kind }
+  const members = teamListMembers(workspace, agents)
+  const shownMembers = members.filter((m) => teamMemberMatches(m.id, m.agent, filter))
+  const shown: Record<GroupKey, Member[]> = {
+    conversation: shownMembers.filter((m) => memberKind(m.agent) === 'conversation'),
+    worker: shownMembers.filter((m) => memberKind(m.agent) === 'worker'),
+  }
+
+  // Groups start collapsed (S-Q12 A); a search present when the view opens
+  // (returning from the Graph) opens the groups that match it (FR-029).
+  const [groupsOpen, setGroupsOpen] = useState<GroupsOpen>(() =>
+    query === '' ? GROUPS_CLOSED : openGroupsWithMatches(GROUPS_CLOSED, shown),
+  )
+  // FR-006: react to a CHANGE of the search text only — a re-render with the
+  // same text never reopens a group the person closed.
+  const [lastQuery, setLastQuery] = useState(query)
+  if (query !== lastQuery) {
+    setLastQuery(query)
+    if (query !== '') setGroupsOpen(openGroupsWithMatches(groupsOpen, shown))
+  }
+
   if (load === 'loading') return <TeamListSkeleton />
   if (load === 'error') {
     return <ErrorState message="Could not load this team." onRetry={onRetry} className="h-full" />
   }
 
-  const byId = new Map(agents.map((agent) => [agent.id, agent]))
-  const members: Member[] = (workspace.core_team ?? []).map((id) => ({ id, agent: byId.get(id) }))
-  // An unknown id (not in the agents list) cannot be classified: it shows as a
-  // conversation-section card so it stays visible and removable.
-  const conversation = members.filter((m) => (m.agent ? teamKindOf(m.agent) === 'conversation' : true))
-  const workers = members.filter((m) => m.agent && teamKindOf(m.agent) === 'worker')
-
   return (
-    <div className="h-full overflow-y-auto p-[var(--space-3)]" data-testid="team-list-view">
+    <div className="flex h-full flex-col" data-testid="team-list-view">
       {load === 'stale' && (
-        <div role="status" className="mb-[var(--space-2-5)] flex items-center gap-[var(--space-2)] text-[length:var(--type-caption-size)] text-[var(--color-warning)]" data-testid="team-list-stale">
+        <div role="status" className="flex items-center gap-[var(--space-2)] px-[var(--space-3)] pt-[var(--space-2-5)] text-[length:var(--type-caption-size)] text-[var(--color-warning)]" data-testid="team-list-stale">
           <span className="flex-1">Could not refresh — this team may be out of date.</span>
           <Button variant="ghost" size="sm" onClick={onRetry}>Retry</Button>
         </div>
       )}
-      {conversation.length === 0 && workers.length === 0 ? (
-        <TeamEmptyState onSetUpTeam={props.onSetUpTeam} addAgent={props.addAgent} />
-      ) : (
-        <>
-          <TeamSection title="Agents you chat with" members={conversation} {...props} />
-          {workers.length > 0 && <TeamSection title="Workers" members={workers} {...props} />}
-        </>
-      )}
+      {members.length > 0 && props.searchRow}
+      {/* The list's own width sets the columns (FR-013): a container query,
+          never the window's width. */}
+      <div className="@container min-h-0 flex-1 overflow-y-auto p-[var(--space-3)]">
+        {members.length === 0 ? (
+          <TeamEmptyState onSetUpTeam={props.onSetUpTeam} addAgent={props.addAgent} />
+        ) : shownMembers.length === 0 ? (
+          <TeamNoMatch search={search.trim()} kind={kind} onClearFilters={props.onClearFilters} />
+        ) : (
+          (['conversation', 'worker'] as const).map((group) =>
+            shown[group].length === 0 ? null : (
+              <ListGroup
+                key={group}
+                label={GROUP_LABEL[group]}
+                count={shown[group].length}
+                expanded={groupsOpen[group]}
+                onExpandedChange={(expanded) => setGroupsOpen((open) => ({ ...open, [group]: expanded }))}
+                className="mb-[var(--space-3)]"
+                data-testid={`team-group-${group}`}
+              >
+                <ul className="mt-[var(--space-2)] grid grid-cols-1 gap-[var(--space-2-5)] @min-[560px]:grid-cols-2 @min-[900px]:grid-cols-3">
+                  {shown[group].map((member) => (
+                    <li key={member.id} className="min-w-0">
+                      <TeamAgentCard member={member} {...props} />
+                    </li>
+                  ))}
+                </ul>
+              </ListGroup>
+            ),
+          )
+        )}
+      </div>
     </div>
   )
 }
 
-function TeamSection({ title, members, ...props }: TeamListViewProps & { title: string; members: Member[] }) {
-  if (members.length === 0) return null
-  const headingId = `team-section-${title.replace(/\s+/g, '-').toLowerCase()}`
+/** FR-011: the List's no-match state, in place of the groups. */
+function TeamNoMatch({ search, kind, onClearFilters }: { search: string; kind: TeamKindFilter; onClearFilters?: () => void }) {
+  const title = search !== ''
+    ? `No agents match “${search}”`
+    : kind === 'worker'
+      ? 'No workers on this team'
+      : 'No conversation agents on this team'
   return (
-    <section aria-labelledby={headingId} className="mb-[var(--space-4)]">
-      <h3 id={headingId} className="mb-[var(--space-2)] text-[length:var(--type-caption-size)] font-semibold uppercase tracking-widest text-[var(--color-muted)]">
-        {title}
-      </h3>
-      <ul className="grid grid-cols-1 gap-[var(--space-2-5)] sm:grid-cols-2 xl:grid-cols-3">
-        {members.map((member) => (
-          <li key={member.id}>
-            <TeamAgentCard member={member} {...props} />
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className="flex flex-col items-center gap-[var(--space-2)] p-[var(--space-5)] text-center" data-testid="team-no-match">
+      <p className="font-headline text-[length:var(--type-body-compact-size)] font-bold text-[var(--color-secondary)]">{title}</p>
+      {search !== '' && (
+        <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Try a shorter word, or another kind.</p>
+      )}
+      {onClearFilters && (
+        <Button variant="link" size="sm" onClick={onClearFilters}>Clear filters</Button>
+      )}
+    </div>
   )
 }
 
@@ -117,6 +260,35 @@ function workspacesWith(agentId: string, workspaces: Workspace[] | undefined): W
   return workspaces?.filter((w) => (w.core_team ?? []).includes(agentId))
 }
 
+/** The card's text: name, kind, "<role> · Model <model>", other workspaces (FR-014, FR-016). */
+function TeamAgentCardText({ member, others }: { member: Member; others: Workspace[] | undefined }) {
+  const { agent, id } = member
+  const name = agent?.name ?? id
+  const binding = agent ? providerBindingCopy(agent) : null
+  const role = agent ? teamRoleLabel(agent) : undefined
+  return (
+    // Spans, not paragraphs: this text sits inside the card button. Every
+    // line wraps instead of being cut with "…" — wrap-anywhere also breaks
+    // one long unbroken name or model inside the card (FR-014, Dataset C).
+    <span className="flex min-w-0 flex-1 flex-col wrap-anywhere">
+      <span className="font-headline text-[length:var(--type-body-compact-size)] font-bold text-[var(--color-secondary)]">{name}</span>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-kind-${id}`}>{kindLabel(agent)}</span>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-model-${id}`}>
+        {role ? `${role} · ` : ''}
+        {agent?.model ? <>Model <span className="text-[var(--color-secondary)]">{agent.model}</span></> : 'No model set'}
+        {binding ? ` · ${binding}` : ''}
+      </span>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-workspaces-${id}`}>
+        {others === undefined
+          ? 'Other workspaces unknown'
+          : others.length === 0
+            ? 'Only in this workspace'
+            : `Also in ${others.map((w) => w.name).join(', ')}`}
+      </span>
+    </span>
+  )
+}
+
 function TeamAgentCard({ member, workspace, workspaces, busy, onRemove }: TeamListViewProps & { member: Member }) {
   const openEditAgentSlideOver = useUiStore((s) => s.openEditAgentSlideOver)
   const [confirm, setConfirm] = useState<'remove' | 'delete' | null>(null)
@@ -125,30 +297,34 @@ function TeamAgentCard({ member, workspace, workspaces, busy, onRemove }: TeamLi
   const name = agent?.name ?? id
   const memberOf = workspacesWith(id, workspaces)
   const others = memberOf?.filter((w) => w.id !== workspace.id)
-  const binding = agent ? providerBindingCopy(agent) : null
   const deleteImpactKnown = memberOf !== undefined
   // Every listed agent offers Delete everywhere (F:D20; BDD-12.18 deletes
   // built-in Mia too) — the server decides and refuses visibly.
   const canDelete = !!agent
+  const body = (
+    <>
+      <AgentMark agent={agent} name={name} size={40} />
+      <TeamAgentCardText member={member} others={others} />
+    </>
+  )
 
   return (
-    <Card className="flex h-full items-start gap-[var(--space-2-5)] p-[var(--space-2-5)]" data-testid={`team-card-${id}`}>
-      <AgentMark agent={agent} name={name} size={40} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-headline text-[length:var(--type-body-compact-size)] font-bold text-[var(--color-secondary)]">{name}</p>
-        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-kind-${id}`}>{kindLabel(agent)}</p>
-        <p className="truncate text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-model-${id}`}>
-          {agent?.model ? <>Model <span className="text-[var(--color-secondary)]">{agent.model}</span></> : 'No model set'}
-          {binding ? ` · ${binding}` : ''}
-        </p>
-        <p className="truncate text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid={`team-card-workspaces-${id}`}>
-          {others === undefined
-            ? 'Other workspaces unknown'
-            : others.length === 0
-              ? 'Only in this workspace'
-              : `Also in ${others.map((w) => w.name).join(', ')}`}
-        </p>
-      </div>
+    <Card className="flex h-full min-w-0 items-start gap-[var(--space-1)] p-[var(--space-1)]" data-testid={`team-card-${id}`}>
+      {/* FR-012 (founder Q149): the card body opens the agent's editor. It
+          writes nothing, so it stays usable while a membership write runs.
+          An unknown member has no agent to edit: its body is plain text. */}
+      {agent ? (
+        <Button
+          variant="ghost"
+          aria-label={`Open ${name} in the agent editor`}
+          className="h-auto min-w-0 flex-1 items-start justify-start gap-[var(--space-2-5)] whitespace-normal p-[var(--space-2)] text-left font-[var(--font-weight-regular)]"
+          onClick={() => openEditAgentSlideOver(id, workspace.id)}
+        >
+          {body}
+        </Button>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-start gap-[var(--space-2-5)] p-[var(--space-2)]">{body}</div>
+      )}
       {/* §6.8 "Popover menu (actions)": a button opens plain buttons — every
           action is reachable by keyboard focus and touch, no hover (BDD-12.10). */}
       <Popover open={menuOpen} onOpenChange={setMenuOpen}>
@@ -162,23 +338,27 @@ function TeamAgentCard({ member, workspace, workspaces, busy, onRemove }: TeamLi
             <DotsThree size={18} weight="bold" />
           </IconButton>
         </PopoverTrigger>
+        {/* w-56 (224 px) is narrower than the narrowest card column (FR-015);
+            long labels wrap inside it. */}
         <PopoverContent align="end" className="flex w-56 flex-col border-[var(--color-border)] bg-[var(--color-surface-1)] p-[var(--space-1)]">
-          <Button
-            variant="ghost"
-            className="justify-start"
-            aria-label={`Edit ${name}`}
-            disabled={!agent}
-            onClick={() => { setMenuOpen(false); openEditAgentSlideOver(id, workspace.id) }}
-          >
-            Edit
-          </Button>
-          <Button variant="ghost" className="justify-start" onClick={() => { setMenuOpen(false); setConfirm('remove') }}>
+          {/* An unknown member has no profile to edit: Remove only (US-1 AS-4). */}
+          {agent && (
+            <Button
+              variant="ghost"
+              className="h-auto justify-start whitespace-normal text-left"
+              aria-label={`Edit ${name}`}
+              onClick={() => { setMenuOpen(false); openEditAgentSlideOver(id, workspace.id) }}
+            >
+              Edit
+            </Button>
+          )}
+          <Button variant="ghost" className="h-auto justify-start whitespace-normal text-left" onClick={() => { setMenuOpen(false); setConfirm('remove') }}>
             Remove from this workspace
           </Button>
           {canDelete && (
             <Button
               variant="ghost"
-              className="justify-start text-[var(--color-error)]"
+              className="h-auto justify-start whitespace-normal text-left text-[var(--color-error)]"
               disabled={!deleteImpactKnown}
               onClick={() => { setMenuOpen(false); setConfirm('delete') }}
             >
@@ -278,10 +458,12 @@ function TeamEmptyState({ onSetUpTeam, addAgent }: { onSetUpTeam: () => void; ad
 
 function TeamListSkeleton() {
   return (
-    <div className="grid grid-cols-1 gap-[var(--space-2-5)] p-[var(--space-3)] sm:grid-cols-2 xl:grid-cols-3" data-testid="team-list-loading" aria-busy="true">
-      {[0, 1, 2].map((i) => (
-        <Skeleton key={i} className="h-[var(--space-8)] w-full rounded-xl" />
-      ))}
+    <div className="@container h-full p-[var(--space-3)]">
+      <div className="grid grid-cols-1 gap-[var(--space-2-5)] @min-[560px]:grid-cols-2 @min-[900px]:grid-cols-3" data-testid="team-list-loading" aria-busy="true">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-[var(--space-8)] w-full rounded-xl" />
+        ))}
+      </div>
     </div>
   )
 }

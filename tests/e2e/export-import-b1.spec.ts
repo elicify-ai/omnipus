@@ -38,6 +38,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { expectA11yClean } from './fixtures/a11y';
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native';
 import { closeSidebar, openSidebar } from './fixtures/selectors';
 import { e2eAgentModelFields } from './fixtures/e2e-agent-model';
 import { runWithBypassOffForPersonSession } from './fixtures/stub-external-cli';
@@ -252,7 +253,12 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       // shared.tsx::useOpenTeam); the panel renders the same member cards as
       // the Team tab (TeamListView's TeamAgentCard).
       await page.getByRole('button', { name: 'Open Team' }).click();
+      // #2063 (the one shared R2 step): the imported copy is a Main agent —
+      // open its list group; a collapsed group renders no cards. Mia's card
+      // (a conversation agent too) sits in the same group.
+      await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf('Main'));
       await expect(page.getByTestId(`team-card-${importedId}`).getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
 
       // ── US-3: the sheets — no Export on Mia, Export lands on Choose ticked. ──
       // A member card opens its sheet only through the card's actions menu

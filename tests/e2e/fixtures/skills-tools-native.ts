@@ -260,8 +260,41 @@ export async function workspaceFor(native: SkillsToolsNative, agentId: string) {
   const input: WorkspaceCreateRequest = { name: 'F24 private workspace', core_team: [agentId] }
   return nativeWrite(native, 'POST', '/api/v1/workspaces', input, wire.Workspace)
 }
+// ── #2063 (the one shared R2-allowed step) ──────────────────────────────────
+// The Team list renders its members inside collapsible groups ("Agents you
+// chat with <n>", "Workers <n>" — team-list-2063 spec US-2), and a collapsed
+// group renders no cards. Every existing journey that reaches an agent's
+// profile through the Team panel therefore needs ONE added step first: open
+// that agent's group. The CA spec check allows exactly this step, through
+// this ONE helper, with no assertion changed or removed anywhere.
+export function teamListKindOf(agentType: string): 'conversation' | 'worker' {
+  return agentType === 'Subagent' || agentType === 'subagent_3p' ? 'worker' : 'conversation'
+}
+
+/** Accessible name of the collapsible Team list group holding an agent of `kind`. */
+export function teamListGroupName(kind: 'conversation' | 'worker'): RegExp {
+  return kind === 'worker' ? /^Workers \d+$/ : /^Agents you chat with \d+$/
+}
+
+/**
+ * Opens the Team list group that holds an agent of `kind`. `clickGroup` gets
+ * the group's accessible-name pattern and clicks it — a real browser page
+ * (Playwright) and a jsdom render (testing-library) click the same
+ * DisclosureRow button through it.
+ */
+export async function openTeamListGroupForAgent(
+  clickGroup: (name: RegExp) => unknown,
+  kind: 'conversation' | 'worker',
+): Promise<void> {
+  await clickGroup(teamListGroupName(kind))
+}
+
 export async function editAgent(page: Page, native: SkillsToolsNative, workspaceId: string, agentId: string, name: string) {
   await page.goto(`${native.gateway.baseURL}/#/workspaces/${workspaceId}/chat?panel=team`)
+  // #2063 step: open the group holding this agent (its kind comes from the
+  // stored agent, so the callers stay untouched).
+  const stored = await nativeGet(native, `/api/v1/agents/${agentId}`, wire.Agent)
+  await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }).click(), teamListKindOf(stored.type))
   await page.getByTestId(`team-card-actions-${agentId}`).click()
   await page.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
   await expect(page.getByTestId('agent-profile-sheet')).toBeVisible()
