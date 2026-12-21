@@ -40,7 +40,7 @@
 // person may be signed in on several browsers and any of them can end
 // another, so the notice no longer guesses a cause: both reasons show the
 // same neutral text (signed-in-browsers-spec.md FR-097).
-import { captureLoginReturn } from '@/routes/-loginReturn'
+import { captureLoginReturn, hasLoginReturn } from '@/routes/-loginReturn'
 import { countUnsent, NO_UNSENT, type UnsentCounts } from './signOutCounter'
 
 export type { UnsentCounts }
@@ -196,7 +196,9 @@ export function forceLogout(reason: LogoutReason = 'elsewhere'): void {
   if (typeof window !== 'undefined') {
     // FR-104: remember where the person was, through the existing return
     // helpers (same-origin app paths only); the sign-in screen returns there.
-    captureLoginReturn(currentAppPath())
+    // A place the route guard already saved wins: during a navigation the
+    // address bar may still show the previous page.
+    if (!hasLoginReturn()) captureLoginReturn(currentAppPath())
     // FR-097: count what this browser could not keep before the sign-out
     // listeners drop it. Counts and reason are kept in memory and, where
     // available, in session storage.

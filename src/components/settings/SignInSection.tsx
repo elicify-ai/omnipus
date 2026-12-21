@@ -366,74 +366,84 @@ export function SignInSection() {
     <div ref={containerRef} className="space-y-[var(--space-4)]">
       <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">{LIMIT_LINE}</p>
 
-      {loadingInitial && (
-        <div className="space-y-[var(--space-3)]">
-          <Spinner label="Loading Sign-in…" />
-          <Card>
-            <ul aria-busy="true" aria-label="Signed-in browsers" className="divide-y divide-[var(--color-border)]">
-              {[0, 1, 2].map((i) => (
-                <li key={i} className="px-[var(--space-3)] py-[var(--space-2-5)]">
-                  <Skeleton className="h-[var(--space-5)] w-full" />
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-      )}
+      {/* FR-075: the search row "Signed-in browsers" exists in every state
+          (loading, failed, loaded), so a search jump always finds and marks it. */}
+      <div {...settingsRow('Signed-in browsers')} className="space-y-[var(--space-3)]">
+        <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">
+          Signed-in browsers
+        </p>
 
-      {!loadingInitial && initialFailure && (
-        <Callout variant="error">
-          <CalloutDescription>Signed-in browsers could not be loaded: {reasonText(initialFailure)}.</CalloutDescription>
-          <CalloutActions>
-            <Button variant="outline" size="sm" onClick={() => void loadInitial()}>
-              Retry
-            </Button>
-          </CalloutActions>
-        </Callout>
-      )}
+        {loadingInitial && (
+          <div className="space-y-[var(--space-3)]">
+            <Spinner label="Loading Sign-in…" />
+            <Card>
+              <ul aria-busy="true" aria-label="Signed-in browsers" className="divide-y divide-[var(--color-border)]">
+                {[0, 1, 2].map((i) => (
+                  <li key={i} className="px-[var(--space-3)] py-[var(--space-2-5)]">
+                    <Skeleton className="h-[var(--space-5)] w-full" />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+        )}
 
-      {!loadingInitial && sessions && (
-        <>
-          {/* S5a: role="note" — never an alert; it is announced once through
-              the status region below when no outcome line says it (CA R4). */}
-          {staleFailure && (
-            <Callout variant="warning" role="note">
-              <CalloutDescription>{staleText(staleFailure)}</CalloutDescription>
-              <CalloutActions>
-                <Button variant="outline" size="sm" onClick={() => void retryReload()}>
-                  Retry
-                </Button>
-              </CalloutActions>
-            </Callout>
-          )}
-          {checkingList && <Spinner label="Checking the list…" />}
-          <Card {...settingsRow('Signed-in browsers')}>
-            <ul aria-label="Signed-in browsers" className="divide-y divide-[var(--color-border)]">
-              {sessions.map((session) => (
-                <SessionRow
-                  key={session.id}
-                  session={session}
-                  disabled={pending}
-                  onEnd={(s) => setDialog({ kind: 'end', id: s.id, label: s.label })}
-                />
-              ))}
-            </ul>
-          </Card>
-          {others.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>No other browsers are signed in</EmptyTitle>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div {...settingsRow('Sign out other browsers')}>
-              <Button variant="outline" data-bulk-sign-out="" disabled={pending} onClick={() => setDialog({ kind: 'bulk' })}>
-                Sign out other browsers…
+        {!loadingInitial && initialFailure && (
+          <Callout variant="error">
+            <CalloutDescription>Signed-in browsers could not be loaded: {reasonText(initialFailure)}.</CalloutDescription>
+            <CalloutActions>
+              <Button variant="outline" size="sm" onClick={() => void loadInitial()}>
+                Retry
               </Button>
+            </CalloutActions>
+          </Callout>
+        )}
+
+        {!loadingInitial && sessions && (
+          <>
+            {/* S5a: role="note" — never an alert; it is announced once through
+                the status region below when no outcome line says it (CA R4). */}
+            {staleFailure && (
+              <Callout variant="warning" role="note">
+                <CalloutDescription>{staleText(staleFailure)}</CalloutDescription>
+                <CalloutActions>
+                  <Button variant="outline" size="sm" onClick={() => void retryReload()}>
+                    Retry
+                  </Button>
+                </CalloutActions>
+              </Callout>
+            )}
+            {checkingList && <Spinner label="Checking the list…" />}
+            <Card>
+              <ul aria-label="Signed-in browsers" className="divide-y divide-[var(--color-border)]">
+                {sessions.map((session) => (
+                  <SessionRow
+                    key={session.id}
+                    session={session}
+                    disabled={pending}
+                    onEnd={(s) => setDialog({ kind: 'end', id: s.id, label: s.label })}
+                  />
+                ))}
+              </ul>
+            </Card>
+            {/* FR-075: the "Sign out other browsers" row holds the button, or the
+                line that says there is nothing to sign out. */}
+            <div {...settingsRow('Sign out other browsers')}>
+              {others.length === 0 ? (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>No other browsers are signed in</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <Button variant="outline" data-bulk-sign-out="" disabled={pending} onClick={() => setDialog({ kind: 'bulk' })}>
+                  Sign out other browsers…
+                </Button>
+              )}
             </div>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       {/* S6: one polite announcement per action, after the reload; no toast. */}
       <div role="status" aria-live="polite" className="sr-only">

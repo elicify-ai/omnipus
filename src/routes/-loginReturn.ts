@@ -41,6 +41,19 @@ export function captureLoginReturn(path: unknown): void {
   }
 }
 
+/**
+ * True when a return place is already saved and not yet consumed. Session
+ * storage decides when it is readable; the memory slot only when it is not.
+ */
+export function hasLoginReturn(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return validatedAppPath(window.sessionStorage.getItem(LOGIN_RETURN_KEY)) !== null
+  } catch {
+    return memoryTarget !== null
+  }
+}
+
 /** Consume once so a later, unrelated sign-in cannot inherit a stale link. */
 export function consumeLoginReturn(): string | null {
   if (typeof window === 'undefined') return null
