@@ -265,6 +265,22 @@ func laneCRequireEndedEvents(t *testing.T, home string, cause string, saved bool
 		"FR-088: exactly one browser_sign_in.ended per ended id (spec lines 736–742)")
 }
 
+// laneCRequireNoSavedFalseEvents pins the ruling's other half: in these
+// drives the only browser_sign_in.ended carrying saved: false is the failed
+// save's own event, which runs in its own isolated gateway (CA ruling
+// 20 Dec 22:52Z; FR-088 carries `saved` true or false; spec line 741 pins
+// saved: false for the failed save only).
+func laneCRequireNoSavedFalseEvents(t *testing.T, home string) {
+	t.Helper()
+	for _, e := range laneCAuditOf(laneCAuditEvents(t, home), "browser_sign_in.ended") {
+		d, _ := e["details"].(map[string]any)
+		saved, ok := d["saved"].(bool)
+		require.True(t, ok, "FR-088: every ended event carries a bool saved (id %v)", d["id"])
+		require.True(t, saved,
+			"FR-088: the only saved: false ended event is the failed save's own (CA ruling 20 Dec 22:52Z); got one for id %v", d["id"])
+	}
+}
+
 // laneCRequireNoAuditFile asserts the no-auditor half: the same steps wrote
 // nothing at all.
 func laneCRequireNoAuditFile(t *testing.T, home string) {
@@ -289,6 +305,7 @@ func laneCDriveAuditSignOutOthers(t *testing.T, auditor bool) {
 	if auditor {
 		laneCRequireEndedEvents(t, g.home, "sign_out_others", true, 1,
 			"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc")
+		laneCRequireNoSavedFalseEvents(t, g.home)
 	} else {
 		laneCRequireNoAuditFile(t, g.home)
 	}
@@ -313,6 +330,7 @@ func laneCDriveAuditSignOut(t *testing.T, auditor bool) {
 		"sign-out answers the unchanged 204 logout contract (contracts/openapi.yaml /auth/logout)")
 	if auditor {
 		laneCRequireEndedEvents(t, g.home, "sign_out", true, 1, createdID)
+		laneCRequireNoSavedFalseEvents(t, g.home)
 	} else {
 		laneCRequireNoAuditFile(t, g.home)
 	}
@@ -327,6 +345,7 @@ func laneCDriveAuditEviction(t *testing.T, auditor bool) {
 	laneCLogin(t, g.srv) // the 11th evicts the one used longest ago
 	if auditor {
 		laneCRequireEndedEvents(t, g.home, "eviction", true, 1, entries[0].ID)
+		laneCRequireNoSavedFalseEvents(t, g.home)
 	} else {
 		laneCRequireNoAuditFile(t, g.home)
 	}
@@ -339,8 +358,9 @@ func laneCDriveAuditExpiry(t *testing.T, auditor bool) {
 	})
 	// X's request answers 401 (the expiry is enforced server-side, FR-079)
 	// and that drive's HandleExpired writes the expiry end once (store.go:
-	// Authenticate → HandleExpired; no file write — C-1 item 4 — so the
-	// event carries saved: false).
+	// Authenticate → HandleExpired; no file write — C-1 item 4 — and per the
+	// CA ruling 20 Dec 22:52Z the audited event carries saved: true, not
+	// false).
 	res := g.browsers["xxxxxxxxxxxxxxxx"].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusUnauthorized, "the expired sign-in is refused")
@@ -348,7 +368,14 @@ func laneCDriveAuditExpiry(t *testing.T, auditor bool) {
 	defer resA.Body.Close()
 	laneCRequireStatus(t, resA, http.StatusOK, "control: the live sign-in still authenticates")
 	if auditor {
-		laneCRequireEndedEvents(t, g.home, "expiry", false, 0, "xxxxxxxxxxxxxxxx")
+		// CA ruling 20 Dec 22:52Z (expiry saved true): an expiry end event is
+		// audited saved: true — FR-088 carries `saved` true or false, and the
+		// failed save is the only event spec line 741 pins to saved: false.
+		// The product passes false today (browsersession/store.go::
+		// HandleExpired → OnSaved(ended, false), the auth path's own expiry
+		// write), so this row is an expected product red on HEAD.
+		laneCRequireEndedEvents(t, g.home, "expiry", true, 0, "xxxxxxxxxxxxxxxx")
+		laneCRequireNoSavedFalseEvents(t, g.home)
 	} else {
 		laneCRequireNoAuditFile(t, g.home)
 	}
@@ -410,6 +437,7 @@ func laneCDriveAuditPasswordChange(t *testing.T, auditor bool) {
 	if auditor {
 		laneCRequireEndedEvents(t, g.home, "password_change", true, 0,
 			"aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb")
+		laneCRequireNoSavedFalseEvents(t, g.home)
 	} else {
 		laneCRequireNoAuditFile(t, g.home)
 	}
@@ -587,10 +615,12 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 		// Spec lines 819–826, writer 4 of 4, both orders (checker F7). PUT
 		// /config reads the whole config and writes it in one handler — a
 		// pause inside it is not reachable without a new product seam (named
-		// gap in the author's addendum), so both orders run without a
-		// mid-handler pause; the disk effect, the restart and B's 401 are the
+		// gap in the author's addendum), so these rows exercise the two
+		// write ORDERINGS around the End, not a mid-write pause (the
+		// held-at-a-barrier write is the UpdateConfigFile rows' own
+		// subtests); the disk effect, the restart and B's 401 are the
 		// spec's own assertions.
-		for _, order := range []string{"writer paused, then the End", "writer completes first, then the End"} {
+		for _, order := range []string{"the End's removal saved, then the whole-config PUT write (the PUT must not restore it)", "the whole-config PUT write completes, then the End"} {
 			t.Run(order, func(t *testing.T) {
 				home := t.TempDir()
 				entries := []laneCSignInEntry{
@@ -624,7 +654,7 @@ func TestBrowserSessions_ConfigWritersCannotRestore(t *testing.T) {
 					require.Equal(t, http.StatusOK, resPut2.StatusCode,
 						"the Settings save (PUT /config) must succeed (the writer really ran): %s", body)
 				}
-				if order == "writer paused, then the End" {
+				if order == "the End's removal saved, then the whole-config PUT write (the PUT must not restore it)" {
 					endB()
 					runWriter()
 				} else {

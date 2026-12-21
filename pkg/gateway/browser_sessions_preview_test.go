@@ -114,6 +114,17 @@ type laneCPreviewEnv struct {
 // extra sign-ins for the eviction cause.
 func laneCStartPreviewEnvTimes(t *testing.T, aIssuedAt, bIssuedAt func() time.Time, fillers []laneCSignInEntry) *laneCPreviewEnv {
 	t.Helper()
+	return laneCStartPreviewEnvTimesOpts(t, aIssuedAt, bIssuedAt, fillers, false)
+}
+
+// laneCStartPreviewEnvTimesOpts is laneCStartPreviewEnvTimes with an audited
+// env when audited is set: the expiry-grants rows' ended-event oracle needs
+// an auditor to be reachable at all (CA ruling 20 Dec 22:52Z: expiry audited
+// saved: true, FR-088). The audit dir lands in <home>/system (the API's own
+// homePath is unchanged), so the mail, workspace and preview fixtures behave
+// exactly as before.
+func laneCStartPreviewEnvTimesOpts(t *testing.T, aIssuedAt, bIssuedAt func() time.Time, fillers []laneCSignInEntry, audited bool) *laneCPreviewEnv {
+	t.Helper()
 
 	// Fresh auth limiters for the causes' logins, restored after the test
 	// (#598 per-test-limiter convention, as laneCStartGatewayCfg does).
@@ -142,7 +153,7 @@ func laneCStartPreviewEnvTimes(t *testing.T, aIssuedAt, bIssuedAt func() time.Ti
 		libraryPreviewServeLimiter = originalLibServe
 	})
 
-	env := newMailRedEnv(t)
+	env := newMailRedEnvOpts(t, audited)
 
 	// The fixture user must exist in the LIVE config, not only on disk:
 	// cookie authentication resolves the sign-in's account against the

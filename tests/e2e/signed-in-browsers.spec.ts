@@ -299,23 +299,44 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
     await page4.goto('#/settings')
     await openSignInSection(page4)
     const staleHeading = page4.getByRole('heading', { name: 'Sign-in', level: 2 })
-    const staleNames = await page4
-      .getByRole('button', { name: /^End / })
-      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent ?? ''))
-    const pageEndNames = await page
-      .getByRole('button', { name: /^End / })
-      .evaluateAll((buttons) => buttons.map((b) => b.getAttribute('aria-label') ?? b.textContent ?? ''))
-    const sharedNames = staleNames.filter((n) => n !== '' && pageEndNames.includes(n))
+    // Each End button carries the accessible name "End <label>" AND the row's
+    // unique data-end-id. Labels may repeat across rows (the same browser can
+    // be signed in twice), so the identified row is pinned by its data-end-id
+    // and every click below targets THAT row — a page-wide name match alone
+    // can hit several End buttons and Playwright's strict mode would refuse
+    // it (checker N6).
+    const endButtonsOf = (scope: Page) =>
+      scope
+        .getByRole('button', { name: /^End / })
+        .evaluateAll((buttons) =>
+          buttons.map((b) => ({
+            name: b.getAttribute('aria-label') ?? b.textContent ?? '',
+            endId: b.getAttribute('data-end-id') ?? '',
+          })),
+        )
+    const staleButtons = await endButtonsOf(page4)
+    const liveButtons = await endButtonsOf(page)
+    const sharedNames = [
+      ...new Set(
+        staleButtons
+          .filter((b) => b.name !== '' && liveButtons.some((l) => l.name === b.name))
+          .map((b) => b.name),
+      ),
+    ]
     expect(
       sharedNames.length,
       'the stale tab and the first browser must share a row both may end (the 404 race is constructed here)',
     ).toBeGreaterThan(0)
     const staleName = sharedNames[0]!
+    // The same account's sign-ins are listed by both browsers, so the shared
+    // row's id is the same on both pages.
+    const staleEndId = staleButtons.find((b) => b.name === staleName)!.endId
+    expect(staleEndId, 'the identified row pins its unique data-end-id').not.toBe('')
 
-    // End one (the row's End button carries the accessible name "End <label>"):
-    // the SAME row the stale tab is about to click, so the stale-tab race below
-    // is real — the row is already ended when the stale tab reaches it.
-    const endButton = page.getByRole('button', { name: staleName, exact: true })
+    // End one (the identified row's End button): the SAME row the stale tab is
+    // about to click, so the stale-tab race below is real — the row is already
+    // ended when the stale tab reaches it.
+    const endButton = page.locator(`[data-end-id="${staleEndId}"]`)
     await endButton.click()
     await confirmDialog(page, 'End sign-in')
     await expect(endButton).not.toBeVisible({ timeout: 15_000 })
@@ -326,7 +347,7 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
     // and the row is gone after the reload — outcome table line 413). This
     // runs BEFORE the bulk: the stale tab's own sign-in must still be live —
     // only the TARGET row was ended elsewhere (spec line 369).
-    const staleEnd = page4.getByRole('button', { name: staleName, exact: true })
+    const staleEnd = page4.locator(`[data-end-id="${staleEndId}"]`)
     await staleEnd.click()
     await confirmDialog(page4, 'End sign-in')
     await expect(page4.getByText('That browser was already signed out.')).toBeVisible({ timeout: 15_000 })
