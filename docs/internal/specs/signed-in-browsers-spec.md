@@ -5,9 +5,9 @@ ADR: none — no open design decision. The founder answered #1096 Q1 to Q4 (all 
 # Feature Specification: Signed-in browsers (#1096)
 
 **Created**: 2026-11-20 (moved out of `settings-redesign-spec.md` in its round-1 fix)
-**Revised**: 2026-12-03, grill round 1 correction (`/workspace/logs/epic-1519/signin-1096/grill-r1-report.md`); fix log at the end ("Grill round-1 correction log"). Revised again 2026-12-03, grill round 2 correction (`/workspace/logs/epic-1519/signin-1096/grill-r2-report.md`) and the Chief Architect's storage ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`: sign-ins move out of `config.json` into their own file); fix log at the end ("Grill round-2 correction log"). Revised a third time 2026-12-03, grill round 3 correction (`/workspace/logs/epic-1519/signin-1096/grill-r3-report.md`); fix log "Grill round-3 correction log". Revised a fourth time 2026-12-03 for the Chief Architect's checkpoint 1 ("fits, with these changes"; `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md`, `54dcdb7`) and grill round 4 (`/workspace/logs/epic-1519/signin-1096/grill-r4-report.md`); log "Chief Architect checkpoint-1 log".
+**Revised**: 2026-12-03, grill round 1 correction (Team B grill report `grill-r1-report.md` (epic 1519 evidence, outside the repo)); fix log at the end ("Grill round-1 correction log"). Revised again 2026-12-03, grill round 2 correction (Team B grill report `grill-r2-report.md` (epic 1519 evidence, outside the repo)) and the Chief Architect's storage ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`: sign-ins move out of `config.json` into their own file); fix log at the end ("Grill round-2 correction log"). Revised a third time 2026-12-03, grill round 3 correction (Team B grill report `grill-r3-report.md` (epic 1519 evidence, outside the repo)); fix log "Grill round-3 correction log". Revised a fourth time 2026-12-03 for the Chief Architect's checkpoint 1 ("fits, with these changes"; `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md`, `54dcdb7`) and grill round 4 (Team B grill report `grill-r4-report.md` (epic 1519 evidence, outside the repo)); log "Chief Architect checkpoint-1 log".
 **CA checkpoint 1 applied**: `50fffc0ee` (Chief Architect checkpoint 1, "fits, with these changes"; log at the end).
-**Input**: the [#1096] block of `docs/internal/specs/settings-redesign-spec.md` at `1d8e31042c`; its round-1 review (Git `9ba8b3bcdb`, findings CRIT-001, MAJ-011, MAJ-015, MAJ-016, MAJ-017, MAJ-018, MIN-002 and review questions Q3, Q4); founder answers #1096 Q1 to Q4 A, S-Q9 A, S-Q14 A (`/workspace/omnipus-coordination/handoffs/founder-questions-20261119/team-b-open-questions.md`), Q112 A and Q113 B (above); the wireframe's Sign-in section (`/workspace/omnipus-coordination/handoffs/ui-redesign/settings-wireframe/app.js::signin`); the backend sizing `/workspace/logs/settings-1519/sizing.md`; the parallel map `/workspace/logs/epic-1519/signin-1096/parallel-map.md`.
+**Input**: the [#1096] block of `docs/internal/specs/settings-redesign-spec.md` at `1d8e31042c`; its round-1 review (Git `9ba8b3bcdb`, findings CRIT-001, MAJ-011, MAJ-015, MAJ-016, MAJ-017, MAJ-018, MIN-002 and review questions Q3, Q4); founder answers #1096 Q1 to Q4 A, S-Q9 A, S-Q14 A (`omnipus-coordination/handoffs/founder-questions-20261119/team-b-open-questions.md`), Q112 A and Q113 B (above); the wireframe's Sign-in section (`omnipus-coordination/handoffs/ui-redesign/settings-wireframe/app.js::signin`); the backend sizing Team B sizing note `sizing.md` (settings 1519 evidence, outside the repo); the parallel map Team B parallel map `parallel-map.md` (epic 1519 evidence, outside the repo).
 **Code baseline**: release `f5fa94e1d7` (grill round 1 cut). Every `file::symbol` below was read at that commit; the round-2 rows were re-read at `144df6a35` (same code: that branch changes only specs).
 **Epic**: #1096, carried inside the Settings package #1519 (Team B, one landing with #1519; target Fri 11 Dec). There is no separate #1096 landing.
 **Scope decision**: on 2026-12-03 the work came back into #1519 as its lane C (parallel map above). This spec owns the Sign-in section, the session set and its endpoints, and the changes to the Settings section list, search and old links that showing Sign-in needs ("Changes to the Settings package" below). The Settings section list gains Sign-in (Security group, after Programs); `?tab=signin` and the old `?tab=devices` link open it. Device pairing stays hidden (epic #2055, founder Q114 to Q117).
@@ -1359,7 +1359,7 @@ Rules, in order; the first match wins. Only the first 512 bytes of `User-Agent` 
 | #1146 | Ended sign-in loses the unsent message | Closed: straight to sign-in, no error flash, counts of what was not kept or may not have been sent, return to the same place | FR-097, FR-104 | order 27 (test author); G-22 | lane C-FE (frontend Opus) | DOC-009 |
 | #598 | Auth rate limiters are package globals | Carried, fixture isolation only | FR-098 | order 21 (test author) | test author (the fixture is test code) | — (no user-visible effect) |
 
-Confirmation (R2-MIN-004): the Chief Architect confirmed this rider list and the parallel map on 2026-12-03 at 09:54Z — #689, #1595 and #1146 (lane C frontend for #1146), and #598 as test-fixture isolation only. One gate applies: lane C backend and frontend both start now; the contract commit is due 18:00Z on 2026-12-03. File owners inside lane C (R3-MIN-001): `contracts/` — lane C backend, written first (contract commit), the frontend only reads it; `pkg/` (the session store, the auth handlers, both writer pumps, `pkg/fspolicy/secretset.go`) — lane C backend; `src/` and the pages of DOC-009 and DOC-014 — lane C frontend. The parallel map (`/workspace/logs/epic-1519/signin-1096/parallel-map.md`) predates the 11:03Z storage move: its "merge-later" shared-file rows and its `UserConfig` hook line are out of date; the Chief Architect, its owner, updates it.
+Confirmation (R2-MIN-004): the Chief Architect confirmed this rider list and the parallel map on 2026-12-03 at 09:54Z — #689, #1595 and #1146 (lane C frontend for #1146), and #598 as test-fixture isolation only. One gate applies: lane C backend and frontend both start now; the contract commit is due 18:00Z on 2026-12-03. File owners inside lane C (R3-MIN-001): `contracts/` — lane C backend, written first (contract commit), the frontend only reads it; `pkg/` (the session store, the auth handlers, both writer pumps, `pkg/fspolicy/secretset.go`) — lane C backend; `src/` and the pages of DOC-009 and DOC-014 — lane C frontend. The parallel map (Team B parallel map `parallel-map.md` (epic 1519 evidence, outside the repo)) predates the 11:03Z storage move: its "merge-later" shared-file rows and its `UserConfig` hook line are out of date; the Chief Architect, its owner, updates it.
 
 ---
 
@@ -1491,7 +1491,7 @@ Findings from `docs/internal/specs/settings-redesign-spec-review.md` (round 1 of
 
 ## Grill round-1 correction log (2026-12-03)
 
-Review: `/workspace/logs/epic-1519/signin-1096/grill-r1-report.md` (spec blob `6c16e4682b`). Every finding applied; none rejected.
+Review: Team B grill report `grill-r1-report.md` (epic 1519 evidence, outside the repo) (spec blob `6c16e4682b`). Every finding applied; none rejected.
 
 | Finding | What changed | Section |
 |---|---|---|
@@ -1518,7 +1518,7 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r1-report.md` (spec blob `6
 
 ## Grill round-2 correction log (2026-12-03)
 
-Review: `/workspace/logs/epic-1519/signin-1096/grill-r2-report.md` (spec at `66769cd1ad`). Every finding applied; none rejected. Storage follows the Chief Architect ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`).
+Review: Team B grill report `grill-r2-report.md` (epic 1519 evidence, outside the repo) (spec at `66769cd1ad`). Every finding applied; none rejected. Storage follows the Chief Architect ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`).
 
 | Finding | What changed | Section |
 |---|---|---|
@@ -1541,7 +1541,7 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r2-report.md` (spec at `667
 
 ## Grill round-3 correction log (2026-12-03)
 
-Review: `/workspace/logs/epic-1519/signin-1096/grill-r3-report.md` (head `1862f4482`). Every finding applied; none rejected. Chief Architect hints of 12:19Z followed (one registry lock for sign-in and password change; close sockets under the lock before the file write; no timer). Founder FQ-5 A recorded. Four requirements merged (32 → 28).
+Review: Team B grill report `grill-r3-report.md` (epic 1519 evidence, outside the repo) (head `1862f4482`). Every finding applied; none rejected. Chief Architect hints of 12:19Z followed (one registry lock for sign-in and password change; close sockets under the lock before the file write; no timer). Founder FQ-5 A recorded. Four requirements merged (32 → 28).
 
 | Finding | What changed | Section |
 |---|---|---|
@@ -1558,7 +1558,7 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r3-report.md` (head `1862f4
 
 ## Chief Architect checkpoint-1 log (2026-12-03)
 
-Record: `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md` (`54dcdb7`), verdict "fits, with these changes"; grill round 4 (`/workspace/logs/epic-1519/signin-1096/grill-r4-report.md`) is settled by it. Applied as one edit; the requirement count stays 28 (FR-099 rewritten, none added or removed).
+Record: `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md` (`54dcdb7`), verdict "fits, with these changes"; grill round 4 (Team B grill report `grill-r4-report.md` (epic 1519 evidence, outside the repo)) is settled by it. Applied as one edit; the requirement count stays 28 (FR-099 rewritten, none added or removed).
 
 | Finding | What changed | Section |
 |---|---|---|
