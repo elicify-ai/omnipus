@@ -298,15 +298,11 @@ func (te *TaskExecutor) completeTaskWithResult(
 	// means some OTHER writer owns this task's outcome and will end the goal
 	// record itself. `final` is read back from the store, so CancelReason is
 	// whatever actually persisted rather than whatever this call was handed.
-	// The one exception is the cancel reason this call wrote itself for a
-	// person's Stop in the run's chat (#2181 F1): that ruling changes only
-	// the task's status, so the goal record still ends as it did before,
-	// with its one outcome line (CA ruling 21 Dec 2026 16:51Z: no new text).
-	goalCancelReason := final.CancelReason
-	if len(cancelReason) > 0 && cancelReason[0] != "" {
-		goalCancelReason = ""
-	}
-	terminateTaskGoalRecord(t.ID, final.Status, goalCancelReason, result)
+	// A person's Stop in the run's chat (#2181 F1) persists stopped_by_user,
+	// so its goal record stays active exactly as after a board Stop (MAJ-003:
+	// a stop is not an adjudication) and a restart runs the goal loop (CA
+	// ruling 21 Dec 2026 18:04Z).
+	terminateTaskGoalRecord(t.ID, final.Status, final.CancelReason, result)
 	te.closeRun(t.ID, run, status, result)
 	// #2181 2(b): the lifecycle is terminal and the run is closed, so a
 	// person's message accepted while the run was ending revives the run
