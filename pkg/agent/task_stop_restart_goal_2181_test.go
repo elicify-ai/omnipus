@@ -139,6 +139,13 @@ func Test2181Restart_AfterRunChatStop_GoalLoopRuns(t *testing.T) {
 	require.NoError(t, err, "the restart resets the stopped task")
 	al.NotifyTaskUpserted(updated)
 
+	// Production starts the restarted (queued, `next`) task through the
+	// heartbeat queue drain — pkg/heartbeat/task_drain.go calls
+	// TaskExecutor.CheckQueuedTasks — and the gateway restart handler stops
+	// at the notify. The fixture runs the same drain here, so the restarted
+	// run starts the way the heartbeat starts it.
+	al.taskExecutor.CheckQueuedTasks(context.Background())
+
 	worker.awaitCall(t, 2, 20*time.Second) // the restarted run prompts the model again
 
 	// The goal loop ran through the restart: the record is still active
