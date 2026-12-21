@@ -149,7 +149,7 @@ func (te *TaskExecutor) afterApprovalHold(ctx context.Context, t *task.Task, tas
 		reason := te.stoppedTurnReason(t.ID, taskSessionID, context.Canceled)
 		logger.InfoCF("task_executor", "task run: stopped while an approval waited — ending the task, no attempt used, no restart",
 			map[string]any{"task_id": t.ID, "session_id": taskSessionID})
-		te.endTaskWithoutAttempt(current, taskSessionID, reason, run)
+		te.endTaskStoppedTurn(current, taskSessionID, reason, run)
 		return nil, false
 	}
 	if current.Status != task.StatusInProgress {

@@ -145,7 +145,7 @@ The Board has one column per status; the List has a Status column.
 | Done | The last run passed | Final — a passing run or you set it |
 | Failed | The last run failed, was stopped, or a queued start was refused | Retry opens a fresh run |
 
-A task you stop shows as orange **Cancelled** rather than red **Failed**, inside the same Failed column.
+A task you stop shows as orange **Cancelled** rather than red **Failed**, inside the same Failed column. This includes pressing **Stop** in the task run's own chat; the task's info panel then shows **Cancelled** as well.
 
 An **In Progress** task shows a spinning-arrow indicator on its Board card, List row, and Graph node, including task nodes in a plan's graph. A running plan's tile in the Plans band uses the same indicator. These task and plan indicators show no token counts; Chat keeps its existing token counter. The arrow follows the item's reported status, not a separate measure of model activity. With reduced motion enabled, it stays visible but does not spin.
 

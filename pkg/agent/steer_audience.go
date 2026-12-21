@@ -120,7 +120,7 @@ var outcomeAllowedKinds = map[steer.Outcome][]string{ //nolint:gochecknoglobals
 	steer.OutcomeEmptyAnswer:     {"error"},
 	steer.OutcomeInterrupted:     {"error"},
 	steer.OutcomeTimedOut:        {"error"},
-	steer.OutcomeFailed:          {"error"},
+	steer.OutcomeFailed:          {"error", "handback"},
 	steer.OutcomeParkedQuestion:  {"question"},
 	steer.OutcomeBlocker:         {"blocker", "handback"},
 	steer.OutcomeGoalVerdict:     {"goal_status"},
@@ -132,8 +132,10 @@ var outcomeAllowedKinds = map[steer.Outcome][]string{ //nolint:gochecknoglobals
 // validateOutcomeMessage rejects an UpwardEvent whose Outcome and message
 // kind disagree (outcomeAllowedKinds). Error-kind outcomes additionally pin
 // Fatal: true for the four terminal failures, false for a lifecycle notice.
-// A handback must be final under OutcomeFinalAnswer and non-final under
-// OutcomeBlocker.
+// A handback must be final under OutcomeFinalAnswer and OutcomeFailed, and
+// non-final under OutcomeBlocker. A final handback under OutcomeFailed is a
+// task run a person stopped: the stop handback, not an error message (#2181
+// F2, CA ruling 21 Dec 2026 16:51Z).
 func validateOutcomeMessage(outcome steer.Outcome, class session.SessionMessageDeliveryClass, msg generated.SessionMessage) error {
 	allowed, ok := outcomeAllowedKinds[outcome]
 	if !ok {
@@ -153,7 +155,8 @@ func validateOutcomeMessage(outcome steer.Outcome, class session.SessionMessageD
 		if err != nil {
 			return fmt.Errorf("outcome %q: decode handback: %w", outcome, err)
 		}
-		if isFinal := hb.Mode == generated.SessionMessageHandbackModeFinal; isFinal != (outcome == steer.OutcomeFinalAnswer) {
+		wantFinal := outcome == steer.OutcomeFinalAnswer || outcome == steer.OutcomeFailed
+		if isFinal := hb.Mode == generated.SessionMessageHandbackModeFinal; isFinal != wantFinal {
 			return fmt.Errorf("outcome %q does not match a handback with mode %q", outcome, hb.Mode)
 		}
 	}

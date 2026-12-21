@@ -262,7 +262,19 @@ func (al *AgentLoop) noteSecretFinishedLine(sessionID, requestID, agentID, conte
 // once-per-request entry, so a repeat delivery adds nothing to either chat.
 // The root chat shows cards from many runs, so its copy names the task and
 // the agent (#2181 B4, CA 05:58Z); the run chat keeps the bare line.
+//
+// When the run's task ended by a person's Stop (cancel reason
+// stopped_by_user), no line is sent at all: the person is told only the
+// task's status, nothing about the secret (#2181 F3, CA ruling 21 Dec 2026
+// 16:51Z; founder 21 Dec 2026 16:16Z). Only the line is left out: each
+// caller goes on exactly as it does after sending it, and no error is
+// returned for the save.
 func (al *AgentLoop) noteSecretIntoFinishedTaskChats(card generated.SessionStateSecretRequest, agentID string) {
+	if al.classifySessionChain(card.SessionId, "").RootStoppedByPerson {
+		logger.InfoCF("agent", "secret continuation into a task a person stopped: no finished-task line is sent",
+			map[string]any{"session_id": card.SessionId, "request_id": card.RequestId})
+		return
+	}
 	al.noteSecretIntoFinishedTask(card.SessionId, card.RequestId, agentID)
 	if card.RootSessionId != nil && *card.RootSessionId != "" && *card.RootSessionId != card.SessionId {
 		al.noteSecretFinishedLine(*card.RootSessionId, card.RequestId, agentID, al.secretRootChatNotice(card))

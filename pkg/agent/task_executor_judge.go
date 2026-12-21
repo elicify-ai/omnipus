@@ -209,8 +209,13 @@ func (te *TaskExecutor) writeJudgeVerdictTranscript(t *task.Task, taskSessionID 
 // pre-existing fast-path already documents; the CAS makes it authoritative
 // (belt-and-suspenders) rather than relying solely on that earlier,
 // separately-timed re-check. Returns whether the write actually landed.
+//
+// cancelReason is optional and used only by a person's Stop of the run
+// (endTaskStoppedTurn, #2181 F1): a non-empty first value is written in the
+// same terminal write; any further values are ignored.
 func (te *TaskExecutor) completeTaskWithResult(
 	t *task.Task, taskSessionID string, expected task.Status, success bool, result string, run *activeRun,
+	cancelReason ...task.CancelReason,
 ) (applied bool) {
 	status := task.StatusDone
 	if !success {
@@ -222,11 +227,15 @@ func (te *TaskExecutor) completeTaskWithResult(
 	}
 	sessStore := te.agentLoop.GetSessionStore()
 	now := time.Now().UTC().Format(time.RFC3339)
-	final, uerr := te.store.UpdateIfStatus(t.ID, expected, task.Patch{
+	patch := task.Patch{
 		Status:      &status,
 		Result:      &result,
 		CompletedAt: &now,
-	})
+	}
+	if len(cancelReason) > 0 && cancelReason[0] != "" {
+		patch.CancelReason = &cancelReason[0]
+	}
+	final, uerr := te.store.UpdateIfStatus(t.ID, expected, patch)
 	if uerr != nil {
 		if errors.Is(uerr, task.ErrStatusConflict) {
 			logger.WarnCF("task_executor",
@@ -289,7 +298,15 @@ func (te *TaskExecutor) completeTaskWithResult(
 	// means some OTHER writer owns this task's outcome and will end the goal
 	// record itself. `final` is read back from the store, so CancelReason is
 	// whatever actually persisted rather than whatever this call was handed.
-	terminateTaskGoalRecord(t.ID, final.Status, final.CancelReason, result)
+	// The one exception is the cancel reason this call wrote itself for a
+	// person's Stop in the run's chat (#2181 F1): that ruling changes only
+	// the task's status, so the goal record still ends as it did before,
+	// with its one outcome line (CA ruling 21 Dec 2026 16:51Z: no new text).
+	goalCancelReason := final.CancelReason
+	if len(cancelReason) > 0 && cancelReason[0] != "" {
+		goalCancelReason = ""
+	}
+	terminateTaskGoalRecord(t.ID, final.Status, goalCancelReason, result)
 	te.closeRun(t.ID, run, status, result)
 	// #2181 2(b): the lifecycle is terminal and the run is closed, so a
 	// person's message accepted while the run was ending revives the run
@@ -506,6 +523,21 @@ func (te *TaskExecutor) deliverTaskCompletionUpward(ctx context.Context, t *task
 		outcome = steer.OutcomeFailed
 		if strings.HasPrefix(t.Result, "empty_answer:") {
 			outcome = steer.OutcomeEmptyAnswer
+		}
+		if t.CancelReason == task.CancelReasonStoppedByUser {
+			// #2181 F2 (CA ruling 21 Dec 2026 16:51Z): a person's Stop is not
+			// an error. The recipient gets the existing final handback with
+			// the "Task run stopped: …" header and the task's Result text;
+			// outcome stays as above.
+			if err := sm.FromSessionMessageHandback(generated.SessionMessageHandback{
+				MessageId: t.ID, SessionId: t.SessionID, CreatedAt: now, Depth: 1,
+				SenderIdentity: t.AgentID, Mode: generated.SessionMessageHandbackModeFinal,
+				ResultSoFar: header + "\n\n" + t.Result, Artifacts: []string{}, OpenQuestions: []string{},
+			}); err != nil {
+				te.recordNoticeLossAll(t, run, "the notice could not be encoded: "+err.Error())
+				return
+			}
+			break
 		}
 		if err := sm.FromSessionMessageError(generated.SessionMessageError{
 			MessageId: t.ID, SessionId: t.SessionID, CreatedAt: now, Depth: 1,

@@ -54,6 +54,11 @@ type turnAttendance struct {
 	// root's task has already ended (#2181 B4, CA U3 13:58Z): a person's
 	// re-entry still asks there, a system re-entry is refused (case (c)).
 	RootFinished bool
+	// RootStoppedByPerson is set with RootFinished when that task ended by
+	// a person's Stop (CancelReason stopped_by_user): the finished-task
+	// secret line is not sent then (#2181 F3, CA ruling 21 Dec 2026 16:51Z;
+	// founder 21 Dec 2026 16:16Z).
+	RootStoppedByPerson bool
 }
 
 // unattendedOrigin reports whether an origin kind starts an unattended chain
@@ -289,9 +294,11 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 		return refuse
 	}
 	finished := task.IsTerminal(t.Status)
+	stoppedByPerson := finished && t.CancelReason == task.CancelReasonStoppedByUser
 	if t.PlanID != "" {
 		att := al.planMemberAttendance(runSessionID, t.PlanID)
 		att.RootFinished = att.ApprovalSessionID != "" && finished
+		att.RootStoppedByPerson = att.RootFinished && stoppedByPerson
 		return att
 	}
 	run, ok := taskRunForSession(store, taskID, runSessionID)
@@ -299,16 +306,16 @@ func (al *AgentLoop) taskRootAttendance(runSessionID, taskID string, rec *sessio
 		return refuse
 	}
 	if rec.InitiatedBy == nil {
-		return turnAttendance{ApprovalSessionID: runSessionID, RootFinished: finished}
+		return turnAttendance{ApprovalSessionID: runSessionID, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
 	}
 	if origin := strings.TrimSpace(t.OriginSessionID); origin != "" && al.isPersonChatSession(origin) {
-		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished}
+		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
 	}
 	// T3 (spec L199, rule (b)): an agent's run_task from a person's chat
 	// turn — the initiating turn's session, or the person chat its helper
 	// chain hangs from — is the chat that started the run.
 	if origin := al.initiatorPersonChat(rec.InitiatedBy.SessionID); origin != "" {
-		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished}
+		return turnAttendance{ApprovalSessionID: origin, RootFinished: finished, RootStoppedByPerson: stoppedByPerson}
 	}
 	return refuse
 }
