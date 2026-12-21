@@ -84,7 +84,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
         return { data: [], isLoading: false, isError: false }
       }
       if (mockWorkspacesError) {
-        return { data: [], isLoading: false, isError: true, refetch: mockRefetchWorkspaces }
+        return { data: undefined, isLoading: false, isError: true, refetch: mockRefetchWorkspaces }
       }
       return {
         data: [{ id: mockWorkspaceId, name: mockWorkspaceName, is_default: true, core_team: [] }],
