@@ -342,7 +342,9 @@ func (s *Store) HandleExpired(e *Entry) {
 		s.hooks.OnEnded(ended)
 	}
 	if s.hooks.OnSaved != nil {
-		s.hooks.OnSaved(ended, false)
+		// An expiry end needs no file write, so it has no failed write and
+		// is audited saved: true (FR-088).
+		s.hooks.OnSaved(ended, true)
 	}
 }
 
@@ -511,6 +513,13 @@ func (tx *Tx) End(user string, ids []string, cause string) (ended []Ended, saveE
 			continue
 		}
 		kept = append(kept, e)
+	}
+	if len(ended) == 0 {
+		// Nothing ended: no write, so a call that ends nothing answers
+		// success even while writes fail (spec line 808). An earlier unsaved
+		// removal is saved by the next write of any cause, never retried
+		// here (FR-099).
+		return nil, nil
 	}
 	if kept == nil {
 		kept = []*Entry{}
