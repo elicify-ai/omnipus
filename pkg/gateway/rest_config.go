@@ -158,14 +158,20 @@ func sanitizeConfigForWire(m map[string]any) {
 	stripUserHashesForWire(m)
 }
 
-// stripUserHashesForWire removes every stored hash under gateway.users
-// before the config is served (#1096 FR-100): the leftover single-slot
-// session fields of an old config.json and the bcrypt hashes of the bearer
-// token set. Redaction alone keeps the keys; these keys must not appear.
+// stripUserHashesForWire removes every stored hash under gateway.users and
+// gateway.cli_token before the config is served (#1096 FR-100): the leftover
+// single-slot session fields of an old config.json and the bcrypt hashes of
+// the bearer token set and the CLI token. Redaction alone keeps the keys;
+// these keys must not appear.
 func stripUserHashesForWire(m map[string]any) {
 	gw, ok := m["gateway"].(map[string]any)
 	if !ok {
 		return
+	}
+	// FR-100: the CLI token entry keeps its id and issue time on the wire,
+	// never its stored hash.
+	if cli, isMap := gw["cli_token"].(map[string]any); isMap {
+		delete(cli, "hash")
 	}
 	users, ok := gw["users"].([]any)
 	if !ok {

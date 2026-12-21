@@ -106,12 +106,15 @@ type Ended struct {
 // and before any file write; it must not block or write to a socket (FR-084,
 // FR-095). OnSaved runs after the write with its outcome; OnCreated after a
 // sign-in is saved and published. UserExists prunes entries of removed
-// accounts at the next write; nil keeps every account.
+// accounts at the next write; nil keeps every account. OnPublished runs
+// after the file load and after every operation, never under the registry
+// lock, so the gateway can time the next expiry end (FR-088, FR-092).
 type Hooks struct {
-	OnEnded    func([]Ended)
-	OnSaved    func(ended []Ended, saved bool)
-	OnCreated  func(user, id string)
-	UserExists func(user string) bool
+	OnEnded     func([]Ended)
+	OnSaved     func(ended []Ended, saved bool)
+	OnCreated   func(user, id string)
+	UserExists  func(user string) bool
+	OnPublished func()
 }
 
 // Store is the in-memory sign-in set of one gateway with its file.
@@ -167,6 +170,9 @@ func (s *Store) ensureLoaded() {
 		s.set = set
 		s.publishLocked()
 		s.mu.Unlock()
+		if s.hooks.OnPublished != nil {
+			s.hooks.OnPublished()
+		}
 	})
 }
 
@@ -348,6 +354,21 @@ func (s *Store) HandleExpired(e *Entry) {
 	}
 }
 
+// NextExpiry returns the earliest end of lifetime among the published
+// entries whose expiry end has not run yet, with one atomic read and no
+// lock; ok is false when there is none (FR-088, FR-092).
+func (s *Store) NextExpiry() (next time.Time, ok bool) {
+	for _, e := range *s.snap.Load() {
+		if e.endHandled.Load() {
+			continue
+		}
+		if at := e.ExpiresAt(); !ok || at.Before(next) {
+			next, ok = at, true
+		}
+	}
+	return next, ok
+}
+
 // Expired returns the published entries past their lifetime at now.
 func (s *Store) Expired() []*Entry {
 	now := s.now()
@@ -366,6 +387,14 @@ func (s *Store) Expired() []*Entry {
 func (s *Store) Do(op, site string, fn func(tx *Tx) error) error {
 	s.ensureLoaded()
 	recordLock("request", site)
+	err := s.doLocked(op, fn)
+	if s.hooks.OnPublished != nil {
+		s.hooks.OnPublished()
+	}
+	return err
+}
+
+func (s *Store) doLocked(op string, fn func(tx *Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return fn(&Tx{s: s, op: op})

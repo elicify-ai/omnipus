@@ -33,6 +33,13 @@ type browserSignIns struct {
 	sockMu   sync.Mutex
 	sockets  map[string]map[*signInSocket]struct{}
 	checking bool
+
+	// timerMu guards the expiry timer only (a leaf lock: nothing else is
+	// taken while it is held). The timer ends every expired sign-in, with or
+	// without a socket or a request (FR-088, FR-092, C-1 item 4).
+	timerMu sync.Mutex
+	timer   *time.Timer
+	timerAt time.Time
 }
 
 // signInSocket is one registered socket of a sign-in. term is the one-slot
@@ -83,10 +90,11 @@ func browserSignInsFor(al *agent.AgentLoop, home string) *browserSignIns {
 	}
 	h := &browserSignIns{al: al, home: home, sockets: map[string]map[*signInSocket]struct{}{}}
 	h.store = browsersession.New(home, browsersession.Hooks{
-		OnEnded:    h.onEnded,
-		OnSaved:    h.onSaved,
-		OnCreated:  h.onCreated,
-		UserExists: h.userExists,
+		OnEnded:     h.onEnded,
+		OnSaved:     h.onSaved,
+		OnCreated:   h.onCreated,
+		UserExists:  h.userExists,
+		OnPublished: h.armExpiry,
 	})
 	actual, loaded := browserSignInHubs.LoadOrStore(key, h)
 	if !loaded {
@@ -271,6 +279,41 @@ func (h *browserSignIns) closeSockets(id string, at time.Time) {
 	for s := range set {
 		s.requestClose(at)
 	}
+}
+
+// armExpiry sets the expiry timer to the earliest pending end of lifetime,
+// unless it is already set at or before it. It reads the published set and
+// takes only timerMu.
+func (h *browserSignIns) armExpiry() {
+	next, ok := h.store.NextExpiry()
+	if !ok {
+		return
+	}
+	h.timerMu.Lock()
+	defer h.timerMu.Unlock()
+	if h.timer != nil && !h.timerAt.After(next) {
+		return
+	}
+	if h.timer != nil {
+		h.timer.Stop()
+	}
+	h.timerAt = next
+	h.timer = time.AfterFunc(time.Until(next), h.sweepExpired)
+}
+
+// sweepExpired ends every expired sign-in through HandleExpired, which runs
+// each end once (one browser_sign_in.ended per expiry, FR-088) and revokes
+// its grants and closes its sockets (FR-092, FR-084). It holds no registry
+// lock; then it sets the timer for the next expiry.
+func (h *browserSignIns) sweepExpired() {
+	h.timerMu.Lock()
+	h.timer = nil
+	h.timerAt = time.Time{}
+	h.timerMu.Unlock()
+	for _, e := range h.store.Expired() {
+		h.store.HandleExpired(e)
+	}
+	h.armExpiry()
 }
 
 // expiryCheckInterval is how often open sockets are checked for an expired
