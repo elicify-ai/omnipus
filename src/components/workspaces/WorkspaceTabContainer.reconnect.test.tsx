@@ -371,7 +371,9 @@ describe('WorkspaceTabContainer — gateway reconnect (#1632)', () => {
     expect(requests).toEqual([{ method: 'GET', path: ACTIVE_PATH }, { method: 'GET', path: ACTIVE_PATH }])
     expect(useConnectionStore.getState().isConnected).toBe(true)
   })
+})
 
+describe('WorkspaceTabContainer — a loaded list stays on screen when a refresh fails (#1801)', () => {
   // #1801 oracle (T24 evidence: "armed region removed from main;
   // main>*=[div(workspace-container-error)]"): a gateway restart makes the
   // workspace-list query refetch in the background while the last good list
