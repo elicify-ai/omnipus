@@ -73,7 +73,7 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
   const previousRouteWorkspaceRef = useRef(workspaceId)
 
   const {
-    data: workspaces = [],
+    data: workspacesData,
     isError: workspacesError,
     isLoading: workspacesLoading,
     refetch: refetchWorkspaces,
@@ -81,6 +81,10 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
     ...activeWorkspacesQueryOptions,
     staleTime: 30_000,
   })
+  // undefined = the query has never succeeded (a first-load failure keeps it
+  // undefined); an empty array is a successful load and is retained through a
+  // failed background refresh (query-core's error dispatch keeps state.data).
+  const workspaces = workspacesData ?? []
 
   // #1632: browser "online" is not this socket. React Query therefore does not
   // refetch when the gateway socket comes back, and this shell stayed on the
@@ -251,9 +255,11 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
   // background refresh fails, and an already-loaded workspace shell — its
   // conversation-history region included — must stay mounted instead of being
   // replaced. Recovery for that state is unchanged: the #1632 refetch on the
-  // reconnect edge above. Only a failure with no list data yet (never loaded)
-  // keeps the full-screen Retry error.
-  if (workspacesError && workspaces.length === 0) {
+  // reconnect edge above. The full-screen Retry error stays only for a failure
+  // with NO data at all — `workspacesData` still undefined, i.e. the list has
+  // never loaded. A successful EMPTY list is data too (#1801 round 2, founder
+  // decision): with it the shell renders its normal not-found path instead.
+  if (workspacesError && workspacesData === undefined) {
     return (
       <QueryErrorState
         layout="fill"

@@ -423,4 +423,69 @@ describe('WorkspaceTabContainer — gateway reconnect (#1632)', () => {
     expect(refetchCommits.every((commit) => commit.header === header && commit.content === content && commit.error === null),
       'every failed-refresh render must retain the loaded shell with no error-screen flash').toBe(true)
   })
+
+  // #1801 round 2 (founder decision: "full-screen error only on a first load
+  // with no data; an empty successful result IS data"): the list's first load
+  // SUCCEEDS with an empty array, then one background refresh fails. The empty
+  // array is loaded data, so the full-screen first-load error must not replace
+  // the screen. With an empty active list the loaded screen for this route
+  // workspace is the shell's not-found state; the failure must not change it.
+  it('#1801: a failed refresh after a successfully loaded EMPTY list shows no full-screen error', async () => {
+    const commits: { error: Element | null; notFound: Element | null }[] = []
+    act(() => useConnectionStore.getState().setConnected(true))
+    responseMode = 'held'
+    await mountWorkspace(() => {
+      commits.push({
+        error: document.querySelector('[data-testid="workspace-container-error"]'),
+        notFound: document.querySelector('[data-testid="workspace-not-found"]'),
+      })
+    })
+    await waitFor(() => expect(heldResponses).toHaveLength(1))
+    // Answer the held first attempt with []: a successful EMPTY active list.
+    await act(async () => {
+      heldResponses.splice(0).forEach((resolve) => resolve(new Response('[]', {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })))
+    })
+
+    // Premise, pinned on the real query client: the first load succeeded and
+    // the cached data is the empty array — data, not absence of data.
+    await waitFor(() => expect(queryClient.getQueryState(ACTIVE_KEY)).toMatchObject({ status: 'success', fetchStatus: 'idle' }))
+    expect(queryClient.getQueryData(ACTIVE_KEY)).toEqual([])
+    expect(requests).toEqual([{ method: 'GET', path: ACTIVE_PATH }])
+    expect(screen.queryByTestId('workspace-container-error')).toBeNull()
+    const notFound = screen.getByTestId('workspace-not-found')
+    expect(notFound).toBeVisible()
+    expect(commits.some((commit) => commit.notFound === notFound),
+      'the observer must have seen the loaded not-found screen').toBe(true)
+    const commitsBeforeRefetch = commits.length
+
+    // One background refresh fails while the empty list stays cached.
+    responseMode = 'failure'
+    await act(async () => { await queryClient.refetchQueries({ queryKey: ACTIVE_KEY }) })
+    // The observer's listener flush is timer-scheduled (notifyManager); wait
+    // until a render that reflects the failed refresh reached the component.
+    await waitFor(() => expect(commits.length, 'the failed refresh must reach the component').toBeGreaterThan(commitsBeforeRefetch))
+
+    // Premise: the refresh really ran and really failed; the empty list is the
+    // retained last good data.
+    expect(requests).toEqual([
+      { method: 'GET', path: ACTIVE_PATH },
+      { method: 'GET', path: ACTIVE_PATH },
+    ])
+    expect(queryClient.getQueryState(ACTIVE_KEY)).toMatchObject({ status: 'error', fetchStatus: 'idle' })
+    expect(queryClient.getQueryData(ACTIVE_KEY), 'an empty list is data and stays cached').toEqual([])
+
+    // The founder rule: the full-screen first-load error replaces only a
+    // never-loaded query. The loaded screen (here: not-found) keeps its same
+    // DOM node, with no error screen in any failed-refresh render.
+    expect(screen.queryByTestId('workspace-container-error'),
+      'the full-screen error must not replace a successfully loaded (empty) result').toBeNull()
+    expect(screen.queryByText(ERROR_TEXT, { exact: true })).toBeNull()
+    expect(screen.getByTestId('workspace-not-found')).toBe(notFound)
+    const refetchCommits = commits.slice(commitsBeforeRefetch)
+    expect(refetchCommits.length, 'observe the failed-refresh renders rather than an empty history').toBeGreaterThan(0)
+    expect(refetchCommits.every((commit) => commit.error === null),
+      'no failed-refresh render may show the full-screen error').toBe(true)
+  })
 })
