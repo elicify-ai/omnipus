@@ -958,9 +958,10 @@ func (te *TaskExecutor) endTaskWithoutAttempt(t *task.Task, taskSessionID, reaso
 // person, not as a failure (#2181 F1, CA ruling 21 Dec 2026 16:51Z; founder
 // 21 Dec 2026 16:16Z). The Result text stays reason, unchanged. A person's
 // Stop is told apart the way the existing person-vs-gateway check does
-// (onceRunInterruptedByGatewayStop): not the gateway-stop result, and a Stop
-// recorded on the run's lifecycle record (runStopRecorded). A turn cancelled
-// with no recorded Stop ends as before, with no cancel reason.
+// (onceRunInterruptedByGatewayStop): not the gateway-stop result, and a
+// person's Stop recorded on the run's lifecycle record (runStopRecorded). A
+// turn cancelled with no recorded Stop, or stopped by an agent, ends as
+// before, with no cancel reason (CA ruling 21 Dec 2026 21:05Z).
 func (te *TaskExecutor) endTaskStoppedTurn(t *task.Task, taskSessionID, reason string, run *activeRun) {
 	if reason == InterruptedTaskResult || !te.runStopRecorded(taskSessionID) {
 		te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
@@ -972,10 +973,15 @@ func (te *TaskExecutor) endTaskStoppedTurn(t *task.Task, taskSessionID, reason s
 }
 
 // runStopRecorded reports whether the run session's lifecycle record carries
-// a Stop of a person or agent for its current run: the in-flight Stop fence
-// (StopSession writes it before it cancels the turn), or a landed Stop whose
-// note's cause is a Stop or a Stop-all cascade. A restart note, a redirect
-// pause, an unreadable record or no record is not a recorded Stop.
+// a person's Stop for its current run: the in-flight Stop fence (StopSession
+// writes it before it cancels the turn) whose principal is a person, or a
+// landed Stop whose note's cause is a Stop or a Stop-all cascade and whose
+// actor is a person. Both are read with the one person test,
+// personStopActorID ("human:<id>", or the bare "human" of an install without
+// login), so a Stop by an agent never counts. A restart note, a redirect
+// pause, an agent's Stop, an empty actor, an unreadable record or no record
+// is not a person's recorded Stop (fail closed): the task then ends as any
+// other stopped turn.
 func (te *TaskExecutor) runStopRecorded(taskSessionID string) bool {
 	ls := te.getLifecycleStore()
 	if ls == nil || taskSessionID == "" {
@@ -986,10 +992,15 @@ func (te *TaskExecutor) runStopRecorded(taskSessionID string) bool {
 		return false
 	}
 	if lifecycleInFlightStopFence(rec) {
-		return true
+		_, person := personStopActorID(session.StopActorFromPrincipal(rec.Stop.By))
+		return person
 	}
-	return rec.State == session.LifecycleStopped && rec.StopNote != nil &&
-		(rec.StopNote.Cause == session.StopCauseStop || rec.StopNote.Cause == session.StopCauseCascade)
+	if rec.State != session.LifecycleStopped || rec.StopNote == nil ||
+		(rec.StopNote.Cause != session.StopCauseStop && rec.StopNote.Cause != session.StopCauseCascade) {
+		return false
+	}
+	_, person := personStopActorID(rec.StopNote.By)
+	return person
 }
 
 // holdsRun reports whether the executor currently holds taskID's run.

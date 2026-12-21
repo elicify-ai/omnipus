@@ -246,6 +246,20 @@ func subagentStateForOutcome(o steer.Outcome) string {
 	}
 }
 
+// subagentStateForDelivery is subagentStateForOutcome for one delivered
+// message: a final handback under OutcomeFailed is a task run a person
+// stopped (validateOutcomeMessage, #2181 F2), and its side-panel state is
+// the child's own landed lifecycle state, stopped — the state the panel
+// already uses for a cancelled helper (span-frames' cancelled end) — not
+// failed (#2181 S-6, CA ruling 21 Dec 2026 21:05Z). The outcome itself stays
+// OutcomeFailed. Every other delivery keeps subagentStateForOutcome.
+func subagentStateForDelivery(o steer.Outcome, kind string) string {
+	if o == steer.OutcomeFailed && kind == "handback" {
+		return string(session.LifecycleStopped)
+	}
+	return subagentStateForOutcome(o)
+}
+
 // deliverOwnerKey resolves the durable inbox owner key (D16) exclusively
 // from the authoritative I-1 SteeredBy edge.
 func deliverOwnerKey(rec *session.LifecycleRecord) string {
@@ -583,7 +597,7 @@ func (d *SteerUpwardDeliverer) publishUpward(
 		}
 		al.deliverSubagentMessage(ownerKey, childRec, kind, deliverySummary(msg), nil)
 	}
-	if state := subagentStateForOutcome(event.Outcome); realParent && state != "" {
+	if state := subagentStateForDelivery(event.Outcome, class.Kind); realParent && state != "" {
 		al.deliverSubagentState(ownerKey, childRec, state, nil)
 	}
 	if realParent && isTerminalOutcome(event.Outcome) {
