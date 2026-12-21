@@ -275,6 +275,22 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+// #1096 lane C: the Sign-in section reads its list through
+// @/lib/api/browserSessions, a module this file did not mock — the real
+// request failed, the section stayed in its S3 error state, and the rows and
+// the "Sign out other browsers…" button the witness check looks for never
+// rendered. The mock answers US-8 scenario 1's three sign-ins (this browser
+// first, then two others), so the section loads and the witness-eligible
+// controls are on screen.
+vi.mock('@/lib/api/browserSessions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/browserSessions')>()
+  const { browserSessionsG1 } = await import('../../../tests/helpers/settings-gate-g1')
+  return {
+    ...actual,
+    listBrowserSessions: vi.fn(async () => browserSessionsG1),
+  }
+})
+
 /** Stubbed into `window.matchMedia` for the test at hand. */
 function stubMatchMedia(reduce: boolean): void {
   Object.defineProperty(window, 'matchMedia', {
@@ -426,6 +442,14 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'keep-memory-for': ['Keep memory for'],
   'clear-all-chat-history': ['Clear all chat history'],
   'backup-and-restore': ['Back up everything', 'Restore from a backup'], // #1094 B7S-01: the group's two buttons
+  // #1096 lane C: the Sign-in section's two spec-named rows. "Signed-in
+  // browsers" is the search entry's own name (spec line 466's S('signin',
+  // 'Signed-in browsers', …)); "Sign out other browsers…" is the bulk
+  // control's exact spec-named name, ellipsis included (spec S2: "'Sign out
+  // other browsers…' when at least one other row exists"; US-8 scenario 3:
+  // 'the person chooses "Sign out other browsers…"').
+  'signed-in-browsers': ['Signed-in browsers'],
+  'sign-out-other-browsers': ['Sign out other browsers…'],
   version: ['Version'],
 }
 
@@ -509,6 +533,12 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'keep-memory-for': 'control', // row 73: number field
   'clear-all-chat-history': 'control', // row 64 + badge corrections: the button
   'backup-and-restore': 'control', // #1094 B7S-01: Back up everything, Restore from a backup
+  // #1096 lane C: the Sign-in section's two spec-named rows (spec line 466's
+  // search entries; FR-075's reach). The bulk sign-out is a control (spec
+  // S2 names the "Sign out other browsers…" control); the section's own row
+  // witnesses by its spec-named name line.
+  'sign-out-other-browsers': 'control', // spec S2 / US-8 scenario 3: the "Sign out other browsers…" bulk control
+  'signed-in-browsers': 'name-line', // spec line 466: the search entry's own name as the row's name line
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
   'connected-programs': 'heading', // S1: Connected programs

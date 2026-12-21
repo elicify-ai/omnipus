@@ -319,7 +319,7 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		require.NotEqual(t, 1008, aRes.CloseCode, "a socket of A must never be closed by B's end")
 	})
 
-	t.Run("a chat socket whose peer stopped reading closes by 15 s (the 10 s write wait)", func(t *testing.T) {
+	t.Run("a chat socket whose peer never reads — the close lands within 15 s and the client reads the buffered frames (no real write stall is creatable test-side)", func(t *testing.T) {
 		home := t.TempDir()
 		entries := []laneCSignInEntry{
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
@@ -327,15 +327,16 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		}
 		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
 
-		// The peer stops reading and is never read from. Best-effort real
-		// backpressure: the smallest practical kernel receive buffer. A
-		// genuinely BLOCKED socket write is not reachable from the test side
-		// (Linux rmem_min ≈ 208 KiB still swallows the ~150-byte end frames;
-		// named gap in the author's addendum), so the row proves the spec's
-		// externally observable contract: with a peer that never reads, the
-		// end frames were still written, the close lands within 15 s of the
-		// end (measured), the buffered error frame and 1008 are what the
-		// client finally reads, and the reconnect is refused with 1008.
+		// This row does NOT create a stalled or blocked write and claims no
+		// such thing: the kernel receive buffer is shrunk best-effort
+		// (SetReadBuffer 4096), but Linux rmem_min ≈ 208 KiB still swallows
+		// the ~150-byte end frames, so the sender never blocks — a genuinely
+		// stalled write is not reachable from the test side without a product
+		// seam (named gap in the author's addendum). What the row proves is
+		// the spec's externally observable contract for a peer that never
+		// reads: the close lands within 15 s of the end (measured), the
+		// buffered error frame and 1008 are what the client finally reads,
+		// and the reconnect is refused with 1008.
 		stalled := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 		if tc, ok := stalled.UnderlyingConn().(*net.TCPConn); ok {
 			_ = tc.SetReadBuffer(4096)

@@ -12,11 +12,19 @@
 // cookie until after the sweep window, then polls for at most the expiry
 // plus a 3 s margin before asserting.
 //
-// Expected on HEAD 63aef79563: rows 1 and 2 fail as assertions — the sweep
-// (browser_signins.go::expiryCheck) runs only while sockets are registered
-// and sweeps only the registered ids, so a sign-in with no open socket is
-// never swept and its grants stay live; the guard row (B's grants untouched)
-// passes. The product fix comes later, after the founder decides.
+// Expected on HEAD 25bb445b68: rows 1 and 2 fail as assertions at the grant
+// oracle — the sweep (browser_signins.go::expiryCheck) runs only while
+// sockets are registered and sweeps only the registered ids, so a sign-in
+// with no open socket is never swept and its grants stay live; the guard row
+// (B's grants untouched) passes. The fixture now carries an auditor (the
+// way TestBrowserSessions_Audit arms it), so the ended-event oracle is
+// reachable once a sweep exists: it pins cause=expiry with saved=true (CA
+// ruling 20 Dec 22:52Z: expiry audited saved: true; FR-088 carries `saved`
+// true or false, spec line 741 pins saved: false for the failed save only).
+// Today's product writes saved=false on the auth-path expiry
+// (browsersession/store.go::HandleExpired → OnSaved(ended, false)), so the
+// product owes the ruling's flip too. The product fixes come later, after
+// the founder decides.
 package gateway
 
 import (
@@ -87,7 +95,12 @@ func laneCExpiryGrantsRow(t *testing.T, bSocketOpen bool, aExpiryIn time.Duratio
 	// now. Evaluated inside the env builder, just before the file is written.
 	aIssuedAt := func() time.Time { return time.Now().Add(-24*time.Hour + aExpiryIn) }
 	bIssuedAt := func() time.Time { return time.Now().Add(-time.Hour) }
-	e := laneCStartPreviewEnvTimes(t, aIssuedAt, bIssuedAt, nil)
+	// The env is audited so the ended-event oracle below is reachable at all:
+	// with no auditor nothing is written and the assertion could never pass
+	// under a correct sweep (CA ruling 20 Dec 22:52Z: expiry audited saved:
+	// true; FR-088 writes through the existing auditor). homePath is
+	// unchanged, so the stores and mints behave exactly as before.
+	e := laneCStartPreviewEnvTimesOpts(t, aIssuedAt, bIssuedAt, nil, true)
 	api := e.api
 	aID, bID := "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"
 	aKey, bKey := browserGrantKeyPrefix+aID, browserGrantKeyPrefix+bID
@@ -151,16 +164,20 @@ func TestBrowserSessions_ExpirySweepRevokesGrants(t *testing.T) {
 			e.refuseAll(linksA, "FR-092: A's grant URLs are refused after its expiry")
 
 			// FR-088: exactly one browser_sign_in.ended with cause=expiry and
-			// saved=false names A — written by the sweep, before any request
-			// of A's could have triggered the auth path's own expiry write.
-			laneCRequireEndedEvents(t, e.home, "expiry", false, 0, "aaaaaaaaaaaaaaaa")
+			// saved=true names A — written by the sweep, before any request
+			// of A's could have triggered the auth path's own expiry write
+			// (CA ruling 20 Dec 22:52Z: expiry audited saved: true; FR-088
+			// carries `saved` true or false, and spec line 741 pins
+			// saved: false for the failed save only).
+			laneCRequireEndedEvents(t, e.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
 
 			// A later request with A's expired cookie is refused and adds no
-			// second event: the expiry is written once (FR-088).
+			// second event: the expiry is written once (FR-088), and its
+			// saved value is the ruling's too.
 			resA := e.browsers["aaaaaaaaaaaaaaaa"].do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 			defer resA.Body.Close()
 			laneCRequireStatus(t, resA, http.StatusUnauthorized, "the expired sign-in is refused (24-hour lifetime, seeded issue time)")
-			laneCRequireEndedEvents(t, e.home, "expiry", false, 0, "aaaaaaaaaaaaaaaa")
+			laneCRequireEndedEvents(t, e.home, "expiry", true, 0, "aaaaaaaaaaaaaaaa")
 
 			// Guard (FR-092: the revocation is per sign-in id — none for
 			// other ids): B's grants are untouched by A's expiry.
