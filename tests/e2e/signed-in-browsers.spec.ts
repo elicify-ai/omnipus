@@ -47,7 +47,10 @@ import { GatewayProcess } from './fixtures/gateway-process'
 import { E2E_MODEL } from './fixtures/e2e-model'
 import { startTerminalOutcomeProvider } from './fixtures/terminal-outcome-provider'
 
-test.describe.configure({ mode: 'serial' })
+// retries: 0 lives in the SPEC FILE so every runner of it — CI shards
+// included, which never load the diag job's config — gets it; a
+// flake-classified re-run must never turn a real red into a green.
+test.describe.configure({ mode: 'serial', retries: 0 })
 
 // Every row drives its own gateway, so no context may inherit a shared
 // storageState (the config's default storageState names the shared session
@@ -55,8 +58,10 @@ test.describe.configure({ mode: 'serial' })
 // baseURL pointed at its row's own gateway.
 test.use({ storageState: { cookies: [], origins: [] } })
 // A row boots a real gateway, drives several browser contexts through the SPA
-// and holds 15-second windows open; the default is not enough.
-test.setTimeout(360_000)
+// and holds 15-second windows open. 180 s: measured from the sixrows-2 run,
+// the slowest of the seven tests is 23.8 s (G-22) — under the ruling's 90 s
+// threshold; the file-level timeout here wins over any run config.
+test.setTimeout(180_000)
 
 const SESSION_COOKIE = 'omnipus-session'
 const LIST_PATH = '/api/v1/auth/browser-sessions'
@@ -64,16 +69,60 @@ const OTHERS_PATH = '/api/v1/auth/browser-sessions/sign-out-others'
 
 /** One row's own isolated gateway: a local mock provider answers the model
  * calls (the fixture onboards with a fixed placeholder key — never a real
- * secret), and the admin credentials match the rows' own literals below. */
-async function startRowGateway() {
+ * secret), and the admin credentials match the rows' own literals below.
+ * seedUsers (G-24 only, CA 15:34Z) pre-seeds gateway.users[] rows into
+ * config.json BEFORE the gateway starts; with an admin row present the
+ * fixture's onboarding POST is refused with 409 and tolerated by the fixture
+ * (gateway-process.ts onboardAndLogin), and login works against the seeded
+ * password_hash. */
+async function startRowGateway(opts: { seedUsers?: GatewaySeedUser[] } = {}) {
   const mock = await startTerminalOutcomeProvider()
   const gw = await GatewayProcess.start({
     apiBase: mock.url,
     model: E2E_MODEL,
     adminUsername: 'admin',
     adminPassword: 'admin123',
+    ...(opts.seedUsers ? { seedUsers: opts.seedUsers } : {}),
   })
   return { mock, gw }
+}
+
+/** The gateway.users[] row wire shape this spec seeds (CA 15:34Z): the keys
+ * of UserConfig / TokenEntry (pkg/config/config.go:1515-1547) — username,
+ * password_hash (bcrypt), tokens[] with a legacy whole-token bcrypt row
+ * (id "" — no embedded id, the #2229 guard's appendLegacyRow2229 shape). */
+interface GatewaySeedUser {
+  username: string
+  password_hash: string
+  tokens: Array<{ id: string; hash: string; created_at: string }>
+}
+
+// G-24 CA 15:34Z: the app-token leg's credentials, generated ONCE (Go
+// golang.org/x/crypto/bcrypt, cost 4 = bcrypt.MinCost, zz-tokgen one-off,
+// 2026-12-22) and embedded — the fixture has no bcrypt dependency, and these
+// are hermetic test-gateway credentials, not secrets (the plaintext password
+// is already this file's literal). Both constants were VERIFIED to round-trip
+// (bcrypt.CompareHashAndPassword) before embedding. #2229 removes the token
+// from sign-in answers two days after lane C lands, so the bearer leg uses
+// this seeded OLD-style row instead of anything read from a login answer.
+// TokenSecret (pkg/config/config_gateway.go:40) returns a no-embedded-id
+// token whole, so the hash covers the full 72-byte raw string.
+const G24_LEGACY_APP_TOKEN = 'omnipus_2375a6d196c23df90a0d6d485ec38a4d0921ca77e8e22acb0572044f75b2ed0b'
+const G24_LEGACY_TOKEN_HASH = '$2a$04$wd0eXsx7Y2r2gKpUX5Vyeerj9wVY9Kh3klR7mp4iY..y8ngDq2VKq'
+const G24_SEED_PW_HASH = '$2a$04$Q/55BUj2ASbczbaePuGqzep8qGoCOOlETfsNAHUGuvYCmTs8wIYju'
+
+/** The G-24 gateway's pre-seeded admin user row (CA 15:34Z): the admin this
+ * file signs in everywhere (password admin123, hash above) plus the legacy
+ * app-token row the bearer leg exercises. created_at is a fixed old date —
+ * oldest-first eviction would never touch a fresh one-row set anyway. */
+function g24SeedUsers(): GatewaySeedUser[] {
+  return [
+    {
+      username: 'admin',
+      password_hash: G24_SEED_PW_HASH,
+      tokens: [{ id: '', hash: G24_LEGACY_TOKEN_HASH, created_at: '2020-01-01T00:00:00Z' }],
+    },
+  ]
 }
 
 /** The default workspace's MINTED id, read at runtime from this row's own
@@ -144,6 +193,43 @@ async function scriptedSignIn(username: string, password: string, baseURL: strin
   return { jar, cookieValue: value }
 }
 
+/** The app-token observable (G-24 CA point 3): an authenticated API address
+ * that accepts account bearer tokens via Authorization: Bearer. The token is
+ * NOT the login answer's — #2229 removes that field two days after lane C
+ * lands (CA 15:34Z). It is the SEEDED legacy row: an "omnipus_" + 64-hex
+ * token (no embedded id) whose WHOLE raw string is bcrypt-hashed in
+ * gateway.users[admin].tokens[], written into the test gateway's config.json
+ * BEFORE it starts — the exact shape of the #2229 guard "old token row still
+ * works" (pkg/gateway/rest_login_token_2229_test.go appendLegacyRow2229 /
+ * legacyRawToken2229; UserConfig/TokenEntry wire keys pkg/config/config.go
+ * :1515-1547). checkBearerAuth (pkg/gateway/rest.go:604 withAuth)
+ * authenticates via UserConfig.VerifyToken → VerifyTokenAgainst, whose
+ * no-embedded-id path scans every tokens[] entry — so the seeded row
+ * authenticates without any reload. GET /api/v1/workspaces is a plain
+ * authenticated read behind withAuth; the signed-in-browsers LIST is
+ * deliberately NOT used: a scripted bearer is refused there by design
+ * (US-7 AS7 — only a signed-in person may see or end sign-ins). FR-083's
+ * password change clears um["tokens"] (rest_auth.go:1207-1208), so the row
+ * 401s after the change. */
+async function bearerVia(jar: APIRequestContext, appToken: string) {
+  return jar.get('/api/v1/workspaces', {
+    headers: { Authorization: `Bearer ${appToken}` },
+    timeout: 30_000,
+  })
+}
+
+async function expectBearerIn(jar: APIRequestContext, appToken: string, what: string) {
+  const res = await bearerVia(jar, appToken)
+  expect(res.status(), what).toBe(200)
+  await res.dispose()
+}
+
+async function expectBearerOut(jar: APIRequestContext, appToken: string, what: string) {
+  const res = await bearerVia(jar, appToken)
+  expect(res.status(), what).toBe(401)
+  await res.dispose()
+}
+
 /** The list through a scripted jar's cookie (the jars' observable). */
 async function listVia(jar: APIRequestContext, cookieValue: string) {
   return jar.get(LIST_PATH, {
@@ -169,6 +255,68 @@ async function cookieValueOf(context: BrowserContext): Promise<string> {
   const session = cookies.find((c) => c.name === SESSION_COOKIE)
   expect(session, 'the browser context must carry the session cookie').toBeTruthy()
   return session!.value
+}
+
+/** The socket observable (CA 15:20Z ruling, G-22): wraps window.WebSocket in
+ * every page of this context so each socket the app opens is recorded into
+ * window.__wsEvents (id, url, openedAt, closedAt, code) — page-side, so the
+ * measurement sees what the app really opened. Must be installed BEFORE the
+ * context's first page is created. Used to MEASURE that the chat WebSocket
+ * closes within the spec's 15-second window after the End click — a fact no
+ * screen assertion can see (the DIAG runs already proved this wrapper sees
+ * the app's /api/v1/chat/ws handshakes). The close CODE is recorded but NOT
+ * asserted: the spec's FR-097 window is about the close happening in time,
+ * and a forced close may arrive as 1006 on a broken connection. */
+interface WsEvent {
+  id: number
+  url: string
+  openedAt: number | null
+  closedAt: number | null
+  code: number | null
+}
+
+async function recordWebSockets(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const w = window as unknown as {
+      __wsEvents?: WsEvent[]
+      WebSocket: typeof WebSocket
+    }
+    w.__wsEvents = []
+    const Real = w.WebSocket
+    let nextId = 1
+    class Wrapped extends Real {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        const rec: WsEvent = {
+          id: nextId++,
+          url: String(url),
+          openedAt: null,
+          closedAt: null,
+          code: null,
+        }
+        w.__wsEvents!.push(rec)
+        if (protocols === undefined) super(url)
+        else super(url, protocols)
+        this.addEventListener('open', () => {
+          rec.openedAt = Date.now()
+        })
+        this.addEventListener('close', (ev) => {
+          rec.closedAt = Date.now()
+          rec.code = (ev as CloseEvent).code
+        })
+      }
+    }
+    w.WebSocket = Wrapped as unknown as typeof WebSocket
+  })
+}
+
+/** The chat-socket records of a page (url-filtered snapshots of __wsEvents). */
+function chatWsEvents(page: Page, urlPart: string) {
+  return page.evaluate((u): Array<{ id: number; openedAt: number | null; closedAt: number | null }> => {
+    const evts = (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []
+    return evts
+      .filter((e) => e.url.includes(u))
+      .map((e) => ({ id: e.id, openedAt: e.openedAt, closedAt: e.closedAt }))
+  }, urlPart)
 }
 
 /** The sidebar is an overlay that starts closed; the account menu (Sign out,
@@ -243,6 +391,15 @@ test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () =
       const ctxC = await browser.newContext({ baseURL: gw.baseURL })
       const pageC = await ctxC.newPage()
       await signInViaForm(pageC, gw)
+      // The #1595 case's other half (lead/CA 15:21Z gap): the driver's OLD
+      // cookie, checked RIGHT AFTER the browser signs in — a browser sign-in
+      // must end no other sign-in (Q2 A: Sign out ends this browser only, and
+      // a fresh sign-in ends no one until the cap evicts).
+      await expectSignedIn(
+        driver.jar,
+        driver.cookieValue,
+        '#1595: the driver\'s FIRST sign-in survives the browser sign-in',
+      )
       // …and the driver signs in again: after each step both answer 200.
       const driver2 = await scriptedSignIn('admin', 'admin123', gw.baseURL)
       await expectSignedIn(driver2.jar, driver2.cookieValue, '#1595: the re-signed-in driver works')
@@ -346,6 +503,10 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
     try {
       const ctxA = await browser.newContext({ baseURL: gw.baseURL })
       const ctxB = await browser.newContext({ baseURL: gw.baseURL })
+      // CA 15:20Z ruling — MEASURE in B that the WebSocket closes within 15 s
+      // after End (spec's 15-second window): instrument B's sockets BEFORE any
+      // page exists, so every WebSocket the app opens is recorded.
+      await recordWebSockets(ctxB)
       const pageA = await ctxA.newPage()
       const pageB = await ctxB.newPage()
       await signInViaForm(pageA, gw)
@@ -379,10 +540,60 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
         'the second chat is open=<session id> in the address (CA 13:30Z item 3)',
       ).toContain(`open=${fc.sessionId}`)
 
+      // CA 15:20Z gap — the close MEASUREMENT precondition: B's chat socket is
+      // OPEN right before A ends B (the sent message above already flowed
+      // through it). No measurement can be trusted if the socket was never
+      // open; this makes that a loud precondition, not a vacuous pass.
+      const chatUrlPart = '/api/v1/chat/ws'
+      await pageB.waitForFunction(
+        (u) =>
+          ((window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []).some(
+            (e) => e.url.includes(u) && e.openedAt !== null && e.closedAt === null,
+          ),
+        chatUrlPart,
+        { timeout: 30_000 },
+      )
+      const endClickedAt = Date.now()
+      const socketsAtEnd = (await chatWsEvents(pageB, chatUrlPart)).filter(
+        (e) => e.openedAt !== null && e.closedAt === null,
+      )
+      expect(
+        socketsAtEnd.length,
+        'B holds an OPEN chat socket when A ends it (close-measurement precondition)',
+      ).toBeGreaterThan(0)
+
       // A ends B from the Sign-in section (B's row).
       await openSignInSection(pageA)
       await pageA.getByRole('button', { name: /^End / }).first().click({ timeout: 30_000 })
       await confirmDialog(pageA, 'End sign-in')
+
+      // CA 15:20Z gap: every chat socket B held OPEN at the End click must
+      // FIRE its close event — wait for the events (30 s so the wait itself
+      // never eats the assertion), then assert the WINDOW against the click
+      // time: closedAt − endClickedAt ≤ 15 s (the spec's 15-second close
+      // window, measured in B). No close-code assertion (FR-097 is about the
+      // timely close; a forced close may arrive as 1006).
+      await pageB.waitForFunction(
+        (ids) => {
+          const evts = (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []
+          return ids.every((id) => evts.some((e) => e.id === id && e.closedAt !== null))
+        },
+        socketsAtEnd.map((e) => e.id),
+        { timeout: 30_000 },
+      )
+      const after = await chatWsEvents(pageB, chatUrlPart)
+      for (const sock of socketsAtEnd) {
+        const closed = after.find((e) => e.id === sock.id)
+        // NaN (no close) fails here; a close after the click fails here too.
+        expect(
+          closed?.closedAt ?? Number.NaN,
+          `chat socket #${sock.id} fired its close event after End`,
+        ).toBeGreaterThan(endClickedAt)
+        expect(
+          closed!.closedAt! - endClickedAt,
+          `CA 15:20Z: chat socket #${sock.id} closed within 15 s of the End click (spec window)`,
+        ).toBeLessThanOrEqual(15_000)
+      }
 
       // Within 15 s: no error page in between — B is on the sign-in screen
       // with the forced sign-out notice counting the unsent message.
@@ -581,8 +792,44 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
 
 test.describe('G-24 — a password change ends every browser and every app token', () => {
   test('local mode: two browsers and a script are all signed out after A changes the password', async ({ browser }) => {
-    const { mock, gw } = await startRowGateway()
+    // This row's gateway carries the SEEDED admin + legacy app-token row
+    // (CA 15:34Z — see g24SeedUsers above): the bearer leg's token exists
+    // before the gateway starts, so no sign-in answer is ever read for it.
+    const { mock, gw } = await startRowGateway({ seedUsers: g24SeedUsers() })
     try {
+      // With a user already in config.json, onboarding answers 409 and nothing
+      // marks setup done — the flag lives in onboarding state
+      // (pkg/onboarding/onboarding.go, Manager.state.OnboardingComplete), and a
+      // signed-in browser is otherwise sent to /onboarding
+      // (src/routes/-authenticatedBeforeLoad.ts). Mark it done on the wire:
+      // PATCH /api/v1/state (rest_status.go — AppStatePatchRequest requires
+      // onboarding_complete true) and require 200 before any row step. Inside
+      // the try: a failed setup must still reach the finally's mock/gw cleanup.
+      const stateRes = await gw.apiFetch('PATCH', '/api/v1/state', { onboarding_complete: true })
+      expect(
+        stateRes.status,
+        'G-24 setup: the seeded gateway must accept marking onboarding complete',
+      ).toBe(200)
+      // CA 15:22Z points 1-4 for this row, each with its own check:
+      // 1. the cookie VALUES of A and B are read BEFORE the change and the
+      //    SAVED values are used afterwards (the server clears A's cookie
+      //    with its answer; reading after would find none or send an empty
+      //    one — a false green);
+      // 2. before the change, all three observables answer 200 on the SAME
+      //    addresses the after-checks use — only then does a later 401 prove
+      //    the sign-out (an address that never worked would pass vacuously);
+      // 3. the script's REAL app token gets its own Bearer leg (spec
+      //    signed-in-browsers-spec.md:1119 "two browsers and a script with an
+      //    app token", FR-083:1326 clears every app token): 200 before, 401
+      //    after, on an address that accepts app tokens (GET /api/v1/
+      //    workspaces behind checkBearerAuth, rest.go:604 withAuth). CA
+      //    15:34Z: the token is NOT the login answer's — #2229 removes that
+      //    field — it is the seeded legacy row, and FR-083's token clearing
+      //    (um["tokens"], rest_auth.go:1207-1208) is what must 401 it.
+      // 4. BOTH changes WAIT FOR the finished answer — waitForResponse on
+      //    POST /api/v1/auth/change-password, ARMED BEFORE the Save click
+      //    (30 s named limit), status 200 asserted — and the old password
+      //    works again after the password is changed back.
       const ctxA = await browser.newContext({ baseURL: gw.baseURL })
       const ctxB = await browser.newContext({ baseURL: gw.baseURL })
       const pageA = await ctxA.newPage()
@@ -591,27 +838,57 @@ test.describe('G-24 — a password change ends every browser and every app token
       await signInViaForm(pageB, gw)
       const script = await scriptedSignIn('admin', 'admin123', gw.baseURL)
 
-      // Change the password on A. The local-mode change-password form renders
-      // on the profile screen (src/routes/_app/profile.tsx → ProfileSection).
-      await pageA.goto('#/profile')
-      await pageA.getByRole('button', { name: /change password/i }).click()
-      await pageA.getByLabel(/current password/i).fill('admin123')
-      await pageA.getByLabel(/^new password/i).fill('admin123-new')
-      await pageA.getByLabel(/confirm new password/i).fill('admin123-new')
-      await pageA.getByRole('button', { name: /save|change/i }).click()
+      const changePasswordOn = async (page: Page, current: string, next: string, what: string) => {
+        // The local-mode change-password form renders on the profile screen
+        // (src/routes/_app/profile.tsx → ProfileSection).
+        await page.goto('#/profile')
+        await page.getByRole('button', { name: /change password/i }).click()
+        await page.getByLabel(/current password/i).fill(current)
+        await page.getByLabel(/^new password/i).fill(next)
+        await page.getByLabel(/confirm new password/i).fill(next)
+        // CA point 4 (lead 15:22Z; the sixrows-2 G-24 red raced a change that
+        // had not finished): the POST response is armed BEFORE the click and
+        // its status is asserted — the server hashes, ends sign-ins, reloads
+        // the config store and only then answers (CA 15:10Z), so until the
+        // 200 the sign-out checks below would race a half-applied change.
+        const respPromise = page.waitForResponse(
+          (r) => r.url().includes('/api/v1/auth/change-password') && r.request().method() === 'POST',
+          { timeout: 30_000 },
+        )
+        await page.getByRole('button', { name: /save|change/i }).click()
+        const resp = await respPromise
+        expect(
+          resp.status(),
+          `${what}: the change-password POST answers 200 (waitForResponse armed before the click, 30 s)`,
+        ).toBe(200)
+      }
 
-      await expectSignedOut(pageA.request, await cookieValueOf(ctxA), 'A is signed out')
-      await expectSignedOut(pageB.request, await cookieValueOf(ctxB), 'B is signed out')
-      await expectSignedOut(script.jar, script.cookieValue, 'the script\'s app token is signed out')
+      // CA point 1: the values are saved BEFORE the change and reused after.
+      const aCookie = await cookieValueOf(ctxA)
+      const bCookie = await cookieValueOf(ctxB)
+
+      // CA point 2 + 3: every observable works BEFORE the change — 200 on the
+      // same addresses the after-checks use, and the app token's Bearer leg.
+      await expectSignedIn(pageA.request, aCookie, 'A is signed in before the change')
+      await expectSignedIn(pageB.request, bCookie, 'B is signed in before the change')
+      await expectSignedIn(script.jar, script.cookieValue, 'the script is signed in before the change (cookie)')
+      await expectBearerIn(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s app token works before the change (Bearer 200)')
+
+      await changePasswordOn(pageA, 'admin123', 'admin123-new', 'change to admin123-new')
+
+      await expectSignedOut(pageA.request, aCookie, 'A is signed out')
+      await expectSignedOut(pageB.request, bCookie, 'B is signed out')
+      await expectSignedOut(script.jar, script.cookieValue, 'the script\'s session cookie is signed out')
+      await expectBearerOut(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s APP TOKEN is refused after the change (Bearer 401)')
 
       // Restore the password at once so the rest of the run keeps its account.
+      // CA point 4 applies to this change too: same armed wait, same 200.
       await signInViaForm(pageA, gw, 'admin123-new')
-      await pageA.goto('#/profile')
-      await pageA.getByRole('button', { name: /change password/i }).click()
-      await pageA.getByLabel(/current password/i).fill('admin123-new')
-      await pageA.getByLabel(/^new password/i).fill('admin123')
-      await pageA.getByLabel(/confirm new password/i).fill('admin123')
-      await pageA.getByRole('button', { name: /save|change/i }).click()
+      await changePasswordOn(pageA, 'admin123-new', 'admin123', 'change back to admin123')
+
+      // CA point 4's last leg: the OLD password works again.
+      const again = await scriptedSignIn('admin', 'admin123', gw.baseURL)
+      await expectSignedIn(again.jar, again.cookieValue, 'the old password signs in again after the change back')
 
       await ctxA.close()
       await ctxB.close()

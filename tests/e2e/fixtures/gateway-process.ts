@@ -88,6 +88,22 @@ export interface GatewayProcessOptions {
    */
   env?: Record<string, string>;
   /**
+   * Pre-seeded gateway.users[] rows written into config.json at create —
+   * before the first spawn, so the boot load reads them (bearer auth reads
+   * the in-memory snapshot; a post-boot disk edit would sit unseen). Used
+   * for the G-24 OLD-style app-token row ("omnipus_" + 64 hex, whole-token
+   * bcrypt, no embedded id — the #2229 leftover-row shape; UserConfig /
+   * TokenEntry wire keys, pkg/config/config.go:1515-1547). With an admin
+   * row present, onboarding is refused 409 and onboardAndLogin tolerates
+   * that; login works against the seeded password_hash. Omitted →
+   * behaviour identical to before (no users key, onboarding runs).
+   */
+  seedUsers?: Array<{
+    username: string;
+    password_hash: string;
+    tokens?: Array<{ id: string; hash: string; created_at?: string }>;
+  }>;
+  /**
    * Boot with gateway.public_url set to this process's own loopback origin
    * (http://localhost:<port>, via OMNIPUS_GATEWAY_PUBLIC_URL; an explicit
    * `env` entry still wins). The port is only known inside start(), so a
@@ -595,7 +611,22 @@ export class GatewayProcess {
       : {};
     fs.writeFileSync(
       path.join(homeDir, 'config.json'),
-      JSON.stringify({ version: 1, gateway: { port }, ...sandbox }, null, 2),
+      JSON.stringify(
+        {
+          version: 1,
+          gateway: {
+            port,
+            // The pre-start users[] rows land in THIS first write, so the
+            // gateway's boot load reads them — a row appended after spawn
+            // would sit on disk unseen (bearer auth reads the in-memory
+            // snapshot).
+            ...(opts.seedUsers ? { users: opts.seedUsers } : {}),
+          },
+          ...sandbox,
+        },
+        null,
+        2,
+      ),
       { mode: 0o600 },
     );
 
