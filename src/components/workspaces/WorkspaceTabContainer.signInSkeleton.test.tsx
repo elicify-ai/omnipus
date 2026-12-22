@@ -30,7 +30,9 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
-import { isForceLoggingOut, forceLogout } from '@/lib/authLogout'
+import {
+  beginManualSignOut, finishManualSignOut, forceLogout, isForceLoggingOut,
+} from '@/lib/authLogout'
 import { isCheckingSignIn, setCheckingSignIn } from '@/lib/signInCheck'
 import { useActiveWorkspace, WorkspaceTabContainer } from './WorkspaceTabContainer'
 
@@ -321,6 +323,7 @@ describe('WorkspaceTabContainer — first-load failure under the sign-in check o
 
     forceLogout()
     expect(isForceLoggingOut(), 'premise: the forced sign-out is in flight').toBe(true)
+    const commitsBeforeSignout = commits.length
     try {
       // The cache drop also notifies the still-mounted screen, whose last
       // render keeps its detached data — that render belongs to the dying
@@ -362,10 +365,99 @@ describe('WorkspaceTabContainer — first-load failure under the sign-in check o
         `no render after the sign-out may paint the error page; commits=${JSON.stringify(nextLoadCommits)}`).toBe(true)
       expect(nextLoadCommits.every((commit) => commit.skeletonHeaderBlocks === 7 && commit.skeletonCards === 5),
         `every render after the failed load shows loading, never the error page; commits=${JSON.stringify(nextLoadCommits)}`).toBe(true)
+      // The window the independent checker's audit opened: the dying first
+      // screen's renders between the sign-out call and the next load belong
+      // to the oracle too — FR-097's "no error page in between" covers them.
+      // Every render from the sign-out call onward, first screen and next
+      // load alike, paints no error page. (Additive: the two assertions
+      // above and every earlier R-D assertion are unchanged.)
+      const postSignoutCommits = commits.slice(commitsBeforeSignout)
+      expect(postSignoutCommits.every((commit) => commit.errorNode === null && !commit.errorText),
+        `no render from the sign-out call onward may paint the error page; commits=${JSON.stringify(postSignoutCommits)}`).toBe(true)
     } finally {
       // forceLogout resets both flags after a real 2 s debounce; wait it out
       // (bounded) so no later render or the afterEach control sees a stale
       // forced sign-out.
+      const deadline = Date.now() + 5000
+      while (isForceLoggingOut() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      expect(isForceLoggingOut(), 'the forced sign-out flags reset after the debounce window').toBe(false)
+    }
+  }, 20_000)
+
+  // R-E (the Chief Architect's 22 Dec 2026 04:06Z pointer; the independent
+  // checker's finding on the manual-sign-out branch): while a manual sign-out
+  // waits for its answer, the real forceLogout() sets the redirect flag and
+  // returns early (authLogout.ts's manual-pending branch) — it never reaches
+  // the cache drop, so the cached list stays. A loaded list that then fails a
+  // refresh therefore keeps its shell: the 21 Dec ruling's loaded-list case,
+  // now with the forced sign-out flag also set. The pending state is set
+  // through the exported real module functions — no mock — and
+  // finishManualSignOut(null) in the finally clears it so the rows stay
+  // independent. Runs last with R-B and R-D: the manual branch resets the
+  // redirect flag on a real 2 s timer, which this row's finally waits out.
+  it('R-E: a loaded list keeps its shell when a refresh fails during a forced sign-out with a manual sign-out pending', async () => {
+    const commits: { header: Element | null; content: Element | null; skeletonPlaceholders: number }[] = []
+    responseMode = 'success'
+    await mountWorkspace(() => {
+      commits.push({
+        header: document.querySelector('[data-testid="workspace-top-bar"]'),
+        content: document.querySelector('[data-testid="workspace-skeleton-content"]'),
+        skeletonPlaceholders: document.querySelectorAll('.animate-pulse.h-11.w-20').length,
+      })
+    })
+    await expectLoadedWorkspace()
+    const header = screen.getByTestId('workspace-top-bar')
+    const content = screen.getByTestId('workspace-skeleton-content')
+
+    beginManualSignOut()
+    try {
+      forceLogout()
+      // Premise: the forced sign-out is in flight AND the loaded list is
+      // still cached — the manual-pending branch's own state (no cache drop
+      // happened on this path).
+      expect(isForceLoggingOut(), 'premise: the forced sign-out is in flight').toBe(true)
+      expect(queryClient.getQueryData(ACTIVE_KEY), 'premise: the loaded list is still cached').toEqual([WORKSPACE])
+
+      // Flush any incidental render so the failure window below measures
+      // only failed-refresh renders.
+      await act(async () => {})
+      const firstRefreshCommit = commits.length
+
+      responseMode = 'failure'
+      await act(async () => { await queryClient.refetchQueries({ queryKey: ACTIVE_KEY }) })
+      // The observer's listener flush is timer-scheduled (notifyManager); wait
+      // until a render that reflects the failed refresh actually reached the
+      // component, or the screen assertions below read the pre-refetch screen.
+      await waitFor(() => expect(commits.length, 'the failed refresh must reach the component').toBeGreaterThan(firstRefreshCommit))
+
+      // Premise: the refresh really ran and really failed while the loaded
+      // list stayed cached.
+      expect(queryClient.getQueryState(ACTIVE_KEY)).toMatchObject({ status: 'error', fetchStatus: 'idle' })
+      expect(queryClient.getQueryData(ACTIVE_KEY)).toEqual([WORKSPACE])
+      expect(requests).toEqual([
+        { method: 'GET', path: ACTIVE_PATH },
+        { method: 'GET', path: ACTIVE_PATH },
+      ])
+
+      // FR-097 plus the loaded-list ruling of 21 Dec: the shell keeps its
+      // exact DOM nodes — no loading shell replaces it and the full-screen
+      // first-load error does not appear either.
+      expect(screen.getByTestId('workspace-top-bar')).toBe(header)
+      expect(screen.getByTestId('workspace-skeleton-content')).toBe(content)
+      expectNoFullScreenError()
+      expect(document.querySelectorAll('.animate-pulse.h-11.w-20'),
+        'no loading shell over the loaded workspace').toHaveLength(0)
+      const refreshCommits = commits.slice(firstRefreshCommit)
+      expect(refreshCommits.length, 'observe the failed-refresh renders rather than an empty history').toBeGreaterThan(0)
+      expect(refreshCommits.every((commit) => commit.header === header && commit.content === content && commit.skeletonPlaceholders === 0),
+        'every failed-refresh render must retain the loaded shell with no loading shell').toBe(true)
+    } finally {
+      finishManualSignOut(null)
+      // The manual branch resets the redirect flag on a real 2 s timer; wait
+      // it out (bounded) so no later render or the afterEach control sees a
+      // stale forced sign-out.
       const deadline = Date.now() + 5000
       while (isForceLoggingOut() && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 250))
