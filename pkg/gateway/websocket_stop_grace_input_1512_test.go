@@ -140,8 +140,19 @@ func stopGrace1512GatewaySetup(t *testing.T) (*WSHandler, *wsConn, string, *stop
 // yet ended.
 func stopGrace1512GatewayStop(t *testing.T, handler *WSHandler, wc *wsConn, sessionID string) {
 	t.Helper()
-	_, _, _, _, err := handler.requestScopedStop(wc, sessionID, false)
+	_, cascaded, outcome, _, err := handler.requestScopedStop(wc, sessionID, false)
 	require.NoError(t, err, "SETUP: the person's Stop through the web surface errored")
+	// Issue #1512: the winding-down window this helper waits for only exists
+	// after a CLAIMED cancel that durably stamped the session's lifecycle.
+	// outcome.Fired is false exactly when no live, unclaimed turn existed
+	// for the session at all, and cascaded false means no durable lifecycle
+	// cascade ran — in either state the fence below would never stamp and
+	// the scenario would be meaningless, so the helper refuses to set it up
+	// on those terms.
+	require.True(t, outcome.Fired,
+		"issue #1512: the person's Stop must claim the live turn; the cancel outcome says nothing was claimed, so the winding-down window cannot exist")
+	require.True(t, cascaded,
+		"issue #1512: the Stop must run the durable lifecycle cascade that stamps the fence the winding-down window is observed through")
 	require.Eventually(t, func() bool {
 		rec, loadErr := handler.agentLoop.GetSessionLifecycleStore().Load(sessionID)
 		return loadErr == nil && rec != nil && rec.Stop != nil &&
