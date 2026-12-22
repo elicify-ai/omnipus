@@ -1051,32 +1051,58 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	assert.Equal(t, d4Mask, executor[d4FreeTextKey(t)], "R-02: the exact mask marker at the exact path with no outer filter")
 	assert.Equal(t, d4Mask, executor["effective_preset_args"], "R-17: the exact mask marker at the exact path with no outer filter")
 
-	// Registered update counterpart: the same field-level path must mask a
-	// NEWLY submitted plant that was registered as sensitive before the call.
-	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a03"})
+	// Registered update counterpart (round 6, checker place 1): the same
+	// field-level path must mask a NEWLY submitted plant in EVERY applicable
+	// executor input class of update_agent, not the environment form alone.
+	// The update vocabulary (agent_executor_settings.go executorUpdateArgNames)
+	// carries exactly two plant-bearing executor inputs: env_overrides (the
+	// R-03 env form) and cli_args (the R-03 operator-text form). cli_path,
+	// kind and cli are not update arguments at all (the unknown-argument
+	// check refuses them by name), env_overrides_remove carries names only,
+	// and the Settings-owned text (R-17) is not an update input — so both
+	// applicable classes ride this one valid update. Each plant is registered
+	// as a sensitive value BEFORE the call (RegisterSensitiveValues is
+	// replace-not-append, so the one call publishes the exact set in force).
+	d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a03", logOperatorCanary})
 	s := agentstore.New(d.Home)
 	state, err := s.ReadState("worker1")
 	require.NoError(t, err)
 	upd := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 		map[string]any{"id": "worker1", "revision": state.Revision,
-			"env_overrides": map[string]any{"B": "PLANT-EXEC-a03"}})
+			"env_overrides":  map[string]any{"B": "PLANT-EXEC-a03"},
+			d4FreeTextKey(t): logOperatorCanary})
 	require.False(t, upd.IsError, "%s", upd.ForLLM)
 	st, err := s.ReadState("worker1")
 	require.NoError(t, err)
 	assert.Equal(t, "PLANT-EXEC-a03", st.Agent.Subagents.Executor.EnvOverrides["B"],
-		"the registered plant was persisted (masked only in output)")
+		"the registered env plant was persisted (masked only in output)")
+	assert.Equal(t, logOperatorCanary, st.Agent.Subagents.Executor.CLIArgs,
+		"the registered operator-text plant was persisted as typed (masked only in output)")
 	var updMap map[string]any
 	require.NoError(t, json.Unmarshal([]byte(upd.ForLLM), &updMap), "the update reply is JSON")
 	for _, str := range redactScanJSON(t, updMap) {
-		assert.NotContains(t, str, "PLANT-EXEC-a03", "FR-010 update: the registered plant is masked in the reply (recursive scan)")
+		for _, plant := range []string{"PLANT-EXEC-a03", logOperatorCanary} {
+			assert.NotContains(t, str, plant, "FR-010 update: the registered plant %s is masked in the reply (recursive scan, both executor input classes)", plant)
+		}
 	}
 	updExec, ok := updMap["executor"].(map[string]any)
-	require.True(t, ok, "update: the executor outcome block is present")
+	require.True(t, ok, "update: the executor outcome block is present because executor fields changed")
 	envOut, ok := updExec["env"].(map[string]any)
 	require.True(t, ok, "update: the env outcome is present")
 	added, ok := envOut["added"].([]any)
 	require.True(t, ok, "update: the added-names list is present")
-	assert.Contains(t, added, "B", "control: the env NAME may appear in the outcome list (the value may not)")
+	assert.Contains(t, added, "B", "env-class control: the env NAME may appear in the outcome list (the value may not)")
+	// cli_args-class same-result control: the outcome block carries the two
+	// keys the contract requires on it (AgentExecutorSettingsResult cli_args:
+	// required [argv, dropped_at_run]). The submitted VALUE itself is governed
+	// by the recursive scan above — never asserted present, never read off
+	// the tokeniser.
+	argsOut, ok := updExec["cli_args"].(map[string]any)
+	require.True(t, ok, "cli_args-class control: the cli_args outcome block is present because cli_args changed")
+	_, hasArgv := argsOut["argv"]
+	assert.True(t, hasArgv, "cli_args-class control: the contract-required argv key is present")
+	_, hasDropped := argsOut["dropped_at_run"]
+	assert.True(t, hasDropped, "cli_args-class control: the contract-required dropped_at_run key is present")
 
 	// Registered CREATE counterpart (BDD-26: create runs under both filter
 	// modes too, on the full D-4 carrier): both R-03 plants — the env form
