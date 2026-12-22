@@ -160,8 +160,10 @@ func TestStopGraceGatewaySend_DiscardedNotRun_1512(t *testing.T) {
 
 	// The person's send, INSIDE the winding-down window, through the real
 	// web intake (handler → bus → the real pump) — the surface the committed
-	// agent-loop row replaces with a direct call into the loop.
-	handler.handleChatMessageWithClientID(context.Background(), stopGrace1512ChatID, "",
+	// agent-loop row replaces with a direct call into the loop. The frame
+	// names the existing chat's session id, exactly what the web client
+	// sends for a chat that already exists.
+	handler.handleChatMessageWithClientID(context.Background(), stopGrace1512ChatID, sessionID,
 		"you must never run; the stop has not landed yet", "mia", nil, "", "",
 		"client-1512-grace", nil, wc)
 
@@ -228,7 +230,7 @@ func TestStopGraceGatewaySend_LiveDiscardNotice_1512(t *testing.T) {
 	handler, wc, sessionID, park := stopGrace1512GatewaySetup(t)
 	stopGrace1512GatewayStop(t, handler, wc, sessionID)
 
-	handler.handleChatMessageWithClientID(context.Background(), stopGrace1512ChatID, "",
+	handler.handleChatMessageWithClientID(context.Background(), stopGrace1512ChatID, sessionID,
 		"tell my tab I was dropped", "mia", nil, "", "", "client-1512-notice", nil, wc)
 
 	// THE ORACLE: a message_status frame (state "discarded", reason
