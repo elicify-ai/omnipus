@@ -1063,6 +1063,18 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// update writer; their cells ride the get, create and log builders and
 	// the permissions write.
 	t.Run("native holder update reply", func(t *testing.T) {
+		// Round 7 (checker r6, fixture independence): when this cell is
+		// selected alone, the holder-create cell has not run and cstH2 was nil
+		// — the old code dereferenced it and panicked before the subject call.
+		// The cell now establishes the same valid native fixture itself (the
+		// same create, the same persisted-state witnesses and the same real
+		// program association through set_agent_permissions) instead of
+		// depending on the create cell's run. In a full-parent run the create
+		// cell has already established this fixture and the branch does not
+		// run; no predicate is skipped, weakened or reordered.
+		if creHID == "" || cstH2 == nil {
+			creHID, cstH2 = establishNativeHolderFixture(t, d, s, "r46 update fixture worker", "r46 update fixture worker soul")
+		}
 		updNat := systools.NewAgentUpdateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 			map[string]any{"id": creHID, "revision": cstH2.Revision,
 				"fallback_models": []any{
@@ -1467,6 +1479,17 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// name), so they have no update writer; their cells ride the get, create
 	// and log builders and the permissions write.
 	t.Run("registered update native holders R-07", func(t *testing.T) {
+		// Round 7 (checker r6, fixture independence): the same correction as
+		// the never-registered update cell above — an alone-selected cell
+		// established nothing and dereferencing cstH47p panicked before the
+		// subject call. The cell now establishes the same valid native fixture
+		// itself (the same create, the same persisted-state witnesses and the
+		// same real program association) when the holder-create cell has not
+		// run in this parent run; in a full-parent run the branch does not
+		// run, and no predicate is skipped, weakened or reordered.
+		if creH47ID == "" || cstH47p == nil {
+			creH47ID, cstH47p = establishNativeHolderFixture(t, d4, s4, "r47 update fixture worker", "r47 update fixture worker soul")
+		}
 		upd47 := systools.NewAgentUpdateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
 			map[string]any{"id": creH47ID, "revision": cstH47p.Revision,
 				"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}},
@@ -1823,4 +1846,62 @@ func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
 	assert.Equal(t, "PLANT-SUBM-a21", subModel["primary"], "R-21: the nested subagents.model primary at its exact path")
 	assert.Equal(t, "subprov", subModel["provider"], "R-22 control: the provider id is returned")
 	assert.Equal(t, []any{"PLANT-SUBF-a23"}, subModel["fallbacks"], "R-23: the nested fallbacks leaf at its exact path")
+}
+
+// establishNativeHolderFixture creates the native holder record the
+// model-change update cells judge when no holder-create cell has established
+// it in the same parent run (round 7, checker r6: an alone-selected update
+// cell used to dereference another cell's handle and panic before its
+// subject call). Same create the holder-create cells run — the provider pin,
+// both accepted provider-class fallback rows (the create contract caps
+// fallback_models at two), the installed skill and the MCP binding — the
+// same persisted-state witnesses, and the same real program association
+// through set_agent_permissions (create_agent has no programs argument,
+// FR-024), so the update is judged for a record that really carries the
+// program. Returns the record id and the post-attach state whose revision
+// the update submits. Nothing here judges a create receipt: the receipt
+// controls stay in the holder-create cells.
+func establishNativeHolderFixture(t *testing.T, d *systools.Deps, s *agentstore.Store, name, soul string) (string, *agentstore.State) {
+	t.Helper()
+	// The skills/mcp_servers assignment validation needs the deps inventory
+	// snapshot, exactly as in the holder-create cells (the fixture's own
+	// facts: the installed skill and the configured server with its bound
+	// tool).
+	d.AgentConfigInventory = testInventory([]string{"alpha-skill"}, map[string][]string{"srv-46": {"srv46-tool"}})
+	cre := systools.NewAgentCreateTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"name": name, "description": "created", "soul": soul,
+			"agent_type": "Subagent", "model": "m1", "provider": "prov-46a",
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46d", "model": "m9"},
+			},
+			"skills":      []any{"alpha-skill"},
+			"mcp_servers": []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}})
+	require.False(t, cre.IsError, "%s", cre.ForLLM)
+	var creMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(cre.ForLLM), &creMap), "fixture: the create result is JSON")
+	creID, _ := creMap["id"].(string)
+	require.NotEmpty(t, creID, "fixture: the created record's id control is present")
+	// The persisted-state witnesses the holder-create cells run, so an
+	// alone-selected update cell proves its own fixture is real before its
+	// subject call (R4: persisted state first).
+	cst, err := s.ReadState(creID)
+	require.NoError(t, err)
+	assert.Equal(t, "m1", cst.Agent.Model.Primary, "fixture: the created record carries the pinned model")
+	assert.Equal(t, "prov-46a", cst.Agent.Model.Provider, "fixture: the created record carries the R-05 provider pin")
+	require.Len(t, cst.Agent.FallbackModels, 2, "fixture: both accepted fallback rows attached (the create contract caps the chain at two)")
+	assert.Equal(t, "prov-46d", cst.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
+	assert.Equal(t, []string{"alpha-skill"}, cst.Agent.Skills, "fixture: the skill is attached")
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cst.Agent.SkillGrants),
+		"fixture: the grant bound at persist with the installed generation (R-12 attached)")
+	require.Len(t, cst.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding is attached")
+	assert.Equal(t, "srv-46", cst.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
+	perm := systools.NewAgentPermissionsTool(d).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creID, "revision": cst.Revision, "programs": []any{"prog-46"}})
+	require.False(t, perm.IsError, "%s", perm.ForLLM)
+	cstPost, err := s.ReadState(creID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prog-46"}, []string(cstPost.Agent.Programs),
+		"fixture: the program is attached through the real permissions write (R-11 attached)")
+	return creID, cstPost
 }
