@@ -21,7 +21,7 @@ type AuthenticatedRouteContext = {
 
 /** Shared sign-in/onboarding gate for every authenticated chrome layout. */
 export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteContext): Promise<void> {
-  // FR-105 (CA rulings 22 Dec 18:10Z, 19:20Z): taken before the check starts,
+  // FR-105 (#1096, signed-in-browsers-spec.md): taken before the check starts,
   // so a check that began before a manual Sign out's answer never ends the
   // manual state.
   const ticket = manualSignOutTicket()

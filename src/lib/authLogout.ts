@@ -128,7 +128,7 @@ function parseCounts(raw: string | null): UnsentCounts | null {
   }
 }
 
-// FR-105 (CA rulings 22 Dec 2026 18:10Z and 19:17Z): from the account menu's
+// FR-105 (#1096, signed-in-browsers-spec.md): from the account menu's
 // Sign out until this page reloads (every sign-in reloads it) or the person
 // is back in the app, a 1008 close or a 401 on this browser does not start
 // forceLogout's own notice or redirect; the manual result decides the notice
