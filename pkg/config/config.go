@@ -1528,7 +1528,7 @@ type UserConfig struct {
 	// one-element set during verification.
 	TokenHash BcryptHash `json:"token_hash,omitempty"`
 	// Tokens is the active bearer-token SET (SEC-1). Since issue #2229 sign-in
-	// adds no entry; existing entries keep working, logout removes a single
+	// adds no entry and removes this user's entries; logout removes a single
 	// entry and password reset clears all.
 	Tokens           []TokenEntry `json:"tokens,omitempty"`
 	SessionTokenHash BcryptHash   `json:"session_token_hash,omitempty"` // bcrypt hash of session cookie token

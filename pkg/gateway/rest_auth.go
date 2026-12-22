@@ -849,11 +849,14 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
 				return ErrInvalidCredentials
 			}
-			// Issue #2229: the bearer-token set ("tokens") is left as it is —
-			// login adds no row and removes none, so rows stored before this
-			// change keep working. The session-cookie token is single-slot
-			// (one browser session cookie per login is the existing
-			// contract); overwrite as before.
+			// Issue #2229: sign-in adds no bearer token and removes this
+			// user's bearer-token set ("tokens"), the rows earlier versions
+			// created at sign-in, in this same config write as the new
+			// session. The legacy "token_hash" is left alone. A wrong
+			// password returned above, so it changes nothing. The
+			// session-cookie token is single-slot (one browser session
+			// cookie per login is the existing contract); overwrite as before.
+			delete(userMap, "tokens")
 			userMap["session_token_hash"] = string(sessionHash)
 			// ADR-094 FR-015: the issue time next to the hash, so the
 			// planted-cookie guard can re-send this cookie with its
