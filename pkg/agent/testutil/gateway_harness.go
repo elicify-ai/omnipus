@@ -25,6 +25,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
 // testMasterKey is the fixed AES key used by all test harnesses.
@@ -454,6 +455,27 @@ func StartTestGateway(t *testing.T, opts ...Option) *TestGateway {
 	sg := &startTestGateway{t: t, opts: opts}
 
 	sg.t.Helper()
+
+	// Issue #2236: the real boot writes the process-wide sandbox turn-policy
+	// base (pkg/gateway/sandbox_apply.go registers the operator's input when a
+	// boot enforces and unregisters it on the permissive and degraded paths;
+	// an off boot returns before touching it), and nothing restores it when
+	// the test gateway stops. Save what was registered before the boot and
+	// put it back when the test ends, so a test running after this one sees
+	// the base it would have seen running alone. Registered FIRST, so LIFO
+	// runs it LAST — after Close's gateway shutdown and after the stderr
+	// restore below: the base goes back only once the gateway has fully
+	// stopped and the process is otherwise back as the test found it.
+	if prevBase, prevOK := sandbox.RegisteredTurnPolicyBase(); prevOK {
+		prev := prevBase
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(&prev)
+		})
+	} else {
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(nil)
+		})
+	}
 
 	// logger.InitPanic dup2s fd 2 onto the panic log for the rest of the
 	// process. The cleanup RunContext defers does not put it back, so every
