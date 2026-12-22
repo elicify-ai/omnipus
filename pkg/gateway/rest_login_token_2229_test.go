@@ -437,21 +437,30 @@ func TestSignIn2229_StoresNoNewTokenRow(t *testing.T) {
 	t.Run("login stores no new token row", func(t *testing.T) {
 		gw := testutil.StartTestGateway(t, testutil.WithAllowEmpty())
 		onboardAdmin2229(t, gw)
-		before, found := readTokenRows2229(t, gw, "admin")
-		require.True(t, found, "positive control: the admin row must exist after onboarding")
+		// Plant one old-style token row (the leftover state of an install
+		// that predates issue #2229, same mechanism as the old-row guard
+		// below). The fix makes onboarding store no row — that is the
+		// onboarding subtest's own point — so this subtest's precondition and
+		// positive control must anchor on a planted row, not an onboarding-era
+		// one. The control therefore requires the planted hash itself to be
+		// readable, not a specific set size: on the pre-change code the old
+		// onboarding row is still there next to the planted one, and only the
+		// planted hash being readable rules out an empty read passing as
+		// "no new row".
+		_, plantedHash := legacyRawToken2229(t)
+		appendLegacyRow2229(t, gw, "admin", plantedHash)
 		beforeHashes := tokenRowHashes2229(t, gw, "admin")
 		require.NotEmpty(t, beforeHashes,
-			"positive control: the admin must carry the onboarding-era token row before login")
+			"positive control: the token set must be readable and non-empty before login")
+		require.Contains(t, beforeHashes, plantedHash,
+			"positive control: the planted row's exact hash must be readable before login — "+
+				"an empty read must not pass as 'no new row'")
 
 		loginAdmin2229(t, gw)
 
-		after, found := readTokenRows2229(t, gw, "admin")
-		require.True(t, found, "positive control: the admin row must still exist after login")
-		require.Equal(t, before, after,
-			"issue #2229: login must not store a new token row (before %d, after %d)", before, after)
 		afterHashes := tokenRowHashes2229(t, gw, "admin")
 		require.Equal(t, beforeHashes, afterHashes,
-			"issue #2229: login must not change the token-row set — full hash identity "+
+			"issue #2229: login must not change the token-row set — full sorted hash identity "+
 				"(before %v, after %v)", beforeHashes, afterHashes)
 	})
 
