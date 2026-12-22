@@ -31,6 +31,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -110,13 +111,21 @@ func Test2236GatewayBootRestoresTurnPolicyBase(t *testing.T) {
 // TestApplySandbox_SecretSetLog_Linux_Enforce_Protected,
 // TestApplySandbox_SecretSetLog_Linux_Permissive_UNPROTECTED,
 // TestApplySandbox_SecretSetLog_ModelIncludedInBothVariants), it asserts the
-// process-wide base is back at the zero state once they ended — each of them
-// saves what was registered before its call and restores it at cleanup.
+// process-wide sandbox state is back at the zero state once they ended — each
+// of them restores what it changed at cleanup. Two pieces of state are
+// checked: the turn-policy base (an enforcing call registers; permissive and
+// degraded paths unregister) and the component startup-grants record (CA
+// 15:17Z: the enforce + confined path stores one for the whole process,
+// pkg/gateway/sandbox_apply.go:835-837 and :519-524; nothing but an explicit
+// SetStartupGrants(nil) clears it).
 // This file sorts after both leaker files, so declaration order runs this
 // test last; the proof job records the actual order with -v.
 func Test2236BaseZeroAfterLeakers2236(t *testing.T) {
 	if sandbox.TurnPolicyBaseInstalled() {
 		base, _ := sandbox.RegisteredTurnPolicyBase()
 		t.Errorf("#2236: the process-wide turn-policy base is installed after the four applySandbox boot tests ran; want the zero state (nothing registered). residue=%+v", base)
+	}
+	if component.StartupGrantsActive() {
+		t.Errorf("#2236: component startup grants are still active after the four applySandbox boot tests ran; want inactive (no record stored) — the enforce + confined path leaves its record for the whole process and a later Office/PDF preview test would be refused")
 	}
 }

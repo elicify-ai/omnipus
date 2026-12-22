@@ -33,6 +33,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -153,6 +154,21 @@ func TestApplySandbox_SecretSetLog_Linux_Enforce_Protected(t *testing.T) {
 		}
 	})
 
+	// Issue #2236 (CA 15:17Z): the enforce call below also stores a
+	// process-wide startup-grants record — this test's config omits the
+	// filesystem model, which resolves to confined (pkg/gateway/
+	// sandbox_apply.go:343), so componentStartupGrants returns ok and
+	// sandbox_apply.go:835-837 stores the record built at :519-524 — and it
+	// stays for the whole process (pkg/preview/component/startup_grants.go:167).
+	// No reader for the previous record exists, so: refuse to run when one is
+	// already active, clear at cleanup otherwise.
+	if component.StartupGrantsActive() {
+		t.Fatalf("#2236: component startup grants are already active before this test runs — a previous test left its startup-grants record in this process and no reader exists to save it; refusing to run on top (issue #2236)")
+	}
+	t.Cleanup(func() {
+		component.SetStartupGrants(nil)
+	})
+
 	cfg := &config.Config{}
 	cfg.Sandbox.Mode = "enforce"
 
@@ -242,6 +258,20 @@ func TestApplySandbox_SecretSetLog_ModelIncludedInBothVariants(t *testing.T) {
 		} else {
 			sandbox.RegisterTurnPolicyBase(nil)
 		}
+	})
+
+	// Issue #2236 (CA 15:17Z): the protected subtest below (enforce + confined)
+	// also stores a process-wide startup-grants record —
+	// pkg/gateway/sandbox_apply.go:835-837, record built at :519-524 — and it
+	// stays for the whole process (pkg/preview/component/startup_grants.go:167),
+	// so a later Office/PDF preview test would be refused. No reader for the
+	// previous record exists, so: refuse to run when one is already active,
+	// clear at cleanup otherwise. This parent cleanup runs after both subtests.
+	if component.StartupGrantsActive() {
+		t.Fatalf("#2236: component startup grants are already active before this test runs — a previous test left its startup-grants record in this process and no reader exists to save it; refusing to run on top (issue #2236)")
+	}
+	t.Cleanup(func() {
+		component.SetStartupGrants(nil)
 	})
 
 	t.Run("UNPROTECTED via fallback backend", func(t *testing.T) {

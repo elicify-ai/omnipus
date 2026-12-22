@@ -25,6 +25,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -476,6 +477,23 @@ func StartTestGateway(t *testing.T, opts ...Option) *TestGateway {
 			sandbox.RegisterTurnPolicyBase(nil)
 		})
 	}
+
+	// Issue #2236 (CA 15:17Z): an enforcing boot ALSO stores a process-wide
+	// startup-grants record — pkg/gateway/sandbox_apply.go:835-837 stores
+	// as.startupGrantRecord (built at :519-524 under the confined model) right
+	// after the turn-policy base above — and it stays for the whole process
+	// (pkg/preview/component/startup_grants.go:167): a later Office/PDF
+	// preview test in the same process would be refused. No reader for the
+	// previous record exists, so the only safe restore is back to nil: refuse
+	// to run when a record is already active (a previous test leaked), and
+	// clear at cleanup otherwise. Callers that boot with enforce exercise this
+	// path; off and permissive boots never store a record.
+	if component.StartupGrantsActive() {
+		sg.t.Fatalf("#2236: component startup grants are already active before StartTestGateway — a previous test left its startup-grants record in this process and no reader exists to save it; refusing to boot on top (issue #2236)")
+	}
+	sg.t.Cleanup(func() {
+		component.SetStartupGrants(nil)
+	})
 
 	// logger.InitPanic dup2s fd 2 onto the panic log for the rest of the
 	// process. The cleanup RunContext defers does not put it back, so every
