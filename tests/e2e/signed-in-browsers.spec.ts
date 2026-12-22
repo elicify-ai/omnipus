@@ -45,12 +45,18 @@ import { completeLoginForm, loginAs } from './fixtures/login'
 import { freshChat } from './fixtures/session-setup'
 import { GatewayProcess } from './fixtures/gateway-process'
 import { E2E_MODEL } from './fixtures/e2e-model'
-import { startTerminalOutcomeProvider } from './fixtures/terminal-outcome-provider'
+import { startTerminalOutcomeProvider, TERMINAL_NARRATION } from './fixtures/terminal-outcome-provider'
 
 // retries: 0 lives in the SPEC FILE so every runner of it — CI shards
 // included, which never load the diag job's config — gets it; a
 // flake-classified re-run must never turn a real red into a green.
-test.describe.configure({ mode: 'serial', retries: 0 })
+// #1096: serial mode dropped — a red in one row must not skip the rest
+// (the rows are independent: each builds its own gateway, provider, users,
+// teardown). Rows still run one at a time in declaration order (config:
+// workers:1, fullyParallel:false). retries stays 0 here AND in the diag
+// config — the CI default is 3, and a flake-classified re-run must never
+// turn a real red into a green.
+test.describe.configure({ retries: 0 })
 
 // Every row drives its own gateway, so no context may inherit a shared
 // storageState (the config's default storageState names the shared session
@@ -74,9 +80,12 @@ const OTHERS_PATH = '/api/v1/auth/browser-sessions/sign-out-others'
  * config.json BEFORE the gateway starts; with an admin row present the
  * fixture's onboarding POST is refused with 409 and tolerated by the fixture
  * (gateway-process.ts onboardAndLogin), and login works against the seeded
- * password_hash. */
-async function startRowGateway(opts: { seedUsers?: GatewaySeedUser[] } = {}) {
-  const mock = await startTerminalOutcomeProvider()
+ * password_hash. finalAnswer (G-22 only, #1096) lets the stand-in answer
+ * its SECOND model call — the one after the released tool round — with a
+ * plain final text; the default still refuses that call, unchanged for every
+ * other row. */
+async function startRowGateway(opts: { seedUsers?: GatewaySeedUser[]; finalAnswer?: string } = {}) {
+  const mock = await startTerminalOutcomeProvider(opts.finalAnswer ? { finalAnswer: opts.finalAnswer } : undefined)
   const gw = await GatewayProcess.start({
     apiBase: mock.url,
     model: E2E_MODEL,
@@ -259,20 +268,40 @@ async function cookieValueOf(context: BrowserContext): Promise<string> {
 
 /** The socket observable (CA 15:20Z ruling, G-22): wraps window.WebSocket in
  * every page of this context so each socket the app opens is recorded into
- * window.__wsEvents (id, url, openedAt, closedAt, code) — page-side, so the
- * measurement sees what the app really opened. Must be installed BEFORE the
- * context's first page is created. Used to MEASURE that the chat WebSocket
+ * window.__wsEvents (id, url, openedAt, closedAt, code, errorAt) — page-side,
+ * so the measurement sees what the app really opened. Must be installed BEFORE
+ * the context's first page is created. Used to MEASURE that the chat WebSocket
  * closes within the spec's 15-second window after the End click — a fact no
  * screen assertion can see (the DIAG runs already proved this wrapper sees
- * the app's /api/v1/chat/ws handshakes). The close CODE is recorded but NOT
- * asserted: the spec's FR-097 window is about the close happening in time,
- * and a forced close may arrive as 1006 on a broken connection. */
+ * the app's /api/v1/chat/ws handshakes).
+ *
+ * CORRECTION (an early M-G22 mutant trace, 17:37Z run): an earlier version of this
+ * comment said the close code is "recorded but NOT asserted". That left a
+ * mutation hole: B's client discovers an ended sign-in itself (the live-browser
+ * panel's REST poll hits 401 → forceLogout → navigation closes the sockets
+ * client-side, close code 1006) within the 15 s window, so a bare close-event
+ * poll passes even when the server NEVER sends its terminal request — the
+ * an M-G22 mutant (closeSockets returns early) survived to a later
+ * assert exactly this way. contracts/asyncapi.yaml pins the server side for a
+ * connection that still carries data: "the server closes the socket within
+ * 15 s, sending the error frame and 1008" (info.description; the browser
+ * channel description repeats it) — so the row now asserts the error frame
+ * AND close code 1008 on both families, which only the server's terminal
+ * request produces. The 1006 carve-out in the contract ("a broken connection
+ * may only drop") does not apply: the preconditions assert both sockets were
+ * OPEN at the dialog. */
 interface WsEvent {
   id: number
   url: string
   openedAt: number | null
   closedAt: number | null
   code: number | null
+  errorAt: number | null
+  errorText: string | null
+  /** When the page itself called socket.close() — null if it never did. */
+  closeCalledAt: number | null
+  /** The code argument the page passed to close(); null when none was passed. */
+  closeCalledCode: number | null
 }
 
 async function recordWebSockets(context: BrowserContext): Promise<void> {
@@ -292,6 +321,10 @@ async function recordWebSockets(context: BrowserContext): Promise<void> {
           openedAt: null,
           closedAt: null,
           code: null,
+          errorAt: null,
+          errorText: null,
+          closeCalledAt: null,
+          closeCalledCode: null,
         }
         w.__wsEvents!.push(rec)
         if (protocols === undefined) super(url)
@@ -299,10 +332,46 @@ async function recordWebSockets(context: BrowserContext): Promise<void> {
         this.addEventListener('open', () => {
           rec.openedAt = Date.now()
         })
+        this.addEventListener('message', (ev) => {
+          if (rec.errorAt !== null) return
+          try {
+            // The contract's frames are JSON with a "type" discriminator
+            // (asyncapi info.description); the sign-in-ended teardown sends
+            // the ErrorFrame before the 1008 close (writeSignInEnded's wire
+            // shape, pinned by asyncapi). Record the FIRST error frame's
+            // arrival time per socket. #1096: the TEXT is recorded too —
+            // a reconnect of the ended sign-in is also refused with an error
+            // frame + 1008, so the held-socket assert checks the text, not
+            // just the arrival of an error frame.
+            const frame = JSON.parse(String((ev as MessageEvent).data)) as { type?: string; message?: string }
+            if (frame.type === 'error') {
+              rec.errorAt = Date.now()
+              rec.errorText = typeof frame.message === 'string' ? frame.message : null
+            }
+          } catch {
+            // non-JSON frame: not an ErrorFrame
+          }
+        })
         this.addEventListener('close', (ev) => {
           rec.closedAt = Date.now()
           rec.code = (ev as CloseEvent).code
         })
+        // #1096: wrap the instance close() — a close event with NO
+        // close() call on the page is the SERVER's terminal request (or a
+        // dropped connection); a close() call recorded just before the close
+        // event is the page closing its own socket. On a red this separates
+        // page-first from server-first.
+        const realClose = this.close.bind(this)
+        ;(this as unknown as { close: (code?: number, reason?: string) => void }).close = (
+          code?: number,
+          reason?: string,
+        ) => {
+          if (rec.closeCalledAt === null) {
+            rec.closeCalledAt = Date.now()
+            rec.closeCalledCode = typeof code === 'number' ? code : null
+          }
+          realClose(code, reason)
+        }
       }
     }
     w.WebSocket = Wrapped as unknown as typeof WebSocket
@@ -311,12 +380,55 @@ async function recordWebSockets(context: BrowserContext): Promise<void> {
 
 /** The chat-socket records of a page (url-filtered snapshots of __wsEvents). */
 function chatWsEvents(page: Page, urlPart: string) {
-  return page.evaluate((u): Array<{ id: number; openedAt: number | null; closedAt: number | null }> => {
-    const evts = (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []
-    return evts
-      .filter((e) => e.url.includes(u))
-      .map((e) => ({ id: e.id, openedAt: e.openedAt, closedAt: e.closedAt }))
-  }, urlPart)
+  return page.evaluate(
+    (
+      u,
+    ): Array<{
+      id: number
+      openedAt: number | null
+      closedAt: number | null
+      code: number | null
+      errorAt: number | null
+      errorText: string | null
+      closeCalledAt: number | null
+      closeCalledCode: number | null
+    }> => {
+      const evts = (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []
+      return evts
+        .filter((e) => e.url.includes(u))
+        .map((e) => ({
+          id: e.id,
+          openedAt: e.openedAt,
+          closedAt: e.closedAt,
+          code: e.code,
+          errorAt: e.errorAt,
+          errorText: e.errorText,
+          closeCalledAt: e.closeCalledAt,
+          closeCalledCode: e.closeCalledCode,
+        }))
+    },
+    urlPart,
+  )
+}
+
+/** #1096: for each URL part, WAIT until one of the page's sockets on it
+ * is open (the is-open control precedes the snapshot — a measurement of a
+ * socket that was never open proves nothing), then return that part's
+ * currently-open socket records. */
+async function socketsOpenIn(page: Page, parts: string[]): Promise<Record<string, Array<{ id: number }>>> {
+  const out: Record<string, Array<{ id: number }>> = {}
+  for (const part of parts) {
+    await page.waitForFunction(
+      (u) =>
+        ((window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []).some(
+          (e) => e.url.includes(u) && e.openedAt !== null && e.closedAt === null,
+        ),
+      part,
+      { timeout: 30_000 },
+    )
+    out[part] = (await chatWsEvents(page, part)).filter((e) => e.openedAt !== null && e.closedAt === null)
+  }
+  return out
 }
 
 /** The sidebar is an overlay that starts closed; the account menu (Sign out,
@@ -372,10 +484,23 @@ test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () =
       // US-7 AS1: both browsers are signed in at once (the list holds both,
       // exactly one current).
       const listA = await pageA.request.get(LIST_PATH, { timeout: 30_000 })
-      expect(listA.status()).toBe(200)
-      const listBody = (await listA.json()) as { sessions: Array<{ id: string; current: boolean }>; max_sessions: number }
+      expect(listA.status(), 'the list read answers 200 for the still-signed-in first browser (a new sign-in must not end it)').toBe(200)
+      const listBody = (await listA.json()) as { sessions: Array<{ id: string; current: boolean; device_kind: string }>; max_sessions: number }
       expect(listBody.max_sessions).toBe(10)
       expect(listBody.sessions.filter((s) => s.current)).toHaveLength(1)
+      // #1096: exactly two sign-ins in the list — the whole set of
+      // BROWSER sign-ins is pinned, not just the current marker (a leaked
+      // third browser session would pass both asserts above). The gateway's
+      // own setup authenticates twice over the API before this row signs in
+      // (the onboarding completion issues FR-011's session cookie —
+      // rest_onboarding.go issueSessionCookieFn — and the fixture's
+      // onboardAndLogin posts /api/v1/auth/login once), and those two rows
+      // appear as device_kind 'unknown' / label 'Unknown browser': this
+      // environment's setup, not the row's browsers. The pin therefore
+      // counts the rows that are actual browser sign-ins — device_kind
+      // 'unknown' is the API-login shape; both browsers here are 'desktop'.
+      const browserRows = listBody.sessions.filter((s) => s.device_kind !== 'unknown')
+      expect(browserRows, 'US-7 AS1: exactly the two browser sign-ins are listed').toHaveLength(2)
 
       // Sign out on A through the account menu (US-7 AS3 path).
       await openAccountMenu(pageA)
@@ -497,9 +622,16 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
 
 // ── G-22 ─────────────────────────────────────────────────────────────────────
 
+// #1096 running-turn ruling: the stand-in's final answer, streamed on its
+// SECOND model call — the one the gateway makes after the held tool round is
+// released. Plain prose, no tool calls: the turn must FINISH, and this text
+// in the same chat after B returns is the proof it finished (ADR-082 — only
+// an explicit Stop ends a turn).
+const G22_FINAL_ANSWER = 'The acceptance probe finished after the forced sign-out.'
+
 test.describe('G-22 — ending a live browser: sockets, notice, return place', () => {
   test('ending B from A closes its socket ≤15 s, lands it on sign-in with the notice, and keeps the chat', async ({ browser }) => {
-    const { mock, gw } = await startRowGateway()
+    const { mock, gw } = await startRowGateway({ finalAnswer: G22_FINAL_ANSWER })
     try {
       const ctxA = await browser.newContext({ baseURL: gw.baseURL })
       const ctxB = await browser.newContext({ baseURL: gw.baseURL })
@@ -509,6 +641,11 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       await recordWebSockets(ctxB)
       const pageA = await ctxA.newPage()
       const pageB = await ctxB.newPage()
+      // #1096: the G22-FAULT2-DIAG test-side forwarder is OUT — it
+      // waited for a line the finished product never writes (dead code), and
+      // fault 2 is closed (#1096: an earlier e2e trace shows A's stray
+      // notice was the plain forced text — A's stray notice is fault 1, and
+      // the '1 message' in that run was B's own expected notice).
       await signInViaForm(pageA, gw)
       await signInViaForm(pageB, gw)
 
@@ -522,8 +659,23 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       const fc = await freshChat(pageB)
       await pageB.getByRole('combobox', { name: 'Message input' }).fill('G-22 sent message')
       await pageB.keyboard.press('Enter')
-      await expect(pageB.getByText('G-22 sent message')).toBeVisible()
+      // Strict mode: the product auto-titles the chat from its first message
+      // ("Extra chat — G-22 sent message"), and that sidebar span also
+      // contains this text — a bare getByText resolves to 2 elements (the
+      // strict-mode violation an earlier run failed on, 17:34Z). Assert B's own
+      // message bubble, not any text carrying the phrase.
+      await expect(
+        pageB.getByTestId('user-message').filter({ hasText: 'G-22 sent message' }),
+      ).toBeVisible()
+      // #1096 running-turn ruling: the stand-in answers call 1 with its
+      // narration and then HOLDS the tool round — the turn is left RUNNING
+      // while B is ended. The narration painting proves call 1 was answered.
+      await expect(pageB.getByText(TERMINAL_NARRATION, { exact: true })).toBeVisible({ timeout: 30_000 })
       await pageB.getByRole('button', { name: 'Open browser' }).click()
+      // #1096 (review finding 6): the live-browser panel must be VISIBLY
+      // open — its absence would make the /api/v1/browser/ws precondition
+      // below vacuous.
+      await expect(pageB.locator('[aria-label="Live browser panel"]')).toBeVisible({ timeout: 30_000 })
       await pageB.getByRole('combobox', { name: 'Message input' }).fill('G-22 unsent message')
 
       // The return place, read BEFORE A ends B (CA 13:30Z item 3): the second
@@ -540,63 +692,168 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
         'the second chat is open=<session id> in the address (CA 13:30Z item 3)',
       ).toContain(`open=${fc.sessionId}`)
 
-      // CA 15:20Z gap — the close MEASUREMENT precondition: B's chat socket is
-      // OPEN right before A ends B (the sent message above already flowed
-      // through it). No measurement can be trusted if the socket was never
-      // open; this makes that a loud precondition, not a vacuous pass.
+      // #1096 rework (review findings 1+6): the close window starts at the
+      // CONFIRMING click, with the sockets open at that moment — not at the
+      // dialog preparation. BOTH socket families are measured: the chat
+      // socket (/api/v1/chat/ws) AND the live-browser socket
+      // (/api/v1/browser/ws, src/lib/browserLiveWs.ts:352 — a plain
+      // new WebSocket, so the same recorder wraps it). Each family gets its
+      // is-open control at the dialog, before the click.
       const chatUrlPart = '/api/v1/chat/ws'
-      await pageB.waitForFunction(
-        (u) =>
-          ((window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []).some(
-            (e) => e.url.includes(u) && e.openedAt !== null && e.closedAt === null,
-          ),
-        chatUrlPart,
-        { timeout: 30_000 },
-      )
-      const endClickedAt = Date.now()
-      const socketsAtEnd = (await chatWsEvents(pageB, chatUrlPart)).filter(
-        (e) => e.openedAt !== null && e.closedAt === null,
-      )
-      expect(
-        socketsAtEnd.length,
-        'B holds an OPEN chat socket when A ends it (close-measurement precondition)',
-      ).toBeGreaterThan(0)
-
-      // A ends B from the Sign-in section (B's row).
+      const browserUrlPart = '/api/v1/browser/ws'
+      // A ends B from the Sign-in section (B's row): the dialog is prepared
+      // FIRST; the clock starts right before the confirming click.
       await openSignInSection(pageA)
       await pageA.getByRole('button', { name: /^End / }).first().click({ timeout: 30_000 })
+      const socketsAtEnd = await socketsOpenIn(pageB, [chatUrlPart, browserUrlPart])
+      expect(
+        socketsAtEnd[chatUrlPart]!.length,
+        'B holds an OPEN chat socket at the End dialog (close-measurement precondition)',
+      ).toBeGreaterThan(0)
+      expect(
+        socketsAtEnd[browserUrlPart]!.length,
+        'B holds an OPEN live-browser socket at the End dialog (close-measurement precondition)',
+      ).toBeGreaterThan(0)
+      expect(
+        mock.calls(),
+        'the stand-in still holds the tool round at the End dialog (the turn is running while B is ended)',
+      ).toBe(1)
+      // #1096 addition 1 (red diagnostics): record the first 401 B's page
+      // receives from here on — B's own discovery path (the live-browser
+      // panel's REST poll → forceLogout → client-side closes) against the
+      // server's terminal request. Printed with the socket times below.
+      let first401OnB: { t: number; u: string } | null = null
+      pageB.on('response', (res) => {
+        if (first401OnB === null && res.status() === 401) first401OnB = { t: Date.now(), u: res.url() }
+      })
+      const endClickedAt = Date.now()
       await confirmDialog(pageA, 'End sign-in')
 
-      // CA 15:20Z gap: every chat socket B held OPEN at the End click must
-      // FIRE its close event — wait for the events (30 s so the wait itself
-      // never eats the assertion), then assert the WINDOW against the click
-      // time: closedAt − endClickedAt ≤ 15 s (the spec's 15-second close
-      // window, measured in B). No close-code assertion (FR-097 is about the
-      // timely close; a forced close may arrive as 1006).
-      await pageB.waitForFunction(
-        (ids) => {
-          const evts = (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? []
-          return ids.every((id) => evts.some((e) => e.id === id && e.closedAt !== null))
-        },
-        socketsAtEnd.map((e) => e.id),
-        { timeout: 30_000 },
+      // Every socket B held OPEN at the dialog — chat AND live-browser — must
+      // FIRE its close event: wait for the events (30 s so the wait itself
+      // never eats the assertion), then assert the WINDOW against the
+      // confirming-click time: closedAt − endClickedAt ≤ 15 s (the spec's
+      // 15-second close window, measured in B, both families). No close-code
+      // assertion (FR-097 is about the timely close; a forced close may
+      // arrive as 1006).
+      const heldIds = [...socketsAtEnd[chatUrlPart]!, ...socketsAtEnd[browserUrlPart]!].map((e) => e.id)
+      // #1096 addition 1: the recorder's times live only in
+      // window.__wsEvents — PRINT them into the log at both failure points
+      // below. This pre-poll print covers a red at the close-event poll
+      // itself (a socket that never closes): openedAt per held socket and the
+      // first 401 B received (B's page-first discovery vs the server's
+      // teardown). No assert here.
+      const sockDiagPre = await pageB.evaluate(
+        (ids: number[]) =>
+          (((window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents) ?? [])
+            .filter((e) => ids.includes(e.id))
+            .map((e) => ({
+              id: e.id, url: e.url, openedAt: e.openedAt, errorAt: e.errorAt,
+              closeCalledAt: e.closeCalledAt, closeCalledCode: e.closeCalledCode,
+              closedAt: e.closedAt, code: e.code,
+            })),
+        heldIds,
       )
-      const after = await chatWsEvents(pageB, chatUrlPart)
-      for (const sock of socketsAtEnd) {
-        const closed = after.find((e) => e.id === sock.id)
-        // NaN (no close) fails here; a close after the click fails here too.
-        expect(
-          closed?.closedAt ?? Number.NaN,
-          `chat socket #${sock.id} fired its close event after End`,
-        ).toBeGreaterThan(endClickedAt)
-        expect(
-          closed!.closedAt! - endClickedAt,
-          `CA 15:20Z: chat socket #${sock.id} closed within 15 s of the End click (spec window)`,
-        ).toBeLessThanOrEqual(15_000)
+      // eslint-disable-next-line no-console
+      console.log(
+        'G22-SOCKDIAG-pre endClickedAt=', endClickedAt,
+        'first401OnB=', JSON.stringify(first401OnB),
+        'sockets=', JSON.stringify(sockDiagPre),
+      )
+      // expect.poll (not a bare waitForFunction) so a socket that never closes
+      // fails HERE with the named message — the planted-break rule wants the
+      // red at its own check, nameable by the job's landing guard.
+      await expect
+        .poll(
+          async () => {
+            const evts = await pageB.evaluate(
+              (): WsEvent[] => (window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents ?? [],
+            )
+            return heldIds.every((id) => evts.some((e) => e.id === id && e.closedAt !== null))
+          },
+          {
+            timeout: 30_000,
+            message:
+              'every socket B held open at the dialog (chat AND live-browser) must fire its close event after the confirming click',
+          },
+        )
+        .toBe(true)
+      // #1096 addition 1, second print (a red INSIDE the family loop
+      // below — the ≤15 s window, the error frame's arrival, its text or the
+      // 1008 code): every held socket's recorded times, including
+      // closeCalledAt/closeCalledCode (what the PAGE itself passed to
+      // close() — page-first vs server-first) and closedAt/code (the close
+      // event), plus the first 401. No assert here.
+      const sockDiag = await pageB.evaluate(
+        (ids: number[]) =>
+          (((window as unknown as { __wsEvents?: WsEvent[] }).__wsEvents) ?? [])
+            .filter((e) => ids.includes(e.id))
+            .map((e) => ({
+              id: e.id, url: e.url, openedAt: e.openedAt, errorAt: e.errorAt,
+              errorText: e.errorText, closeCalledAt: e.closeCalledAt,
+              closeCalledCode: e.closeCalledCode, closedAt: e.closedAt, code: e.code,
+            })),
+        heldIds,
+      )
+      // eslint-disable-next-line no-console
+      console.log(
+        'G22-SOCKDIAG endClickedAt=', endClickedAt,
+        'first401OnB=', JSON.stringify(first401OnB),
+        'sockets=', JSON.stringify(sockDiag),
+      )
+      for (const [family, urlPart, socks] of [
+        ['chat', chatUrlPart, socketsAtEnd[chatUrlPart]!],
+        ['live-browser', browserUrlPart, socketsAtEnd[browserUrlPart]!],
+      ] as const) {
+        const after = await chatWsEvents(pageB, urlPart)
+        for (const sock of socks) {
+          const closed = after.find((e) => e.id === sock.id)
+          // NaN (no close) fails here; a close before the click fails here too.
+          expect(
+            closed?.closedAt ?? Number.NaN,
+            `${family} socket #${sock.id} fired its close event after the confirming click`,
+          ).toBeGreaterThan(endClickedAt)
+          expect(
+            closed!.closedAt! - endClickedAt,
+            `#1096: ${family} socket #${sock.id} closed within 15 s of the confirming click (spec window)`,
+          ).toBeLessThanOrEqual(15_000)
+          // contracts/asyncapi.yaml (info.description + browser channel): the
+          // server closes an ended sign-in's open socket "sending the error
+          // frame and 1008 when the connection still carries data" — both
+          // families. These two asserts are what distinguish the server's
+          // terminal request from B's own client-side discovery (the
+          // live-browser panel's REST poll hits 401 → forceLogout →
+          // navigation closes the sockets with code 1006 and NO error frame —
+          // the early M-G22 mutant survived the bare close-event poll this
+          // way, so a mutant that skips the server teardown dies HERE).
+          // NaN (no error frame) fails the first assert; a frame that arrived
+          // before the click fails it too.
+          expect(
+            closed?.errorAt ?? Number.NaN,
+            `${family} socket #${sock.id} received the contract's error frame before its close (asyncapi: the server closes an ended sign-in's open socket with the error frame)`,
+          ).toBeGreaterThan(endClickedAt)
+          // #1096: the frame TEXT identifies WHICH error frame —
+          // "This browser's sign-in has ended.", the sign-in-ended ErrorFrame
+          // (pkg/gateway/browser_signin_sockets.go signInEndedMessage; the
+          // CA's ruling pins the text as the held-socket check). A reconnect
+          // of the ended sign-in is also refused with an error frame + 1008,
+          // so text + held-id matching together prove it was THIS socket's
+          // terminal request.
+          expect(
+            closed?.errorText,
+            `${family} socket #${sock.id} received the sign-in-ended error frame text (#1096: the frame TEXT identifies the contract's error frame)`,
+          ).toBe("This browser's sign-in has ended.")
+          expect(
+            closed?.code,
+            `${family} socket #${sock.id} closed with 1008 (asyncapi: the server closes an ended sign-in's open socket with close 1008; the SPA goes to the sign-in screen on 1008)`,
+          ).toBe(1008)
+        }
       }
 
-      // Within 15 s: no error page in between — B is on the sign-in screen
-      // with the forced sign-out notice counting the unsent message.
+      // End state (#1096): within 15 s B is on the sign-in screen, no
+      // error page. The e2e oracle is the END STATE — the error-page FLASH in
+      // between is covered by the unit suite (authRecheck.test), not
+      // re-observed here.
       await expect(pageB.getByText('Something went wrong loading this page')).not.toBeVisible({ timeout: 15_000 })
       await expect(pageB).toHaveURL(/#\/login/, { timeout: 15_000 })
       // Oracle: the #1096 spec gives the notice's EXACT text — FR-097
@@ -615,6 +872,17 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
           exact: true,
         }),
       ).toBeVisible({ timeout: 15_000 })
+
+      // #1096: 'Authentication failed' must not paint BEFORE B signs in
+      // again either (checked after the re-sign-in below as well).
+      await expect(pageB.getByText('Authentication failed for the live browser view')).not.toBeVisible()
+
+      // #1096 running-turn ruling: B is ended — release the stand-in's
+      // held tool round NOW. The turn keeps running on the gateway (ADR-082:
+      // only an explicit Stop ends a turn), completes after the release, and
+      // its final answer must be in the same chat when B returns (asserted
+      // below, after the re-sign-in).
+      mock.finishToolRound()
 
       // After signing in again, B is back on the chat it was on (FR-097
       // return). CA 13:30Z correction: NOT loginAs — its opening page.goto('/')
@@ -640,22 +908,43 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       // match (FR-097: B returns to the address B was on, not the default
       // main chat).
       await expect(pageB).toHaveURL(addrBefore, { timeout: 30_000 })
-      await expect(pageB.getByText('G-22 sent message')).toBeVisible()
+      // Same strict-mode hazard as the send-site assert above: the auto-titled
+      // chat in the sidebar contains the message text. Assert the message
+      // bubble — B's chat history survived the forced sign-out.
+      await expect(
+        pageB.getByTestId('user-message').filter({ hasText: 'G-22 sent message' }),
+      ).toBeVisible()
+      // #1096 running-turn assertion (review finding 4): the turn B left
+      // RUNNING when it was ended must have FINISHED — its final answer is in
+      // the SAME chat after B returns. If the product aborted the turn on the
+      // forced sign-out, this stays empty and the row is red.
+      await expect(pageB.getByText(G22_FINAL_ANSWER, { exact: true })).toBeVisible({ timeout: 30_000 })
 
-      // No "Authentication failed for the live browser view" paints (R2-MAJ-002);
-      // the agent's turn in that chat finishes (ADR-082 — only an explicit Stop
-      // ends a turn; covered server-side by the socket RED tests too).
+      // No "Authentication failed for the live browser view" paints after the
+      // re-sign-in either (R2-MAJ-002). The running turn's finish is no longer
+      // claimed in a comment — it is ASSERTED above (G22_FINAL_ANSWER in the
+      // same chat; ADR-082 — only an explicit Stop ends a turn).
       await expect(pageB.getByText('Authentication failed for the live browser view')).not.toBeVisible()
 
-      // A's manual Sign out shows no notice (its removal saved).
+      // A's manual Sign out shows no notice of any kind (its removal saved):
+      // #1096 — WAIT for the sign-in page first, then check the ONE
+      // notice element the login screen renders (src/routes/login.tsx:130,
+      // Callout data-testid="logout-notice", conditional on a notice being
+      // present) is absent. Any text it could carry — forced sign-out or
+      // server error — renders through that single element.
       await openAccountMenu(pageA)
+      // #1096: the test-side FAULT-2 diagnostics are REMOVED — the
+      // sign-in page consumes and deletes the three notice keys at once
+      // (consumeSignOutNotice, src/lib/authLogout.ts) and the stored value is
+      // only a total, so neither the keys nor the non-2xx list can say which
+      // part fed the count. The runner-only diagnostic build (job-6/
+      // diag-unsentcounts.py, applied by the job script, never committed,
+      // restored in the EXIT trap) logs countUnsentForSignOut's parts
+      // instead: drafts, unsent list, queue, message statuses — numbers +
+      // chat ids, no message text.
       await pageA.getByRole('menuitem', { name: 'Sign out' }).click()
       await expect(pageA).toHaveURL(/#\/login/)
-      await expect(
-        pageA.getByText(
-          'The server answered with an error, so this browser\'s sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in.',
-        ),
-      ).not.toBeVisible()
+      await expect(pageA.getByTestId('logout-notice')).not.toBeVisible()
 
       await ctxA.close()
       await ctxB.close()
@@ -689,13 +978,29 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
       // the End-button reads below must see rendered rows, not the loading
       // state (CA ruling 22 Dec 09:22Z). The shared-row assert stays as is.
       await expect(page.getByRole('button', { name: /^End / }).first()).toBeVisible({ timeout: 30_000 })
-      // 2. From search ("browsers"): the two entries open Sign-in.
+      // #1096: each entry must prove it LANDS on Sign-in — heading AND
+      // address. Entry 1 rides the account menu from the workspace, so its
+      // premise needs no other section first.
+      await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible({ timeout: 30_000 })
+      await expect(page).toHaveURL(/tab=signin/, { timeout: 30_000 })
+      // 2. From search ("browsers"): the entry opens Sign-in. Premise first
+      // (review finding 3): move to ANOTHER section, so the click below must
+      // really NAVIGATE — from Sign-in itself a dead entry could not be
+      // told apart from the page already being there.
+      await page.goto('#/settings?tab=providers')
+      await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).toBeVisible({ timeout: 30_000 })
       await page.getByRole('searchbox', { name: /search/i }).fill('browsers')
       await page.getByTestId('settings-search-results').getByText('Signed-in browsers').click()
-      await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible()
-      // 3. From the old ?tab=devices link.
+      await expect(page).toHaveURL(/tab=signin/, { timeout: 30_000 })
+      await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible({ timeout: 30_000 })
+      // 3. From the old ?tab=devices link — same other-section premise, and
+      // the address must STAY tab=devices (FR-103: the alias opens Sign-in at
+      // the old address).
+      await page.goto('#/settings?tab=providers')
+      await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).toBeVisible({ timeout: 30_000 })
       await page.goto('#/settings?tab=devices')
-      await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible()
+      await expect(page).toHaveURL(/tab=devices/, { timeout: 30_000 })
+      await expect(page.getByRole('heading', { name: 'Sign-in', level: 2 })).toBeVisible({ timeout: 30_000 })
 
       // The stale-tab race is CONSTRUCTED, never optional (checker F10): a
       // fourth browser loads its Sign-in section NOW — while every row is live —
@@ -962,20 +1267,10 @@ test.describe('G-27 — ending a browser revokes its preview links', () => {
       const livePrivate = await privatePage.request.get(bPreviewUrl!, { timeout: 30_000 })
       expect(livePrivate.status(), 'a live link serves from a private window while B is signed in').toBe(200)
 
-      // A ends B.
-      await openSignInSection(pageA)
-      await pageA.getByRole('button', { name: /^End / }).first().click({ timeout: 30_000 })
-      await confirmDialog(pageA, 'End sign-in')
-      await expect(pageA.getByText(/is signed out\./)).toBeVisible({ timeout: 15_000 })
-
-      // B's link is refused now (the granted bytes are gone), and from the
-      // same private window too; A mints her own preview and it still serves.
-      const refusedB = await pageB.request.get(bPreviewUrl!, { timeout: 30_000 })
-      expect(refusedB.status(), 'B\'s revoked link answers 404').toBe(404)
-      const refusedPrivate = await privatePage.request.get(bPreviewUrl!, { timeout: 30_000 })
-      expect(refusedPrivate.status(), 'the revoked link is refused in a private window too').toBe(404)
-      await privateCtx.close()
-
+      // #1096: A mints her OWN preview link BEFORE the End — a post-End
+      // mint could not tell "A's grant survived" from "A's grant was minted
+      // fresh afterwards". A's link is minted while both sessions are alive,
+      // serves here, and must still serve after B is ended (asserted below).
       await pageA.goto(`${gw.baseURL}/#/library?workspace=${workspaceId}`)
       await pageA.getByTestId('library-row-page.html').click({ timeout: 30_000 })
       const frameA = pageA.getByTestId('library-html-preview-frame')
@@ -983,7 +1278,41 @@ test.describe('G-27 — ending a browser revokes its preview links', () => {
       const aPreviewUrl = await frameA.getAttribute('src')
       expect(aPreviewUrl, 'A\'s own freshly minted preview names the /library-preview/ prefix').toContain('/library-preview/')
       const servedA = await pageA.request.get(aPreviewUrl!, { timeout: 30_000 })
-      expect(servedA.status(), 'A\'s own freshly minted preview still serves').toBe(200)
+      expect(servedA.status(), 'A\'s own freshly minted preview serves before the revocation').toBe(200)
+
+      // A ends B from a SECOND tab in the SAME browser context (same A
+      // session), leaving tab 1's Library and its preview pane OPEN —
+      // #1096: LibraryPreviewPane.tsx revokes the preview link on
+      // unmount (DELETE /library/preview-token/...) BY DESIGN, so the
+      // earlier mechanism (navigating pageA itself to the Sign-in section)
+      // unmounted A's own preview and killed A's link — the 404 the row
+      // then saw at the A-still-serves check was the TEST's doing, not the
+      // product's. (Correction to the earlier round report: the round before never
+      // reached that check at all — its G-27 stopped at the old flow
+      // defect, spec.ts:1287.) The direct-address entry stays (#1096's
+      // shell-less-Library diagnosis and the earlier goBack disproof are
+      // the record; G-23 entry 3 proves the app honors ?tab=devices and
+      // entry 1 the canonical tab=signin address).
+      const pageA2 = await ctxA.newPage()
+      await pageA2.goto(`${gw.baseURL}/#/settings?tab=signin`)
+      await expect(
+        pageA2.getByRole('heading', { name: 'Sign-in', level: 2 }),
+        'A reaches the Sign-in section by its address in the second tab',
+      ).toBeVisible({ timeout: 30_000 })
+      await pageA2.getByRole('button', { name: /^End / }).first().click({ timeout: 30_000 })
+      await confirmDialog(pageA2, 'End sign-in')
+      await expect(pageA2.getByText(/is signed out\./)).toBeVisible({ timeout: 15_000 })
+
+      // B's link is refused now (the granted bytes are gone), and from the
+      // same private window too; A's PRE-MINTED link still serves.
+      const refusedB = await pageB.request.get(bPreviewUrl!, { timeout: 30_000 })
+      expect(refusedB.status(), 'B\'s revoked link answers 404').toBe(404)
+      const refusedPrivate = await privatePage.request.get(bPreviewUrl!, { timeout: 30_000 })
+      expect(refusedPrivate.status(), 'the revoked link is refused in a private window too').toBe(404)
+      await privateCtx.close()
+
+      const servedAAfter = await pageA.request.get(aPreviewUrl!, { timeout: 30_000 })
+      expect(servedAAfter.status(), 'A\'s own preview link (minted BEFORE the End) still serves').toBe(200)
 
       await ctxA.close()
       await ctxB.close()
