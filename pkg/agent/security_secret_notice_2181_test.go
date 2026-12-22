@@ -48,6 +48,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,17 +271,55 @@ func (r *frozenSecretRun) requireNoSecretValue(t *testing.T, resp, resp2 string,
 		require.NoError(t, err)
 		require.NotContains(t, string(blob), frozen2181FakeSecret, "the model never sees the value")
 	}
-	require.NoError(t, filepath.WalkDir(r.f.home, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() {
-			return walkErr
+	r.sweepHomeForSecret(t)
+}
+
+// sweepHomeForSecret reads every readable file under the fixture home and
+// asserts the fake value is in none of them (the last leg of
+// requireNoSecretValue, its only file-walking leg — one helper covers all six
+// callers).
+//
+// Why the walk repeats: while a run settles, the chat-history store renames
+// its .chat-history/.tmp-… files into their final names, so one whole walk
+// can pass a temp path between the directory read and the open and meet
+// "no such file or directory" — a read race of the store, not a leak. CA
+// shape (#cross-team 02:53Z): repeat the WHOLE walk until one complete pass
+// meets no such error, bounded at 5 passes; if all 5 meet one, the test
+// FAILS (red) — never a silent pass. Nothing is skipped: a renamed temp file
+// is read under its final name on a later pass, so the "in no file"
+// assertion holds on that clean pass over the whole tree. No timer wait, and
+// no blind skip of missing files: only fs.ErrNotExist repeats; any other
+// error fails the test at once with the real fault.
+func (r *frozenSecretRun) sweepHomeForSecret(t *testing.T) {
+	t.Helper()
+	const maxPasses = 5
+	var lastErr error
+	for pass := 1; pass <= maxPasses; pass++ {
+		passErr := filepath.WalkDir(r.f.home, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			require.NotContains(t, string(data), frozen2181FakeSecret, "no readable file holds the value: %s", path)
+			return nil
+		})
+		if passErr == nil {
+			return // one complete pass met no rename race: the assertion holds
 		}
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
+		if !errors.Is(passErr, fs.ErrNotExist) {
+			// A fault a re-pass cannot cure: fail now with the real error.
+			require.NoError(t, passErr, "the home sweep failed on a fault no re-pass can cure (pass %d)", pass)
 		}
-		require.NotContains(t, string(data), frozen2181FakeSecret, "no readable file holds the value: %s", path)
-		return nil
-	}))
+		lastErr = passErr
+	}
+	require.NoError(t, lastErr,
+		"all %d home-sweep passes met a vanished file — the store kept renaming mid-walk, never a clean pass", maxPasses)
 }
 
 // (F5-4 + F5-1 1/2/4) A secret supplied into a real run whose task has

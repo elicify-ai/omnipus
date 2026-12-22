@@ -433,7 +433,11 @@ func Test2181PersonStoppedRun_SidePanelStateNotFailed(t *testing.T) {
 		// lifecycle records carry — the store requires it on Create.
 		WorkspaceID: "ws-1",
 		Status:      task.StatusFailed, CancelReason: task.CancelReasonStoppedByUser,
-		Result: "Stopped: This turn was stopped before it finished.",
+		// The stopped result's sentence is the catalogue's turn_canceled copy
+		// (what task_trigger_once_settle.go writes: "Stopped: " + the plain
+		// catalogue message), read from the catalogue — never a hand-copied
+		// literal that goes stale when the wording changes.
+		Result: "Stopped: " + UserMessageForCode(CodeTurnCanceled),
 	}
 	require.NoError(t, store.Create(tk), "instrument: the stopped task record exists")
 	sessions := al.GetSessionStore()

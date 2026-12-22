@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -479,7 +480,7 @@ func (r *holdRun) requireAnsweredRunEnds(t *testing.T, label string) {
 	require.Equal(t, r.rootCalls+2, r.root.count(), "%s: that one turn makes the claim and then ends", label)
 	require.True(t, strings.HasPrefix(final.Result, "Blocked"), "%s: the run ends through the parent's claim; got %q", label, final.Result)
 	_, err := os.Stat(filepath.Join(r.h.workDir, l11263File))
-	require.True(t, os.IsNotExist(err), "%s: the refused write never ran", label)
+	require.True(t, errors.Is(err, os.ErrNotExist), "%s: the refused write never ran", label)
 	require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "%s: no goal try was spent", label)
 }
 
@@ -544,7 +545,7 @@ func TestTaskRunApprovalHold2181_LateHelperAnswerDuringClaimTurnSecondCall_Exact
 		"late order: exactly %d calls in total — the claim turn makes three (claim, read the answer, end)", r.rootCalls+3)
 	require.True(t, strings.HasPrefix(final.Result, "Blocked"), "late order: the run ends through the parent's claim; got %q", final.Result)
 	_, err := os.Stat(filepath.Join(r.h.workDir, l11263File))
-	require.True(t, os.IsNotExist(err), "late order: the refused write never ran")
+	require.True(t, errors.Is(err, os.ErrNotExist), "late order: the refused write never ran")
 	require.Equal(t, 0, holdGoalTriesUsed(t, r.h, r.taskID), "late order: no goal try was spent")
 }
 
