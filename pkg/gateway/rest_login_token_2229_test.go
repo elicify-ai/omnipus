@@ -344,8 +344,14 @@ func appendLegacyRow2229(t *testing.T, gw *testutil.TestGateway, username, hash 
 	require.NoError(t, err)
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(raw, &m))
-	gwMap := m["gateway"].(map[string]any)
-	users := gwMap["users"].([]any)
+	gwMap, gwOk := m["gateway"].(map[string]any)
+	if !gwOk {
+		t.Fatalf("config.json must carry a gateway object to plant a token row")
+	}
+	users, usersOk := gwMap["users"].([]any)
+	if !usersOk {
+		t.Fatalf("config.json gateway must carry a users array to plant a token row")
+	}
 	for _, u := range users {
 		um, ok := u.(map[string]any)
 		if !ok || um["username"] != username {
@@ -504,10 +510,12 @@ func TestCookieSignIn2229_WorksAfterSignIn(t *testing.T) {
 		ans := onboardAdminWithCookies2229(t, gw) // before any login
 
 		noAuthResp := unauthenticatedAgentsGet2229(t, gw)
+		defer noAuthResp.Body.Close() // lint bodyclose
 		require.Equal(t, http.StatusUnauthorized, noAuthResp.StatusCode,
 			"issue #2229 guard setup: without a cookie the endpoint must refuse (auth is enforced)")
 
 		cookieResp := cookieOnlyAgentsGet2229(t, gw, ans.sessionCookie, ans.csrfCookie)
+		defer cookieResp.Body.Close() // lint bodyclose
 		require.Equal(t, http.StatusOK, cookieResp.StatusCode,
 			"issue #2229 guard: the session cookie ONBOARDING issued must authenticate (it IS the sign-in)")
 	})
@@ -516,10 +524,12 @@ func TestCookieSignIn2229_WorksAfterSignIn(t *testing.T) {
 		ans := loginAdmin2229(t, gw)
 
 		noAuthResp := unauthenticatedAgentsGet2229(t, gw)
+		defer noAuthResp.Body.Close() // lint bodyclose
 		require.Equal(t, http.StatusUnauthorized, noAuthResp.StatusCode,
 			"issue #2229 guard setup: without a cookie the endpoint must refuse (auth is enforced)")
 
 		cookieResp := cookieOnlyAgentsGet2229(t, gw, ans.sessionCookie, ans.csrfCookie)
+		defer cookieResp.Body.Close() // lint bodyclose
 		require.Equal(t, http.StatusOK, cookieResp.StatusCode,
 			"issue #2229 guard: cookie sign-in must keep working after sign-in")
 	})
