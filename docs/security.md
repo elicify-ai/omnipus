@@ -288,16 +288,22 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Task, plan, scheduled and other unattended runs
 
-An unattended run has nobody present to answer a prompt. The same rule applies there as in a chat: anything Auto-approve would run in a chat also runs in an unattended run, and so does a call an operator `command_rules` rule or a running time allowance for that agent already covers. Anything that would still need a person is refused straight away; no approval card ever appears. In a task or plan run the agent is told:
+A task or plan run asks a person for approval only when one can be reached. Who started the run decides where the approval goes:
+
+- **You started it** (**Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now**, or playing or approving a plan): the approval card appears in that run's own conversation.
+- **An agent started it from a chat with you** (its `run_task` or `execute_plan`): the approval card appears in that chat.
+- **Nobody can be reached** (the task's own Calendar trigger, the queue, an auto-advance, an agent start with no chat behind it, a recurring schedule, a heartbeat or the Judge): the call is refused straight away and no approval card appears.
+
+In every case, anything Auto-approve would run in a chat also runs, and so does a call an operator `command_rules` rule or a running time allowance for that agent already covers. When a task or plan run refuses a call, the agent is told:
 
 ```
-Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked.
+Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked.
 ```
 
 and the task's conversation shows the call as:
 
 ```
-Not run: needs approval, and task and plan runs never ask.
+Not run: needs approval, and nobody can be asked in this run.
 ```
 
 The agent then reports what was blocked and the task ends **Failed** with its explanation. A scheduled run or a heartbeat shows its own wording instead:
@@ -306,7 +312,7 @@ The agent then reports what was blocked and the task ends **Failed** with its ex
 Not run: this is a headless scheduled run with no operator available to approve ask-policy tools.
 ```
 
-A skill that still needs an answer is refused the same way in a task or plan run, whether the agent loads it or installs an unverified one: the call shows `Not run: needs approval, and task and plan runs never ask.` and an install drops its staged copy. A running time allowance for the agent counts here like any other approval.
+A skill that still needs an answer follows the same rule. Where nobody can be asked, loading it or installing an unverified one is refused: the call shows `Not run: needs approval, and nobody can be asked in this run.` and an install drops its staged copy. A running time allowance for the agent counts here like any other approval.
 
 A shell command that would need a prompt (for example one that needs the network) is refused the same way; its error ends with `auto-denied: no operator attached to this headless/scheduled run to approve it`.
 
@@ -317,13 +323,17 @@ For example, with Auto-approve on, an unattended agent can write its report into
 | Where the chain started | Approvals |
 |---|---|
 | A chat with an agent, an agent's main chat, a channel conversation | Asked inline. A helper the agent starts asks in that same chat. |
-| A task — however it was started: **Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now**, an agent's `run_task`, its own Calendar trigger, the queue or an auto-advance | Never asked; refused as above. |
-| A plan — started from a chat with `execute_plan` or by the plan engine — including every member task and the plan's automatic wakes | Never asked; refused as above. |
+| A task you started: **Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now** | Asked in that task run's own conversation. |
+| A task an agent started with `run_task` from a chat with you | Asked in that chat. |
+| A task started by its own Calendar trigger, the queue or an auto-advance, or by an agent with no chat behind it | Never asked; refused as above. |
+| A plan you played or approved | Each member task asks in its own run's conversation. |
+| A plan an agent started with `execute_plan` from a chat with you | Every member task asks in that chat. |
+| A plan an agent started with no chat behind it, and every plan's automatic wakes | Never asked; refused as above. |
 | A recurring schedule, a per-agent heartbeat, the Judge | Never asked; refused with the scheduled wording. |
 
-A helper started inside a task or plan run is unattended too, however many levels down it is. Writing into a task's conversation yourself, or reviving a finished helper of a task, does not make the run attended. A message from a task to another agent's main chat is different: the receiving agent works in its own main chat, so its approvals are asked there. If Omnipus cannot tell where a chain started (for example its saved records are damaged), it treats the run as unattended and refuses.
+A helper started inside a task or plan run follows that run, however many levels down it is: it asks where the run asks and is refused where the run is refused. Writing into a task's conversation yourself does not change who is asked. Once a task or plan run has finished, something that wakes it again cannot ask: a call that needs approval is refused. A message from a task to another agent's main chat is different: the receiving agent works in its own main chat, so its approvals are asked there. If Omnipus cannot tell where a chain started (for example its saved records are damaged), it treats the run as unattended and refuses.
 
-This means the Omnipus agent's apply workflows — creating an agent or setting up a team — work from a chat only: if a task sends Omnipus to apply a plan, the run ends at the first step that needs your approval.
+This means the Omnipus agent's apply workflows — creating an agent or setting up a team — need someone who can be asked: if a run nobody can be asked in, such as a scheduled task, sends Omnipus to apply a plan, the run ends at the first step that needs your approval.
 
 On a host without an enforcing kernel sandbox (Windows, or the process sandbox not set to Enforce), Auto-approve runs only read-only shell commands and commands an operator `command_rules` allow rule covers, so more task runs end blocked there.
 

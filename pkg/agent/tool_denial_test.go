@@ -25,7 +25,9 @@ import (
 // table to twelve rows. A D-03 fix (ADR-092, 2026-09-24) added a thirteenth:
 // "missing_turn_id", pkg/gateway/approvals.go::approvalRegistryV2.requestApproval's
 // fail-closed guard for a request whose turn id is empty. A #1263 R4 fix
-// (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2) added a fourteenth:
+// (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2; the row's text now
+// ruled CA 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695)
+// added a fourteenth:
 // the task/plan refusal literal — the fixed reason an Ask-policy call in a
 // task or plan chain is refused with (the implementing constant is spelled
 // out here so this file still compiles against a tree that predates it; on
@@ -49,7 +51,7 @@ var denialTableFixture = []struct {
 	{autoDenyHeadlessReason, true},
 	{"session canceled", true},
 	{"missing_turn_id", true},
-	{"auto-denied: ask-policy tool not allowed in a task or plan run", true},
+	{"auto-denied: approval needed and nobody can be asked in this run", true},
 }
 
 // TestClassifyDenial_TableHasExactlyTheSpecifiedRows guards the table's own
@@ -58,7 +60,9 @@ var denialTableFixture = []struct {
 // rows (ADR-058 spec §4.1); +2 post-epic-review; +1 D-03 (ADR-092) — the
 // thirteen the former TestClassifyDenial_TableHasExactlyTwelveRows pinned
 // under its stale name; +1 #1263 R4 (founder 2026-10-13,
-// L1-AMENDMENTS-20261013.md §1.2): the task/plan refusal row. The set is
+// L1-AMENDMENTS-20261013.md §1.2; the row's text now ruled CA
+// 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695): the
+// task/plan refusal row. The set is
 // asserted in BOTH directions against denialTableFixture, so the new row's
 // identity — not just a count — is what is pinned here.
 func TestClassifyDenial_TableHasExactlyTheSpecifiedRows(t *testing.T) {
@@ -81,12 +85,14 @@ func TestClassifyDenial_TableHasExactlyTheSpecifiedRows(t *testing.T) {
 }
 
 // TestClassifyDenial_TaskPlanRow_IdentityIsTheAmendmentText pins the #1263 R4
-// row's identity (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2): the
-// amendment's fixed reason, permanent classification, and the two
-// amendment-rendered strings — the model is told to finish what it can and
-// report what was blocked; the transcript row is the fixed "Not run:" text.
+// row's identity (founder 2026-10-13, L1-AMENDMENTS-20261013.md §1.2; the
+// row's text now ruled CA 06:35Z/06:37Z/06:40Z,
+// decisions/2026-12-16-ca-rulings.md:691/693/695): the CA-ruled fixed reason,
+// permanent classification, and the two ruled strings — the model is told to
+// finish what it can and report what was blocked; the transcript row is the
+// fixed "Not run:" text.
 func TestClassifyDenial_TaskPlanRow_IdentityIsTheAmendmentText(t *testing.T) {
-	const reason = "auto-denied: ask-policy tool not allowed in a task or plan run"
+	const reason = "auto-denied: approval needed and nobody can be asked in this run"
 	cls, known := ClassifyDenial(reason)
 	if !known {
 		t.Fatalf("ClassifyDenial(%q): known=false, want a dedicated amendment-R4 table row", reason)
@@ -94,10 +100,10 @@ func TestClassifyDenial_TaskPlanRow_IdentityIsTheAmendmentText(t *testing.T) {
 	if !cls.Permanent {
 		t.Fatalf("ClassifyDenial(%q): Permanent=false, want true — the refusal is permanent, no retry in the turn", reason)
 	}
-	if cls.ModelMessage != "Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked." {
+	if cls.ModelMessage != "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked." {
 		t.Fatalf("ClassifyDenial(%q): ModelMessage %q is not the amendment R4 model instruction", reason, cls.ModelMessage)
 	}
-	if cls.TranscriptText != "Not run: needs approval, and task and plan runs never ask." {
+	if cls.TranscriptText != "Not run: needs approval, and nobody can be asked in this run." {
 		t.Fatalf("ClassifyDenial(%q): TranscriptText %q is not the amendment R4 transcript row", reason, cls.TranscriptText)
 	}
 }

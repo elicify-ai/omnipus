@@ -1002,8 +1002,15 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// branch records "Always Allow" grants via the separate
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
+	// #2181 B4: an attended task root raises the approval in the chat a
+	// person reads: the run's own chat (a) or the person chat the task or
+	// plan came from (b). Every other turn asks in its own session.
+	approvalSessionID := rt.ts.transcriptSessionID
+	if routed := rt.al.askApprovalSessionFor(rt.ts); routed != "" {
+		approvalSessionID = routed
+	}
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), approvalSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -1064,6 +1071,9 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 		denialReason = autoDenyHeadlessReason
 	}
 	cls, _ := ClassifyDenial(denialReason)
+	// #2181 B4 / FR-019: the refusal names the tool, the exact command and
+	// the rule, so the owner of the routine can allow it deliberately.
+	cls.ModelMessage += unattendedAskCallDetail(ex.toolName, ex.toolArgs)
 	denyMsg := denialPayloadJSON(ex.toolName, denialReason, cls)
 	transcriptReason := denialReason
 	if ex.toolName == "Skill" {
@@ -1572,6 +1582,14 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
 	execCtx = tools.WithApprovalPin(execCtx, ex.approvalPin)
+	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
+		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
+		// task run's new plan) carries the root person chat, resolved once
+		// here at creation.
+		if carry, ok := ex.rx.rr.rq.ri.rf.rt.al.chatOriginCarryFor(ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID, ex.toolName); ok {
+			execCtx = tools.WithChatOriginCarry(execCtx, carry.sessionID, carry.channel, carry.chatID)
+		}
+	}
 	if ex.skillWriteKey != "" {
 		// Skills spec r15 §10.1 item 7: the composed decision for this
 		// skill key, checked again by PathHandle.WriteFile.
