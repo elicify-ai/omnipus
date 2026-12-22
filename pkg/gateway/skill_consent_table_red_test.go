@@ -33,6 +33,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -669,7 +670,7 @@ func finishNativeD10(t *testing.T, h *nativeSkillHarness, run nativeSkillRun, lo
 				}
 			}
 		}
-		assert.Contains(t, results, "Not run: needs approval, and task and plan runs never ask.", "C-12 exact unattended result, not just completed-without-a-card")
+		assert.Contains(t, results, "Not run: needs approval, and nobody can be asked in this run.", "C-12 exact unattended result, not just completed-without-a-card")
 	}
 }
 
@@ -753,6 +754,15 @@ func applyNativeD10Answer(t *testing.T, h *nativeSkillHarness, key string, run n
 		t.Setenv("OMNIPUS_BEARER_TOKEN", permissionsTestBearer)
 		routes := routeTable{}
 		h.api.registerAdditionalEndpoints(routes)
+		// CA 00:32Z (#cross-team 1583643248491102210), release test: the
+		// config save inside patchPermissions applies the config's gateway
+		// log level to the GLOBAL logger (rest_config.go calls
+		// logger.SetLevelFromString; shipped default "warn") and nothing
+		// restored it, so every later test of this binary missed INFO lines.
+		// Capture the level before the save and restore it when the test
+		// ends. Cleanup only — no assertion changes.
+		levelBeforeSave := logger.GetLevel()
+		t.Cleanup(func() { logger.SetLevel(levelBeforeSave) })
 		w := patchPermissions(t, h.api, routes, `{"skill_policies":{"`+key+`":"deny"}}`)
 		require.Equal(t, http.StatusOK, w.Code, "%s", w.Body.String())
 		storedAfterWrite := readNativeConfig(t, h.api.homePath)
