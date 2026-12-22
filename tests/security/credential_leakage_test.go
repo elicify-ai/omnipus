@@ -154,7 +154,8 @@ func TestCredentialLeakage(t *testing.T) {
 		require.NoError(t, err, "%s %s must reach the gateway", method, path)
 		defer rp.Body.Close()
 		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(rp.Body)
+		_, readErr := buf.ReadFrom(rp.Body)
+		require.NoError(t, readErr, "the answer of %s %s must be read in full", method, path)
 		require.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rp.StatusCode,
 			"%s %s must be answered as the signed-in admin, got %d: %s",
 			method, path, rp.StatusCode, truncate(buf.String(), 200))
@@ -225,22 +226,27 @@ func TestCredentialLeakage(t *testing.T) {
 	// The two credential needles must be the values the gateway really
 	// accepts, or the scan searches for the wrong thing: GET /api/v1/agents
 	// needs a credential (no credential: 401), and answers 200 to the CLI
-	// credential alone and to the session cookie alone.
-	requireNeedleAccepted := func(label string, attach func(*http.Request), want int) {
+	// credential alone and to the session cookie alone. The CLI-only answer
+	// joins the answer scan below.
+	requireNeedleAccepted := func(label string, attach func(*http.Request), want int) []byte {
 		r, rerr := http.NewRequest(http.MethodGet, gw.URL+"/api/v1/agents", nil)
 		require.NoError(t, rerr)
 		r.Header.Set("Origin", gw.URL)
 		attach(r)
 		rp, derr := gw.HTTPClient.Do(r)
 		require.NoError(t, derr)
+		answer, readErr := io.ReadAll(rp.Body)
 		_ = rp.Body.Close()
+		require.NoError(t, readErr, "the answer of GET /api/v1/agents with %s must be read in full", label)
 		require.Equal(t, want, rp.StatusCode, "GET /api/v1/agents with %s", label)
+		return answer
 	}
 	requireNeedleAccepted("no credential", func(*http.Request) {}, http.StatusUnauthorized)
 	require.NotEmpty(t, admin.session.Value, "the session cookie needle must not be empty")
-	requireNeedleAccepted("the CLI credential needle", func(r *http.Request) {
+	cliAnswer := requireNeedleAccepted("the CLI credential needle", func(r *http.Request) {
 		r.Header.Set("Authorization", "Bearer "+gw.CLIToken())
 	}, http.StatusOK)
+	collectedResponses = append(collectedResponses, cliAnswer)
 	requireNeedleAccepted("the session cookie needle", admin.attachSession, http.StatusOK)
 
 	t.Run("audit_log_no_credential_leaks", func(t *testing.T) {
