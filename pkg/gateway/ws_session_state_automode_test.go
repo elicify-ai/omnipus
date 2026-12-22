@@ -111,8 +111,10 @@ func TestSessionStateFrame_CarriesPerChatAutoApproveModifier(t *testing.T) {
 	assert.False(t, present, "the connection-open emit has no session, so no modifier")
 	assert.Nil(t, mod)
 
-	// Session end clears the modifier; the snapshot follows the server
-	// (the same thing a gateway restart does, since the store is in memory).
+	// Clearing the in-memory modifier (what happens to a session-only ON at
+	// session end or after a gateway restart) leaves the snapshot with none;
+	// it follows the server. A stored per-chat OFF is different: it is
+	// restored at startup and kept at session end (agent sessionmode_persist.go).
 	al.SessionModes().ClearSession(meta.ID)
 	mod, _, _ = emit(meta.ID)
 	assert.Nil(t, mod, "after the server drops the modifier the snapshot must say none")

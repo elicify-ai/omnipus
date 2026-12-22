@@ -19,14 +19,14 @@ func TestWU19_OfficePreviewClosedEnvironment(t *testing.T) {
 	const command = "pkg/preview/launcher/launcher.go"
 	cases := []struct{ name, file, old, replacement, declaration, want string }{
 		{"reviewed_closed_lists", "", "", "", "", ""},
-		{"added_converter_key", program, `"LANG=en_US.UTF-8",`, `"LANG=en_US.UTF-8", "Q62_EXTRA=x",`, "officeConversion.run", ""},
+		{"added_renderer_key", program, `Env:     []string{},`, `Env: []string{"Q62_EXTRA=x"},`, "protocolProgram.run", ""},
 		{"raw_renderer_inheritance", program, `Env:     []string{},`, `Env: os.Environ(),`, "protocolProgram.run", ""},
 		{"generic_renderer_inheritance", program, `Env:     []string{},`, `Env: sandbox.ScrubGatewayEnv(),`, "protocolProgram.run", ""},
 		{"runner_renderer_inheritance", program, `Env:     []string{},`, `Env: sandbox.ScrubGatewayEnvForRunner(),`, "protocolProgram.run", ""},
 		{"nil_inheriting_assignment", command, `cmd.Env = append([]string{}, spec.Env...)`, `cmd.Env = spec.Env`, "Command", ""},
 		{"duplicate_assignment", command, `cmd.Env = append([]string{}, spec.Env...)`, `cmd.Env = append([]string{}, spec.Env...); cmd.Env = os.Environ()`, "Command", ""},
 		{"widening_prepare_hook", "pkg/preview/confine_darwin.go", `return backend.ApplyToCmd(cmd, policy)`, `cmd.Env = append(cmd.Env, "Q62_EXTRA=x"); return backend.ApplyToCmd(cmd, policy)`, "hooksFor", ""},
-		{"duplicate_windows_override", program, `"SystemRoot="+os.Getenv("SystemRoot")`, `"SystemRoot="+os.Getenv("SystemRoot"), "SYSTEMROOT=override"`, "officeConversion.run", ""},
+		{"duplicate_windows_override", program, `Env:     []string{},`, `Env: []string{"SystemRoot=x", "SYSTEMROOT=override"},`, "protocolProgram.run", ""},
 		{"unix_forwarding_enrichment", "pkg/preview/launcher/child_unix.go", `unix.Exec(target[0], target, os.Environ())`, `unix.Exec(target[0], target, append(os.Environ(), "Q62_EXTRA=x"))`, "Main", ""},
 		{"windows_forwarding_enrichment", "pkg/preview/launcher/child_windows.go", `cmd.Env = os.Environ()`, `cmd.Env = append(os.Environ(), "Q62_EXTRA=x")`, "Main", ""},
 		{"before_hidden_dispatch", "pkg/app/app.go", `if code, handled := runHiddenMode(os.Args); handled {`, `os.Setenv("Q62_EXTRA", "x"); if code, handled := runHiddenMode(os.Args); handled {`, "Main", ""},
@@ -62,7 +62,7 @@ func TestWU19_OfficePreviewClosedEnvironment(t *testing.T) {
 				t.Fatalf("unsafe fixture %s must report specific rule %q, got %q", tc.name, want, reason)
 			}
 			t.Logf("rejected for specific rule: %s", want)
-			if tc.name == "added_converter_key" {
+			if tc.name == "added_renderer_key" {
 				t.Logf("actionable diagnostic: %s", reason)
 			}
 			for _, instruction := range []string{"Office preview closed-environment boundary", "security-lead review", "OMNIPUS_OFFICE_UPDATE_ENV_PINS=1", "closed-env-source-pins.json", "CLOSED-ENV-PINS.md"} {

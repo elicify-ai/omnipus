@@ -22,14 +22,14 @@ const freeTextNotice = "SOUL.md and AGENT.md are copied as they are; check them 
 
 // NewExportCommand returns `omnipus export` (FR-050, slice B2 B2A-08):
 // export --agent <id|name> [--agent <id|name> ...] -o <file> [--force].
-// --agent is given 1 to 50 times; every agent goes into one bundle.
+// --agent is given 1 to 500 times (founder Q125); every agent goes into one bundle.
 func NewExportCommand(opts Options) *cobra.Command {
 	var agents []string
 	var out string
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "export --agent <id|name> [--agent <id|name> ...] -o <file>",
-		Short: "Export 1 to 50 custom agents to one .omnpkg package file",
+		Short: "Export 1 to 500 custom agents to one .omnpkg package file",
 		Args: func(c *cobra.Command, args []string) error {
 			if len(args) != 0 {
 				return fail(c, exitUsage, "unexpected argument %q (usage: %s)", args[0], c.UseLine())
@@ -61,7 +61,7 @@ func NewExportCommand(opts Options) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&agents, "agent", nil,
-		"Agent ID or name to export (required; repeat for several agents, at most 50)")
+		"Agent ID or name to export (required; repeat for several agents, at most 500)")
 	cmd.Flags().StringVarP(&out, "out", "o", "", "Output package file path (required)")
 	cmd.Flags().BoolVar(&force, "force", false, "Overwrite an existing output file")
 	setUsageRules(cmd)

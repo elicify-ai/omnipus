@@ -18,7 +18,8 @@ package gateway
 // the run is the executor's own, dispatched by the test.
 // Mutation probes and complete GREEN acceptance belong to independent CHECK.
 //
-// Fix round 4 (team-lead ruling, part B row 8 option 1, part D item 9):
+// Fix round 4 (team-lead ruling, part B row 8 option 1, part D item 9; the refusal text
+// now ruled CA 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695):
 //   - The unattended turn is a real task run, not a cron-job ProcessScheduled turn: S-109
 //     says a scheduled TASK, and the "Not run: needs approval, and task and plan runs never
 //     ask." sentence below is what a task run is given (C-12's unattended column, ST-Q9 A);
@@ -66,7 +67,7 @@ import (
 )
 
 const scheduledWeatherInstructions = "S109-WEATHER-INSTRUCTIONS-9Z"
-const scheduledWeatherRefusal = "Not run: needs approval, and task and plan runs never ask."
+const scheduledWeatherRefusal = "Not run: needs approval, and nobody can be asked in this run."
 
 // scheduledWeatherBody is the SKILL.md of the weather fixture: written as a plain folder for the
 // ordinary rows, and the very same bytes served by the external registry for the verified rows.
@@ -598,9 +599,10 @@ func (h *scheduledAllowanceHarness) runS109(t *testing.T) {
 	t.Helper()
 	entry, done := h.pendingFromRealChat(t)
 	snap := h.handler.pendingApprovalSnapshot(entry)
-	// C-24 permission-only skill card; unlike an ordinary tool
-	// card, this new card's specified actions do not include Cancel.
-	assert.Equal(t, []string{"allow_once", "allow_for", "deny"}, snap.OfferedActions)
+	// C-24 permission-only skill card. Q1 ruling (2026-11-22, spec line
+	// 3447): cancel is listed whenever the card shows Cancel, so this card
+	// lists it too — the earlier "no Cancel here" note is superseded.
+	assert.Equal(t, []string{"allow_once", "allow_for", "deny", "cancel"}, snap.OfferedActions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, snap.AllowDurations)
 	nativebinding.Require(t, "pkg/agent", injectScheduledAllowanceClock,
 		"C-26/S-109: named loop-to-ApprovalGrantStore wall/monotonic input; actual card/handler/store are not replaceable")

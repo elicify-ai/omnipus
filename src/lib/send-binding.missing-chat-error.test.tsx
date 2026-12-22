@@ -1,6 +1,6 @@
 // Spec 4.8 / F-q: a generated ErrorFrame has no `code`. With session_id and
-// client_message_id and no first_message_error, the unchanged reducer adds a
-// message-scoped notice in that chat and touches nothing turn-shaped. It does
+// client_message_id and no first_message_error, the reducer adds a
+// message-scoped system error notice (Q21 A) in that chat and touches nothing turn-shaped. It does
 // not fail the user row and it is not "Deleted chat" (BR-12 parked, #1904).
 // The notice text is the frame's own message: sanitizeLegacyErrorMessage
 // leaves a plain sentence unchanged (not JSON, not a dotted prefix).
@@ -71,14 +71,22 @@ describe('a missing chat reported by a generated error frame (spec 4.8 / F-q)', 
     expect(parsed, 'spec 4.8: the real parser delivered the generated error frame').toHaveLength(1)
     expect(parsed[0], 'spec 4.8: the parsed frame still has no code field').not.toHaveProperty('code')
 
-    const notice = chatMessages().find((message) => message.refusalNotice === true)
-    expect(notice, 'F-q: the code-less error is a notice bubble in chat-a').toMatchObject({
-      role: 'assistant',
+    // Founder Q21 = A (P6 fix round 4): every uncoded message-scoped refusal is the
+    // centred system Error notice, live and after reload; only a coded error keeps
+    // the assistant card. The notice is found by its own text, not by a marker.
+    const notices = chatMessages().filter((message) => message.content === NOTICE)
+    expect(notices, 'F-q: exactly one notice carries the frame message, none lost or duplicated').toHaveLength(1)
+    expect(notices[0], 'F-q + Q21 A: the code-less error is a system error notice in chat-a').toMatchObject({
+      role: 'system',
       content: NOTICE,
       status: 'error',
-      refusalNotice: true,
       isStreaming: false,
     })
+    expect(notices[0].refusalNotice, 'Q21 A: not the retired assistant refusal bubble').toBeUndefined()
+    expect(
+      chatMessages().filter((message) => message.role === 'assistant' && (message.content === NOTICE || message.refusalNotice === true)),
+      'Q21 A: the refusal adds no assistant bubble (the send\'s own streaming placeholder is not the refusal)',
+    ).toEqual([])
     const userAfter = chatMessages().find((message) => message.id === userBefore!.id)
     expect(userAfter, 'F-q: the user row is still that message').toMatchObject({
       role: 'user',

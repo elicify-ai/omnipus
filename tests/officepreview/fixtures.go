@@ -5,7 +5,6 @@ package officepreview
 import (
 	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
 	"github.com/elicify-ai/omnipus/pkg/preview/extracttext"
 	"github.com/elicify-ai/omnipus/pkg/preview/launcher"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/elicify-ai/omnipus/tests/officepreview/realprograms"
 	"github.com/stretchr/testify/require"
 )
@@ -34,61 +34,41 @@ func init() {
 	}
 }
 
-// Service uses test-owned protected registration and real installed components.
-// Test-only environment variables name fixture locations; the production
-// resolver never receives those variables as component-root configuration.
+// Service uses test-owned protected registration and the real installed
+// renderer component. Test-only environment variables name fixture locations;
+// the production resolver never receives those variables as component-root
+// configuration.
 //
-// On Linux the registered roots must lie inside the own folder of the program
+// On Linux the registered root must lie inside the own folder of the program
 // path the resolver uses (§3.9). The provisioned real-program layout is
-// <prefix>/share/omnipus/{office,pdfium}, so the prefix derives from the
-// requested root itself and the program path is <prefix>/bin/omnipus — a pure
-// path calculation; the file need not exist (RegisterOptions.Program and
-// Resolver.Executable). On every other system OwnFolder is "" and the test
-// executable stays the program path. Nothing is registered when both flags
-// are false, so that case keeps the test executable (the own folder of the
-// test binary stages no packaged slots, and "absent" stays absent).
-func Service(t *testing.T, office, renderer bool) *preview.Service {
+// <prefix>/share/omnipus/pdfium, so the prefix derives from the requested root
+// itself and the program path is <prefix>/bin/omnipus: a pure path calculation;
+// the file need not exist (RegisterOptions.Program and Resolver.Executable).
+// On every other system OwnFolder is "" and the test executable stays the
+// program path. Nothing is registered when renderer is false, so that case
+// keeps the test executable (the own folder of the test binary stages no
+// packaged slots, and "absent" stays absent).
+func Service(t *testing.T, renderer bool) *preview.Service {
 	t.Helper()
-	officeRoot, rendererRoot := realprograms.Roots(t, office, renderer)
+	ownfolderlock.LockOwnFolder(t)
+	rendererRoot := realprograms.Roots(t, renderer)
 	self, err := os.Executable()
 	require.NoError(t, err)
 	program := self
-	root := ""
-	if office {
-		root = officeRoot
-	} else if renderer {
-		root = rendererRoot
-	}
-	if office && !renderer && runtime.GOOS == "linux" {
-		// "Renderer absent" must stay absent even where the provisioned
-		// layout puts the renderer slot next to the Office slot (the
-		// real-program CI job): the resolver reads packaged slots next to the
-		// program, so register Office from a private prefix that holds only
-		// that slot, mirrored with hard links (a copy where linking is not possible).
-		stage := t.TempDir()
-		slot := filepath.Join(stage, "share", "omnipus", filepath.Base(officeRoot))
-		mirrorTree(t, officeRoot, slot)
-		officeRoot, root = slot, slot
-	}
-	if root != "" && runtime.GOOS == "linux" {
+	if renderer && runtime.GOOS == "linux" {
 		// <prefix>/share/omnipus/<slot> → <prefix>; the slot depth is fixed by
 		// the provision layout. A root that does not fit it cannot pass the
 		// Linux own-folder rule, so it blocks loudly instead of resolving
 		// nothing or silently registering outside. Other platforms have no
 		// own-folder rule (OwnFolder is ""), so the test executable stays.
-		prefix := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+		prefix := filepath.Dir(filepath.Dir(filepath.Dir(rendererRoot)))
 		program = filepath.Join(prefix, "bin", "omnipus")
 		own := component.OwnFolder(program, "linux")
-		require.True(t, own != "" && strings.HasPrefix(root, own+string(filepath.Separator)),
-			"BLOCKED: the provisioned real-program layout must be <prefix>/share/omnipus/<slot> (got root %s, derived own folder %s) — required by office-preview spec §3.9 on Linux", root, own)
+		require.True(t, own != "" && strings.HasPrefix(rendererRoot, own+string(filepath.Separator)),
+			"BLOCKED: the provisioned real-program layout must be <prefix>/share/omnipus/<slot> (got root %s, derived own folder %s) — required by office-preview spec §3.9 on Linux", rendererRoot, own)
 	}
 	home := t.TempDir()
 	opts := component.RegisterOptions{Home: home, Operator: "office-preview-test", Program: program}
-	if office {
-		opts.Folder = officeRoot
-		_, err = component.RegisterOffice(opts)
-		require.NoError(t, err)
-	}
 	if renderer {
 		opts.Folder = rendererRoot
 		_, err = component.RegisterRenderer(opts)
@@ -97,54 +77,6 @@ func Service(t *testing.T, office, renderer bool) *preview.Service {
 	svc, err := preview.New(preview.Config{Home: home, Self: self, Resolver: &component.Resolver{Home: home, Executable: program}})
 	require.NoError(t, err)
 	return svc
-}
-
-// mirrorTree recreates src under dst as real folders; each file is a hard link to
-// the original (a copy only across disks), so a large component is cheap.
-func mirrorTree(t *testing.T, src, dst string) {
-	t.Helper()
-	require.NoError(t, filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, relErr := filepath.Rel(src, p)
-		if relErr != nil {
-			return relErr
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		info, infoErr := d.Info()
-		if infoErr != nil {
-			return infoErr
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			link, readErr := os.Readlink(p)
-			if readErr != nil {
-				return readErr
-			}
-			return os.Symlink(link, target)
-		}
-		if linkErr := os.Link(p, target); linkErr == nil {
-			return nil
-		}
-		// Another disk than the original: copy instead of linking.
-		in, openErr := os.Open(p)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() { _ = in.Close() }()
-		out, createErr := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, info.Mode().Perm())
-		if createErr != nil {
-			return createErr
-		}
-		if _, copyErr := io.Copy(out, in); copyErr != nil {
-			_ = out.Close()
-			return copyErr
-		}
-		return out.Close()
-	}))
 }
 
 // PDF emits an independently specified PDF: 200 x 100 points, alternating

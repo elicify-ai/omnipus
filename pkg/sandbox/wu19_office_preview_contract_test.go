@@ -83,10 +83,9 @@ func wu19OfficeContext(file *wu19File, decl ast.Decl) *wu19Function {
 // the approval. References as function values are checked as well as calls.
 func (p *wu19Inventory) officePreviewBoundaryReferences() string {
 	allowed := map[string]map[string]int{
-		wu19PreviewLauncher + ".Command":                   {wu19PreviewLauncher + ".Start": 1},
-		wu19PreviewLauncher + ".Start":                     {wu19PreviewPackage + ".protocolProgram.run": 1, wu19PreviewPackage + ".officeConversion.startOnce": 1},
-		wu19PreviewLauncher + ".Main":                      {"github.com/elicify-ai/omnipus/pkg/app.runHiddenMode": 1},
-		wu19PreviewPackage + ".officeConversion.startOnce": {wu19PreviewPackage + ".officeConversion.run": 1},
+		wu19PreviewLauncher + ".Command": {wu19PreviewLauncher + ".Start": 1},
+		wu19PreviewLauncher + ".Start":   {wu19PreviewPackage + ".protocolProgram.run": 1},
+		wu19PreviewLauncher + ".Main":    {"github.com/elicify-ai/omnipus/pkg/app.runHiddenMode": 1},
 	}
 	for _, file := range p.files {
 		if file.imports["."] == wu19PreviewLauncher {

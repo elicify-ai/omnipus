@@ -12,6 +12,7 @@ import {
   UserContextResponse as UserContextResponseSchema,
   // #264 Notifications (contract-first #8):
   NotificationList as NotificationListSchema,
+  NotificationPreferences as NotificationPreferencesSchema,
   TokenUsageSummary as TokenUsageSummarySchema,
   // Version drift detection (used by fetchVersion → useVersionCheck):
   VersionResponse as VersionResponseSchema,
@@ -29,6 +30,8 @@ import type {
   TokenUsageSummary,
   // #264 Notifications (contract-first #8):
   NotificationList,
+  NotificationPreferences,
+  NotificationPreferencesUpdate,
   // Version drift detection (used by useVersionCheck):
   VersionResponse,
   // Voice provider capability detection (used by voice-provider-detect):
@@ -64,6 +67,37 @@ export function markNotificationRead(id: string): Promise<void> {
 export function markAllNotificationsRead(): Promise<void> {
   // POST /notifications/read-all — void response.
   return request<void>('/notifications/read-all', { method: 'POST' })
+}
+
+export function deleteNotification(id: string): Promise<void> {
+  // DELETE /notifications/{id} — 204; 404 unknown id; 500
+  // notification_store_unwritable when nothing could be removed (spec §7.3).
+  return request<void>(`/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function clearNotifications(): Promise<void> {
+  // DELETE /notifications — 204; removes every entry of the caller as one
+  // store change (one notification_cleared frame, spec §7.2/§7.3).
+  return request<void>('/notifications', { method: 'DELETE' })
+}
+
+export function getNotificationPreferences(): Promise<NotificationPreferences> {
+  // GET /notification-preferences (spec §7.3, §9.1).
+  return request<NotificationPreferences>(
+    '/notification-preferences',
+    undefined,
+    NotificationPreferencesSchema as ZodType<NotificationPreferences>,
+  )
+}
+
+export function updateNotificationPreferences(update: NotificationPreferencesUpdate): Promise<NotificationPreferences> {
+  // PATCH /notification-preferences — field-level partial update against
+  // base_revision; 409 NotificationPreferencesConflict, 400 codes of §9.2.
+  return request<NotificationPreferences>(
+    '/notification-preferences',
+    { method: 'PATCH', body: JSON.stringify(update) },
+    NotificationPreferencesSchema as ZodType<NotificationPreferences>,
+  )
 }
 
 // ── Gateway Status ────────────────────────────────────────────────────────────

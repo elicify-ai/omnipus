@@ -4,7 +4,7 @@ The Library is the file surface of every [workspace](workspaces.md): the images,
 
 ## What it is
 
-A file explorer with a preview pane. The tree shows each workspace and everything inside it: folders, files you upload, files your agents create, and any folder you mounted from your Mac. Click a file and the pane renders it: pictures display, video and audio play, PDFs open for filling and signing, HTML pages run live.
+A file explorer with a preview pane. The Library shows exactly one workspace at a time, the active one, and everything inside it: folders, files you upload, files your agents create, and any folder you mounted from your Mac. Click a file and the pane renders it: pictures display, video and audio play, PDFs open for filling and signing, HTML pages run live.
 
 Ordinary files belong to the workspace. Mounted folders are your real files, shown where they live on your Mac; every edit writes to the actual disk. The text side of the Library is the [knowledge base](knowledge.md); this page is about files.
 
@@ -24,15 +24,19 @@ Files arrive three ways:
 
 ## How to open the Library
 
-1. Click **Library** in the sidebar. The panel opens with every workspace listed as a top-level folder.
-2. From a workspace, select its **Library** panel toggle in the workspace bar (or the panels menu on a narrow bar). The panel opens already inside that workspace's files. The sidebar **Library** entry is different: it lists every workspace. There is no Library button in the chat header.
+1. Click **Library** in the sidebar. The panel opens on the files of the active workspace, the one your current chat belongs to. If no workspace is active yet, it opens the default workspace (or the first one if none is marked default) without changing your chat; with no workspaces at all it says **No workspace yet**.
+2. From a workspace, select its **Library** panel toggle in the workspace bar (or the panels menu on a narrow bar). The panel opens already inside that workspace's files, the same as the sidebar entry. There is no Library button in the chat header.
+
+The Library shows only the active workspace. There is no list of all workspaces and no way to move above the workspace's top folder; to see another workspace's files, switch workspace in the sidebar. **Move** and **Copy** can still send a file to another workspace; you stay where you are.
 3. Select **Expand Library panel** in the panel heading for a full-screen Library. In a normal browser tab, this opens a new tab or switches to a tab Omnipus recognises as already showing it. In an installed app or standalone Chrome window, it uses the same window instead; **Back to chat** returns there with Library re-docked. A newly opened tab carries the current workspace and the selected file, if any, in its address. With no file selected, the browsed subfolder is not carried over. The docked panel closes after the handoff. Use **Back to chat** to leave the full-screen view; [panels beside chat](using-omnipus-ui.md#panels-beside-chat) explains how the panel is restored and the same-tab fallback.
 
 ## Links from chat
 
 When an agent mentions a file in its reply, the file name can be a link. Select it (or press **Enter** on it) and the Library opens beside the chat on that file. Knowledge notes and bases work the same way: a note opens with its side rail and a `.base` file opens as its preview. The link works the same while the reply is still being written and after it has finished.
 
-- **Which workspace.** A link written as `omnipus://file/<workspace>/<path>` names its own workspace. A plain file path such as `notes/plan.md` opens in the workspace the chat belongs to. In Omnipus's own chat, and in a chat that belongs to no workspace, a plain path stays plain text; full `omnipus://file/` links still work there.
+- **Which workspace.** A link written as `omnipus://file/<workspace>/<path>` names its own workspace. If that is not the active workspace, selecting the link switches your workspace to it, the same way picking it in the sidebar does: the chat changes to that workspace's chat and the Library opens the file. A message you typed but did not send stays in the chat you left, and a short notice says so; files you attached from the Library to that unsent message are removed, because they belong to the old workspace. A link to a workspace that does not exist switches nothing: the Library names the missing workspace and offers a button to open the Library of your current workspace. The exception is a workspace that was deleted after your workspace list last loaded: Omnipus still switches to it, then the Library shows **Could not load this folder.** with **Retry**, because the list that Omnipus checked is out of date. Reload the page to get an up-to-date list. A plain file path such as `notes/plan.md` opens in the workspace the chat belongs to. In Omnipus's own chat, and in a chat that belongs to no workspace, a plain path stays plain text; full `omnipus://file/` links still work there.
+- **When the workspace list cannot load.** If Omnipus cannot load your list of workspaces, a link to another workspace that is not already in your sidebar cannot be checked. The Library then opens showing **Could not load workspaces.** with **Retry**, not a message that the workspace does not exist, and it shows no workspace's files. Selecting the link again does not switch your workspace. Select **Retry**: once the list loads, Omnipus switches to the link's workspace if it exists, or names it as missing if it does not.
+- **A file or folder that is not there.** When a link or a Library address names a file or folder that does not exist in the workspace, the Library says so above the listing: **"notes/old.md" was not found. Showing the folder that would contain it.** When even the folder that would hold it is gone, the Library shows the nearest folder that still exists, at the least the workspace's top level, and says **"gone/dir/old.md" was not found. Showing the nearest folder that exists.** One slash at the end of an address is ignored, so `notes/` opens the folder `notes`. A folder that cannot be loaded for another reason, such as a server error, shows **Could not load this folder.** with **Retry** instead.
 - **What the link really opens.** If the words you see are not the file's name or path, the real location follows them in muted text, for example **W / secrets/payroll.xlsx**, so you can check it without hovering.
 - **Open outside the panel.** Modified clicks, including Ctrl-click or Cmd-click, Shift-click and middle-click, follow the full-page Library address using your browser's normal link behavior. Omnipus leaves those clicks to the browser rather than forcing a new tab.
 - **Unsaved edits.** If the Library or Mail has unsaved changes, you are asked before it moves; **Cancel** leaves everything as it was. While that question is open, further link clicks are ignored.
@@ -118,7 +122,7 @@ The preview pane picks its surface by file type.
 
 ### Office documents
 
-A `.docx` or `.pptx` file is drawn in your browser, inside a sealed-off frame: no conversion and no LibreOffice. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original document.
+A `.docx` or `.pptx` file is drawn in your browser, inside a sealed-off frame, with no conversion. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original document.
 
 - **Word** shows the document as it reads, page after page, breaking pages only where the file itself stores a break. Comments and tracked changes are not shown. On a narrow window the pages are scaled down to fit the width; they are never scaled up.
 - **PowerPoint** shows the slides one below the other, each fitted to the preview. Slides are drawn as you scroll to them.
@@ -135,19 +139,9 @@ A `.docx` or `.pptx` file is drawn in your browser, inside a sealed-off frame: n
 
 [Mark & ask](#mark-an-area-and-ask-the-agent) works in these previews too.
 
-**The older converted view.** Omnipus can also show a Word, PowerPoint or Excel file by converting it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and drawing the pages in the same viewer as a PDF. The Library uses it only for a format that a release switches back to it; in this version no format is switched back. When it is used, **Download** still gives you the original document, not the PDF, and the following applies.
-
-Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
-
-- **Office preview is not set up.** Re-run the Omnipus installer, or register LibreOffice with `omnipus office register <folder>`. On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
-- **Not a supported file.** Only `.docx`, `.xlsx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
-- **Too large.** Files over 50 MiB are not converted.
-- **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.
-- **Conversion failed.** The conversion could not be completed. The card gives a short reason, for example that Omnipus could not prepare the conversion or that it used too much memory; when no specific reason is known, it says LibreOffice could not convert the file.
-
 ### Excel workbooks
 
-A `.xlsx` file opens as a grid, drawn in your browser: no conversion and no LibreOffice. You see the sheet tabs, the cells with their formatting, and a formula bar that shows the selected cell's formula. The view is read-only: you can scroll, switch sheets and select cells, but there is no Edit, sort or filter, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original workbook.
+A `.xlsx` file opens as a grid, drawn in your browser, with no conversion. You see the sheet tabs, the cells with their formatting, and a formula bar that shows the selected cell's formula. The view is read-only: you can scroll, switch sheets and select cells, but there is no Edit, sort or filter, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original workbook.
 
 **Formulas.** A result saved in the file is shown exactly as saved. Files written by agents or other programs often store formulas without results; the preview calculates those when it opens, so you see numbers instead of empty cells. `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` are calculated only when the file saved no result for that cell; the preview calculates them when it opens and never writes them back. A result the file already saved is shown as saved, for these functions too. A formula the preview cannot calculate shows its formula text instead, for example `=XLOOKUP(A2,…)`. That happens for:
 

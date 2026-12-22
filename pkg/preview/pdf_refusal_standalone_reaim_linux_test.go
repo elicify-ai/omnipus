@@ -49,6 +49,17 @@ func reaimPDFWorld(t *testing.T, registered bool) (home, bin, own, root string) 
 	return home, bin, own, root
 }
 
+// reaimPDFWorldRoot stages the same world as reaimPDFWorld and returns only
+// the renderer root, for the positive controls that need nothing else.
+func reaimPDFWorldRoot(t *testing.T, registered bool) string {
+	t.Helper()
+	home, bin, own, root := reaimPDFWorld(t, registered)
+	_ = home
+	_ = bin
+	_ = own
+	return root
+}
+
 func reaimPDFNonRoot(t *testing.T) {
 	t.Helper()
 	if os.Getuid() == 0 {
@@ -223,11 +234,11 @@ func TestPDFPreview_UnreadableOwnAncestorKeepsPermissionCause(t *testing.T) {
 }
 
 func TestPDFPreview_PackagedLaunchObserverPositiveControl(t *testing.T) {
-	_, _, _, root := reaimPDFWorld(t, false)
+	root := reaimPDFWorldRoot(t, false)
 	reaimPDFObserveKnownExec(t, root)
 }
 
 func TestPDFPreview_RegisteredLaunchObserverPositiveControl(t *testing.T) {
-	_, _, _, root := reaimPDFWorld(t, true)
+	root := reaimPDFWorldRoot(t, true)
 	reaimPDFObserveKnownExec(t, root)
 }

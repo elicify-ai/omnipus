@@ -105,7 +105,7 @@ func (r *Resolver) registeredOutsideOwn(root string) *ComponentError {
 }
 
 // CheckRegisteredRoot repeats the OF-4 use check for an already resolved
-// component before it is used again (a cached LibreOffice): nil for a
+// component before it is used again (a cached component): nil for a
 // packaged component and off Linux.
 func (r *Resolver) CheckRegisteredRoot(c *Component) *ComponentError {
 	if c == nil || c.Manifest == nil || c.Manifest.Trust != TrustOperatorRegistered {
@@ -180,10 +180,6 @@ func outsideOwnRegistrationError(kind Kind, given, resolved string, resolvedOK b
 	shown := given
 	if resolvedOK && resolved != given {
 		shown += " (links lead to " + resolved + ")"
-	}
-	if kind == KindOffice {
-		return fmt.Errorf("LibreOffice folder %s is outside Omnipus's own folder (%s); on Linux, Omnipus accepts only a LibreOffice inside that folder. Re-run the Omnipus installer, which puts LibreOffice in %s, or put LibreOffice in a new folder inside %s and register that folder",
-			shown, own, filepath.Join(own, "office"), own)
 	}
 	return fmt.Errorf("PDF renderer folder %s is outside Omnipus's own folder (%s); on Linux, Omnipus accepts only a PDF renderer inside that folder. Re-run the Omnipus installer, which puts the renderer in %s, or unpack the renderer release in a new folder inside %s and register that folder",
 		shown, own, filepath.Join(own, "pdfium"), own)

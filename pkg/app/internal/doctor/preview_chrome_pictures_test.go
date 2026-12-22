@@ -60,6 +60,15 @@ func chromePicturesWarnings(warnings []warning) []warning {
 	return matched
 }
 
+// managedLayoutIsRuntimeTier says whether the managed-download layout is a
+// place the runtime looks for Chrome on this machine. Chrome-for-testing
+// ships a Linux build for amd64 only (browser installer.go::cftPlatform
+// refuses linux/arm64), so there the managed layout is never scanned. A
+// fixed platform fact, independent of the product under test.
+func managedLayoutIsRuntimeTier() bool {
+	return runtime.GOOS == "linux" && runtime.GOARCH == "amd64"
+}
+
 // seedManagedChromeDouble writes an executable shell-script double at the
 // managed-install layout the browser package resolves on Linux
 // (installer.go::findInstalledBinary over <home>/browser/chromium). It writes
@@ -107,9 +116,16 @@ func TestDoctor_ChromePicturesLine_SilentWhenAvailableWithoutLaunching(t *testin
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	marker := filepath.Join(t.TempDir(), "chrome-was-launched.marker")
-	seedManagedChromeDouble(t, home, marker)
+	bin := seedManagedChromeDouble(t, home, marker)
 
-	warnings := checkConfig(&config.Config{})
+	cfg := &config.Config{}
+	if !managedLayoutIsRuntimeTier() {
+		// No managed download exists for this platform, so the runtime never
+		// scans the managed layout here: point the documented
+		// tools.browser.exec_path at the same double instead.
+		cfg.Tools.Browser.ExecPath = bin
+	}
+	warnings := checkConfig(cfg)
 	matched := chromePicturesWarnings(warnings)
 	require.Empty(t, matched,
 		"with a resolvable Chrome doctor must stay silent on this check (R2.10 ruling: report only "+

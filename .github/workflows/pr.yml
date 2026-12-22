@@ -93,6 +93,11 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       go: ${{ steps.decide.outputs.go }}
       spa: ${{ steps.decide.outputs.spa }}
+      # #1124/#1125 F2 (Chief Architect ruling 2026-12-10): NOT a job gate. Only
+      # tool-error-status-lint reads it, inside its single guards.sh step, to
+      # decide whether check-ci-cluster-dispatcher.test.sh runs its slow mutant
+      # cases. Same fail-open shape as go/spa: 'true' on every push.
+      dispatcher: ${{ steps.decide.outputs.dispatcher }}
     steps:
       - name: Filter changed paths — anything-but-docs (pull_request only)
         # dorny/paths-filter's GitHub-API mode needs no checkout for
@@ -209,6 +214,13 @@ jobs:
               # vitest matrix actually covers every test file, so it must not
               # be changeable without the SPA gates running.
               - 'scripts/**'
+            # #1124/#1125 F2: the inputs of the dispatcher guard's self-test
+            # (scripts/check-ci-cluster-dispatcher.test.sh): the guard and its
+            # companion, and the dispatcher, runner and selfcheck it mutates
+            # under deploy/ci-worker/. Read only by tool-error-status-lint.
+            dispatcher:
+              - 'scripts/check-ci-cluster-dispatcher*'
+              - 'deploy/ci-worker/**'
 
       - name: Decide whether the full job set must run
         id: decide
@@ -236,6 +248,16 @@ jobs:
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
             echo "spa=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          # dispatcher (#1124/#1125 F2): same fail-open shape. Only a
+          # pull_request whose lang_filter step succeeded can get 'false';
+          # a release/main push always gets 'true'.
+          if [ "${{ github.event_name }}" = "pull_request" ] \
+             && [ "${{ steps.lang_filter.outcome }}" = "success" ]; then
+            echo "dispatcher=${{ steps.lang_filter.outputs.dispatcher }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "dispatcher=true" >> "$GITHUB_OUTPUT"
           fi
 
   setup:
@@ -1353,7 +1375,27 @@ jobs:
         run: tar -xf node_modules.tar
 
       - name: Run every discovered guard (scripts/guards.sh)
-        run: bash scripts/guards.sh
+        # #1124/#1125 F2 (Chief Architect ruling 2026-12-10): the dispatcher
+        # guard's self-test runs its slow mutant cases (tests 4 to 10, about
+        # 15 of its 20 minutes) only when its inputs changed, and always on a
+        # release/main push. It uses the companion's own documented knob,
+        # GUARD_TESTS ("unset runs them all"); a value naming no test number
+        # skips exactly the cases wrapped in want(). Tests 1 to 3 of the
+        # companion and every guard, the dispatcher guard included, still run
+        # on every PR; this stays the single guards.sh step (C-92). Fail-open:
+        # anything other than an explicit 'false' runs the full self-test.
+        env:
+          DISPATCHER_INPUTS_CHANGED: ${{ needs.changes.outputs.dispatcher }}
+        run: |
+          set -euo pipefail
+          if [ "$DISPATCHER_INPUTS_CHANGED" = "false" ]; then
+            export GUARD_TESTS=none
+            echo "::notice::dispatcher inputs unchanged: check-ci-cluster-dispatcher.test.sh mutant tests 4-10 skipped (GUARD_TESTS=none); tests 1-3 and every guard still run"
+          else
+            unset GUARD_TESTS
+            echo "dispatcher inputs changed, or not a pull_request: full check-ci-cluster-dispatcher.test.sh"
+          fi
+          bash scripts/guards.sh
 
   verify-contracts:
     name: Verify Contracts
@@ -1634,7 +1676,7 @@ jobs:
           # running against an older stdlib than the release ships (a false green
           # on a security gate). This literal is the one place to keep in sync
           # with the `go` directive in go.mod.
-          go-version-input: '1.27.4'
+          go-version-input: '1.27.5'
           # The job's own "Setup Go" step above already restored the Go module
           # cache into $GOMODCACHE. The action bundles its OWN setup-go, which
           # by default restores a SECOND module cache into that same, already
@@ -1832,7 +1874,14 @@ jobs:
           retention-days: 7
 
   history-e2e-fixtures:
-    name: Prepare history E2E fixtures and measurement
+    name: Prepare history E2E fixtures
+    # #1124 F1: this job only builds and uploads the two fixture executables the
+    # E2E shards need (about 1.5 min), so the shards no longer wait 13 to 18 min
+    # for the Go-only measurements. The 100k-prefix test moved unchanged to
+    # `history-measurement` below (listed in ci-required's needs). The Section-H
+    # allocation receipt is produced inside the one E2E shard whose spec reads
+    # it (chat-history-paging.prefix-and-real-session-evidence.spec.ts), with
+    # the same producer and validation (deploy/ci-worker/chat-history-ci.py).
     runs-on: ubuntu-latest
     needs: [changes]
     if: success() && needs.changes.outputs.code == 'true'
@@ -1847,6 +1896,31 @@ jobs:
           go-version-file: go.mod
       - name: Build official history fixture driver and seed once per candidate
         run: python3 -I deploy/ci-worker/chat-history-ci.py fixtures
+      - name: Upload candidate history fixture tools
+        uses: actions/upload-artifact@v7
+        with:
+          name: history-e2e-fixtures-${{ github.run_id }}
+          path: build/tools/chat-history-*
+          retention-days: 1
+          overwrite: true
+
+  history-measurement:
+    name: History 100k-prefix measurement
+    # #1124 F1: split out of history-e2e-fixtures so no E2E shard waits for it.
+    # Same gate (`code`), same steps and assertions as before; required through
+    # ci-required's needs.
+    runs-on: ubuntu-latest
+    needs: [changes]
+    if: success() && needs.changes.outputs.code == 'true'
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: Prepare embed stub for isolated history measurement
         run: |
           mkdir -p pkg/gateway/spa/assets
@@ -1884,26 +1958,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
-      - name: Capture Section-H history page allocation receipt
-        env:
-          OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT: ${{ github.workspace }}/build/tools/chat-history-measurements.log
-        run: python3 -I deploy/ci-worker/chat-history-ci.py measurement --receipt "$OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT"
-      - name: Preserve actual T18 producer log
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: history-measurement-${{ github.run_id }}
-          path: build/tools/history-measurement-test.log
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
-      - name: Upload candidate history fixture tools
-        uses: actions/upload-artifact@v7
-        with:
-          name: history-e2e-fixtures-${{ github.run_id }}
-          path: build/tools/chat-history-*
-          retention-days: 1
-          overwrite: true
 
   test-shards:
     name: Go Tests (${{ matrix.shard }})
@@ -1921,10 +1975,13 @@ jobs:
     env:
       # See comment on the lint job above.
       CGO_ENABLED: "0"
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
+      # Cut check (BASE-19, CA ruling 208): TestBaseNoStubAtCut in pkg/gateway
+      # skips unless this is set, so the CI run at the cut proves no stub remains.
+      OMNIPUS_CUT_CHECK: "1"
       # OPENROUTER_API_KEY is required by tests that boot a real gateway via
       # testutil.StartTestGateway (the test_harness override hook was removed
       # 2026-05-10; tests now hit real OpenRouter for any LLM-driven path).
@@ -2509,7 +2566,7 @@ jobs:
     needs: [changes, setup, go-test-plan]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
     env:
-      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # Tests that need the real PDF renderer hand over
       # to the job named here instead of failing BLOCKED. Only normal Go jobs
       # set this; the dedicated job must not, and refuses to run if it is set.
       OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
@@ -2542,6 +2599,14 @@ jobs:
       - name: Prepare SPA embed stub (backend tests)
         run: |
           mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
+
+      - name: Setup Python for the Office inspector tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Office inspector test packages
+        run: bash scripts/office-preview-real/python-test-deps.sh
 
       - name: State which Office preview tests belong to the dedicated job
         run: bash scripts/office-preview-real/notice.sh
@@ -3100,8 +3165,8 @@ jobs:
             --exclude './src/routeTree.gen.ts'
   office-preview-real:
     name: Office preview real programs
-    # The tests in scripts/office-preview-real/real-tests.txt, on real programs:
-    # the pinned official LibreOffice and an omnipus-pdfium built from its pins.
+    # The tests in scripts/office-preview-real/real-tests.txt, on the real
+    # program: an omnipus-pdfium built from its pins.
     # Each test runs in its own process. The job fails if any test fails, is
     # skipped, reports BLOCKED or did not run at all; run-real-tests.test.sh
     # proves those checks can fail before the real tests start.
@@ -3127,30 +3192,15 @@ jobs:
       - name: Prove the pass checks can fail
         run: bash scripts/office-preview-real/run-real-tests.test.sh
 
-      - name: Install the system libraries LibreOffice links against
-        # From the ELF NEEDED entries of soffice.bin and libmergedlo.so that the
-        # LibreOffice archive does not ship itself, plus a known font set.
-        # fonts-lato and fonts-wqy-zenhei are system fonts LibreOffice does not
-        # bundle (a named Latin font and a CJK font): the Q1 B row
-        # TestPreviewOffice_Q1B_ForcedConfinedBootMatchesOpen refuses to run
-        # without them, because a font lost to the confined boot would
-        # otherwise be invisible. fontconfig provides the fc-list it uses to
-        # check that both fonts are present (libfontconfig1 is the library only).
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-6 libxext6 libxinerama1 libcairo2 libcups2t64 libdbus-1-3 \
-            libfontconfig1 libfreetype6 libglib2.0-0t64 libnss3 libnspr4 fonts-liberation \
-            fontconfig fonts-lato fonts-wqy-zenhei
-
       - name: Restore downloaded archives
-        # Saves re-downloading only. provision.sh and build.sh check the
-        # SHA-256 of every archive, restored or fresh.
+        # Saves re-downloading only. build.sh checks the SHA-256 of every
+        # archive, restored or fresh.
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/office-real-downloads
-          key: office-real-${{ hashFiles('scripts/office-preview-real/pins.env', 'native/omnipus-pdfium/pins.env') }}
+          key: office-real-${{ hashFiles('native/omnipus-pdfium/pins.env') }}
 
-      - name: Provision the pinned LibreOffice and PDF renderer
+      - name: Provision the PDF renderer
         run: bash scripts/office-preview-real/provision.sh "$RUNNER_TEMP/office-real" "$RUNNER_TEMP/office-real-downloads"
 
       - name: Run the real-program tests
@@ -3385,10 +3435,37 @@ jobs:
           chmod +x build/tools/chat-history-fixture.test build/tools/chat-history-seed
           test -s build/tools/chat-history-fixture.test
           test -s build/tools/chat-history-seed
-          test -s build/tools/chat-history-measurements.log
-          printf 'OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT=%s/build/tools/chat-history-measurements.log\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           printf 'OMNIPUS_CHAT_HISTORY_FIXTURE_BINARY=%s/build/tools/chat-history-fixture.test\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           printf 'OMNIPUS_CHAT_HISTORY_SEED_BINARY=%s/build/tools/chat-history-seed\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+
+      # #1124 F1: the Section-H (T18) allocation receipt used to come from
+      # history-e2e-fixtures, which made every shard wait for it. Its only E2E
+      # reader is the T18 test in the spec named below, so only the shard that
+      # holds that spec produces it, here, before the gateway starts. Same
+      # producer, same validation and same artifact as before. Keyed on the
+      # spec, not the shard name, so moving the spec in shards.json keeps it fed.
+      # The job-level gateway and model-key variables are unset so the Go test
+      # sees the same environment it had in its former job.
+      - name: Capture Section-H history page allocation receipt (shard with its reader spec)
+        id: section_h_receipt
+        if: contains(matrix.specs, 'tests/e2e/chat-history-paging.prefix-and-real-session-evidence.spec.ts')
+        env:
+          OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT: ${{ github.workspace }}/build/tools/chat-history-measurements.log
+        run: |
+          set -euo pipefail
+          unset OMNIPUS_HOME MINIMAX_KEY OPENROUTER_KEY_A OPENROUTER_KEY_B OPENROUTER_KEY_C
+          python3 -I deploy/ci-worker/chat-history-ci.py measurement --receipt "$OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT"
+          test -s "$OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT"
+          printf 'OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT=%s\n' "$OMNIPUS_CHAT_HISTORY_MEASUREMENT_RECEIPT" >> "$GITHUB_ENV"
+      - name: Preserve actual T18 producer log
+        if: always() && steps.section_h_receipt.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: history-measurement-${{ github.run_id }}
+          path: build/tools/history-measurement-test.log
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       - name: Prepare gateway home directory
         # Fresh directory every run — never reuse state between jobs.
@@ -4008,6 +4085,7 @@ jobs:
       - test-race
       - chat-history-core
       - history-e2e-fixtures
+      - history-measurement
       - security
       - office-preview-real
       - perf-smoke

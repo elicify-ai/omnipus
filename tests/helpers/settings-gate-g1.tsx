@@ -60,7 +60,7 @@ type Reply = (call: GateCall) => Response | Promise<Response>
 export function transportG1() {
   const defaults: Record<string, unknown> = {
     '/state': { onboarding_complete: true, identity: { mode: 'local', edition: 'core', signed_in: true } },
-    '/auth/validate': {}, '/auth/reauth': { verified: true, token: 'g1-single-use-consent', expires_in: 300 },
+    '/auth/validate': { username: 'g1-tester' }, '/auth/reauth': { verified: true, token: 'g1-single-use-consent', expires_in: 300 },
     '/config': { gateway: { host: '127.0.0.1', port: 5000, hot_reload: true, log_level: 'info', dev_mode_bypass: false }, agents: { defaults: { default_model: { provider: 'openrouter', model: 'g1-model-a' } } }, security: { exec_timeout_seconds: 0, max_background_seconds: 0, rate_limits: {} }, storage: { retention: { session_days: 90 } }, tools: { exec: { enable_proxy: false } } },
     '/config/pending-restart': [], '/about': aboutG1, '/version': { version: '1.2.3', build_sha: 'abc1234' },
     '/providers': providersG1, '/providers/catalog': catalogG1,

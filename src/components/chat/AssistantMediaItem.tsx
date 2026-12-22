@@ -16,6 +16,14 @@ import { FolderOpen } from '@phosphor-icons/react'
 import type { LibraryRef } from '@/lib/api/generated/asyncapi-types'
 import { Button } from '@/components/ui/button'
 import { openLibraryAt } from '@/components/library/openLibraryAt'
+// "Open in Library" on a card of another workspace switches the workspace,
+// and that switch reads the left chat's draft, which needs the chat store to
+// have bound the draft state (drafts.ts::bindDraftHost, run when the store
+// module loads). A media card can render before anything else loaded the
+// store, so it loads the store here. The store never imports this module, so
+// this adds no cycle (the shared openLibraryAt.ts must not do it: the store's
+// open-in-library slice imports that module).
+import '@/store/chat'
 import { ChatFileAttachment } from './ChatFileAttachment'
 import { ChatImage } from './ChatImage'
 

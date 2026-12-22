@@ -1751,8 +1751,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Export 1 to 50 custom agents as one .omnpkg package
-         * @description Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+         * Export a selection (up to 500 agents) as one .omnpkg package
+         * @description Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over the bundle size limit (details.limit_bytes) is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review's plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
          */
         post: operations["exportPackage"];
         delete?: never;
@@ -1771,8 +1771,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Review what a bundle of 1 to 50 agents would contain (export review)
-         * @description Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+         * Review what a bundle (up to 500 agents) would contain (export review)
+         * @description Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
          */
         post: operations["createPackageExportPlan"];
         delete?: never;
@@ -1801,6 +1801,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/export/plan/{plan_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the bundle of an export review as a plain link
+         * @description Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["downloadPackageExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/import": {
         parameters: {
             query?: never;
@@ -1812,9 +1832,29 @@ export interface paths {
         put?: never;
         /**
          * Upload an .omnpkg package and get a provisional preview
-         * @description Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+         * @description Copies the whole body (at most the upload limit) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
          */
         post: operations["uploadPackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the imports that can still be undone
+         * @description Lists the imports still inside the 7 days "Undo this import" is offered (founder Q139), newest first, read from their journals (CA ruling 3 Dec 2026, wireframe Q2), so the Import page can find a finished import and offer Undo from a new tab or another browser. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["listPackageImports"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1828,7 +1868,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the state of one import
+         * @description Returns the state of one import from its journal (I33), so a reload or a lost answer can show the result and whether "Undo this import" is still offered (undo_until, 7 days after the import, founder Q139). Never sends or repeats an apply. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["getPackageImport"];
         put?: never;
         post?: never;
         /**
@@ -1852,9 +1896,69 @@ export interface paths {
         put?: never;
         /**
          * Apply a staged package import
-         * @description Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+         * @description Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
          */
         post: operations["applyPackageImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/import/{staging_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a whole committed import
+         * @description Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. No password is asked (founder, 4 Dec 2026). Each Undo outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7 days after the import (founder Q139); after that the import is unknown here (404).
+         */
+        post: operations["undoPackageImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List what this install can export
+         * @description Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["getPackageCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/packages/import/{staging_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a staged import again in a mode with the person's choices (Replace or Merge)
+         * @description Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item's action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        post: operations["replanPackageImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2230,7 +2334,7 @@ export interface paths {
         put?: never;
         /**
          * Stage a skill for review before installing it
-         * @description Skills & Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400.
+         * @description Skills & Tools spec C-13. Stages the skill (catalog slug and version, or upload reference) with the existing staging code without publishing it, and returns what the review screen shows. A staged review lives 15 minutes and is removed on expiry, on DELETE and after publish. review_id in the body is refused with 400. Before answering 200 the review runs the same checks Install runs on the staged folder (path rules, a valid SKILL.md, sizes, secret check), so Install is never offered for a package it would refuse.
          */
         post: operations["reviewSkillInstall"];
         delete?: never;
@@ -2728,7 +2832,7 @@ export interface paths {
         };
         /**
          * List MCP servers
-         * @description Returns all configured MCP servers and their connection status.
+         * @description Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).
          */
         get: operations["listMcpServers"];
         put?: never;
@@ -2987,11 +3091,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the authenticated user's notifications */
+        /**
+         * List the authenticated user's notifications
+         * @description A snapshot of the caller's notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
+         */
         get: operations["listNotifications"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear all of the user's notifications
+         * @description Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one `notification_cleared` frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when the file could not be written: nothing is removed and nothing is pushed.
+         */
+        delete: operations["clearNotifications"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3006,9 +3117,34 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark all of the user's notifications read */
+        /**
+         * Mark all of the user's notifications read
+         * @description Each change is pushed to every connection of the caller (FR-007). 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markAllNotificationsRead"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one notification
+         * @description Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as `notification_deleted` (notifications spec §7.2, §7.3).
+         */
+        delete: operations["deleteNotification"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3025,12 +3161,39 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark one notification read */
+        /**
+         * Mark one notification read
+         * @description The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markNotificationRead"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the user's notification preferences
+         * @description The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+         */
+        get: operations["getNotificationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the user's notification preferences
+         * @description Field-level partial update guarded by `base_revision` (notifications spec §9.2). Any 400 rejects the whole update.
+         */
+        patch: operations["updateNotificationPreferences"];
         trace?: never;
     };
     "/workspaces": {
@@ -3359,26 +3522,6 @@ export interface paths {
          * @description Streams the raw bytes of the file at path with a best-effort Content-Type and a Content-Disposition attachment filename. The binary counterpart to GET .../content — used for non-text files and for text files GET .../content reports as too_large. Returns 403 if path resolves outside the workspace's work tree; 404 if path does not exist or names a directory. The 200 response's ETag header carries the same version token GET .../content would return for this path (ADR-083 EMB-007/EMB-007a — byte-identical between the two doors), read directly off the streamed bytes so the annotated-PDF editor — whose only read on its save path is this endpoint — can capture it and send it back as expect_version on PUT .../content-binary. Set on this operation ONLY, never inside the shared byte-stream helper other Library routes reuse, so Range requests and conditional GETs on those other routes are unaffected (ADR-083 EMB-007b).
          */
         get: operations["downloadLibraryFile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library/{workspace_id}/office-pdf": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The PDF version of an Office file in a workspace's work tree
-         * @description Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library's PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace's work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file's content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
-         */
-        get: operations["getLibraryOfficePdf"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4593,7 +4736,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet).
              * @example csrf_missing
              */
             code?: string;
@@ -9276,7 +9419,7 @@ export interface components {
             readonly stale_skill_grants?: string[];
             /**
              * Format: date-time
-             * @description ISO 8601 timestamp of the last successful PUT /agents/{id} update. Returned in list and detail responses.
+             * @description ISO 8601 timestamp of the last successful update of the agent, including a skill-grant removal by an undo or skill delete. Returned in list and detail responses.
              * @example 2026-06-19T12:34:56Z
              */
             updated_at?: string;
@@ -13101,6 +13244,8 @@ export interface components {
              *     ]
              */
             header_names?: string[];
+            /** @description Names (never values) of the secrets this server needs that are not set on this install, for example after an import. The Skills screen shows "Needs a key" when the list is not empty. */
+            missing_secrets?: string[];
         };
         /**
          * McpServerCreate
@@ -15185,7 +15330,7 @@ export interface components {
         };
         /**
          * PackageManifest
-         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
+         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
          */
         PackageManifest: {
             /**
@@ -15195,20 +15340,20 @@ export interface components {
              */
             format: "omnpkg";
             /**
-             * @description Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
-             * @example 2
+             * @description Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
+             * @example 3
              */
             format_version: number;
             /**
-             * @description What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+             * @description What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
              * @example agents
              * @enum {string}
              */
-            scope: "workspace" | "system" | "custom" | "agents";
-            /** @description The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID). */
+            scope: "workspace" | "system" | "custom" | "agents" | "pick" | "everything";
+            /** @description The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID). */
             elements: ({
                 /**
-                 * @description Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+                 * @description Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
                  * @example agent
                  */
                 type: string;
@@ -15240,11 +15385,22 @@ export interface components {
                  * @example 2048
                  */
                 bytes?: number;
+                /**
+                 * @description Format 3. "<type>:<source_id>", unique in the bundle.
+                 * @example agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
+                 */
+                ref?: string;
+                /** @description Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows. */
+                owner?: string;
+                /** @description Format 3. Refs of the elements of this bundle that this element uses. */
+                requires?: string[];
+                /** @description Format 3. Package paths of this element's files that are written executable (mode 0755). */
+                executable?: string[];
             } & {
                 [key: string]: unknown;
             })[];
             /**
-             * @description Number of elements per element type.
+             * @description Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
              * @example {
              *       "agent": 1
              *     }
@@ -15290,10 +15446,12 @@ export interface components {
                 /** @description Source ID of the element that uses the secret. */
                 used_by: string;
                 /**
-                 * @description Kind of secret (S1b writes executor_env).
+                 * @description Kind of secret (executor_env, program, connector_env, connector_header).
                  * @example executor_env
                  */
                 kind: string;
+                /** @description Format 3. Ref of the element that uses the secret. */
+                used_by_ref?: string;
             }[];
             /** @description Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values. */
             left_out?: {
@@ -15313,16 +15471,24 @@ export interface components {
                 items?: string[];
                 /** @description The agent the row is about; absent on bundle-wide rows. */
                 source_id?: string;
+                /** @description Format 3. Ref of the item the row is about; absent on bundle-wide rows. */
+                ref?: string;
             }[];
-            /** @description Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it. */
+            /** @description Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it. */
             selection?: {
                 /**
-                 * @description The selection scope (agents).
+                 * @description The selection scope (agents, pick, workspace or everything).
                  * @example agents
                  */
                 scope?: string;
                 /** @description The selected agents' source IDs. */
                 agent_ids?: string[];
+                /** @description Format 3. The chosen roots as "<type>:<id>" refs. */
+                roots?: string[];
+                /** @description Format 3. The items left out on purpose as refs. */
+                exclude?: string[];
+                /** @description Format 3. The owned parts turned on (memory, knowledge, files). */
+                types?: string[];
             } & {
                 [key: string]: unknown;
             };
@@ -15331,39 +15497,62 @@ export interface components {
         };
         /**
          * PackageExportRequest
-         * @description Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused with 400 export_selection_invalid.
+         * @description Request body of POST /api/v1/packages/export. The same selection shape and refusals as PackageExportPlanRequest (epic #1094 landing 1, base S5); scope absent means "agents" (1 to 500 distinct agent IDs; founder Q125). Refusals are 400 export_selection_invalid with details.reason.
          */
         PackageExportRequest: {
             /**
-             * @description IDs of the agents to export (1 to 50, distinct).
-             * @example [
-             *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
-             *     ]
-             */
-            agent_ids: string[];
-        };
-        /**
-         * PackageExportPlanRequest
-         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused by the server with 400 export_selection_invalid (not by this schema).
-         */
-        PackageExportPlanRequest: {
-            /**
-             * @description What to review. B1 knows only "agents".
+             * @description What to export; absent means agents.
              * @example agents
              * @enum {string}
              */
-            scope: "agents";
+            scope?: "agents" | "pick" | "workspace" | "everything";
             /**
-             * @description IDs of the agents to review (1 to 50, distinct).
+             * @description IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; may be empty for pick with other roots, workspace or everything.
              * @example [
              *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
              *     ]
              */
             agent_ids: string[];
+            /**
+             * Format: uuid
+             * @description The review this export follows (the page always sends it). When the resolved selection no longer has the reviewed shape the export is refused with 409 plan_stale.
+             */
+            plan_id?: string;
+            /** @description Further chosen items of any exportable kind (pick and workspace only). */
+            roots?: components["schemas"]["PackageElementRef"][];
+            /** @description Items left out on purpose; always wins over a dependency. */
+            exclude?: components["schemas"]["PackageElementRef"][];
+            /** @description Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none. */
+            types?: ("memory" | "knowledge" | "files")[];
+        };
+        /**
+         * PackageExportPlanRequest
+         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2, landing 1 base S5). One selection shape for every entry point (Everything, one workspace, Quick Export, Backup, a hand-picked list). Scope "agents": 1 to 500 distinct agent_ids, no roots. Scope "pick": agent_ids (0 to 500) plus roots of any exportable kind, 1 to 500 in total. Scope "workspace": the same rules as "pick" (a label, so the manifest and the audit say "one workspace"; the page sends one workspace root). Scope "everything": no agent_ids and no roots; every exportable item. Chosen items pull in the items they use; exclude always wins; types turns on owned parts (memory, knowledge, files) of the chosen owners. Refusals are 400 export_selection_invalid with details.reason (no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill), checked by the server, not by this schema.
+         */
+        PackageExportPlanRequest: {
+            /**
+             * @description What to review (see the schema description).
+             * @example agents
+             * @enum {string}
+             */
+            scope: "agents" | "pick" | "workspace" | "everything";
+            /**
+             * @description IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; must be empty for everything.
+             * @example [
+             *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
+             *     ]
+             */
+            agent_ids: string[];
+            /** @description Further chosen items of any exportable kind (pick and workspace only). */
+            roots?: components["schemas"]["PackageElementRef"][];
+            /** @description Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68). */
+            exclude?: components["schemas"]["PackageElementRef"][];
+            /** @description Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none. */
+            types?: ("memory" | "knowledge" | "files")[];
         };
         /**
          * PackageExportPlan
-         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2 (1 to 50 agents). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2; landing 1 allows up to 500 agents (founder Q125). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
          */
         PackageExportPlan: {
             /**
@@ -15386,8 +15575,8 @@ export interface components {
              * @example agents
              * @enum {string}
              */
-            scope: "agents";
-            /** @description The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID. */
+            scope: "agents" | "pick" | "workspace" | "everything";
+            /** @description The reviewed agents only (unchanged since slice B2), one per agent, ordered by name with letter case ignored, then source ID. Every kind, agents included, is in items. */
             elements: {
                 /**
                  * @description Element type (agent in B1).
@@ -15427,7 +15616,7 @@ export interface components {
                  */
                 bytes: number;
             }[];
-            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored. */
+            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref. */
             left_out: {
                 /**
                  * @description What is left out.
@@ -15445,6 +15634,10 @@ export interface components {
                 items?: string[];
                 /** @description The agent the row is about (its source ID); absent on bundle-wide rows. */
                 source_id?: string;
+                /** @description Ref ("<kind>:<id>", this install's ID) of the item the row is about; absent on bundle-wide rows. */
+                ref?: string;
+                /** @description For an excluded_by_user row, plain text saying what happens on the other install without the item. */
+                exclude_effect?: string;
             }[];
             /** @description Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only). */
             needs_secrets: {
@@ -15456,12 +15649,14 @@ export interface components {
                 /** @description Source ID of the element that uses the secret. */
                 used_by: string;
                 /**
-                 * @description Kind of secret.
+                 * @description Kind of secret (executor_env, program, connector_env, connector_header).
                  * @example executor_env
                  */
                 kind: string;
+                /** @description Ref ("<kind>:<id>") of the item that uses the secret. */
+                used_by_ref?: string;
             }[];
-            /** @description Notices the person must see before downloading. B1 always carries exactly one, free_text_copied. */
+            /** @description Notices the person must see before downloading. Always free_text_copied; kinds add memory_copied and connector_address_check. */
             disclosures: {
                 /**
                  * @description Disclosure code.
@@ -15470,12 +15665,25 @@ export interface components {
                 code: string;
                 /** @description Plain-English text of the disclosure. */
                 message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
             }[];
             /**
-             * @description The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
+             * @description The download file name the export will use (same rule as the export's Content-Disposition): for exactly one top-level item of any kind its safe name plus .omnpkg; for several agents and nothing else omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items), with the review's UTC date.
              * @example Writer.omnpkg
              */
             file_name: string;
+            /** @description Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /**
+             * Format: int64
+             * @description Estimated bundle size in bytes before compression.
+             */
+            size_estimate_bytes?: number;
+            /** @description Number of entries the bundle would hold. */
+            entry_count?: number;
         };
         /**
          * PackageImportPreview
@@ -15494,7 +15702,7 @@ export interface components {
              */
             expires_at: string;
             manifest: components["schemas"]["PackageManifest"];
-            /** @description The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. */
+            /** @description Agents only (unchanged since slice B2): the agents New mode would add (manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. Every kind, agents included, is in items. */
             will_add: {
                 /**
                  * @description Element type (agent in S1).
@@ -15527,6 +15735,10 @@ export interface components {
                 source_id: string;
                 /** @description The element's name in the package. */
                 name?: string;
+                /** @description Format 3. The element's bundle ref. */
+                ref?: string;
+                /** @description Why it is skipped (type_not_supported). */
+                reason?: string;
             }[];
             /** @description Items the import changes or leaves out (for example skill_dropped, mcp_binding_dropped, tool_policy_tightened, provider_not_configured, field_not_carried, unfinished_import_found). */
             warnings: {
@@ -15537,6 +15749,8 @@ export interface components {
                 code: string;
                 /** @description Source ID of the element the warning is about, when it is about one. */
                 element_source_id?: string;
+                /** @description Bundle ref of the item the warning is about, when it is about one. */
+                ref?: string;
                 /** @description Plain-language explanation. */
                 message: string;
                 /** @description The items concerned (skill names, tool names, connector IDs). */
@@ -15550,24 +15764,52 @@ export interface components {
                 used_by: string;
                 /** @description Kind of secret. */
                 kind: string;
+                /** @description Bundle ref of the item that uses the secret. */
+                used_by_ref?: string;
             }[];
+            /** @description Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /** @description Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build. */
+            needs_target_workspace?: boolean;
+            /** @description Notices about what the bundle carries (same item shape as the export review's disclosures). */
+            disclosures?: {
+                /** @description Disclosure code (free_text_copied, memory_copied, connector_address_check). */
+                code: string;
+                /** @description Plain-English text of the disclosure. */
+                message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
+            }[];
+            /**
+             * @description Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+             * @enum {string}
+             */
+            mode?: "new" | "replace" | "merge";
+            /** @description Digest of exactly this preview's plan (sha256 over the canonical package_sha256, mode and rows sorted by ref: ref, action, target_id, target_revision, proposed_name). Always written by this build; sent back on the apply (required for replace and merge). */
+            plan_digest?: string;
         };
         /**
          * PackageImportApplyRequest
-         * @description Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default; S1 accepts only "new" (replace and merge are refused with 422 import_mode_not_available).
+         * @description Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default. Until Replace and Merge are built (epic #1094 B8) only "new" is accepted (replace and merge are refused with 422 import_mode_not_available). For replace and merge the server requires plan_digest (the preview's) and takes the person's per-item choices from decisions.
          */
         PackageImportApplyRequest: {
             /**
-             * @description How to import; S1 supports new (add as new items) only.
+             * @description How to import.
              * @example new
              * @enum {string}
              */
             mode: "replace" | "merge" | "new";
             /**
-             * @description Workspace the imported agent joins. Absent: the default workspace (409 default_workspace_missing when there is none).
+             * @description Workspace that the imported agents join when no bundled workspace takes them in. Absent: the default workspace (409 default_workspace_missing when there is none).
              * @example ws-1
              */
             workspace_id?: string;
+            /** @description The preview's plan_digest. Required by the server for replace and merge (400 plan_digest_required when absent); checked when sent with new. 409 plan_digest_mismatch when the plan changed (the staged upload stays usable). */
+            plan_digest?: string;
+            /** @description Per-item choices for replace and merge. */
+            decisions?: components["schemas"]["PackageImportDecision"][];
         };
         /**
          * PackageImportResult
@@ -15580,7 +15822,7 @@ export interface components {
              * @enum {string}
              */
             mode: "replace" | "merge" | "new";
-            /** @description The elements the import created, one row per added agent in manifest order. */
+            /** @description Agents only (unchanged since slice B2): one row per added agent in manifest order. Every kind, agents included, is in items. */
             created: {
                 /**
                  * @description Element type (agent in S1).
@@ -15599,7 +15841,7 @@ export interface components {
                 /** @description The workspace the agent joined. */
                 workspace_id: string;
             }[];
-            /** @description Items the import changed or left out, including changed_since_preview, main_chat_pending and audit_failed. */
+            /** @description Items the import changed or left out. code is a free string; each warning carries a plain-language message written by the server. Codes emitted today - changed_since_preview: the install changed after the preview, the import used the current state; main_chat_pending: an imported agent's main chat could not be created yet; audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed (never both, CA ruling 70); skill_bound_local: an agent uses the skill of the same name already installed here; skill_dropped: an agent's skill is neither in the package nor installed here, so it is left out; skill_renamed: a skill was added under a new name because the name was taken here; skill_kept_yours: the skill installed here differs from the package and is kept as it is; connector_renamed: a connector was added under a new name because the name was taken here; mcp_binding_dropped: connector assignments are not imported; tool_policy_dropped: tool policies for tools this install does not have were left out; tool_policy_tightened: an allow on an always-ask tool became ask; provider_not_configured: the agent's model provider is not set up here; field_not_carried: a legacy field was left out; runtime_settings_removed: a worker's environment overrides and extra CLI arguments were not imported; memory_kept_yours: memory files already here were kept as they are; member_not_available: team members not on this install were left out with their delegation lines; member_not_allowed: team members not allowed on this workspace's team were left out with their delegation lines; member_unaccounted: team members not part of this import were left out with their delegation lines; heartbeats_off: team members' heartbeats arrive turned off; delegation_depth_lowered: delegation lines deeper than this install allows were shortened to its limit; after_commit_failed: the import is complete but a finishing step for an item did not run; result_unavailable: an item's result could not be read, the list shows the plan. */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -15630,6 +15872,24 @@ export interface components {
             activation: "active" | "pending";
             /** @description Plain-language guidance when activation is pending. */
             activation_message?: string;
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
+             */
+            undo_until?: string;
+            /** @description Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build. */
+            items?: components["schemas"]["PackageItemRow"][];
+            /** @description Notices about what the bundle carries (same item shape as the export review's disclosures). */
+            disclosures?: {
+                /** @description Disclosure code (free_text_copied, memory_copied, connector_address_check). */
+                code: string;
+                /** @description Plain-English text of the disclosure. */
+                message: string;
+                /** @description Names the disclosure is about. Never values. */
+                items?: string[];
+                /** @description Refs of the items the disclosure is about. */
+                refs?: string[];
+            }[];
         };
         /**
          * PackageImportRemovedAgent
@@ -15656,24 +15916,428 @@ export interface components {
         };
         /**
          * PackageImportUndoneDetails
-         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means the undo finished; its leftovers can only name unverified_addition and unverified_item entries, which are kept on purpose (CA ruling 78). import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
          */
         PackageImportUndoneDetails: {
             /** @description The staged upload the import was applied from. */
             staging_id: string;
             /** @description The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet. */
             removed_with_work?: components["schemas"]["PackageImportRemovedAgent"][];
-            /** @description import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record or agent_folder (names, never values). */
+            /** @description What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. A part owned by another element (work files, knowledge, memory) is named under its owner's ref, with the part's local folder in front of the path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md, unverified_addition:agent:<id>/memory/<file>. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number. */
             leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set. */
+            leftover_count?: number;
             /**
-             * @description import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, or remove for an agent that was already published.
+             * @description import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
              * @example C1
              */
             failed_step?: string;
             /** @description The new ID of the agent the failure is about, when it is about one. */
             agent_id?: string;
+            /** @description Every item the undo removed or put back, newest first (action removed or restore). */
+            removed_items?: components["schemas"]["PackageItemRow"][];
+            /** @description import_rolled_back: the bundle ref of the item whose step failed. import_rollback_incomplete: the bundle ref of the item whose undo failed (with failed_step naming its kind). */
+            failed_ref?: string;
+            /** @description Why the import was undone (step_failed, changed_since_preview, target_changed). */
+            reason?: string;
+            /** @description import_rollback_incomplete only (named limit L-R). true when the journal could not be written when the undo had to start: no undo step ran yet, and Omnipus undoes the import the next time it starts. Text for the person: "The import did not finish. Omnipus will undo it the next time it starts." */
+            deferred?: boolean;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * PackageElementRef
+         * @description One item named in an export request (epic #1094 landing 1, base S11): a root of the selection (roots) or an item left out on purpose (exclude). type is the element type (agent, skill, connector, workspace, ...; the catalog lists the types this install can export) and id is the item's ID on this install. Request side only.
+         */
+        PackageElementRef: {
+            /**
+             * @description Element type, lower case (for example agent, skill, connector, workspace).
+             * @example skill
+             */
+            type: string;
+            /**
+             * @description The item's ID on this install (agent ID, skill slug, MCP server name, workspace ID).
+             * @example notes
+             */
+            id: string;
+        };
+        /**
+         * PackageItemRow
+         * @description One item line of the export review, the import preview, the import result and the undone details (epic #1094 landing 1, base S10: one generic row for every kind of item). The server writes every text: the screen groups rows by kind in arrival order under kind_label, nests a row with an owner under its owner, and shows name, the action word, the size and the details lines. A new kind of item therefore needs no screen change. Names, counts, sizes and plain text only; never a secret value or a host path. Documented counts keys: agent_memory notes, retrospectives; workspace members, builtin_members, delegation_lines, heartbeats_off; work_files files; knowledge notes.
+         */
+        PackageItemRow: {
+            /**
+             * @description "<kind>:<id>", split at the first colon. On the export side (catalog, review, left-out rows) the id is this install's ID; on the import side (preview, result, undone details) it is the bundle source_id.
+             * @example skill:notes
+             */
+            ref: string;
+            /**
+             * @description Element type, the same values as the manifest's element type (agent, skill, connector, agent_memory, workspace, work_files, knowledge). Open string: later versions add kinds.
+             * @example skill
+             */
+            kind: string;
+            /**
+             * @description Plural group heading, written by the server (for example "Skills", "MCP servers").
+             * @example Skills
+             */
+            kind_label: string;
+            /**
+             * @description The id part of ref. For an owned kind whose local ID is unique only inside its owner (work files, knowledge) it is owner-qualified, "<owner id>/<local id>".
+             * @example notes
+             */
+            source_id: string;
+            /**
+             * @description Display name.
+             * @example notes
+             */
+            name: string;
+            /**
+             * @description export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+             * @example add
+             * @enum {string}
+             */
+            action: "export" | "add" | "replace" | "merge" | "removed" | "restore";
+            /**
+             * @description Agent rows only.
+             * @example main
+             * @enum {string}
+             */
+            agent_kind?: "main" | "worker" | "external_worker";
+            /**
+             * @description Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
+             * @example agent:5f0c1a2b
+             */
+            owner?: string;
+            /**
+             * @description Preview only. The provisional name the item would get now.
+             * @example notes-imported
+             */
+            proposed_name?: string;
+            /**
+             * @description Result only. The name the item got.
+             * @example notes-imported
+             */
+            final_name?: string;
+            /** @description Preview and result. Whether the name differs from the bundle's name. */
+            renamed?: boolean;
+            /** @description Result only. The item's ID on this install. */
+            new_id?: string;
+            /** @description Result only. The workspace an agent joined. */
+            workspace_id?: string;
+            /** @description Preview and result. ID of the existing item Replace or Merge acts on. */
+            target_id?: string;
+            /** @description Preview and result. Name of the existing item Replace or Merge acts on. */
+            target_name?: string;
+            /** @description Preview only. Several existing items match; the person picks one (sent back as a decision's target_id). */
+            target_choices?: {
+                /** @description ID of the existing item. */
+                id: string;
+                /** @description Name of the existing item. */
+                name: string;
+            }[];
+            /**
+             * Format: int64
+             * @description Review and preview. Size of the item's files in bytes.
+             */
+            bytes?: number;
+            /** @description Review only. The item's files in bundle order; omitted above 200 files (file_count is then set). */
+            files?: {
+                /** @description Path of the file inside the bundle. */
+                path: string;
+                /**
+                 * Format: int64
+                 * @description Size in bytes.
+                 */
+                size: number;
+            }[];
+            /** @description Review and preview. Number of files of the item. */
+            file_count?: number;
+            /** @description Import side, CA ruling 66 (founder #2091 Q3 B). The files this step writes over, at most 50, sorted: on a preview row the files the import will overwrite, on a result row the files it did overwrite, on an Undo row the files Undo writes back from the saved copy. Paths are relative to the item's folder with "/" separators and no "..", never a host path and never file content. Files changed after the import and kept are listed with the kept items, not here. Covered by plan_digest. overwrite_count gives the full number. */
+            overwrites?: string[];
+            /** @description Import side, CA ruling 66. The full number of files this step writes over (overwrites lists at most 50; the screen shows "and N more"). Set whenever overwrites is set. */
+            overwrite_count?: number;
+            /**
+             * @description Numbers per part (see the schema description for the keys); the screen shows details instead.
+             * @example {
+             *       "notes": 3,
+             *       "retrospectives": 1
+             *     }
+             */
+            counts?: {
+                [key: string]: number;
+            };
+            /** @description Plain-English lines written by the server. Never a value. */
+            details?: string[];
+            /** @description Review only. Refs of the chosen rows that pulled this item in. */
+            required_by?: string[];
+            /** @description Review and preview. Refs of the items this item needs. */
+            requires?: string[];
+            /** @description Names of secrets to enter again after import. Names only. */
+            secret_names?: string[];
+            /** @description Review and result. The MCP server address-check disclosure applies to this item. */
+            address_check?: boolean;
+            /**
+             * @description Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
+             * @example skills
+             * @enum {string}
+             */
+            open_target?: "agent" | "workspace" | "skills" | "mcp_servers";
+            /** @description Review and catalog. Plain, true text written by the item's kind saying what happens on the other install when this item is left out. */
+            exclude_effect?: string;
+        };
+        /**
+         * PackageCatalog
+         * @description Response of GET /api/v1/packages/catalog (epic #1094 landing 1, base S15): what this install can export. scopes and kinds list every planned choice, including ones not built yet (available false with a plain reason; founder Q93). items lists the exportable items here (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason). options are the "Include" choices for owned parts. Names and plain text only; never a secret, a path or a value.
+         */
+        PackageCatalog: {
+            /** @description The export scopes in display order. */
+            scopes: {
+                /**
+                 * @description The scope value to send in the export request.
+                 * @example everything
+                 * @enum {string}
+                 */
+                scope: "agents" | "pick" | "workspace" | "everything";
+                /**
+                 * @description Display label.
+                 * @example Everything
+                 */
+                label: string;
+                /** @description Whether the scope can be chosen in this build. */
+                available: boolean;
+                /** @description Plain-English reason when available is false. */
+                unavailable_reason?: string;
+                /** @description The Include options this scope ticks by default (for everything: memory, knowledge and files, founder Q130); the server's constant is the source, the page never hard-codes them. */
+                default_types?: ("memory" | "knowledge" | "files")[];
+            }[];
+            /** @description Every planned top-level kind in display order, including unbuilt ones. */
+            kinds: {
+                /**
+                 * @description Element type (open string).
+                 * @example skill
+                 */
+                kind: string;
+                /**
+                 * @description Singular label.
+                 * @example skill
+                 */
+                label_one: string;
+                /**
+                 * @description Plural label.
+                 * @example Skills
+                 */
+                label_many: string;
+                /** @description Whether this build exports the kind. */
+                available: boolean;
+                /** @description Plain-English reason when available is false. */
+                unavailable_reason?: string;
+                /** @description Whether items of this kind can be chosen on their own (a kind that is not owned by another). */
+                root_eligible?: boolean;
+                /** @description For an owned kind, the options[].type that controls it (for example work_files is controlled by files); absent for root kinds. The page maps a kind to its option only through this. */
+                include_option?: string;
+            }[];
+            /** @description The items of this install that can be chosen, in display order. */
+            items: {
+                /**
+                 * @description "<kind>:<id>" with this install's ID.
+                 * @example skill:notes
+                 */
+                ref: string;
+                /**
+                 * @description Element type.
+                 * @example skill
+                 */
+                kind: string;
+                /**
+                 * @description The item's ID on this install.
+                 * @example notes
+                 */
+                id: string;
+                /**
+                 * @description Display name.
+                 * @example notes
+                 */
+                name: string;
+                /** @description Whether the item can be exported now. */
+                exportable: boolean;
+                /** @description Plain-English reason when exportable is false. */
+                reason?: string;
+                /**
+                 * @description Agent items only.
+                 * @enum {string}
+                 */
+                agent_kind?: "main" | "worker" | "external_worker";
+                /** @description Refs of the items this item uses (optional dependencies). */
+                requires: string[];
+                /** @description Ref of the owning item, for owned parts (owned items are never offered as roots). */
+                owner?: string;
+                /** @description Plain text saying what happens on the other install when this item is left out. */
+                exclude_effect?: string;
+                /**
+                 * Format: int64
+                 * @description Size in bytes, when cheap to know.
+                 */
+                bytes?: number;
+            }[];
+            /** @description The "Include" choices (owned parts). */
+            options: {
+                /**
+                 * @description The value sent in the request's types list (open string: memory, knowledge, files; chat_history is listed but never available in this version).
+                 * @example memory
+                 */
+                type: string;
+                /**
+                 * @description Display label.
+                 * @example Memory
+                 */
+                label: string;
+                /** @description Plain-English explanation of what the option adds. */
+                description: string;
+                /** @description Whether the option can be chosen in this build. */
+                available: boolean;
+                /**
+                 * @description Plain-English reason when available is false.
+                 * @example Chat history comes in a later version.
+                 */
+                unavailable_reason?: string;
+                /** @description Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen. */
+                owner_kinds: string[];
+                /** @description Whether the option is ticked by default. */
+                default_on?: boolean;
+            }[];
+        };
+        /**
+         * PackageImportDecision
+         * @description The person's choice for one bundle item in a Replace or Merge import (epic #1094 landing 1, B8; founder rule of 22 Nov: Replace and Merge are chosen per item). ref is the bundle ref of the item ("<type>:<source_id>"); target_id names the existing item on this install that replace or merge acts on, when the preview offered several (target_choices).
+         */
+        PackageImportDecision: {
+            /**
+             * @description Bundle ref of the item, "<type>:<source_id>".
+             * @example skill:notes
+             */
+            ref: string;
+            /**
+             * @description What to do with the item (add means add as new; there is no skip).
+             * @example replace
+             * @enum {string}
+             */
+            action: "add" | "replace" | "merge";
+            /**
+             * @description ID of the existing item on this install that replace or merge acts on.
+             * @example notes
+             */
+            target_id?: string;
+        };
+        /**
+         * PackageImportPlanRequest
+         * @description Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
+         */
+        PackageImportPlanRequest: {
+            /**
+             * @description The import mode to plan.
+             * @example replace
+             * @enum {string}
+             */
+            mode: "new" | "replace" | "merge";
+            /** @description Per-item choices (bundle ref, action, target). */
+            decisions?: components["schemas"]["PackageImportDecision"][];
+        };
+        /**
+         * PackageImportUndoResult
+         * @description Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
+         */
+        PackageImportUndoResult: {
+            /** @description The staged upload the import was applied from (the import's ID). */
+            staging_id: string;
+            /** @description Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. reload_failed (CA ruling 225): the undo removed agents from storage but the gateway reload after it failed or was not confirmed; the agents stay in removed_items and the message is the normal agent delete's activation message. reload_failed (CA ruling 229): the undo removed no agent but changed stored agents (put back, or a skill grant removed), and the gateway reload after it failed or was not confirmed; the message asks to restart Omnipus to see the final state. skill_grant_not_removed (CA ruling 226): the undo removed the skills in items, but removing their grant from an agent the undo kept failed, so that agent may still list them. */
+            warnings?: {
+                /**
+                 * @description Machine-readable warning code.
+                 * @example audit_off
+                 */
+                code: string;
+                /** @description Source ID of the element the warning is about, when it is about one. */
+                element_source_id?: string;
+                /** @description Plain-language explanation. */
+                message: string;
+                /** @description The items concerned. */
+                items?: string[];
+            }[];
+            /** @description Every item the undo removed or put back, newest first (action removed or restore). */
+            removed_items: components["schemas"]["PackageItemRow"][];
+            /** @description Optional (CA ruling 78). Things the undo kept on purpose, in the same string format as PackageImportUndoneDetails.leftovers: unverified_addition:<ref>/<path> (a file the import may have added whose ownership could not be proven; <path> is relative to the item's folder with "/" separators, never a host path; an owned part is named under its owner's ref with its local folder in front of the path, for example unverified_addition:workspace:<id>/work/u1.md, CA ruling 123) and unverified_item:<ref> (an item the import may have changed but cannot prove it did). A ref never contains "/", so the entry splits at the first "/" after the code prefix (CA ruling 80). Names, never content. At most 50 entries (CA ruling 80); leftover_count gives the full number. */
+            leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers (leftovers lists at most 50; the screen shows "and N more"). Set whenever leftovers is set. */
+            leftover_count?: number;
+            /** @description Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V). */
+            kept_items: {
+                /** @description Bundle ref of the item ("<type>:<source_id>"). */
+                ref: string;
+                /** @description Element type of the item. */
+                kind: string;
+                /** @description The item's name on this install. */
+                name: string;
+                /** @description The item's ID on this install. */
+                target_id?: string;
+                /** @description holds_changed_item only. Bundle ref of the kept item this item holds. */
+                holds?: string;
+                /**
+                 * @description Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
+                 * @enum {string}
+                 */
+                reason: "changed_since_import" | "changed_during_undo" | "holds_changed_item" | "final_state_not_recorded" | "removal_interrupted" | "too_many_parts" | "no_change_check" | "unverified_item";
+            }[];
+        };
+        /**
+         * PackageImportState
+         * @description Response of GET /api/v1/packages/import/{staging_id} (epic #1094 landing 1, I33): the state of one import, read from its journal, so a reload or a lost answer can show the result and whether "Undo this import" is still offered. Reading it never sends or repeats an apply.
+         */
+        PackageImportState: {
+            /**
+             * @description staging: uploaded, not applied. applying: an apply or undo is running, or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
+             * @enum {string}
+             */
+            state: "staging" | "applying" | "committed" | "undone" | "partly_undone" | "expired";
+            result?: components["schemas"]["PackageImportResult"];
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered (committed imports only).
+             */
+            undo_until?: string;
+        };
+        /**
+         * PackageImportSummary
+         * @description One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+         */
+        PackageImportSummary: {
+            /** @description The import's staging_id, as used by the other import routes. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When the import was committed.
+             */
+            imported_at: string;
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered (7 days after imported_at).
+             */
+            undo_until: string;
+            /**
+             * @description Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
+             * @enum {string}
+             */
+            state: "applying" | "committed" | "undone" | "partly_undone" | "expired";
+            /** @description How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out. */
+            counts: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PackageImportList
+         * @description Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+         */
+        PackageImportList: {
+            imports: components["schemas"]["PackageImportSummary"][];
         };
         /**
          * OnboardingStatusResponse
@@ -16454,7 +17118,7 @@ export interface components {
         };
         /**
          * SkillInstallRequest
-         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version applies only to marketplace slug installs.
+         * @description Request body for POST /api/v1/skills/install. Exactly one source is required: a marketplace slug, or the opaque media ref returned as UploadedFile.ref for an authorized local .md/.zip upload. Replacing an installed skill requires its revision; an omitted revision requires target absence under the authoritative installation lock. version and owner_handle apply only to marketplace slug installs.
          */
         SkillInstallRequest: {
             /** @description Required true to replace an installed skill whose has_local_changes is true. Absent means false. */
@@ -16465,6 +17129,11 @@ export interface components {
              * @example web-search
              */
             slug?: string;
+            /**
+             * @description Publisher of the catalog skill, copied from the owner_handle of the SkillSearchResult the person picked (same field, same values; no pattern of its own). Allowed only with slug; sent with upload_id → 400. The screen sends it whenever the picked row shows a publisher. The server downloads exactly that publisher's skill and never picks a publisher or retries on its own. The review stores it: POST /skills/install with review_id must name the same publisher (absent on both, or equal), else 409 "The skill changed after review. Review it again." Without owner_handle, a name that several publishers use is refused with 409 SKILL_PUBLISHER_AMBIGUOUS.
+             * @example octofleet
+             */
+            owner_handle?: string;
             /** @description Opaque media ref returned in UploadedFile.ref for a caller-authorized uploaded .md SKILL.md file or bounded .zip skill package. Filesystem paths and UploadedFile.path values are not accepted. */
             upload_id?: string;
             /**
@@ -17078,49 +17747,122 @@ export interface components {
             error?: string;
         };
         /**
-         * Notification
-         * @description A user-facing notification (#264) surfaced in the header notification center. Raised on scheduled-run failures, knowledge-base drift repair (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source where noted (e.g. one item per schedule, updated).
-         */
-        Notification: {
-            id: string;
-            /**
-             * @description The event class. Extensible; consumers must tolerate unknown values.
-             *
-             *     "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-             *     "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-             * @enum {string}
-             */
-            type: "schedule_failed" | "knowledge_drift" | "goal_paused" | "stop_notice";
-            title: string;
-            /** @description Optional detail (e.g. the failure reason). */
-            body?: string;
-            /** @enum {string} */
-            severity: "info" | "warning" | "error";
-            /** @description Per-user read state. */
-            read: boolean;
-            /** Format: int64 */
-            created_at_ms: number;
-            /**
-             * Format: int64
-             * @description Set when a coalesced notification is updated (e.g. repeated schedule failure).
-             */
-            updated_at_ms?: number;
-            /** @description Click-through target when the notification concerns a schedule. */
-            schedule_id?: string;
-            /** @description Click-through target when the notification concerns a run's session. */
-            session_id?: string;
-            /** @description The agent the notification concerns. */
-            agent_id?: string;
-        };
-        /**
          * NotificationList
-         * @description The authenticated user's notifications plus the unread count (#264).
+         * @description A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
          */
         NotificationList: {
             /** @description Newest first. */
-            notifications: components["schemas"]["Notification"][];
-            /** @description Number of unread notifications for the badge. */
+            items: components["schemas"]["Notification"][];
+            /** @description Number of items with `read` false (a resolved item is read). */
             unread_count: number;
+            /**
+             * Format: int64
+             * @description The store revision when the snapshot was read.
+             */
+            revision: number;
+        };
+        /**
+         * NotificationKind
+         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+        /**
+         * FailureReason
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+        /**
+         * NotificationPreferences
+         * @description The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+         */
+        NotificationPreferences: {
+            /**
+             * Format: int64
+             * @description +1 per accepted update; the `base_revision` the next update must send.
+             */
+            revision: number;
+            /** @enum {string} */
+            load_state: "ok" | "defaults" | "unreadable";
+            /** @description Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds. */
+            catalogue: {
+                kind: components["schemas"]["NotificationKind"];
+                /** @enum {string} */
+                category: "needs_you" | "tasks_plans" | "system_wide";
+                /** @description False for System-wide kinds (global only, R-PREF-2). */
+                workspace_overridable: boolean;
+                default_notify: boolean;
+                default_popup: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                notify_locked: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                popup_locked: boolean;
+            }[];
+            /** @description Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on. */
+            global: {
+                [key: string]: {
+                    notify: boolean;
+                    popup: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`. */
+            workspaces: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesUpdate
+         * @description Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+         */
+        NotificationPreferencesUpdate: {
+            /** Format: int64 */
+            base_revision: number;
+            /**
+             * @description Must be true to save over a preferences file that could not be read (`load_state: unreadable`); otherwise 409 `preferences_unreadable`.
+             * @default false
+             */
+            replace_unreadable: boolean;
+            /** @description Map of NotificationKind → the switches to change. */
+            global?: {
+                [key: string]: {
+                    notify?: boolean;
+                    popup?: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → the field overrides to change. */
+            workspaces?: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify?: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup?: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesConflict
+         * @description Typed 409 body for a refused notification-preferences update (notifications spec §7.3, §9.2). `preferences_changed`: the request's `base_revision` is not the stored revision (another tab saved first); `current` carries the current preferences and nothing was written. `preferences_unreadable`: the stored file could not be read and the request did not set `replace_unreadable: true`; nothing was written. Shares the `error` and `code` fields of the standard ErrorResponse envelope, so a generic error handler still works on it unchanged.
+         */
+        NotificationPreferencesConflict: {
+            /** @description Human-readable message, safe to display. */
+            error: string;
+            /** @enum {string} */
+            code: "preferences_changed" | "preferences_unreadable";
+            current?: components["schemas"]["NotificationPreferences"];
         };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
@@ -20395,6 +21137,11 @@ export interface components {
             entry_id?: string;
             /** @description Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d). */
             turn_id?: string;
+            /**
+             * Format: date-time
+             * @description Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
+             */
+            timestamp?: string;
         };
         /**
          * SubagentStartFrame
@@ -20776,6 +21523,89 @@ export interface components {
          * @enum {string}
          */
         ExternalCli: "claude-code" | "codex" | "opencode";
+        /**
+         * NotificationTarget
+         * @description Where a notification leads when opened (notifications spec §7.6, R-NC-6). Every entry has a usable screen; there is no `none`. Each screen names the ids it needs: `chat` needs `session_id`; `task` needs `workspace_id` and `task_id` (plus `run_id` and `session_id` when a run exists); `plan` needs `workspace_id` and `plan_id`; `agent` needs `agent_id`; `providers_settings` takes an optional `provider_id`; `performance_settings` needs nothing; `knowledge_base` needs `workspace_id`, `root_path` and `collection_id`. That per-screen rule is encoded as an `anyOf` in the AsyncAPI copy only: the OpenAPI 3.0 type generators mis-type `properties` beside `anyOf`, and every runtime validator of this shape (the frames, and the REST list through the shared Notification validator) reads the AsyncAPI copy. Navigation never trusts a carried id: the destination loads its object through the normal authenticated REST call and shows the "no longer exists" text on 404.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.NotificationTarget (the generators read that copy) — keep both copies in sync by hand (the copies differ only by that anyOf).
+         */
+        NotificationTarget: {
+            /** @enum {string} */
+            screen: "chat" | "task" | "plan" | "agent" | "providers_settings" | "performance_settings" | "knowledge_base";
+            workspace_id?: string;
+            session_id?: string;
+            task_id?: string;
+            run_id?: string;
+            plan_id?: string;
+            agent_id?: string;
+            /** @description Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path. */
+            root_path?: string;
+            /** @description Opaque collection id, as KnowledgeBaseInfo.collection_id. */
+            collection_id?: string;
+            provider_id?: string;
+        };
+        /**
+         * Notification
+         * @description One entry in the user's notification centre (notifications spec §7.1). Strict: unknown fields are rejected. Greenfield — `schedule_id` and `session_id` moved into `target` and are not top-level fields any more.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.Notification (the notification frames and the generators read that copy) — keep both copies in sync by hand.
+         */
+        Notification: {
+            /** @description Minted by the router before any branch (FR-005). */
+            id: string;
+            type: components["schemas"]["NotificationKind"];
+            /**
+             * @description The centre filter group (R-NC-2).
+             * @enum {string}
+             */
+            category: "needs_you" | "tasks_plans" | "system_wide";
+            /**
+             * @description Drives the pop-up behaviour (R-PU-1); needs_you is sticky.
+             * @enum {string}
+             */
+            severity: "info" | "success" | "warning" | "error" | "needs_you";
+            /** @description Neutral, voice-ruled title (§13.6). */
+            title: string;
+            /** @description Optional neutral detail, masked (§15.1). */
+            body?: string;
+            /** @description Per-user read state. A resolved item is read. */
+            read: boolean;
+            /**
+             * Format: int64
+             * @description Set when the item was handled anywhere or its condition cleared (R-NC-3).
+             */
+            resolved_at_ms?: number;
+            /** Format: int64 */
+            created_at_ms: number;
+            /**
+             * Format: int64
+             * @description Set when a coalesced notification is updated.
+             */
+            updated_at_ms?: number;
+            /**
+             * Format: int64
+             * @description The recipient store's revision at this item's last change — the one ordering counter (§8.4; founder N2 = A dropped the volatile mode). A tab applies an upsert only when this is newer than what it holds.
+             */
+            revision: number;
+            /** @description The workspace the event belongs to (per-workspace preferences and navigation). */
+            workspace_id?: string;
+            target: components["schemas"]["NotificationTarget"];
+            /** @description Provider id, for System-wide provider kinds. */
+            provider_id?: string;
+            /** @description Provider display name, for System-wide provider kinds. */
+            provider?: string;
+            /** @description Number of affected chats, updated on coalesce for provider incidents. */
+            affected_chat_count?: number;
+            /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
+            causes?: {
+                provider: string;
+                reason: components["schemas"]["FailureReason"];
+            }[];
+            /** @description Only for `provider_connections_failing`: how many further failing providers are not listed in `causes` (R2-MAJ-004). */
+            causes_omitted?: number;
+            /** @description The agent the notification concerns (display only). */
+            agent_id?: string;
+        };
         /** @description A named write-grant on a real local folder (FR-5, ADR-063 D4). Materialised as a symlink work/<name> -> host_path; enforced by realpath resolution at both the app layer (FSPolicy.AllowedRoots) and, where a kernel sandbox backend is active, the kernel layer. Reads are already open (FR-2.2) — a mount exists to grant WRITE, nothing else. */
         WorkspaceMount: {
             /**
@@ -25292,7 +26122,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid). */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25320,7 +26150,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large). */
+            /** @description An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over the bundle size limit (export_too_large, details.limit_bytes). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25340,6 +26170,15 @@ export interface operations {
             };
             /** @description Developer bypass mode is on. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25371,7 +26210,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageExportPlan"];
                 };
             };
-            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents. */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25419,6 +26258,15 @@ export interface operations {
             };
             /** @description Developer bypass mode is on. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25479,6 +26327,95 @@ export interface operations {
             };
         };
     };
+    downloadPackageExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The plan_id of the review. */
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The package bytes. */
+            200: {
+                headers: {
+                    /** @description attachment; filename is the review's file_name. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description An item of the review was removed (agent_not_found and the kind's not-found codes). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only GET). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The review is unknown, malformed or expired, or the selection changed since the review (plan_stale; base r5 K27). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An item cannot be exported (the export's 422 codes) or the bundle would be too large (export_too_large). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The audit entry could not be written (audit_failed); no bytes were sent. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     uploadPackage: {
         parameters: {
             query?: never;
@@ -25511,7 +26448,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Body over 64 MiB, or a decoded size limit was passed (package_too_large, details.limit). */
+            /** @description Body over the upload limit, or a decoded size limit was passed (package_too_large, details.limit). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -25522,6 +26459,123 @@ export interface operations {
             };
             /** @description The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listPackageImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The imports, newest first (an empty list when there are none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Method not allowed (GET only). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id of the upload or import. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportState"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Unknown upload or import (staging_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (GET and DELETE on this path). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25569,7 +26623,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Method not allowed (only DELETE on this path; POST on /apply). */
+            /** @description Method not allowed (GET and DELETE on this path; POST on /apply). */
             405: {
                 headers: {
                     [name: string]: unknown;
@@ -25670,8 +26724,243 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id). */
+            /** @description The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undoPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id the import was applied from. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import is undone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportUndoResult"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description The import is unknown, or older than 7 days (import_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only POST). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start. A 500 without import_rollback_incomplete means nothing was changed; Undo can be pressed again. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPackageCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageCatalog"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Method not allowed (only GET). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    replanPackageImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staging_id from the upload's preview. */
+                staging_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageImportPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview of this plan, with its plan_digest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportPreview"];
+                };
+            };
+            /** @description The body is not valid (mode or decisions). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Staging unknown, expired or used (staging_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Method not allowed (only POST). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload is being received, applied or kept for clean-up (staging_busy). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description JSON body over 1 MiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26368,7 +27657,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["404NotFound"];
-            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). Skills & Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder's revision differs from the reviewed one ("The skill changed after review. Review it again."); the review already failed or was cancelled (the same terminal answer again). */
+            /** @description Conflict. Codes: BUILTIN_NAME_RESERVED (the target name is a built-in skill), LOCAL_CHANGES_CONFIRMATION_REQUIRED (the installed skill has local changes; resend with replace_local_changes: true), SKILL_CHANGED (revision is the caller's expected revision and the skill changed since it was read). Skills & Tools C-3, C-13: an unverified skill under trust ask without review_id; the staged folder's revision differs from the reviewed one ("The skill changed after review. Review it again."); the review already failed or was cancelled (the same terminal answer again); the request names a different slug or owner_handle than the review staged (the same "The skill changed after review. Review it again."). SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog; the screen sends the owner_handle of the picked search result. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26395,7 +27684,15 @@ export interface operations {
                     "application/json": components["schemas"]["ConfigurationMutationFailureState"];
                 };
             };
-            502: components["responses"]["502BadGateway"];
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     reviewSkillInstall: {
@@ -26420,9 +27717,17 @@ export interface operations {
                     "application/json": components["schemas"]["SkillInstallReview"];
                 };
             };
-            400: components["responses"]["400BadRequest"];
+            /** @description Bad request, or the staged package fails the install checks: code SAVE_CHECK_FAILED (or SECRET_IN_SKILL) with the reason; no review is recorded. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             401: components["responses"]["401Unauthorized"];
-            /** @description C-3: skill trust is deny and the skill is unverified: "This skill is unverified, and unverified skills are set to Deny in Skills & Tools. Nothing was installed." */
+            /** @description The skill is blocked by registry moderation: "skill "<slug>" is blocked by registry moderation". Nothing was staged. The trust setting never refuses the review: under Deny an unverified skill still opens its review (founder Q42 B, S-27); installing it is refused on POST /skills/install (C-3, S-28). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26432,6 +27737,15 @@ export interface operations {
                 };
             };
             404: components["responses"]["404NotFound"];
+            /** @description SKILL_PUBLISHER_AMBIGUOUS: without owner_handle, the slug is published by several publishers in the catalog. Nothing was staged. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description The download does not match the catalog checksum: "The downloaded skill does not match the catalog's checksum. Nothing was installed." */
             422: {
                 headers: {
@@ -26441,7 +27755,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            502: components["responses"]["502BadGateway"];
+            /** @description SKILL_CATALOG_FAILED: the skill catalog could not be reached, or answered with an error (its own message is quoted in error), or sent a package over the download limit. Nothing was installed. A local staging failure (disk, permissions) is a 502 without this code and with the storage text. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getSkillInstallReviewStatus: {
@@ -27975,7 +29297,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notifications + unread count. */
+            /** @description Notifications, unread count and the snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27986,6 +29308,34 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    clearNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markAllNotificationsRead: {
@@ -28005,6 +29355,46 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the removal could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markNotificationRead: {
@@ -28027,6 +29417,81 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the read state could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The preferences after the update. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            /** @description The update was rejected and nothing was written. `code` is one of `unknown_notification_kind`, `notification_switch_locked`, `system_wide_kind_global_only` or `unknown_workspace`. `unknown_notification_kind` also answers a kind that is absent from this server's catalogue (the one GET returns), even when the NotificationKind enum lists it. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `preferences_changed` (stale `base_revision`; `current` carries the current preferences) or `preferences_unreadable` (the stored file could not be read and `replace_unreadable` was not true). Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferencesConflict"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
         };
     };
     listWorkspaces: {
@@ -28778,87 +30243,6 @@ export interface operations {
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             500: components["responses"]["500InternalServerError"];
-        };
-    };
-    getLibraryOfficePdf: {
-        parameters: {
-            query: {
-                /**
-                 * @description Workspace-relative path of the .docx, .xlsx or .pptx file.
-                 * @example reports/quarterly.docx
-                 */
-                path: string;
-            };
-            header?: never;
-            path: {
-                /** @description Workspace ID. */
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The converted PDF. */
-            200: {
-                headers: {
-                    /** @description Always attachment, with the source file's name (RFC 6266); the authenticated Library path never serves inline. */
-                    "Content-Disposition"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/pdf": string;
-                };
-            };
-            400: components["responses"]["400BadRequest"];
-            401: components["responses"]["401Unauthorized"];
-            403: components["responses"]["403Forbidden"];
-            404: components["responses"]["404NotFound"];
-            /** @description office_preview_too_large: the file is larger than the 50 MiB preview input limit. */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected). */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output. */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            500: components["responses"]["500InternalServerError"];
-            /** @description office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names "omnipus office register". */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit. */
-            504: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
         };
     };
     mintLibraryPreviewToken: {
@@ -31916,6 +33300,15 @@ export type PackageImportApplyRequest = components["schemas"]["PackageImportAppl
 export type PackageImportResult = components["schemas"]["PackageImportResult"];
 export type PackageImportRemovedAgent = components["schemas"]["PackageImportRemovedAgent"];
 export type PackageImportUndoneDetails = components["schemas"]["PackageImportUndoneDetails"];
+export type PackageElementRef = components["schemas"]["PackageElementRef"];
+export type PackageItemRow = components["schemas"]["PackageItemRow"];
+export type PackageCatalog = components["schemas"]["PackageCatalog"];
+export type PackageImportDecision = components["schemas"]["PackageImportDecision"];
+export type PackageImportPlanRequest = components["schemas"]["PackageImportPlanRequest"];
+export type PackageImportUndoResult = components["schemas"]["PackageImportUndoResult"];
+export type PackageImportState = components["schemas"]["PackageImportState"];
+export type PackageImportSummary = components["schemas"]["PackageImportSummary"];
+export type PackageImportList = components["schemas"]["PackageImportList"];
 export type OnboardingStatusResponse = components["schemas"]["OnboardingStatusResponse"];
 export type OperationResult = components["schemas"]["OperationResult"];
 export type ToolApprovalResponse = components["schemas"]["ToolApprovalResponse"];
@@ -31968,8 +33361,12 @@ export type ScheduleCreate = components["schemas"]["ScheduleCreate"];
 export type ScheduleUpdate = components["schemas"]["ScheduleUpdate"];
 export type ScheduleList = components["schemas"]["ScheduleList"];
 export type ScheduleRunResult = components["schemas"]["ScheduleRunResult"];
-export type Notification = components["schemas"]["Notification"];
 export type NotificationList = components["schemas"]["NotificationList"];
+export type NotificationKind = components["schemas"]["NotificationKind"];
+export type FailureReason = components["schemas"]["FailureReason"];
+export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
+export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
+export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];

@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
@@ -103,8 +102,8 @@ func t131LockedRoot(t *testing.T, rootDir string, files []string) {
 // status naming OWN, never to a packaged component, and nothing inside the
 // root is opened (the mode-000 root makes any open fail with a permission
 // error, which would surface as the damaged reason instead). A valid
-// packaged component sits at OWN's slot first (R2-F5, gate round 2: office
-// slot "office", renderer slot "pdfium") and positively resolves ready, so
+// packaged component sits at OWN's slot first (R2-F5, gate round 2: the
+// renderer slot "pdfium") and positively resolves ready, so
 // the refusal and the no-fallback assertion bite against something real.
 func TestT131_ResolveRefusesRegisteredRootOutsideOwn(t *testing.T) {
 	for _, tc := range []struct {
@@ -112,7 +111,6 @@ func TestT131_ResolveRefusesRegisteredRootOutsideOwn(t *testing.T) {
 		exeName string
 		files   []string
 	}{
-		{component.KindOffice, "soffice.bin", []string{"soffice.bin", "manifest-fixture.bin", "dependency.dat"}},
 		{component.KindPDFRenderer, "omnipus-pdfium", []string{"omnipus-pdfium", "dependency.dat"}},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
@@ -124,17 +122,8 @@ func TestT131_ResolveRefusesRegisteredRootOutsideOwn(t *testing.T) {
 			// R2-F5: a valid packaged component at OWN's slot, and the
 			// positive control that it really resolves ready before the
 			// outside registration shadows it.
-			slot := filepath.Join(own, "office")
-			if tc.kind == component.KindOffice {
-				require.NoError(t, os.MkdirAll(filepath.Join(slot, "program"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "soffice.bin"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "soffice"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "versionrc"), []byte("ProductVersion=26.8.1.1\n"), 0o600))
-				require.NoError(t, component.WritePackagedOfficeManifest(slot, component.PackagedOfficeOptions{GOOS: "linux", GOARCH: runtime.GOARCH}))
-			} else {
-				slot = filepath.Join(own, "pdfium")
-				t131gRendererFixture(t, slot)
-			}
+			slot := filepath.Join(own, "pdfium")
+			t131gRendererFixture(t, slot)
 			resolver := &component.Resolver{Home: home, Executable: bin, GOOS: "linux"}
 			packaged, packagedProblem := resolver.Resolve(tc.kind)
 			require.Nil(t, packagedProblem,
@@ -182,18 +171,18 @@ func TestT131_ResolveRefusesRootThatBecameLinkOutsideOwn(t *testing.T) {
 	bin, own := t131StageOwn(t, base)
 	home := filepath.Join(base, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
-	root := filepath.Join(own, "office-moved")
+	root := filepath.Join(own, "pdfium-moved")
 	require.NoError(t, os.MkdirAll(root, 0o755))
-	files := []string{"soffice.bin", "manifest-fixture.bin", "dependency.dat"}
+	files := []string{"omnipus-pdfium", "dependency.dat"}
 	for _, name := range files {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("t131e fixture"), 0o600))
 	}
-	t131PlantedOperatorManifest(t, home, component.KindOffice, root, "soffice.bin", files)
+	t131PlantedOperatorManifest(t, home, component.KindPDFRenderer, root, "omnipus-pdfium", files)
 
 	// The root becomes a link pointing OUTSIDE OWN; the manifest is
 	// byte-identical and the target carries the same files, so only the
 	// resolved-location check can refuse this.
-	outside := filepath.Join(base, "elsewhere", "office-now")
+	outside := filepath.Join(base, "elsewhere", "pdfium-now")
 	require.NoError(t, os.MkdirAll(filepath.Dir(outside), 0o755))
 	require.NoError(t, os.Rename(root, outside))
 	require.NoError(t, os.Symlink(outside, root))
@@ -202,14 +191,14 @@ func TestT131_ResolveRefusesRootThatBecameLinkOutsideOwn(t *testing.T) {
 	t131NotInsideOwn(t, resolved, own, "the link's target")
 
 	resolver := &component.Resolver{Home: home, Executable: bin, GOOS: "linux"}
-	got, problem := resolver.Resolve(component.KindOffice)
+	got, problem := resolver.Resolve(component.KindPDFRenderer)
 	require.Nil(t, got, "T-131(e): a recorded root that became a link out of OWN must not resolve")
 	require.NotNil(t, problem, "T-131(e): the refusal must be reported")
 	require.Contains(t, problem.Reason, own, "T-131(e): the refusal names Omnipus's own folder")
 }
 
 // TestT131_ConfinementStartupGrantsSkipOutsideRoots — OF-4 (d): neither
-// outside root is granted, and each refusal leaves exactly the note
+// outside root is granted, and the refusal leaves exactly the note
 // `<kind> registered root <root> skipped: outside Omnipus's own folder <own>`.
 func TestT131_ConfinementStartupGrantsSkipOutsideRoots(t *testing.T) {
 	base := t.TempDir()
@@ -228,17 +217,15 @@ func TestT131_ConfinementStartupGrantsSkipOutsideRoots(t *testing.T) {
 		t131PlantedOperatorManifest(t, home, kind, root, exeName, files)
 		return root
 	}
-	officeRoot := plant(component.KindOffice, "soffice.bin")
 	rendererRoot := plant(component.KindPDFRenderer, "omnipus-pdfium")
 
 	resolver := &component.Resolver{Home: home, Executable: bin}
 	grants, notes := component.ConfinementStartupGrants(resolver)
-	for _, forbidden := range []string{officeRoot, rendererRoot} {
+	for _, forbidden := range []string{rendererRoot} {
 		require.NotContains(t, grants, forbidden,
 			"T-131(d): an outside-own registered root must not be a startup grant")
 	}
 	for _, want := range []string{
-		"office registered root " + officeRoot + " skipped: outside Omnipus's own folder " + own,
 		"pdf-renderer registered root " + rendererRoot + " skipped: outside Omnipus's own folder " + own,
 	} {
 		require.Contains(t, notes, want,
@@ -253,34 +240,29 @@ func TestT131_UnregisterFallsBackToPackagedSlot(t *testing.T) {
 	bin, own := t131StageOwn(t, base)
 	home := filepath.Join(base, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
-	// A valid packaged slot at OWN/office, complete with its manifest.
-	slot := filepath.Join(own, "office")
-	require.NoError(t, os.MkdirAll(filepath.Join(slot, "program"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "soffice.bin"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "soffice"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(slot, "program", "versionrc"), []byte("ProductVersion=26.8.1.1\n"), 0o600))
-	require.NoError(t, component.WritePackagedOfficeManifest(slot, component.PackagedOfficeOptions{GOOS: "linux", GOARCH: runtime.GOARCH}))
+	// A valid packaged slot at OWN/pdfium, complete with its manifest.
+	slot := filepath.Join(own, "pdfium")
+	t131gRendererFixture(t, slot)
 	// The pre-§3.9 registration outside OWN shadows it.
-	root := filepath.Join(base, "elsewhere", "office")
+	root := filepath.Join(base, "elsewhere", "pdfium")
 	require.NoError(t, os.MkdirAll(root, 0o755))
-	// D13 class (this site missed in the D13 round; the Fly run of the row
-	// caught it): the planted manifest names soffice.bin, so soffice.bin
-	// must be among the fingerprinted files or the manifest fails to parse
-	// before the own-folder check.
-	files := []string{"soffice.bin", "manifest-fixture.bin", "dependency.dat"}
+	// D13 class: the planted manifest names omnipus-pdfium, so it must be
+	// among the fingerprinted files or the manifest fails to parse before
+	// the own-folder check.
+	files := []string{"omnipus-pdfium", "dependency.dat"}
 	for _, name := range files {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("t131f fixture"), 0o600))
 	}
-	t131PlantedOperatorManifest(t, home, component.KindOffice, root, "soffice.bin", files)
+	t131PlantedOperatorManifest(t, home, component.KindPDFRenderer, root, "omnipus-pdfium", files)
 
 	resolver := &component.Resolver{Home: home, Executable: bin, GOOS: "linux"}
-	_, problem := resolver.Resolve(component.KindOffice)
+	_, problem := resolver.Resolve(component.KindPDFRenderer)
 	require.NotNil(t, problem, "T-131(f) precondition: the pre-§3.9 registration must be the refusal under test")
 
-	removed, err := component.Unregister(home, component.KindOffice)
+	removed, err := component.Unregister(home, component.KindPDFRenderer)
 	require.NoError(t, err)
 	require.True(t, removed, "T-131(f): the registration existed and was removed")
-	got, problemAfter := resolver.Resolve(component.KindOffice)
+	got, problemAfter := resolver.Resolve(component.KindPDFRenderer)
 	require.Nil(t, problemAfter, "T-131(f): after unregistering, the packaged component resolves (StatusReady — no refusal)")
 	require.NotNil(t, got)
 	require.Contains(t, got.Source, "packaged:", "T-131(f): the packaged component from OWN's slot is what resolves")

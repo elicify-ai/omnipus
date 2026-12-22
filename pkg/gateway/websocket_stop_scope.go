@@ -77,7 +77,9 @@ func (h *WSHandler) requestScopedStopCounted(wc *wsConn, sessionID string, stopA
 		res.Durable = true // publish the existing partial-failure report
 	}
 	stageReport.Store(&res.Report)
-	discarded = len(res.Discarded)
+	// #2043 HO-14: a dropped waiting redirect is input this Stop discarded,
+	// so the Stop is not answered with cancel_idle ("nothing to stop").
+	discarded = len(res.Discarded) + res.RedirectsDropped
 	if err != nil {
 		return res.Report, res.Durable, res.Root, stageSent.Load(), discarded, errors.Join(err, res.RootErr)
 	}

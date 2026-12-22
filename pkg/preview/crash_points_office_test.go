@@ -25,7 +25,7 @@ import (
 
 // The helper gateway child: argv[1] "__preview-gw", the stage in argv[2], the
 // home in OMNIPUS_GW_HOME. It builds a real call, starts the REAL launcher
-// with the test binary as the fake converter, advances to its stage, signals
+// with the test binary as the fake renderer, advances to its stage, signals
 // the parent via gw-stage.json, and blocks until the parent kills it.
 func gatewayCrashChildMain(stage, home string) {
 	self, err := os.Executable()
@@ -40,33 +40,17 @@ func gatewayCrashChildMain(stage, home string) {
 	if err != nil {
 		os.Exit(62)
 	}
-	// The scratch shape run() creates, so the fake converter can run.
-	for _, d := range []string{"in", "out", "home", "tmp", "profile/user"} {
-		if mkdirErr := os.MkdirAll(filepath.Join(c.dir, filepath.FromSlash(d)), 0o700); mkdirErr != nil {
-			os.Exit(63)
-		}
-	}
-	behavior := "crashgw_target"
-	if stage == "exit81_between" {
-		behavior = "retry_81_once"
-		if os.WriteFile(filepath.Join(c.dir, "profile", "user", "registrymodifications.xcu"), []byte(profileSettings), 0o600) != nil {
-			os.Exit(64)
-		}
-		if os.WriteFile(filepath.Join(c.dir, "in", "document.docx"), []byte("same authorized input"), 0o600) != nil {
-			os.Exit(64)
-		}
-	}
-	if os.WriteFile(filepath.Join(c.dir, "behavior"), []byte(behavior), 0600) != nil {
+	if os.WriteFile(filepath.Join(c.dir, "behavior"), []byte("crashgw_target"), 0600) != nil {
 		os.Exit(64)
 	}
 	hooks := hooksFor(confinement{readWrite: []string{c.dir}})
 	spec := launcher.Spec{
 		Self:    self,
 		Target:  self,
-		Args:    []string{"--headless"},
-		Env:     []string{"PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", "HOME=" + filepath.Join(c.dir, "home"), "TMPDIR=" + filepath.Join(c.dir, "tmp")},
+		Args:    []string{fakeRendererArg},
+		Env:     []string{},
 		Dir:     c.dir,
-		Limits:  launcher.Limits{MemoryBytes: officeMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: officeOutputLimit, OpenFiles: officeOpenFile, Processes: officeProcesses},
+		Limits:  launcher.Limits{MemoryBytes: programMemory, CPUSeconds: programCPUSeconds, FileSizeBytes: programFileSize, OpenFiles: programOpenFile, Processes: 2},
 		Prepare: hooks.prepare,
 		Start:   hooks.start,
 		Stdout:  os.Stdout,
@@ -87,7 +71,7 @@ func gatewayCrashChildMain(stage, home string) {
 		if idErr != nil {
 			os.Exit(66)
 		}
-		if stage == "during_target" || stage == "exit81_between" {
+		if stage == "during_target" {
 			if goErr := proc.Go(); goErr != nil {
 				os.Exit(67)
 			}
@@ -95,18 +79,6 @@ func gatewayCrashChildMain(stage, home string) {
 		}
 		if stage == "during_target" {
 			waitForFile(filepath.Join(c.dir, "target-started"), 15*time.Second)
-		}
-		if stage == "exit81_between" {
-			_ = proc.Wait()
-			if rmErr := c.removeInside("out"); rmErr != nil {
-				os.Exit(68)
-			}
-			if seedErr := reseedOfficeProfile(c); seedErr != nil {
-				os.Exit(68)
-			}
-			if idleErr := c.idle(); idleErr != nil {
-				os.Exit(68)
-			}
 		}
 	}
 	stageFile, err := json.Marshal(map[string]any{"launcher_pid": proc.PID, "launcher_start": launcherStart})
@@ -125,7 +97,7 @@ func gatewayCrashChildMain(stage, home string) {
 	}
 }
 
-// crashGatewayTargetProcess is the fake converter target for the crash
+// crashGatewayTargetProcess is the fake renderer target for the crash
 // points: it marks that the target really started, then holds.
 func crashGatewayTargetProcess() int {
 	if os.WriteFile("target-started", []byte("1"), 0600) != nil {
@@ -146,14 +118,14 @@ func waitForFile(path string, limit time.Duration) {
 }
 
 // The helper gateway mode of this test binary. Distinct argv pattern, so it
-// never collides with the launcher/extracttext/fake-converter modes.
+// never collides with the launcher/extracttext/fake-renderer modes.
 func init() {
 	if len(os.Args) >= 3 && os.Args[1] == "__preview-gw" {
 		gatewayCrashChildMain(os.Args[2], os.Getenv("OMNIPUS_GW_HOME"))
 	}
 }
 
-// d1TargetStartedGlob is where §3.4 D1 puts the converter's "I started"
+// d1TargetStartedGlob is where §3.4 D1 puts the renderer's "I started"
 // marker: the working folder is <id>/work, under tmp/preview-calls, not
 // beside owner.json. A glob of <id>/target-started matches nothing, so an
 // empty result would pass without looking.
@@ -186,9 +158,6 @@ func TestPreviewRecovery_CrashPointsKillHelperGateway(t *testing.T) {
 		// stops it (no parent-death signal); Linux's parent-death signal ends
 		// it, so recovery removes a dead-identity folder without a kill.
 		{"during_target", true, true, runtime.GOOS != "darwin", wantDuringTargetKilled},
-		// between the two exit-81 starts: the first launcher already exited;
-		// the record reads preparing and nothing is stopped.
-		{"exit81_between", true, false, false, 0},
 	} {
 		t.Run(stage.name, func(t *testing.T) {
 			home := filepath.Join(t.TempDir(), "home")
@@ -228,7 +197,7 @@ func TestPreviewRecovery_CrashPointsKillHelperGateway(t *testing.T) {
 			// Pre-go-byte stages: the target's marker never appears (the call
 			// folder id is generated, so discover any marker under the root).
 			if !stage.targetMayStart {
-				// §3.4 D1: the converter's cwd is <id>/work, so the marker is
+				// §3.4 D1: the renderer's cwd is <id>/work, so the marker is
 				// preview-calls/<id>/work/target-started. A glob of <id>/target-started
 				// matches nothing and "absent" would pass without looking.
 				markers, err := filepath.Glob(d1TargetStartedGlob(home))
@@ -245,7 +214,7 @@ func TestPreviewRecovery_CrashPointsKillHelperGateway(t *testing.T) {
 			}
 
 			// The trusted record survived the crash at the call folder, one
-			// level above the scratch the converter could write (§3.4 D1).
+			// level above the scratch the renderer could write (§3.4 D1).
 			records, _ := filepath.Glob(filepath.Join(home, "tmp", "preview-calls", "*", ownerFile))
 			require.Len(t, records, 1,
 				"T-95 §3.4 D1: the trusted record sits at <id>/owner.json, outside scratch, after the crash")

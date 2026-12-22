@@ -33,6 +33,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -68,9 +69,11 @@ type d10Case struct {
 }
 
 func nativeD10Cases() []d10Case {
-	permission := []string{"allow_once", "allow_for", "deny"}
-	trust := []string{"approve_version", "deny"}
-	combined := []string{"approve_version", "approve_version_allow_for", "deny"}
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the
+	// card shows Cancel — every skill card shows it, so each list ends with it.
+	permission := []string{"allow_once", "allow_for", "deny", "cancel"}
+	trust := []string{"approve_version", "deny", "cancel"}
+	combined := []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}
 	lengths := []string{"1h", "3h", "1d"}
 	return []d10Case{
 		{1, "global Ask verified", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, ""},
@@ -96,7 +99,8 @@ func nativeD10Cases() []d10Case {
 		{20, "real day answer then same agent run", d10RawInput{"load", "ask", "", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, "day-then-runs"},
 		{21, "own Ask and actual time answer", d10RawInput{"load", "ask", "ask", true, "ask", nativeSkillR1, "", false, false, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, "own-time-answer"},
 		{22, "God never removes own Ask", d10RawInput{"load", "allow", "ask", true, "ask", nativeSkillR1, "", false, true, "", 0, 0, "chat", "installed", "ask"}, "card", permission, lengths, ""},
-		{23, "unverified Ask install even with Auto", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "deny"}, []string{}, ""},
+		// Q1 ruling (2026-11-22, spec line 3447): the install card shows Cancel too.
+		{23, "unverified Ask install even with Auto", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "deny", "cancel"}, []string{}, ""},
 		{24, "verified Ask install keeps ordinary card", d10RawInput{"install", "ask", "", true, "ask", nativeInstallR1, "", true, false, "", 0, 0, "chat", "registry", "ask"}, "card", []string{"allow_once", "allow_for", "deny", "cancel"}, lengths, ""},
 		{25, "Allow install still asks staged trust", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", false, false, "", 0, 0, "chat", "registry", "allow"}, "card", trust, []string{}, ""},
 		{26, "unattended unverified Ask install removes pin", d10RawInput{"install", "ask", "", false, "ask", nativeInstallR1, "", true, false, "", 0, 0, "unattended", "registry", "ask"}, "refused", nil, nil, ""},
@@ -666,7 +670,7 @@ func finishNativeD10(t *testing.T, h *nativeSkillHarness, run nativeSkillRun, lo
 				}
 			}
 		}
-		assert.Contains(t, results, "Not run: needs approval, and task and plan runs never ask.", "C-12 exact unattended result, not just completed-without-a-card")
+		assert.Contains(t, results, "Not run: needs approval, and nobody can be asked in this run.", "C-12 exact unattended result, not just completed-without-a-card")
 	}
 }
 
@@ -750,6 +754,15 @@ func applyNativeD10Answer(t *testing.T, h *nativeSkillHarness, key string, run n
 		t.Setenv("OMNIPUS_BEARER_TOKEN", permissionsTestBearer)
 		routes := routeTable{}
 		h.api.registerAdditionalEndpoints(routes)
+		// CA 00:32Z (#cross-team 1583643248491102210), release test: the
+		// config save inside patchPermissions applies the config's gateway
+		// log level to the GLOBAL logger (rest_config.go calls
+		// logger.SetLevelFromString; shipped default "warn") and nothing
+		// restored it, so every later test of this binary missed INFO lines.
+		// Capture the level before the save and restore it when the test
+		// ends. Cleanup only — no assertion changes.
+		levelBeforeSave := logger.GetLevel()
+		t.Cleanup(func() { logger.SetLevel(levelBeforeSave) })
 		w := patchPermissions(t, h.api, routes, `{"skill_policies":{"`+key+`":"deny"}}`)
 		require.Equal(t, http.StatusOK, w.Code, "%s", w.Body.String())
 		storedAfterWrite := readNativeConfig(t, h.api.homePath)
@@ -828,7 +841,8 @@ func applyNativeD10Answer(t *testing.T, h *nativeSkillHarness, key string, run n
 		next := beginNativeD10(t, h, "load", "chat", "test-agent", "project")
 		pending := h.pending(t, next)
 		snap := h.handler.pendingApprovalSnapshot(pending)
-		assert.Equal(t, []string{"allow_once", "allow_for", "deny"}, snap.OfferedActions)
+		// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+		assert.Equal(t, []string{"allow_once", "allow_for", "deny", "cancel"}, snap.OfferedActions)
 		require.Equal(t, http.StatusOK, postToolApprovalRaw(t, h.api, pending.ApprovalID, `{"action":"deny"}`).Code)
 		finishNativeD10(t, h, next, false, false, tc.in.currentBody)
 		const thirdRevision = "---\nname: notes-helper\ndescription: Third independent project revision.\n---\n\nF22-PROJECT-R3-INSTRUCTIONS-6J\n"
@@ -838,7 +852,8 @@ func applyNativeD10Answer(t *testing.T, h *nativeSkillHarness, key string, run n
 		third := beginNativeD10(t, h, "load", "chat", "test-agent", "project")
 		pending = h.pending(t, third)
 		snap = h.handler.pendingApprovalSnapshot(pending)
-		assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny"}, snap.OfferedActions)
+		// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+		assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}, snap.OfferedActions)
 		assert.Equal(t, []string{"1h", "3h", "1d"}, snap.AllowDurations)
 		require.NotNil(t, snap.Skill)
 		assert.Equal(t, key, snap.Skill.Key)

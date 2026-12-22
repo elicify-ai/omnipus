@@ -188,7 +188,8 @@ func (g *s113Gateway) answerCombinedCard(t *testing.T, h *scheduledAllowanceHarn
 	assert.True(t, card.Unverified, "C-9: the card names the skill as unverified")
 	assert.ElementsMatch(t, []string{"permission", "trust"}, card.OpenChecks, "C-12: both checks open give one combined card")
 	actions, durations := offeredActions(entry)
-	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny"}, actions)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}, actions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, durations)
 	end := clock.wallNow().Add(24 * time.Hour)
 	w := postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"approve_version_allow_for","duration":"1d"}`)
@@ -269,7 +270,8 @@ func (g *s113Gateway) assertChatCardsAfterRestart(t *testing.T, h *scheduledAllo
 	assert.Equal(t, []string{"permission"}, card.OpenChecks, "the R1 trust approval is still stored, so the card asks for permission only")
 	assert.Equal(t, r1, card.Revision)
 	actions, durations := offeredActions(entry)
-	assert.Equal(t, []string{"allow_once", "allow_for", "deny"}, actions)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+	assert.Equal(t, []string{"allow_once", "allow_for", "deny", "cancel"}, actions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, durations)
 	g.denyCard(t, h, entry, done)
 
@@ -284,7 +286,8 @@ func (g *s113Gateway) assertChatCardsAfterRestart(t *testing.T, h *scheduledAllo
 	assert.ElementsMatch(t, []string{"permission", "trust"}, card.OpenChecks, "after R2 she gets a combined card again")
 	assert.Equal(t, r2, card.Revision)
 	actions, durations = offeredActions(entry)
-	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny"}, actions)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}, actions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, durations)
 	g.denyCard(t, h, entry, done)
 	assertFreshSkillTrust(t, g.home, s113Skill, false)

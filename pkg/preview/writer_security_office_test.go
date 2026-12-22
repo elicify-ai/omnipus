@@ -62,10 +62,10 @@ func TestOfficeWriterExclusion_ActualRegexAuthorities(t *testing.T) {
 			case "quantified_last_character":
 				root = filepath.Join(base, "offic-sibling")
 			}
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			svc := securityWriterService(t, home, func() *config.Config { return cfg })
-			require.Equal(t, "ready", svc.ComponentStatus().Office, "positive control: fixture is trusted before authority is granted")
+			require.Equal(t, "ready", svc.ComponentStatus().Renderer, "positive control: fixture is trusted before authority is granted")
 			literal := regexp.QuoteMeta(root)
 			pattern := "^" + literal + "(?:/|$)"
 			switch name {
@@ -101,7 +101,7 @@ func TestOfficeWriterExclusion_UnreadableAuthorityFailsClosed(t *testing.T) {
 			home, work := t.TempDir(), t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
 			root := officepreview.OwnRoot(t)
-			target := officepreview.TrustedOffice(t, home, root)
+			target := officepreview.TrustedRenderer(t, home, root)
 			cfg := &config.Config{}
 			current := cfg
 			svc := securityWriterService(t, home, func() *config.Config { return current })

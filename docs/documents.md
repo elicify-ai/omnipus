@@ -80,7 +80,7 @@ the model catalog:
 **An agent's pictures of Word, Excel and PowerPoint files are drawn by the
 built-in browser.** (In the Library, your own browser draws them.) For a
 `.docx`, `.xlsx` or `.pptx` file, `preview_document` does not convert the file
-with LibreOffice. The built-in browser draws it instead. The built-in browser
+to a PDF. The built-in browser draws it. The built-in browser
 is a Chrome that Omnipus finds the same way as for the agent's browser tools,
 using only these `tools.browser` settings: `tools.browser.exec_path`,
 `tools.browser.profile_dir`, `tools.browser.prefer_packaged` and
@@ -123,6 +123,27 @@ without the embedded web app has no page for the browser to open, so its
 Office previews are always text only, with the same card. If the browser is
 there but drawing fails, the card says "… rendering the pages failed" and
 offers Retry.
+
+**When an agent can change the built-in browser's files**, an Office preview
+is refused, not answered with text only. Before Omnipus starts the browser for
+a picture, and again right before it opens the pages, it checks the folder the
+browser program is in (on macOS, the whole `.app`, in any letter case such as
+`.APP`). If any agent can write to
+that folder, the preview stops and nothing is started:
+`preview_document: The built-in browser for Office previews is in a folder an agent can write (<access>); disabled until that access is removed.`
+This means: an agent could swap the browser for a program of its own, which
+would then run with Omnipus's own rights instead of the agent's limits. A
+missing browser only costs the pictures, so it still gives the text; a browser
+an agent can change is not used at all, and this call gives no text either.
+The agent can still read the text with `read_file`. To recover, remove the
+access named in the message (for example the mount, the
+`tools.allow_write_paths` or `sandbox.allowed_paths` entry, or the write access
+approved for a chat), or point `tools.browser.exec_path` at a Chrome in a
+folder no agent can write, then ask the agent to preview the file again. When
+`tools.browser.exec_path` is a bare name such as `chrome`, Omnipus checks and
+starts the file of that name in its own working folder; it does not search
+`PATH` for it. What "a folder an agent can write" covers, and what these checks
+do not cover, is listed under [What previews need](#what-previews-need).
 
 Within one turn, preview content shares a media budget: 64 MiB per turn,
 256 MiB across all chats at once, and 32 MiB per request to the model. When a
@@ -201,27 +222,25 @@ request carries a PDF again: the agent's model gets page images or the text.
 
 ### What previews need
 
-Most installs already have both components. Word, PowerPoint and Excel
-files open in the Library without either component, because your browser
+Most installs already have what previews need. Word, PowerPoint and Excel
+files open in the Library without any extra component, because your browser
 draws them (see [Office documents](library.md#office-documents) and
-[Excel workbooks](library.md#excel-workbooks)). LibreOffice is needed only for
-a *switched-back format*: an Office format that a release switches back to the
-older LibreOffice conversion, in the Library and for agents. In this version no
-format is switched back. Agents' Office previews do not need either component: the built-in browser
-draws them (see "How agents preview documents" above). The PDF renderer is
-needed for page images of PDF files, and without it the agent still gets the
-PDF or its text.
+[Excel workbooks](library.md#excel-workbooks)). Agents' Office previews need no
+component either: the built-in browser draws them (see "How agents preview
+documents" above), so a Chrome on the machine gives page pictures, and without
+one the agent gets the text. The PDF renderer is needed for page images of PDF
+files, and without it the agent still gets the PDF or its text.
 
-| How you installed Omnipus | LibreOffice and PDF renderer |
+| How you installed Omnipus | PDF renderer |
 |---|---|
-| One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/office` and `…/pdfium` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/`), on macOS in `<install dir>/../office` and `…/pdfium`. LibreOffice is always installed; skip the PDF renderer with `--without-pdf-renderer` (see [getting-started.md](getting-started.md)) |
-| `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/office` and `/usr/share/omnipus/pdfium` |
-| Published Docker image | Included, in `/usr/local/share/omnipus/office` and `…/pdfium` |
-| A Windows binary you built or downloaded as a test candidate | Not installed (the release has no Windows installer; Windows users normally run the Docker image). Install LibreOffice 26.8 yourself and register it; download `pdfium_windows_amd64.zip` from the release, unpack it, and register its `pdfium` folder (commands below) |
+| One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/pdfium` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/pdfium`), on macOS in `<install dir>/../pdfium`. Skip it with `--without-pdf-renderer` (see [getting-started.md](getting-started.md)) |
+| `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/pdfium` |
+| Published Docker image | Included, in `/usr/local/share/omnipus/pdfium` |
+| A Windows binary you built or downloaded as a test candidate | Not installed (the release has no Windows installer; Windows users normally run the Docker image). Download `pdfium_windows_amd64.zip` from the release, unpack it, and register its `pdfium` folder (command below) |
 
-Components that came with the installer, a package or the image need no
-registration: Omnipus finds them next to its own program and checks their
-fingerprints before every use. Each one is a separate download in the
+A renderer that came with the installer, a package or the image needs no
+registration: Omnipus finds it next to its own program and checks its
+fingerprints before every use. It is a separate download in the
 release, listed in its `checksums.txt`; the installer refuses a download
 whose checksum does not match. The details below apply when you register
 a copy yourself.
@@ -230,61 +249,43 @@ a copy yourself.
   renderer component. Without it the agent gets the PDF or its text, and the
   result says `page images unavailable: PDF renderer not installed`.
 - **Office files** open in the Library in your own browser, and an agent's
-  page images of them are drawn by the built-in browser. Neither needs
-  LibreOffice.
-  LibreOffice 26.8 is used only for a switched-back format. Register
-  an installed copy with `omnipus office register <folder>` (on macOS the
-  folder is `LibreOffice.app`); `omnipus office unregister` removes it. For a
-  switched-back format without it, Office previews are refused with a message
-  that says so; PDF previews still work.
-- **On Linux, only a folder inside Omnipus's own folder can be registered**,
-  for LibreOffice and for the PDF renderer. Omnipus's own folder is
+  page images of them are drawn by the built-in browser. Neither needs the PDF
+  renderer or any other program.
+- **On Linux, only a folder inside Omnipus's own folder can be registered** for
+  the PDF renderer. Omnipus's own folder is
   `/usr/share/omnipus` for the `.deb` and `.rpm` packages,
   `/usr/local/share/omnipus` for the one-line installer's default and the
   Docker image, `$HOME/.local/share/omnipus` when the installer put Omnipus in
   `$HOME/.local/bin`, and `<install dir>/../share/omnipus` for another
   installer folder. Put the program in a new folder inside it (for example
-  `/usr/local/share/omnipus/libreoffice`) and register that folder. A folder
-  elsewhere, such as `/opt/libreoffice26.8` where the official LibreOffice
-  packages install, is refused, for example:
-  `office not registered: LibreOffice folder /opt/libreoffice26.8 is outside Omnipus's own folder (/usr/local/share/omnipus); on Linux, Omnipus accepts only a LibreOffice inside that folder. Re-run the Omnipus installer, which puts LibreOffice in /usr/local/share/omnipus/office, or put LibreOffice in a new folder inside /usr/local/share/omnipus and register that folder`.
-  A link that leads out of that folder, or into it from elsewhere, is refused
-  too. Run the register command with the same `omnipus` program the service
-  runs: Omnipus's own folder is worked out from the program that runs the
-  command, so a second copy (for example a downloaded `omnipus` in `/tmp`)
-  judges the folder against its own location and refuses it. On macOS and
-  Windows registration is unchanged.
-- A LibreOffice or PDF renderer registered on Linux outside Omnipus's own
+  `/usr/local/share/omnipus/pdf-renderer`) and register that folder. A folder
+  elsewhere is refused. A link that leads out of that folder, or into it from
+  elsewhere, is refused too. Run the register command with the same `omnipus`
+  program the service runs: Omnipus's own folder is worked out from the program
+  that runs the command, so a second copy (for example a downloaded `omnipus`
+  in `/tmp`) judges the folder against its own location and refuses it. On
+  macOS and Windows registration is unchanged.
+- A PDF renderer registered on Linux outside Omnipus's own
   folder before this version is no longer used, even when the installer's copy
-  is also installed. An Office preview of a switched-back format then says
-  `Office preview is disabled: the registered LibreOffice folder <folder> is outside Omnipus's own folder (<own folder>); on Linux, Omnipus uses only preview programs inside it. Remove the registration with "omnipus office unregister", or put LibreOffice in a folder inside <own folder> and register that folder.`
-  and `omnipus doctor` warns about it. Run `omnipus office unregister` (or
-  `omnipus pdf-renderer unregister`) to use the installed copy again, or move
+  is also installed. `omnipus doctor` warns about it. Run
+  `omnipus pdf-renderer unregister` to use the installed copy again, or move
   the program into a folder inside Omnipus's own folder and register it there.
 - Register an unpacked PDF renderer release with
-  `omnipus pdf-renderer register <folder>`. Registration refuses a folder an
-  agent can write, and Omnipus checks the fingerprints of both components
-  before every use: a changed file disables the component until it is
+  `omnipus pdf-renderer register <folder>`; `omnipus pdf-renderer unregister`
+  removes the registration. Registration refuses a folder an
+  agent can write, and Omnipus checks the fingerprints of the renderer
+  before every use: a changed file disables it until it is
   reinstalled or registered again.
-- Registering LibreOffice never runs it: Omnipus reads the version from the
-  installation's own files. A copy whose version files are missing is refused
-  with `LibreOffice version unreadable`.
 - On Linux with `sandbox.filesystem_model` set to `confined`, stop and start
   Omnipus (for example with your service manager) after installing,
-  registering, moving or reinstalling a preview program; the in-app restart is
+  registering, moving or reinstalling the PDF renderer; the in-app restart is
   not enough (see
   [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs)).
-  Until then an Office preview of a switched-back format says
-  `Office preview was installed or registered after Omnipus started. Stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox.`
-  and the registration commands print a reminder. If Omnipus was restarted
-  from inside the app after the program was added, an Office preview of a
-  switched-back format says
-  `Office preview cannot read its program files (<reason>). If Omnipus was restarted from inside the app after this component was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register the Office preview component.`
-- On macOS and Linux, a LibreOffice conversion (switched-back formats only)
-  uses the fonts installed for all users and the
-  fonts that come with LibreOffice. A font installed only for your user
-  account is not used, and text in that font is shown in a similar font. To
-  use that font in previews, install it for all users.
+  Until then a PDF preview says
+  `PDF renderer was installed or registered after Omnipus started; stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox`
+  and the registration command prints a reminder. If Omnipus was restarted
+  from inside the app after the program was added, a PDF preview says
+  `PDF renderer cannot read its program files (<reason>); if Omnipus was restarted from inside the app after it was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register it`.
 - "A folder an agent can write" covers these kinds of write access: agent and
   workspace folders, workspace mounts, the sandbox's allowed paths, the write
   allowances in `tools.allow_write_paths`, write access you approved for the
@@ -387,7 +388,7 @@ a copy yourself.
   like that is refused. The same applies to previews when Omnipus cannot read a source of write access: an unreadable
   settings file refuses registration, and an unreadable or partly invalid
   mount record keeps previews off.
-- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too. LibreOffice: Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with `omnipus office register <folder>`. PDF preview works without it. The LibreOffice warnings (`WARN-PREVIEW-002`, including the effect "Office previews are refused; PDF previews still work" in its damaged and outside-own-folder texts) matter only for a switched-back format; agents' Office previews and the Library's Office views otherwise work without LibreOffice. The PDF renderer uses the same shape: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Doctor also warns `WARN-PREVIEW-004` when it finds no Chrome on disk for document pictures: `No Chrome is available for document pictures: <where>. Office previews (.docx, .xlsx, .pptx) give the agent text only, without page pictures, until a Chrome is present. Omnipus downloads one on first use when this machine can reach the internet; otherwise set tools.browser.exec_path to an installed Chrome. PDF previews are not affected.` (or `Chrome for document pictures could not be checked (<reason>)` when it cannot look). Doctor never downloads or starts a Chrome for this check. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
+- `omnipus doctor` warns when the PDF renderer is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)` (`WARN-PREVIEW-001`), each with what it means for previews and how to fix it. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Doctor also warns `WARN-PREVIEW-004` when it finds no Chrome on disk for document pictures: `No Chrome is available for document pictures: <where>. Office previews (.docx, .xlsx, .pptx) give the agent text only, without page pictures, until a Chrome is present. Omnipus downloads one on first use when this machine can reach the internet; otherwise set tools.browser.exec_path to an installed Chrome. PDF previews are not affected.` (or `Chrome for document pictures could not be checked (<reason>)` when it cannot look). On Windows the same line says Office page pictures are not available in this version and agents get text only. Doctor never downloads or starts a Chrome for this check. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts the PDF renderer.
 - What these checks do not cover: a command that is still running and was
   given write access to a folder before that folder became a program folder
   (also a command still running after its mount was removed); a folder agents
@@ -396,23 +397,25 @@ a copy yourself.
   not stopped); and links inside the component's own folder that point to a
   folder an agent can write. Nothing stops a running preview when access
   appears: because new access is refused, there is nothing to stop it for.
+  For the built-in browser that draws Office pictures, the checks also do not
+  cover: access or a link that changes in the short moment between the last
+  check and the browser's start; links inside the browser's own folder that
+  point to another folder an agent can write; and changes an agent made to the
+  browser's files earlier, while it still had access (removing the access does
+  not undo them, so reinstall the browser if you are unsure).
 
 ### Limits and isolation
 
-Agents' Word, Excel and PowerPoint previews start neither LibreOffice nor the
-PDF renderer: the built-in browser draws them (see "How agents preview
-documents"), one Office preview at a time, within the same 120-second budget.
-An Office preview also takes one of the two renderer slots below while it
-runs, so it can wait behind PDF previews. The LibreOffice limits below apply
-only to a switched-back format.
+Agents' Word, Excel and PowerPoint previews do not start the PDF renderer: the
+built-in browser draws them (see "How agents preview documents"), one Office
+preview at a time, within the same 120-second budget. An Office preview also
+takes one of the two renderer slots below while it runs, so it can wait behind
+PDF previews.
 
-LibreOffice and the PDF renderer run as separate programs, never inside
-Omnipus. At most two renderer runs and one LibreOffice conversion run at a
-time; other previews wait. Each renderer or text-extraction run is limited to
-60 seconds (wall clock) and 60 seconds of CPU time. A LibreOffice conversion is
-limited to 60 seconds of CPU time and to the preview call's whole 120-second
-budget (including queueing); it has no separate wall-clock limit. For memory
-the limits are 512 MiB (renderer and text extraction) and 1 GiB (LibreOffice).
+The PDF renderer runs as a separate program, never inside Omnipus. At most two
+renderer runs happen at a time; other previews wait. Each renderer or
+text-extraction run is limited to 60 seconds (wall clock), 60 seconds of CPU
+time and 512 MiB of memory.
 On Linux the memory limit counts
 the memory a program actually uses (the kernel's data limit), not address
 space it only reserves; on kernels older than 4.7, or with the boot option
@@ -421,16 +424,11 @@ space it only reserves; on kernels older than 4.7, or with the boot option
 effort: Omnipus checks memory use every 100 ms and stops a program above its
 limit, so use may briefly exceed it.
 
-LibreOffice runs with macros off, links never updated and formulas recalculated
-when the file opens. On macOS and Linux, when the kernel sandbox is active, the
-programs can write at most their own temporary folder, with one exception on
-Linux: while it converts a document, LibreOffice may also create its control
-connection point in the shared `/tmp` folder and delete files there. LibreOffice
-can read only the folders and files listed in
+On macOS and Linux, when the kernel sandbox is active, the renderer can write at
+most its own temporary folder. It can read only the folders and files listed in
 [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs),
-never your files or other previews; on macOS they have no network. A stricter setup is not switched on yet (issue #1856): a separate private folder for each preview, and a filter that stops LibreOffice from creating network connections of its own. Keep the Omnipus data folder outside `/tmp` on Linux:
-LibreOffice could delete files in it there. When
-that sandbox cannot be set up, they still run with the limits above and the
+never your files or other previews; on macOS it has no network. When
+that sandbox cannot be set up, it still runs with the limits above and the
 result says `converted without sandbox: <reason>`. On Windows there is no file
 isolation: only the time and memory limits apply.
 
@@ -444,11 +442,7 @@ as a sheet grid in your browser (see
 [Office documents](library.md#office-documents) and
 [Excel workbooks](library.md#excel-workbooks)), with none of these programs
 and none of these limits except the 50 MB size limit, checked from the file's
-size before it is loaded. Only for a switched-back format does the Library use the same LibreOffice conversion,
-under exactly the limits above: 50 MiB input, the 120-second budget including
-the wait for the single LibreOffice slot, and the same memory limits, which on
-macOS are best effort. That view does not use the PDF renderer, because your
-browser draws the converted pages.
+size before it is loaded.
 
 ## PDFs you attach to a message
 
@@ -481,3 +475,62 @@ four separate document skills earlier versions shipped (`elicify-docx`,
 with Python libraries, checks the package structure with the bundled inspector
 scripts, and uses `preview_document` to look at the result. Excel formulas are
 not recalculated by Omnipus: they calculate when the workbook is opened.
+
+### What the skill needs, and how it gets installed
+
+The skill runs on its own Python with five document libraries: python-docx
+1.2.0 (Word), openpyxl 3.1.5 (Excel), python-pptx 1.0.2 (PowerPoint),
+reportlab 5.0.1 (creating PDFs) and pypdf 6.19.0 (reading and editing PDFs),
+plus one font family, DejaVu Sans, for text in any script. It needs no Node
+and no LibreOffice. Omnipus ships all of this as one component, the
+*document runtime*, installed together with Omnipus:
+
+| How you installed Omnipus | Document runtime |
+|---|---|
+| One-line installer (Linux, macOS) | Installed by default, next to the binary: on Linux in `<install dir>/../share/omnipus/documents` (with the default `/usr/local/bin` that is `/usr/local/share/omnipus/documents`), on macOS in `<install dir>/../documents`. There is no option to skip it |
+| `.deb` / `.rpm` package | Included, in `/usr/share/omnipus/documents` |
+| Published Docker image | Included, in `/usr/local/share/omnipus/documents` |
+| Installer with `OMNIPUS_INSTALL_URL` (binary archive only), a binary you built from source, or Windows | Not installed. An agent can install the libraries through `environment_setup`, which asks for approval by default, also with Auto-approve on. It follows the normal tool policy: set to Allow, no approval is needed; set to Deny, the run is refused. They come from PyPI, which is not on the network proxy's default address list: add `pypi.org` and `files.pythonhosted.org` to `sandbox.egress_allow_list` and restart Omnipus before that install, or it is refused |
+
+The document runtime is a separate download in each release,
+`documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
+listed in the release's `checksums.txt`; the installer refuses the whole
+install when its checksum does not match. Inside, `licenses/` holds the
+licence of the Python, of the libraries compiled into it (such as OpenSSL
+and SQLite), of every Python library and of the font. On Linux the
+libraries need glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8 and
+later).
+
+Agents can read and run the document runtime but never change it: Omnipus
+checks the folder's fingerprints before using it, and does not use it at all
+while any agent has write access to that folder.
+
+When Omnipus starts and finds the document runtime damaged, or in a folder an
+agent can write, it does not use it, and says why in its log and in the
+normal results of `bash` commands and of `environment_setup` starts and
+completions, for example "Document Python is damaged (…); disabled". A call
+refused before those results (for example by a command rule) returns only its
+own refusal reason. A runtime that is simply not installed gives no such
+message.
+
+While the document runtime is in use, its folder comes first on the command
+path of every agent's `bash` commands and `environment_setup` runs: `python3`
+and `python` mean its Python 3.12 with the five libraries above, not a Python
+installed on your computer. Its folder is read-only to agents; never install
+into it. An agent that needs more Python packages runs one `environment_setup`
+run in workspace scope with this script:
+
+```sh
+python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"
+```
+
+The environment lives inside the run's own install folder
+(`$OMNIPUS_ENV_PREFIX`, the only place a setup run may write), and
+`--system-site-packages` keeps the five document libraries visible in it. The
+run prints that environment's interpreter; the agent then calls that printed
+path in full for the steps that need the new package. Installing from PyPI
+needs the two package hosts on the proxy list, as described above.
+
+If Omnipus reports the document runtime as disabled, an environment built from
+it is unusable too: do not run its interpreter by full path until the document
+runtime is in use again.

@@ -1,6 +1,8 @@
 # Library — spec
 
-Status: driving implementation on `feat/library`. Supersedes the "Media Library" surface.
+Status: Implemented
+
+Drove implementation on `feat/library`. Supersedes the "Media Library" surface.
 
 ## 1. Why
 
@@ -54,6 +56,7 @@ root and the workspace-scoped view.
 **D-3 — Two entry points, one component.**
 - From the **sidebar**: a virtual root listing every workspace as a top-level node.
 - From **chat / header bar**: opens scoped to the active workspace, showing its `work/`.
+- **Amended 2026-12-04 (epic #2082):** the founder ruled in `#delivery` (4 Dec 2026, 02:14Z) that the Library is workspace-bound: the all-workspaces virtual root is disabled, not deleted, and every entry point (sidebar included) opens the active workspace. A link to a file of another workspace switches the active workspace and chat, then opens the file. Ruling: `decisions/2026-12-04-ca-library-workspace-bound.md`; spec: `docs/internal/specs/2082-library-active-workspace-only.md`. The root code stays reachable only through the test-only `allowWorkspaceRoot` prop.
 
 **D-8 — Hidden entries are shown on demand (operator decision).**
 "Hidden" means the name begins with a dot — defined once, in the contract, so client and server

@@ -269,6 +269,21 @@ func (n *fixtureNormalizer) time(_ string) string {
 func (n *fixtureNormalizer) norm(v any, key string) any {
 	switch x := v.(type) {
 	case map[string]any:
+		// A-prime: validate the RAW source instants before either is rewritten.
+		// Only the new origin field aliases a token; all existing timestamps
+		// keep their occurrence-based numbering and visit order.
+		origin, _ := x["history_origin"].(map[string]any)
+		originTimeValid := false
+		if raw, present := origin["timestamp"]; present {
+			originStamp, originIsString := raw.(string)
+			sourceStamp, sourceIsString := x["timestamp"].(string)
+			originAt, originErr := time.Parse(time.RFC3339Nano, originStamp)
+			sourceAt, sourceErr := time.Parse(time.RFC3339Nano, sourceStamp)
+			originTimeValid = originIsString && sourceIsString && originErr == nil && sourceErr == nil && originAt.Equal(sourceAt)
+			if !originTimeValid {
+				n.problems = append(n.problems, fmt.Sprintf("history_origin.timestamp (%q) must match its source timestamp (%q) as a raw instant (origin parse: %v; source parse: %v)", originStamp, sourceStamp, originErr, sourceErr))
+			}
+		}
 		// D10 origins must not become the first visitor that changes an
 		// existing replay id's placeholder family from id-* to entry-*.
 		if id, present := x["id"]; present {
@@ -276,13 +291,16 @@ func (n *fixtureNormalizer) norm(v any, key string) any {
 		}
 		keys := make([]string, 0, len(x))
 		for k := range x {
-			if k != "id" {
+			if k != "id" && (key != "history_origin" || k != "timestamp") {
 				keys = append(keys, k)
 			}
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
 			x[k] = n.norm(x[k], k)
+		}
+		if originTimeValid {
+			origin["timestamp"] = x["timestamp"]
 		}
 		n.emittedAtMs(x)
 		return x

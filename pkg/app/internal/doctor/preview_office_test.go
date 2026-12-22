@@ -17,24 +17,18 @@ import (
 // Explicit oracle change, not adaptation to observed code.
 // 2026-11-01 Part 3 made a missing component silent. Spec
 // office-preview-agent-setup-spec.md section 4 item 3 (epic #2035) reverses
-// that: doctor carries a not-installed notice for LibreOffice and for the
-// PDF renderer. Damage and unsafe access stay warnings of their own.
+// that: doctor carries a not-installed notice for the PDF renderer. Damage and unsafe access stay warnings of their own.
 func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	resolver, err := component.NewResolver(home)
 	require.NoError(t, err)
-	for _, kind := range []component.Kind{component.KindOffice, component.KindPDFRenderer} {
-		_, problem := resolver.Resolve(kind)
-		require.NotNil(t, problem, "fixture must not accidentally see an installed component")
-		require.Equal(t, component.StatusMissing, problem.Status)
-	}
+	_, problem := resolver.Resolve(component.KindPDFRenderer)
+	require.NotNil(t, problem, "fixture must not accidentally see an installed component")
+	require.Equal(t, component.StatusMissing, problem.Status)
 	warnings := checkConfig(&config.Config{})
-	office := officeDoctorWarnings(warnings, "WARN-PREVIEW-002")
-	require.Equal(t, []string{
-		`Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`,
-	}, office, "a missing LibreOffice is the spec item 3 notice, not silence")
-	renderer := officeDoctorWarnings(warnings, "WARN-PREVIEW-001")
+	require.Empty(t, rendererDoctorWarnings(warnings, "WARN-PREVIEW-002"), "LibreOffice is gone: no Office component warning exists")
+	renderer := rendererDoctorWarnings(warnings, "WARN-PREVIEW-001")
 	require.Len(t, renderer, 1, "a missing PDF renderer is one not-installed notice")
 	require.Contains(t, renderer[0], "not installed")
 	require.Contains(t, renderer[0], "Re-run the Omnipus installer")
@@ -49,8 +43,8 @@ func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 	require.NotContains(t, renderer[0], "--without-office",
 		"the renderer's notice must not carry the Office flag — wrong-component advice leaves the renderer opt-out in place (F2)")
 	// Round 4 (CHECK F1, mirrored): the renderer notice stays FR-002-clean —
-	// appended setup advice must fail here too (the Office notice above is
-	// exact-equality-guarded; the renderer's shape assertions are not).
+	// appended setup advice must fail here (the renderer shape assertions are
+	// not exact-equality guarded).
 	requireNoticePromisesNoSetup(t, renderer[0])
 }
 
@@ -59,11 +53,11 @@ func TestOfficePreview_DoctorDamagedComponentsStillWarn(t *testing.T) {
 		kind component.Kind
 		code string
 		name string
-	}{{component.KindPDFRenderer, "WARN-PREVIEW-001", "PDF renderer"}, {component.KindOffice, "WARN-PREVIEW-002", "LibreOffice"}} {
+	}{{component.KindPDFRenderer, "WARN-PREVIEW-001", "PDF renderer"}} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
-			_, dependency := officeDoctorComponent(t, home, tc.kind)
+			_, dependency := rendererDoctorComponent(t, home, tc.kind)
 			require.NoError(t, os.WriteFile(dependency, []byte("tampered bytes"), 0600))
 			resolver, err := component.NewResolver(home)
 			require.NoError(t, err)
@@ -71,9 +65,12 @@ func TestOfficePreview_DoctorDamagedComponentsStillWarn(t *testing.T) {
 			require.NotNil(t, problem)
 			require.Equal(t, component.StatusDamaged, problem.Status, "instrument: actual fingerprint failure")
 			warnings := checkConfig(&config.Config{})
-			officeDoctorRequireProblem(t, warnings, tc.code, tc.name, "damaged")
-			matched := officeDoctorWarnings(warnings, tc.code)
+			rendererDoctorRequireProblem(t, warnings, tc.code, tc.name, "damaged")
+			matched := rendererDoctorWarnings(warnings, tc.code)
 			require.Contains(t, strings.ToLower(matched[0]), "reinstall", "damage needs an actionable remedy")
+			// FR-003: the remedy names the register command with its folder.
+			require.Contains(t, matched[0], "omnipus pdf-renderer register <folder>",
+				"a damaged renderer's warning names the register command with its folder")
 		})
 	}
 }
@@ -83,11 +80,11 @@ func TestOfficePreview_DoctorAgentWritableComponentsStillWarn(t *testing.T) {
 		kind component.Kind
 		code string
 		name string
-	}{{component.KindPDFRenderer, "WARN-PREVIEW-001", "PDF renderer"}, {component.KindOffice, "WARN-PREVIEW-002", "LibreOffice"}} {
+	}{{component.KindPDFRenderer, "WARN-PREVIEW-001", "PDF renderer"}} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
-			root, _ := officeDoctorComponent(t, home, tc.kind)
+			root, _ := rendererDoctorComponent(t, home, tc.kind)
 			pattern := "^" + regexp.QuoteMeta(root+string(filepath.Separator))
 			cfg := &config.Config{}
 			cfg.Tools.AllowWritePaths = []string{pattern}
@@ -102,8 +99,8 @@ func TestOfficePreview_DoctorAgentWritableComponentsStillWarn(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "actual authority", string(got))
 			warnings := checkConfig(cfg)
-			officeDoctorRequireProblem(t, warnings, tc.code, tc.name, "is in a folder an agent can write")
-			matched := officeDoctorWarnings(warnings, tc.code)
+			rendererDoctorRequireProblem(t, warnings, tc.code, tc.name, "is in a folder an agent can write")
+			matched := rendererDoctorWarnings(warnings, tc.code)
 			require.Contains(t, matched[0], "until that access is removed", "unsafe access needs an actionable remedy")
 		})
 	}

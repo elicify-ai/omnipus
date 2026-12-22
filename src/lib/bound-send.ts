@@ -53,6 +53,7 @@ import {
   addUnsentItem,
   canonical,
   clearNotStopped,
+  clearNothingStopped,
   currentAuthGeneration,
   draftNamesTwoWorkspaces,
   establishNotStopped,
@@ -91,6 +92,7 @@ export const SEND_TEXT = {
   upload413: 'File too large',
   uploadNetwork: 'Upload failed. Try again.',
   notStopped: 'Not stopped. Press Stop again.',
+  nothingStopped: 'Nothing to stop.', // contract CancelIdleFrame.yaml pins this sentence (#1841)
   unsupportedBanner: 'This page and the server are different versions. Your unsent text is kept below. Reload the page to send.',
   restoredLine: 'Restored, not sent. Send it again or discard it.',
   uncertainLine: 'This may already have reached the agent. Check that chat before sending it again.',
@@ -602,6 +604,8 @@ export function sendCommand(input: CommandInput): boolean {
     text: input.text, connection, connectionGeneration: generation, turnId, ...originChatOf(input.originKey), state: 'sent',
   }
   setRecord(record)
+  // #2043 HO-14: a new Stop or redirect replaces the last "nothing was stopped" answer.
+  clearNothingStopped(input.target)
   const frame = input.kind === 'redirect'
     ? buildRedirectFrame({ session_id: input.target, instruction: input.instruction ?? '', client_frame_id: clientFrameId }, origin)
     : buildCancelFrame({
@@ -731,8 +735,14 @@ export function observeBoundSendFrame(frame: ServerFrame): void {
     case 'done':
       if (frame.session_id) {
         clearNotStopped(frame.session_id)
+        // #2043 HO-14: whatever ended in the chat (a reply, a redirect's line) is newer than "nothing was stopped".
+        clearNothingStopped(frame.session_id)
         forgetAssertedWorkspaceSend(frame.session_id)
       }
+      return
+    case 'turn_started':
+      // #2043 HO-14: a turn running now makes "nothing was stopped" stale.
+      clearNothingStopped(frame.session_id)
       return
     case 'message_status':
       // 4.4.3 "accepted send -> submission dropped": the server took the

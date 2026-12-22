@@ -12,18 +12,13 @@ import (
 	"testing"
 )
 
-// Roots returns every requested fixture root unchanged. Missing programs are
+// Roots returns the requested fixture root unchanged. A missing program is
 // fatal locally and in the dedicated job. A normal job may hand over ONLY a
 // top-level test explicitly named in the committed real-program test list.
-func Roots(t *testing.T, office, renderer bool) (officeRoot, rendererRoot string) {
+// Stage 3 (#2054): the PDF renderer is the only real program left.
+func Roots(t *testing.T, renderer bool) (rendererRoot string) {
 	t.Helper()
 	var missing []string
-	if office {
-		officeRoot = os.Getenv("OMNIPUS_TEST_OFFICE_ROOT")
-		if officeRoot == "" {
-			missing = append(missing, "BLOCKED: real LibreOffice fixture unavailable; set OMNIPUS_TEST_OFFICE_ROOT — required by office-preview T-10/T-17/T-30")
-		}
-	}
 	if renderer {
 		rendererRoot = os.Getenv("OMNIPUS_TEST_RENDERER_ROOT")
 		if rendererRoot == "" {
@@ -31,7 +26,7 @@ func Roots(t *testing.T, office, renderer bool) (officeRoot, rendererRoot string
 		}
 	}
 	if len(missing) == 0 {
-		return officeRoot, rendererRoot
+		return rendererRoot
 	}
 	problem := strings.Join(missing, "; ")
 	job := os.Getenv("OMNIPUS_OFFICE_REAL_TESTS_JOB")
@@ -65,7 +60,7 @@ func Roots(t *testing.T, office, renderer bool) (officeRoot, rendererRoot string
 		t.Fatalf("%s; %s is not listed in scripts/office-preview-real/real-tests.txt; this test would otherwise run nowhere", problem, top)
 	}
 	t.Skipf("%s belongs to job %q: %s", top, job, problem)
-	return "", ""
+	return ""
 }
 
 // Go tests start in their package directory. Walking upward also works for

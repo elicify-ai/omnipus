@@ -75,6 +75,19 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 
 	bg := context.Background()
 
+	// #2043 HO-3: this Stop continues the session, so a task run it stops is
+	// held for the continuation, not ended (task_redirect_stop.go). Every exit
+	// that does not reach the revive below ends the mark (a held task is then
+	// ended as a Stop ends it). The mark has its own id: this redirect drops
+	// or ends only its own mark, never a later redirect's.
+	markID := al.taskExecutor.markRedirectStop(sessionID)
+	waiting := false
+	defer func() {
+		if !waiting {
+			al.taskExecutor.endRedirectStop(sessionID, markID)
+		}
+	}()
+
 	// Stop half — the one Stop (stop_session.go::StopSession), this session
 	// only: the fence and note are stamped durably first, the live turn is
 	// asked to stop at once and forced 3 s later on the selected execution.
@@ -120,9 +133,11 @@ func (al *AgentLoop) RedirectSteeredSession(ctx context.Context, sessionID strin
 		return fmt.Errorf("steer: redirect %q: the agent is shutting down; the session was stopped but the replacement instruction was not delivered", sessionID)
 	}
 	waitCtx := al.inboundRunContext()
+	waiting = true
 	go func() {
 		defer al.endActiveRequest()
-		al.awaitStoppedAndRevive(withStopSelection(waitCtx, selection), rec, by, instruction)
+		defer al.taskExecutor.endRedirectStop(sessionID, markID)
+		al.awaitStoppedAndRevive(withRedirectMarkID(withStopSelection(waitCtx, selection), markID), rec, by, instruction)
 	}()
 	return nil
 }
@@ -245,4 +260,21 @@ func (al *AgentLoop) reportUndeliveredRedirect(sessionID string, rec *session.Li
 	al.deliverSubagentMessage(parentID, rec, "error",
 		fmt.Sprintf("Redirect for session %s was not applied: %v. Re-issue delegate redirect, or use delegate resume.",
 			sessionID, cause), nil)
+}
+
+// RedirectPending reports whether a redirect of sessionID has stopped (or is
+// stopping) its turn and has not yet dispatched the replacement turn or given
+// up: the redirect's own mark (task_redirect_stop.go::markRedirectStop) is
+// still held. The delegate steer action reads it through the steering sink
+// (pkg/tools/delegate_followup.go) so that a steer racing the redirect is put
+// on the existing steering queue — a steer accepted after the redirect's Stop
+// stays queued for the redirected turn (supersedePendingSteers, F1) — instead
+// of reviving the session itself, which would make the redirect's own revive
+// find the session live and drop the replacement (#2181 / #1214). No new
+// state: the mark already exists for every redirect this file starts.
+func (al *AgentLoop) RedirectPending(sessionID string) bool {
+	if al == nil {
+		return false
+	}
+	return al.taskExecutor.oldestRedirectMarkID(sessionID) != 0
 }

@@ -132,13 +132,17 @@ it('R6 safety floor: appearance, composer Enter and Escape preserve focus/pendin
   expect(useToolApprovalStore.getState().resolvedIds).toEqual([])
 })
 
+// Typed so the literal action names are not widened to string[] (tsc TS2345 on 6c87aae03).
+const cancelOfferedFrame: ToolApprovalRequiredFrame = { ...request, offered_actions: ['allow_once', 'allow_for', 'deny', 'cancel'] }
+
 it.each([
-  { label: /^Approve Once$/i, action: 'allow_once' },
-  { label: /^Deny$/i, action: 'deny' },
-  { label: /^Cancel$/i, action: 'cancel' },
-])('R6 / ADR-092 D4: explicit $action resolves only through authenticated id-keyed POST, without scope', async ({ label, action }) => {
+  { label: /^Approve Once$/i, action: 'allow_once', frame: request },
+  { label: /^Deny$/i, action: 'deny', frame: request },
+  // CA ruling 17 Dec 2026 (Q1 converse): Cancel posts {action:'cancel'} only from a frame whose offered_actions list it.
+  { label: /^Cancel$/i, action: 'cancel', frame: cancelOfferedFrame },
+])('R6 / ADR-092 D4: explicit $action resolves only through authenticated id-keyed POST, without scope', async ({ label, action, frame }) => {
   mount()
-  enqueue()
+  enqueue(frame)
   fireEvent.click(screen.getByRole('button', { name: label }))
   await waitFor(() => expect(useToolApprovalStore.getState().queue).toEqual([]))
   expect(approvalPosts()).toEqual([{ id: 'appr-l1', body: { action } }])
@@ -146,6 +150,24 @@ it.each([
   expect(post.credentials).toBe('include')
   expect(post.headers.get('X-CSRF-Token')).toBe('l1-red-csrf')
   expect(useToolApprovalStore.getState().resolvedIds).toEqual(['appr-l1'])
+})
+
+// Re-aimed to the spec (old: a third explicit action row clicked a Cancel
+// button on a frame whose offered_actions are ['allow_once','allow_for',
+// 'deny']): spec Q1 (2026-11-22, skills-tools-redesign-spec.md :3447) —
+// "cancel … is listed in a card's offered_actions whenever the card shows
+// Cancel (C-24, C-26 point 9)". The converse holds: a card that does not
+// offer cancel shows no Cancel button and cannot post a cancel. As strict
+// as before: the offered actions stay clickable, nothing is posted and the
+// frame stays pending.
+it('Q1: a card whose offered_actions omit cancel shows no Cancel button and cannot post one', () => {
+  mount()
+  enqueue()
+  expect(screen.queryByRole('button', { name: /^Cancel$/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Approve Once$/i })).toBeEnabled()
+  expect(screen.getByRole('button', { name: /^Deny$/i })).toBeEnabled()
+  expect(approvalPosts()).toEqual([])
+  expect(useToolApprovalStore.getState().queue.map(a => a.approvalId)).toEqual(['appr-l1'])
 })
 
 // Regression row "Always Allow on approval cards" (skills-tools-redesign-spec,

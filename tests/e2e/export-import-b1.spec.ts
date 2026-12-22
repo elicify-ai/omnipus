@@ -154,29 +154,41 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       await closeSidebar(page);
       await expectA11yClean(page);
 
-      // ── US-2: export the seeded agent. ──
-      // B2A-01 (B2): the Choose step is a checkbox group of the person's own
-      // agents ("Agents to export", the 50-agent note, the "<n> chosen"
-      // count) — the B1 single radio is retired. The wizard opens with no
-      // preselect here, so ticking exactly this run's seeded agent (run-unique
-      // name, W03) must show "1 chosen".
+      // ── US-2, CA ruling 177: the same seeded identity through Chosen. ──
+      // Wireframe B: Add dialog -> Chosen -> Export -> Download, no Review
+      // step. Keep the one-choice, count, accessibility and real-byte oracles.
       await page.getByRole('button', { name: 'Start export' }).click();
-      await expect(page.getByText('A bundle can hold up to 50 agents.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Chosen (0)' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeDisabled();
       await expectA11yClean(page);
-      await page.getByRole('checkbox', { name: new RegExp(AGENT_NAME) }).check();
-      await expect(page.getByText('1 chosen', { exact: true })).toBeVisible();
-      await page.getByRole('button', { name: 'Review' }).click();
-      await expect(page.getByText('Left out')).toBeVisible({ timeout: 20_000 });
+      await page.getByRole('button', { name: 'Add to export' }).click();
+      const addDialog = page.getByRole('dialog', { name: 'Add to export' });
+      await addDialog.getByLabel('Search', { exact: true }).fill(AGENT_NAME);
+      await addDialog.getByRole('checkbox', { name: new RegExp(AGENT_NAME) }).check();
+      await expect(addDialog.getByText('1 selected', { exact: true })).toBeVisible();
+      await expectA11yClean(page);
+      await addDialog.getByRole('button', { name: 'Add 1 item' }).click();
+      await expect(page.getByRole('heading', { name: 'Chosen (1)' })).toBeVisible();
+      await expect(page.getByRole('list', { name: 'Chosen items' }).getByText(AGENT_NAME, { exact: true })).toBeVisible();
+      await expectA11yClean(page);
+      await page.getByRole('button', { name: 'Export', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Your file is ready' })).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole('heading', { name: 'Left out of the file' })).toBeVisible();
       await expectA11yClean(page);
 
-      // The download listener is armed BEFORE the click (CHECK W03): an early
-      // download event cannot be missed.
+      // Ruling 172 / DLJ-17: the browser owns the plain-link download, not
+      // the page. Arm the real browser event before the click as before.
+      const link = page.getByRole('link', { name: 'Download file', exact: true });
+      await expect(link).toHaveAttribute('target', '_blank');
+      expect(await link.getAttribute('download'), 'the server names the attachment, not an HTML download attribute').toBeNull();
       const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
-      await page.getByRole('button', { name: 'Download' }).click();
+      await link.click();
       const download = await downloadPromise;
       savedPath = await download.path();
       expect(download.suggestedFilename()).toBe(`${AGENT_NAME}.omnpkg`);
-      await expect(page.getByText(new RegExp(`Saved ${AGENT_NAME}\\.omnpkg \\(`))).toBeVisible();
+      // No page-side Saved/size claim: ruling 172 line 897. The filename,
+      // actual bytes and subsequent successful re-import are still asserted.
+      await expect(page.getByRole('heading', { name: 'Your file is ready' })).toBeVisible();
       await expectA11yClean(page); // the Download step (row 29: each step)
       // The real bytes arrived through the browser download event. The spec
       // defines no compressed minimum (the seeded prompt is highly repetitive
@@ -240,7 +252,7 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       // shared.tsx::useOpenTeam); the panel renders the same member cards as
       // the Team tab (TeamListView's TeamAgentCard).
       await page.getByRole('button', { name: 'Open Team' }).click();
-      await expect(page.getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId(`team-card-${importedId}`).getByText(IMPORTED_NAME)).toBeVisible({ timeout: 20_000 });
 
       // ── US-3: the sheets — no Export on Mia, Export lands on Choose ticked. ──
       // A member card opens its sheet only through the card's actions menu
@@ -272,10 +284,13 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       await expect(writerSheet, 'the imported agent sheet is open').toBeVisible();
       await writerSheet.getByRole('button', { name: 'Export' }).click();
       await expect(page).toHaveURL(/export-import/);
-      // The Choose step landed with THE IMPORTED agent ticked — the preselect
-      // carries the id the apply response returned. B2A-01 (B2): the choice
-      // is a checkbox now, not the B1 radio.
-      await expect(page.getByRole('checkbox', { name: IMPORTED_NAME })).toBeChecked();
+      // Same US-3 identity oracle on Chosen (ruling 177): the preselect
+      // carries the exact id returned by apply, never the source agent's id.
+      await expect(page).toHaveURL(new RegExp(`preselect=agent(%3A|:)${importedId}`));
+      await expect(page.getByRole('heading', { name: 'Chosen (1)' })).toBeVisible();
+      const chosen = page.getByRole('list', { name: 'Chosen items' });
+      await expect(chosen.getByText(IMPORTED_NAME)).toBeVisible();
+      await expect(chosen.locator(':scope > li')).toHaveCount(1);
     } catch (e) {
       // The finally block below runs on this path too; keep the primary error
       // so cleanup can never mask or replace it (CHECK 3 W03).

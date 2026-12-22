@@ -177,6 +177,9 @@ func probeChromiumBinaryWithTimeout(
 	// FR-239: the version probe child starts from the closed child allowlist.
 	probeCmd := exec.CommandContext(probeCtx, path, "--version")
 	probeCmd.Env = sandbox.ScrubGatewayEnv()
+	if chromeStartObserver != nil {
+		chromeStartObserver("probe")
+	}
 	err := probeCmd.Run()
 	if err == nil {
 		return true, ""

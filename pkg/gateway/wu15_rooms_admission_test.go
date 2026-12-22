@@ -16,6 +16,8 @@ import (
 )
 
 func TestWU15Rooms_UserDefaultAllNamesPickerAndMuteFanout(t *testing.T) {
+	// not an admission test: the host's memory must not decide it (CA ruling 235)
+	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, nil))
 	cases := []struct {
 		name, text           string
 		mentions, want, mute []string

@@ -41,7 +41,6 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     downloadLibraryFileVersioned: vi.fn(),
-    fetchLibraryOfficePdf: vi.fn(),
     mintLibraryPreviewToken: vi.fn(),
     revokeLibraryPreviewToken: vi.fn().mockResolvedValue(undefined),
   }

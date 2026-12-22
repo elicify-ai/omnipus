@@ -49,12 +49,12 @@ func TestOfficePreviewMountRESTAndPickerRefuseProgramFolders(t *testing.T) {
 			// on Linux this target also contains the own folder, so registering
 			// root there would provide an unrelated reason to refuse the mount.
 			if shape != "contains_empty_packaged_slot" {
-				officepreview.TrustedOffice(t, api.homePath, root)
+				trustedRendererFixture(t, api.homePath, root)
 			}
 			root, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
 			target := root
-			expected := []string{officepreview.ProgramMountRefusal("LibreOffice", root)}
+			expected := []string{officepreview.ProgramMountRefusal("PDF renderer", root)}
 			switch shape {
 			case "inside":
 				target = filepath.Join(root, "inside")
@@ -67,19 +67,15 @@ func TestOfficePreviewMountRESTAndPickerRefuseProgramFolders(t *testing.T) {
 			case "contains_empty_packaged_slot":
 				slotResolver, slotErr := component.NewResolver(api.homePath)
 				require.NoError(t, slotErr)
-				slot := filepath.Clean(slotResolver.PackagedCandidates(component.KindOffice)[0])
+				slot := filepath.Clean(slotResolver.PackagedCandidates(component.KindPDFRenderer)[0])
 				require.NoError(t, os.MkdirAll(slot, 0700))
 				target = filepath.Dir(slot)
 				expected = nil
-				// This parent contains BOTH empty component slots. The spec
-				// defines no tie-break; either exact eligible refusal is valid.
-				for _, kind := range []component.Kind{component.KindOffice, component.KindPDFRenderer} {
+				// This parent contains the one empty component slot.
+				for _, kind := range []component.Kind{component.KindPDFRenderer} {
 					require.NoFileExists(t, filepath.Join(component.RegisteredDir(api.homePath, kind), component.ManifestFile),
 						"instrument: empty-slot protection must not be masked by a registered component")
-					name := "LibreOffice"
-					if kind == component.KindPDFRenderer {
-						name = "PDF renderer"
-					}
+					name := "PDF renderer"
 					for _, candidate := range slotResolver.PackagedCandidates(kind) {
 						candidate = filepath.Clean(candidate)
 						if filepath.Dir(candidate) == target {
@@ -87,7 +83,7 @@ func TestOfficePreviewMountRESTAndPickerRefuseProgramFolders(t *testing.T) {
 						}
 					}
 				}
-				require.Len(t, expected, 2, "instrument: the target contains precisely these two protected slots")
+				require.Len(t, expected, 1, "instrument: the target contains precisely this protected slot")
 			}
 			record, err := workspace.MountStorePath(api.homePath, wsID)
 			require.NoError(t, err)

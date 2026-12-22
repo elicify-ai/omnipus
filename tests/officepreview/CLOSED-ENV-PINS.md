@@ -2,6 +2,8 @@
 
 These pins protect the Q62 / AD-7 / FR-009 / MV-2 exception to the shared spawn inventory. They are not a general permission to inherit the gateway environment. Normal tests only read the pins; they never regenerate them automatically.
 
+Since #2054 stage 3 the Office converter is gone: the only pinned child is the PDF renderer start (`protocolProgram`, `confinement`, `spawnHooks`, `hooksFor` and the launcher files). The pins were regenerated once after that removal and need the same security-lead review as any other pin change.
+
 ## When a pin fails
 
 | Failure | Required action |
@@ -13,7 +15,7 @@ These pins protect the Q62 / AD-7 / FR-009 / MV-2 exception to the shared spawn 
 
 ## Explicit update route
 
-The opt-in switch is `OMNIPUS_OFFICE_UPDATE_ENV_PINS=1`. Only `TestWU19_OfficePreviewClosedEnvironment` consumes it. An unset switch performs no write; any nonempty value other than `1` fails. The updater writes only the pin fixture in the test tree, by temporary file and rename, and then runs the positive/negative inventory fixtures. It logs `EXPLICIT PIN UPDATE` and the source revision. That log records bytes, **not proof that a security review happened**.
+The opt-in switch is `OMNIPUS_OFFICE_UPDATE_ENV_PINS=1`. Only `TestWU19_OfficePreviewClosedEnvironment` consumes it. An unset switch performs no write; any nonempty value other than `1` fails. The updater writes only the pin fixture in the test tree, by temporary file and rename, and then runs the positive/negative inventory fixtures. It logs `EXPLICIT PIN UPDATE` and the source revision. A build runner has no `.git` folder, so there set `OMNIPUS_OFFICE_UPDATE_ENV_PINS_REV` to the 40-digit `git rev-parse HEAD` of the pod checkout. That log records bytes, **not proof that a security review happened**.
 
 On the founder's Mac, with the working directory set to `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-wt/office-preview-red`, the exact command is below. Pick a new absolute log filename if this example already exists. `github.com/elicify-ai/omnipus/pkg/sandbox` is the Go package name, not a filesystem path.
 

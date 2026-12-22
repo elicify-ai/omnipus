@@ -59,8 +59,8 @@ const HTML_EXTS = new Set(['html', 'htm'])
 // absent: the Library type table has no entry for it, so it stays a download card
 // (E-14) rather than an <audio> element the browser refuses to play.
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'])
-// Epic #2034: exactly the three OOXML types. The gateway's office-pdf route
-// converts these to a PDF drawn by LibraryPdfPreview. The legacy binary
+// Epic #2034: exactly the three OOXML types, each drawn by its in-browser
+// viewer (OfficePreview, #2054). The legacy binary
 // formats (.doc/.xls/.ppt) are deliberately absent: the decided scope is these
 // three, and widening it is a new decision.
 const OFFICE_EXTS = new Set(['docx', 'xlsx', 'pptx'])

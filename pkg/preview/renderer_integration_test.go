@@ -15,7 +15,7 @@ import (
 // T-02: real registered pdfium program; geometry and pixels derive from
 // the vector PDF fixture, not a PNG captured from the same renderer.
 func TestPreviewRenderer_RealPagesGeometryAndDistinctPixelControl(t *testing.T) {
-	svc := officepreview.Service(t, false, true)
+	svc := officepreview.Service(t, true)
 	adm, err := svc.Admit(context.Background(), false)
 	require.NoError(t, err)
 	defer adm.Release()

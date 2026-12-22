@@ -470,7 +470,7 @@ func TestRequestPathRedaction_EveryLoggingSite(t *testing.T) {
 
 // redactionRecordingSite names one place in pkg/gateway that writes a request path into
 // a log record or an audit entry. This inventory is the FR-003e claim written
-// down: eleven sites, all redacted.
+// down: twelve sites, all redacted.
 type redactionRecordingSite struct {
 	file string
 	what string
@@ -490,6 +490,8 @@ var expectedRedactionSites = []redactionRecordingSite{
 	// provider and its sign-in handler are deleted, including its log sink.
 	{file: "rest_knowledge.go", what: "allowKnowledgeRetrieval: knowledge rate-limit 429 warning (2026-09-14 limiter fix)"},
 	{file: "rest_reload_write_deadline.go", what: "reloadWaitWriteDeadlineMiddleware: write-deadline extension failure warning"},
+	// #1094 large files DLJ-9: the package routes' long operations.
+	{file: "rest_packages_longop.go", what: "withLongOp: write/read-deadline refusal errors and heartbeat renewal warning"},
 }
 
 // redactionImplFile is where redactRequestPath is DEFINED. Its own call
@@ -535,14 +537,15 @@ func TestRequestPathRedaction_SourceInventory(t *testing.T) {
 				"or the audit chain (FR-003e).\ninventory: %+v", expectedRedactionSites)
 	})
 
-	t.Run("inventory_is_eleven_sites", func(t *testing.T) {
+	t.Run("inventory_is_twelve_sites", func(t *testing.T) {
 		// WU-24 retired the Copilot sign-in sink; the person-session refusal
 		// (r17 Settings endpoint) added one redacted site; the #798 redirect-refusal
 		// and planted-cookie sites make an exact ten-site set on release; the
-		// reload-wait write-deadline warning (chat links) makes eleven. The per-file
+		// reload-wait write-deadline warning (chat links) makes eleven; the package
+		// routes' long-operation deadlines (#1094 DLJ-9) make twelve. The per-file
 		// equality check stays strict.
-		assert.Len(t, expectedRedactionSites, 11,
-			"WU-24 removes the Copilot sink; all eleven recording sites, including the reload-wait warning, must stay redacted")
+		assert.Len(t, expectedRedactionSites, 12,
+			"WU-24 removes the Copilot sink; all twelve recording sites, including the reload-wait and long-operation warnings, must stay redacted")
 	})
 }
 

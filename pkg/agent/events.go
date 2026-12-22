@@ -741,7 +741,13 @@ type SubTurnOrphanPayload struct {
 // WS path surfaces it, behind Verbose Chat (operator Q2).
 type ErrorPayload struct {
 	// ChatNotice is internal; only this already-saved generated replay reaches viewers.
-	ChatNotice    *generated.ReplayMessageFrame `json:"-"`
+	ChatNotice *generated.ReplayMessageFrame `json:"-"`
+	// ErrorNotice is internal (P6 fix round 1, B1): the already-saved
+	// generated replay_error frame for a completion whose persisted transcript
+	// entry carries status "error", so a live tab is delivered exactly what a
+	// reload renders for the same entry (entry_id = the saved entry's id).
+	// Handled by the gateway's hubError like ChatNotice; never a wire payload.
+	ErrorNotice   *generated.ReplayErrorFrame `json:"-"`
 	Stage         string
 	Code          string
 	Message       string
@@ -842,6 +848,23 @@ type NotificationPayload struct {
 	ScheduleID       string `json:"schedule_id,omitempty"`
 	SessionID        string `json:"session_id,omitempty"`
 	AgentID          string `json:"agent_id,omitempty"`
+
+	// Frame selects the centre frame the forwarder sends (notifications spec
+	// §7.2): notification_created (also when empty), notification_changed,
+	// notification_deleted or notification_cleared.
+	Frame string `json:"frame,omitempty"`
+	// Change is the notification_changed kind: updated, read or resolved.
+	Change string `json:"change,omitempty"`
+	// Popup is the server's pop-up verdict on a created frame (§10.1).
+	Popup bool `json:"popup,omitempty"`
+	// Notification is the full stored entry for created/changed frames. When
+	// nil on a created frame, the forwarder builds it from the flat fields
+	// above.
+	Notification *generated.Notification `json:"notification,omitempty"`
+	// RemovedIDs and Revision carry a deleted (one id) or cleared (all ids of
+	// one operation) frame; Revision is the store revision after the removal.
+	RemovedIDs []string `json:"removed_ids,omitempty"`
+	Revision   int64    `json:"revision,omitempty"`
 }
 
 // WhatsAppPairingPayload carries a WhatsApp native/QR linked-device pairing

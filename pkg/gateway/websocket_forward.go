@@ -8,6 +8,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
 // ADR-091 UAT defect 2: the orphan watchdog (formerly orphanWatchdogTimeout /
@@ -335,15 +336,13 @@ func (h *WSHandler) updatePairingCache(p agent.WhatsAppPairingPayload, pairF gen
 	h.cachePairing(p, pairF)
 }
 
-// onNotification forwards agent.EventKindNotification to this connection.
+// onNotification forwards agent.EventKindNotification to this connection as
+// one of the four strict centre frames (notifications spec §7.2).
 func (f *eventForwardState) onNotification(evt agent.Event) {
-	// #264: a user-facing notification (e.g. a scheduled run failed).
 	// Delivered ONLY to the recipient user's connections (filtered by
-	// wc.userID) so it never leaks to other tabs/sessions. The
-	// NotificationAdminBroadcast sentinel fans out to every connected
-	// client unconditionally when no specific recipient could be
-	// resolved — under the single-user model, "broadcast to admins" and
-	// "broadcast to the one account's connections" are the same thing.
+	// wc.userID) so an entry never leaks to another account's tabs. The
+	// NotificationAdminBroadcast sentinel fans out to every connected client;
+	// the centre router never addresses it (§8.1: no accounts → no entry).
 	p, ok := evt.Payload.(agent.NotificationPayload)
 	if !ok {
 		return
@@ -351,32 +350,76 @@ func (f *eventForwardState) onNotification(evt agent.Event) {
 	if p.Recipient != agent.NotificationAdminBroadcast && f.wc.userID != p.Recipient {
 		return
 	}
-	notifF := generated.NotificationFrame{
-		Type:             string(generated.WsFrameTypeNotification),
-		Id:               p.ID,
-		NotificationType: p.NotificationType,
-		Title:            p.Title,
-		Severity:         p.Severity,
-		Read:             p.Read,
-		CreatedAtMs:      p.CreatedAtMs,
+	switch p.Frame {
+	case notifications.FrameChanged:
+		if p.Notification == nil {
+			slog.Error("ws: notification_changed payload without its entry; frame not sent", "recipient", p.Recipient, "id", p.ID)
+			return
+		}
+		sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotificationChanged), generated.NotificationChangedFrame{
+			Type:         string(generated.WsFrameTypeNotificationChanged),
+			Change:       p.Change,
+			Notification: *p.Notification,
+		})
+	case notifications.FrameDeleted:
+		if len(p.RemovedIDs) != 1 {
+			slog.Error("ws: notification_deleted payload must carry exactly one id; frame not sent", "recipient", p.Recipient, "ids", len(p.RemovedIDs))
+			return
+		}
+		sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotificationDeleted), generated.NotificationDeletedFrame{
+			Type:     string(generated.WsFrameTypeNotificationDeleted),
+			Id:       p.RemovedIDs[0],
+			Revision: p.Revision,
+		})
+	case notifications.FrameCleared:
+		if len(p.RemovedIDs) == 0 {
+			slog.Error("ws: notification_cleared payload without ids; frame not sent", "recipient", p.Recipient)
+			return
+		}
+		sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotificationCleared), generated.NotificationClearedFrame{
+			Type:       string(generated.WsFrameTypeNotificationCleared),
+			ClearedIds: p.RemovedIDs,
+			Revision:   p.Revision,
+		})
+	case "", notifications.FrameCreated:
+		n := flatNotification(p)
+		if p.Notification != nil {
+			n = *p.Notification
+		}
+		sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotificationCreated), generated.NotificationCreatedFrame{
+			Type:         string(generated.WsFrameTypeNotificationCreated),
+			Notification: n,
+			Popup:        p.Popup,
+		})
+	default:
+		slog.Error("ws: unknown notification frame kind; frame not sent", "recipient", p.Recipient, "frame", p.Frame)
+	}
+}
+
+// flatNotification builds the wire entry from a payload's flat fields, for a
+// created payload that does not carry the stored entry.
+func flatNotification(p agent.NotificationPayload) generated.Notification {
+	n := generated.Notification{
+		Id:          p.ID,
+		Type:        p.NotificationType,
+		Title:       p.Title,
+		Severity:    p.Severity,
+		Read:        p.Read,
+		CreatedAtMs: p.CreatedAtMs,
 	}
 	if p.Body != "" {
 		body := p.Body
-		notifF.Body = &body
-	}
-	if p.ScheduleID != "" {
-		sid := p.ScheduleID
-		notifF.ScheduleId = &sid
+		n.Body = &body
 	}
 	if p.SessionID != "" {
 		ses := p.SessionID
-		notifF.SessionId = &ses
+		n.Target.SessionId = &ses
 	}
 	if p.AgentID != "" {
 		aid := p.AgentID
-		notifF.AgentId = &aid
+		n.AgentId = &aid
 	}
-	sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotification), notifF)
+	return n
 }
 
 // onTaskStatusChanged forwards agent.EventKindTaskStatusChanged to this connection.

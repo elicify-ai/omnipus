@@ -19,6 +19,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { savedResultText } from '@/lib/savedToolResult'
 
 // ── Shared result parser ──────────────────────────────────────────────────────
 
@@ -41,7 +42,10 @@ const RAW_STRING_RESULT_TOOLS = new Set([
   'browser_screenshot',
 ])
 
-function parseResult(result: unknown, toolName: string): GenericBrowserResult {
+function parseResult(saved: unknown, toolName: string): GenericBrowserResult {
+  // A reloaded result is the saved { text } envelope; its text is what the
+  // live frame carried, so it is parsed the same way (#2059).
+  const result = savedResultText(saved)
   if (!result) return {}
   if (typeof result === 'string') {
     // SEC-25: click/type/wait/evaluate/get_text/navigate are classified as

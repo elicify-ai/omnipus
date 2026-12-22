@@ -12,8 +12,7 @@
 # Options:
 #   --without-pdf-renderer   do not install the PDF page renderer
 #   A re-run follows the choice: an opted-out component that an earlier run
-#   installed is removed. LibreOffice is always installed (there is no
-#   --without-office any more; an unknown option stops the installer).
+#   installed is removed. An unknown option stops the installer.
 #
 # Environment overrides:
 #   OMNIPUS_VERSION           tag to install (default: latest GitHub Release)
@@ -26,21 +25,28 @@
 #   OMNIPUS_INSTALL_URL       override the binary archive URL only (local
 #                             testing, e.g. file:///path/to/omnipus_Linux_x86_64.tar.gz
 #                             — checksum verification is skipped and the
-#                             Office preview components are not installed)
+#                             PDF page renderer and the document runtime
+#                             are not installed)
 #   OMNIPUS_REPO              GitHub repo path (default: elicify-ai/omnipus)
 #
 # Supported platforms:
 #   Linux x86_64, Linux aarch64, macOS arm64 (Apple Silicon), macOS x86_64
 #   (Intel) — see docs/operations/platform-support.md.
 #
-# Office preview components (office-preview spec §10): by default the
-# installer also fetches the release's separate downloads
-# office_<os>_<arch>.tar.gz (official LibreOffice 26.8 with its packaged
-# manifest) and pdfium_<os>_<arch>.tar.gz (the PDF page renderer), checks
-# each against checksums.txt (a mismatch refuses the whole install), and
-# unpacks them where the binary looks for them:
-#   Linux: <install dir>/../share/omnipus/{office,pdfium}
-#   macOS: <install dir>/../{office,pdfium}
+# PDF page renderer (office-preview spec §10): by default the installer also
+# fetches the release's separate download pdfium_<os>_<arch>.tar.gz, checks
+# it against checksums.txt (a mismatch refuses the whole install), and
+# unpacks it where the binary looks for it:
+#   Linux: <install dir>/../share/omnipus/pdfium
+#   macOS: <install dir>/../pdfium
+#
+# Document runtime (P8): by default the installer also fetches
+# documents_<os>_<arch>.tar.gz — the Python, the document libraries
+# (python-docx, openpyxl, python-pptx, reportlab, pypdf) and the font the
+# bundled office skills use — checks it the same way and unpacks it into
+#   Linux: <install dir>/../share/omnipus/documents
+#   macOS: <install dir>/../documents
+# There is no option to skip it.
 #
 # ADR-052 Phase 1 (Bundles + installer):
 #   - On Linux, after extracting the archive we verify the bundled Chrome's
@@ -82,10 +88,10 @@ INSTALL_DIR="${OMNIPUS_INSTALL_DIR:-/usr/local/bin}"
 VERSION="${OMNIPUS_VERSION:-}"
 EXPLICIT_URL="${OMNIPUS_INSTALL_URL:-}"
 BASE_OVERRIDE="${OMNIPUS_INSTALL_BASE_URL:-}"
-# No option turns LibreOffice off; only OMNIPUS_INSTALL_URL (binary archive
-# only) sets WITH_OFFICE=0 below.
-WITH_OFFICE=1
 WITH_RENDERER=1
+# No option turns the document runtime off; only OMNIPUS_INSTALL_URL (binary
+# archive only) sets WITH_DOCUMENTS=0 below.
+WITH_DOCUMENTS=1
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -160,8 +166,8 @@ esac
 
 PLATFORM="${OS}_${ARCH}"
 ARCHIVE_NAME="omnipus_${PLATFORM}.tar.gz"
-OFFICE_NAME="office_${GOOS}_${GOARCH}.tar.gz"
 RENDERER_NAME="pdfium_${GOOS}_${GOARCH}.tar.gz"
+DOCUMENTS_NAME="documents_${GOOS}_${GOARCH}.tar.gz"
 
 # ── Resolve URL ──────────────────────────────────────────────────────────────
 
@@ -170,11 +176,11 @@ if [ -n "$EXPLICIT_URL" ]; then
   ARCHIVE_URL="$EXPLICIT_URL"
   CHECKSUMS_URL=""
   info "using explicit OMNIPUS_INSTALL_URL — checksum verification skipped"
-  if [ "$WITH_OFFICE" -eq 1 ] || [ "$WITH_RENDERER" -eq 1 ]; then
-    info "(note: OMNIPUS_INSTALL_URL installs the binary archive only — the Office preview components are not installed)"
+  if [ "$WITH_RENDERER" -eq 1 ] || [ "$WITH_DOCUMENTS" -eq 1 ]; then
+    info "(note: OMNIPUS_INSTALL_URL installs the binary archive only — the PDF page renderer and the document runtime are not installed)"
   fi
-  WITH_OFFICE=0
   WITH_RENDERER=0
+  WITH_DOCUMENTS=0
   KEEP_COMPONENTS=1
 else
   if [ -n "$BASE_OVERRIDE" ]; then
@@ -237,9 +243,10 @@ if [ -n "$CHECKSUMS_URL" ]; then
   verify_checksum "$ARCHIVE_NAME" "$ARCHIVE_PATH"
 fi
 
-# ── Office preview components: download + verify all before installing ──────
-# Every wanted component is downloaded and checked before anything is
-# installed, so a bad component leaves the machine as it was.
+# ── Components: download + verify all before installing ──────────────────────
+# Every wanted component (PDF page renderer, document runtime) is downloaded
+# and checked before anything is installed, so a bad component leaves the
+# machine as it was.
 fetch_component() { # <name> <label>
   info "downloading ${BASE_URL}/$1 ($2)"
   fetch "${BASE_URL}/$1" "${WORK_DIR}/$1"
@@ -249,11 +256,11 @@ fetch_component() { # <name> <label>
   tar -xzf "${WORK_DIR}/$1" -C "$STAGED" || err "cannot unpack $1"
   [ -f "$STAGED/manifest.json" ] || err "$1 is not an Omnipus component (no manifest.json) — refusing to install it"
 }
-if [ "$WITH_OFFICE" -eq 1 ]; then
-  fetch_component "$OFFICE_NAME" "LibreOffice for Office previews"
-fi
 if [ "$WITH_RENDERER" -eq 1 ]; then
   fetch_component "$RENDERER_NAME" "PDF page renderer; skip with --without-pdf-renderer"
+fi
+if [ "$WITH_DOCUMENTS" -eq 1 ]; then
+  fetch_component "$DOCUMENTS_NAME" "Python and libraries for the office skills"
 fi
 
 info "extracting archive"
@@ -419,7 +426,7 @@ if [ -d "$CHROMIUM_DIR" ]; then
   info "bundled chrome installed at $TARGET_CHROMIUM"
 fi
 
-# ── Office preview components (office-preview spec §10) ──────────────────────
+# ── PDF page renderer (office-preview spec §10) and documents (P8) ───────────
 # Linux: <install dir>/../share/omnipus/<slot>; macOS: <install dir>/../<slot>
 # — the binary's packaged slots (pkg/preview/component::PackagedCandidates).
 # A re-run follows the choice: an opted-out component is removed.
@@ -443,8 +450,8 @@ place_component() { # <want 1|0> <release file> <slot> <label>
     info "removed the previously installed $4 at $target"
   fi
 }
-place_component "$WITH_OFFICE" "$OFFICE_NAME" office "LibreOffice (Office previews)"
 place_component "$WITH_RENDERER" "$RENDERER_NAME" pdfium "PDF page renderer"
+place_component "$WITH_DOCUMENTS" "$DOCUMENTS_NAME" documents "document runtime (office skills)"
 
 # ── Linux host shared libraries (ADR-052 C2) ─────────────────────────────────
 # The bundled full Chrome dynamically links against a documented set of
@@ -533,27 +540,27 @@ fi
 
 # ── The System Library list: Chrome's host libraries and fonts ────────────
 # The system packages Chrome-for-Testing needs to start, plus fonts (the
-# deb/rpm packages depend on the same list; LibreOffice is not on it,
-# founder 5 Dec 2026). The block below is a verbatim copy of
-# scripts/office-pack/libreoffice-host-libs.env — this script is fetched
-# on its own, so it cannot read that file; CI's
-# scripts/check-office-host-libs-sync.sh fails when the two differ. Entries
+# deb/rpm packages depend on the same list, founder 5 Dec 2026). The block
+# below is a verbatim copy of scripts/office-pack/chrome-host-libs.env —
+# this script is fetched on its own, so it cannot read that file; CI's
+# scripts/check-chrome-host-libs-sync.sh fails when the two differ. Entries
 # with "|" are package-name alternatives across distribution releases (e.g.
 # Ubuntu 24.04's t64 names): the first one apt knows is installed.
-# BEGIN libreoffice-host-libs
-OFFICE_DEB_LIBS="libasound2t64|libasound2 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libcairo2 libcups2t64|libcups2 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
-OFFICE_DEB_RECOMMENDS="fonts-liberation"
-OFFICE_RPM_LIBS="alsa-lib atk at-spi2-atk at-spi2-core cairo cups-libs dbus-libs expat mesa-libgbm glib2 nspr nss pango systemd-libs libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr"
-OFFICE_RPM_RECOMMENDS="liberation-fonts"
-# END libreoffice-host-libs
-if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
+# BEGIN chrome-host-libs
+CHROME_DEB_LIBS="libasound2t64|libasound2 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libcairo2 libcups2t64|libcups2 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
+CHROME_DEB_RECOMMENDS="fonts-liberation"
+CHROME_RPM_LIBS="alsa-lib atk at-spi2-atk at-spi2-core cairo cups-libs dbus-libs expat mesa-libgbm glib2 nspr nss pango systemd-libs libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr"
+CHROME_RPM_RECOMMENDS="liberation-fonts"
+# END chrome-host-libs
+# Skipped under OMNIPUS_INSTALL_URL (binary archive only), as before.
+if [ "$OS" = "Linux" ] && [ -z "$EXPLICIT_URL" ]; then
   run_root() {
     if [ "$(id -u)" -ne 0 ]; then sudo "$@"; else "$@"; fi
   }
   if command -v apt-get >/dev/null 2>&1; then
     # Entries none of whose alternatives is installed yet.
     MISSING=""
-    for entry in $OFFICE_DEB_LIBS $OFFICE_DEB_RECOMMENDS; do
+    for entry in $CHROME_DEB_LIBS $CHROME_DEB_RECOMMENDS; do
       have=0
       for alt in $(printf '%s' "$entry" | tr '|' ' '); do
         if dpkg -s "$alt" >/dev/null 2>&1; then have=1; break; fi
@@ -579,7 +586,7 @@ if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
     fi
   elif command -v dnf >/dev/null 2>&1; then
     set --
-    for lib in $OFFICE_RPM_LIBS $OFFICE_RPM_RECOMMENDS; do
+    for lib in $CHROME_RPM_LIBS $CHROME_RPM_RECOMMENDS; do
       rpm -q "$lib" >/dev/null 2>&1 || set -- "$@" "$lib"
     done
     if [ "$#" -gt 0 ]; then

@@ -189,7 +189,10 @@ export class Network {
     this.respond('GET', `/api/v1/workspaces/${WS}/rooms`, () => json(this.rooms))
     this.respond('GET', `/api/v1/rooms/${ROOM_ID}`, () => json(this.currentRoom))
     this.respond('POST', `/api/v1/rooms/${ROOM_ID}/messages`, () => new Response(null, { status: 202 }))
-    this.respond('GET', '/api/v1/auth/validate', () => json({ valid: true }))
+    // The contract (ValidateTokenResponse) requires `username`; without it
+    // the startup identity check fails closed and no account screen mounts
+    // (#1604 S1-R7-2 simpler design, security-lead ruling 03:37Z).
+    this.respond('GET', '/api/v1/auth/validate', () => json({ valid: true, username: 'admin' }))
     // The composer's effort chip (effort-levels FR-019, FR-047) reads the
     // providers catalog for the served levels, and the configuration when
     // the agent rides the default model (its inherited effort). Exact routes.

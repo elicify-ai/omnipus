@@ -1498,6 +1498,17 @@ func (tc *taskCreateToolExecute) buildTask() (*ToolResult, bool) {
 			tc.entity.SourceChannel = channel
 			tc.entity.SourceChatID = ToolChatID(tc.ctx)
 		}
+		// #2181 B4 / FR-020: a helper's task names the ROOT person chat, not
+		// the helper's own session; no person chat (a scheduled root) names
+		// none. The web-chat exclusion for SourceChatID is kept.
+		if carry, ok := toolChatOriginCarry(tc.ctx); ok {
+			tc.entity.OriginSessionID = carry.sessionID
+			tc.entity.SourceChannel, tc.entity.SourceChatID = "", ""
+			if carry.channel != "" && carry.channel != "webchat" {
+				tc.entity.SourceChannel = carry.channel
+				tc.entity.SourceChatID = carry.chatID
+			}
+		}
 	} else {
 		tc.entity.ParentTaskID = ""
 	}
@@ -2677,4 +2688,31 @@ func provenanceStrings(p bus.Provenance) []string {
 		out[i] = string(o)
 	}
 	return out
+}
+
+// chatOriginCarry is the root person chat a helper's create_task or
+// create_plan records (#2181 B4, FR-020, CA-B4-1), resolved by pkg/agent at
+// creation and carried on the call's context. All fields empty means the
+// helper's chain has no person chat (a scheduled or agent-started root): the
+// record names no chat at all.
+type chatOriginCarry struct {
+	sessionID string
+	channel   string
+	chatID    string
+}
+
+var ctxKeyChatOriginCarry = &toolCtxKey{"chatOriginCarry"}
+
+// WithChatOriginCarry marks a helper turn's create_task / create_plan call
+// with the root person chat it must record instead of the helper's own turn
+// context. Empty values are meaningful: they record no person chat.
+func WithChatOriginCarry(ctx context.Context, sessionID, channel, chatID string) context.Context {
+	return context.WithValue(ctx, ctxKeyChatOriginCarry, chatOriginCarry{
+		sessionID: strings.TrimSpace(sessionID), channel: channel, chatID: chatID,
+	})
+}
+
+func toolChatOriginCarry(ctx context.Context) (chatOriginCarry, bool) {
+	c, ok := ctx.Value(ctxKeyChatOriginCarry).(chatOriginCarry)
+	return c, ok
 }

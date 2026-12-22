@@ -53,9 +53,9 @@ func TestOfficeRenderCache_NoCacheFlagCrossesRecorder(t *testing.T) {
 			})
 			profile := filepath.Join(t.TempDir(), "profile")
 			r := NewOfficeRenderer(func() (BrowserConfig, error) {
-				bc, err := OfficeRenderBrowserConfig(nil)
+				bc, cfgErr := OfficeRenderBrowserConfig(nil)
 				bc.ExecPath, bc.ProfileDir = bin, profile
-				return bc, err
+				return bc, cfgErr
 			}, host)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

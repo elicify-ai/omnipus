@@ -12,6 +12,7 @@ export type SessionStatusTone =
   | 'failed'
   | 'stopped'
   | 'interrupted'
+  | 'no_activity'
   | 'unavailable'
 
 export interface SessionStatusLabel {
@@ -27,8 +28,22 @@ const STOP_CAUSE_WORDS: Record<NonNullable<Session['stop_note']>['cause'], strin
   timeout: 'timeout',
 }
 
-/** Queued wins over Working. A missing lifecycle is Unavailable, except archived → Done. */
-export function sessionStatusLabel(session: Session): SessionStatusLabel {
+export interface SessionStatusContext {
+  /** True only when the server reported this session's lifecycle record as
+   *  unreadable (see lifecycleReadFailedSessionIds). */
+  lifecycleReadFailed?: boolean
+}
+
+/**
+ * Queued wins over Working. With no lifecycle_state (#2060, F34):
+ * - archived reads Done;
+ * - a real read failure reads Unavailable;
+ * - no record and no messages: the session never ran, "No activity yet";
+ * - no record but messages: it ran, and its record is gone (pruned 90 days
+ *   after it last ran). It has no state to report, so no status word (null)
+ *   rather than a false "No activity yet" or a false "Unavailable".
+ */
+export function sessionStatusLabel(session: Session, context: SessionStatusContext = {}): SessionStatusLabel | null {
   if (session.execution === 'queued') return { text: 'Queued', tone: 'queued' }
   switch (session.lifecycle_state) {
     case 'working':
@@ -45,8 +60,28 @@ export function sessionStatusLabel(session: Session): SessionStatusLabel {
       return { text: 'Interrupted', tone: 'interrupted' }
     default:
       if (session.status === 'archived') return { text: 'Done', tone: 'done' }
-      return { text: 'Unavailable', tone: 'unavailable' }
+      if (context.lifecycleReadFailed) return { text: 'Unavailable', tone: 'unavailable' }
+      if (session.message_count > 0) return null
+      return { text: 'No activity yet', tone: 'no_activity' }
   }
+}
+
+const LIFECYCLE_READ_FAILED_TOKEN = /^session=(.+): lifecycle_read_unavailable$/
+
+/**
+ * Session ids whose lifecycle record the server could not read. GET /sessions
+ * reports each such row in `partial_errors` as
+ * `session=<id>: lifecycle_read_unavailable` (contracts/openapi.yaml,
+ * SessionPage.partial_errors); a missing record adds no token. Other tokens
+ * (for example `agent=<id>: session_list_failed`) are ignored here.
+ */
+export function lifecycleReadFailedSessionIds(partialErrors: readonly string[]): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const token of partialErrors) {
+    const match = LIFECYCLE_READ_FAILED_TOKEN.exec(token)
+    if (match) ids.add(match[1])
+  }
+  return ids
 }
 
 function stoppedText(session: Session): string {

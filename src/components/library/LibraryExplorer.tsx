@@ -1,13 +1,12 @@
 // LibraryExplorer — the file explorer over workspace work/ trees
-// (library-spec.md D-2). This is the ONE component both entry points (D-3)
-// render: the sidebar opens it with `initialWorkspaceId` undefined (virtual
-// root — every workspace as a top-level node); a workspace-scoped opener
-// (e.g. a future chat/header-bar affordance, wired through
-// `useUiStore.getState().openLibraryPanel(workspaceId)`) opens it with a real
-// id and lands straight inside that workspace's work/ tree. Only the INITIAL
-// selection differs — from there the same navigation (drill into a
-// directory, back out via breadcrumb, "Library" crumb to return to the
-// virtual root) is available regardless of how the panel was opened.
+// (library-spec.md D-2). It shows exactly ONE workspace (#2082, ruling
+// decisions/2026-12-04-ca-library-workspace-bound.md): the workspace its
+// caller names, or — when none is named — the active workspace, else the
+// default, else the first (`useLibraryWorkspaceResolution`). Navigation stays
+// inside that workspace: drill into a directory, back out via breadcrumb up
+// to the workspace's top folder and no further. The old all-workspaces
+// "virtual root" is disabled, not deleted (founder 4 Dec 02:14Z): its code is
+// reachable only through the test-only `allowWorkspaceRoot` prop.
 //
 // Preview/edit pane (library-spec.md D-5): LibraryPreviewPane, mounted below
 // where the "PREVIEW/EDIT PANE PLACEHOLDER" comment used to mark the spot —
@@ -109,6 +108,9 @@ import {
   subscribeDiscardConfirmDialog,
 } from './preview/unsavedGuard'
 import { getLibraryErrorMessage } from './libraryErrorMessage'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { useLibrarySurfacePresence, useLibraryWorkspaceResolution } from './useLibraryWorkspaceResolution'
+import { defaultLibraryWorkspaceId } from './resolveLibraryWorkspace'
 
 /**
  * The URL-addressable location of the Library (ADR-067 FR-012).
@@ -129,7 +131,9 @@ import { getLibraryErrorMessage } from './libraryErrorMessage'
  * `path` is set) and it never fights a `path` that IS set.
  */
 export interface LibraryAddress {
-  /** undefined = the virtual root (every workspace as a top-level node). */
+  /** undefined = no workspace named: the explorer shows the active (else the
+   *  default, else the first) workspace (#2082). Only with the test-only
+   *  `allowWorkspaceRoot` does it mean the disabled all-workspaces root. */
   workspaceId?: string
   /** Work-tree-relative path of the selected FILE; undefined = nothing selected. */
   path?: string
@@ -147,7 +151,7 @@ export interface LibraryAddress {
 }
 
 export interface LibraryExplorerProps {
-  /** undefined = start at the virtual root (D-3 sidebar entry point).
+  /** undefined = start in the active (else default, else first) workspace.
    *  Ignored when `address` (+ `onAddressChange`) is supplied — the address
    *  says where to be, and says it again on every change, so an "initial"
    *  value would only be a second answer to the same question. */
@@ -174,7 +178,9 @@ export interface LibraryExplorerProps {
   /** Extra classes for the root element — e.g. the pop-out route's `absolute inset-0` fill. */
   className?: string
   /** Fires whenever the workspace currently being VIEWED changes (including
-   * the initial mount) — null for the virtual root. The pop-out route uses
+   * the initial mount). Never fires null while no workspace is shown (list
+   * loading, unknown workspace, no workspace yet), so a caller's address is
+   * not wiped; null only for the test-only `allowWorkspaceRoot` root. The pop-out route uses
    * this to feed the continuous workspace presence announcement
    * (`panelTabPresence.ts`), and it must keep using THIS rather than reading
    * the workspace back out of its own URL: this fires at the moment the
@@ -217,6 +223,14 @@ export interface LibraryExplorerProps {
    * than wide.
    */
   layout?: 'stacked' | 'split'
+  /**
+   * TEST-ONLY (#2082 FR-005; default false, no production caller): re-enables
+   * the disabled all-workspaces root — the list of every workspace and the
+   * "Library" crumb above the workspace. Exists so the kept code stays
+   * provably working ("disable, not delete", founder 4 Dec 02:14Z). Never set
+   * it in product code: the Library must show only one workspace.
+   */
+  allowWorkspaceRoot?: boolean
 }
 
 function sortEntries(entries: LibraryEntry[]): LibraryEntry[] {
@@ -224,6 +238,22 @@ function sortEntries(entries: LibraryEntry[]): LibraryEntry[] {
     if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1
     return a.name.localeCompare(b.name)
   })
+}
+
+/**
+ * #1157 (CA Q-C8): the address's path as the Library reads it — ONE trailing
+ * slash trimmed, once, so `notes/` opens the folder `notes` like `notes`
+ * does. A path that is only a slash names nothing.
+ */
+function readAddressPath(path: string | undefined | null): string | null {
+  if (!path) return null
+  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
+  return trimmed === '' ? null : trimmed
+}
+
+/** True when `dir` is `of` itself or one of its ancestor folders ('' is the root). */
+function isSameOrAncestorDir(dir: string, of: string): boolean {
+  return dir === '' || dir === of || of.startsWith(`${dir}/`)
 }
 
 /** Work-tree-relative parent folder of a file path; '' for a top-level file. */
@@ -269,6 +299,7 @@ export function LibraryExplorer({
   onSelectionChange,
   layout = 'stacked',
   refreshKey,
+  allowWorkspaceRoot = false,
 }: LibraryExplorerProps) {
   const queryClient = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
@@ -295,10 +326,46 @@ export function LibraryExplorer({
   const [internalWorkspaceId, setInternalWorkspaceId] = useState<string | null>(
     initialWorkspaceId ?? address?.workspaceId ?? null,
   )
-  const [internalSelectedPath, setInternalSelectedPath] = useState<string | null>(address?.path ?? null)
+  const [internalSelectedPath, setInternalSelectedPath] = useState<string | null>(readAddressPath(address?.path))
   const addressed = address !== undefined && onAddressChange !== undefined
-  const workspaceId = addressed ? address?.workspaceId ?? null : internalWorkspaceId
-  const selectedPath = addressed ? address?.path ?? null : internalSelectedPath
+  const requestedWorkspaceId = addressed ? address?.workspaceId ?? null : internalWorkspaceId
+  const selectedPath = addressed ? readAddressPath(address?.path) : internalSelectedPath
+
+  // #2082: which ONE workspace is shown — the named one, else the active one,
+  // else (none active yet) the default or first from the workspace list. The
+  // list is also consulted when a workspace is active and a link names
+  // another one, which may not exist (US-7). A named workspace equal to the
+  // active one, or named while none is active yet (a fresh tab adopts it,
+  // US-2 AS-3), needs no list.
+  const activeWorkspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
+  const needsWorkspaceList =
+    !allowWorkspaceRoot &&
+    (requestedWorkspaceId === null
+      ? activeWorkspaceId === null
+      : activeWorkspaceId !== null && requestedWorkspaceId !== activeWorkspaceId)
+  // Loaded whenever the one-workspace rule is on (cached; it also lets a
+  // later link click know which workspaces exist), but it only DECIDES what
+  // is shown when `needsWorkspaceList` says so.
+  const workspaceList = useLibraryWorkspaceResolution(requestedWorkspaceId, { enabled: !allowWorkspaceRoot })
+  // #2082 liveness: a link waiting for the list applies only while a Library is on screen.
+  useLibrarySurfacePresence()
+  const listReady = needsWorkspaceList && workspaceList.status === 'ready' ? workspaceList : null
+  // The id a link (or the active workspace) names that the loaded list does
+  // not contain: nothing is listed for it, and nothing is repaired (FR-012/013).
+  const unknownWorkspaceId =
+    listReady?.resolution.unknown === true ? listReady.resolution.requestedId ?? null : null
+  // A named workspace other than the active one waits for the list, so a
+  // link to a workspace that does not exist never lists it first.
+  const waitingForWorkspaceList = needsWorkspaceList && workspaceList.status === 'loading'
+  // A named workspace that cannot be checked because the list failed is not
+  // shown either: only the list error with Retry (US-7 AS-6, CA ruling A),
+  // never that workspace's content.
+  const workspaceListFailed = needsWorkspaceList && workspaceList.status === 'error'
+  const workspaceId: string | null = allowWorkspaceRoot
+    ? requestedWorkspaceId
+    : unknownWorkspaceId !== null || waitingForWorkspaceList || workspaceListFailed
+      ? null
+      : requestedWorkspaceId ?? activeWorkspaceId ?? listReady?.resolution.workspaceId ?? null
 
   // D-107, pull half: this tab's listing refreshes when the user returns to
   // it (focus / visibilitychange→visible). The push half — the
@@ -313,7 +380,10 @@ export function LibraryExplorer({
   // never remounts on a later address change, so this initializer running
   // exactly once at mount is precisely "the tab's starting folder", not an
   // ongoing sync.
-  const [browsedDir, setBrowsedDir] = useState(address?.path ? parentDirOf(address.path) : address?.folder ?? '')
+  const [browsedDir, setBrowsedDir] = useState(() => {
+    const seededPath = readAddressPath(address?.path)
+    return seededPath ? parentDirOf(seededPath) : address?.folder ?? ''
+  })
   const [includeHidden, setIncludeHidden] = useState(false)
   const [renameTarget, setRenameTarget] = useState<LibraryEntry | null>(null)
   const [renameError, setRenameError] = useState<string>()
@@ -363,6 +433,10 @@ export function LibraryExplorer({
   const [newNoteError, setNewNoteError] = useState<string>()
 
   useEffect(() => {
+    // Only a shown workspace is reported (see the prop's doc): reporting null
+    // while the list loads or a link's workspace is unknown would make an
+    // addressed caller drop the workspace it asked for.
+    if (workspaceId === null && !allowWorkspaceRoot) return
     onWorkspaceChange?.(workspaceId)
     // Only the explorer's OWN navigation state matters here — re-running
     // this because the caller passed a new function reference would be
@@ -525,6 +599,42 @@ export function LibraryExplorer({
   // (`refreshKey`), the listing on screen may predate a file an agent just
   // wrote. The claim then also waits for the refresh that open started, and
   // is never made from a listing that is still being refetched.
+  // #1157 (FR-025, CA Q-C7): when the folder that would hold an addressed
+  // path does not exist (its listing answers 404), the Library walks up to
+  // the nearest folder that exists — the workspace root at the least — and
+  // says so with the second wording below. Only a 404 walks up: a 5xx or a
+  // network failure keeps the folder's own error with Retry (BS-42). The walk
+  // remembers which path it is for, so it ends the moment the selection
+  // changes, and it only ever moves along that path's own ancestor chain.
+  const [walkedUpFor, setWalkedUpFor] = useState<string | null>(null)
+  const onDeepLinkChain =
+    selectedPath !== null &&
+    selectedDir !== null &&
+    (browsedDir === selectedDir || (walkedUpFor === selectedPath && isSameOrAncestorDir(browsedDir, selectedDir)))
+  const deepLinkFolderMissing =
+    onDeepLinkChain &&
+    workspaceId !== null &&
+    browsedDir !== '' &&
+    entriesQuery.isError &&
+    isApiError(entriesQuery.error) &&
+    entriesQuery.error.status === 404
+  useEffect(() => {
+    if (!deepLinkFolderMissing || selectedPath === null) return
+    setWalkedUpFor(selectedPath)
+    setBrowsedDir(parentDirOf(browsedDir))
+  }, [deepLinkFolderMissing, selectedPath, browsedDir])
+  const deepLinkWalkedUp =
+    selectedPath !== null &&
+    selectedEntry === null &&
+    workspaceId !== null &&
+    walkedUpFor === selectedPath &&
+    selectedDir !== null &&
+    browsedDir !== selectedDir &&
+    isSameOrAncestorDir(browsedDir, selectedDir) &&
+    entriesQuery.isSuccess &&
+    !entriesQuery.isFetching &&
+    (refreshKey === undefined || refreshedKey === refreshKey)
+
   const deepLinkUnresolved =
     selectedPath !== null &&
     selectedEntry === null &&
@@ -551,7 +661,9 @@ export function LibraryExplorer({
   // wording and the action that fixes it.
   const deepLinkHiddenFromView =
     deepLinkUnresolved && selectedPath !== null && baseNameOf(selectedPath).startsWith('.') && !includeHidden
-  const deepLinkMessage = !deepLinkUnresolved || deepLinkIsFolder
+  const deepLinkMessage = deepLinkWalkedUp
+    ? `"${selectedPath}" was not found. Showing the nearest folder that exists.`
+    : !deepLinkUnresolved || deepLinkIsFolder
     ? null
     : deepLinkHiddenFromView
       ? `"${selectedPath}" is a hidden file. Turn on Show hidden to open it.`
@@ -933,10 +1045,26 @@ export function LibraryExplorer({
     setBrowsedDir('')
     goTo(node.id, null)
   }
+  // Reachable only through the test-only `allowWorkspaceRoot` (#2082 FR-005).
   async function handleGoRoot() {
     if (!(await confirmDiscardLibraryEdits())) return
     setBrowsedDir('')
     goTo(null, null)
+  }
+  // US-7 AS-3: the way back from an unknown workspace opens the active
+  // workspace's Library (the default one if no known workspace is active).
+  const wayBackWorkspace = useMemo(() => {
+    if (!listReady || unknownWorkspaceId === null) return null
+    const list = listReady.list
+    const active = list.find((w) => w.id === activeWorkspaceId && w.id !== unknownWorkspaceId)
+    const target = active ?? list.find((w) => w.id === defaultLibraryWorkspaceId(list))
+    return target ?? null
+  }, [listReady, unknownWorkspaceId, activeWorkspaceId])
+  async function handleOpenWayBack() {
+    if (!wayBackWorkspace) return
+    if (!(await confirmDiscardLibraryEdits())) return
+    setBrowsedDir('')
+    goTo(wayBackWorkspace.id, null)
   }
   async function handleGoWorkspaceRoot() {
     if (!(await confirmDiscardLibraryEdits())) return
@@ -1002,23 +1130,30 @@ export function LibraryExplorer({
       {/* Toolbar / breadcrumb row */}
       <div className="flex items-center gap-[var(--space-2)] px-[var(--space-2-5)] h-chrome-header min-h-chrome-header shrink-0 border-b border-[var(--color-border)] bg-[var(--color-surface-1)]">
         <nav aria-label="Library breadcrumb" className="flex items-center gap-[var(--space-1)] min-w-0 flex-1 text-[length:var(--type-body-compact-size)] overflow-hidden">
-          <Button
-            variant="ghost"
-            onClick={handleGoRoot}
-            data-testid="library-crumb-root"
-            className={cn(
-              'h-auto shrink-0 gap-[var(--space-1)] rounded px-[var(--space-1)] py-[var(--space-1)] font-[var(--font-weight-regular)] hover:bg-[var(--color-surface-2)]',
-              workspaceId === null
-                ? 'text-[var(--color-accent)] font-medium hover:text-[var(--color-accent)]'
-                : 'text-[var(--color-muted)] hover:text-[var(--color-secondary)]',
-            )}
-          >
-            <Files size={14} />
-            Library
-          </Button>
+          {/* #2082 FR-004: no crumb above the workspace root — the "Library"
+              crumb back to every workspace exists only with the test-only
+              allowWorkspaceRoot. */}
+          {allowWorkspaceRoot && (
+            <Button
+              variant="ghost"
+              onClick={handleGoRoot}
+              data-testid="library-crumb-root"
+              className={cn(
+                'h-auto shrink-0 gap-[var(--space-1)] rounded px-[var(--space-1)] py-[var(--space-1)] font-[var(--font-weight-regular)] hover:bg-[var(--color-surface-2)]',
+                workspaceId === null
+                  ? 'text-[var(--color-accent)] font-medium hover:text-[var(--color-accent)]'
+                  : 'text-[var(--color-muted)] hover:text-[var(--color-secondary)]',
+              )}
+            >
+              <Files size={14} />
+              Library
+            </Button>
+          )}
           {workspaceId !== null && (
             <>
-              <CaretRight size={12} className="text-[var(--color-muted)] shrink-0" aria-hidden="true" />
+              {allowWorkspaceRoot && (
+                <CaretRight size={12} className="text-[var(--color-muted)] shrink-0" aria-hidden="true" />
+              )}
               <Button
                 variant="ghost"
                 onClick={handleGoWorkspaceRoot}
@@ -1242,7 +1377,32 @@ export function LibraryExplorer({
         previewVisible={previewOpen}
         surface="library-list"
       >
-        {workspaceId === null ? (
+        {workspaceId === null && !allowWorkspaceRoot ? (
+          // #2082: no workspace is shown yet — the list is loading or failed,
+          // the named workspace does not exist, or there is none at all. One
+          // plain state each, never a list of workspaces (FR-003/FR-004).
+          <LibrarySearchBar workspaceId={null} folderPath="" onOpenNote={() => {}}>
+            {workspaceList.status === 'error' ? (
+              <QueryErrorState
+                layout="fill"
+                message="Could not load workspaces."
+                onRetry={workspaceList.retry}
+                testId="library-workspaces-error"
+              />
+            ) : unknownWorkspaceId !== null ? (
+              <UnknownWorkspaceState
+                workspaceId={unknownWorkspaceId}
+                wayBackName={wayBackWorkspace?.name ?? null}
+                onWayBack={() => void handleOpenWayBack()}
+              />
+            ) : workspaceList.status === 'ready' ? (
+              <EmptyState icon={<Buildings size={28} />} message="No workspace yet." />
+            ) : (
+              <ListSkeleton />
+            )}
+          </LibrarySearchBar>
+        ) : workspaceId === null ? (
+          // Disabled root (#2082), kept for the test-only allowWorkspaceRoot.
           // US-4 AS-2: the bar renders in EVERY Library location, disabled at
           // the virtual root (workspaceId null) with its explanatory
           // placeholder. It wraps the workspace list rather than replacing it
@@ -1312,8 +1472,8 @@ export function LibraryExplorer({
               return true
             }}
           >
-            {entriesQuery.isLoading && <ListSkeleton />}
-            {entriesQuery.isError && (
+            {(entriesQuery.isLoading || deepLinkFolderMissing) && <ListSkeleton />}
+            {entriesQuery.isError && !deepLinkFolderMissing && (
               <QueryErrorState
                 layout="fill"
                 message="Could not load this folder."
@@ -1670,6 +1830,38 @@ function EmptyState({ icon, message }: { icon: React.ReactNode; message: string 
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-[var(--space-2)] p-[var(--space-5)] text-center text-[var(--color-muted)]">
       {icon}
       <p className="text-[length:var(--type-body-compact-size)]">{message}</p>
+    </div>
+  )
+}
+
+/**
+ * #2082 US-7: a link named a workspace that is not in the workspace list.
+ * Names the id exactly as the link gave it (never a similar workspace) and
+ * offers the way back to the active workspace's Library.
+ */
+function UnknownWorkspaceState({
+  workspaceId,
+  wayBackName,
+  onWayBack,
+}: {
+  workspaceId: string
+  wayBackName: string | null
+  onWayBack: () => void
+}) {
+  return (
+    <div
+      data-testid="library-unknown-workspace"
+      className="absolute inset-0 flex flex-col items-center justify-center gap-[var(--space-2-5)] p-[var(--space-5)] text-center text-[var(--color-muted)]"
+    >
+      <Buildings size={28} />
+      <p className="text-[length:var(--type-body-compact-size)]">
+        This link points to workspace {workspaceId}, which does not exist.
+      </p>
+      {wayBackName !== null && (
+        <Button variant="outline" size="sm" onClick={onWayBack} data-testid="library-unknown-workspace-back">
+          Open the Library of {wayBackName}
+        </Button>
+      )}
     </div>
   )
 }

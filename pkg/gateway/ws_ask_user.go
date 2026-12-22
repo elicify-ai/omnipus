@@ -186,6 +186,7 @@ func (s *askUserCardSink) EmitCard(set *askuser.PendingSet) {
 	// shows the room "waiting for you" (FR-169). A question that carries a
 	// group reference flips only its own request (#1449 FR-053).
 	s.h.roomCardFor(set.TranscriptSessionID, set.RoomRef, "ask:"+set.CardID, set.Status == askuser.StatusPending)
+	s.h.notifyQuestionCard(set)
 }
 
 // askUserResumeDispatcher publishes the §0.2 resume message as a

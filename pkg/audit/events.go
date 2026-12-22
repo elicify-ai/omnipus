@@ -659,9 +659,9 @@ const (
 	AskDenyReasonScheduled AskDenyReason = "scheduled"
 
 	// AskDenyReasonTaskRun — the call ran in a task or plan session chain
-	// (#1263 R4): task and plan runs, whatever started them, never ask a
-	// person, so an Ask-policy call that Auto, an operator rule or a standing
-	// grant did not settle is refused at once. Distinct from
+	// (#1263 R4): an Ask-policy call that Auto, an operator rule or a
+	// standing grant did not settle is refused when nobody can be asked (B4
+	// case (c)). Distinct from
 	// AskDenyReasonScheduled so a task refusal never reads as a cron job with
 	// missing identity.
 	AskDenyReasonTaskRun AskDenyReason = "task_run"

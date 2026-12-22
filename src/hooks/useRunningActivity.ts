@@ -16,16 +16,23 @@
 // `GET /agents/{id}/activity-runs`, polled, and show even when this chat spawned
 // nothing. A failed poll is surfaced (toast plus stale rows), never silent.
 //
-// Elapsed time: neither SubagentSpan nor ToolCall carries a start timestamp
-// on the wire or in store state today, and this hook must NOT add one to
-// those shared types (they're relied on elsewhere). Instead, the first time
-// an item is observed in the running set, its key is stamped with
-// Date.now() in firstSeenAtMap; durationMs for a running item is recomputed
-// from that stamp on every 1Hz tick — the same setInterval-based ticking
-// pattern RateLimitIndicator.tsx uses for its countdown, reused here so the
-// elapsed-time display stays live without polling the server. The stamp is
-// deleted once the item leaves the running set so a later re-run of the
-// same key (new span/call with a reused id, however unlikely) starts fresh.
+// Elapsed time: SubagentSpan carries no start timestamp on the wire, so agent
+// spans are timed from first observation — the first time an item is seen in
+// the running set, its key is stamped with Date.now() in firstSeenAtMap and
+// durationMs is recomputed from that stamp on every 1Hz tick (the same
+// interval-based pattern RateLimitIndicator.tsx uses). The stamp is deleted
+// once the item leaves the running set so a later re-run of the same key
+// starts fresh.
+//
+// Background bash commands are different since F-c (DECISION-fc.md): their
+// result payload is the contract-governed `BashSessionResult` (asyncapi),
+// which carries `startedAt` (Unix seconds, ProcessSession.StartTime). When a
+// session's result carries it, the timer is anchored to the REAL start —
+// overwritten onto the stamp map even if a poll-only view had already stamped
+// first-seen — so the elapsed display is correct on the first render and
+// survives a reload (the saved { text } envelope carries the field verbatim).
+// A result without `startedAt` (saved before the field existed) keeps the
+// first-seen behaviour, including its reload restart.
 //
 // The stamp map is a MODULE-LEVEL singleton, not a per-mount useRef: this
 // hook lives inside ActivityBar, which is mounted inside ChatScreen — a
@@ -46,8 +53,15 @@ import { useJudgeActivityStore } from '@/store/judgeActivity'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { fetchAgentActivityRuns, fetchAgents } from '@/lib/api'
+import { savedResultText } from '@/lib/savedToolResult'
+import { logError } from '@/lib/telemetry'
 import type { Agent, ToolCall } from '@/lib/api'
 import type { AgentActivityRun } from '@/lib/api/generated/openapi-types'
+// F-c (DECISION-fc.md D3): the bash tool's background-session result payload is
+// contract-governed (contracts/asyncapi.yaml `BashSessionResult`) — the runtime
+// Zod schema for validation and the generated type as the reader's return.
+import { BashSessionResult as BashSessionResultSchema } from '@/lib/api/generated/ws-schemas'
+import type { BashSessionResult } from '@/lib/api/generated/asyncapi-types'
 
 export type ActivityStatus = 'running' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'timeout' | 'parked'
 
@@ -113,7 +127,10 @@ export interface BashActivityItem {
   kind: 'bash'
   key: string // session_id — one item per background session, not per tool_call (a session spans a dispatch call plus any number of later poll/read/kill calls; see groupBashSessions)
   command: string
-  status: 'running' | 'success' | 'error' | 'cancelled'
+  /** B4 (fix round 1): 'unknown' marks a session whose only observed result
+   * failed the schema — the row stays visible instead of vanishing, and is
+   * deliberately not classified as failed (see isFailedStatus in ActivityBar). */
+  status: 'running' | 'success' | 'error' | 'cancelled' | 'unknown'
   durationMs?: number
 }
 
@@ -301,21 +318,75 @@ const firstSeenAtMap = new Map<string, number>()
  */
 const finishedObservedAtMap = new Map<string, number>()
 
-/** Records `key` as finished NOW if not already recorded; returns the stamp
- * (first-observation time, stable across re-renders). See `finishedObservedAtMap`. */
-function observeFinishedAt(key: string): number {
+/** Records `key` as finished if not already recorded; returns the stamp
+ * (first-observation time, stable across re-renders). See `finishedObservedAtMap`.
+ * B7 (fix round 1): `at` anchors the stamp at a KNOWN finish time — the saved
+ * message timestamp of a finish loaded from history — instead of the first
+ * observation, so a result saved more than five minutes ago never re-shows the
+ * pill after a load. Live finishes pass nothing and keep today's behaviour
+ * (stamp = now). First stamp wins: a live observation made before the saved
+ * page loaded is not moved backwards by a later load. */
+function observeFinishedAt(key: string, at?: number): number {
   const existing = finishedObservedAtMap.get(key)
   if (existing !== undefined) return existing
-  const now = Date.now()
+  const now = at ?? Date.now()
   finishedObservedAtMap.set(key, now)
   return now
 }
+
+/**
+ * key -> the FROZEN durationMs of a finished background bash session (ms).
+ * Module-level singleton, same rationale as the maps above. The first render
+ * that observes the session finished computes the frozen value from its
+ * stamp (real start since F-c, else elapsed-since-first-seen) and stores it
+ * here, because `trackDurationMs` deletes the stamp when an item leaves the
+ * running set — without this map every later render would recompute
+ * `undefined` and the finished row's duration would blank after one 1Hz
+ * tick. Cleared when the same session id is seen running again, so a re-run
+ * freezes fresh. Never persisted beyond the page's JS runtime.
+ */
+const finishedDurationMsMap = new Map<string, number>()
 
 /** Clears `key`'s finished-observation stamp — called whenever `key` is seen
  * running again, so a subsequent finish is stamped fresh rather than reusing
  * a stale time from a previous finish. */
 function clearFinishedAt(key: string): void {
   finishedObservedAtMap.delete(key)
+}
+
+/**
+ * F-a (founder follow-up, 2026-12-05): how long a finished background command
+ * keeps the Commands pill visible once nothing is running any more.
+ *
+ * A successfully-finished command used to leave the Activity bar completely
+ * unmounted — `showCommands` counted still-running commands and retained
+ * failures but not a fresh success — so the just-finished command's done row
+ * in the panel was unreachable the moment the poll returned (VA-11c on
+ * e305184d1). Now the pill stays as "N finished" for this window after the
+ * client OBSERVED the finish — the same recency signal `finishedObservedAtMap`
+ * already provides for merge ordering — and the bar unmounts again once it
+ * passes, preserving Fix 1's "glance, not a permanent history browser" idle
+ * intent for the quiet case. Deliberate stops ('cancelled') window the same
+ * way; failures keep Fix 1's permanent-at-idle retention and are never
+ * windowed.
+ *
+ * After a reload the transcript-derived finished rows are re-stamped at first
+ * observation (see `finishedObservedAtMap`'s doc comment), so the window
+ * restarts on reload — the done row stays readable after a reload the same
+ * way it was live.
+ */
+export const FINISHED_COMMAND_RETENTION_MS = 5 * 60_000
+
+/**
+ * True when `key`'s finish was observed within FINISHED_COMMAND_RETENTION_MS
+ * of `now` (see the constant's doc comment). Callers pass keys from
+ * `recentlyFinished` only — those are stamped in the same render pass that
+ * produced the list, so a missing stamp (never expected) reads as expired
+ * rather than holding the pill forever.
+ */
+export function finishedObservedWithinRetention(key: string, now: number): boolean {
+  const at = finishedObservedAtMap.get(key)
+  return at !== undefined && now - at < FINISHED_COMMAND_RETENTION_MS
 }
 
 /** A finished `ActivityItem` plus its recency signal, pending merge. */
@@ -386,16 +457,28 @@ function resolveSpanAgentId(span: SubagentSpan): string | undefined {
  * observation; the final duration for a finished item. Shared by the
  * agent-span and bash-call loops below (see file header for why elapsed
  * time is tracked here rather than carried on the wire).
+ *
+ * F-c: `knownStartMs` is the bash session's wire-anchored real start
+ * (`startedAt * 1000`). When running and the anchor is a finite number, it
+ * OVERWRITES the stamp — fixing a stamp a poll-only view took earlier once
+ * the dispatch's saved page loads — and the elapsed time reads from it
+ * (clamped at 0 for clock skew). Without an anchor, behaviour is exactly as
+ * before: first-seen stamp, first render reads 0. Agent spans pass nothing.
  */
 function trackDurationMs(
   key: string,
   isRunning: boolean,
   finishedDurationMs: number | undefined,
   firstSeenAtMap: Map<string, number>,
+  knownStartMs?: number,
 ): number | undefined {
   if (!isRunning) {
     firstSeenAtMap.delete(key)
     return finishedDurationMs
+  }
+  if (knownStartMs !== undefined && Number.isFinite(knownStartMs)) {
+    firstSeenAtMap.set(key, knownStartMs)
+    return Math.max(0, Date.now() - knownStartMs)
   }
   if (firstSeenAtMap.get(key) === undefined) {
     firstSeenAtMap.set(key, Date.now())
@@ -404,8 +487,11 @@ function trackDurationMs(
 }
 
 /**
- * A background `bash` session's status payload, parsed out of a `bash`
- * tool_call's `result` field.
+ * A background `bash` session's status payload, validated out of a `bash`
+ * tool_call's `result` field against the contract schema (F-c,
+ * DECISION-fc.md D3: contracts/asyncapi.yaml `BashSessionResult`, generated
+ * Zod in `@/lib/api/generated/ws-schemas`; the hand-written reader this
+ * replaces was an HC#8 gap).
  *
  * The call's own `tc.status` ("did this tool_call finish executing") is NOT
  * the same thing as the background session's own liveness — for a
@@ -413,40 +499,52 @@ function trackDurationMs(
  * immediately with `tc.status === 'success'` (dispatching to the background
  * is a fast, synchronous operation from the call's point of view); it is
  * never `'running'` for more than a brief instant. The real "is the session
- * still running" signal lives inside the call's RESULT payload instead —
- * a JSON-encoded `pkg/tools/types.go` `ExecResponse`, emitted identically by
- * the dispatch (`executeRun`'s `runBackground` branch), `executePoll`,
- * `executeRead`, and `executeKill` in `pkg/tools/shell.go`.
+ * still running" signal lives inside the call's RESULT payload instead,
+ * emitted identically by the dispatch, poll, read and kill writers in
+ * `pkg/tools/shell_bg.go` (as the generated `BashSessionResult`).
  *
  * IMPORTANT — verified against the Go source, do not "correct" this back
  * without re-checking: the session-id field in this JSON payload is
- * `sessionId` (camelCase, from `ExecResponse`'s `json:"sessionId,omitempty"`
- * struct tag), NOT `session_id`. The snake_case `session_id` name is only
- * ever the tool's INPUT arg key for poll/read/kill
+ * `sessionId` (camelCase), NOT `session_id`. The snake_case `session_id`
+ * name is only ever the tool's INPUT arg key for poll/read/kill
  * (`args["session_id"]` in `ExecTool.getSessionArg`) — it never appears in a
- * result payload. Grepping `pkg/tools/*.go` confirms `"session_id"` only
- * shows up as an arg key / log field, never as a JSON output field.
+ * result payload.
  */
-interface ParsedBashSessionResult {
-  sessionId: string
-  status: string
-}
-
 /**
- * Parses a bash tool_call's `result` as a background-session status
- * payload. `result` is typed `unknown` on the wire (`ToolCall.result` in
- * `@/lib/api`) but arrives as the JSON-encoded `ForLLM` string in practice
+ * Validates a bash tool_call's `result` as a `BashSessionResult`. `result`
+ * is typed `unknown` on the wire (`ToolCall.result` in `@/lib/api`) but
+ * arrives as the JSON-encoded `ForLLM` string in practice
  * (`pkg/agent/loop.go`'s `ToolExecEndPayload.Result: contentForLLM`);
  * tolerate an already-parsed object too, mirroring the same
  * string-or-object tolerance `BrowserNavigate.tsx`/`BrowserTool.tsx` use for
  * their own tool results.
  *
- * Never throws: returns null (skip this call for session-tracking purposes)
- * on anything that isn't valid JSON, isn't an object, or is missing a
- * non-empty `sessionId`/`status` string — per spec, a malformed or
- * unparseable result must be silently skipped, not guessed at.
+ * A reloaded result is the saved `{ text }` envelope
+ * (pkg/agent/tool_result_transcript.go::projectRecordedResult); its text is
+ * what the live frame carried, so it is read the same way (#2059) — which is
+ * also why a schema field survives a reload.
+ *
+ * Never throws. Three outcomes:
+ *  - `null` — not valid JSON, not an object, or no result at all: skip this
+ *    call for session-tracking purposes (unchanged behaviour; there is
+ *    nothing to show or diagnose).
+ *  - `schema-rejected` — parsed fine but failed the `BashSessionResult`
+ *    schema (the Zod is `.strict()`, so an unknown extra key rejects too).
+ *    B4 (fix round 1): no longer indistinguishable from an absent result —
+ *    the caller keeps the session's last-known row (or opens an
+ *    unknown-status row when this is the only result) and emits one scrubbed
+ *    diagnostic per call id. The payload's `sessionId` is still surfaced
+ *    (read from the raw object, without trusting the rest of it) so the
+ *    last-known row can be found; nothing else from the payload is used.
+ *  - `valid` — the validated `BashSessionResult`.
  */
-function parseBashSessionResult(result: unknown): ParsedBashSessionResult | null {
+type ParsedBashResult =
+  | { kind: 'valid'; result: BashSessionResult }
+  | { kind: 'schema-rejected'; sessionId?: string; issues: string }
+  | null
+
+function parseBashSessionResult(saved: unknown): ParsedBashResult {
+  const result = savedResultText(saved)
   let parsed: unknown
   if (typeof result === 'string') {
     try {
@@ -459,12 +557,18 @@ function parseBashSessionResult(result: unknown): ParsedBashSessionResult | null
   } else {
     return null
   }
-  if (!parsed || typeof parsed !== 'object') return null
-  const sessionId = (parsed as Record<string, unknown>).sessionId
-  const status = (parsed as Record<string, unknown>).status
-  if (typeof sessionId !== 'string' || sessionId.length === 0) return null
-  if (typeof status !== 'string' || status.length === 0) return null
-  return { sessionId, status }
+  const validated = BashSessionResultSchema.safeParse(parsed)
+  if (validated.success) return { kind: 'valid', result: validated.data }
+  // B4: the session id is the one field safe to carry out of a rejected
+  // payload — a plain string check, no schema trust — so the caller can find
+  // the session's last-known row. Issues are codes+paths only (never the
+  // payload, never command output).
+  const rawSessionId = (parsed as { sessionId?: unknown } | null)?.sessionId
+  return {
+    kind: 'schema-rejected',
+    ...(typeof rawSessionId === 'string' && rawSessionId ? { sessionId: rawSessionId } : {}),
+    issues: validated.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}:${issue.code}`).join(','),
+  }
 }
 
 /**
@@ -513,7 +617,10 @@ function mapBashSessionStatus(status: string): BashActivityItem['status'] {
     case 'timeout':
       return 'error'
     case 'killed':
+    case 'canceled': // pkg/tools/session.go::StatusCanceled: stopped on purpose, like killed
       return 'cancelled'
+    case 'unknown': // B4: set only by the schema-rejected branch below, never by the wire
+      return 'unknown'
     default:
       return 'error'
   }
@@ -523,6 +630,57 @@ interface BashSessionState {
   latestStatus: string
   /** Only the dispatch call carries the actual command text — poll/read/kill calls only carry session_id+action. */
   command?: string
+  /**
+   * F-c: the session's real start, from the payload's `startedAt` (Unix
+   * seconds → ms), used as the elapsed-time anchor. Optional: results saved
+   * before the field existed carry none and keep the first-seen fallback.
+   * Carried forward like `command` — whichever call carries it (dispatch,
+   * poll, read or kill) anchors the session; a poll-only first view is
+   * re-anchored once the dispatch's saved page loads.
+   */
+  startedAtMs?: number
+  /**
+   * R4 (fix round 2, replacing B7's message-timestamp anchor): the anchor for
+   * the F-a five-minute finished window of a TERMINAL result observed from
+   * saved history, read off the call's own per-record provenance (see
+   * ToolCall.savedAt/savedFromHistory in sessions.ts) — three states:
+   *  - a number: the write time of the record holding the finishing result;
+   *    a result saved more than five minutes ago never re-shows the pill.
+   *  - `null`: saved, but the record carries no readable time — anchored as
+   *    ALREADY EXPIRED. Never the wall clock, never a neighbouring record's
+   *    time (a folded narration row's recent timestamp would otherwise
+   *    wrongly hold the pill open).
+   *  - `undefined`: a live finish, which keeps the first-observation anchor.
+   */
+  finishedSavedAtMs?: number | null
+}
+
+/**
+ * B4 (fix round 1): call ids whose schema-rejected bash result already got
+ * their scrubbed diagnostic. Module-level singleton (same lifetime pattern as
+ * the maps above) so the once-per-call-id rule holds across re-renders of the
+ * 1 Hz tick and across hook unmount/remount — a rejected result stays in the
+ * baked transcript and would otherwise re-log on every pass. A DIFFERENT call
+ * id carrying the same bad payload is a distinct diagnostic (the contract's
+ * "once per call id", not once per session or payload). Grows only by distinct
+ * rejected call ids, which contract drift makes rare.
+ */
+const schemaRejectedLoggedCallIds = new Set<string>()
+
+/**
+ * Emits the B4 diagnostic for one schema-rejected bash result: identifies the
+ * rejected call (and session, when the payload carried a usable id) and the
+ * validation issue codes — never the payload itself, never command output.
+ */
+function noteRejectedBashResult(callId: string, sessionId: string | undefined, issues: string): void {
+  if (schemaRejectedLoggedCallIds.has(callId)) return
+  schemaRejectedLoggedCallIds.add(callId)
+  logError({
+    event: 'bashResultSchemaRejected',
+    callId,
+    ...(sessionId ? { sessionId } : {}),
+    issues,
+  })
 }
 
 /**
@@ -547,22 +705,59 @@ interface BashSessionState {
  * `tool_calls` (in message order) with the live flat map's current entries
  * (always the newest, in-flight turn) before calling this function.
  */
-function groupBashSessions(orderedCalls: ToolCall[]): Map<string, BashSessionState> {
+function groupBashSessions(orderedCalls: ToolCall[], savedFinishAtMs?: ReadonlyMap<string, number | null>): Map<string, BashSessionState> {
   const sessions = new Map<string, BashSessionState>()
   for (const tc of orderedCalls) {
     if (!isSessionRelevantBashCall(tc)) continue
     const parsedResult = parseBashSessionResult(tc.result)
+    // B4 (fix round 1): a parsed-but-schema-rejected result is never silently
+    // dropped. The session's last-known state is kept untouched (the rejected
+    // payload must not move the row — an invalid "done" must not settle a
+    // running row), a session with no prior state opens as 'unknown' so its
+    // row stays visible, and one scrubbed diagnostic fires per call id.
+    if (parsedResult?.kind === 'schema-rejected') {
+      // R3 (fix round 2): identity recovery. The result payload's sessionId
+      // (the one field safe to carry out of a rejected payload) speaks
+      // first; when it is absent/empty/non-string, the call's INPUT
+      // session_id — the `session_id` arg every poll/read/kill carries —
+      // recovers the target's identity. Identity only: the row keeps its
+      // last-known state or opens as 'unknown' and NEVER accepts what the
+      // invalid payload claimed (a rejected "done" must not settle a row or
+      // start the finished window). With neither source the row is
+      // call-scoped (`bash-unknown:<call id>`) so separate unidentifiable
+      // calls stay separate rows instead of collapsing into one bucket.
+      const recoveredId =
+        parsedResult.sessionId ??
+        (typeof tc.params.session_id === 'string' && tc.params.session_id ? tc.params.session_id : undefined)
+      noteRejectedBashResult(tc.id, parsedResult.sessionId, parsedResult.issues)
+      const key = recoveredId ?? `bash-unknown:${tc.id}`
+      if (!sessions.has(key)) {
+        sessions.set(key, { latestStatus: 'unknown' })
+      }
+      continue
+    }
     if (!parsedResult) continue // malformed/unparseable/missing result — skip, don't throw, don't guess
+    const valid = parsedResult.result
     const isDispatch = tc.params.run_in_background === true
     const command = isDispatch
       ? (typeof tc.params.command === 'string' && tc.params.command) ||
         (typeof tc.params.description === 'string' && tc.params.description) ||
         '(unknown command)'
       : undefined
-    const existing = sessions.get(parsedResult.sessionId)
-    sessions.set(parsedResult.sessionId, {
-      latestStatus: parsedResult.status,
+    const existing = sessions.get(valid.sessionId)
+    // R4: a TERMINAL result observed from a saved history row carries the
+    // finishing call's own saved-record anchor (see finishedSavedAtMs — a
+    // record write time, `null` for saved-without-readable-time, undefined
+    // for live). The forward scan overwrites, so the LAST terminal call's
+    // anchor — the freshest saved view of the finish — wins.
+    const savedAt =
+      valid.status !== 'running' ? savedFinishAtMs?.get(tc.id) : undefined
+    sessions.set(valid.sessionId, {
+      latestStatus: valid.status,
       command: command ?? existing?.command,
+      startedAtMs:
+        valid.startedAt !== undefined ? valid.startedAt * 1000 : existing?.startedAtMs,
+      ...(savedAt !== undefined ? { finishedSavedAtMs: savedAt } : {}),
     })
   }
   return sessions
@@ -676,7 +871,32 @@ export function useRunningActivity(): RunningActivity {
     () => [...messages.flatMap((m) => m.tool_calls ?? []), ...Object.values(toolCalls)],
     [messages, toolCalls],
   )
-  const bashSessions = useMemo(() => groupBashSessions(allToolCalls), [allToolCalls])
+  // R4 (fix round 2, replacing round 1 B7's message-timestamp map): call id
+  // -> the call's own saved-record anchor, read off the per-call provenance
+  // fields stamped at the two history-loading sites (sessions.ts::rawToMessage
+  // for REST pages, frames.ts::tool_call_start for socket-snapshot carriers):
+  //  - a number — Date.parse of the call's savedAt (the record's write time);
+  //  - `null` — saved but the record has no readable time (savedFromHistory
+  //    only): the anchor is ALREADY EXPIRED, never the wall clock and never a
+  //    folded neighbour's timestamp;
+  //  - absent — a live call (no history origin): no entry, keeping the
+  //    first-observation anchor.
+  // Reading the CALL's field (not the holding row's timestamp) is what makes
+  // same-turn folding safe: folding keeps call objects, so each call keeps
+  // its OWN record's time even when three records fold into one row.
+  const savedFinishAtMs = useMemo(() => {
+    const map = new Map<string, number | null>()
+    for (const call of allToolCalls) {
+      if (call.savedAt !== undefined) {
+        const at = Date.parse(call.savedAt)
+        map.set(call.id, Number.isFinite(at) ? at : null)
+      } else if (call.savedFromHistory) {
+        map.set(call.id, null)
+      }
+    }
+    return map
+  }, [allToolCalls])
+  const bashSessions = useMemo(() => groupBashSessions(allToolCalls, savedFinishAtMs), [allToolCalls, savedFinishAtMs])
 
   const running: ActivityItem[] = []
   // Collected across all three sources, then merged by real recency and
@@ -751,13 +971,30 @@ export function useRunningActivity(): RunningActivity {
 
   for (const [sessionId, session] of bashSessions) {
     const isRunning = session.latestStatus === 'running'
-    // Unlike SubagentSpan, a background session carries no wire-level total
-    // duration — freeze the elapsed-since-first-seen value at the moment
-    // it's observed finished (one tick after this would've shown almost the
-    // same number anyway), rather than leaving it undefined.
+    // Unlike SubagentSpan, a background session carries no wire-level end
+    // time — freeze the elapsed value at the moment it's observed finished
+    // (one tick after this would've shown almost the same number anyway),
+    // rather than leaving it undefined. With F-c's anchor the frozen duration
+    // runs from the real start to when this client observed the finish —
+    // which can be later than the finish itself, since the observing poll or
+    // read result may arrive after the process already exited; a result
+    // without startedAt keeps the elapsed-since-first-seen value. Clamped at
+    // 0: a future server start (clock skew) must not freeze a negative.
+    // The freeze is stored in finishedDurationMsMap so it survives the
+    // renders AFTER trackDurationMs deletes the stamp; a session already
+    // finished when the page loads (no stamp, no freeze) still shows no
+    // duration, as today.
     const priorStamp = firstSeenAtMap.get(sessionId)
-    const finishedDurationMs = !isRunning && priorStamp !== undefined ? Date.now() - priorStamp : undefined
-    const durationMs = trackDurationMs(sessionId, isRunning, finishedDurationMs, firstSeenAtMap)
+    let finishedDurationMs: number | undefined
+    if (!isRunning) {
+      if (priorStamp !== undefined) {
+        finishedDurationMs = Math.max(0, Date.now() - priorStamp)
+        finishedDurationMsMap.set(sessionId, finishedDurationMs)
+      } else {
+        finishedDurationMs = finishedDurationMsMap.get(sessionId)
+      }
+    }
+    const durationMs = trackDurationMs(sessionId, isRunning, finishedDurationMs, firstSeenAtMap, session.startedAtMs)
     const item: BashActivityItem = {
       kind: 'bash',
       key: sessionId,
@@ -767,9 +1004,31 @@ export function useRunningActivity(): RunningActivity {
     }
     if (isRunning) {
       clearFinishedAt(sessionId)
+      finishedDurationMsMap.delete(sessionId)
+      running.push(item)
+    } else if (session.latestStatus === 'unknown') {
+      // R2 (fix round 2): an unresolved session — its only observed result
+      // failed the schema — is open work, NOT a finish. It rides `running`
+      // (the Commands pill and the panel's Background commands section stay
+      // reachable for as long as the row exists) and never takes a
+      // finish-observation stamp or a seat in the finished window:
+      // unreadable status is unresolved, not completed.
       running.push(item)
     } else {
-      finishedCandidates.push({ item, time: observeFinishedAt(sessionId), seq: finishedSeq++ })
+      // R4 (was B7): a finish loaded from saved history anchors its recency
+      // stamp at the finishing record's write time, not at this page's first
+      // observation — opening an old chat must not read "N finished" for a
+      // command that finished long ago. A saved finish whose record carries
+      // no readable time (`null`) anchors as ALREADY EXPIRED (0): never the
+      // clock, never a folded neighbour's time — no pill at all. Live
+      // finishes keep the observation stamp. First stamp wins inside
+      // observeFinishedAt (CHECK R2-3: a live stamp is never moved backwards
+      // by a later saved load).
+      const time =
+        session.finishedSavedAtMs === undefined
+          ? observeFinishedAt(sessionId)
+          : observeFinishedAt(sessionId, session.finishedSavedAtMs ?? 0)
+      finishedCandidates.push({ item, time, seq: finishedSeq++ })
     }
   }
 

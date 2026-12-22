@@ -38,11 +38,12 @@ var approvalAllowDurations = []string{
 // call only: the blind-spot file check records nothing to widen (C-26).
 var oneRequestKinds = map[string]bool{"fs_preflight_blind": true}
 
-// shellPreflightKinds are the shell pre-flight cards (D7, D8) whose narrow
-// allowance (one path with its access, the named addresses) the shell tool
+// shellPreflightKinds are the shell pre-flight cards (D7, D8, and P8's
+// combined blind card) whose narrow allowance (one path with its access, the
+// named addresses; for blind_preflight only the network part) the shell tool
 // records itself once the call is released, for the time carried on the
 // outcome (ApprovalOutcome.AllowFor).
-var shellPreflightKinds = map[string]bool{"fs_preflight": true, "network_preflight": true}
+var shellPreflightKinds = map[string]bool{"fs_preflight": true, "network_preflight": true, "blind_preflight": true}
 
 func approvalKind(e *approvalEntry) string {
 	kind, _ := e.Args["adr092_kind"].(string)

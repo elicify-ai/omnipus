@@ -2,12 +2,8 @@ package officepreview
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview/ownfolderlock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,6 +33,7 @@ func OwnRoot(t *testing.T) string {
 	if own == "" {
 		return t.TempDir()
 	}
+	ownfolderlock.LockOwnFolder(t)
 	// The own folder of a test binary does not exist yet — the packaged
 	// layout below share/omnipus ships with the product, not with a test
 	// run. Create it (inside the test's own build/scratch tree, including
@@ -47,79 +45,6 @@ func OwnRoot(t *testing.T) string {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	return root
-}
-
-// TrustedOffice builds a process-edge fixture, NOT an official Office install.
-// Its executable is fingerprinted; the harmless resource is deliberately not:
-// AD-4 protects Office libraries/configuration through global writer exclusion.
-// The independent manifest recipe is SHA256("name hex-digest\n").
-func TrustedOffice(t *testing.T, home, root string) string {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(root, 0700))
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
-	program := []byte("#!/bin/sh\nexit 73\n")
-	require.NoError(t, os.WriteFile(filepath.Join(root, "soffice"), program, 0700))
-	digest := sha256.Sum256(program)
-	hexDigest := hex.EncodeToString(digest[:])
-	listDigest := sha256.Sum256([]byte("soffice " + hexDigest + "\n"))
-	manifest := component.Manifest{
-		Schema: 1, Component: component.KindOffice, Version: "26.8.1",
-		Platform: runtime.GOOS + "-" + runtime.GOARCH, Executable: "soffice",
-		Files: map[string]string{"soffice": hexDigest}, FileListSHA256: hex.EncodeToString(listDigest[:]),
-		Trust: component.TrustOperatorRegistered, Root: resolvedRoot,
-		RegisteredBy: "test-operator", RegisteredAt: "2026-10-31T00:00:00Z",
-	}
-	dir := component.RegisteredDir(home, component.KindOffice)
-	require.NoError(t, os.MkdirAll(dir, 0700))
-	data, err := json.Marshal(manifest)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0600))
-	dependency := filepath.Join(root, "unhashed-resource.txt")
-	require.NoError(t, os.WriteFile(dependency, []byte("original resource"), 0600))
-	resolver, err := component.NewResolver(home)
-	require.NoError(t, err)
-	resolved, problem := resolver.Resolve(component.KindOffice)
-	require.Nil(t, problem, "positive control: fixture must pass actual component fingerprint verification")
-	require.Equal(t, resolvedRoot, resolved.Root)
-	return dependency
-}
-
-// PackagedOfficeFixture stages the same fixture recipe as TrustedOffice, as
-// a PACKAGED component: the manifest is written at the slot root itself with
-// TrustPackaged and no root, and no operator-registered manifest is ever
-// written. The packaged slots are not registration locations (OF-1), and the
-// own-folder check applies only after a manifest is marked
-// operator-registered (OF-4) — TrustedOffice's positive-control resolve
-// would otherwise correctly refuse the registered manifest it staged at a
-// slot outside the own folder (observed on the merged code:
-// omnipus-scratch/office-preview-of/logs/f1-probe.log). The manifest fields
-// are exactly what the packaged-slot rows' previous registered→packaged
-// conversion produced; the positive control is the caller's "populated slot
-// is a genuinely verified component" resolve after this write, identical to
-// the renderer rows. Returns the unhashed resource path, as TrustedOffice
-// does.
-func PackagedOfficeFixture(t *testing.T, root string) string {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(root, 0700))
-	program := []byte("#!/bin/sh\nexit 73\n")
-	require.NoError(t, os.WriteFile(filepath.Join(root, "soffice"), program, 0700))
-	digest := sha256.Sum256(program)
-	hexDigest := hex.EncodeToString(digest[:])
-	listDigest := sha256.Sum256([]byte("soffice " + hexDigest + "\n"))
-	manifest := component.Manifest{
-		Schema: 1, Component: component.KindOffice, Version: "26.8.1",
-		Platform: runtime.GOOS + "-" + runtime.GOARCH, Executable: "soffice",
-		Files: map[string]string{"soffice": hexDigest}, FileListSHA256: hex.EncodeToString(listDigest[:]),
-		Trust: component.TrustPackaged, Root: "",
-		RegisteredBy: "test-operator", RegisteredAt: "2026-10-31T00:00:00Z",
-	}
-	data, err := json.Marshal(manifest)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "manifest.json"), data, 0600))
-	dependency := filepath.Join(root, "unhashed-resource.txt")
-	require.NoError(t, os.WriteFile(dependency, []byte("original resource"), 0600))
-	return dependency
 }
 
 // WriterRoots invokes the REAL enumeration on both commissioned versions:
@@ -137,19 +62,51 @@ func WriterRoots(home string, cfg *config.Config) []component.WriteRoot {
 	}
 }
 
+// TrustedRenderer registers a process-edge renderer fixture, NOT a real PDF
+// renderer, as an operator-registered component under root, and returns the
+// path of a harmless resource next to it that is deliberately not fingerprinted
+// (AD-4 protects the renderer's libraries through global writer exclusion).
+// The positive control resolves the component first, so a refusal later is the
+// writer rule and not a broken fixture. root must lie in the own folder
+// (OwnRoot) on Linux.
+func TrustedRenderer(t *testing.T, home, root string) string {
+	t.Helper()
+	RegisteredRendererFixture(t, home, root, true)
+	dependency := filepath.Join(root, "unhashed-resource.txt")
+	require.NoError(t, os.WriteFile(dependency, []byte("original resource"), 0600))
+	resolver, err := component.NewResolver(home)
+	require.NoError(t, err)
+	resolved, problem := resolver.Resolve(component.KindPDFRenderer)
+	require.Nil(t, problem, "positive control: fixture must pass actual component fingerprint verification")
+	realRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	require.Equal(t, realRoot, resolved.Root)
+	return dependency
+}
+
 // RequireWriterRefusal checks the public per-call path, not just a root-list
-// string. The harmless fixture returns 73 if wrongly executed; a converter
-// error does NOT satisfy this assertion. No shipped installation is modified.
+// string. The renderer fixture is never a runnable program, so a start that
+// wrongly happened would fail loudly; the refusal itself is what is asserted:
+// the component reports the writer-exclusion reason for every caller, and a
+// PDF preview carries no renderer pictures. No shipped installation is modified.
 func RequireWriterRefusal(t *testing.T, svc *preview.Service) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	status := svc.ComponentStatus().Renderer
+	require.NotEqual(t, "ready", status, "global status must disable it for every caller")
+	require.Contains(t, strings.ToLower(status), "agent can write", "must refuse for writer exclusion, not an unrelated damage: %s", status)
 	adm, err := svc.Admit(ctx, true)
 	require.NoError(t, err)
 	defer adm.Release()
-	_, err = svc.Preview(ctx, adm, preview.Request{Name: "harmless.docx", Ext: ".docx", Data: []byte("authorized fixture input"), Default: true})
-	require.Error(t, err, "AD-4: an agent-writable Office component must not run")
-	message := strings.ToLower(err.Error())
-	require.True(t, strings.Contains(message, "agent can write") || strings.Contains(message, "unsafe location"), "must refuse for writer exclusion, not an unrelated spawn/input error: %s", message)
-	require.NotEqual(t, "ready", svc.ComponentStatus().Office, "global status must disable it for every caller")
+	res, err := svc.Preview(ctx, adm, preview.Request{Name: "harmless.pdf", Ext: ".pdf", Data: PDF(1), Default: true, First: 1, Last: 1})
+	if err != nil {
+		require.Contains(t, strings.ToLower(err.Error()), "agent can write", "must refuse for writer exclusion, not an unrelated spawn/input error: %v", err)
+		return
+	}
+	require.Empty(t, res.Pages, "AD-4: an agent-writable renderer component must not produce pictures")
+	// No error and no pages is also what any unrelated renderer failure looks
+	// like, so refusal is only proven when the reason is the writer exclusion.
+	require.Equal(t, "renderer_damaged", res.RenderReason, "no pages without an error must be the renderer refusal, not another failure")
+	require.Contains(t, strings.ToLower(res.RenderDetail), "agent can write", "refusal must name the writer exclusion: %q", res.RenderDetail)
 }
