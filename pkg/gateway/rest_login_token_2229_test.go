@@ -25,8 +25,9 @@
 // GUARD rows (pass today; must keep passing after the change):
 //  4. cookie sign-in still works after BOTH sign-ins — the cookies issued
 //     by onboarding, and the cookies issued by login;
-//  6. an OLD existing login-token row still authenticates, and a later
-//     login does not remove it.
+//  6. an OLD existing login-token row still authenticates on its own; the
+//     row-6 login subtest turns with the follow-up: a browser login removes
+//     the user's old rows (issue #2229 follow-up).
 //
 // Expected key lists and their source (CA refinement 22 Dec 15:51Z:
 // "compare the COMPLETE set of top-level JSON keys in the answer with the
@@ -435,9 +436,10 @@ func TestOnboardingAnswer2229_NoTokenField(t *testing.T) {
 
 // TestSignIn2229_StoresNoNewTokenRow — RED row 3, both routes. Neither route
 // stores a new row in the user's token list any more (ruling: "neither route
-// stores a token row any more"). The login subtest compares the FULL SET of
-// token-row hashes before and after (identity, not count) so a replacement
-// that preserves the count cannot pass.
+// stores a token row any more"). The login subtest requires the token list
+// EMPTY after the login — issue #2229 follow-up: the first browser login
+// removes the user's old rows; the before-login positive control still
+// anchors on the planted row's hash being readable.
 func TestSignIn2229_StoresNoNewTokenRow(t *testing.T) {
 	t.Run("login stores no new token row", func(t *testing.T) {
 		gw := testutil.StartTestGateway(t, testutil.WithAllowEmpty())
@@ -463,10 +465,12 @@ func TestSignIn2229_StoresNoNewTokenRow(t *testing.T) {
 
 		loginAdmin2229(t, gw)
 
+		// Issue #2229 follow-up: the first browser login removes the user's
+		// old tokens rows — the list must be EMPTY after the login.
 		afterHashes := tokenRowHashes2229(t, gw, "admin")
-		require.Equal(t, beforeHashes, afterHashes,
-			"issue #2229: login must not change the token-row set — full sorted hash identity "+
-				"(before %v, after %v)", beforeHashes, afterHashes)
+		require.Empty(t, afterHashes,
+			"issue #2229: the first browser login removes the user's old tokens rows — "+
+				"the token list must be empty after login, got %v", afterHashes)
 	})
 
 	t.Run("onboarding complete stores no token row", func(t *testing.T) {
@@ -542,10 +546,10 @@ func TestCookieSignIn2229_WorksAfterSignIn(t *testing.T) {
 //   - still-authenticates: a legacy-shaped leftover row, seeded into config
 //     and made live through the production-shaped /reload path, still
 //     authenticates a bearer request.
-//   - not-cleaned-up-by-login: a later login must not remove the leftover
-//     row. safeUpdateConfigJSON is a file read-modify-write
-//     (rest_config.go::safeUpdateConfigJSON), so the row's survival is
-//     observable in config.json on disk without a reload.
+//   - login removes an old row: the first browser login removes the user's
+//     old tokens rows (issue #2229 follow-up). safeUpdateConfigJSON is a
+//     file read-modify-write (rest_config.go::safeUpdateConfigJSON), so the
+//     row's removal is observable in config.json on disk without a reload.
 //
 // Neither subtest reads anything out of a sign-in answer, so both keep
 // passing after #2229 removes the token from the answers.
@@ -577,7 +581,7 @@ func TestOldLoginTokenRow2229_StillWorks(t *testing.T) {
 			"issue #2229 guard: an OLD existing login token row must still authenticate")
 	})
 
-	t.Run("login does not remove an old row", func(t *testing.T) {
+	t.Run("login removes an old row", func(t *testing.T) {
 		gw := testutil.StartTestGateway(t, testutil.WithAllowEmpty())
 		onboardAdmin2229(t, gw)
 		_, hash := legacyRawToken2229(t)
@@ -587,13 +591,12 @@ func TestOldLoginTokenRow2229_StillWorks(t *testing.T) {
 
 		loginAdmin2229(t, gw)
 
-		// The oracle is the OLD ROW's survival, not the row count: on the
-		// pre-change code a login still appends its own row (that is RED row
-		// 3's business), and after the change it adds none — either way the
-		// leftover row must still be there ("no clean-up of old rows").
-		require.True(t, tokenRowWithHash2229(t, gw, "admin", hash),
-			"issue #2229 guard: a later login must not clean up old token rows — "+
-				"the leftover row must still be in config.json")
+		// The oracle is the OLD ROW's removal: the first browser login
+		// removes the user's old tokens rows (issue #2229 follow-up), so the
+		// planted leftover row must be gone from config.json.
+		require.False(t, tokenRowWithHash2229(t, gw, "admin", hash),
+			"issue #2229: the first browser login must remove the user's old token rows — "+
+				"the leftover row is still in config.json")
 	})
 }
 
