@@ -291,4 +291,86 @@ describe('WorkspaceTabContainer — first-load failure under the sign-in check o
       expect(isForceLoggingOut(), 'the forced sign-out flags reset after the debounce window').toBe(false)
     }
   }, 20_000)
+
+  // R-D (corrected after the Chief Architect's 22 Dec 02:07Z correction of
+  // the 23:56Z ruling and the fixed rule of 22 Dec 03:05Z): forceLogout()
+  // drops the cached list with the session, so after a loaded list the next
+  // load starts with no data. If that next load fails while the forced
+  // sign-out is in flight, FR-097 requires that the load failure shows as
+  // loading — not as "Failed to load workspace" ("skeleton" in the ruling
+  // was shorthand for loading). The cache drop is the real call's own; the
+  // row's second mount is the next list load the sign-out's redirect
+  // produces (the only real load trigger in this harness: a mounted screen
+  // keeps its detached result and never re-fetches on its own). Runs last
+  // with R-B: forceLogout resets its flags on a real 2 s debounce, which
+  // this row's finally waits out, so no earlier row depends on that wait.
+  it('R-D: after a loaded list, a real forced sign-out shows the loading shell on the next failed load — never the error page', async () => {
+    const commits: { skeletonHeaderBlocks: number; skeletonCards: number; errorNode: Element | null; errorText: boolean }[] = []
+    const observe = () => {
+      commits.push({
+        skeletonHeaderBlocks: document.querySelectorAll('.animate-pulse.h-11.w-20').length,
+        skeletonCards: document.querySelectorAll('.animate-pulse.h-48.rounded-xl').length,
+        errorNode: document.querySelector('[data-testid="workspace-container-error"]'),
+        errorText: document.body.textContent?.includes(ERROR_TEXT) ?? false,
+      })
+    }
+    responseMode = 'success'
+    await mountWorkspace(observe)
+    await expectLoadedWorkspace()
+    expect(isForceLoggingOut()).toBe(false)
+
+    forceLogout()
+    expect(isForceLoggingOut(), 'premise: the forced sign-out is in flight').toBe(true)
+    try {
+      // The cache drop also notifies the still-mounted screen, whose last
+      // render keeps its detached data — that render belongs to the dying
+      // screen, not to the oracle. The window below is the NEXT list load's
+      // renders: the flush lets the drop finish, the unmount ends the old
+      // screen, and the fresh mount is the load that fails.
+      await act(async () => {})
+      responseMode = 'failure'
+      cleanup()
+      const commitsBeforeNextLoad = commits.length
+      await mountWorkspace(observe)
+      await waitFor(() => expect(queryClient.getQueryState(ACTIVE_KEY)).toMatchObject({ status: 'error', fetchStatus: 'idle' }))
+      expect(requests).toEqual([
+        { method: 'GET', path: ACTIVE_PATH },
+        { method: 'GET', path: ACTIVE_PATH },
+      ])
+      expect(queryClient.getQueryState(ACTIVE_KEY)?.error).toBeInstanceOf(ApiError)
+
+      // FR-097: the loading shell — the exact structure the earlier rows
+      // pin — and never the full-screen error, on the screen and on every
+      // render after the sign-out.
+      await waitFor(expectShellSkeleton, { timeout: 2000 })
+      expectNoFullScreenError()
+      expectNoShellMarkers()
+      const nextLoadCommits = commits.slice(commitsBeforeNextLoad)
+      expect(nextLoadCommits.length, 'observe the next-load renders rather than an empty history').toBeGreaterThan(0)
+      // FR-097: "while the forced sign-out runs … the load failure shows as
+      // loading, not as 'Failed to load workspace'" (the Chief Architect's
+      // fixed rule of 22 Dec 2026, 03:05Z: skeleton was shorthand for
+      // loading). Two assertions follow. (a) No render after the sign-out
+      // paints the error page — neither the text nor the container-error
+      // node. (b) Every render after the failed load shows loading —
+      // precisely the loading shell's structure the earlier rows pin: seven
+      // chrome-header blocks and five skeleton cards. The screen never
+      // unmounts mid-window in this harness: the redirect's hash change
+      // cannot reach a memory router, so there is no unmounted render to
+      // accept.
+      expect(nextLoadCommits.every((commit) => commit.errorNode === null && !commit.errorText),
+        `no render after the sign-out may paint the error page; commits=${JSON.stringify(nextLoadCommits)}`).toBe(true)
+      expect(nextLoadCommits.every((commit) => commit.skeletonHeaderBlocks === 7 && commit.skeletonCards === 5),
+        `every render after the failed load shows loading, never the error page; commits=${JSON.stringify(nextLoadCommits)}`).toBe(true)
+    } finally {
+      // forceLogout resets both flags after a real 2 s debounce; wait it out
+      // (bounded) so no later render or the afterEach control sees a stale
+      // forced sign-out.
+      const deadline = Date.now() + 5000
+      while (isForceLoggingOut() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+      expect(isForceLoggingOut(), 'the forced sign-out flags reset after the debounce window').toBe(false)
+    }
+  }, 20_000)
 })
