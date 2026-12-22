@@ -12,7 +12,8 @@
 
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, act, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 let mockSearch: { workspace?: string; path?: string; folder?: string; popout?: string } = {}
 
@@ -20,6 +21,23 @@ vi.mock('@/lib/constants', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/constants')>()),
   generateId: () => 'route-popout-test',
 }))
+
+// #2082: the route resolves which workspace the Library shows when the
+// address names none (US-2 AS-1/AS-3, US-6) — that resolution reads the
+// WORKSPACE list (is_default → first). Mocked at the api module edge so no
+// test reaches the network. Default: an empty list, which resolves to "no
+// workspace" and leaves every pre-existing test's environment unchanged.
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchWorkspaces: vi.fn(),
+  }
+})
+
+import { fetchWorkspaces } from '@/lib/api'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { registerAppNavigate, type AppNavigate } from '@/lib/appNavigate'
 
 const { mockNavigate, mockUseBlocker } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
@@ -103,11 +121,37 @@ function MockLibraryExplorer() {
 // `LibraryRoute` function passed to `createFileRoute(...)(...)`).
 const LibraryRoute = (Route as unknown as { component: React.ComponentType }).component
 
+/** Renders the route the way the app would (a live query client above it —
+ *  the workspace resolution queries the workspace list). */
+function renderRoute() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <LibraryRoute />
+    </QueryClientProvider>,
+  )
+}
+
+function setStoreActiveWorkspace(id: string | null) {
+  act(() => useWorkspacesStore.setState({ activeWorkspaceId: id }))
+}
+
+/** A workspace list row (src/lib/api Workspace — the resolution source). */
+const wsOf = (id: string, over: { is_default?: boolean; name?: string } = {}) => ({
+  id,
+  name: over.name ?? `WS ${id}`,
+  is_default: over.is_default ?? false,
+})
+
 beforeEach(() => {
   mockLibraryExplorerProps.mockClear()
   mockNavigate.mockClear()
   mockUseBlocker.mockClear()
   mockSearch = {}
+  setStoreActiveWorkspace(null)
+  // Default: an empty workspace list — resolution then finds no workspace,
+  // which leaves every pre-existing test's environment unchanged.
+  vi.mocked(fetchWorkspaces).mockResolvedValue([] as never)
   setLibraryEditorDirty(false)
 })
 
@@ -135,12 +179,24 @@ describe('/library pop-out route', () => {
     )
   })
 
-  it('renders LibraryExplorer at the virtual root when the workspace param is absent — same contract as the docked panel', () => {
+  // Re-aimed per decisions/2026-12-04-ca-library-workspace-bound.md ruling 1 (founder #delivery 4 Dec 02:14Z) and the R2 allowance of the CA, 10 Dec 19:19Z: the all-workspaces root is disabled, not deleted.
+  // Was: "renders LibraryExplorer at the virtual root when the workspace
+  // param is absent — same contract as the docked panel" (asserted
+  // `address: { workspaceId: undefined, path: undefined }`). Now: an absent
+  // `workspace` param resolves to the ACTIVE workspace (default workspace if
+  // none is active — Q1 A, in force) and the address names it (US-2 AS-1 /
+  // BS-4 / FR-002). Bookmarks and old `/#/library` links can no longer land
+  // on the disabled all-workspaces root by omitting the param.
+  it('/library without workspace resolves to the active workspace', async () => {
     mockSearch = {}
-    render(<LibraryRoute />)
+    setStoreActiveWorkspace('ws-1')
+    vi.mocked(fetchWorkspaces).mockResolvedValue([wsOf('ws-1'), wsOf('ws-2')] as never)
+    renderRoute()
 
-    expect(mockLibraryExplorerProps).toHaveBeenCalledWith(
-      expect.objectContaining({ address: { workspaceId: undefined, path: undefined } }),
+    await waitFor(() =>
+      expect(mockLibraryExplorerProps).toHaveBeenCalledWith(
+        expect.objectContaining({ address: { workspaceId: 'ws-1', path: undefined } }),
+      ),
     )
   })
 
@@ -271,5 +327,74 @@ describe('unsaved-edit guard on browser navigation', () => {
 
     const [[opts]] = mockUseBlocker.mock.calls as [[{ enableBeforeUnload?: boolean }]]
     expect(opts.enableBeforeUnload).toBe(false)
+  })
+})
+
+// ── #2082: the route obeys the one-workspace rule (US-2, BS-4..BS-7) ──────
+// The address the route hands the explorer is the spec's observable for
+// "which workspace the page shows"; the workspaces store is the observable
+// for "what is now active". A link's own workspace is adopted ONLY when no
+// workspace is active yet (US-2 AS-3) — the Library never re-points an
+// already-chosen workspace, and never navigates to a chat from this page
+// (there is no chat on it).
+describe('/library pop-out route — one workspace (#2082 US-2)', () => {
+  // BS-5 / US-2 AS-2 / FR-007: a param equal to the active workspace opens
+  // the file and switches NOTHING. Regression guard — green by design today
+  // (the route never touches the store), and it must stay green after the
+  // resolution lands.
+  it('/library with workspace equal to active does not switch', async () => {
+    mockSearch = { workspace: 'ws-1', path: 'a.md' }
+    setStoreActiveWorkspace('ws-1')
+    const originalSetter = useWorkspacesStore.getState().setActiveWorkspaceId
+    const setSpy = vi.fn()
+    act(() => useWorkspacesStore.setState({ setActiveWorkspaceId: setSpy }))
+    const unregister = registerAppNavigate(vi.fn() as unknown as AppNavigate)
+    try {
+      renderRoute()
+
+      await waitFor(() =>
+        expect(explorerProps().address).toEqual({ workspaceId: 'ws-1', path: 'a.md' }),
+      )
+      expect(setSpy).not.toHaveBeenCalled()
+      expect(mockNavigate).not.toHaveBeenCalledWith(expect.objectContaining({ to: expect.stringContaining('/workspaces/') }))
+    } finally {
+      unregister()
+      act(() => useWorkspacesStore.setState({ setActiveWorkspaceId: originalSetter }))
+    }
+  })
+
+  // BS-6 / US-2 AS-3: a fresh tab with NO active workspace adopts the
+  // link's workspace through the same setter a sidebar pick uses, and — no
+  // chat living on this page — navigates to no chat route. RED today: the
+  // store stays null.
+  it('/library with workspace and no active workspace adopts it, no chat navigation', async () => {
+    mockSearch = { workspace: 'ws-2', path: 'a.md' }
+    const nav = vi.fn()
+    const unregister = registerAppNavigate(nav as unknown as AppNavigate)
+    renderRoute()
+
+    await waitFor(() => expect(useWorkspacesStore.getState().activeWorkspaceId).toBe('ws-2'))
+    expect(explorerProps().address).toEqual({ workspaceId: 'ws-2', path: 'a.md' })
+    // No chat navigation happens: no chat is on this page.
+    expect(nav).not.toHaveBeenCalled()
+    expect(mockNavigate).not.toHaveBeenCalledWith(expect.objectContaining({ to: expect.stringContaining('/workspaces/') }))
+    unregister()
+  })
+
+  // BS-7 / US-6 AS-1 (Q1 A, in force): no param, nothing active, a default
+  // workspace exists — the page shows the DEFAULT workspace's Library and
+  // the store stays null (the Library does not choose your chat for you,
+  // FR-003). RED today: the address resolves to nothing.
+  it('/library with no param and null active uses the default and leaves the store null', async () => {
+    mockSearch = {}
+    vi.mocked(fetchWorkspaces).mockResolvedValue([wsOf('ws-1'), wsOf('ws-D', { is_default: true })] as never)
+    renderRoute()
+
+    await waitFor(() =>
+      expect(mockLibraryExplorerProps).toHaveBeenCalledWith(
+        expect.objectContaining({ address: { workspaceId: 'ws-D', path: undefined } }),
+      ),
+    )
+    expect(useWorkspacesStore.getState().activeWorkspaceId).toBeNull()
   })
 })

@@ -93,6 +93,8 @@ func TestS1bExternalExport_StripsRuntimeAndListsSecretNames(t *testing.T) {
 			}
 			assert.Equal(t, []omnpkg.ManifestElement{{
 				Type: "agent", Schema: 1, SourceID: testSourceID, Name: "Coder", Files: wantOrder[1:], Bytes: elementBytes,
+				// Format 3 (base switch, BASE-01/02): ref and an empty requires.
+				Ref: "agent:" + testSourceID, Requires: []string{},
 			}}, manifest.Elements)
 			assert.Len(t, manifest.Files, len(wantOrder)-1)
 			for path, body := range decoded.Payload {
@@ -150,7 +152,7 @@ func TestS1bExternalImportMapping_DropsAllRuntimeValues(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	before := append([]byte(nil), raw...)
-	plan, err := omnpkg.MapAgentForImport(raw, testSourceID, newFakeTarget())
+	plan, err := omnpkg.MapAgentForImport(raw, testSourceID, newFakeTarget(), omnpkg.ImportRenames{})
 	require.NoError(t, err)
 	var record map[string]any
 	require.NoError(t, json.Unmarshal(plan.Record, &record))

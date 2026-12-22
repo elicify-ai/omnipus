@@ -1,18 +1,27 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { Notification, NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import { useNotificationsStore } from '@/store/notifications'
 
-function frame(over: Partial<NotificationFrame> & { id: string }): NotificationFrame {
+// WP-0 (notifications spec §7.2) mechanical retype: the flat `notification`
+// frame became `notification_created` carrying the full Notification.
+function frame(over: Partial<Notification> & { id: string }): NotificationCreatedFrame {
   return {
-    type: 'notification',
-    notification_type: 'schedule_failed',
-    title: 'Schedule failed',
-    severity: 'error',
-    read: false,
-    created_at_ms: 1_000,
-    ...over,
+    type: 'notification_created',
+    popup: false,
+    notification: {
+      type: 'schedule_failed',
+      category: 'tasks_plans',
+      title: 'Schedule failed',
+      severity: 'error',
+      read: false,
+      created_at_ms: 1_000,
+      revision: 1,
+      // G1 (§7.1 line 599): schedule_id is removed; session_id lives in target.
+      target: { screen: 'chat', session_id: 'sess-1' },
+      ...over,
+    },
   }
 }
 
@@ -23,7 +32,7 @@ describe('notifications store (#264)', () => {
 
   it('apply() prepends, increments unread, and normalizes notification_type -> type', () => {
     const store = useNotificationsStore.getState()
-    store.apply(frame({ id: 'a', schedule_id: 'sched-1', body: 'boom', created_at_ms: 1 }))
+    store.apply(frame({ id: 'a', body: 'boom', created_at_ms: 1 }))
     store.apply(frame({ id: 'b', created_at_ms: 2 }))
 
     const s = useNotificationsStore.getState()
@@ -31,7 +40,12 @@ describe('notifications store (#264)', () => {
     expect(s.unreadCount).toBe(2)
     // WS `notification_type` is normalized into the internal `type` field.
     expect(s.byId['a'].type).toBe('schedule_failed')
-    expect(s.byId['a'].scheduleId).toBe('sched-1')
+    // G1 (§7.1 line 599, §7.6): the click-through session comes from
+    // `target.session_id`; the removed top-level `schedule_id` has no
+    // successor on the wire, so the legacy internal field stays unset until
+    // WP-4 reworks navigation on `target`.
+    expect(s.byId['a'].sessionId).toBe('sess-1')
+    expect(s.byId['a'].scheduleId).toBeUndefined()
     expect(s.byId['a'].body).toBe('boom')
     expect(s.byId['a'].createdAtMs).toBe(1)
   })
@@ -39,7 +53,10 @@ describe('notifications store (#264)', () => {
   it('apply() coalesces a re-emitted id without duplicating order or double-counting unread', () => {
     const store = useNotificationsStore.getState()
     store.apply(frame({ id: 'a', title: 'first', created_at_ms: 1 }))
-    store.apply(frame({ id: 'a', title: 'updated', created_at_ms: 5 }))
+    // §8.4.3 rule 1 (red9 U12): upserts are strictly newer — the re-emitted
+    // change is a NEWER revision, not a replay of the same one. (The fixture
+    // previously reused revision 1, which contradicts the rule it pins.)
+    store.apply(frame({ id: 'a', title: 'updated', created_at_ms: 5, revision: 2 }))
 
     const s = useNotificationsStore.getState()
     expect(s.order).toEqual(['a'])
@@ -83,26 +100,32 @@ describe('notifications store (#264)', () => {
     useNotificationsStore.getState().apply(frame({ id: 'stale' }))
 
     const list: NotificationList = {
-      notifications: [
+      items: [
         {
           id: 'n2',
           type: 'schedule_failed',
+          category: 'tasks_plans',
           title: 'newer',
           severity: 'warning',
           read: false,
           created_at_ms: 200,
-          session_id: 'sess-9',
+          revision: 2,
+          target: { screen: 'chat', session_id: 'sess-9' },
         },
         {
           id: 'n1',
           type: 'schedule_failed',
+          category: 'tasks_plans',
           title: 'older',
           severity: 'info',
           read: true,
           created_at_ms: 100,
+          revision: 1,
+          target: { screen: 'agent', agent_id: 'agent-1' },
         },
       ],
       unread_count: 1,
+      revision: 2,
     }
     useNotificationsStore.getState().hydrate(list)
 

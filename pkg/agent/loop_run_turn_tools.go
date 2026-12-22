@@ -1002,8 +1002,15 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// branch records "Always Allow" grants via the separate
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
+	// #2181 B4: an attended task root raises the approval in the chat a
+	// person reads: the run's own chat (a) or the person chat the task or
+	// plan came from (b). Every other turn asks in its own session.
+	approvalSessionID := rt.ts.transcriptSessionID
+	if routed := rt.al.askApprovalSessionFor(rt.ts); routed != "" {
+		approvalSessionID = routed
+	}
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), approvalSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -1064,6 +1071,9 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 		denialReason = autoDenyHeadlessReason
 	}
 	cls, _ := ClassifyDenial(denialReason)
+	// #2181 B4 / FR-019: the refusal names the tool, the exact command and
+	// the rule, so the owner of the routine can allow it deliberately.
+	cls.ModelMessage += unattendedAskCallDetail(ex.toolName, ex.toolArgs)
 	denyMsg := denialPayloadJSON(ex.toolName, denialReason, cls)
 	transcriptReason := denialReason
 	if ex.toolName == "Skill" {
@@ -1383,26 +1393,60 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 			if allowSuppressedErrorFeedback {
 				outboundSessionID = ts.transcriptSessionID
 			}
-			outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer outCancel()
-			if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
-				Channel:   ts.channel,
-				ChatID:    ts.chatID,
-				SessionID: outboundSessionID,
-				Content:   userContent,
-			}); pubErr != nil {
-				logger.WarnCF("agent", "Async tool ForUser content failed to publish",
-					map[string]any{
-						"tool":    toolName,
-						"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
-						"error":   pubErr.Error(),
-					})
-			}
 			persisted := userContent
 			if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
 				persisted = cfg.FilterSensitiveData(persisted)
 			}
-			persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError)
+			// CHECK R2-3 (fix round 2): both markers are webchat-only — a
+			// non-webchat completion is a plain ordinary outbound message, not
+			// merely one whose markers another channel happens to ignore.
+			webchatFeedback := ts.channel == "webchat"
+			publishOutbound := func(liveNotice, fallback bool) {
+				outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer outCancel()
+				if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
+					Channel:                 ts.channel,
+					ChatID:                  ts.chatID,
+					SessionID:               outboundSessionID,
+					Content:                 userContent,
+					AsyncFeedbackLiveNotice: liveNotice && webchatFeedback,
+					AsyncFeedbackFallback:   fallback && webchatFeedback,
+				}); pubErr != nil {
+					logger.WarnCF("agent", "Async tool ForUser content failed to publish",
+						map[string]any{
+							"tool":    toolName,
+							"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
+							"error":   pubErr.Error(),
+						})
+				}
+			}
+			// P6 fix round 1 (B2/B3): persist FIRST, then choose the delivery
+			// shape from the outcome — see emitAsyncFeedbackChatNotice (#823
+			// BE-DESIGN.md §4.3: a snapshot taken after the frame always finds
+			// the row it carried).
+			entry, persistErr := persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError)
+			switch {
+			case persistErr != nil:
+				// B3 (fix round 1): the row was NOT saved, so nothing may claim
+				// it live; the ordinary outbound text is the completion's only
+				// delivery and webchat must show it even past a stale streamed
+				// flag. The persistence failure itself is the ONE diagnostic,
+				// logged at ERROR severity with session/call context and the
+				// actual cause by persistAsyncToolFeedback.
+				publishOutbound(false, true)
+			case entry.ID != "":
+				// F-b (#2059 follow-up) + B1/B2: push the saved entry live
+				// (replay_error for status "error", replay_message otherwise),
+				// then publish the ordinary outbound flagged so webchat consumes
+				// the stale streamed flag WITHOUT delivering the same text
+				// again; other channels deliver it unchanged.
+				emitAsyncFeedbackChatNotice(ex.rx.rr.rq.ri.rf.rt.al, ts, entry)
+				publishOutbound(true, false)
+			default:
+				// Degenerate skip (nothing to persist into): today's ordinary
+				// outbound, no live row, no suppression.
+				publishOutbound(false, false)
+			}
 		}
 	}
 
@@ -1538,6 +1582,14 @@ func (ex *agentLoopRunTurnToolsExecute) guardAndDispatch(tc providers.ToolCall) 
 	// Channels Q2-B: the state a tool checked and showed on its card rides
 	// the context, so the approved arguments are never rewritten (S1).
 	execCtx = tools.WithApprovalPin(execCtx, ex.approvalPin)
+	if ex.toolName == "create_task" || ex.toolName == "create_plan" {
+		// #2181 B4 / FR-020 (CA-B4-1): a helper's new task or plan (and a
+		// task run's new plan) carries the root person chat, resolved once
+		// here at creation.
+		if carry, ok := ex.rx.rr.rq.ri.rf.rt.al.chatOriginCarryFor(ex.rx.rr.rq.ri.rf.rt.ts.transcriptSessionID, ex.toolName); ok {
+			execCtx = tools.WithChatOriginCarry(execCtx, carry.sessionID, carry.channel, carry.chatID)
+		}
+	}
 	if ex.skillWriteKey != "" {
 		// Skills spec r15 §10.1 item 7: the composed decision for this
 		// skill key, checked again by PathHandle.WriteFile.

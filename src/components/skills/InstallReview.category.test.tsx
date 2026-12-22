@@ -7,7 +7,7 @@
 //   S-55: a skill with no category requires one before approve — pressing
 //         "Install skill" shows "Choose a category." and installs nothing;
 //   S-27: trust Deny + an unverified skill disables "Install skill" with
-//         "Unverified skills are set to Deny above. Choose Ask or Allow to
+//         "Unverified skills are set to Deny. Choose Ask or Allow to
 //         install this skill." (the screen half; the tool/API halves are
 //         orders 6/17).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -98,7 +98,7 @@ describe('InstallReview — category (order 28)', () => {
     const install = screen.getByRole('button', { name: /install skill/i })
     expect(install).toBeDisabled()
     expect(install).toHaveAccessibleDescription(
-      'Unverified skills are set to Deny above. Choose Ask or Allow to install this skill.',
+      'Unverified skills are set to Deny. Choose Ask or Allow to install this skill.',
     )
   })
 })

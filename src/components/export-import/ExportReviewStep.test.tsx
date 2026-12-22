@@ -5,7 +5,8 @@
 // The package API module is mocked (spec "Integration Boundaries").
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { exportCatalog, exportItem } from '../../../tests/helpers/export-chosen-fixture'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { shouldRetryMutation, mutationRetryDelay } from '@/lib/queryClient'
 import { ApiError } from '@/lib/api-error'
@@ -13,10 +14,11 @@ import type { PackageExportPlan } from '@/lib/api/packages'
 
 let mockSearch: Record<string, string | undefined> = {}
 
-const { navigateSpy, mockAgents, mockWorkspaces, mockPlanCreate, mockPlanRead } = vi.hoisted(() => ({
+const { navigateSpy, mockAgents, mockWorkspaces, mockCatalog, mockPlanCreate, mockPlanRead } = vi.hoisted(() => ({
   navigateSpy: vi.fn(),
   mockAgents: vi.fn(),
   mockWorkspaces: vi.fn(),
+  mockCatalog: vi.fn(),
   mockPlanCreate: vi.fn(),
   mockPlanRead: vi.fn(),
 }))
@@ -38,6 +40,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 
 vi.mock('@/lib/api/packages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api/packages')>()),
+  getPackageCatalog: mockCatalog,
   createPackageExportPlan: mockPlanCreate,
   getPackageExportPlan: mockPlanRead,
 }))
@@ -125,6 +128,7 @@ beforeEach(() => {
   navigateSpy.mockReset()
   mockAgents.mockResolvedValue([{ id: 'a-writer', name: 'Writer', type: 'Main', locked: false, description: 'writes' }])
   mockWorkspaces.mockResolvedValue([])
+  mockCatalog.mockReset().mockResolvedValue(exportCatalog([exportItem('agent:a-writer', 'Writer', { agent_kind: 'main' })]))
   mockPlanCreate.mockReset().mockResolvedValue(writerPlan())
   mockPlanRead.mockReset().mockResolvedValue(writerPlan())
   rememberIdentityMode('local')
@@ -170,9 +174,13 @@ function goTo(search: Record<string, string | undefined>) {
 
 async function reviewWriter() {
   renderPage()
-  // B2A-01: the Choose step is a checkbox list.
-  fireEvent.click(await screen.findByRole('checkbox', { name: /Writer/ }))
-  fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+  // Ruling 177: add the same Writer on Chosen, then make the plan with
+  // Export. Ruling 172: the real click path now goes straight to Download.
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to export' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add to export' })
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: /Writer/ }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 item' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Export' }))
   await waitFor(() => expect(navigateSpy).toHaveBeenCalled())
   const navArg = navigateSpy.mock.calls[0][0] as { search?: Record<string, string> }
   return navArg
@@ -181,8 +189,11 @@ async function reviewWriter() {
 describe('Export Review — the server review is shown (US-2.3, US-6.1)', () => {
   it('labels the real full-path files with the plain labels, their path and size, and shows the About size (GREEN CHECK P03)', async () => {
     const nav = await reviewWriter()
-    expect(nav.search?.step).toBe('review')
+    expect(nav.search?.step).toBe('download')
     expect(nav.search?.plan_id).toBe('P1')
+    // Ruling 172 addendum 23:34 keeps this legacy typed-address screen for
+    // this landing. Retain every file/path/size assertion on it; it is not
+    // claimed to be a step reachable through the current picker flow.
     goTo({ wizard: 'export', step: 'review', plan_id: 'P1' })
     // GREEN CHECK P03 (spec "Export · Review" table row, line 417: Settings
     // agent.json, Prompt SOUL.md, Instructions AGENT.md with sizes; FR-018):
@@ -256,7 +267,8 @@ describe('Export Review — reload and expiry (US-2.7, US-2.8)', () => {
     mockSearch = { wizard: 'export', step: 'review', plan_id: 'P1' }
     renderPage()
     expect(await screen.findByText('The review expired. Check your choice and review again.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
+    expect(screen.getByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
   })
 
   it('after the expired notice the agent is ticked only when preselect is in the address', async () => {
@@ -264,12 +276,16 @@ describe('Export Review — reload and expiry (US-2.7, US-2.8)', () => {
     mockSearch = { wizard: 'export', step: 'review', plan_id: 'P1', preselect: 'agent:a-writer' }
     renderPage()
     await screen.findByText('The review expired. Check your choice and review again.')
-    expect(screen.getByRole('checkbox', { name: /Writer/ })).toBeChecked()
+    expect(within(screen.getByRole('list', { name: 'Chosen items' })).getByText('Writer')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Chosen (1)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled()
 
     mockSearch = { wizard: 'export', step: 'review', plan_id: 'P1' }
     renderPage()
     await screen.findByText('The review expired. Check your choice and review again.')
-    expect(screen.getByRole('checkbox', { name: /Writer/ })).not.toBeChecked()
+    expect(screen.getByRole('heading', { name: 'Chosen (0)' })).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Chosen items' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled()
   })
 
   it('a plan whose expires_at has passed locally returns to Choose with the notice before Download', async () => {

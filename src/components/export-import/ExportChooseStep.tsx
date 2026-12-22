@@ -1,9 +1,9 @@
 // ExportChooseStep — the export wizard's agent choice (spec "Export · Choose
 // agent", B2A-01): the person's own agents only (built-in, locked and system
 // agents are never offered), a group of checkboxes with kind labels, a search
-// field, the 50-agent note and the "<n> chosen" count, Review gating, the
-// empty state and the refusal shown inline. A bundle holds 1 to 50 agents;
-// at 50 every unticked box is unavailable.
+// field, the 500-agent note and the "<n> chosen" count, Review gating, the
+// empty state and the refusal shown inline. A bundle holds 1 to 500 agents;
+// at 500 every unticked box is unavailable.
 //
 // Review asks the server for the review of every ticked agent (POST
 // /packages/export/plan); a refusal there (blank prompt, unreadable file, a
@@ -24,9 +24,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { BusyNotice, InlineError, StepHeading } from './shared'
 
 /** Most agents one bundle holds (B2A-01, B2A-03). */
-export const MAX_AGENTS_PER_BUNDLE = 50
+export const MAX_AGENTS_PER_BUNDLE = 500 // founder Q125 (3 Dec), base r7 I28
 
-export const EXPORT_CAP_NOTE = 'A bundle can hold up to 50 agents.'
+export const EXPORT_CAP_NOTE = 'A bundle can hold up to 500 agents.'
 
 export const EXPORT_EXPIRED_NOTICE = 'The review expired. Check your choice and review again.'
 
@@ -181,7 +181,7 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
                       A native checkbox, not the catalogued Radix Checkbox: this
                       list is a plain multi-select whose rows read the box's own
                       checked and disabled state (Space toggles, the disabled
-                      state at 50 is announced with the cap note through
+                      state at 500 is announced with the cap note through
                       aria-describedby); the Radix Checkbox is a button that
                       exposes neither as element properties. It wears the
                       catalogued Checkbox's look (src/components/ui/checkbox.tsx:

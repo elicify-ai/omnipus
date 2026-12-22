@@ -120,7 +120,7 @@ var outcomeAllowedKinds = map[steer.Outcome][]string{ //nolint:gochecknoglobals
 	steer.OutcomeEmptyAnswer:     {"error"},
 	steer.OutcomeInterrupted:     {"error"},
 	steer.OutcomeTimedOut:        {"error"},
-	steer.OutcomeFailed:          {"error"},
+	steer.OutcomeFailed:          {"error", "handback"},
 	steer.OutcomeParkedQuestion:  {"question"},
 	steer.OutcomeBlocker:         {"blocker", "handback"},
 	steer.OutcomeGoalVerdict:     {"goal_status"},
@@ -132,8 +132,10 @@ var outcomeAllowedKinds = map[steer.Outcome][]string{ //nolint:gochecknoglobals
 // validateOutcomeMessage rejects an UpwardEvent whose Outcome and message
 // kind disagree (outcomeAllowedKinds). Error-kind outcomes additionally pin
 // Fatal: true for the four terminal failures, false for a lifecycle notice.
-// A handback must be final under OutcomeFinalAnswer and non-final under
-// OutcomeBlocker.
+// A handback must be final under OutcomeFinalAnswer and OutcomeFailed, and
+// non-final under OutcomeBlocker. A final handback under OutcomeFailed is a
+// task run a person stopped: the stop handback, not an error message (#2181
+// F2, CA ruling 21 Dec 2026 16:51Z).
 func validateOutcomeMessage(outcome steer.Outcome, class session.SessionMessageDeliveryClass, msg generated.SessionMessage) error {
 	allowed, ok := outcomeAllowedKinds[outcome]
 	if !ok {
@@ -153,7 +155,8 @@ func validateOutcomeMessage(outcome steer.Outcome, class session.SessionMessageD
 		if err != nil {
 			return fmt.Errorf("outcome %q: decode handback: %w", outcome, err)
 		}
-		if isFinal := hb.Mode == generated.SessionMessageHandbackModeFinal; isFinal != (outcome == steer.OutcomeFinalAnswer) {
+		wantFinal := outcome == steer.OutcomeFinalAnswer || outcome == steer.OutcomeFailed
+		if isFinal := hb.Mode == generated.SessionMessageHandbackModeFinal; isFinal != wantFinal {
 			return fmt.Errorf("outcome %q does not match a handback with mode %q", outcome, hb.Mode)
 		}
 	}
@@ -241,6 +244,20 @@ func subagentStateForOutcome(o steer.Outcome) string {
 	default:
 		return ""
 	}
+}
+
+// subagentStateForDelivery is subagentStateForOutcome for one delivered
+// message: a final handback under OutcomeFailed is a task run a person
+// stopped (validateOutcomeMessage, #2181 F2), and its side-panel state is
+// the child's own landed lifecycle state, stopped — the state the panel
+// already uses for a cancelled helper (span-frames' cancelled end) — not
+// failed (#2181 S-6, CA ruling 21 Dec 2026 21:05Z). The outcome itself stays
+// OutcomeFailed. Every other delivery keeps subagentStateForOutcome.
+func subagentStateForDelivery(o steer.Outcome, kind string) string {
+	if o == steer.OutcomeFailed && kind == "handback" {
+		return string(session.LifecycleStopped)
+	}
+	return subagentStateForOutcome(o)
 }
 
 // deliverOwnerKey resolves the durable inbox owner key (D16) exclusively
@@ -586,7 +603,7 @@ func (d *SteerUpwardDeliverer) publishUpward(
 		}
 		al.deliverSubagentMessage(ownerKey, childRec, kind, deliverySummary(msg), nil)
 	}
-	if state := subagentStateForOutcome(event.Outcome); realParent && state != "" {
+	if state := subagentStateForDelivery(event.Outcome, class.Kind); realParent && state != "" {
 		al.deliverSubagentState(ownerKey, childRec, state, nil)
 	}
 	if realParent && isTerminalOutcome(event.Outcome) {

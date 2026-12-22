@@ -12,7 +12,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import type {
   Mailbox, MailFolderList, MailMessage, MailMessagePage, MailMessageSummary,
-  MailSummaryList,
+  MailSummaryList, ValidateTokenResponse,
 } from '@/lib/api/generated/openapi-types'
 import { routeTree } from '@/routeTree.gen'
 import { usePanelShellStore } from '@/components/panel-shell/panelShellStore'
@@ -69,6 +69,12 @@ const pageA: MailMessagePage = {
 }
 const pageB: MailMessagePage = { ...pageA, messages: [rowB] }
 const summary: MailSummaryList = { items: [] }
+// #1604 S1-R7-2 fixture: the answer the per-tab sign-in check reads. Before the
+// first router mount of this file, src/routes/-authenticatedBeforeLoad.ts dials
+// GET /api/v1/auth/validate and throws IdentityCheckError with no answer, so the
+// HTTP instrument below answers it on every mount — no test may depend on an
+// earlier test having recorded the identity. Fixture value; no oracle reads it.
+const signedInUser: ValidateTokenResponse = { username: 'synthetic-owner' }
 
 // not-wire-format: observations of browser PROCESS-edge lifecycle bytes.
 class ObservedChannel extends PanelChannelEdge {
@@ -101,6 +107,7 @@ const httpEdge = vi.fn<typeof fetch>(async (input, init) => {
   if (url.origin !== window.location.origin || method !== 'GET' || init?.credentials !== 'include') return reject()
   requests.push(url.pathname + url.search)
   if (url.pathname === '/api/v1/state') return json(signedInState)
+  if (url.pathname === '/api/v1/auth/validate') return json(signedInUser)
   if (url.pathname === '/api/v1/agents') return json([])
   if (url.pathname === '/api/v1/mailboxes') return json({ mailboxes })
   const base = `/api/v1/workspaces/${WORKSPACE}/mail`

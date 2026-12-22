@@ -102,3 +102,11 @@ properties:
       RETURNED (e.g. Authorization). The edit UI shows these as "set"; re-entry replaces.
     example:
       - "Authorization"
+  missing_secrets:
+    type: array
+    items:
+      type: string
+    description: >
+      Names (never values) of the secrets this server needs that are not set
+      on this install, for example after an import. The Skills screen shows
+      "Needs a key" when the list is not empty.

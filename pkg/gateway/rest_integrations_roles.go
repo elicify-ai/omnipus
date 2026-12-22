@@ -340,6 +340,7 @@ func (a *restAPI) handleIntegrationProviderUpdate(w http.ResponseWriter, r *http
 	var body gen.IntegrationProviderUpdateRequest
 	// Credential changes always enforce the closed contract, even when the
 	// optional general inbound validator is disabled.
+	// ADR-013 Mechanism §8, condition 2: a credential change.
 	if !decodeAndValidate(w, r, "IntegrationProviderUpdateRequest", &body, true) {
 		return
 	}

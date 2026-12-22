@@ -108,7 +108,7 @@ func (sec *Config) RegisterSensitiveValues(values []string) {
 	sec.registeredSensitive = unique(sec.registeredSensitive)
 	// Invalidate the cache so the next SensitiveDataReplacer() call rebuilds.
 	sec.sensitiveCache = nil
-	logger.SetSensitiveValueReplacer(newSensitiveReplacer(sec.publishedSensitiveValues()))
+	publishSensitiveValues(sec.publishedSensitiveValues())
 }
 
 // EnsureSensitiveValues adds any of values not yet in the registered masking
@@ -140,7 +140,7 @@ func (sec *Config) EnsureSensitiveValues(values []string) {
 		return
 	}
 	sec.sensitiveCache = nil
-	logger.SetSensitiveValueReplacer(newSensitiveReplacer(sec.publishedSensitiveValues()))
+	publishSensitiveValues(sec.publishedSensitiveValues())
 }
 
 // sensitiveReplacementPairs builds the old/new pairs of a credential replacer,
@@ -183,6 +183,15 @@ func latin1EscapedSpelling(v string) (string, bool) {
 
 // newSensitiveReplacer returns the credential replacer for values, or nil when
 // no value qualifies.
+// publishSensitiveValues installs values as the process-wide credential set at
+// both of its consumers: the log replacer (logger.SetSensitiveValueReplacer)
+// and the notification-text masker's M1/M2 set (logger.SetSensitiveMaskValues,
+// notifications spec §15.1). One call site keeps the two sets identical.
+func publishSensitiveValues(values []string) {
+	logger.SetSensitiveValueReplacer(newSensitiveReplacer(values))
+	logger.SetSensitiveMaskValues(values)
+}
+
 func newSensitiveReplacer(values []string) *strings.Replacer {
 	pairs := sensitiveReplacementPairs(values)
 	if len(pairs) == 0 {

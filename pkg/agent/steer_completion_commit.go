@@ -327,6 +327,10 @@ func (al *AgentLoop) commitSteeredCompletion(
 	// that is W1/W3 scope (reported separately by the W2a history-failure
 	// round). Until that surface exists the failure stays a loud WARN plus
 	// the retained note+effect tuple, which boot reconciliation retries.
+	if res.landedStop || publishable {
+		// #1512: the stop window ends with this write.
+		al.endStopDiscardWindow(rec.SessionID)
+	}
 	if res.landedStop && res.landed != nil {
 		if histErr := al.recordLandedStopLedger(rec.SessionID, *res.landed); histErr != nil {
 			logger.WarnCF("agent", "steer: stop landing: landed-stop history not recorded (recoverable from the durable stop note and ledger intent)",

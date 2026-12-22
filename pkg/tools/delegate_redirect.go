@@ -7,6 +7,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -75,7 +76,7 @@ func (t *DelegateTool) executeRedirect(ctx context.Context, args map[string]any)
 		return ErrorResult(fmt.Sprintf(
 			"delegate: redirect: not_steerable: external command-line session %s runs on an external CLI "+
 				"(claude-code/codex/opencode) with no steerable live turn to replace; "+
-				"action=\"steer\" instructs one with a CLI run in flight, action=\"stop_all\" stops it, and "+
+				"action=\"steer\" instructs one with a CLI run in flight, and "+
 				"action=\"resume\" continues a stopped or finished one whose CLI conversation this gateway still "+
 				"retains, or runs one that never started its CLI for the first time (otherwise start a new delegation)",
 			sessionID,
@@ -101,6 +102,9 @@ func (t *DelegateTool) executeRedirect(ctx context.Context, args map[string]any)
 		}
 		revived, rerr := reviver.ReviveStoppedSessionAsRedirect(ctx, sessionID, by, text)
 		if rerr != nil {
+			if errors.Is(rerr, steer.ErrStaleGeneration) {
+				return redirectBusyFailure(sessionID, rerr)
+			}
 			return ErrorResult(fmt.Sprintf("delegate: redirect: resume stopped session %s: %v", sessionID, rerr)).WithError(rerr)
 		}
 		if !revived {
@@ -119,10 +123,24 @@ func (t *DelegateTool) executeRedirect(ctx context.Context, args map[string]any)
 		return ErrorResult(fmt.Sprintf("delegate: redirect: session %s cannot be redirected: no redirect capability configured", sessionID))
 	}
 	if rerr := redirecter.RedirectSteeredSession(ctx, sessionID, by, text); rerr != nil {
+		if errors.Is(rerr, steer.ErrStaleGeneration) {
+			return redirectBusyFailure(sessionID, rerr)
+		}
 		return ErrorResult(fmt.Sprintf("delegate: redirect: %v", rerr)).WithError(rerr)
 	}
 	return NewToolResult(fmt.Sprintf(
 		"Redirect accepted for session %s: its current turn is being stopped and replaced with the new instruction.",
 		sessionID,
 	))
+}
+
+// redirectBusyFailure is the plain sentence for a redirect that lost a race
+// with another turn of the same session (steer.ErrStaleGeneration: an
+// execution is already registered, or a newer generation won). The internal
+// wording never reaches the calling model (#2181 / #1214, FR-015); the log
+// keeps the cause, and errors.Is still finds it on the result's error.
+func redirectBusyFailure(sessionID string, cause error) *ToolResult {
+	return controlFailure("redirect", fmt.Sprintf(
+		"session %s is still finishing its previous turn, so the new instruction was not applied; wait a few seconds and send the redirect again",
+		sessionID), cause)
 }

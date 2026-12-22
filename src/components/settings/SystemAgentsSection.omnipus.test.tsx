@@ -20,7 +20,8 @@ vi.mock('@tanstack/react-router', async (original) => ({
 vi.mock('@/lib/api', async (original) => ({
   ...await original<typeof import('@/lib/api')>(),
   // The real route tree: _app.tsx beforeLoad + AppShell + Sidebar reads.
-  fetchAppState: vi.fn(), validateToken: vi.fn(async () => ({})),
+  // #1604 per-tab sign-in check: authenticatedBeforeLoad (src/routes/-authenticatedBeforeLoad.ts) reads .username off the validate answer — an empty {} answers nothing and throws IdentityCheckError.
+  fetchAppState: vi.fn(), validateToken: vi.fn(async () => ({ username: 'synthetic-owner' })),
   fetchNotifications: vi.fn(async () => ({ notifications: [], unread_count: 0 })),
   fetchTasks: vi.fn(async () => []), fetchAgents: vi.fn(), fetchAgent: vi.fn(),
   updateAgent: vi.fn(), fetchProviders: vi.fn(),

@@ -23,29 +23,69 @@ type l11263Latch struct {
 func newL11263Latch() *l11263Latch { return &l11263Latch{ch: make(chan struct{})} }
 func (l *l11263Latch) release()    { l.once.Do(func() { close(l.ch) }) }
 
-// #1221 removed the per-agent Never-Auto switch. Chief's 2026-10-18 Q1 A
-// replaces that stale brief option with the supported per-chat off switch.
-func TestL11263B_PerChatAutoOffTaskAndPlanDenied(t *testing.T) {
-	for _, route := range []string{"board", "plan"} {
-		t.Run(route, func(t *testing.T) {
-			gate := newL11263Latch()
-			worker := l11263Script(l11263Write(), l11263Claim())
-			worker.steps[0].wait = gate.ch // model-edge barrier, not a policy stub
-			h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
-			t.Cleanup(gate.release)
-			id := h.startRoute(t, route)
-			created, err := h.api.taskStore.Get(id)
-			require.NoError(t, err)
-			require.NotEmpty(t, created.SessionID)
-			require.True(t, h.api.agentLoop.SessionModes().Set(created.SessionID, false))
-			gate.release()
-			final := h.awaitTask(t, id)
-			h.requireRefusal(t, final.SessionID, worker)
-		})
-	}
+// RE-AIMED to B4 (a) + U1 (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L189/L453; Auto is a separate switch and never settles an ask-listed call,
+// HC#6): a person's Board Run now with Auto ON globally but the probe
+// ask-policy raises the approval in the run's own chat and it WAITS for the
+// person — the per-chat Auto off switch (the supported off switch, chief
+// 2026-10-18 Q1 A; #1221 removed the per-agent Never-Auto switch) only
+// removes auto-approve, it never becomes a refusal. The person's approve
+// lets the real write execute and the run settles.
+func TestL11263B_PerChatAutoOff_PersonRun_AsksOnce_InRunChat(t *testing.T) {
+	gate := newL11263Latch()
+	worker := l11263Script(l11263Write(), l11263Claim())
+	worker.steps[0].wait = gate.ch // model-edge barrier, not a policy stub
+	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	t.Cleanup(gate.release)
+	id := h.startRoute(t, "board")
+	created, err := h.api.taskStore.Get(id)
+	require.NoError(t, err)
+	require.NotEmpty(t, created.SessionID)
+	require.True(t, h.api.agentLoop.SessionModes().Set(created.SessionID, false))
+	gate.release()
+	entry := h.awaitPersonApproval(t, created.SessionID)
+	h.awaitApprovalWaits(t, entry)
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	h.requireOneApprovalEntryTotal(t)
 }
 
-func TestL11263B_TaskNestedHelpersNeverPrompt(t *testing.T) {
+// The plan half of the old PerChatAutoOffTaskAndPlanDenied: an agent-started
+// plan (c) stays refused even with Auto ON and the chat's Auto off — the ask
+// is never settleable, so it is refused naming the call (CA 10:42Z option B).
+func TestL11263B_PerChatAutoOffPlanRunNeverPrompts(t *testing.T) {
+	gate := newL11263Latch()
+	worker := l11263Script(l11263Write(), l11263Claim())
+	worker.steps[0].wait = gate.ch // model-edge barrier, not a policy stub
+	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	t.Cleanup(gate.release)
+	id := h.startRoute(t, "plan")
+	created, err := h.api.taskStore.Get(id)
+	require.NoError(t, err)
+	require.NotEmpty(t, created.SessionID)
+	require.True(t, h.api.agentLoop.SessionModes().Set(created.SessionID, false))
+	gate.release()
+	final := h.awaitTask(t, id)
+	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
+}
+
+// RE-AIMED to B4 (a) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L27 (a)/L180/L189): the ROOT is a person's Board Run now, so the delegated
+// leaf's ask-policy write_file call asks in the run's OWN chat — one
+// approval, answerable there (the H-3a rule), never a refusal; the person's
+// approve lets the real write execute and the chain settles. The
+// chain-topology asserts (real delegate receipts, parent chain, task origin,
+// helper settling) are unchanged.
+func TestL11263B_TaskNestedHelpers_PersonRoot_AsksOnce_InRunChat(t *testing.T) {
 	gate := newL11263Latch()
 	root := l11263Script(l11263Delegate(l11263Middle), l11263Claim())
 	root.steps[1].wait = gate.ch
@@ -55,10 +95,33 @@ func TestL11263B_TaskNestedHelpersNeverPrompt(t *testing.T) {
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{
 		l11263Agent: root, l11263Middle: middle, l11263Leaf: leaf,
 	})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	t.Cleanup(gate.release)
 	created := h.createTask(t, "")
 	h.startBoard(t, created)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	entry := h.awaitOneAskApproval(t)
+	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),
+		"the delegated probe must not execute before the person answers")
+	h.requireApprovalFrameTargets(t, entry, runSession,
+		"B4 (a): the leaf's ask is answerable in the person-started run's own chat (the H-3a rule)")
+	h.answerApproval(t, entry, ApprovalActionApprove)
 	h.awaitObservedWithoutPrompt(t, leaf)
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md, row 8): after the
+	// approve the real write must have LANDED — the file present with the
+	// exact fixture bytes, not merely some tool result observed (a denial
+	// result would leave the file absent).
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+		return err == nil && string(data) == l11263Content
+	}, 10*time.Second, 10*time.Millisecond,
+		"after the person's approve the leaf's write_file must really land the exact fixture bytes — a denial result would leave the file absent or wrong")
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data), "the landed write carries the exact fixture bytes")
 	rootTask, err := h.api.taskStore.Get(created.Id)
 	require.NoError(t, err)
 	h.requireTaskOrigin(t, rootTask.SessionID)
@@ -66,12 +129,12 @@ func TestL11263B_TaskNestedHelpersNeverPrompt(t *testing.T) {
 	leafID := l11263DelegateSession(t, middle, l11263Leaf)
 	h.requireParent(t, middleID, rootTask.SessionID)
 	h.requireParent(t, leafID, middleID)
-	h.requireRefusal(t, leafID, leaf)
 	h.awaitHelperTerminal(t, leafID)
 	gate.release()
-	h.awaitTask(t, created.Id)
+	final := h.awaitTaskAnswered(t, created.Id)
+	require.Equal(t, runSession, final.SessionID, "the run that asked is the run that finishes")
 	h.awaitHelperTerminal(t, middleID)
-	h.requireNoApprovals(t)
+	h.requireOneApprovalEntryTotal(t)
 }
 
 func TestL11263B_PlanHelperNeverPrompts(t *testing.T) {
@@ -88,7 +151,8 @@ func TestL11263B_PlanHelperNeverPrompts(t *testing.T) {
 	h.requireTaskOrigin(t, rootTask.SessionID)
 	leafID := l11263DelegateSession(t, root, l11263Leaf)
 	h.requireParent(t, leafID, rootTask.SessionID)
-	h.requireRefusal(t, leafID, leaf)
+	h.requireRefusal(t, leafID, leaf, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
 	h.awaitHelperTerminal(t, leafID)
 	gate.release()
 	h.awaitTask(t, created.Id)

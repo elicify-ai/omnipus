@@ -96,9 +96,9 @@ If Team is already visible and refreshing the workspace fails, the editor stays 
 
 The Team view's other-workspace labels, deletion preview and **Not in any workspace** badge use the loaded active-workspace list, not a complete inventory of archived memberships. An agent can have that badge even when an archived workspace still lists it. A successful **Delete everywhere** also removes its references from archived workspaces, so inspect archived teams before confirming an irreversible deletion.
 
-1. To work on trust lines, switch the Team panel to **Graph**. Each agent on the team appears as a node in a picture.
+1. To work on trust lines, switch the Team panel to **Graph**. Each agent on the team appears as a node in a picture. The picture opens at 80% zoom or more, so names stay readable. The agents you chat with and the Verifier sit on top, workers below, in rows that fit the panel's width. Whatever does not fit is reached by dragging the background; the zoom control stays in the corner, and its **Fit** shows the whole team at once, smaller if needed.
 2. To grow the team from the picture, use **Add agent** in the Graph toolbar: pick one of your agents (it joins as a new node and saves with the picture), or choose **Create with Omnipus instead**. Membership and trust lines save on their own; the indicator in the Graph toolbar shows when they have saved, and a member that is not saved yet is named in a notice until it is. If refreshing the picture fails, it stays on screen with **Could not refresh the graph — it may be out of date.** and **Retry**.
-   If you added an agent in another tab or window, return to this tab or expand the workspace in the sidebar. The agent list and this workspace's membership refresh without a page reload. The message box has no agent picker beside it: your chat's agent is chosen in the sidebar. Typing `@` at the very start of the message opens a menu to address another agent; it does not switch your chat's agent. If loading workspaces fails, the workspace view is replaced by **Failed to load workspace. Check your connection and try again.** When the connection comes back, that list loads again on its own and the workspace view returns. Select **Retry** if it does not.
+   If you added an agent in another tab or window, return to this tab or expand the workspace in the sidebar. The agent list and this workspace's membership refresh without a page reload. The message box has no agent picker beside it: your chat's agent is chosen in the sidebar. Typing `@` at the very start of the message opens a menu to address another agent; it does not switch your chat's agent. If the workspace list cannot be loaded at all, the workspace view is replaced by **Failed to load workspace. Check your connection and try again.** When the connection comes back, that list loads again on its own and the workspace view returns. Select **Retry** if it does not. If the list had already loaded and only a later refresh fails (for example while the gateway restarts), the workspace view stays as it is, with your conversation and message box in place, and the list refreshes again when the connection returns.
 3. To trust one agent to delegate to another, drag from the small gold dot on the first agent's node onto the second node. A line appears between them. That line is the trust.
 4. Click the line to tune it with the settings in the table below.
 5. To take trust away, delete the line. Removing an agent from the team removes every line touching it.
@@ -153,6 +153,17 @@ Omnipus can change a workspace's name, description, team and delegation lines wi
 - The result carries the workspace's new `revision`, so the next change does not need another read. A change that would alter nothing writes nothing and keeps the revision.
 - Every workspace result has the same fields, with lists that are empty rather than missing.
 
+## Notifications for this workspace
+
+A workspace's **Settings** tab has a section **Notifications for this workspace**. It lists the **Tasks & plans** and **Needs you** kinds of [notification](notifications.md), each with its two switches, **Notify me** and **Also pop up**. Each switch has three choices:
+
+- **Use global** — follow **Profile → Notifications** (the normal case).
+- **On** or **Off** — for events in this workspace only, whatever the global setting says.
+
+Each switch is set on its own, so a workspace can, for example, turn off only the pop-up for failed tasks. **System-wide** kinds are not listed here: they are not about one workspace and are set only in **Profile → Notifications**. The kinds are grouped under **Needs you** and **Tasks & plans**, as in **Profile → Notifications**. The **Needs you** kinds are shown locked, with a lock and **On** chosen, because they are always on.
+
+Changes save on their own, with the same messages as Profile → Notifications: "Saving…" and "Saved" at the top of the section, and, right below the kind you changed, "Not saved." with a **Retry** button or "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the section shows "Your saved notification settings could not be read. Defaults are in effect." with **Retry**, and the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered. A refused change shows its reason below that kind, as listed under [Choose what notifies you](notifications.md#choose-what-notifies-you), and the switch goes back to its saved choice. The workspace choices are saved through the same `PATCH /api/v1/notification-preferences` as Profile → Notifications, under `workspaces`, with the same `400` and `409` answers; choosing **Use global** sends `inherit`, which removes that one override.
+
 ## Limits and things to watch
 
 - **No line, no delegation.** Adding an agent to the team does not trust them for handoffs. Draw the line.
@@ -164,6 +175,7 @@ Omnipus can change a workspace's name, description, team and delegation lines wi
 
 ## Related pages
 
+- [notifications](notifications.md) — the notification centre, pop-ups and what notifies you.
 - [tasks](tasks.md) — the Tasks panel in depth: board, list, and graph views.
 - [plans](plans.md) — what a plan is, and how the graph view shows one.
 - [calendar](calendar.md) — scheduled and repeating work inside a workspace.

@@ -45,9 +45,10 @@ func TestTrain3Fix1_TaskRefusalAuditNamesTheActingSession(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	created := h.createTask(t, "")
-	h.startBoard(t, created)
+	h.startScheduled(t, created) // CA-ordered start change (CA 07:12Z), assertions unchanged
 	final := h.awaitTask(t, created.Id)
-	h.requireRefusal(t, final.SessionID, worker)
+	h.requireRefusal(t, final.SessionID, worker,
+		`Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "write_file", command "{\"content\":\"1263-B: real file tool executed\\n\",\"path\":\"approval-probe.txt\"}". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`) // CA-ordered expected-text change (CA 07:40Z)
 	require.Equal(t, []string{final.SessionID}, l1AskDeniedSessionIDs(t, h, "write_file"),
 		"the audit row names the task run's own session, not the agent:<agent>:task:<task> scope")
 }
@@ -60,10 +61,11 @@ func TestTrain3Fix1_TaskHelperRefusalAuditNamesTheHelperSession(t *testing.T) {
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: root, l11263Leaf: leaf})
 	t.Cleanup(gate.release)
 	created := h.createTask(t, "")
-	h.startBoard(t, created)
+	h.startScheduled(t, created) // CA-ordered start change (CA 07:12Z), assertions unchanged
 	h.awaitObservedWithoutPrompt(t, leaf)
 	leafID := l11263DelegateSession(t, root, l11263Leaf)
-	h.requireRefusal(t, leafID, leaf)
+	h.requireRefusal(t, leafID, leaf,
+		`Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "write_file", command "{\"content\":\"1263-B: real file tool executed\\n\",\"path\":\"approval-probe.txt\"}". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`) // CA-ordered expected-text change (CA 07:40Z)
 	h.awaitHelperTerminal(t, leafID)
 	gate.release()
 	h.awaitTask(t, created.Id)

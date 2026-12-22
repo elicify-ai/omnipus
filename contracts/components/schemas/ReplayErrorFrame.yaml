@@ -55,7 +55,6 @@ properties:
   message:
     type: string
     minLength: 1
-    maxLength: 4096
     description: >
       Human-readable error description (the same text previously written
       to TranscriptEntry.Content). Kept verbatim for backward compat with
@@ -63,5 +62,13 @@ properties:
   agent_id:
     type: string
     description: Agent that was active when the error fired.
+  seq:
+    type: integer
+    format: int64
+    minimum: 1
+    description: >-
+      Hub-assigned per-session sequence number. Present on live publication and
+      its incremental catch-up copies; absent on unsequenced transcript/snapshot
+      projections. Only frames carrying seq advance the session cursor.
   payload:
     $ref: ./ReplayErrorPayload.yaml

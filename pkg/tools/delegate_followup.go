@@ -234,8 +234,15 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	// Mutate's no-op persist is only harmless when the record is NOT
 	// terminal.
 	// ADR-093 D4: a terminal record, stopped or not, takes this same revive.
-	if rec.Terminal() || rec.State == session.LifecycleStopped {
-		return t.steerReviveStopped(ctx, sessionID, by, text, rec.Terminal())
+	// #2181 / #1214: a landed stop that belongs to a redirect still in
+	// progress is NOT revived here — the redirect revives it with its own
+	// replacement; this steer joins the existing steering queue below and
+	// the redirected turn reads it (no second revival, nothing lost).
+	if rec.Terminal() || (rec.State == session.LifecycleStopped && !t.redirectPending(sessionID)) {
+		if res, liveAgain := t.steerReviveStopped(ctx, sessionID, by, text, rec.Terminal()); !liveAgain {
+			return res
+		}
+		return t.retrySteerOnLiveSession(ctx, args, sessionID)
 	}
 
 	// A current-generation fence that has NOT yet landed (state still
@@ -246,7 +253,18 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	// queue, never revive; the caller retries once the stop has landed.
 	// (A fence for an EARLIER generation is inert history — Stopped() is
 	// false for it — and takes the ordinary queueing path below.)
-	if rec.Stop != nil && rec.Stop.Generation == rec.Generation {
+	//
+	// #2181 FR-014 (US-6 AS-1, CA ruling 17 Dec 2026, hands-on H-5): the
+	// one exception is a fence stamped by a redirect still in progress. The
+	// redirect revives the session with its own replacement once the stop
+	// lands, so a steer accepted now is queued for that redirected turn
+	// below (behindRedirect) — never refused, never a second revival. A Stop
+	// supersedes only steers accepted BEFORE it (supersedePendingSteers,
+	// F1); the dying turn's post-turn drain refuses a stopped generation
+	// (steer_turn_drain.go::steeredDrainRecord), and a steer the dying turn
+	// still consumes at a tool boundary is first written durably into the
+	// conversation the redirected turn continues (D4).
+	if rec.Stop != nil && rec.Stop.Generation == rec.Generation && !t.redirectPending(sessionID) {
 		return ErrorResult(fmt.Sprintf("delegate: steer: session %s is stopping (a stop is in flight for its current generation); retry the steer once it has stopped", sessionID))
 	}
 
@@ -294,6 +312,7 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	// with nobody running it — refused visibly, the caller retries once the
 	// stop has landed.
 	stoppedInRace := false
+	behindRedirect := false
 	if merr := t.lifecycle.Mutate(sessionID, func(cur *session.LifecycleRecord) error {
 		if cur == nil {
 			return session.ErrLifecycleNotFound
@@ -308,11 +327,27 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 			return &followupRefusalError{fmt.Sprintf("session %s is terminal (%s) and cannot be steered", sessionID, cur.State)}
 		}
 		if cur.State == session.LifecycleStopped {
+			if t.redirectPending(sessionID) {
+				// #1214: a redirect is reviving this session; queue the
+				// steer for the redirected turn (see the branch above).
+				joinSteeringProvenance(ctx, cur)
+				behindRedirect = true
+				rec = cur
+				return nil
+			}
 			stoppedInRace = true
 			rec = cur
 			return nil
 		}
 		if cur.Stop != nil && cur.Stop.Generation == cur.Generation {
+			if t.redirectPending(sessionID) {
+				// #2181 FR-014: the in-flight fence is a redirect's; queue
+				// the steer for the redirected turn (see the branch above).
+				joinSteeringProvenance(ctx, cur)
+				behindRedirect = true
+				rec = cur
+				return nil
+			}
 			return &followupRefusalError{fmt.Sprintf("session %s is stopping (a stop is in flight for its current generation); retry the steer once it has stopped", sessionID)}
 		}
 		// FR-041 / S-110: this steer changes the session's instructions, so
@@ -330,7 +365,10 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 	}
 
 	if stoppedInRace {
-		return t.steerReviveStopped(ctx, sessionID, by, text, false)
+		if res, liveAgain := t.steerReviveStopped(ctx, sessionID, by, text, false); !liveAgain {
+			return res
+		}
+		return t.retrySteerOnLiveSession(ctx, args, sessionID)
 	}
 
 	if cerr := t.checkSteerCaps(sessionID, text); cerr != nil {
@@ -363,6 +401,12 @@ func (t *DelegateTool) executeSteer(ctx context.Context, args map[string]any) *T
 		return NewToolResult(fmt.Sprintf(
 			"queued; the child is finishing and will see it next (correlation_id=%s, session_id=%s).",
 			resolvedCorrelationID, sessionID,
+		))
+	}
+	if behindRedirect {
+		return NewToolResult(fmt.Sprintf(
+			"Steering message queued for session %s (correlation_id=%s); a redirect is restarting it, and the redirected turn will receive this message.",
+			sessionID, resolvedCorrelationID,
 		))
 	}
 	return NewToolResult(fmt.Sprintf(
@@ -414,29 +458,65 @@ func (t *DelegateTool) steerExternalCLI(ctx context.Context, args map[string]any
 // that was already terminal (the message starts its next round); the
 // stoppedInRace shape is always a stopped resume. Behaviour and result
 // texts are exactly the two branches' own.
-func (t *DelegateTool) steerReviveStopped(ctx context.Context, sessionID string, by steer.Principal, text string, nextRound bool) *ToolResult {
+//
+// liveAgain (#2181 / #1214) is true when ReviveStoppedSession declined with
+// (false, nil): the session is live again (another revive — typically a
+// redirect's — won the race), so nothing was revived or stored and the
+// caller queues the steer on the live session instead of reporting a
+// failure; the result is nil then.
+func (t *DelegateTool) steerReviveStopped(ctx context.Context, sessionID string, by steer.Principal, text string, nextRound bool) (res *ToolResult, liveAgain bool) {
 	if cerr := t.checkSteerCaps(sessionID, text); cerr != nil {
-		return ErrorResult(fmt.Sprintf("delegate: steer: %v", cerr)).WithError(cerr)
+		return ErrorResult(fmt.Sprintf("delegate: steer: %v", cerr)).WithError(cerr), false
 	}
 	reviver, ok := t.steering.(steerReviver)
 	if !ok {
-		return ErrorResult(fmt.Sprintf("delegate: steer: session %s is stopped and cannot be revived: no reviver configured", sessionID))
+		return ErrorResult(fmt.Sprintf("delegate: steer: session %s is stopped and cannot be revived: no reviver configured", sessionID)), false
 	}
 	revived, rerr := reviver.ReviveStoppedSession(ctx, sessionID, by, text)
 	if rerr != nil {
-		return reviveFailure("steer", sessionID, rerr)
+		return reviveFailure("steer", sessionID, rerr), false
 	}
 	if !revived {
-		return ErrorResult(fmt.Sprintf("delegate: steer: session %s could not be revived", sessionID))
+		return nil, true
 	}
 	if nextRound {
 		return NewToolResult(fmt.Sprintf(
 			"Session %s had finished; the steering message started its next round.", sessionID,
-		))
+		)), false
 	}
 	return NewToolResult(fmt.Sprintf(
 		"Session %s was stopped; the steering message resumed it on the same conversation.", sessionID,
-	))
+	)), false
+}
+
+// steerLiveRetryKey marks a steer that is being re-run once because its
+// revive found the session live again (retrySteerOnLiveSession).
+type steerLiveRetryKey struct{}
+
+// retrySteerOnLiveSession re-runs executeSteer once after a revive declined
+// because the session is live again, so the steer takes the ordinary
+// queueing path on the live session (delivered once, #2181 / #1214). A
+// second decline on the retry is reported as before, never looped.
+func (t *DelegateTool) retrySteerOnLiveSession(ctx context.Context, args map[string]any, sessionID string) *ToolResult {
+	if ctx.Value(steerLiveRetryKey{}) != nil {
+		return ErrorResult(fmt.Sprintf("delegate: steer: session %s could not be revived", sessionID))
+	}
+	return t.executeSteer(context.WithValue(ctx, steerLiveRetryKey{}, true), args)
+}
+
+// steerRedirectPendingChecker is satisfied by the production steering sink
+// through its embedded *agent.AgentLoop (pkg/agent/steer_redirect.go::
+// RedirectPending). Optional, like steerReviver: a sink without it never
+// reports a pending redirect.
+type steerRedirectPendingChecker interface {
+	RedirectPending(sessionID string) bool
+}
+
+// redirectPending reports whether a redirect of sessionID is between its
+// Stop and the dispatch of its replacement turn (#2181 / #1214).
+func (t *DelegateTool) redirectPending(sessionID string) bool {
+	checker, ok := t.steering.(steerRedirectPendingChecker)
+	return ok && checker.RedirectPending(sessionID)
 }
 
 // steerReviver is satisfied by the production delegate steering sink through

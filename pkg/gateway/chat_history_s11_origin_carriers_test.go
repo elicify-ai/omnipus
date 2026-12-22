@@ -45,13 +45,13 @@ func s11OriginExtendedClasses(t *testing.T) {
 			prepared, err := request.Read(context.Background(), store)
 			require.NoError(t, err)
 			require.Equal(t, 1, prepared.Response.PageInfo.SourceGroupCount)
-			s11AssertOriginCarriers(t, prepared, map[string]generated.HistoryEntryOrigin{source.ID: s11ExpectedOrigin(pagingPositionOracle(sid, address), source.ID, turn)}, []string{"tool_call_start", "tool_call_result", "media"})
+			s11AssertOriginCarriers(t, prepared, map[string]p6OriginExpectation{source.ID: s11ExpectedOrigin(pagingPositionOracle(sid, address), source.ID, turn, source.Timestamp)}, []string{"tool_call_start", "tool_call_result", "media"})
 		})
 		t.Run(fmt.Sprintf("question/known=%t", known), func(t *testing.T) {
 			store, sid, home := pagingProjectionFixture(t)
 			terminal := terminalAskFixture()
 			terminal.TranscriptSessionID = sid
-			want := make(map[string]generated.HistoryEntryOrigin)
+			want := make(map[string]p6OriginExpectation)
 			for i, source := range askReplayEntries(t, terminal) {
 				source.ID, source.AgentID, source.ViewMembership = fmt.Sprintf("s11-ask-%d", i), "mia", session.ViewMembershipChat
 				source.Timestamp = time.Date(2026, 10, 28, 12, 0, i, 0, time.UTC)
@@ -61,7 +61,7 @@ func s11OriginExtendedClasses(t *testing.T) {
 				}
 				address, err := store.AppendTranscriptAddressed(sid, source)
 				require.NoError(t, err)
-				want[source.ID] = s11ExpectedOrigin(pagingPositionOracle(sid, address), source.ID, source.TurnID)
+				want[source.ID] = s11ExpectedOrigin(pagingPositionOracle(sid, address), source.ID, source.TurnID, source.Timestamp)
 			}
 			request, err := newHistoryPageRequest(sid, session.ChatHistoryPageOptions{Limit: 20, MinRows: 1}, historyPageProjectionDeps{ToolStore: newToolResultStore(home), TerminalAsk: terminal})
 			require.NoError(t, err)
@@ -73,15 +73,15 @@ func s11OriginExtendedClasses(t *testing.T) {
 	}
 }
 
-func s11ExpectedOrigin(position, id, turn string) generated.HistoryEntryOrigin {
+func s11ExpectedOrigin(position, id, turn string, at time.Time) p6OriginExpectation {
 	origin := generated.HistoryEntryOrigin{Position: position, EntryId: &id}
 	if turn != "" {
 		origin.TurnId = &turn
 	}
-	return origin
+	return p6OriginExpectation{HistoryEntryOrigin: origin, writtenAt: at}
 }
 
-func s11AssertOriginCarriers(t *testing.T, prepared preparedHistoryPage, want map[string]generated.HistoryEntryOrigin, required []string) {
+func s11AssertOriginCarriers(t *testing.T, prepared preparedHistoryPage, want map[string]p6OriginExpectation, required []string) {
 	t.Helper()
 	seen := make(map[string]int)
 	for _, raw := range prepared.ReplayFrames {
@@ -99,7 +99,7 @@ func s11AssertOriginCarriers(t *testing.T, prepared preparedHistoryPage, want ma
 		require.NotNil(t, actual.EntryId)
 		expected, ok := want[*actual.EntryId]
 		require.True(t, ok, "every emitted origin belongs to its own canonical source")
-		assert.Equal(t, expected, actual, "S11d persisted source turn/position on %s, never the neighbouring source's turn", kind)
+		p6AssertOrigin(t, expected, &actual) // S11d identity/turn + C2's own source timestamp, exact full shape.
 		if expected.TurnId == nil {
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(frame["history_origin"], &fields))

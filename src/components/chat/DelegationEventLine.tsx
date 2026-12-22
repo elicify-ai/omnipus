@@ -6,6 +6,7 @@
  */
 import { Children, Fragment, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, Prohibit, Warning } from '@phosphor-icons/react'
+import { ChatColumn } from './ChatColumn'
 import { useNavigate } from '@tanstack/react-router'
 import { useMessage } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
@@ -44,7 +45,9 @@ export function DelegationEventLine({ event }: { event: DelegationEvent }) {
       className="flex min-w-0 items-center gap-[var(--space-1)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
     >
       <LineMark kind={event.kind} />
-      <span className="min-w-0 truncate">{text}</span>
+      {/* Hands-on round 2 (VA-01): a long line (a refusal reason at 375 px)
+          wraps instead of being cut behind an ellipsis. */}
+      <span className="min-w-0 wrap-break-word">{text}</span>
       {showOpen && (
         <Button
           type="button"
@@ -71,6 +74,21 @@ export function DelegationEventLineList({ events }: { events: readonly Delegatio
         <DelegationEventLine key={event.id} event={event} />
       ))}
     </>
+  )
+}
+
+/**
+ * #2059 F07: helper lines that stand on their own between messages (after a
+ * row, or at the end of the thread) sit in the composer's centred column,
+ * like every other chat notice. Lines slotted INSIDE a reply, under the
+ * tool call they belong to, stay in the reply (DelegationEventLineList).
+ */
+export function DelegationEventLineColumn({ events }: { events: readonly DelegationEvent[] }) {
+  if (events.length === 0) return null
+  return (
+    <ChatColumn inset={false}>
+      <DelegationEventLineList events={events} />
+    </ChatColumn>
   )
 }
 
@@ -221,5 +239,6 @@ export function DelegationLiveTail({
   trailing: readonly DelegationEvent[]
   claimed: ReadonlySet<string>
 }) {
-  return <DelegationEventLineList events={appendUnclaimedCalls(trailing, byCall, claimed)} />
+  // After the live bubble, not inside it: a notice in the composer's column (#2059).
+  return <DelegationEventLineColumn events={appendUnclaimedCalls(trailing, byCall, claimed)} />
 }

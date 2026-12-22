@@ -38,7 +38,8 @@ func TestL11263B_UnresolvedAncestryNeverPrompts(t *testing.T) {
 			h.awaitObservedWithoutPrompt(t, probe)
 			h.awaitTurnSettled(t, final.SessionID)
 			h.requireNoApprovals(t)
-			h.requireRefusal(t, final.SessionID, probe)
+			h.requireRefusal(t, final.SessionID, probe, l11263UnattendedRefusalMessage("write_file",
+				map[string]any{"path": l11263File, "content": l11263Content}))
 		})
 	}
 }

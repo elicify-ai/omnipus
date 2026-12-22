@@ -568,8 +568,8 @@ func (t *DelegateTool) Description() string {
 		"and whether it is running or queued (with its place in line). You get a message when the " +
 		"child finishes, asks a question, or hits a problem. Rely on these messages instead of polling: " +
 		"do other useful work, or end your turn stating what you are waiting for. Use status for a " +
-		"specific current-state check, redirect to change its instruction, or stop_all to stop it and " +
-		"its helpers. Consecutive status/peek/inbox reads of the same child without new information " +
+		"specific current-state check, redirect to change its instruction, or stop_all to stop it and every helper under it. " +
+		"Consecutive status/peek/inbox reads of the same child without new information " +
 		"trigger warnings and can stop your turn, even when you alternate actions. " +
 		"A run has two modes. Without a goal (the default) the helper is done when it returns a non-empty " +
 		"final answer and none of its own helpers are still running; an empty answer is a failure. With a " +
@@ -614,7 +614,7 @@ func (t *DelegateTool) Description() string {
 		"it for the first time. Resume never creates a new session. " +
 		"action=\"redirect\" replaces the child's current turn with the new instruction — text is " +
 		"required (refused as not_steerable for an external CLI child: it has no steerable turn to " +
-		"replace; use steer to instruct one with a CLI run in flight, stop_all to stop it, or resume under the " +
+		"replace; use steer to instruct one with a CLI run in flight, stop_all to stop it and every helper under it, or resume under the " +
 		"conditions above; otherwise start a new delegation). " +
 		"action=\"peek\" reads a child's latest checkpoint/progress without side effects. " +
 		"action=\"result\" returns a finished child's final result again — use it when the hand-back " +
