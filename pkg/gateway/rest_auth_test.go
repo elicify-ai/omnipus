@@ -1519,20 +1519,22 @@ func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 		"#2229: sign-in must not append a bearer-token row to config.json")
 }
 
-// TestHandleLogin_RepeatedSignIn_PlantedOldRowStaysAndWorks verifies the
-// #2229 guarantee that repeated sign-ins leave an existing token row alone:
-// the planted old row from a pre-#2229 install is neither removed nor
-// rewritten, and it still verifies after both sign-ins (CA-RULING-1556 R2:
-// "exactly this row still there and works").
+// TestHandleLogin_FirstSignInRemovesPlantedOldRow_2229F2 verifies the #2229
+// follow-up removal: the first browser login after the update removes the
+// user's old tokens rows. The planted old row from a pre-change install is
+// gone from the config after the first sign-in and no longer verifies; a
+// second sign-in still succeeds and leaves the (already empty) set empty —
+// every login performs the removal, so only the first has an effect.
 // BDD: Given a user "rotateuser" whose tokens[] set holds one PLANTED old row,
-// When POST /api/v1/auth/login is called twice,
-// Then neither answer carries a token field,
-// And the disk token set still holds EXACTLY the planted row (same hash set),
-// And the planted token still verifies against the stored set.
-// CA-RULING-1556 R2 group A (was TestHandleLogin_AppendsTokenSet_AfterRepeatedLogin,
-// which asserted login APPENDS rows — the exact behaviour #2229 removes;
-// renamed because the old name is no longer true).
-func TestHandleLogin_RepeatedSignIn_PlantedOldRowStaysAndWorks(t *testing.T) {
+// When POST /api/v1/auth/login is called with the correct password,
+// Then the disk token set holds no rows after the first sign-in,
+// And the planted token no longer verifies,
+// And a second sign-in succeeds and leaves the set empty.
+// (Turns TestHandleLogin_RepeatedSignIn_PlantedOldRowStaysAndWorks, which
+// asserted the row stays and keeps working — the behaviour this change
+// removes. Wrong-password behaviour is GUARD row 2 in
+// rest_login_removal_2229_test.go.)
+func TestHandleLogin_FirstSignInRemovesPlantedOldRow_2229F2(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "rotateuser", "rotate-pass-123")
 
 	plantedRaw := plantTokenRow2229R2(t, tmpDir, "rotateuser")
@@ -1555,19 +1557,23 @@ func TestHandleLogin_RepeatedSignIn_PlantedOldRowStaysAndWorks(t *testing.T) {
 	}
 
 	doLogin()
+
+	// THE ORACLE: the planted row is removed at the FIRST sign-in — the set
+	// holds no rows any more, and the planted raw no longer verifies.
+	afterFirst := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
+	require.Empty(t, afterFirst,
+		"issue #2229: the first browser login must remove the user's old tokens rows — "+
+			"rows still on disk after the first sign-in: %v", afterFirst)
+	require.False(t, verifyRawInSet2229R2(t, tmpDir, "rotateuser", plantedRaw),
+		"issue #2229: the planted old token must no longer verify once its row is removed")
+
+	// Every login performs the removal, so only the first has an effect: the
+	// second sign-in succeeds and leaves the already-empty set empty.
 	doLogin()
-
-	// The set must be untouched: exactly the planted row, byte-identical hash
-	// set — compared as a whole set, so an append, a removal or a rewrite all
-	// fail here.
-	after := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
-	assert.Equal(t, before, after,
-		"#2229: repeated sign-ins must leave the existing token row untouched")
-
-	// The planted old row must still WORK — it still verifies after both
-	// sign-ins (CA-RULING-1556: "an old token still works").
-	assert.True(t, verifyRawInSet2229R2(t, tmpDir, "rotateuser", plantedRaw),
-		"the planted old token must still verify after repeated sign-ins")
+	afterSecond := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
+	require.Empty(t, afterSecond,
+		"issue #2229: the second sign-in must succeed and leave the set empty — "+
+			"rows on disk after the second sign-in: %v", afterSecond)
 }
 
 // --- apiRateLimiter tests ---
