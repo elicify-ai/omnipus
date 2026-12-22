@@ -1231,6 +1231,7 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	assert.Equal(t, "complete", creH47Map["persistence_status"], "registered holder create: the completed save's exact persistence status")
 	cstH47, err := s4.ReadState(creH47ID)
 	require.NoError(t, err)
+	assert.Equal(t, "m1", cstH47.Agent.Model.Primary, "fixture: the created record carries the pinned model")
 	assert.Equal(t, "prov-46a", cstH47.Agent.Model.Provider, "fixture: the R-05 pin attached")
 	require.Len(t, cstH47.Agent.FallbackModels, 2, "fixture: both accepted provider-class rows attached")
 	assert.Equal(t, "prov-46d", cstH47.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
@@ -1242,6 +1243,7 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH47.Agent.SkillGrants),
 		"fixture: the grant bound at persist with the installed generation (R-12 associated)")
 	require.Len(t, cstH47.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding attached")
+	assert.Equal(t, "srv-46", cstH47.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
 	// The associated program (round 6, checker place 3): the registered
 	// create/update pair had no native program attachment, so the registered
 	// model-change update judged a record carrying no program reference — a
@@ -1260,12 +1262,38 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		"fixture: the program is attached through the real permissions write (R-11 associated)")
 	created47 := t8Read(t, d4, map[string]any{"id": creH47ID, "fields": []any{"all"}})
 	d4Absent(t, "registered created holder worker", created47)
+	assert.Equal(t, "m1", created47["model"], "created read: the submitted model slug at its exact path")
 	assert.Equal(t, "prov-46a", created47["provider"], "R-05 control: the provider id is returned, its row key is not")
+	crd47fbs, ok := created47["fallback_models"].([]any)
+	require.True(t, ok, "created read: fallback_models present")
+	assert.Equal(t, []any{
+		map[string]any{"provider": "prov-46b", "model": "m9"},
+		map[string]any{"provider": "prov-46d", "model": "m9"},
+	}, crd47fbs, "R-06/R-08 controls: both attached provider-class rows returned as stored, their credential plants absent (scan above)")
 	assert.Equal(t, []any{"alpha-skill"}, created47["skills"], "R-12 context: the skill name at its exact path")
+	// The exact grant-bearing returned context (round 6, checker place 4):
+	// the created record's own read returns the bound generation — the
+	// must-appear control the create receipt itself does not carry — so the
+	// grant holder is proven on THIS result, not on a later get of another
+	// record.
+	sg47c, hasSg47c := created47["skill_grants"]
+	if !hasSg47c {
+		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001 / D-4 R-12 (the registered created record's exact generation control cannot be checked without the field)")
+	}
+	assert.Equal(t, map[string]any{"alpha-skill": "gen-PLANT-04"}, sg47c,
+		"R-12 control (registered): the bound generation returned on the created record's read, the skill body plant absent (scan above)")
 	assert.Equal(t, []any{"prog-46"}, created47["programs"],
 		"R-11 control (registered): the program id is returned on THIS created record's read, its git login and token are not (scan above)")
+	assert.Equal(t, []any{map[string]any{"id": "srv-46", "tools": []any{"srv46-tool"}}}, created47["connectors"],
+		"R-09/R-10 controls (registered): the exact binding object (server id and tool names), the env and header plants absent (scan above)")
 	assert.Equal(t, "r47 worker soul", created47["soul"],
 		"R-15 control on a NATIVE target: the free-text class is returned as stored")
+	assert.Equal(t, map[string]any{}, created47["stored_overrides"], "created read: no policies were set, the empty map")
+	crSub47, isMap47 := created47["subagents"].(map[string]any)
+	require.True(t, isMap47, "created read: subagents present (CA pin: always present)")
+	assert.Equal(t, []any{}, crSub47["allow_agents"], "created read: allow_agents [] when none (CA pin)")
+	assert.NotContains(t, crSub47, "model", "created read: subagents.model ABSENT when not set (CA pin — no tool argument attached one)")
+	assert.NotContains(t, created47, "executor", "created read: no executor view without an executor block (native worker)")
 
 	// Registered key-ref create (checker R5: the R-07 cell in the registered
 	// variant too, on its own create case — the two-fallback cap). Same
@@ -1277,15 +1305,19 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 			"agent_type": "Subagent", "soul": "r47 keyref worker soul",
 			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}}})
 	require.False(t, cre747.IsError, "%s", cre747.ForLLM)
+	assert.Contains(t, cre747.ForLLM, "r47 keyref worker", "registered keyref create: agent name control present")
 	var cre747Map map[string]any
 	require.NoError(t, json.Unmarshal([]byte(cre747.ForLLM), &cre747Map), "the create result is JSON")
 	d4Absent(t, "registered keyref create", cre747Map)
 	cre747ID, _ := cre747Map["id"].(string)
 	require.NotEmpty(t, cre747ID, "registered keyref create: the id control is present")
-	// Per-result positive controls, the same set the never-registered keyref
-	// create carries (checker R5 round 5): the receipt names the attached
-	// holder, the completed save's status, and the attached row's exact
-	// provider and model.
+	// Per-result positive controls on THIS registered keyref create result
+	// (checker R5 round 5): the receipt names the attached holder and carries
+	// the completed save's status. The attached row's exact provider and
+	// model are asserted on the PERSISTED STATE below — the receipt carries
+	// no fallback detail to restate them — and the exact get that follows is
+	// the separate read-back evidence (round 6: this comment claims only
+	// what is asserted, where it is asserted).
 	cre747Changed, ok := cre747Map["changed_fields"].([]any)
 	require.True(t, ok, "registered keyref create: changed_fields is a list")
 	assert.Contains(t, cre747Changed, "fallback_models", "registered keyref create: the receipt names the attached holder")
