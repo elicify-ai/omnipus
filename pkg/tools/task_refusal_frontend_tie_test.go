@@ -59,7 +59,8 @@ func TestForeignRefusalSentence_TiedToFrontendFixtures(t *testing.T) {
 	// single-quote style escapes the apostrophe (can\'); normalize that
 	// representation first so the oracle stays byte-exact in Go.
 	declRe := regexp.MustCompile(`FOREIGN_REFUSAL\s*=\s*['"]` + regexp.QuoteMeta(ruled) + `['"]`)
-	_, thisFile, _, _ := runtime.Caller(0)
+	_, thisFile, _, callerOK := runtime.Caller(0)
+	require.True(t, callerOK, "runtime.Caller must locate this test file to find the frontend fixtures")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile))) // pkg/tools -> pkg -> repo root
 	for _, rel := range []string{
 		"src/components/chat/tools/TaskToolUI.live-wiring.test.tsx",
