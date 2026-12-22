@@ -17,6 +17,7 @@
 package gateway
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -49,7 +50,8 @@ func TestCLITokenFile2229_ReloadAuthenticates(t *testing.T) {
 		"issue #2229 guard setup: <OMNIPUS_HOME>/cli.token must carry a token")
 
 	// Make the config-side hash live through the production-shaped reload
-	// path, authorized by the seeded admin's account bearer.
+	// path, authorized by the seeded admin's account bearer. This bootstrap
+	// reload is what turns the freshly written cli.token into live config.
 	reloadReq, err := gw.NewRequest(http.MethodPost, "/reload", nil)
 	require.NoError(t, err)
 	reloadResp, err := gw.Do(reloadReq)
@@ -59,7 +61,25 @@ func TestCLITokenFile2229_ReloadAuthenticates(t *testing.T) {
 		"issue #2229 guard setup: reload with the account bearer must succeed")
 	time.Sleep(500 * time.Millisecond) // same grace the retention test waits
 
-	// The guard itself: the cli.token file's content authenticates.
+	// The guard itself (the checker's most important row): the production
+	// /reload authorizer has SEPARATE user-token and CLI-token paths
+	// (pkg/channels/manager.go: user loop, then cfg.Gateway.VerifyCLIToken) —
+	// so the cli.token value must fire a POST /reload ALL BY ITSELF. A
+	// regression that rejects CLI tokens on /reload specifically fails here
+	// while the admin-bearer bootstrap above still succeeds.
+	cliReloadReq, err := gw.NewRequest(http.MethodPost, "/reload", nil)
+	require.NoError(t, err)
+	cliReloadReq.Header.Set("Authorization", "Bearer "+strings.TrimSpace(raw))
+	cliReloadResp, err := gw.Do(cliReloadReq)
+	require.NoError(t, err)
+	defer cliReloadResp.Body.Close()
+	cliReloadBody, err := io.ReadAll(cliReloadResp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, cliReloadResp.StatusCode,
+		"issue #2229 guard: POST /reload with the <OMNIPUS_HOME>/cli.token bearer must succeed — "+
+			"the CLI-token path is separate from the user-token path (response: %s)", string(cliReloadBody))
+
+	// And the file's content authenticates a protected request.
 	req, err := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(raw))
