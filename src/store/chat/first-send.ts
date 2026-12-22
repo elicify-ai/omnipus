@@ -116,6 +116,29 @@ export function setFirstSendStatus(context: FirstSendContext, pending: PendingFi
   }) as Partial<SessionChatState>)
 }
 
+/**
+ * #1428: how long a sent first message may wait for its receipt before the user
+ * is told "Delivery not confirmed". The receipt waits only for the save, not for
+ * the AI answer, and the heartbeat closes a dead connection after 60 s at the
+ * earliest, so 30 s warns sooner.
+ */
+export const FIRST_SEND_DELIVERY_DEADLINE_MS = 30_000
+
+/**
+ * Call only after the send returned true. Takes the attempt's identity, never the
+ * pending record: writing an old copy back would undo a model picked meanwhile.
+ * The timer is never cleared; an attempt that has ended no longer matches.
+ */
+function armFirstSendDeadline(context: FirstSendContext, clientMessageId: string, attemptGeneration: number): void {
+  setTimeout(() => {
+    const current = getPendingFirstSend(context.get())
+    // Retry keeps the message ID, so only the generation tells attempts apart.
+    if (current?.clientMessageId !== clientMessageId || current.attemptGeneration !== attemptGeneration) return
+    if (current.status !== 'sending' && current.status !== 'retrying') return
+    setFirstSendStatus(context, current, 'unconfirmed')
+  }, FIRST_SEND_DELIVERY_DEADLINE_MS)
+}
+
 /** Recovery acknowledges a saved entry, not an active turn or a usable cursor. */
 export function attachRecoveredFirstSend(context: FirstSendContext, sender?: Pick<WsConnection, 'send'>): boolean {
   const pending = getPendingFirstSend(context.get())
@@ -205,7 +228,9 @@ export function startOrdinaryFirstSend(
   if (!useConnectionStore.getState().connection?.send(payload)) {
     setFirstSendStatus(context, pending, 'unconfirmed')
     useConnectionStore.getState().setConnectionError('Delivery not confirmed — reconnect and press Retry.')
+    return
   }
+  armFirstSendDeadline(context, pending.clientMessageId, attemptGeneration)
 }
 
 export function createFirstSendActions(context: FirstSendContext): Pick<ChatStore,
@@ -236,7 +261,9 @@ export function createFirstSendActions(context: FirstSendContext): Pick<ChatStor
       if (!connection.send(pending.payload)) {
         setFirstSendStatus(context, retrying, 'unconfirmed')
         useConnectionStore.getState().setConnectionError('Delivery not confirmed — reconnect and press Retry.')
+        return
       }
+      armFirstSendDeadline(context, retrying.clientMessageId, attemptGeneration)
     },
     reattachFirstSend: (connection) => attachRecoveredFirstSend(context, connection),
     markFirstSendDisconnected: () => {
